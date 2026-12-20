@@ -21,6 +21,12 @@ import (
 //go:embed lambdaruntime/*.go
 var runtimeFS embed.FS
 
+// buildFS holds the build program's source, shipped the same way: it is a real
+// package main in rdk's module, tested there, emitted as rdk-managed/build/.
+//
+//go:embed buildtool/*.go
+var buildFS embed.FS
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -28,6 +34,10 @@ var templates = template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 
 const (
 	runtimeDir = "lambdaruntime"
+	buildDir   = "buildtool"
+	// buildOut is where the build program lands under rdk-managed/, so that
+	// `go run ./rdk-managed/build` works.
+	buildOut = "build"
 	// handlerAlias is how main.go refers to the user's handler package.
 	handlerAlias = "userhandler"
 )
@@ -88,7 +98,10 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	handler := d
 	handler.Imports = sorted(base)
 
-	if err := emitRuntime(out); err != nil {
+	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir); err != nil {
+		return err
+	}
+	if err := emitSource(out, buildFS, buildDir, buildOut); err != nil {
 		return err
 	}
 	if err := emitGo(out.Managed, path.Join("lambda", name, "main.go"), "main.go.tmpl", main); err != nil {
@@ -143,11 +156,12 @@ func sorted(s []string) []string {
 	return s
 }
 
-// emitRuntime copies lambdaruntime's non-test source into the shared managed
-// tree. Tests are left out: they need packages the user's module does not
-// otherwise depend on, and they are rdk's to run, not the user's.
-func emitRuntime(out emit.Emitter) error {
-	entries, err := runtimeFS.ReadDir(runtimeDir) // sorted by name
+// emitSource copies the non-test source of a package embedded in fsys under
+// dir into the shared managed tree at outDir. Tests are left out: they need
+// packages the user's module does not otherwise depend on, and they are rdk's
+// to run, not the user's.
+func emitSource(out emit.Emitter, fsys embed.FS, dir, outDir string) error {
+	entries, err := fsys.ReadDir(dir) // sorted by name
 	if err != nil {
 		return err
 	}
@@ -155,11 +169,11 @@ func emitRuntime(out emit.Emitter) error {
 		if strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		b, err := runtimeFS.ReadFile(path.Join(runtimeDir, e.Name()))
+		b, err := fsys.ReadFile(path.Join(dir, e.Name()))
 		if err != nil {
 			return err
 		}
-		if err := out.Shared(path.Join(runtimeDir, e.Name()), b); err != nil {
+		if err := out.Shared(path.Join(outDir, e.Name()), b); err != nil {
 			return err
 		}
 	}

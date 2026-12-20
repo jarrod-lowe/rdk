@@ -86,8 +86,54 @@ func TestGenerateSharedRuntimeIsRdksOwnPackageByteForByte(t *testing.T) {
 			t.Errorf("%s differs from rdk's own source", f)
 		}
 	}
-	if len(r.shared) != want {
-		t.Errorf("shared has %d files, want %d: %v", len(r.shared), want, keys(r.shared))
+	for k := range r.shared {
+		if strings.HasPrefix(k, "lambdaruntime/") {
+			want--
+		}
+	}
+	if want != 0 {
+		t.Errorf("shared runtime files differ from rdk's source by %d: %v", want, keys(r.shared))
+	}
+}
+
+// The build program ships the same way as the runtime: rdk's own tested
+// package main, byte for byte, as rdk-managed/build/.
+func TestGenerateSharedBuildProgramIsRdksOwnPackageByteForByte(t *testing.T) {
+	r := gen(t, "thumbnailer", user("A"), user("B"))
+	files, err := filepath.Glob("buildtool/*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v %v", files, err)
+	}
+	var wantKeys []string
+	for _, f := range files {
+		key := "build/" + filepath.Base(f)
+		if strings.HasSuffix(f, "_test.go") {
+			if _, ok := r.shared[key]; ok {
+				t.Errorf("test file %s was emitted", f)
+			}
+			continue
+		}
+		wantKeys = append(wantKeys, key)
+		b, _ := os.ReadFile(f)
+		if got, ok := r.shared[key]; !ok || got != string(b) {
+			t.Errorf("%s: emitted = %v, identical to rdk's source = %v", key, ok, got == string(b))
+		}
+	}
+	for _, k := range []string{"build/main.go", "build/versions.go"} {
+		if _, ok := r.shared[k]; !ok {
+			t.Errorf("shared lacks %s: %v", k, keys(r.shared))
+		}
+	}
+	var gotKeys []string
+	for k := range r.shared {
+		if strings.HasPrefix(k, "build/") {
+			gotKeys = append(gotKeys, k)
+		}
+	}
+	sort.Strings(gotKeys)
+	sort.Strings(wantKeys)
+	if strings.Join(gotKeys, ",") != strings.Join(wantKeys, ",") {
+		t.Errorf("build files = %v, want %v", gotKeys, wantKeys)
 	}
 }
 
