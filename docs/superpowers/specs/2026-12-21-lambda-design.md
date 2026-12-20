@@ -209,15 +209,14 @@ still a compile error, just in a worse place.
   instrumentation wrapping each invocation in a span and the span placed in
   `ctx`. User code adds child spans with the ordinary OpenTelemetry API.
 
-**Open: the export path.** There are two candidates:
-
-1. The AWS Distro for OpenTelemetry (ADOT) Lambda layer, which runs a
-   collector extension. Its layer ARN is region-specific and has to be pinned.
-2. Direct OTLP export from the function to X-Ray's OTLP endpoint. This needs
-   no layer, but has to be confirmed as supported.
-
-The plan's first task confirms which works and pins it. Either way, the module
-turns on active tracing and grants the role write access to X-Ray.
+**The export path is the AWS Distro for OpenTelemetry (ADOT) Lambda layer**
+(decided 2026-12-21). The layer runs a collector extension in the function's
+environment. `lambdaruntime` exports OTLP to that local collector, and the
+collector forwards the traces to X-Ray. The layer ARN is region-specific, so
+it becomes a module variable with a pinned default. The plan's first task
+pins that ARN and the dependency versions, and confirms with a real deploy
+to a sandbox account that a trace arrives. The module turns on active
+tracing and grants the role write access to X-Ray.
 
 ### The build step
 
@@ -277,8 +276,8 @@ prefers.
 
 ## Resolved at approval
 
-1. **The OpenTelemetry export path:** the plan's first task tries both
-   candidates against a real account and pins the one that works (see
+1. **The OpenTelemetry export path is the ADOT layer.** The plan's first
+   task pins its ARN and versions against a real account (see
    Observability).
 2. **`output` is required.** An optional form, for handlers that return
    nothing, can be added later without breaking anything.
