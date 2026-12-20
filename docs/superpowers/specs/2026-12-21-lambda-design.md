@@ -31,7 +31,7 @@ Three existing decisions constrain the shape:
 | Where user code lives | `handlers/<name>/`, one package per Lambda. |
 | The contract | Managed code in `rdk-managed/` sets up logging and tracing, starts the Lambda runtime, and calls into the user's code. The definition names the input and output types. They may be AWS types or the user's own, and a user type is seeded if it is missing. Later, connections supply the types they need, often AWS ones. |
 | How types are written in YAML | A structured mapping (`{ aws: S3Event }` or `{ type: ResizeRequest }`), in the same spirit as DD-12 references. There is no string grammar. |
-| Whether a user type "already exists" | Decided per file: `handlers/<name>/<snake_type>.go` is seeded only if that file is absent. rdk never parses user Go code. |
+| Whether a user type "already exists" | Decided per file: `handlers/<name>/<snake>_type.go` is seeded only if that file is absent. The `_type` suffix stops Go's filename build rules (`_test`, `_<GOOS>`, `_<GOARCH>`) from ever matching a seeded file. rdk never parses user Go code. |
 | How the AWS Lambda dependency reaches `go.mod` | rdk never edits `go.mod` after seeding. The build step runs `go mod tidy -diff`, which writes nothing, and fails with "run `go mod tidy`" if anything is missing. |
 | Observability | JSON `slog` and OpenTelemetry tracing, set up by the managed code. It is fixed in this PR and meant to become configurable later. |
 
@@ -81,6 +81,19 @@ timeout_seconds: 30     # optional, default 10
   The starting AWS table is small: `S3Event`, `SQSEvent`, `SNSEvent`,
   `EventBridgeEvent`, `APIGatewayV2HTTPRequest` and
   `APIGatewayV2HTTPResponse`. Connections in PR-3 grow it.
+- `name` is stricter than other kinds' names, because it becomes the function
+  name, the IAM role name, a Go package and the `handlers/<name>/` directory. It
+  must match `^[a-z][a-z0-9-]{0,31}$`: lowercase letters, digits and dashes,
+  starting with a letter, at most 32 characters. Lambda function names and IAM
+  role names both cap at 64, and the 32 left over are headroom for the prefix
+  naming policy (DD-7) will add. Naming policy checks the composed name against
+  64 when it lands. Lowercase only, because IAM role names are unique without
+  regard to case and some filesystems ignore case. A name that is a Go keyword
+  or `main` once its dashes are removed is rejected, since that becomes the
+  package name.
+- User type names (`{ type: X }`) must be ASCII, exported Go identifiers, and
+  may not be `Handler` or `New`, which the seeded `handler.go` declares.
+- `description` is at most 256 characters, Lambda's own limit.
 - `memory_mb` and `timeout_seconds` are integers with Lambda's own bounds
   (128–10240 and 1–900), checked at parse time.
 - The runtime is `provided.al2023` on `arm64`, and neither is configurable in
@@ -132,8 +145,8 @@ does for `rdk/config.yaml`.
 go.mod                          # seeded by rdk init; user-owned
 handlers/thumbnailer/           # seeded by rdk apply, per file; user-owned
 ├── handler.go                  #   New + Handle: "not implemented"
-├── resize_request.go           #   type ResizeRequest struct{}
-└── resize_result.go            #   (one file per user type)
+├── resize_request_type.go      #   type ResizeRequest struct{}
+└── resize_result_type.go       #   (one file per user type)
 rdk-managed/
 ├── lambdaruntime/              # Go package: logging, tracing, Start
 ├── lambda/thumbnailer/main.go  # package main: names types, calls Start
