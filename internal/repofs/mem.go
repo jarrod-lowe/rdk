@@ -415,6 +415,10 @@ func (m *Mem) ReadFile(name string) ([]byte, error) {
 
 func (m *Mem) ReadDir(dir string) ([]Entry, error) {
 	prefix := dir + "/"
+	if dir == "." {
+		// The repo root, spelled as osStore accepts it.
+		prefix = ""
+	}
 	seen := map[string]bool{} // entry name -> is a directory
 	for p := range m.files {
 		if !strings.HasPrefix(p, prefix) {

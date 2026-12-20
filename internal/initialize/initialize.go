@@ -7,8 +7,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -101,6 +101,10 @@ type Result struct {
 	// ModuleIgnored is set when --module was given but go.mod already exists,
 	// so the flag had no effect. Informational, not an error.
 	ModuleIgnored bool
+	// GoModSeeded is set when this run created go.mod.
+	GoModSeeded bool
+	// Warnings are things the user should hear about that did not stop init.
+	Warnings []diag.Diagnostic
 }
 
 // Run initialises dir as an rdk repository. The store must be rooted at dir.
@@ -208,10 +212,39 @@ func seed(store repofs.Store, path string, content []byte, summary string) error
 	})
 }
 
+// goModExists reports whether go.mod is already there, asking the store so
+// that this agrees with Store.Seed (which treats a file or a symlink as
+// already seeded) rather than with a direct stat. A directory is not "there":
+// it falls through to Seed, which reports seed-not-a-file.
+func goModExists(store repofs.Store) (bool, error) {
+	entries, err := store.ReadDir(".")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	for _, e := range entries {
+		if e.Name == "go.mod" && !e.IsDir {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // seedGoMod seeds go.mod with the module path from --module or the git remote.
 // An existing go.mod is the user's and is never read or changed here.
 func seedGoMod(store repofs.Store, dir string, opts Options, res *Result) error {
-	if fi, err := os.Lstat(filepath.Join(dir, "go.mod")); err == nil && fi.Mode().IsRegular() {
+	exists, err := goModExists(store)
+	if err != nil {
+		return diag.Wrap(err, diag.Diagnostic{
+			Code:    diag.CodeSeedFailed,
+			File:    "go.mod",
+			Summary: "cannot check for go.mod",
+			Hint:    "check permissions",
+		})
+	}
+	if exists {
 		res.ModuleIgnored = opts.ModuleGiven
 		return nil
 	}
@@ -219,13 +252,15 @@ func seedGoMod(store repofs.Store, dir string, opts Options, res *Result) error 
 	if !opts.ModuleGiven {
 		var ok bool
 		if path, ok = moduleFromRemote(dir); !ok {
-			// Neither the remote's URL nor git's stderr is quoted: a URL can
-			// carry credentials.
-			return diag.New(diag.Diagnostic{
+			// A repo that never holds a Lambda has no use for go.mod, so this
+			// warns rather than fails. Neither the remote's URL nor git's
+			// stderr is quoted: a URL can carry credentials.
+			res.Warnings = append(res.Warnings, diag.Diagnostic{
 				Code:    diag.CodeModulePathUnknown,
-				Summary: "cannot work out the Go module path: no --module given and no usable git remote 'origin'",
+				Summary: "go.mod not seeded: no --module given and no usable git remote 'origin'",
 				Hint:    "rdk init --module <path>",
 			})
+			return nil
 		}
 	}
 	ver := opts.GoVersion
@@ -233,7 +268,11 @@ func seedGoMod(store repofs.Store, dir string, opts Options, res *Result) error 
 		ver = runtime.Version()
 	}
 	content := "module " + path + "\n\ngo " + goDirectiveVersion(ver) + "\n"
-	return seed(store, "go.mod", []byte(content), "cannot seed go.mod")
+	if err := seed(store, "go.mod", []byte(content), "cannot seed go.mod"); err != nil {
+		return err
+	}
+	res.GoModSeeded = true
+	return nil
 }
 
 // fallbackGoVersion is used when the toolchain version has no recognisable
@@ -292,7 +331,13 @@ func modulePathFromRemote(raw string) (string, bool) {
 	} else {
 		return "", false
 	}
-	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	path = strings.Trim(path, "/")
+	if len(path) >= 4 && strings.EqualFold(path[len(path)-4:], ".git") {
+		path = path[:len(path)-4]
+	}
+	// Hostnames are case-insensitive and module paths are conventionally
+	// lower-case there; the path part is case-sensitive and stays as given.
+	host = strings.ToLower(host)
 	if host == "" || path == "" {
 		return "", false
 	}

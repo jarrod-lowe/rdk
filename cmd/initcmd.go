@@ -39,9 +39,17 @@ func (a *app) initCmd() *cobra.Command {
 					Summary: "rdk init: go.mod already exists, so --module was ignored",
 				})
 			}
+			// Warnings on stderr, before the summary, as apply does.
+			for _, w := range res.Warnings {
+				a.log.Warn(w)
+			}
+			summary := "rdk init: ready — edit rdk/config.yaml, then run 'rdk apply'"
+			if res.GoModSeeded {
+				summary = "rdk init: ready — edit rdk/config.yaml (go.mod is seeded too), then run 'rdk apply'"
+			}
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeInitComplete,
-				Summary: "rdk init: ready — edit rdk/config.yaml (go.mod is seeded too), then run 'rdk apply'",
+				Summary: summary,
 			})
 			return nil
 		},
