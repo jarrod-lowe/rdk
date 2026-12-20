@@ -68,7 +68,7 @@ Task order is dependency order. Task 2 depends on Task 1's `lockPathUsable` help
 - Modify: `docs/errors.md`
 - Test: `internal/repofs/store_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/repofs/store_test.go`:
 
@@ -177,13 +177,13 @@ func TestReadLockFileTrustsThePathOverTheRecordedKind(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `go test ./internal/repofs/ -run 'LockTarget|DanglingSymlinkAtThe|UnusableLockPath|TrustsThePath' -v`
 
 Expected: FAIL — `undefined: ErrLockTarget`, and `info.Path undefined`.
 
-- [ ] **Step 3: Add the sentinel and its error type**
+- [x] **Step 3: Add the sentinel and its error type**
 
 In `internal/repofs/store.go`, after the `ErrLocked` block (around line 150):
 
@@ -209,7 +209,7 @@ func (e *lockTargetError) Unwrap() error        { return e.err }
 func (e *lockTargetError) Is(target error) bool { return target == ErrLockTarget }
 ```
 
-- [ ] **Step 4: Add `Path` to `LockInfo` and make the file authoritative**
+- [x] **Step 4: Add `Path` to `LockInfo` and make the file authoritative**
 
 In `internal/repofs/store.go`, add to the `LockInfo` struct (after `Held`):
 
@@ -276,7 +276,7 @@ func lockKindFor(file string) string {
 }
 ```
 
-- [ ] **Step 5: Guard the create path too**
+- [x] **Step 5: Guard the create path too**
 
 `readLockFile`'s guard covers every reader, but `acquireLock` creates without reading first, so a symlink there would surface as a bare EEXIST with no id. In `internal/repofs/store.go`, add before the `OpenFile` in `acquireLock`:
 
@@ -290,7 +290,7 @@ func lockKindFor(file string) string {
 	}
 ```
 
-- [ ] **Step 6: Mirror the kind authority in `Mem`**
+- [x] **Step 6: Mirror the kind authority in `Mem`**
 
 `Mem` models no filesystem, so it cannot produce a symlink or a directory at a lock path — there is nothing to mirror for the Lstat guard, and inventing one would model a state the fake cannot reach. It *can* disagree about `Kind`, so mirror that. In `internal/repofs/mem.go`, in `readLockFile`, after `info.Held = true`:
 
@@ -307,11 +307,11 @@ and extend that function's doc comment with:
 // its file and see Mem describe it differently from production.
 ```
 
-- [ ] **Step 7: Add the diagnostic code**
+- [x] **Step 7: Add the diagnostic code**
 
 In `internal/diag/codes.go`, add `CodeLockTarget = "lock-target"` next to `CodeLockHeld`, and add it to the `All` slice on the `CodeApplyLocked, CodeLockMismatch, ...` line.
 
-- [ ] **Step 8: Map the sentinel in `apply.Run`**
+- [x] **Step 8: Map the sentinel in `apply.Run`**
 
 In `internal/apply/apply.go`, inside the `store.Materialize` error handling, **before** the `ErrLocked` branch (order matters: a lock-target error is not a locked error, and putting it after would still work but reads as an afterthought):
 
@@ -343,7 +343,7 @@ In `internal/apply/apply.go`, inside the `store.Materialize` error handling, **b
 
 and the identical block in `unlockCmd`'s error branch, before its `diag.Wrap(err, ... CodeLockMismatch ...)`. Add `"errors"` to `cmd/lock.go`'s imports.
 
-- [ ] **Step 9: Document the code**
+- [x] **Step 9: Document the code**
 
 In `docs/errors.md`, in the exit-1 table, after the `lock-mismatch` row:
 
@@ -351,13 +351,13 @@ In `docs/errors.md`, in the exit-1 table, after the `lock-mismatch` row:
 | `lock-target` | One of rdk's lock paths (`.rdk/lock` or `.rdk/apply.lock`) exists as something other than a regular file — most often a symlink, which reads as absent but still blocks every acquisition, so the lock stops excluding while becoming impossible to name or break. | Remove the path the message names, then re-run. Nothing is holding the repository; there is no lock to break. |
 ```
 
-- [ ] **Step 10: Run the tests**
+- [x] **Step 10: Run the tests**
 
 Run: `go test ./... && gofmt -l . && go vet ./...`
 
 Expected: PASS, no gofmt output.
 
-- [ ] **Step 11: Commit**
+- [x] **Step 11: Commit**
 
 ```bash
 git add internal/repofs/store.go internal/repofs/mem.go internal/repofs/store_test.go internal/apply/apply.go cmd/lock.go internal/diag/codes.go docs/errors.md
@@ -397,7 +397,7 @@ The fix uses the pattern `seedNew` already uses (rule 7): write the whole record
 - Modify: `internal/repofs/mem.go` (Step 5 — the ownership scoping Task 4 depends on)
 - Test: `internal/repofs/store_test.go`, `internal/repofs/mem_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/repofs/store_test.go`:
 
@@ -557,13 +557,13 @@ func TestAcquireLockLeavesNoTemporaryFiles(t *testing.T) {
 
 Add `"encoding/json"` to the test file's imports if it is not already there (it is — `writeLockFile` uses it).
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `go test ./internal/repofs/ -run 'AcquireLock|LockFileIsComplete' -v`
 
 Expected: FAIL — `undefined: afterLockOwnershipRecorded`, and `TestAcquireLockDoesNotClaimOwnershipOfAHeldLock` fails because today's `acquireLock` records ownership for both files.
 
-- [ ] **Step 3: Create the test seams file**
+- [x] **Step 3: Create the test seams file**
 
 Create `internal/repofs/seams.go` with **only `afterLockOwnershipRecorded`**. Tasks 3, 4 and 6 each add their own seam when the behaviour it describes actually exists — a seam declared ahead of its use is a doc comment asserting something the tree does not do, which is the defect this repo's comment standard exists to prevent. The other three are shown here greyed into the same file so their final shape is on record, not so they are written now.
 
@@ -609,7 +609,7 @@ var (
 )
 ```
 
-- [ ] **Step 4: Rewrite `acquireLock`**
+- [x] **Step 4: Rewrite `acquireLock`**
 
 Replace the body of `acquireLock` in `internal/repofs/store.go` (keep the existing doc comment's first paragraph, and replace the `usingLock` paragraph as shown):
 
@@ -751,7 +751,7 @@ func (s *osStore) acquireLock(file, message string) (LockInfo, error) {
 }
 ```
 
-- [ ] **Step 5: Fix the two comments that describe the old ownership rule**
+- [x] **Step 5: Fix the two comments that describe the old ownership rule**
 
 In `internal/repofs/store.go`, the `lockMu` comment on `osStore` currently ends with a paragraph saying `HoldLock also uses acquireLock and sets these the same way`. Replace that sentence with:
 
@@ -808,13 +808,13 @@ with:
 	}
 ```
 
-- [ ] **Step 6: Run the tests**
+- [x] **Step 6: Run the tests**
 
 Run: `go test ./... && gofmt -l . && go vet ./...`
 
 Expected: PASS, no gofmt output.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add internal/repofs/store.go internal/repofs/mem.go internal/repofs/seams.go internal/repofs/store_test.go
@@ -859,7 +859,7 @@ The re-read is not a fix for the race — it narrows it to the width of one rena
 - Modify: `docs/errors.md`
 - Test: `internal/repofs/store_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/repofs/store_test.go`:
 
@@ -939,17 +939,17 @@ func TestMaterializeStillSucceedsWhenItsLockIsUntouched(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `go test ./internal/repofs/ -run 'AbortsWhenItsLock|StillSucceedsWhenItsLock' -v`
 
 Expected: FAIL to compile — `undefined: ErrLockLost` and `undefined: afterStaging`. Add the seam (Step 3) and the sentinel (Step 4) and the failure becomes the real one: a published, mixed tree.
 
-- [ ] **Step 3: Add this task's seam**
+- [x] **Step 3: Add this task's seam**
 
 Add `afterStaging` to `internal/repofs/seams.go`, with the doc comment shown in Task 2's listing. It is added now rather than in Task 2 because only now does the behaviour it describes exist.
 
-- [ ] **Step 4: Add the sentinel**
+- [x] **Step 4: Add the sentinel**
 
 In `internal/repofs/store.go`, after the `ErrLockTarget` block:
 
@@ -975,7 +975,7 @@ func (e *lockLostError) Unwrap() error        { return e.err }
 func (e *lockLostError) Is(target error) bool { return target == ErrLockLost }
 ```
 
-- [ ] **Step 5: Add the revalidation helper**
+- [x] **Step 5: Add the revalidation helper**
 
 In `internal/repofs/store.go`, after `ReleaseLock`:
 
@@ -1017,7 +1017,7 @@ func (s *osStore) checkStillLocked() error {
 }
 ```
 
-- [ ] **Step 6: Call it before every irreversible step**
+- [x] **Step 6: Call it before every irreversible step**
 
 In `internal/repofs/store.go`'s `Materialize`, after the staging loop and before the `checkPathComponents` call, add the seam and the first check:
 
@@ -1054,7 +1054,7 @@ and before the sweep, replacing the existing comment block above `RemoveAll(scra
 	}
 ```
 
-- [ ] **Step 7: Mirror in `Mem`**
+- [x] **Step 7: Mirror in `Mem`**
 
 `Mem` has no partial-write or interleaving model, but it must reject the same states so a component test cannot pass against the fake while production aborts. In `internal/repofs/mem.go`, add after `ReleaseLock`:
 
@@ -1090,7 +1090,7 @@ and call it in `Mem.Materialize` immediately before the loop that deletes the ma
 	}
 ```
 
-- [ ] **Step 8: Add the diagnostic code and map it**
+- [x] **Step 8: Add the diagnostic code and map it**
 
 In `internal/diag/codes.go`, add `CodeLockLost = "lock-lost"` next to `CodeLockTarget` and to the `All` slice.
 
@@ -1112,7 +1112,7 @@ In `internal/apply/apply.go`, before the `ErrLocked` branch:
 		}
 ```
 
-- [ ] **Step 9: Document the code**
+- [x] **Step 9: Document the code**
 
 In `docs/errors.md`, in the exit-1 table, after the `lock-target` row:
 
@@ -1120,13 +1120,13 @@ In `docs/errors.md`, in the exit-1 table, after the `lock-target` row:
 | `lock-lost` | This apply held `.rdk/apply.lock` and something removed or replaced it before the apply finished — almost always `--break-lock` used on a lock that was live rather than stranded. rdk refuses to guess whether a lock is stale, so that judgement is the user's, and this is what it looks like when it goes the wrong way. | Nothing was written; the managed tree is exactly as it was. Re-run. If this recurs, the cause is a `--break-lock` habit rather than a stranded lock: wait for the running apply instead. |
 ```
 
-- [ ] **Step 10: Run the tests**
+- [x] **Step 10: Run the tests**
 
 Run: `go test ./... && gofmt -l . && go vet ./...`
 
 Expected: PASS, no gofmt output.
 
-- [ ] **Step 11: Commit**
+- [x] **Step 11: Commit**
 
 ```bash
 git add internal/repofs/store.go internal/repofs/mem.go internal/repofs/store_test.go internal/apply/apply.go internal/diag/codes.go docs/errors.md
@@ -1167,7 +1167,7 @@ The fix uses the mechanism already there rather than a second one (rule 7): `Hol
 - Modify: `internal/repofs/mem.go`
 - Test: `internal/repofs/store_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/repofs/store_test.go`:
 
@@ -1261,17 +1261,17 @@ func TestHoldLockStillReportsARunningApply(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `go test ./internal/repofs/ -run 'HoldLock' -v`
 
 Expected: FAIL — `TestHoldLockExcludesAnApplyWhileItCreatesTheHeldLock` fails because the seam is never called and the apply succeeds; `TestHoldLockTwiceReportsTheHeldLock` passes already (keep it as a regression guard for the new failure wording).
 
-- [ ] **Step 3: Add this task's seam**
+- [x] **Step 3: Add this task's seam**
 
 Add `afterApplyLockHeldByHoldLock` to `internal/repofs/seams.go`, with the doc comment shown in Task 2's listing.
 
-- [ ] **Step 3: Rewrite `HoldLock`**
+- [x] **Step 3: Rewrite `HoldLock`**
 
 Replace `HoldLock` and its doc comment in `internal/repofs/store.go`:
 
@@ -1327,7 +1327,7 @@ func (s *osStore) HoldLock(message string) (LockInfo, error) {
 }
 ```
 
-- [ ] **Step 4: Mirror in `Mem`**
+- [x] **Step 4: Mirror in `Mem`**
 
 Replace `Mem.HoldLock` in `internal/repofs/mem.go`:
 
@@ -1351,13 +1351,13 @@ func (m *Mem) HoldLock(message string) (LockInfo, error) {
 }
 ```
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `go test ./... && gofmt -l . && go vet ./...`
 
 Expected: PASS, no gofmt output.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add internal/repofs/store.go internal/repofs/mem.go internal/repofs/store_test.go
@@ -1394,7 +1394,7 @@ The fix is two-sided. `Flags().Changed` makes "given but empty" distinguishable,
 - Modify: `internal/apply/apply.go`
 - Test: `cmd/cli_test.go`, `internal/repofs/store_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/repofs/store_test.go`:
 
@@ -1530,13 +1530,13 @@ func TestApplyRejectsBothLockFlagsEvenWhenOneIsEmpty(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `go test ./cmd/ ./internal/repofs/ ./internal/apply/ -run 'EmptyBreakLock|EmptyWithLock|BothLockFlags|EmptyID|NamesThePath' -v`
 
 Expected: FAIL — `apply --break-lock=` currently exits 0, `BreakLock("")` currently matches a truncated file, `LockedErrorFor` undefined.
 
-- [ ] **Step 3: Reject empty ids in `repofs`**
+- [x] **Step 3: Reject empty ids in `repofs`**
 
 In `internal/repofs/store.go`, add at the top of `BreakLock`:
 
@@ -1571,7 +1571,7 @@ Add the identical three guards to `internal/repofs/mem.go`'s `BreakLock`, `Unloc
 
 Add the exported `LockedErrorFor` helper from Step 1 next to `lockedErrorFor`.
 
-- [ ] **Step 4: Make "given" mean given in `cmd/apply.go`**
+- [x] **Step 4: Make "given" mean given in `cmd/apply.go`**
 
 Replace the mutual-exclusion block and the two `!= ""` guards in `cmd/apply.go`'s `RunE`:
 
@@ -1608,7 +1608,7 @@ Replace the mutual-exclusion block and the two `!= ""` guards in `cmd/apply.go`'
 
 Then replace `if withLock != "" {` with `if gaveWith {` and `if breakLock != "" {` with `if gaveBreak {`.
 
-- [ ] **Step 5: Give an unreadable lock a recovery that can be typed**
+- [x] **Step 5: Give an unreadable lock a recovery that can be typed**
 
 In `internal/apply/apply.go`'s `LockedDiagnostic`, replace the summary/hint construction:
 
@@ -1648,7 +1648,7 @@ In `internal/apply/apply.go`'s `LockedDiagnostic`, replace the summary/hint cons
 
 Add `diag.Str("lock_path", info.Path)` to the `Attrs` slice at the end of `LockedDiagnostic`, so a JSONL consumer gets the same handle.
 
-- [ ] **Step 6: Update the docs**
+- [x] **Step 6: Update the docs**
 
 In `docs/errors.md`, extend the `apply-locked` row's Fix column with:
 
@@ -1662,13 +1662,13 @@ and extend the `lock-mismatch` row's Meaning column with:
 An empty id (`--break-lock=`, `--with-lock=`) is rejected as `invalid-flag` rather than treated as absent: it can name no lock, and a break that names nothing would remove whatever it found.
 ```
 
-- [ ] **Step 7: Run the tests**
+- [x] **Step 7: Run the tests**
 
 Run: `go test ./... && gofmt -l . && go vet ./...`
 
 Expected: PASS, no gofmt output.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add cmd/apply.go internal/repofs/store.go internal/repofs/mem.go internal/repofs/store_test.go internal/apply/apply.go internal/apply/apply_test.go cmd/cli_test.go docs/errors.md
@@ -1706,7 +1706,7 @@ that cannot work."
 - Modify: `docs/errors.md`
 - Test: `internal/repofs/store_test.go`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Add to `internal/repofs/store_test.go`:
 
@@ -1767,19 +1767,19 @@ func TestReleaseLockDoesNotTreatAReadFailureAsSuccess(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `go test ./internal/repofs/ -run 'CouldNotRelease|ReadFailureAsSuccess' -v`
 
 Expected: FAIL — `undefined: ErrLockNotReleased`, and `ReleaseLock` returns nil on a read failure.
 
-- [ ] **Step 2b: Add this task's seam, and pay Task 3's debt with it**
+- [x] **Step 2b: Add this task's seam, and pay Task 3's debt with it**
 
 Add `afterPublish` to `internal/repofs/seams.go`, with the doc comment shown in Task 2's listing.
 
 Task 3 left a debt this seam is what settles. Its second revalidation — the one guarding the sweep of `.rdk/old` — can be deleted today with the whole suite still green, because nothing can reach it through `Materialize`: Task 3's tests exercise it by calling `checkStillLockedAfterPublish` directly, which asserts the message rather than the guard. `afterPublish` fires at exactly the point that makes it reachable. Add a test that breaks this run's lock from inside the seam and asserts `Materialize` returns `ErrLockLost` **and** that `.rdk/old` still exists — the whole point of that guard is that a run whose claim is gone must not sweep away what may now be another run's only copy. Verify it fails with that revalidation removed, not merely that it passes with it present.
 
-- [ ] **Step 3: Add the sentinel**
+- [x] **Step 3: Add the sentinel**
 
 In `internal/repofs/store.go`, after `ErrLockLost`:
 
@@ -1801,7 +1801,7 @@ func (e *lockNotReleasedError) Unwrap() error        { return e.err }
 func (e *lockNotReleasedError) Is(target error) bool { return target == ErrLockNotReleased }
 ```
 
-- [ ] **Step 4: Make `ReleaseLock` honest**
+- [x] **Step 4: Make `ReleaseLock` honest**
 
 In `internal/repofs/store.go`, replace `ReleaseLock`'s body from the `readLockFile` call:
 
@@ -1847,7 +1847,7 @@ Replace the paragraph in its doc comment beginning "So this re-reads the file an
 // there makes it unreleasable by anything short of --break-lock.
 ```
 
-- [ ] **Step 5: Surface it from `Materialize`**
+- [x] **Step 5: Surface it from `Materialize`**
 
 In `internal/repofs/store.go`, change `Materialize`'s signature to a named return and replace the bare defer:
 
@@ -1881,7 +1881,7 @@ Fire the seam immediately after the publishing rename succeeds, before the sweep
 
 Mirror the same named-return and deferred-release change in `internal/repofs/mem.go`'s `Materialize` (`func (m *Mem) Materialize(managedDir string, set *FileSet) (err error)` and the equivalent deferred closure), so the two agree. `Mem` gets no seam: it has no filesystem to make unwritable, so there is nothing there that can fail a release.
 
-- [ ] **Step 6: Add the diagnostic code and map it**
+- [x] **Step 6: Add the diagnostic code and map it**
 
 In `internal/diag/codes.go`, add `CodeLockNotReleased = "lock-not-released"` next to `CodeLockLost` and to the `All` slice.
 
@@ -1902,7 +1902,7 @@ In `internal/apply/apply.go`, next to the `ErrSweep` branch (they are the same s
 		}
 ```
 
-- [ ] **Step 7: Document the code**
+- [x] **Step 7: Document the code**
 
 In `docs/errors.md`, after the `scratch-not-removed` row:
 
@@ -1910,13 +1910,13 @@ In `docs/errors.md`, after the `scratch-not-removed` row:
 | `lock-not-released` | The apply finished and the tree is correct, but `.rdk/apply.lock` could not be removed — a permission change under `.rdk/`, or the directory becoming unreadable mid-run. Left unsaid, the next apply would block on a lock no process holds. | The generated tree is correct and nothing is running. Remove `.rdk/apply.lock` (and fix whatever made `.rdk/` unwritable), then re-run. |
 ```
 
-- [ ] **Step 8: Run the tests**
+- [x] **Step 8: Run the tests**
 
 Run: `go test ./... && gofmt -l . && go vet ./...`
 
 Expected: PASS, no gofmt output.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add internal/repofs/store.go internal/repofs/mem.go internal/repofs/store_test.go internal/apply/apply.go internal/diag/codes.go docs/errors.md
@@ -1944,7 +1944,7 @@ the fact that the tree is correct — the same shape as ErrSweep."
 **Files:**
 - Modify: `docs/superpowers/specs/2026-08-02-apply-lock-design.md`
 
-- [ ] **Step 1: Correct the false "structurally cannot" claim**
+- [x] **Step 1: Correct the false "structurally cannot" claim**
 
 In "Where the lock sits in the sequence", the paragraph about step 5 says `HoldLock` "structurally cannot create a new `.rdk/lock`" once the transaction lock is held. Before Task 4 that was false — the check and the create were two operations. After Task 4 it is true, but for a different reason than the sentence gives, and the sentence should say which. Replace the sentence beginning "Step 5 closes it: once `.rdk/apply.lock` is held" through "only narrower." with:
 
@@ -1961,7 +1961,7 @@ sufficiency rested on a guarantee that did not exist. It exists now because
 it.
 ```
 
-- [ ] **Step 2: Correct the `.gitignore` claim**
+- [x] **Step 2: Correct the `.gitignore` claim**
 
 The same section says: "Writing `.gitignore` is deliberately *inside* it, though — it's remove-then-create, so two concurrent runs would otherwise race and one would fail `O_EXCL` spuriously." Both halves are stale: the write is in `ensureScratchDir`, at step 2, outside the lock, and it is temp-and-rename rather than remove-then-create. Replace that sentence with:
 
@@ -1976,7 +1976,7 @@ a repository that has never been applied, so it belongs to `ensureScratchDir`
 rather than to the locked span.
 ```
 
-- [ ] **Step 3: Update the sequence listing**
+- [x] **Step 3: Update the sequence listing**
 
 Replace the numbered sequence block with:
 
@@ -2012,7 +2012,7 @@ Step 12 guards the sweep for the mirror reason: `.rdk/old` may be the only
 remaining copy of a tree if another run has since failed to publish.
 ```
 
-- [ ] **Step 4: Restate the limits honestly**
+- [x] **Step 4: Restate the limits honestly**
 
 In "Stated limits (rule 12)", replace the second bullet's final sentences about `HoldLock` (from "`HoldLock`'s check that `.rdk/apply.lock` is absent" to the end of the bullet) with:
 
@@ -2042,7 +2042,7 @@ and add a new bullet:
   delete instead of a command that could not work.
 ```
 
-- [ ] **Step 5: Extend the sequencing section**
+- [x] **Step 5: Extend the sequencing section**
 
 At the end of the "Sequencing" section's numbered list, add:
 
@@ -2058,13 +2058,13 @@ At the end of the "Sequencing" section's numbered list, add:
 
 Also update the status line at the top of the file from "Landed in four steps" to "Landed in five steps".
 
-- [ ] **Step 6: Verify the docs still pass their checks**
+- [x] **Step 6: Verify the docs still pass their checks**
 
 Run: `go test ./... && npx cspell lint docs/superpowers/specs/2026-08-02-apply-lock-design.md docs/errors.md`
 
 Expected: PASS. If cspell flags a word that is genuinely new and correct, add it to `cspell.json`.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add docs/superpowers/specs/2026-08-02-apply-lock-design.md
@@ -2092,7 +2092,7 @@ readable id is recovered by path rather than by --break-lock."
 
 ## Final verification
 
-- [ ] **Step 1: Full suite, formatting, vet, and the golden tests**
+- [x] **Step 1: Full suite, formatting, vet, and the golden tests**
 
 ```bash
 go test ./... && gofmt -l . && go vet ./... && go build ./...
@@ -2105,7 +2105,7 @@ The two that were measurable before the fixes. Write these as throwaway scripts 
 1. **`rdk lock` under a running apply.** 3000 trials, each starting `rdk apply` and `rdk lock -m x` concurrently in a fresh temp repo. Assert: never both exit 0. Before Task 4 this failed roughly 1 in 1000.
 2. **Ctrl-C stranding.** 3000 `rdk apply` runs each sent SIGTERM at a random delay in the band where the lock is being taken. Assert: no run leaves `.rdk/apply.lock` behind, and no lock file is ever zero-length. Before Task 2 this stranded roughly 2.5% of the runs that reached the handler.
 
-- [ ] **Step 3: Confirm the tree is clean**
+- [x] **Step 3: Confirm the tree is clean**
 
 ```bash
 git status --porcelain --untracked-files=all
