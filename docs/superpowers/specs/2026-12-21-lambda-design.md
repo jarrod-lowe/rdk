@@ -24,7 +24,7 @@ Three existing decisions constrain the shape:
 ## Decisions taken in review
 
 | Question | Decision |
-|---|---|
+| --- | --- |
 | What builds the handler | A separate build step that `rdk apply` generates, run by hand in this PR and by the DD-8 pipeline in PR-4. Terraform only takes the zip and its hash. |
 | Where `go.mod` comes from | `rdk init` seeds it once, following DD-3: absent → seed, present → never touch. `rdk apply` reads the module path from it. |
 | The module path when seeding | `rdk init --module <path>`. If omitted, it comes from `git remote get-url origin`. With neither, init fails with a diagnostic asking for `--module`. |
@@ -108,18 +108,18 @@ timeout_seconds: 30     # optional, default 10
 ### What `rdk apply` produces
 
 ```text
-go.mod                                  # seeded by rdk init; user-owned
-handlers/thumbnailer/                   # seeded by rdk apply, file by file; user-owned
-├── handler.go                          #   New + Handle, returning a "not implemented" error
-├── resize_request.go                   #   type ResizeRequest struct{}  (one file per user type)
-└── resize_result.go
+go.mod                          # seeded by rdk init; user-owned
+handlers/thumbnailer/           # seeded by rdk apply, per file; user-owned
+├── handler.go                  #   New + Handle: "not implemented"
+├── resize_request.go           #   type ResizeRequest struct{}
+└── resize_result.go            #   (one file per user type)
 rdk-managed/
-├── lambdaruntime/                      # Go package, embedded in rdk: logging, tracing, Start
-├── lambda/thumbnailer/main.go          # package main: names the types, calls Start
-├── build/main.go                       # the build step: go run ./rdk-managed/build
+├── lambdaruntime/              # Go package: logging, tracing, Start
+├── lambda/thumbnailer/main.go  # package main: names types, calls Start
+├── build/main.go               # go run ./rdk-managed/build
 └── terraform/
-    ├── main.tf.json                    # module "thumbnailer" { source = "./modules/lambda", ... }
-    └── modules/lambda/                 # function, role, log group, tracing
+    ├── main.tf.json            # module "thumbnailer" → ./modules/lambda
+    └── modules/lambda/         # function, role, log group, tracing
 ```
 
 Because the managed directory and `handlers/` are in the same Go module as the
@@ -132,7 +132,7 @@ user's repo also cover the managed code, which is what we want.
 
 ```go
 type Handler[In, Out any] interface {
-	Handle(ctx context.Context, in In) (Out, error)
+    Handle(ctx context.Context, in In) (Out, error)
 }
 
 // Start sets up slog and OpenTelemetry, calls newHandler once per cold
@@ -144,10 +144,13 @@ The generated `main.go` names the types from the definition, so the generated
 code never has to discover them from user code:
 
 ```go
+type handler = lambdaruntime.Handler[
+    thumbnailer.ResizeRequest, thumbnailer.ResizeResult]
+
 func main() {
-	lambdaruntime.Start(func(ctx context.Context) (lambdaruntime.Handler[thumbnailer.ResizeRequest, thumbnailer.ResizeResult], error) {
-		return thumbnailer.New(ctx)
-	})
+    lambdaruntime.Start(func(ctx context.Context) (handler, error) {
+        return thumbnailer.New(ctx)
+    })
 }
 ```
 
@@ -163,8 +166,10 @@ type Handler struct{}
 // New runs once per cold start: create SDK clients and read config here.
 func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
 
-func (h *Handler) Handle(ctx context.Context, in ResizeRequest) (ResizeResult, error) {
-	return ResizeResult{}, errors.New("thumbnailer: not implemented")
+func (h *Handler) Handle(
+    ctx context.Context, in ResizeRequest,
+) (ResizeResult, error) {
+    return ResizeResult{}, errors.New("thumbnailer: not implemented")
 }
 ```
 

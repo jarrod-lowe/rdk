@@ -47,7 +47,16 @@
     "Ampt",
     "ITNEXT",
     "Spacelift",
-    "testdata"
+    "testdata",
+    "thumbnailer",
+    "lambdaruntime",
+    "modfile",
+    "GOARCH",
+    "trimpath",
+    "buildvcs",
+    "ldflags",
+    "buildid",
+    "filebase"
   ],
   "flagWords": [],
   "ignorePaths": [
