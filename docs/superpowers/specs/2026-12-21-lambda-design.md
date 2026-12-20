@@ -287,7 +287,9 @@ gives the same zip, which means no redeploy.
 
 - the function (`provided.al2023`, `arm64`, active tracing);
 - an execution role, with basic execution and X-Ray write permissions;
-- a CloudWatch log group with an explicit retention period. It is created by
+- a CloudWatch log group with an explicit retention period, linked from the
+  function's `logging_config` with `log_format = "JSON"` (Terraform requires a
+  format alongside the log group, and JSON matches the bootstrap's slog output). It is created by
   Terraform, not implicitly by Lambda, so `terraform destroy` removes it too.
 
 Module inputs: `name`, `description`, `memory_mb`, `timeout_seconds`, and
