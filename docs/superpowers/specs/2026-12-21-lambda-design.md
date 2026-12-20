@@ -1,6 +1,6 @@
 # Lambda — the first resource deployed end to end
 
-**Status:** draft design, for review.
+**Status:** approved design, pre-implementation.
 
 ## Problem
 
@@ -104,6 +104,27 @@ timeout_seconds: 30     # optional, default 10
 - **init** gains `--module` and the seeded `go.mod`. Its `go` directive is the
   Go version rdk itself was built with, following DD-17's "track the current
   toolchain".
+
+### Seeding happens under the transaction lock
+
+`Materialize` rejects repo-root entries today. They are reserved for DD-14's
+outside files, which rdk owns and reconciles. Seeds are different: the user
+owns them, and rdk creates each one once. A seed still counts as a write, and
+`rdk lock` promises that no apply writes anything while the repository is
+held. So seeding cannot be a separate `Store.Seed` call made before
+`Materialize`.
+
+Instead, `FileSet` gains a seed list (`set.Seed(path, data)`), kept separate
+from outside files. `Materialize` creates the seeds under `.rdk/apply.lock`:
+after the re-check that comes before anything becomes visible, and before
+the displace and publish renames. Each seed is created once, and an existing
+file is left alone, exactly as `Store.Seed` does today. If seeding fails, the
+apply aborts with nothing published. Any seeds already created are the
+user's files, and re-running is safe, because a second attempt skips seeds
+that already exist.
+
+`rdk init` seeds `go.mod` through the existing `Store.Seed`, as it already
+does for `rdk/config.yaml`.
 
 ### What `rdk apply` produces
 
@@ -254,12 +275,12 @@ prefers.
   sandbox account, then `aws lambda invoke` returning the stub's error,
   followed by a trace in X-Ray and a JSON log line in CloudWatch.
 
-## Open questions
+## Resolved at approval
 
-1. The OpenTelemetry export path: ADOT layer or direct OTLP (see
+1. **The OpenTelemetry export path:** the plan's first task tries both
+   candidates against a real account and pins the one that works (see
    Observability).
-2. Whether `output` should be optional, for handlers that return nothing (for
-   example, scheduled jobs). The draft makes it required, and adding an
-   optional form later is backwards-compatible.
-3. The log group's retention. The draft uses a fixed 30 days until policy
-   (DD-7) can supply a value.
+2. **`output` is required.** An optional form, for handlers that return
+   nothing, can be added later without breaking anything.
+3. **Log retention is a fixed 30 days,** until policy (DD-7) can supply a
+   value.

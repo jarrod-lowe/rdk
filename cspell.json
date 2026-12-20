@@ -1,6 +1,6 @@
 {
   "version": "0.2",
-  "language": "en",
+  "language": "en,en-GB",
   "words": [
     "rdk",
     "OpenTofu",
@@ -56,7 +56,16 @@
     "buildvcs",
     "ldflags",
     "buildid",
-    "filebase"
+    "filebase",
+    "awstypes",
+    "buildtool",
+    "fileset",
+    "gomod",
+    "initcmd",
+    "otellambda",
+    "repofs",
+    "tfjson",
+    "AWSX"
   ],
   "flagWords": [],
   "ignorePaths": [
