@@ -731,7 +731,7 @@ func TestRunClassifiesSeedFailuresFromMaterialize(t *testing.T) {
 				}
 			},
 			wantCode: diag.CodeUnsafePath,
-			wantHint: "remove the symlink",
+			wantHint: "remove or rename the path named above",
 		},
 	}
 	for _, tc := range cases {

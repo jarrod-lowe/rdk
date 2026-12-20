@@ -970,6 +970,19 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 			return &seedPathError{path: p, err: err}
 		}
 	}
+	// Re-checked after the seeds, because the check above no longer sits
+	// directly before the renames: a --break-lock landing while seeds were
+	// being written would otherwise let both renames run unguarded for as long
+	// as the whole seed step took, widening the window Stated limits records
+	// from one rename pair to N file writes. Guarded by "there were seeds"
+	// rather than unconditional: with none, this would be a second read
+	// immediately after the first, and a set without seeds behaves exactly as
+	// it did before seeds existed.
+	if len(set.seeds) > 0 {
+		if err := s.checkStillLockedBeforePublish(); err != nil {
+			return err
+		}
+	}
 
 	// Displace by rename, not RemoveAll: a rename is all-or-nothing, so there
 	// is no half-deleted tree to be mistaken for a healthy one on the next run.

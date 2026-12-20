@@ -141,6 +141,15 @@ func (s *FileSet) Seed(p Path, data []byte) error {
 	if err := p.check(); err != nil {
 		return err
 	}
+	// One seed cannot be a directory of another: the file would have to be
+	// both. That is a generator bug, so it is refused here, naming both
+	// paths, rather than surfacing at Materialize as an ErrUnsafePath that
+	// blames the user's tree for something rdk asked for.
+	for q := range s.seeds {
+		if strings.HasPrefix(q.p, p.p+"/") || strings.HasPrefix(p.p, q.p+"/") {
+			return fmt.Errorf("repofs: seeds %q and %q conflict: one would have to be a directory of the other", q.p, p.p)
+		}
+	}
 	s.seeds[p] = data
 	return nil
 }

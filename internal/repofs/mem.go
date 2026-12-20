@@ -131,6 +131,12 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 			return &seedPathError{path: p, err: err}
 		}
 	}
+	// Mirrors osStore.Materialize's re-check after seeding; see store.go.
+	if len(set.seeds) > 0 {
+		if err := m.checkStillLocked(); err != nil {
+			return err
+		}
+	}
 	prefix := managedDir + "/"
 	for p := range m.files {
 		if strings.HasPrefix(p, prefix) {
@@ -295,12 +301,14 @@ func (m *Mem) PrepareShutdown() error {
 // applies, and it is always the pre-publish one — the published axis simply
 // does not exist here, not just isn't modelled.
 //
-// It also cannot return non-nil through Mem.Materialize today: everything
-// between acquiring the lock and calling this is a read
+// It cannot return non-nil from its first call in Mem.Materialize: everything
+// between acquiring the lock and that call is a read
 // (checkNoOutsideEntries, the two readLockFile calls above), and Mem has no
-// seam and no second goroutine to change m.lockHeld or the map underneath a
-// single-threaded call (see the struct's own doc comment), so this always
-// finds exactly what Materialize just acquired. Kept anyway, mirroring
+// second goroutine to change m.lockHeld or the map underneath a
+// single-threaded call (see the struct's own doc comment), so that call
+// always finds exactly what Materialize just acquired. The re-check after the
+// seed loop can find otherwise: beforeSeedCreate runs inside it, so a test can
+// replace the lock mid-seeding. Kept anyway, mirroring
 // osStore's shape rather than osStore's reachability, and callable directly
 // by a test that plants a broken or replaced lock in the map first — the
 // same way the direct tests against osStore's checkStillLocked do, without

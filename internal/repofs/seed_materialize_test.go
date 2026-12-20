@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,9 @@ type seedBackend struct {
 	putDir func(t *testing.T, p string)
 	// holdLock plants a held lock at .rdk/lock, as `rdk lock` leaves it.
 	holdLock func(t *testing.T)
+	// replaceApplyLock overwrites the transaction lock with raw, as a
+	// --break-lock followed by another run's acquisition would.
+	replaceApplyLock func(t *testing.T, raw []byte) error
 }
 
 func forEachSeedBackend(t *testing.T, body func(t *testing.T, b seedBackend)) {
@@ -62,6 +66,9 @@ func forEachSeedBackend(t *testing.T, body func(t *testing.T, b seedBackend)) {
 				}
 			},
 			holdLock: func(t *testing.T) { writeLock(t, root, sampleLock(lockKindHeld)) },
+			replaceApplyLock: func(t *testing.T, raw []byte) error {
+				return os.WriteFile(filepath.Join(root, ScratchDir, "apply.lock"), raw, 0o644)
+			},
 		})
 	})
 	t.Run("Mem", func(t *testing.T) {
@@ -86,6 +93,10 @@ func forEachSeedBackend(t *testing.T, body func(t *testing.T, b seedBackend)) {
 					t.Fatal(err)
 				}
 				m.Files()[scratchLock] = b
+			},
+			replaceApplyLock: func(t *testing.T, raw []byte) error {
+				m.Files()[scratchApplyLock] = raw
+				return nil
 			},
 		})
 	})
@@ -352,5 +363,86 @@ func TestMemSeedCopiesItsInput(t *testing.T) {
 	data[0] = 'z'
 	if got := m.Files()["x.go"]; !bytes.Equal(got, []byte("abc")) {
 		t.Errorf("Mem aliased the caller's slice: %q", got)
+	}
+}
+
+// A lock broken before the seed step must stop the seeds: a seed is a write,
+// and a run that has lost its claim must not make one. Moving the seed loop
+// ahead of the pre-publish re-check would let this through.
+func TestMaterializeCreatesNoSeedWhenItsLockIsBrokenBeforeSeeding(t *testing.T) {
+	s, root := newTestStore(t)
+	afterStaging = func() {
+		writeApplyLock(t, root, LockInfo{ID: "beefbeefbeefbeef", Kind: lockKindApply, PID: 99, Host: "other", Since: "2026-08-16T00:00:00Z"})
+	}
+	t.Cleanup(func() { afterStaging = nil })
+
+	set := managedSet(t, "new")
+	addSeed(t, set, "handlers/x/handler.go", "x")
+	if err := s.Materialize("managed", set); !errors.Is(err, ErrLockLost) {
+		t.Fatalf("err = %v, want ErrLockLost", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "handlers", "x", "handler.go")); !os.IsNotExist(err) {
+		t.Error("a seed was created after this run's lock was broken")
+	}
+}
+
+// A lock broken during seeding must be caught before the renames run, or the
+// documented --break-lock window widens from one rename pair to the whole of
+// the seed step. The break lands as the last seed is about to be written, so
+// only a re-check after the loop can see it.
+func TestMaterializeRechecksTheLockAfterSeeding(t *testing.T) {
+	forEachSeedBackend(t, func(t *testing.T, b seedBackend) {
+		b.put(t, "managed/f.txt", []byte("old"))
+		set := managedSet(t, "new")
+		addSeed(t, set, "a.go", "a")
+		addSeed(t, set, "b.go", "b")
+		beforeSeedCreate = func(name string) error {
+			if name != "b.go" {
+				return nil
+			}
+			other := LockInfo{ID: "beefbeefbeefbeef", Kind: lockKindApply, PID: 99, Host: "other", Since: "2026-08-16T00:00:00Z"}
+			raw, err := json.Marshal(other)
+			if err != nil {
+				return err
+			}
+			if err := b.replaceApplyLock(t, raw); err != nil {
+				return err
+			}
+			return nil
+		}
+		t.Cleanup(func() { beforeSeedCreate = nil })
+
+		if err := b.store.Materialize("managed", set); !errors.Is(err, ErrLockLost) {
+			t.Fatalf("err = %v, want ErrLockLost", err)
+		}
+		if got, _ := b.read(t, "managed/f.txt"); string(got) != "old" {
+			t.Errorf("managed/f.txt = %q, want it unchanged", got)
+		}
+	})
+}
+
+// Two seeds where one would have to be a directory of the other can never both
+// be created. That is a generator bug, so it is caught when the set is built,
+// naming both paths, not later as a confusing unsafe-path error.
+func TestFileSetSeedRejectsConflictingSeeds(t *testing.T) {
+	for _, order := range [][2]string{{"a", "a/b"}, {"a/b", "a"}, {"x/y", "x/y/z/w"}} {
+		set := NewFileSet()
+		addSeed(t, set, order[0], "x")
+		err := set.Seed(AtRepoRoot(order[1]), []byte("y"))
+		if err == nil {
+			t.Errorf("Seed(%q) after %q was accepted", order[1], order[0])
+			continue
+		}
+		for _, p := range order {
+			if !strings.Contains(err.Error(), p) {
+				t.Errorf("error %q does not name %q", err, p)
+			}
+		}
+	}
+	// Siblings sharing a name prefix are not conflicts.
+	set := NewFileSet()
+	addSeed(t, set, "a", "x")
+	if err := set.Seed(AtRepoRoot("ab/c"), []byte("y")); err != nil {
+		t.Errorf("non-conflicting seeds rejected: %v", err)
 	}
 }

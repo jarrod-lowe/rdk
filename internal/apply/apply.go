@@ -98,7 +98,17 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 			switch {
 			case errors.Is(err, repofs.ErrUnsafePath):
 				d.Code = diag.CodeUnsafePath
-				d.Hint = "remove the symlink named above, then re-run; " + ManagedDir + "/ was not changed"
+				// A symlink or a plain file in a parent position: both are
+				// ErrUnsafePath, so the hint cannot say only "symlink".
+				d.Hint = "remove or rename the path named above, then re-run; " + ManagedDir + "/ was not changed"
+			case errors.Is(err, repofs.ErrScratchTarget):
+				// Not expected here (Materialize checks the scratch dir
+				// first), but a seed's temp file lives in it, so it can be
+				// reached; classified as the non-seed branch below would.
+				d.Code = diag.CodeScratchTarget
+				d.File = repofs.ScratchDir
+				d.Summary = "cannot use it as rdk's scratch space"
+				d.Hint = "remove " + repofs.ScratchDir + ", then re-run"
 			case errors.Is(err, repofs.ErrSeedTarget):
 				d.Code = diag.CodeSeedNotAFile
 				d.Hint = "remove or rename it, then re-run; " + ManagedDir + "/ was not changed"
@@ -180,7 +190,7 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 			return Result{}, diag.Wrap(err, diag.Diagnostic{
 				Code:    diag.CodeLockLost,
 				Summary: "this apply's lock was broken while it was running",
-				Hint:    "read the cause above for what, if anything, was published, then re-run — and check who is using --break-lock on a live lock",
+				Hint:    "read the cause above for what, if anything, was published (seed files already created, such as under handlers/, are yours and are kept), then re-run — and check who is using --break-lock on a live lock",
 			})
 		}
 		if errors.Is(err, repofs.ErrLocked) {

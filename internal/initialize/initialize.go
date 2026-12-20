@@ -138,7 +138,7 @@ func Run(store repofs.Store, dir string) error {
 				Code:    diag.CodeUnsafePath,
 				File:    "rdk/config.yaml",
 				Summary: "cannot seed the config",
-				Hint:    "remove the symlink named above, then re-run 'rdk init'",
+				Hint:    "remove or rename the path named above, then re-run 'rdk init'",
 			})
 		}
 		if errors.Is(err, repofs.ErrSeedTarget) {

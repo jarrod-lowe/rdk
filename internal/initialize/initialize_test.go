@@ -195,8 +195,8 @@ func TestInitRefusesASymlinkedDefsDir(t *testing.T) {
 	if !strings.Contains(d.Error(), "rdk") {
 		t.Errorf("rendered message %q does not name rdk", d.Error())
 	}
-	if !strings.Contains(d.Hint, "symlink") {
-		t.Errorf("hint %q does not say to remove the symlink", d.Hint)
+	if !strings.Contains(d.Hint, "remove or rename the path named above") {
+		t.Errorf("hint %q does not say to remove or rename the path", d.Hint)
 	}
 	if got := diag.ExitCode(err); got != 1 {
 		t.Errorf("ExitCode = %d, want 1", got)
