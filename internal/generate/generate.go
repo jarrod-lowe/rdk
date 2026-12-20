@@ -20,8 +20,16 @@ import (
 //go:embed static/README.md
 var readme string
 
+// Context is everything Build needs besides the definitions. A struct so a
+// later addition does not change Build's signature again.
+type Context struct {
+	// ModulePath is the repository's Go module path, from go.mod. Empty when
+	// no definition generates code: apply does not read go.mod then.
+	ModulePath string
+}
+
 // Build produces the managed file set for the given definitions.
-func Build(defs []parse.Definition) (*repofs.FileSet, error) {
+func Build(defs []parse.Definition, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
 	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme)); err != nil {
 		return nil, err

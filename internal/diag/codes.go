@@ -57,6 +57,8 @@ const (
 	CodeOutputFailed       = "output-failed"
 	CodeModulePathUnknown  = "module-path-unknown"
 	CodeModuleIgnored      = "module-ignored"
+	CodeGoModMissing       = "go-mod-missing"
+	CodeGoModInvalid       = "go-mod-invalid"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -76,4 +78,5 @@ var all = []string{
 	CodeVersion, CodeInternal, CodeInvalidFlag,
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
+	CodeGoModMissing, CodeGoModInvalid,
 }
