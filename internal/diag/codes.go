@@ -55,6 +55,8 @@ const (
 	CodeLockHeld           = "lock-held"
 	CodeUnlocked           = "unlocked"
 	CodeOutputFailed       = "output-failed"
+	CodeModulePathUnknown  = "module-path-unknown"
+	CodeModuleIgnored      = "module-ignored"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -73,5 +75,5 @@ var all = []string{
 	CodeApplyComplete, CodeInitComplete,
 	CodeVersion, CodeInternal, CodeInvalidFlag,
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
-	CodeOutputFailed,
+	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 }

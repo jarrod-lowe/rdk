@@ -70,7 +70,7 @@ func run(t *testing.T, dir string, args ...string) (string, error) {
 
 func TestInitThenApply(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	// complete the seeded config, add a bucket
@@ -95,7 +95,7 @@ func TestInitThenApply(t *testing.T) {
 // missing resource is a mystery at the far end.
 func TestApplyReportsIgnoredFiles(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -118,7 +118,7 @@ func TestApplyReportsIgnoredFiles(t *testing.T) {
 // An unprocessable file fails the apply outright.
 func TestApplyRejectsStrayFile(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -138,7 +138,7 @@ func TestApplyRejectsStrayFile(t *testing.T) {
 // commentary and belongs on stderr, so `rdk apply | tail -1` still works.
 func TestApplySplitsStreams(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -163,7 +163,7 @@ func TestApplySplitsStreams(t *testing.T) {
 
 func TestJSONLModeEmitsOneObjectPerLine(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -187,7 +187,7 @@ func TestJSONLModeEmitsOneObjectPerLine(t *testing.T) {
 // it must survive any configured level.
 func TestLogLevelWarnStillPrintsTheSummary(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -204,7 +204,7 @@ func TestLogLevelWarnStillPrintsTheSummary(t *testing.T) {
 
 func TestBadFlagValueIsRejected(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	_, _, err := runSplit(t, dir, "version", "--log-format=yaml")
@@ -227,7 +227,7 @@ func TestBadFlagValueIsRejected(t *testing.T) {
 // unparseable by exactly the caller --log-format=jsonl exists for.
 func TestBadLogLevelStillRendersAsJSONLWhenFormatIsValid(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
@@ -250,7 +250,7 @@ func TestBadLogLevelStillRendersAsJSONLWhenFormatIsValid(t *testing.T) {
 // --log-format flag above.
 func TestBadLogLevelStillRendersAsJSONLWhenFormatComesFromEnv(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	t.Setenv("RDK_LOG_FORMAT", "jsonl")
@@ -272,7 +272,7 @@ func TestBadLogLevelStillRendersAsJSONLWhenFormatComesFromEnv(t *testing.T) {
 // input" from "rdk is broken".
 func TestExitCodes(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -356,7 +356,7 @@ func TestCommandLineErrorsReachTheInjectedStream(t *testing.T) {
 // --break-lock, not a warning about a flag that was never relevant here.
 func TestApplyReportsAnExistingLock(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -425,7 +425,7 @@ func TestApplyReportsAnExistingLock(t *testing.T) {
 // needs to know that regardless of whether what followed then succeeded.
 func TestApplyBreakLockNoticeSurvivesAFailedApply(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -475,7 +475,7 @@ func lockIDFromDisk(t *testing.T, dir string) string {
 
 func TestLockThenUnlock(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -525,7 +525,7 @@ func TestLockThenUnlock(t *testing.T) {
 // hold a lock nobody can see the id of.
 func TestLockIDSurvivesWarnLevel(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
@@ -554,7 +554,7 @@ func (failingWriter) Write([]byte) (int, error) {
 // script holding a lock whose id it never received.
 func TestLockDoesNotReportSuccessWhenStdoutFails(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
@@ -578,7 +578,7 @@ func TestLockDoesNotReportSuccessWhenStdoutFails(t *testing.T) {
 
 func TestLockTellsYouHowToApplyAndRelease(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
@@ -601,7 +601,7 @@ func TestLockTellsYouHowToApplyAndRelease(t *testing.T) {
 // consumer reads a field instead of parsing the sentence apart.
 func TestLockJSONLCarriesTypedLockID(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
@@ -625,7 +625,7 @@ func TestLockJSONLCarriesTypedLockID(t *testing.T) {
 // A lock nobody can explain is worse than no lock.
 func TestLockRequiresAMessage(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	if _, _, err := runSplit(t, dir, "lock"); err == nil {
@@ -671,7 +671,7 @@ func TestLockReportsAnUnusableScratchDirAsScratchTarget(t *testing.T) {
 // rdk's.
 func TestLockRefusesWhenAlreadyLocked(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	if _, _, err := runSplit(t, dir, "lock", "-m", "first"); err != nil {
@@ -970,7 +970,7 @@ func TestUnlockErrorReportsLockNotDurableWithoutClaimingTheReleaseFailed(t *test
 // rdk unlock with a wrong id must not remove the real lock.
 func TestUnlockRejectsAWrongID(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	if _, _, err := runSplit(t, dir, "lock", "-m", "agent working"); err != nil {
@@ -994,7 +994,7 @@ func TestUnlockRejectsAWrongID(t *testing.T) {
 // touches .rdk/lock — it reads .rdk/apply.lock too, purely to diagnose.
 func TestUnlockRefusesAnApplyLock(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.MkdirAll(filepath.Join(dir, ".rdk"), 0o755)
@@ -1019,7 +1019,7 @@ func TestUnlockRefusesAnApplyLock(t *testing.T) {
 // halfway through, the exact lie the feature exists to prevent.
 func TestLockRefusedWhileAnApplyIsRunning(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.MkdirAll(filepath.Join(dir, ".rdk"), 0o755)
@@ -1043,7 +1043,7 @@ func TestLockRefusedWhileAnApplyIsRunning(t *testing.T) {
 // --break-lock clears exactly as it always could when there was one file.
 func TestApplyBreakLockClearsAStrandedApplyLock(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1069,7 +1069,7 @@ func TestApplyBreakLockClearsAStrandedApplyLock(t *testing.T) {
 // report — the repository simply disagrees with the id you named.
 func TestLockMismatchWhenNoLockExists(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1093,7 +1093,7 @@ func TestLockMismatchWhenNoLockExists(t *testing.T) {
 // rather than consumed.
 func TestApplyWithLockSucceedsAndLockSurvives(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1142,7 +1142,7 @@ func TestApplyWithLockSucceedsAndLockSurvives(t *testing.T) {
 // --break-lock.
 func TestApplyWithLockNoticeSurvivesAFailedApply(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1177,7 +1177,7 @@ func TestApplyWithLockNoticeSurvivesAFailedApply(t *testing.T) {
 // as the success it qualifies and cannot be silenced independently of it.
 func TestApplyWithLockAnnouncesTheHolder(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1211,7 +1211,7 @@ func TestApplyWithLockAnnouncesTheHolder(t *testing.T) {
 // consumer detects an under-lock apply by lock_id's presence.
 func TestApplyWithLockJSONLCarriesTypedAttrs(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1253,7 +1253,7 @@ func TestApplyWithLockJSONLCarriesTypedAttrs(t *testing.T) {
 // leave the real blocker in place.
 func TestApplyWithLockBlockedJSONLKeepsBothLocksDistinct(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1322,7 +1322,7 @@ func duplicateTopLevelKeys(t *testing.T, obj string) []string {
 // has to fail.
 func TestApplyWithLockRejectsAMismatchedID(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1356,7 +1356,7 @@ func TestApplyWithLockRejectsAMismatchedID(t *testing.T) {
 // to hear rather than have silently treated as permission to proceed.
 func TestApplyWithLockRejectsWhenNoLockExists(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1392,7 +1392,7 @@ func TestApplyWithLockRejectsWhenNoLockExists(t *testing.T) {
 // (nothing is actually holding the repository).
 func TestApplyWithLockReportsASymlinkedApplyLockAsLockTarget(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1431,7 +1431,7 @@ func TestApplyWithLockReportsASymlinkedApplyLockAsLockTarget(t *testing.T) {
 // has to be removed before rdk can tell either way.
 func TestApplyBreakLockReportsASymlinkedApplyLockAsLockTarget(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1471,7 +1471,7 @@ func TestApplyBreakLockReportsASymlinkedApplyLockAsLockTarget(t *testing.T) {
 // yours to run under, the other says it is stale and should be destroyed.
 func TestApplyRejectsWithLockAndBreakLockTogether(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := runSplit(t, dir, "init"); err != nil {
+	if _, _, err := runSplit(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
@@ -1505,7 +1505,7 @@ func TestApplyRejectsWithLockAndBreakLockTogether(t *testing.T) {
 // recovery that could not be typed.
 func TestApplyRejectsAnEmptyBreakLock(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := run(t, dir, "apply", "--break-lock=")
@@ -1528,7 +1528,7 @@ func TestApplyRejectsAnEmptyBreakLock(t *testing.T) {
 // read one.
 func TestApplyEmptyBreakLockHintDoesNotGuessALockFile(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := run(t, dir, "apply", "--break-lock=")
@@ -1548,7 +1548,7 @@ func TestApplyEmptyBreakLockHintDoesNotGuessALockFile(t *testing.T) {
 
 func TestApplyRejectsAnEmptyWithLock(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := run(t, dir, "apply", "--with-lock="); err == nil {
@@ -1561,7 +1561,7 @@ func TestApplyRejectsAnEmptyWithLock(t *testing.T) {
 // mutual-exclusion check.
 func TestApplyRejectsBothLockFlagsEvenWhenOneIsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := run(t, dir, "init"); err != nil {
+	if _, err := run(t, dir, "init", "--module", "example.com/x"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := run(t, dir, "apply", "--break-lock=", "--with-lock=abc")
@@ -1570,5 +1570,41 @@ func TestApplyRejectsBothLockFlagsEvenWhenOneIsEmpty(t *testing.T) {
 	}
 	if !strings.Contains(out, "mutually exclusive") {
 		t.Errorf("output = %q, want the mutual-exclusion error", out)
+	}
+}
+
+func TestInitModuleFlagCLI(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := runSplit(t, dir, "init", "--module", "github.com/acme/svc"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if !strings.HasPrefix(string(got), "module github.com/acme/svc\n\ngo ") {
+		t.Errorf("go.mod = %q", got)
+	}
+	// Second run: go.mod exists, so the flag is ignored with a note, not an error.
+	out, _, err := runSplit(t, dir, "init", "--module", "other.example/x")
+	if err != nil || !strings.Contains(out, "was ignored") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+}
+
+func TestInitEmptyModuleFlagIsInvalidCLI(t *testing.T) {
+	for _, args := range [][]string{{"init", "--module="}, {"init", "--module", "not a path"}} {
+		_, errOut, err := runSplit(t, t.TempDir(), args...)
+		if err == nil || !strings.Contains(errOut, "--module is not a valid Go module path") {
+			t.Errorf("%v: err=%v stderr=%q", args, err, errOut)
+		}
+	}
+}
+
+func TestInitNoRemoteNoFlagCLI(t *testing.T) {
+	dir := t.TempDir()
+	_, errOut, err := runSplit(t, dir, "init")
+	if err == nil || !strings.Contains(errOut, "cannot work out the Go module path") || !strings.Contains(errOut, "rdk init --module <path>") {
+		t.Errorf("err=%v stderr=%q", err, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rdk", "config.yaml")); err != nil {
+		t.Errorf("config not seeded: %v", err)
 	}
 }

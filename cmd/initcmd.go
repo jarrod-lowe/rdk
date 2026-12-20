@@ -10,7 +10,8 @@ import (
 )
 
 func (a *app) initCmd() *cobra.Command {
-	return &cobra.Command{
+	var modulePath string
+	c := &cobra.Command{
 		Use:   "init",
 		Short: "Initialise this directory as an rdk repository",
 		Args:  cobra.NoArgs,
@@ -23,14 +24,28 @@ func (a *app) initCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := initialize.Run(store, wd); err != nil {
+			res, err := initialize.Run(store, wd, initialize.Options{
+				Module: modulePath,
+				// Changed, not != "": --module "" was given, and is a mistake
+				// to report rather than a request for the default.
+				ModuleGiven: cmd.Flags().Changed("module"),
+			})
+			if err != nil {
 				return err
+			}
+			if res.ModuleIgnored {
+				a.log.Result(diag.Diagnostic{
+					Code:    diag.CodeModuleIgnored,
+					Summary: "rdk init: go.mod already exists, so --module was ignored",
+				})
 			}
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeInitComplete,
-				Summary: "rdk init: ready — edit rdk/config.yaml, then run 'rdk apply'",
+				Summary: "rdk init: ready — edit rdk/config.yaml (go.mod is seeded too), then run 'rdk apply'",
 			})
 			return nil
 		},
 	}
+	c.Flags().StringVar(&modulePath, "module", "", "Go module path for the seeded go.mod (default: derived from the git remote origin)")
+	return c
 }
