@@ -59,6 +59,8 @@ const (
 	CodeModuleIgnored      = "module-ignored"
 	CodeGoModMissing       = "go-mod-missing"
 	CodeGoModInvalid       = "go-mod-invalid"
+	CodeStringTooLong      = "string-too-long"
+	CodeBadLambdaName      = "bad-lambda-name"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -78,5 +80,17 @@ var all = []string{
 	CodeVersion, CodeInternal, CodeInvalidFlag,
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
-	CodeGoModMissing, CodeGoModInvalid,
+	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
+}
+
+// Known reports whether code is a registered diagnostic code. Kind hooks
+// supply their own codes as strings, so parse uses this to catch a hook that
+// invents one (or forgets it) instead of emitting an undocumented contract.
+func Known(code string) bool {
+	for _, c := range all {
+		if c == code {
+			return true
+		}
+	}
+	return false
 }

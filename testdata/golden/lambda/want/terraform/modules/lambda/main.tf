@@ -7,11 +7,16 @@ terraform {
 }
 
 data "aws_region" "current" {}
+data "aws_partition" "current" {}
 
 locals {
   # The ADOT collector layer is published per region by AWS (account
   # 901920570463). Version 0-156-0, layer revision 4, was confirmed against the
   # sandbox account; bump both here, in one place.
+  #
+  # Stated limit: the layer account publishes in commercial regions only, so
+  # the default layer ARN keeps the literal "aws" partition. The managed policy
+  # ARNs below do follow the partition.
   adot_layer_arn = coalesce(
     var.adot_layer_arn,
     "arn:aws:lambda:${data.aws_region.current.region}:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4",
@@ -38,12 +43,12 @@ resource "aws_iam_role" "this" {
 
 resource "aws_iam_role_policy_attachment" "basic_execution" {
   role       = aws_iam_role.this.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
 resource "aws_iam_role_policy_attachment" "xray" {
   role       = aws_iam_role.this.name
-  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }
 
 resource "aws_lambda_function" "this" {
@@ -61,6 +66,14 @@ resource "aws_lambda_function" "this" {
   memory_size = var.memory_mb
   timeout     = var.timeout_seconds
   layers      = [local.adot_layer_arn]
+
+  # Declares the link to the explicit log group; depends_on only orders creation.
+  logging_config {
+    log_group = aws_cloudwatch_log_group.this.name
+    # Required alongside log_group. JSON because the bootstrap logs with slog's
+    # JSON handler, so Lambda passes those lines through as structured logs.
+    log_format = "JSON"
+  }
 
   tracing_config {
     mode = "Active"

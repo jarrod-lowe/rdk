@@ -41,6 +41,10 @@ type Field struct {
 	// Min and Max bound an IntType field, inclusive; nil means unbounded.
 	Min, Max *int
 
+	// MaxLen bounds a StringType field in characters (not bytes); 0 means
+	// unbounded.
+	MaxLen int
+
 	// Choices lists the AWS names a TypeRefType field accepts under `aws:`.
 	// It lives on the field, not in parse, so parse stays kind-agnostic.
 	Choices []string

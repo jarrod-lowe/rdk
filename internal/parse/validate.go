@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -92,6 +93,17 @@ func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (m
 	// int, type references as schema.TypeRef) and never has to re-check them.
 	if k.Validate != nil {
 		if fe := k.Validate(attrs); fe != nil {
+			// A hook's code is a string, so nothing at compile time stops a
+			// kind inventing one that docs/errors.md does not describe.
+			if !diag.Known(fe.Code) {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeInternal,
+					File:    file,
+					Field:   fe.Field,
+					Summary: fmt.Sprintf("kind %q's validation reported unregistered error code %q: %s", kindName, fe.Code, fe.Summary),
+					Hint:    "this is an rdk bug: report it",
+				})
+			}
 			return nil, diag.New(diag.Diagnostic{
 				Code:    fe.Code,
 				File:    file,
@@ -146,6 +158,15 @@ func checkString(file string, f schema.Field, v any) error {
 				Field:   f.Name,
 				Summary: fmt.Sprintf("field %q contains Terraform template syntax (\"${\" or \"%%{\"), which would be evaluated rather than kept as text: %q", f.Name, s),
 				Hint:    "reword it without \"${\" or \"%{\"; definitions hold plain values, never expressions",
+			})
+		}
+		if f.MaxLen > 0 && utf8.RuneCountInString(s) > f.MaxLen {
+			return diag.New(diag.Diagnostic{
+				Code:    diag.CodeStringTooLong,
+				File:    file,
+				Field:   f.Name,
+				Summary: fmt.Sprintf("field %q is %d characters long; the limit is %d", f.Name, utf8.RuneCountInString(s), f.MaxLen),
+				Hint:    "shorten it",
 			})
 		}
 		if f.Required && strings.TrimSpace(s) == "" {

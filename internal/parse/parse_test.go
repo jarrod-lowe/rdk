@@ -749,3 +749,32 @@ func TestLambdaReservedTypeNames(t *testing.T) {
 		}
 	}
 }
+
+func TestHookWithUnregisteredCodeIsInternal(t *testing.T) {
+	for _, code := range []string{"no-such-code", ""} {
+		k := schema.Kind{Name: "fake", Fields: fakeFields, Validate: func(map[string]any) *schema.FieldError {
+			return &schema.FieldError{Code: code, Field: "name", Summary: "x"}
+		}}
+		_, err := validateFields("f.yaml", "fake", k, map[string]any{"name": "f"})
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeInternal || !strings.Contains(d.Hint, "rdk bug") {
+			t.Errorf("code %q: err = %v, want internal diagnostic", code, err)
+		}
+	}
+}
+
+func TestStringMaxLen(t *testing.T) {
+	f := []schema.Field{{Name: "name", Type: schema.StringType, Required: true, Description: "n", Example: "x"},
+		{Name: "description", Type: schema.StringType, MaxLen: 5, Description: "d", Example: "x"}}
+	if _, err := validateFake(t, f, "description: abcde\n"); err != nil {
+		t.Errorf("at limit: %v", err)
+	}
+	if _, err := validateFake(t, f, "description: éééééé\n"); err == nil {
+		t.Error("6 characters accepted") // counted in characters, not bytes
+	}
+	_, err := validateFake(t, f, "description: abcdef\n")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeStringTooLong || d.Field != "description" {
+		t.Errorf("err = %v, want string-too-long on description", err)
+	}
+}

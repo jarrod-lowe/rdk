@@ -7,9 +7,12 @@ package lambda
 import (
 	"embed"
 	"fmt"
+	"go/token"
 	"io/fs"
+	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -48,13 +51,13 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        "lambda",
 		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing.",
-		Validate:    validateTypes,
+		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; becomes the function name until naming policy lands, and the Terraform module label always.",
 				Example:     "thumbnailer"},
-			{Name: "description", Type: schema.StringType, Required: true,
-				Description: "What this function does; feeds generated documentation.",
+			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
+				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
 				Example:     "Makes thumbnails of uploaded images"},
 			{Name: "input", Type: schema.TypeRefType, Required: true, Choices: choices,
 				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once.",
@@ -72,16 +75,46 @@ func (Kind) Schema() schema.Kind {
 	}
 }
 
-// handlerSeed is the snake-case name of the seeded handler.go; a user type
-// that maps to it would find the file present, skip its seed, and leave a
-// compile error in user code.
-const handlerSeed = "handler"
+// namePattern is what a lambda name may be. The name is also the function and
+// IAM role name (both capped at 64), a Go package and the handlers/<name>/
+// directory; 32 characters leave room for naming-policy prefixes (DD-7).
+var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-// validateTypes rejects user types whose seed files would collide: one named
-// like the seeded handler, or an input and an output that are different types
-// but share a file name. It is the kind's schema.Kind.Validate hook, so parse
-// stays kind-agnostic. It runs after field validation, so input and output
-// are known to be TypeRefs.
+// reservedIdents are the identifiers the seeded handler.go declares; a user
+// type of the same name would redeclare them in the same package.
+var reservedIdents = map[string]bool{"Handler": true, "New": true}
+
+// validate is the kind's schema.Kind.Validate hook, so parse stays
+// kind-agnostic. It runs after field validation, so input and output are known
+// to be TypeRefs and name is a string.
+func validate(attrs map[string]any) *schema.FieldError {
+	if fe := validateName(attrs); fe != nil {
+		return fe
+	}
+	return validateTypes(attrs)
+}
+
+func validateName(attrs map[string]any) *schema.FieldError {
+	name, _ := attrs["name"].(string)
+	// Dashes are dropped for the keyword test because the Go package name is
+	// derived from the name that way (ran-ge would become package range).
+	pkg := strings.ReplaceAll(name, "-", "")
+	if namePattern.MatchString(name) && !token.IsKeyword(pkg) && pkg != "main" {
+		return nil
+	}
+	return &schema.FieldError{
+		Code:    diag.CodeBadLambdaName,
+		Field:   "name",
+		Summary: fmt.Sprintf("lambda name %q must be 1 to 32 lowercase letters, digits or dashes, starting with a letter, and not a Go keyword or main once dashes are removed", name),
+		Hint:    "the name is the function and IAM role name, the Go package and the handlers/<name>/ directory; 32 characters leave room for naming-policy prefixes; e.g. thumbnailer or resize-images",
+	}
+}
+
+// validateTypes rejects user types that would break the seeded code: one that
+// is not an ASCII exported identifier (seed file names and the generated
+// import must stay portable), one named like an identifier handler.go already
+// declares, and an input and output that are different types sharing a seed
+// file (<snake>_type.go).
 func validateTypes(attrs map[string]any) *schema.FieldError {
 	in, _ := attrs["input"].(schema.TypeRef)
 	out, _ := attrs["output"].(schema.TypeRef)
@@ -89,12 +122,24 @@ func validateTypes(attrs map[string]any) *schema.FieldError {
 		field string
 		ref   schema.TypeRef
 	}{{"input", in}, {"output", out}} {
-		if f.ref.Type != "" && SnakeCase(f.ref.Type) == handlerSeed {
+		t := f.ref.Type
+		if t == "" {
+			continue
+		}
+		if !isASCII(t) {
 			return &schema.FieldError{
 				Code:    diag.CodeBadTypeRef,
 				Field:   f.field,
-				Summary: fmt.Sprintf("field %q names type %q, whose seed file would be handler.go, which holds the handler itself", f.field, f.ref.Type),
-				Hint:    "rename the type so it does not read as \"handler\" in snake case, e.g. ResizeRequest",
+				Summary: fmt.Sprintf("field %q names type %q, which is not plain ASCII", f.field, t),
+				Hint:    "rename the type using only ASCII letters and digits, e.g. ResizeRequest",
+			}
+		}
+		if reservedIdents[t] {
+			return &schema.FieldError{
+				Code:    diag.CodeBadTypeRef,
+				Field:   f.field,
+				Summary: fmt.Sprintf("field %q names type %q, which the seeded handler.go already declares", f.field, t),
+				Hint:    "rename the type, e.g. ResizeRequest; Handler and New are reserved",
 			}
 		}
 	}
@@ -102,12 +147,26 @@ func validateTypes(attrs map[string]any) *schema.FieldError {
 		return &schema.FieldError{
 			Code:    diag.CodeBadTypeRef,
 			Field:   "output",
-			Summary: fmt.Sprintf("input type %q and output type %q would both be seeded into %s.go", in.Type, out.Type, SnakeCase(in.Type)),
+			Summary: fmt.Sprintf("input type %q and output type %q would both be seeded into %s", in.Type, out.Type, TypeFileName(in.Type)),
 			Hint:    "rename one of them so the two differ in more than capitalisation",
 		}
 	}
 	return nil
 }
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// TypeFileName is the seed file for a user type. The _type suffix keeps Go's
+// filename build rules (_test, _<GOOS>, _<GOARCH>) from matching it, so
+// MainTest becomes main_test_type.go, never a test file.
+func TypeFileName(typeName string) string { return SnakeCase(typeName) + "_type.go" }
 
 // SnakeCase turns an exported Go identifier into the snake-case file name
 // rdk seeds its type under: ResizeRequest -> resize_request, HTTPRequest ->
@@ -138,7 +197,8 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // only to code generation. zip_path is an rdk-emitted Terraform expression
 // (DD-12 forbids them in user strings, not in rdk's own output); the build
 // step writes the zip there, two levels up from the generated terraform/
-// directory. It returns a fresh map.
+// directory. path.module, not path.root, so it still points at the same place
+// when that directory is itself used as a child module. It returns a fresh map.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	name, _ := attrs["name"].(string)
 	inputs := map[string]any{
@@ -146,7 +206,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		"description":     attrs["description"],
 		"memory_mb":       defaultMemoryMB,
 		"timeout_seconds": defaultTimeoutSeconds,
-		"zip_path":        "${path.root}/../../.rdk/build/" + name + ".zip",
+		"zip_path":        "${path.module}/../../.rdk/build/" + name + ".zip",
 	}
 	if v, ok := attrs["memory_mb"]; ok {
 		inputs["memory_mb"] = v

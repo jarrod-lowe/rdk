@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -120,7 +121,7 @@ func TestModuleCallAppliesDefaults(t *testing.T) {
 	want := map[string]any{
 		"name": "thumbnailer", "description": "Makes thumbnails",
 		"memory_mb": 128, "timeout_seconds": 10,
-		"zip_path": "${path.root}/../../.rdk/build/thumbnailer.zip",
+		"zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ModuleCall = %v, want %v", got, want)
@@ -141,8 +142,10 @@ func TestModuleCallPassesExplicitValues(t *testing.T) {
 	if got["memory_mb"] != 256 || got["timeout_seconds"] != 30 {
 		t.Errorf("explicit values lost: %v", got)
 	}
-	if _, ok := got["input"]; ok {
-		t.Error("input must not reach the module")
+	for _, k := range []string{"input", "output"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("%s must not reach the module", k)
+		}
 	}
 }
 
@@ -160,5 +163,82 @@ func TestModuleFSHasExpectedFiles(t *testing.T) {
 	sort.Strings(got)
 	if want := []string{"main.tf", "outputs.tf", "variables.tf"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("module files = %v, want %v", got, want)
+	}
+}
+
+func TestTypeFileName(t *testing.T) {
+	for in, want := range map[string]string{
+		"ResizeRequest": "resize_request_type.go",
+		"MainTest":      "main_test_type.go", // never a _test.go file
+		"FooWindows":    "foo_windows_type.go",
+	} {
+		if got := TypeFileName(in); got != want {
+			t.Errorf("TypeFileName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func attrsWith(over map[string]any) map[string]any {
+	a := map[string]any{
+		"name": "thumbnailer", "description": "d",
+		"input":  schema.TypeRef{Type: "ResizeRequest"},
+		"output": schema.TypeRef{Type: "ResizeResult"},
+	}
+	for k, v := range over {
+		a[k] = v
+	}
+	return a
+}
+
+func TestValidateNames(t *testing.T) {
+	v := New().Schema().Validate
+	for _, ok := range []string{"thumbnailer", "resize-images", "a", strings.Repeat("a", 32)} {
+		if fe := v(attrsWith(map[string]any{"name": ok})); fe != nil {
+			t.Errorf("%q rejected: %+v", ok, fe)
+		}
+	}
+	for _, bad := range []string{"café", "Foo", "9lives", "-x", strings.Repeat("a", 33), "under_score", "type", "ran-ge", "main", "ma-in", ""} {
+		fe := v(attrsWith(map[string]any{"name": bad}))
+		if fe == nil {
+			t.Errorf("%q accepted", bad)
+			continue
+		}
+		if fe.Code != "bad-lambda-name" || fe.Field != "name" || !strings.Contains(fe.Summary, bad) || fe.Hint == "" {
+			t.Errorf("%q: %+v", bad, fe)
+		}
+	}
+}
+
+func TestValidateTypeNames(t *testing.T) {
+	v := New().Schema().Validate
+	ref := func(n string) schema.TypeRef { return schema.TypeRef{Type: n} }
+	for _, bad := range []string{"Handler", "New", "Été", "Ünï"} {
+		fe := v(attrsWith(map[string]any{"input": ref(bad)}))
+		if fe == nil || fe.Code != "bad-type-ref" || fe.Field != "input" {
+			t.Errorf("input %q: %+v", bad, fe)
+		}
+		fe = v(attrsWith(map[string]any{"output": ref(bad)}))
+		if fe == nil || fe.Code != "bad-type-ref" || fe.Field != "output" {
+			t.Errorf("output %q: %+v", bad, fe)
+		}
+	}
+	for _, ok := range []string{"HandlerV2", "Newer", "ResizeRequest"} {
+		if fe := v(attrsWith(map[string]any{"input": ref(ok)})); fe != nil {
+			t.Errorf("%q rejected: %+v", ok, fe)
+		}
+	}
+}
+
+// The module's wiring is checked as text because plan and apply need AWS; the
+// terraform validate test covers that it is well formed.
+func TestModuleDeclaresLogGroupAndPartition(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "main.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"logging_config", "log_group", "data.aws_partition.current.partition"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("main.tf lacks %q", want)
+		}
 	}
 }

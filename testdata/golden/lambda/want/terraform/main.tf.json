@@ -14,7 +14,7 @@
       "name": "thumbnailer",
       "source": "./modules/lambda",
       "timeout_seconds": 30,
-      "zip_path": "${path.root}/../../.rdk/build/thumbnailer.zip"
+      "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"
     }
   }
 }
