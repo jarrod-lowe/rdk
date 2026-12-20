@@ -33,13 +33,24 @@ type Result struct {
 
 // needsGoModule reports whether any definition's kind generates Go code, and
 // so needs the module path from go.mod. No registered kind does yet; Task 7
-// (the kind.CodeGen interface) makes this true for kinds implementing it.
-// A variable only so tests can stand in for such a kind.
-var needsGoModule = func(defs []parse.Definition) bool { return false }
+// (the kind.CodeGen interface) fills this in for kinds implementing it.
+func needsGoModule(defs []parse.Definition) bool { return false }
 
-// build is generate.Build, replaceable by tests that need to see what apply
-// hands it.
-var build = generate.Build
+// generateContext builds what generate.Build needs besides the definitions.
+// go.mod is the user's file and a repo with nothing that generates code need
+// not have one, so it is read only when needed.
+func generateContext(store repofs.Store, needed bool) (generate.Context, error) {
+	var gctx generate.Context
+	if !needed {
+		return gctx, nil
+	}
+	path, err := gomod.ModulePath(store)
+	if err != nil {
+		return generate.Context{}, err
+	}
+	gctx.ModulePath = path
+	return gctx, nil
+}
 
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
@@ -81,20 +92,15 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 		return Result{}, err
 	}
 
-	// go.mod is the user's file and a repo with nothing that generates code
-	// need not have one, so it is read only when a definition needs it, and
-	// after parsing so a broken definition is reported first. Like a parse
+	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
 	// through the interrupted-swap notice defer above.
-	var gctx generate.Context
-	if needsGoModule(defs) {
-		gctx.ModulePath, err = gomod.ModulePath(store)
-		if err != nil {
-			return Result{}, err
-		}
+	gctx, err := generateContext(store, needsGoModule(defs))
+	if err != nil {
+		return Result{}, err
 	}
 
-	set, err := build(defs, gctx)
+	set, err := generate.Build(defs, gctx)
 	if err != nil {
 		return Result{}, err
 	}

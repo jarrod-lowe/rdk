@@ -8,6 +8,7 @@ import (
 	"io/fs"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -36,7 +37,7 @@ func ModulePath(store repofs.Store) (string, error) {
 			Code:    diag.CodeReadFile,
 			File:    file,
 			Summary: "cannot read go.mod",
-			Hint:    "check its permissions, then re-run",
+			Hint:    "check go.mod is a readable file inside the repository, not a directory and not a symlink to somewhere outside it, then re-run",
 		})
 	}
 
@@ -60,5 +61,18 @@ func ModulePath(store repofs.Store) (string, error) {
 			Hint:    hint,
 		})
 	}
-	return f.Module.Mod.Path, nil
+	// CheckImportPath, not CheckPath: the path is interpolated into generated
+	// import statements, so it must be a valid import path, but CheckPath
+	// also demands a dotted first element and would reject a valid local
+	// module such as "foo".
+	p := f.Module.Mod.Path
+	if err := module.CheckImportPath(p); err != nil {
+		return "", diag.Wrap(err, diag.Diagnostic{
+			Code:    diag.CodeGoModInvalid,
+			File:    file,
+			Summary: "go.mod's module path is not a valid Go import path",
+			Hint:    hint,
+		})
+	}
+	return p, nil
 }

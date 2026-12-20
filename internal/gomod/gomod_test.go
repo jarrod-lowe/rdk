@@ -3,6 +3,8 @@ package gomod
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,5 +93,41 @@ func TestModulePathUnreadableIsNotReportedAsMissing(t *testing.T) {
 	d := wantDiag(t, err, diag.CodeReadFile)
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("cause not preserved: %v", d)
+	}
+}
+
+func TestModulePathValidatesTheImportPath(t *testing.T) {
+	good := []string{"foo", "example.com/foo/v2", "github.com/acme/svc"}
+	for _, p := range good {
+		got, err := ModulePath(memWith(t, "module "+p+"\n"))
+		if err != nil || got != p {
+			t.Errorf("%q: got %q, %v", p, got, err)
+		}
+	}
+	bad := []string{`"has space"`, `a/../b`, `-foo`, `"a\"b"`}
+	for _, p := range bad {
+		_, err := ModulePath(memWith(t, "module "+p+"\n"))
+		d := wantDiag(t, err, diag.CodeGoModInvalid)
+		if d.Cause == nil {
+			t.Errorf("%s: no cause", p)
+		}
+	}
+}
+
+// Against the real store a directory named go.mod fails to read for a reason
+// that is neither "missing" nor permissions.
+func TestModulePathDirectoryIsAReadFileProblemWithAnAccurateHint(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "go.mod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store, err := repofs.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ModulePath(store)
+	d := wantDiag(t, err, diag.CodeReadFile)
+	if !strings.Contains(d.Hint, "not a directory") || !strings.Contains(d.Hint, "inside the repository") {
+		t.Errorf("hint = %q", d.Hint)
 	}
 }

@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/generate"
-	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -35,15 +33,6 @@ func (r *readRecorder) ReadFile(name string) ([]byte, error) {
 	return r.Store.ReadFile(name)
 }
 
-// forceNeedsGoModule makes the gate answer true, standing in for a kind that
-// generates code until one is registered.
-func forceNeedsGoModule(t *testing.T) {
-	t.Helper()
-	old := needsGoModule
-	needsGoModule = func([]parse.Definition) bool { return true }
-	t.Cleanup(func() { needsGoModule = old })
-}
-
 func TestRunNeverReadsGoModWhenNoKindGeneratesCode(t *testing.T) {
 	rec := &readRecorder{Store: memRepo(t)}
 	if _, err := Run(rec, "v"); err != nil {
@@ -56,37 +45,35 @@ func TestRunNeverReadsGoModWhenNoKindGeneratesCode(t *testing.T) {
 	}
 }
 
-func TestRunFailsWithoutGoModWhenCodeIsGenerated(t *testing.T) {
-	forceNeedsGoModule(t)
-	m := memRepo(t)
-	_, err := Run(m, "v")
+func TestGenerateContextMissingGoMod(t *testing.T) {
+	_, err := generateContext(repofs.NewMem(), true)
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeGoModMissing {
 		t.Fatalf("err = %v, want go-mod-missing", err)
 	}
-	if _, ok := m.Files()[ManagedDir+"/manifest.json"]; ok {
-		t.Error("something was published despite the failure")
-	}
 }
 
-func TestRunPassesTheModulePathToBuild(t *testing.T) {
-	forceNeedsGoModule(t)
-	var got generate.Context
-	old := build
-	build = func(defs []parse.Definition, ctx generate.Context) (*repofs.FileSet, error) {
-		got = ctx
-		return old(defs, ctx)
-	}
-	t.Cleanup(func() { build = old })
-
-	m := memRepo(t)
+func TestGenerateContextCarriesTheModulePath(t *testing.T) {
+	m := repofs.NewMem()
 	if err := m.Seed("go.mod", []byte("module github.com/acme/svc\n\ngo 1.24\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(m, "v"); err != nil {
+	gctx, err := generateContext(m, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ModulePath != "github.com/acme/svc" {
-		t.Errorf("Build saw ModulePath %q", got.ModulePath)
+	if gctx.ModulePath != "github.com/acme/svc" {
+		t.Errorf("ModulePath = %q", gctx.ModulePath)
+	}
+}
+
+func TestGenerateContextNotNeededNeverReads(t *testing.T) {
+	rec := &readRecorder{Store: repofs.NewMem()}
+	gctx, err := generateContext(rec, false)
+	if err != nil || gctx.ModulePath != "" {
+		t.Fatalf("got %+v, %v", gctx, err)
+	}
+	if len(rec.reads) != 0 {
+		t.Errorf("reads = %v", rec.reads)
 	}
 }
