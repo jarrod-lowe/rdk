@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -505,41 +506,31 @@ func TestStringFieldAcceptsDollarsPercentsAndBraces(t *testing.T) {
 	}
 }
 
-// fakeKind lets these tests exercise field types without depending on the
-// real kind that will use them.
-type fakeKind struct{ fields []schema.Field }
-
-func (fakeKind) Name() string { return "fake" }
-func (f fakeKind) Schema() schema.Kind {
-	return schema.Kind{Name: "fake", Description: "test kind", Fields: f.fields}
-}
-
 func intp(i int) *int { return &i }
-
-func withFake(t *testing.T, fields ...schema.Field) {
-	t.Helper()
-	t.Cleanup(kind.RegisterForTest(fakeKind{fields}))
-}
 
 var fakeFields = []schema.Field{
 	{Name: "name", Type: schema.StringType, Required: true, Description: "n", Example: "x"},
 	{Name: "memory_mb", Type: schema.IntType, Description: "memory", Example: "256", Min: intp(128), Max: intp(10240)},
+	{Name: "count", Type: schema.IntType, Description: "unbounded count", Example: "3"},
 	{Name: "input", Type: schema.TypeRefType, Description: "input type", Example: "{ aws: S3Event }", Choices: []string{"S3Event", "SQSEvent"}},
+}
+
+// validateFake decodes body with the real YAML decoder, so the values have the
+// types goccy really produces, and validates it against a schema literal. The
+// registry is never involved.
+func validateFake(t *testing.T, fields []schema.Field, body string) (map[string]any, error) {
+	t.Helper()
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte("kind: fake\nname: f\n"+body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return validateFields("f.yaml", "fake", schema.Kind{Name: "fake", Fields: fields}, doc)
 }
 
 func parseFake(t *testing.T, body string) (Definition, error) {
 	t.Helper()
-	withFake(t, fakeFields...)
-	defs, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "f.yaml": "kind: fake\nname: f\n" + body}), "rdk")
-	if err != nil {
-		return Definition{}, err
-	}
-	for _, d := range defs {
-		if d.Kind == "fake" {
-			return d, nil
-		}
-	}
-	return Definition{}, errors.New("fake definition missing")
+	attrs, err := validateFake(t, fakeFields, body)
+	return Definition{Kind: "fake", Name: "f", File: "f.yaml", Attrs: attrs}, err
 }
 
 func TestIntFieldParsesToInt(t *testing.T) {
@@ -570,14 +561,18 @@ func TestFieldValueErrors(t *testing.T) {
 		label, body, code, field string
 		wants                    []string
 	}{
-		{"string int", "memory_mb: \"256\"\n", diag.CodeFieldNotInt, "memory_mb", []string{"string"}},
+		{"string int", "memory_mb: \"256\"\n", diag.CodeFieldNotInt, "memory_mb", []string{`"256"`}},
 		{"fractional", "memory_mb: 256.5\n", diag.CodeFieldNotInt, "memory_mb", []string{"256.5"}},
 		{"bool int", "memory_mb: true\n", diag.CodeFieldNotInt, "memory_mb", []string{"boolean"}},
+		{"exponent form", "memory_mb: 1e3\n", diag.CodeFieldNotInt, "memory_mb", []string{"1e3"}},
+		{"beyond uint64", "memory_mb: 18446744073709551616\n", diag.CodeIntOutOfRange, "memory_mb", []string{"18446744073709551616", "128", "10240"}},
+		{"unbounded overflow", "count: 18446744073709551615\n", diag.CodeIntOutOfRange, "count", []string{"18446744073709551615", "too large"}},
+		{"mapping for int", "memory_mb: { a: 1 }\n", diag.CodeFieldNotInt, "memory_mb", []string{"mapping"}},
 		{"too small", "memory_mb: 64\n", diag.CodeIntOutOfRange, "memory_mb", []string{"64", "128", "10240"}},
 		{"too large", "memory_mb: 99999\n", diag.CodeIntOutOfRange, "memory_mb", []string{"99999", "128", "10240"}},
 		{"negative", "memory_mb: -5\n", diag.CodeIntOutOfRange, "memory_mb", []string{"-5"}},
 		{"huge", "memory_mb: 18446744073709551615\n", diag.CodeIntOutOfRange, "memory_mb", []string{"18446744073709551615"}},
-		{"bare string", "input: S3Event\n", diag.CodeBadTypeRef, "input", []string{"S3Event"}},
+		{"bare string", "input: S3Event\n", diag.CodeBadTypeRef, "input", []string{`"S3Event"`}},
 		{"empty mapping", "input: {}\n", diag.CodeBadTypeRef, "input", nil},
 		{"two keys", "input: { aws: S3Event, type: Foo }\n", diag.CodeBadTypeRef, "input", []string{"aws", "type"}},
 		{"unknown key", "input: { kind: Foo }\n", diag.CodeBadTypeRef, "input", []string{"kind"}},
@@ -633,6 +628,51 @@ func TestTypeRefAccepted(t *testing.T) {
 		}
 		if got := d.Attrs["input"]; got != c.want {
 			t.Errorf("%q: attr = %#v, want %#v", c.body, got, c.want)
+		}
+	}
+}
+
+func TestUnboundedIntSummaryHasNoRangePhrase(t *testing.T) {
+	_, err := validateFake(t, fakeFields, "count: 18446744073709551615\n")
+	if strings.Contains(err.Error(), "any whole number") || strings.Contains(err.Error(), "outside the allowed range") {
+		t.Errorf("unbounded field reports a range: %v", err)
+	}
+	attrs, err := validateFake(t, fakeFields, "count: 7\n")
+	if err != nil || attrs["count"] != 7 {
+		t.Errorf("count = %#v, err %v", attrs["count"], err)
+	}
+}
+
+func TestNumericLookingStringHintsAtPlainDigits(t *testing.T) {
+	_, err := validateFake(t, fakeFields, "memory_mb: 1e3\n")
+	var d *diag.Error
+	if !errors.As(err, &d) || !strings.Contains(d.Hint, "plain digits") {
+		t.Errorf("hint = %v", err)
+	}
+}
+
+// A new FieldType must be handled explicitly; one that is not fails loudly
+// instead of passing through unvalidated.
+func TestUnknownFieldTypeIsAnInternalError(t *testing.T) {
+	fields := []schema.Field{fakeFields[0], {Name: "x", Type: "bogus", Description: "d", Example: "e"}}
+	_, err := validateFake(t, fields, "x: 1\n")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeInternal || d.Field != "x" || !strings.Contains(d.Error(), "bogus") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Catches a kind that declares a type-ref field no author could satisfy, or an
+// impossible range, as soon as the kind is registered.
+func TestRegisteredKindFieldsAreUsable(t *testing.T) {
+	for _, k := range kind.All() {
+		for _, f := range k.Schema().Fields {
+			if f.Type == schema.TypeRefType && len(f.Choices) == 0 {
+				t.Errorf("%s.%s: type-ref field has no Choices", k.Name(), f.Name)
+			}
+			if f.Type == schema.IntType && f.Min != nil && f.Max != nil && *f.Min > *f.Max {
+				t.Errorf("%s.%s: Min %d > Max %d", k.Name(), f.Name, *f.Min, *f.Max)
+			}
 		}
 	}
 }
