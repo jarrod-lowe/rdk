@@ -230,14 +230,20 @@ func underLockSuffix(info repofs.LockInfo) string {
 	return s + ")"
 }
 
+// underLockAttrs' keys are prefixed under_* for the reason brokeLockAttrs's
+// are broke_*: a failure this is folded into may already describe another
+// lock under the plain lock_* keys. An --with-lock apply blocked by a running apply's
+// transaction lock is the case: the apply-locked diagnostic names the
+// blocker, this names the held lock, and with shared keys a last-value-wins
+// JSONL consumer read the held lock as the blocker.
 func underLockAttrs(info repofs.LockInfo) []diag.Attr {
 	return []diag.Attr{
-		diag.Str("lock_id", info.ID),
-		diag.Str("lock_kind", info.Kind),
-		diag.Str("host", info.Host),
-		diag.Int("pid", info.PID),
-		diag.Str("since", info.Since),
-		diag.Str("message", info.Message),
+		diag.Str("under_lock_id", info.ID),
+		diag.Str("under_lock_kind", info.Kind),
+		diag.Str("under_host", info.Host),
+		diag.Int("under_pid", info.PID),
+		diag.Str("under_since", info.Since),
+		diag.Str("under_message", info.Message),
 	}
 }
 

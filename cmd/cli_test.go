@@ -1233,16 +1233,88 @@ func TestApplyWithLockJSONLCarriesTypedAttrs(t *testing.T) {
 	if rec["code"] != "apply-complete" {
 		t.Errorf("code = %v, want apply-complete", rec["code"])
 	}
-	if rec["lock_id"] != id {
-		t.Errorf("lock_id = %v, want %q", rec["lock_id"], id)
+	if rec["under_lock_id"] != id {
+		t.Errorf("under_lock_id = %v, want %q", rec["under_lock_id"], id)
 	}
 	host, _ := os.Hostname()
-	if rec["host"] != host {
-		t.Errorf("host = %v, want %q", rec["host"], host)
+	if rec["under_host"] != host {
+		t.Errorf("under_host = %v, want %q", rec["under_host"], host)
 	}
-	if rec["message"] != "agent refactoring the s3-bucket module" {
-		t.Errorf("message = %v, want the holder's message", rec["message"])
+	if rec["under_message"] != "agent refactoring the s3-bucket module" {
+		t.Errorf("under_message = %v, want the holder's message", rec["under_message"])
 	}
+}
+
+// An --with-lock apply blocked by a running apply's transaction lock reports
+// two locks on one record: the blocker (lock_*, from the apply-locked
+// diagnostic) and the held lock it ran under (under_*). Sharing keys emitted
+// duplicates, and a last-value-wins JSONL consumer then read the held lock as
+// the blocker — so a recovery built on lock_id would break the wrong lock and
+// leave the real blocker in place.
+func TestApplyWithLockBlockedJSONLKeepsBothLocksDistinct(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := runSplit(t, dir, "init"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"),
+		[]byte("kind: config\nname: demo\n"), 0o644)
+	if _, _, err := runSplit(t, dir, "lock", "-m", "agent working"); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	held := lockIDFromDisk(t, dir)
+	const blocker = "9f3a1c4e7b2d8a05"
+	os.WriteFile(filepath.Join(dir, ".rdk", "apply.lock"),
+		[]byte(`{"id":"`+blocker+`","kind":"apply","host":"builder-3","pid":4127,"since":"2026-08-02T10:04:11Z"}`), 0o644)
+
+	_, errOut, err := runSplit(t, dir, "apply", "--with-lock="+held, "--log-format=jsonl")
+	if err == nil {
+		t.Fatal("apply --with-lock succeeded past a running apply's transaction lock")
+	}
+	line := strings.SplitN(strings.TrimSpace(errOut), "\n", 2)[0]
+	if dup := duplicateTopLevelKeys(t, line); len(dup) > 0 {
+		t.Errorf("record repeats keys %v: %s", dup, line)
+	}
+	var rec map[string]any
+	if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
+		t.Fatalf("stderr is not JSON: %v (%q)", jsonErr, errOut)
+	}
+	if rec["code"] != "apply-locked" {
+		t.Errorf("code = %v, want apply-locked", rec["code"])
+	}
+	if rec["lock_id"] != blocker || rec["host"] != "builder-3" {
+		t.Errorf("blocker = %v on %v, want %s on builder-3", rec["lock_id"], rec["host"], blocker)
+	}
+	if rec["under_lock_id"] != held {
+		t.Errorf("under_lock_id = %v, want %q", rec["under_lock_id"], held)
+	}
+}
+
+// duplicateTopLevelKeys returns the keys a JSON object repeats.
+// encoding/json silently keeps the last value, which is the bug being tested.
+func duplicateTopLevelKeys(t *testing.T, obj string) []string {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(obj))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("not a JSON object: %q", obj)
+	}
+	seen := map[string]bool{}
+	var dup []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatalf("reading key: %v", err)
+		}
+		k := tok.(string)
+		if seen[k] {
+			dup = append(dup, k)
+		}
+		seen[k] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatalf("reading value of %q: %v", k, err)
+		}
+	}
+	return dup
 }
 
 // A mismatched id must not be treated as permission to proceed — the id is
