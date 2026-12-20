@@ -242,3 +242,19 @@ func TestModuleDeclaresLogGroupAndPartition(t *testing.T) {
 		}
 	}
 }
+
+// IAM policies are built with aws_iam_policy_document, not jsonencode: the
+// data source checks the policy's shape at plan time and normalises its JSON,
+// so a policy can't show a spurious diff.
+func TestModuleBuildsPoliciesWithPolicyDocuments(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "main.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "jsonencode") {
+		t.Error("main.tf uses jsonencode; build policies with data \"aws_iam_policy_document\"")
+	}
+	if !strings.Contains(string(b), `data "aws_iam_policy_document" "assume_role"`) {
+		t.Error(`main.tf lacks data "aws_iam_policy_document" "assume_role"`)
+	}
+}

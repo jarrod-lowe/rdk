@@ -28,17 +28,23 @@ resource "aws_cloudwatch_log_group" "this" {
   retention_in_days = 30
 }
 
-resource "aws_iam_role" "this" {
-  name = var.name
+# A policy document rather than an encoded literal: the data source checks the
+# policy's shape at plan time and normalises the JSON, so it never shows a
+# spurious diff.
+data "aws_iam_policy_document" "assume_role" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
 
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
-      Principal = { Service = "lambda.amazonaws.com" }
-    }]
-  })
+resource "aws_iam_role" "this" {
+  name               = var.name
+  assume_role_policy = data.aws_iam_policy_document.assume_role.json
 }
 
 resource "aws_iam_role_policy_attachment" "basic_execution" {
