@@ -218,6 +218,25 @@ pins that ARN and the dependency versions, and confirms with a real deploy
 to a sandbox account that a trace arrives. The module turns on active
 tracing and grants the role write access to X-Ray.
 
+Pinned from Task 1's research on 2026-12-21. These are provisional until the
+sandbox deploy confirms them.
+
+- **Layer:**
+  `arn:aws:lambda:<region>:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4`.
+  The account and name are the same in each commercial region.
+- **Go modules:**
+  - `github.com/aws/aws-lambda-go` v1.55.1;
+  - `go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda`
+    v0.73.0;
+  - `go.opentelemetry.io/otel`, its SDK and the OTLP exporters, all v1.48.0;
+  - `golang.org/x/mod` v0.44.0.
+- **Known issues with this layer:** two open security issues against it,
+  aws-otel-lambda #1162 (grpc 1.82.1, CVE-2026-84445, believed unreachable in
+  the collector) and #1171 (built with Go 1.26.7, CVE-2026-111943). Both are
+  unfixed as of this date. AWS Inspector and Security Hub will flag functions
+  that use the layer. Because the ARN is a module variable, moving to a fixed
+  layer is a one-line change to its default.
+
 ### The build step
 
 `go run ./rdk-managed/build` is a generated Go program that uses only the
