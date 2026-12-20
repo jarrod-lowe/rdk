@@ -175,15 +175,19 @@ func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], erro
 ```
 
 The generated `main.go` names the types from the definition, so the generated
-code never has to discover them from user code:
+code never has to discover them from user code. The handler package is always
+imported as `userhandler`, so no lambda name can clash with `main.go`'s own
+identifiers (`context`, `events`, `lambdaruntime`, `handler`):
 
 ```go
+import userhandler "example.com/svc/handlers/thumbnailer"
+
 type handler = lambdaruntime.Handler[
-    thumbnailer.ResizeRequest, thumbnailer.ResizeResult]
+    userhandler.ResizeRequest, userhandler.ResizeResult]
 
 func main() {
     lambdaruntime.Start(func(ctx context.Context) (handler, error) {
-        return thumbnailer.New(ctx)
+        return userhandler.New(ctx)
     })
 }
 ```
