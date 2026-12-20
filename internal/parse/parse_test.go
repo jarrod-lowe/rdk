@@ -452,3 +452,53 @@ func TestErrorsCarryTheirCode(t *testing.T) {
 		}
 	}
 }
+
+// DD-12: a definition names values, it never computes them. Terraform reads
+// "${" and "%{" inside any JSON string argument as template syntax, and JSON
+// encoding does not escape them, so a string field carrying either would be
+// evaluated rather than passed through: an undefined reference fails
+// `terraform validate` far from here, and a defined one silently changes the
+// value. Rejected at parse time, against the field that carries it.
+func TestStringFieldRejectsTerraformTemplateSyntax(t *testing.T) {
+	cases := []struct{ label, file, kind, field, value string }{
+		{"interpolation", "x.yaml", "s3-bucket", "description", "Assets for ${project}"},
+		{"directive", "x.yaml", "s3-bucket", "description", "%{ if prod }live%{ endif }"},
+		// Terraform's own escape is still Terraform syntax in a definition:
+		// accepting it would make authors learn the target's quoting rules.
+		{"escaped interpolation", "x.yaml", "s3-bucket", "description", "costs $${x}"},
+		{"config kind too", "config.yaml", "config", "name", "demo-${env}"},
+	}
+	for _, c := range cases {
+		files := map[string]string{"config.yaml": goodConfig}
+		if c.kind == "config" {
+			files["config.yaml"] = fmt.Sprintf("kind: config\nname: %q\n", c.value)
+		} else {
+			files[c.file] = fmt.Sprintf("kind: %s\nname: assets\n%s: %q\n", c.kind, c.field, c.value)
+		}
+		_, _, err := Dir(memWith(t, files), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) {
+			t.Fatalf("%s: want a diagnostic, got %v", c.label, err)
+		}
+		if d.Code != diag.CodeTemplateSyntax {
+			t.Errorf("%s: code = %q, want %q", c.label, d.Code, diag.CodeTemplateSyntax)
+		}
+		if d.File != c.file || d.Field != c.field {
+			t.Errorf("%s: located at %s/%s, want %s/%s", c.label, d.File, d.Field, c.file, c.field)
+		}
+		if !strings.Contains(d.Error(), c.value) {
+			t.Errorf("%s: error %q does not name the offending value %q", c.label, d.Error(), c.value)
+		}
+	}
+}
+
+// The check is for Terraform's two template introducers only; a dollar sign,
+// a percent sign or a brace on its own is ordinary text.
+func TestStringFieldAcceptsDollarsPercentsAndBraces(t *testing.T) {
+	for _, v := range []string{"costs $5", "100% static", "{json}", "$ {spaced}", "% {spaced}", "trailing $", "trailing %"} {
+		body := fmt.Sprintf("kind: s3-bucket\nname: assets\ndescription: %q\n", v)
+		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": body}), "rdk"); err != nil {
+			t.Errorf("%q: Dir: %v", v, err)
+		}
+	}
+}

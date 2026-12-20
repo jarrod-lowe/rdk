@@ -272,6 +272,21 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 					})
 				}
 			case schema.StringType:
+				// DD-12: a definition names values and never computes them.
+				// Terraform reads "${" and "%{" in any JSON string argument
+				// as template syntax, and JSON encoding does not escape
+				// them, so a value carrying either would be evaluated, not
+				// kept as text. Terraform's own "$${" escape is rejected too:
+				// accepting it would make authors learn the target's quoting.
+				if strings.Contains(s, "${") || strings.Contains(s, "%{") {
+					return Definition{}, diag.New(diag.Diagnostic{
+						Code:    diag.CodeTemplateSyntax,
+						File:    name,
+						Field:   f.Name,
+						Summary: fmt.Sprintf("field %q contains Terraform template syntax (\"${\" or \"%%{\"), which would be evaluated rather than kept as text: %q", f.Name, s),
+						Hint:    "reword it without \"${\" or \"%{\"; definitions hold plain values, never expressions",
+					})
+				}
 				if f.Required && strings.TrimSpace(s) == "" {
 					return Definition{}, diag.New(diag.Diagnostic{
 						Code:    diag.CodeEmptyField,

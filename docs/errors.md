@@ -48,6 +48,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `field-not-string` | A string field holds another YAML type. | Quote the value. |
 | `empty-field` | A required string field is blank. | Give it a value. |
 | `field-not-identifier` | A field that becomes a Terraform label holds a value that is not a legal Terraform identifier. | Use only letters, digits, underscores and dashes, starting with a letter or underscore. |
+| `template-syntax` | A string field contains `${` or `%{`, which Terraform would evaluate as an expression rather than keep as text (DD-12: definitions name values, they never compute them). | Reword the value without `${` or `%{`. |
 | `multi-document` | One file holds several `---`-separated documents. | Split them into one definition per file. |
 | `duplicate-name` | Two definitions share a resource name. | Rename one; the message names the other file. |
 | `config-cardinality` | The definitions dir does not hold exactly one `kind: config`. | Add the missing one, or remove the extras. |
