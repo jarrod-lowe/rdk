@@ -27,7 +27,7 @@ Three existing decisions constrain the shape:
 | --- | --- |
 | What builds the handler | A separate build step that `rdk apply` generates, run by hand in this PR and by the DD-8 pipeline in PR-4. Terraform only takes the zip and its hash. |
 | Where `go.mod` comes from | `rdk init` seeds it once, following DD-3: absent → seed, present → never touch. `rdk apply` reads the module path from it. |
-| The module path when seeding | `rdk init --module <path>`. If omitted, it comes from `git remote get-url origin`. With neither, init fails with a diagnostic asking for `--module`. |
+| The module path when seeding | `rdk init --module <path>`. If omitted, it comes from `git remote get-url origin`. With neither, init still succeeds: it seeds `rdk/config.yaml`, skips `go.mod`, and warns, naming `--module` (changed 2026-12-21 so that zero-argument init keeps working for repos with no Go code). `rdk apply` fails with `go-mod-missing` only once a Lambda needs the module path. |
 | Where user code lives | `handlers/<name>/`, one package per Lambda. |
 | The contract | Managed code in `rdk-managed/` sets up logging and tracing, starts the Lambda runtime, and calls into the user's code. The definition names the input and output types. They may be AWS types or the user's own, and a user type is seeded if it is missing. Later, connections supply the types they need, often AWS ones. |
 | How types are written in YAML | A structured mapping (`{ aws: S3Event }` or `{ type: ResizeRequest }`), in the same spirit as DD-12 references. There is no string grammar. |
