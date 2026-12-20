@@ -275,20 +275,34 @@ into `otellambda.InstrumentHandler`.
 ### The build step
 
 `go run ./rdk-managed/build` is a generated Go program that uses only the
-standard library. Being Go, it is cross-platform and needs no `zip` tool. It:
+standard library. Being Go, it is cross-platform and needs no `zip` tool. It
+finds the module root itself (`go env GOMOD`), so it runs from anywhere in the
+module, and fails if there is no `rdk-managed/` there rather than building
+nothing. It then:
 
-1. Runs `go mod tidy -diff`. Any output means `go.mod` is missing something,
-   so it stops and tells you to run `go mod tidy`.
-2. For each Lambda, builds with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build
+1. Runs `go mod tidy -diff`. A diff means `go.mod` is missing something, so it
+   stops and prints the `go.mod` part of the diff and the exact
+   `go get <module>@<version> ...` for the runtime's pinned dependencies,
+   followed by `go mod tidy`. If go fails without a diff, it reports go's own
+   error and offers no remedy.
+2. Checks, with `go list -m`, that each pinned dependency is selected at no
+   lower than its pinned version, replace directives included, and reports
+   every shortfall at once.
+3. For each Lambda, builds with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build
    -trimpath -buildvcs=false -tags lambda.norpc -ldflags="-s -w -buildid="`,
-   writing a binary named `bootstrap`.
-3. Zips it with `archive/zip`, using a fixed modification time and fixed
+   writing a binary named `bootstrap`. The environment is pinned so the user's
+   settings cannot change the binary: `GOARM64=v8.0`, `GOEXPERIMENT=` (empty),
+   `GOFIPS140=off`, `GOWORK=off` and `GOFLAGS=-mod=readonly`, which also
+   means a build never edits `go.mod`. `GOENV` is left alone so private
+   module settings still apply.
+4. Zips it with `archive/zip`, using a fixed modification time and fixed
    permissions, into `.rdk/build/<name>.zip`. `.rdk/` is already rdk's
    self-ignoring directory, so build output never reaches git.
 
 The Terraform reads the zip with `filename` and
 `source_code_hash = filebase64sha256(...)`. Same source plus same toolchain
-gives the same zip, which means no redeploy.
+gives the same zip, which means no redeploy. Reproducibility holds for the
+same Go toolchain: a different Go version may compress or compile differently.
 
 ### The Terraform module
 

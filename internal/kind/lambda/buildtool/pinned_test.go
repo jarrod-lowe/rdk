@@ -1,6 +1,8 @@
 package main
 
 import (
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,33 +37,59 @@ func TestPinnedVersionsMatchRdksGoMod(t *testing.T) {
 	}
 }
 
-// Every module lambdaruntime imports directly must be pinned, or a user's
-// go.mod could satisfy the tidy check at a version nobody tested.
-func TestEveryRuntimeImportIsPinned(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "lambdaruntime", "lambdaruntime.go"))
+// Every module the generated code imports directly must be pinned, or a
+// user's go.mod could satisfy the check at a version nobody tested. The
+// imports come from lambdaruntime's real source plus the events package the
+// main.go and handler templates import; each is mapped to its module by
+// longest prefix against rdk's own go.mod, so a missing pin is caught.
+func TestEveryGeneratedImportIsPinned(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range pinned {
-		if !strings.Contains(string(src), `"`+p.Path) {
-			t.Errorf("%s is pinned but lambdaruntime does not import it", p.Path)
+	f, err := modfile.Parse("go.mod", b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports := map[string]bool{"github.com/aws/aws-lambda-go/events": true}
+	files, err := filepath.Glob(filepath.Join("..", "lambdaruntime", "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v %v", files, err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range af.Imports {
+			imports[strings.Trim(imp.Path.Value, `"`)] = true
 		}
 	}
-	// The module paths lambdaruntime imports from, packages mapped to modules.
-	for _, mod := range []string{
-		"github.com/aws/aws-lambda-go",
-		"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda",
-		"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig",
-		"go.opentelemetry.io/contrib/propagators/aws",
-		"go.opentelemetry.io/otel",
-		"go.opentelemetry.io/otel/trace",
-	} {
-		found := false
-		for _, p := range pinned {
-			found = found || p.Path == mod
+
+	pinnedPaths := map[string]bool{}
+	for _, p := range pinned {
+		pinnedPaths[p.Path] = true
+	}
+	for imp := range imports {
+		if !strings.Contains(strings.SplitN(imp, "/", 2)[0], ".") {
+			continue // standard library
 		}
-		if !found {
-			t.Errorf("%s is imported by lambdaruntime but not pinned", mod)
+		if strings.HasPrefix(imp, "github.com/jarrod-lowe/rdk/") {
+			continue // the user's own module in the generated tree
+		}
+		best := ""
+		for _, r := range f.Require {
+			if (imp == r.Mod.Path || strings.HasPrefix(imp, r.Mod.Path+"/")) && len(r.Mod.Path) > len(best) {
+				best = r.Mod.Path
+			}
+		}
+		if best == "" {
+			t.Errorf("%s: no module in rdk's go.mod provides it", imp)
+		} else if !pinnedPaths[best] {
+			t.Errorf("%s is imported by generated code (package %s) but not pinned", best, imp)
 		}
 	}
 }

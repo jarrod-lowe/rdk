@@ -16,6 +16,8 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,44 +31,67 @@ import (
 // rdk's repofs writes; a test in rdk asserts the two stay identical.
 const scratchGitignore = "*\n"
 
-// Runner runs the go tool with the given arguments (not including "go") and
-// returns what it wrote to stdout. A failure's error carries go's stderr text,
-// kept apart from stdout so that go's progress chatter ("go: finding
-// module...") cannot end up inside a diff. env is the complete environment, or
-// nil for the process's own.
+// Runner runs the go tool in dir (the process's own directory if empty) with
+// the given arguments (not including "go") and returns what it wrote to
+// stdout. A failure's error carries go's stderr text, kept apart from stdout
+// so that go's progress chatter ("go: finding module...") cannot end up inside
+// a diff. env is the complete environment, or nil for the process's own.
 type Runner interface {
-	Run(env []string, args ...string) ([]byte, error)
+	Run(dir string, env []string, args ...string) ([]byte, error)
 }
 
-// goRunner is the real Runner. dir is the working directory for go.
-type goRunner struct{ dir string }
+// replaceInfo and listedModule are the parts of `go list -m -json` used here.
+type replaceInfo struct{ Path, Version string }
 
-func (g goRunner) Run(env []string, args ...string) ([]byte, error) {
+type listedModule struct {
+	Path, Version string
+	Replace       *replaceInfo
+	Error         *struct{ Err string }
+}
+
+// goRunner is the real Runner.
+type goRunner struct{}
+
+func (goRunner) Run(dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.Command("go", args...)
-	cmd.Dir = g.dir
+	cmd.Dir = dir
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		// go's own words are what the user needs; "exit status 1" is not.
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			err = fmt.Errorf("%w\n%s", err, msg)
+			err = errors.New(msg)
 		}
 	}
 	return out, err
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, goRunner{dir: "."}, "."))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, goRunner{}))
 }
 
 // run is main with its dependencies passed in, so tests can drive it. It
 // returns the process exit code and never panics: every failure becomes a
 // message on stderr that names the Lambda it concerns.
-func run(args []string, stdout, stderr io.Writer, r Runner, root string) int {
+func run(args []string, stdout, stderr io.Writer, r Runner) int {
 	if len(args) > 0 {
-		fmt.Fprintln(stderr, "usage: go run ./rdk-managed/build (takes no arguments; run it from the repository root)")
+		fmt.Fprintln(stderr, "usage: go run ./rdk-managed/build (takes no arguments; run it from anywhere in the module)")
 		return 2
+	}
+
+	// Everything is relative to the module root, wherever this was started:
+	// run from handlers/, a build that looked in ./rdk-managed would find
+	// nothing, succeed, and let a pipeline deploy stale zips.
+	root, err := moduleRoot(r)
+	if err != nil {
+		fmt.Fprintf(stderr, "build: %v\n", err)
+		return 1
+	}
+	if fi, err := os.Stat(filepath.Join(root, "rdk-managed")); err != nil || !fi.IsDir() {
+		fmt.Fprintf(stderr, "build: no rdk-managed/ at %s: run rdk apply first\n", root)
+		return 1
 	}
 
 	// The Lambdas are whatever directories rdk apply left under
@@ -79,14 +104,18 @@ func run(args []string, stdout, stderr io.Writer, r Runner, root string) int {
 		return 1
 	}
 	if len(names) == 0 {
-		// Nothing to do is not a failure: a repo with no kind: lambda
-		// definitions has a correct, empty build, so scripts can run this
+		// Nothing to do is not a failure: rdk-managed/ exists, it just has
+		// no kind: lambda definitions, so scripts can run this
 		// unconditionally.
-		fmt.Fprintln(stdout, "build: no Lambdas found in rdk-managed/lambda/; nothing to build (run rdk apply first if you expected some)")
+		fmt.Fprintln(stdout, "build: no Lambdas found in rdk-managed/lambda/; nothing to build")
 		return 0
 	}
 
-	if err := checkModule(root, r); err != nil {
+	notes, err := checkModule(root, r)
+	for _, n := range notes {
+		fmt.Fprintf(stdout, "build: note: %s\n", n)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "build: %v\n", err)
 		return 1
 	}
@@ -101,6 +130,20 @@ func run(args []string, stdout, stderr io.Writer, r Runner, root string) int {
 	return 0
 }
 
+// moduleRoot finds the directory of the go.mod that governs the current
+// directory.
+func moduleRoot(r Runner) (string, error) {
+	out, err := r.Run("", toolEnv(), "env", "GOMOD")
+	if err != nil {
+		return "", fmt.Errorf("go env GOMOD: %v", err)
+	}
+	gomod := strings.TrimSpace(string(out))
+	if gomod == "" || gomod == os.DevNull {
+		return "", errors.New("not inside a Go module (no go.mod found above the current directory)")
+	}
+	return filepath.Dir(gomod), nil
+}
+
 func lambdaNames(root string) ([]string, error) {
 	ents, err := os.ReadDir(filepath.Join(root, "rdk-managed", "lambda"))
 	if os.IsNotExist(err) {
@@ -111,7 +154,8 @@ func lambdaNames(root string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range ents { // ReadDir sorts by name
-		if e.IsDir() {
+		// Go ignores directories starting with . or _; so do we.
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !strings.HasPrefix(e.Name(), "_") {
 			names = append(names, e.Name())
 		}
 	}
@@ -128,53 +172,118 @@ func goGetCommand() string {
 	return strings.Join(parts, " ")
 }
 
-// checkModule makes sure the user's go.mod is ready to build the generated
-// code, without writing anything: `go mod tidy -diff` only prints what it
-// would change, and a build never edits go.mod (see buildEnv).
-func checkModule(root string, r Runner) error {
-	out, err := r.Run(nil, "mod", "tidy", "-diff")
-	if diff := strings.TrimSpace(string(out)); err != nil || diff != "" {
-		msg := "go.mod is missing something the generated Lambda code needs (or go.sum is out of date)."
-		if diff != "" {
-			msg += " `go mod tidy` would change:\n" + diff + "\n"
-		} else {
-			// No diff, so go itself failed (not installed, no go.mod, offline).
-			msg += " `go mod tidy -diff` failed: " + err.Error() + "\n"
+// toolEnv is the environment for every go invocation here: the user's, with
+// everything that could change the module graph or the binary pinned, so the
+// same source gives the same zip on any machine. Explicit variables also win
+// over the user's `go env -w` settings.
+//
+// GOENV is deliberately left alone: GOENV=off would also drop their
+// GOPRIVATE, GOPROXY and GONOSUMDB, which a fresh CI build needs to download
+// private modules.
+func toolEnv() []string {
+	return append(os.Environ(),
+		"GOARM64=v8.0",          // v8.2+ or v9.x could use instructions Graviton2 lacks
+		"GOEXPERIMENT=",         // experiments change the runtime
+		"GOFIPS140=off",         // the FIPS module changes the binary
+		"GOWORK=off",            // a parent go.work's replaces would change what is built
+		"GOFLAGS=-mod=readonly", // replaces, not appends: other flags only add variance (-race fails), and -mod=mod would let a build edit go.mod
+	)
+}
+
+// buildEnv adds the Lambda runtime's target to toolEnv.
+func buildEnv() []string {
+	return append(toolEnv(), "GOOS=linux", "GOARCH=arm64", "CGO_ENABLED=0")
+}
+
+// checkModule makes sure the module is ready to build the generated code
+// without writing anything: `go mod tidy -diff` only prints what it would
+// change, and a build never edits go.mod. The returned notes are things worth
+// saying that are not failures.
+func checkModule(root string, r Runner) (notes []string, err error) {
+	out, runErr := r.Run(root, toolEnv(), "mod", "tidy", "-diff")
+	diff := strings.TrimSpace(string(out))
+	if diff == "" && runErr != nil {
+		// go itself failed (no network, a handler imports a module that does
+		// not exist, go not installed): the generated code is not to blame,
+		// so no go get remedy.
+		return nil, fmt.Errorf("go mod tidy -diff failed:\n%v", runErr)
+	}
+	if diff != "" {
+		modDiff, sumToo := goModPart(diff)
+		msg := "go.mod does not have everything the generated Lambda code needs. `go mod tidy` would change:\n" + modDiff + "\n"
+		if sumToo {
+			msg += "go.sum also needs updating.\n"
 		}
 		// Plain `go mod tidy` would pick the latest versions, not the ones
 		// rdk tested the runtime against; go get pins them first.
-		return fmt.Errorf("%sTo fix it, run:\n  %s\n  go mod tidy", msg, goGetCommand())
+		return nil, fmt.Errorf("%sTo fix it, run:\n  %s\n  go mod tidy", msg, goGetCommand())
 	}
 
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		return err
-	}
-	have := parseRequires(gomod)
+	// The selected version, not the require line: a replace directive decides
+	// what is really built.
+	args := []string{"list", "-m", "-e", "-json"}
 	for _, p := range pinned {
-		v, ok := have[p.Path]
-		if !ok {
-			return fmt.Errorf("go.mod does not require %s; run:\n  %s\n  go mod tidy", p.Path, goGetCommand())
+		args = append(args, p.Path)
+	}
+	listOut, err := r.Run(root, toolEnv(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("go list -m failed:\n%v", err)
+	}
+	selected := map[string]listedModule{}
+	dec := json.NewDecoder(bytes.NewReader(listOut))
+	for {
+		var m listedModule
+		if err := dec.Decode(&m); err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("reading go list output: %v", err)
+		}
+		selected[m.Path] = m
+	}
+
+	var problems []string
+	for _, p := range pinned {
+		m, ok := selected[p.Path]
+		if !ok || m.Error != nil || (m.Version == "" && m.Replace == nil) {
+			problems = append(problems, p.Path+" is not required by go.mod")
+			continue
+		}
+		v, via := m.Version, ""
+		if m.Replace != nil {
+			if m.Replace.Version == "" {
+				notes = append(notes, fmt.Sprintf("%s is replaced by the local directory %s; its version is not checked", p.Path, m.Replace.Path))
+				continue
+			}
+			v, via = m.Replace.Version, " (replaced by "+m.Replace.Path+")"
 		}
 		c, err := compareVersions(v, p.Version)
 		if err != nil {
-			return fmt.Errorf("go.mod requires %s at %s: %v", p.Path, v, err)
-		}
-		if c < 0 {
-			return fmt.Errorf("go.mod requires %s at %s, but the generated code needs %s or later; raise it with:\n  go get %s@%s\n  go mod tidy", p.Path, v, p.Version, p.Path, p.Version)
+			problems = append(problems, fmt.Sprintf("%s is at %s%s: %v", p.Path, v, via, err))
+		} else if c < 0 {
+			problems = append(problems, fmt.Sprintf("%s is at %s%s, but the generated code needs %s or later%s", p.Path, v, via, p.Version, map[bool]string{true: "; remove or raise the replace directive", false: ""}[via != ""]))
 		}
 	}
-	return nil
+	if len(problems) > 0 {
+		return notes, fmt.Errorf("go.mod does not satisfy the generated Lambda code:\n  %s\nTo fix it, run:\n  %s\n  go mod tidy", strings.Join(problems, "\n  "), goGetCommand())
+	}
+	return notes, nil
 }
 
-// buildEnv is the environment for go build: the user's, with the target set
-// to what the Lambda runtime runs (later entries win).
-func buildEnv() []string {
-	// -mod=readonly is appended to whatever flags the user has, so a
-	// GOFLAGS=-mod=mod in their environment cannot make a build edit go.mod.
-	// rdk never edits go.mod after seeding it, and neither does this program.
-	flags := strings.TrimSpace(os.Getenv("GOFLAGS") + " -mod=readonly")
-	return append(os.Environ(), "GOOS=linux", "GOARCH=arm64", "CGO_ENABLED=0", "GOFLAGS="+flags)
+// goModPart keeps the go.mod section of a `go mod tidy -diff` and reports
+// whether there was a go.sum section, which can run to hundreds of lines.
+func goModPart(diff string) (modPart string, sumToo bool) {
+	var keep []string
+	inSum := false
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "diff ") {
+			inSum = strings.Contains(line, "go.sum")
+			sumToo = sumToo || inSum
+		}
+		if !inSum {
+			keep = append(keep, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n")), sumToo
 }
 
 // buildOne compiles one Lambda and replaces its zip. A failure leaves any
@@ -187,10 +296,14 @@ func buildOne(root, name string, r Runner) error {
 	defer os.RemoveAll(tmp)
 	bin := filepath.Join(tmp, "bootstrap")
 
-	out, err := r.Run(buildEnv(), "build", "-trimpath", "-buildvcs=false", "-tags", "lambda.norpc",
+	out, err := r.Run(root, buildEnv(), "build", "-trimpath", "-buildvcs=false", "-tags", "lambda.norpc",
 		"-ldflags=-s -w -buildid=", "-o", bin, "./rdk-managed/lambda/"+name)
 	if err != nil {
-		return fmt.Errorf("go build failed: %v\n%s", err, strings.TrimRight(string(out), "\n"))
+		msg := "go build failed:\n" + strings.TrimSpace(err.Error())
+		if o := strings.TrimSpace(string(out)); o != "" {
+			msg += "\n" + o
+		}
+		return errors.New(msg)
 	}
 	data, err := os.ReadFile(bin)
 	if err != nil {

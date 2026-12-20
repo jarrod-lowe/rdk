@@ -105,29 +105,3 @@ func comparePre(a, b string) int {
 	}
 	return strings.Compare(a, b)
 }
-
-// parseRequires reads the require directives of a go.mod: module path to
-// version, in both the single-line and the block form. It does not need to be
-// a full parser: `go mod tidy -diff` has already vouched for the file.
-func parseRequires(gomod []byte) map[string]string {
-	reqs := map[string]string{}
-	inBlock := false
-	for _, line := range strings.Split(string(gomod), "\n") {
-		line, _, _ = strings.Cut(line, "//")
-		f := strings.Fields(line)
-		if len(f) == 0 {
-			continue
-		}
-		switch {
-		case inBlock && f[0] == ")":
-			inBlock = false
-		case inBlock && len(f) >= 2:
-			reqs[f[0]] = f[1]
-		case f[0] == "require" && len(f) >= 2 && f[1] == "(":
-			inBlock = true
-		case f[0] == "require" && len(f) >= 3:
-			reqs[f[1]] = f[2]
-		}
-	}
-	return reqs
-}

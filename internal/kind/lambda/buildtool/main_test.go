@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -18,24 +19,65 @@ import (
 type fakeRunner struct {
 	calls [][]string
 	envs  [][]string
+	dirs  []string
+
+	// gomod is what `go env GOMOD` answers; runIn defaults it to root/go.mod.
+	gomod    string
+	noModule bool
 	// tidyOut and tidyErr are what `go mod tidy -diff` answers.
 	tidyOut string
 	tidyErr error
+	// versions overrides what `go list -m` reports per module; "" means the
+	// module is not in the build list. replaces reports a replace directive.
+	versions map[string]string
+	replaces map[string]replaceInfo
+	listErr  error
 	// buildErr maps a lambda package path suffix to a failure.
 	buildErr map[string]error
 }
 
-func (f *fakeRunner) Run(env []string, args ...string) ([]byte, error) {
+func (f *fakeRunner) Run(dir string, env []string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, args)
 	f.envs = append(f.envs, env)
+	f.dirs = append(f.dirs, dir)
 	switch {
+	case args[0] == "env":
+		if f.noModule {
+			return []byte("\n"), nil
+		}
+		return []byte(f.gomod + "\n"), nil
 	case len(args) >= 2 && args[0] == "mod" && args[1] == "tidy":
 		return []byte(f.tidyOut), f.tidyErr
-	case len(args) > 0 && args[0] == "build":
+	case args[0] == "list":
+		var out []byte
+		for _, path := range args[4:] {
+			m := listedModule{Path: path}
+			v, over := f.versions[path]
+			if !over {
+				for _, p := range pinned {
+					if p.Path == path {
+						v = p.Version
+					}
+				}
+			}
+			if v == "" {
+				m.Error = &struct{ Err string }{"module not a known dependency"}
+			}
+			m.Version = v
+			if r, ok := f.replaces[path]; ok {
+				r := r
+				m.Replace = &r
+			}
+			b, _ := json.MarshalIndent(m, "", "\t")
+			out = append(out, b...)
+			out = append(out, '\n')
+		}
+		return out, f.listErr
+	case args[0] == "build":
 		target := args[len(args)-1]
 		for suffix, err := range f.buildErr {
 			if strings.HasSuffix(target, suffix) {
-				return []byte("compile output for " + suffix + "\n"), err
+				return nil, err
 			}
 		}
 		for i, a := range args {
@@ -49,25 +91,15 @@ func (f *fakeRunner) Run(env []string, args ...string) ([]byte, error) {
 	return nil, nil
 }
 
-func goModWith(versions map[string]string) string {
-	var b strings.Builder
-	b.WriteString("module example.com/p\n\ngo 1.26\n\nrequire (\n")
-	for _, p := range pinned {
-		v := p.Version
-		if o, ok := versions[p.Path]; ok {
-			v = o
-		}
-		b.WriteString("\t" + p.Path + " " + v + "\n")
-	}
-	b.WriteString(")\n")
-	return b.String()
-}
-
-// repo makes a repo root holding a go.mod and one directory per named Lambda.
-func repo(t *testing.T, gomod string, lambdas ...string) string {
+// repo makes a module root holding a go.mod, an rdk-managed/ and one
+// directory per named Lambda.
+func repo(t *testing.T, lambdas ...string) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(gomod), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "rdk-managed"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range lambdas {
@@ -78,10 +110,24 @@ func repo(t *testing.T, gomod string, lambdas ...string) string {
 	return root
 }
 
-func runIn(root string, r Runner, args ...string) (int, string, string) {
+func runIn(root string, f *fakeRunner, args ...string) (int, string, string) {
+	if f.gomod == "" {
+		f.gomod = filepath.Join(root, "go.mod")
+	}
 	var out, errb bytes.Buffer
-	code := run(args, &out, &errb, r, root)
+	code := run(args, &out, &errb, f)
 	return code, out.String(), errb.String()
+}
+
+// lastEnv is the effective value of an environment variable: the last entry.
+func lastEnv(env []string, key string) string {
+	v := ""
+	for _, e := range env {
+		if strings.HasPrefix(e, key+"=") {
+			v = strings.TrimPrefix(e, key+"=")
+		}
+	}
+	return v
 }
 
 func TestCompareVersions(t *testing.T) {
@@ -121,31 +167,6 @@ func TestCompareVersions(t *testing.T) {
 		if _, err := compareVersions(bad, "v1.0.0"); err == nil {
 			t.Errorf("compareVersions(%q, ...) accepted a malformed version", bad)
 		}
-	}
-}
-
-func TestParseRequires(t *testing.T) {
-	gomod := `module example.com/p
-
-go 1.26
-
-require example.com/single v1.0.0
-
-require (
-	example.com/a v1.2.3
-	example.com/b v0.4.5 // indirect
-	// example.com/commented v9.9.9
-)
-
-replace example.com/a => ../a
-`
-	want := map[string]string{
-		"example.com/single": "v1.0.0",
-		"example.com/a":      "v1.2.3",
-		"example.com/b":      "v0.4.5",
-	}
-	if got := parseRequires([]byte(gomod)); !reflect.DeepEqual(got, want) {
-		t.Errorf("parseRequires = %v, want %v", got, want)
 	}
 }
 
@@ -205,26 +226,44 @@ func TestZipIsMinimalAndReproducible(t *testing.T) {
 }
 
 func TestBuildsEachLambdaInOrder(t *testing.T) {
-	root := repo(t, goModWith(nil), "zeta", "alpha")
+	root := repo(t, "zeta", "alpha")
 	// A stray file in the directory is not a Lambda.
 	if err := os.WriteFile(filepath.Join(root, "rdk-managed", "lambda", "README"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GOFLAGS", "-tags=custom")
 	f := &fakeRunner{}
 	code, _, stderr := runIn(root, f)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr)
 	}
 
-	if len(f.calls) != 3 {
-		t.Fatalf("go ran %d times, want 3 (tidy, alpha, zeta): %v", len(f.calls), f.calls)
+	if len(f.calls) != 5 {
+		t.Fatalf("go ran %d times, want 5 (env, tidy, list, alpha, zeta): %v", len(f.calls), f.calls)
 	}
-	if want := []string{"mod", "tidy", "-diff"}; !reflect.DeepEqual(f.calls[0], want) {
+	if want := []string{"env", "GOMOD"}; !reflect.DeepEqual(f.calls[0], want) {
 		t.Errorf("first call = %v, want %v", f.calls[0], want)
 	}
+	if want := []string{"mod", "tidy", "-diff"}; !reflect.DeepEqual(f.calls[1], want) {
+		t.Errorf("second call = %v, want %v", f.calls[1], want)
+	}
+	if f.calls[2][0] != "list" {
+		t.Errorf("third call = %v, want go list", f.calls[2])
+	}
+	for i, d := range f.dirs[1:] {
+		if d != root {
+			t.Errorf("call %v ran in %q, want the module root %q", f.calls[i+1], d, root)
+		}
+	}
+	// Every call sees the same pinned module graph and toolchain settings.
+	for i, env := range f.envs {
+		for k, v := range map[string]string{"GOWORK": "off", "GOFLAGS": "-mod=readonly"} {
+			if lastEnv(env, k) != v {
+				t.Errorf("call %v: %s = %q, want %q", f.calls[i], k, lastEnv(env, k), v)
+			}
+		}
+	}
 	for i, name := range []string{"alpha", "zeta"} {
-		got := append([]string{}, f.calls[i+1]...)
+		got := append([]string{}, f.calls[i+3]...)
 		if len(got) != 9 || got[6] != "-o" || filepath.Base(got[7]) != "bootstrap" {
 			t.Fatalf("build argv = %q", got)
 		}
@@ -237,26 +276,14 @@ func TestBuildsEachLambdaInOrder(t *testing.T) {
 		if _, err := os.Stat(tmp); err == nil {
 			t.Errorf("temporary build dir %s was not removed", tmp)
 		}
-
-		env := f.envs[i+1]
-		last := func(key string) string {
-			v := ""
-			for _, e := range env {
-				if strings.HasPrefix(e, key+"=") {
-					v = strings.TrimPrefix(e, key+"=")
-				}
+		env := f.envs[i+3]
+		for k, v := range map[string]string{
+			"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "0",
+			"GOARM64": "v8.0", "GOEXPERIMENT": "", "GOFIPS140": "off",
+		} {
+			if lastEnv(env, k) != v {
+				t.Errorf("env %s = %q, want %q", k, lastEnv(env, k), v)
 			}
-			return v
-		}
-		for k, v := range map[string]string{"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "0"} {
-			if last(k) != v {
-				t.Errorf("env %s = %q, want %q", k, last(k), v)
-			}
-		}
-		// go.mod must never be edited by a build, whatever the user's GOFLAGS
-		// say; their other flags survive.
-		if fl := last("GOFLAGS"); fl != "-tags=custom -mod=readonly" {
-			t.Errorf("GOFLAGS = %q, want the user's flags then -mod=readonly", fl)
 		}
 
 		zb, err := os.ReadFile(filepath.Join(root, ".rdk", "build", name+".zip"))
@@ -280,21 +307,136 @@ func TestBuildsEachLambdaInOrder(t *testing.T) {
 	}
 }
 
-func TestUntidyModuleStopsTheBuild(t *testing.T) {
-	root := repo(t, goModWith(nil), "alpha")
-	f := &fakeRunner{tidyOut: "--- go.mod\n+++ go.mod.tidy\n+\trequire x v1\n", tidyErr: errors.New("exit status 1")}
+// The user's environment must not change the binary: their GOARM64, GOFLAGS
+// and so on are overridden, not appended to.
+func TestUserEnvironmentCannotChangeTheBuild(t *testing.T) {
+	t.Setenv("GOFLAGS", "-race -mod=mod")
+	t.Setenv("GOARM64", "v9.0")
+	t.Setenv("GOEXPERIMENT", "nogreenteagc")
+	t.Setenv("GOFIPS140", "latest")
+	t.Setenv("GOWORK", "/elsewhere/go.work")
+	t.Setenv("GOARCH", "amd64")
+	root := repo(t, "alpha")
+	f := &fakeRunner{}
+	if code, _, stderr := runIn(root, f); code != 0 {
+		t.Fatalf("exit = %d: %s", code, stderr)
+	}
+	if len(f.envs) == 0 {
+		t.Fatal("go never ran")
+	}
+	for i, env := range f.envs {
+		for k, v := range map[string]string{
+			"GOFLAGS": "-mod=readonly", "GOARM64": "v8.0", "GOEXPERIMENT": "",
+			"GOFIPS140": "off", "GOWORK": "off",
+		} {
+			if lastEnv(env, k) != v {
+				t.Errorf("call %v: %s = %q, want %q", f.calls[i], k, lastEnv(env, k), v)
+			}
+		}
+	}
+	if got := lastEnv(f.envs[len(f.envs)-1], "GOARCH"); got != "arm64" {
+		t.Errorf("GOARCH = %q, want arm64", got)
+	}
+}
+
+func TestOutsideAModuleIsAnError(t *testing.T) {
+	for name, f := range map[string]*fakeRunner{
+		"no go.mod":  {noModule: true},
+		"/dev/null":  {gomod: os.DevNull},
+		"go missing": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := repo(t, "alpha")
+			var fr Runner = f
+			var out, errb bytes.Buffer
+			var code int
+			if f == nil {
+				fr = &failingRunner{errors.New("exec: go: not found")}
+			}
+			code = run(nil, &out, &errb, fr)
+			_ = root
+			if code != 1 {
+				t.Fatalf("exit = %d, want 1", code)
+			}
+			if !strings.Contains(errb.String(), "not inside a Go module") && f != nil {
+				t.Errorf("stderr = %q", errb.String())
+			}
+			if f == nil && !strings.Contains(errb.String(), "not found") {
+				t.Errorf("stderr lacks the underlying error: %q", errb.String())
+			}
+			if f != nil && len(f.calls) != 1 {
+				t.Errorf("go ran %d times, want only the GOMOD lookup", len(f.calls))
+			}
+		})
+	}
+}
+
+type failingRunner struct{ err error }
+
+func (r *failingRunner) Run(string, []string, ...string) ([]byte, error) { return nil, r.err }
+
+// Silently building nothing would let CI go on to deploy stale zips.
+func TestMissingRdkManagedIsAnError(t *testing.T) {
+	root := repo(t)
+	if err := os.Remove(filepath.Join(root, "rdk-managed")); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{}
 	code, _, stderr := runIn(root, f)
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1", code)
 	}
-	if len(f.calls) != 1 {
-		t.Errorf("go ran %d times, want only the tidy check: %v", len(f.calls), f.calls)
+	if !strings.Contains(stderr, "no rdk-managed/ at "+root) || !strings.Contains(stderr, "rdk apply") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestHiddenAndUnderscoreDirsAreNotLambdas(t *testing.T) {
+	root := repo(t, "alpha", ".git", "_scratch")
+	f := &fakeRunner{}
+	if code, _, stderr := runIn(root, f); code != 0 {
+		t.Fatalf("exit = %d: %s", code, stderr)
+	}
+	builds := 0
+	for _, c := range f.calls {
+		if c[0] == "build" {
+			builds++
+			if !strings.HasSuffix(c[len(c)-1], "/alpha") {
+				t.Errorf("built %v", c)
+			}
+		}
+	}
+	if builds != 1 {
+		t.Errorf("built %d Lambdas, want 1", builds)
+	}
+}
+
+func TestUntidyModuleStopsTheBuild(t *testing.T) {
+	root := repo(t, "alpha")
+	f := &fakeRunner{
+		tidyOut: "diff current/go.mod tidy/go.mod\n--- current/go.mod\n+++ tidy/go.mod\n+\trequire x v1\n\ndiff current/go.sum tidy/go.sum\n--- current/go.sum\n+++ tidy/go.sum\n+SUMLINE x v1 h1:abc\n",
+		tidyErr: errors.New("exit status 1"),
+	}
+	code, _, stderr := runIn(root, f)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	for _, c := range f.calls {
+		if c[0] == "build" || c[0] == "list" {
+			t.Errorf("go ran %v after a failed tidy check", c)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(root, ".rdk", "build")); err == nil {
 		t.Error("a build directory was created although nothing was built")
 	}
 	if !strings.Contains(stderr, "+\trequire x v1") {
-		t.Errorf("the diff is missing from the message:\n%s", stderr)
+		t.Errorf("the go.mod diff is missing from the message:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "SUMLINE") {
+		t.Errorf("go.sum hunks should be summarised, not printed:\n%s", stderr)
+	}
+	if !strings.Contains(stderr, "go.sum also needs updating") {
+		t.Errorf("message does not say go.sum needs updating:\n%s", stderr)
 	}
 	var gets []string
 	for _, p := range pinned {
@@ -308,64 +450,104 @@ func TestUntidyModuleStopsTheBuild(t *testing.T) {
 	}
 }
 
-func TestTidyThatCannotRunStopsTheBuildToo(t *testing.T) {
-	root := repo(t, goModWith(nil), "alpha")
-	f := &fakeRunner{tidyErr: errors.New("exec: go: not found")}
-	code, _, stderr := runIn(root, f)
-	if code != 1 || len(f.calls) != 1 {
-		t.Fatalf("exit = %d with %d calls, want 1 and only the tidy check", code, len(f.calls))
-	}
-	if !strings.Contains(stderr, "not found") {
-		t.Errorf("the underlying error is lost:\n%s", stderr)
-	}
-}
-
-func TestTooOldDependencyIsNamed(t *testing.T) {
-	old := pinned[0]
-	root := repo(t, goModWith(map[string]string{old.Path: "v0.0.1"}), "alpha")
-	f := &fakeRunner{}
+// With no diff, the generated code is not to blame: go itself failed, and the
+// pinned go get remedy would mislead.
+func TestTidyFailureWithoutADiffIsNotBlamedOnGeneratedCode(t *testing.T) {
+	root := repo(t, "alpha")
+	f := &fakeRunner{tidyErr: errors.New("go: example.com/nope@v1.0.0: reading example.com/nope: unrecognized import path")}
 	code, _, stderr := runIn(root, f)
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1", code)
 	}
-	if len(f.calls) != 1 {
-		t.Errorf("go ran %d times, want only the tidy check", len(f.calls))
-	}
-	for _, want := range []string{old.Path, "v0.0.1", old.Version} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("message lacks %q:\n%s", want, stderr)
+	for _, c := range f.calls {
+		if c[0] == "build" || c[0] == "list" {
+			t.Errorf("go ran %v after a failed tidy check", c)
 		}
+	}
+	if !strings.Contains(stderr, "go mod tidy -diff failed:") || !strings.Contains(stderr, "unrecognized import path") {
+		t.Errorf("message lacks go's own error:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "go get") {
+		t.Errorf("a go get remedy was offered for a failure that is not about the pinned modules:\n%s", stderr)
+	}
+}
+
+func TestEveryProblemIsReportedInOneRun(t *testing.T) {
+	root := repo(t, "alpha")
+	a, b, c := pinned[0], pinned[1], pinned[2]
+	f := &fakeRunner{versions: map[string]string{a.Path: "v0.0.1", b.Path: "", c.Path: "v0.0.2"}}
+	code, _, stderr := runIn(root, f)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	for _, c := range f.calls {
+		if c[0] == "build" {
+			t.Errorf("built despite a bad go.mod: %v", c)
+		}
+	}
+	for _, p := range []pin{a, b, c} {
+		if !strings.Contains(stderr, p.Path) {
+			t.Errorf("message does not name %s:\n%s", p.Path, stderr)
+		}
+	}
+	if !strings.Contains(stderr, "v0.0.1") || !strings.Contains(stderr, a.Version) {
+		t.Errorf("message lacks the found and wanted versions:\n%s", stderr)
+	}
+	var gets []string
+	for _, p := range pinned {
+		gets = append(gets, p.Path+"@"+p.Version)
+	}
+	if strings.Count(stderr, "go get ") != 1 || !strings.Contains(stderr, "go get "+strings.Join(gets, " ")) {
+		t.Errorf("want exactly one go get with every pinned module:\n%s", stderr)
 	}
 }
 
 func TestNewerDependencyIsAccepted(t *testing.T) {
-	root := repo(t, goModWith(map[string]string{pinned[0].Path: "v99.0.0"}), "alpha")
-	if code, _, stderr := runIn(root, &fakeRunner{}); code != 0 {
+	root := repo(t, "alpha")
+	f := &fakeRunner{versions: map[string]string{pinned[0].Path: "v99.0.0"}}
+	if code, _, stderr := runIn(root, f); code != 0 {
 		t.Fatalf("exit = %d: %s", code, stderr)
 	}
 }
 
-func TestMissingDependencyIsNamed(t *testing.T) {
-	root := repo(t, "module example.com/p\n\ngo 1.26\n", "alpha")
-	code, _, stderr := runIn(root, &fakeRunner{})
-	if code != 1 || !strings.Contains(stderr, pinned[0].Path) {
-		t.Fatalf("exit = %d, stderr: %s", code, stderr)
-	}
-}
-
-func TestBuildFailureNamesTheLambda(t *testing.T) {
-	root := repo(t, goModWith(nil), "alpha", "zeta")
-	f := &fakeRunner{buildErr: map[string]error{"alpha": errors.New("exit status 1")}}
+// A replace directive decides what is really built, so the check must look
+// at the selected version, not at what go.mod requires.
+func TestReplaceDowngradeIsCaught(t *testing.T) {
+	root := repo(t, "alpha")
+	p := pinned[0]
+	f := &fakeRunner{replaces: map[string]replaceInfo{p.Path: {Path: p.Path, Version: "v1.47.0"}}}
 	code, _, stderr := runIn(root, f)
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1", code)
 	}
-	first := strings.SplitN(stderr, "\n", 2)[0]
-	if !strings.Contains(first, "alpha") || !strings.Contains(first, "exit status 1") {
-		t.Errorf("first line does not name the Lambda and the failure: %q", first)
+	if !strings.Contains(stderr, p.Path) || !strings.Contains(stderr, "v1.47.0") {
+		t.Errorf("message does not name the replaced version:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "compile output for alpha") {
-		t.Errorf("the go build output is lost:\n%s", stderr)
+}
+
+func TestLocalReplaceIsSkippedWithANote(t *testing.T) {
+	root := repo(t, "alpha")
+	p := pinned[0]
+	f := &fakeRunner{replaces: map[string]replaceInfo{p.Path: {Path: "../fork"}}, versions: map[string]string{p.Path: "v0.0.1"}}
+	code, stdout, stderr := runIn(root, f)
+	if code != 0 {
+		t.Fatalf("exit = %d: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, p.Path) || !strings.Contains(stdout, "../fork") {
+		t.Errorf("no note about the local replace on stdout: %q", stdout)
+	}
+}
+
+func TestBuildFailureNamesTheLambda(t *testing.T) {
+	root := repo(t, "alpha", "zeta")
+	f := &fakeRunner{buildErr: map[string]error{"alpha": errors.New("rdk-managed/lambda/alpha/main.go:3:1: syntax error")}}
+	code, _, stderr := runIn(root, f)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	want := "build: lambda alpha: go build failed:\nrdk-managed/lambda/alpha/main.go:3:1: syntax error\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".rdk", "build", "alpha.zip")); err == nil {
 		t.Error("a zip was written for the Lambda that failed to build")
@@ -373,7 +555,7 @@ func TestBuildFailureNamesTheLambda(t *testing.T) {
 }
 
 func TestFailedBuildLeavesTheOldZip(t *testing.T) {
-	root := repo(t, goModWith(nil), "alpha")
+	root := repo(t, "alpha")
 	zp := filepath.Join(root, ".rdk", "build", "alpha.zip")
 	if err := os.MkdirAll(filepath.Dir(zp), 0o755); err != nil {
 		t.Fatal(err)
@@ -391,14 +573,14 @@ func TestFailedBuildLeavesTheOldZip(t *testing.T) {
 }
 
 func TestNoLambdasIsNotAnError(t *testing.T) {
-	root := repo(t, goModWith(nil))
+	root := repo(t)
 	f := &fakeRunner{}
 	code, stdout, _ := runIn(root, f)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
-	if len(f.calls) != 0 {
-		t.Errorf("go ran with nothing to build: %v", f.calls)
+	if len(f.calls) != 1 {
+		t.Errorf("go ran beyond the GOMOD lookup with nothing to build: %v", f.calls)
 	}
 	if !strings.Contains(stdout, "no Lambdas") {
 		t.Errorf("stdout does not say there was nothing to build: %q", stdout)
@@ -406,7 +588,7 @@ func TestNoLambdasIsNotAnError(t *testing.T) {
 }
 
 func TestArgumentsAreRejected(t *testing.T) {
-	root := repo(t, goModWith(nil), "alpha")
+	root := repo(t, "alpha")
 	f := &fakeRunner{}
 	code, _, stderr := runIn(root, f, "--oops")
 	if code != 2 || len(f.calls) != 0 || !strings.Contains(stderr, "usage") {
