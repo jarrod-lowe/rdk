@@ -65,7 +65,8 @@
     "otellambda",
     "repofs",
     "tfjson",
-    "AWSX"
+    "AWSX",
+    "xrayconfig"
   ],
   "flagWords": [],
   "ignorePaths": [

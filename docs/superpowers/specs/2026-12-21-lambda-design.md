@@ -218,8 +218,21 @@ pins that ARN and the dependency versions, and confirms with a real deploy
 to a sandbox account that a trace arrives. The module turns on active
 tracing and grants the role write access to X-Ray.
 
-Pinned from Task 1's research on 2026-12-21. These are provisional until the
-sandbox deploy confirms them.
+Pinned and confirmed by Task 1 on 2026-12-21. A throwaway `provided.al2023`
+arm64 function, built with exactly these versions and given this layer, was
+deployed to the sandbox account in `ap-southeast-2` and invoked twice. Each
+invocation produced a trace in X-Ray containing the handler's child span,
+linked to Lambda's own function segments. Each also wrote a JSON log line to
+CloudWatch with the request id and the matching trace id. The layer's default
+collector configuration (`/opt/collector-config/config.yaml`) needed no
+environment variables or extra setup. The probe's resources were deleted
+afterwards.
+
+`lambdaruntime` should use `otellambda/xrayconfig` (same module version), which
+was what the probe used. Its `NewTracerProvider` exports OTLP to the layer's
+local collector with X-Ray-compatible trace ids, and its
+`WithRecommendedOptions` wires the tracer provider and the X-Ray propagator
+into `otellambda.InstrumentHandler`.
 
 - **Layer:**
   `arn:aws:lambda:<region>:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4`.
