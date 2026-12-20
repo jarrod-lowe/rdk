@@ -1,0 +1,260 @@
+# Lambda — the first resource deployed end to end
+
+**Status:** draft design, for review.
+
+## Problem
+
+DD-11 step 2: a Lambda kind, with its own module and a seeded Go handler behind
+an interface, that a developer can deploy to one environment by running
+`terraform apply` by hand. PR-1 proved that a definition becomes a deterministic
+tree, but `s3-bucket` has no code in it. This PR proves that a definition
+becomes something you can deploy and run: definition, then generated code and
+Terraform, then build, then deploy, then invoke.
+
+Three existing decisions constrain the shape:
+
+- **DD-8.** `rdk apply` is pure, local and offline. It cannot run `go build`.
+- **DD-3.** The generated entrypoint lives in the managed directory and calls
+  into a user-owned package that rdk seeds once and never rewrites. The
+  contract is a Go interface, so a contract change is a compile error in the
+  user's file.
+- **DD-1.** Output is deterministic. The built artifact should be too, or
+  Terraform redeploys the function on every run.
+
+## Decisions taken in review
+
+| Question | Decision |
+|---|---|
+| What builds the handler | A separate build step that `rdk apply` generates, run by hand in this PR and by the DD-8 pipeline in PR-4. Terraform only takes the zip and its hash. |
+| Where `go.mod` comes from | `rdk init` seeds it once, following DD-3: absent → seed, present → never touch. `rdk apply` reads the module path from it. |
+| The module path when seeding | `rdk init --module <path>`. If omitted, it comes from `git remote get-url origin`. With neither, init fails with a diagnostic asking for `--module`. |
+| Where user code lives | `handlers/<name>/`, one package per Lambda. |
+| The contract | Managed code in `rdk-managed/` sets up logging and tracing, starts the Lambda runtime, and calls into the user's code. The definition names the input and output types. They may be AWS types or the user's own, and a user type is seeded if it is missing. Later, connections supply the types they need, often AWS ones. |
+| How types are written in YAML | A structured mapping (`{ aws: S3Event }` or `{ type: ResizeRequest }`), in the same spirit as DD-12 references. There is no string grammar. |
+| Whether a user type "already exists" | Decided per file: `handlers/<name>/<snake_type>.go` is seeded only if that file is absent. rdk never parses user Go code. |
+| How the AWS Lambda dependency reaches `go.mod` | rdk never edits `go.mod` after seeding. The build step runs `go mod tidy -diff`, which writes nothing, and fails with "run `go mod tidy`" if anything is missing. |
+| Observability | JSON `slog` and OpenTelemetry tracing, set up by the managed code. It is fixed in this PR and meant to become configurable later. |
+
+## Goals
+
+- A `kind: lambda` definition, after `rdk apply`, the build step and
+  `terraform apply`, gives a working function that can be invoked, with the
+  user's handler running in it.
+- Running the build twice on the same source and toolchain gives
+  byte-identical zips, so a rebuild with no changes plans no change.
+- The user owns everything outside `rdk-managed/`: `go.mod`, `go.sum` and
+  `handlers/`. rdk creates those files once and never writes them again.
+- If the contract changes, the compile error lands in the user's file, not in
+  managed code.
+
+## Non-goals
+
+- Triggers and connections (PR-3). A Lambda in this PR is invoked directly.
+- Multiple environments, naming policy, and the pipeline (PR-3 and PR-4).
+- Configurable observability. That comes later, as a policy value (DD-7).
+- Any language other than Go (DD-11).
+- Deleting a removed Lambda's handler directory. rdk warns and leaves it
+  (DD-3).
+
+## Design
+
+### The definition
+
+```yaml
+kind: lambda
+name: thumbnailer
+description: Resizes uploaded images into thumbnails
+input:  { type: ResizeRequest }   # or { aws: S3Event }
+output: { type: ResizeResult }
+memory_mb: 256          # optional, default 128
+timeout_seconds: 30     # optional, default 10
+```
+
+- `input` and `output` are required. A type reference has exactly one key:
+  - `aws` names an entry in a curated table that rdk owns, mapping a name to a
+    Go import path and type (for example, `S3Event` maps to
+    `github.com/aws/aws-lambda-go/events` `S3Event`). An unknown name is a
+    field-level diagnostic that lists the known names.
+  - `type` is a Go identifier, exported, for a type the user owns in
+    `handlers/<name>/`.
+
+  The starting AWS table is small: `S3Event`, `SQSEvent`, `SNSEvent`,
+  `EventBridgeEvent`, `APIGatewayV2HTTPRequest` and
+  `APIGatewayV2HTTPResponse`. Connections in PR-3 grow it.
+- `memory_mb` and `timeout_seconds` are integers with Lambda's own bounds
+  (128–10240 and 1–900), checked at parse time.
+- The runtime is `provided.al2023` on `arm64`, and neither is configurable in
+  this PR.
+
+### Spine changes to support it
+
+- **schema** gains two field types:
+  - `IntType`, with optional bounds;
+  - `TypeRefType`, a one-key mapping that is validated as described above.
+- **parse** validates the new types with the same field-level diagnostics as
+  existing fields, under new codes (`field-not-int`, `int-out-of-range`,
+  `bad-type-ref`, `unknown-aws-type`), each documented in `docs/errors.md`.
+- **apply** gains two things:
+  1. Seeding during apply, through the existing `Store.Seed`: create once and
+     never overwrite. Today only `rdk init` seeds.
+  2. Reading the module path from `go.mod`, using `golang.org/x/mod/modfile`
+     rather than hand-parsing. A missing or unparsable `go.mod` is a
+     diagnostic with the hint `rdk init --module <path>` or
+     `go mod init <path>`.
+- **init** gains `--module` and the seeded `go.mod`. Its `go` directive is the
+  Go version rdk itself was built with, following DD-17's "track the current
+  toolchain".
+
+### What `rdk apply` produces
+
+```text
+go.mod                                  # seeded by rdk init; user-owned
+handlers/thumbnailer/                   # seeded by rdk apply, file by file; user-owned
+├── handler.go                          #   New + Handle, returning a "not implemented" error
+├── resize_request.go                   #   type ResizeRequest struct{}  (one file per user type)
+└── resize_result.go
+rdk-managed/
+├── lambdaruntime/                      # Go package, embedded in rdk: logging, tracing, Start
+├── lambda/thumbnailer/main.go          # package main: names the types, calls Start
+├── build/main.go                       # the build step: go run ./rdk-managed/build
+└── terraform/
+    ├── main.tf.json                    # module "thumbnailer" { source = "./modules/lambda", ... }
+    └── modules/lambda/                 # function, role, log group, tracing
+```
+
+Because the managed directory and `handlers/` are in the same Go module as the
+user's code, imports just work. `go vet ./...` and `go test ./...` in the
+user's repo also cover the managed code, which is what we want.
+
+### The contract
+
+`rdk-managed/lambdaruntime` (generated, so it is replaced on every apply):
+
+```go
+type Handler[In, Out any] interface {
+	Handle(ctx context.Context, in In) (Out, error)
+}
+
+// Start sets up slog and OpenTelemetry, calls newHandler once per cold
+// start, then serves invocations through it.
+func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error))
+```
+
+The generated `main.go` names the types from the definition, so the generated
+code never has to discover them from user code:
+
+```go
+func main() {
+	lambdaruntime.Start(func(ctx context.Context) (lambdaruntime.Handler[thumbnailer.ResizeRequest, thumbnailer.ResizeResult], error) {
+		return thumbnailer.New(ctx)
+	})
+}
+```
+
+The seeded `handlers/thumbnailer/handler.go` (user-owned from then on):
+
+```go
+// The compiler checks this line against the types in rdk/thumbnailer.yaml.
+// If you change input or output there, this is where the error appears.
+var _ lambdaruntime.Handler[ResizeRequest, ResizeResult] = (*Handler)(nil)
+
+type Handler struct{}
+
+// New runs once per cold start: create SDK clients and read config here.
+func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
+
+func (h *Handler) Handle(ctx context.Context, in ResizeRequest) (ResizeResult, error) {
+	return ResizeResult{}, errors.New("thumbnailer: not implemented")
+}
+```
+
+The `var _` assertion carries DD-3's requirement into the user's own file. If
+the user deletes it, the error moves to the generated `main.go`, which is
+still a compile error, just in a worse place.
+
+### Observability
+
+`Start` sets up the following before the first invocation:
+
+- **Logging:** a JSON `slog` handler on stdout as the default logger. Every
+  record carries the request id and the trace id, using the logger from the
+  context.
+- **Tracing:** an OpenTelemetry tracer provider, with the Lambda
+  instrumentation wrapping each invocation in a span and the span placed in
+  `ctx`. User code adds child spans with the ordinary OpenTelemetry API.
+
+**Open: the export path.** There are two candidates:
+
+1. The AWS Distro for OpenTelemetry (ADOT) Lambda layer, which runs a
+   collector extension. Its layer ARN is region-specific and has to be pinned.
+2. Direct OTLP export from the function to X-Ray's OTLP endpoint. This needs
+   no layer, but has to be confirmed as supported.
+
+The plan's first task confirms which works and pins it. Either way, the module
+turns on active tracing and grants the role write access to X-Ray.
+
+### The build step
+
+`go run ./rdk-managed/build` is a generated Go program that uses only the
+standard library. Being Go, it is cross-platform and needs no `zip` tool. It:
+
+1. Runs `go mod tidy -diff`. Any output means `go.mod` is missing something,
+   so it stops and tells you to run `go mod tidy`.
+2. For each Lambda, builds with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build
+   -trimpath -buildvcs=false -tags lambda.norpc -ldflags="-s -w -buildid="`,
+   writing a binary named `bootstrap`.
+3. Zips it with `archive/zip`, using a fixed modification time and fixed
+   permissions, into `.rdk/build/<name>.zip`. `.rdk/` is already rdk's
+   self-ignoring directory, so build output never reaches git.
+
+The Terraform reads the zip with `filename` and
+`source_code_hash = filebase64sha256(...)`. Same source plus same toolchain
+gives the same zip, which means no redeploy.
+
+### The Terraform module
+
+`modules/lambda` creates:
+
+- the function (`provided.al2023`, `arm64`, active tracing);
+- an execution role, with basic execution and X-Ray write permissions;
+- a CloudWatch log group with an explicit retention period. It is created by
+  Terraform, not implicitly by Lambda, so `terraform destroy` removes it too.
+
+Module inputs: `name`, `description`, `memory_mb`, `timeout_seconds`, and
+`zip_path`. rdk emits the expression that points `zip_path` at
+`.rdk/build/<name>.zip`, and DD-12 allows rdk-emitted expressions. Outputs:
+the function's ARN and name, ready for PR-3's references.
+
+### Handler directories with no definition
+
+On apply, any `handlers/<dir>/` with no matching Lambda definition gets a
+warning diagnostic (`orphaned-handler`) and is left in place, as DD-3
+prefers.
+
+## Testing
+
+- **Golden:** a new `testdata/golden/lambda` case, covering the generated
+  `main.go`, the runtime package, the build program and the Terraform. The
+  test also checks the seeded files and that a second apply changes nothing.
+- **Seeding:** existing files are never overwritten, one file is seeded per
+  user type, and an AWS type seeds nothing.
+- **Compile:** the golden output plus the seeded handlers are built with
+  `go build ./...` against real dependencies. Like `TestTerraformValidate`,
+  this needs the network, so it is a smoke test run locally and in CI.
+- **Build reproducibility:** the build runs twice and the two zips must be
+  byte-identical.
+- **Terraform:** `TestTerraformValidate` covers the new module. CI already
+  installs OpenTofu.
+- **Deploying by hand:** the PR's evidence is a real `terraform apply` into a
+  sandbox account, then `aws lambda invoke` returning the stub's error,
+  followed by a trace in X-Ray and a JSON log line in CloudWatch.
+
+## Open questions
+
+1. The OpenTelemetry export path: ADOT layer or direct OTLP (see
+   Observability).
+2. Whether `output` should be optional, for handlers that return nothing (for
+   example, scheduled jobs). The draft makes it required, and adding an
+   optional form later is backwards-compatible.
+3. The log group's retention. The draft uses a fixed 30 days until policy
+   (DD-7) can supply a value.
