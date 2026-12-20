@@ -84,6 +84,29 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 	}
 
 	if err := store.Materialize(ManagedDir, set); err != nil {
+		if seedPath, ok := repofs.SeedPath(err); ok {
+			// Checked first: a seed failure can wrap ErrUnsafePath, which the
+			// branch below would name as ManagedDir's problem. Seeds are
+			// created under the lock, before anything is published, so the
+			// hint can promise rdk-managed/ is as it was; seeds created before
+			// the failing one are the user's and stay, and a re-run skips them.
+			d := diag.Diagnostic{
+				File:    seedPath,
+				Summary: "cannot create this file",
+				Hint:    "check permissions and free space, then re-run; " + ManagedDir + "/ was not changed",
+			}
+			switch {
+			case errors.Is(err, repofs.ErrUnsafePath):
+				d.Code = diag.CodeUnsafePath
+				d.Hint = "remove the symlink named above, then re-run; " + ManagedDir + "/ was not changed"
+			case errors.Is(err, repofs.ErrSeedTarget):
+				d.Code = diag.CodeSeedNotAFile
+				d.Hint = "remove or rename it, then re-run; " + ManagedDir + "/ was not changed"
+			default:
+				d.Code = diag.CodeSeedFailed
+			}
+			return Result{}, diag.Wrap(err, d)
+		}
 		if errors.Is(err, repofs.ErrUnsafePath) {
 			// Named for completeness with Store's contract: ManagedDir is a
 			// constant single path component today, so this cannot actually

@@ -289,6 +289,7 @@ the per-file manifest hash check for outside files — when that lands.
 8. clear new (and old, when the managed dir exists)
 9. stage into .rdk/new
 10. re-check this run still holds .rdk/apply.lock  ← last point before anything visible
+10a. check each seed's parents, then create the seeds, in sorted path order
 11. check the managed dir's parent components
 12. displace by rename, publish by rename
 13. re-check this run still holds .rdk/apply.lock
@@ -311,6 +312,24 @@ so the abort there says so instead of claiming nothing was written. Neither
 check closes the window *between* them: a break landing after step 10 and
 before step 13 still lets the displacing and publishing renames run
 unguarded — see "Stated limits" for that window stated rather than hidden.
+
+Step 10a creates the seeds: user-owned files, such as a Lambda's handler
+package, that rdk writes once and never touches again (`FileSet.Seed`; see the
+Lambda design's "Seeding happens under the transaction lock"). A seed is a
+write to the user's tree, and `rdk lock` promises that nothing writes while the
+repository is held, so it cannot happen before step 10: a run that has lost its
+claim must not create one. It sits before step 12 for the opposite reason: a
+seed that fails (a directory in its way, a symlinked parent, a full disk)
+aborts with the managed directory exactly as it was, whereas the same failure
+after the displacing rename would leave a half-published tree to explain.
+Seeds already created stay, because they are the user's files from the moment
+they exist, and a re-run skips them. Nothing is lost by the abort that a
+re-run does not repair. The step is numbered 10a, not 11, so that the many
+references to the later step numbers in this document keep meaning what they
+say. It adds no new stated limit: a `--break-lock` landing between step 10 and
+a seed's creation can still let that one seed through, a strictly narrower
+form of the window "Stated limits" already records for steps 10 to 13, and
+create-once makes that seed harmless to a later run.
 
 Step 2 sits outside the lock and is safe there: `MkdirAll` is idempotent and
 the symlink check is a read. Writing `.gitignore` is part of step 2 and also

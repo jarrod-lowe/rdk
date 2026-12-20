@@ -83,11 +83,20 @@ func (p Path) check() error {
 // to bytes at add time.
 type FileSet struct {
 	content map[Path][]byte
+
+	// seeds are user-owned files rdk creates once and never touches again.
+	// They are a separate list from content, not repo-root entries in it:
+	// outside files (DD-14) are rdk's own, reconciled against a manifest, so
+	// checkNoOutsideEntries keeps rejecting them, whereas a seed is the
+	// opposite — created if absent, left alone for ever after. Mixing the two
+	// would make "is this repo-root entry rdk's or the user's?" depend on
+	// which caller added it.
+	seeds map[Path][]byte
 }
 
 // NewFileSet returns an empty FileSet.
 func NewFileSet() *FileSet {
-	return &FileSet{content: map[Path][]byte{}}
+	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}}
 }
 
 // Bytes adds a file from raw bytes. The constructors that build p (Managed,
@@ -117,6 +126,40 @@ func (s *FileSet) JSON(p Path, v any) error {
 	}
 	s.content[p] = buf.Bytes()
 	return nil
+}
+
+// Seed adds a user-owned file for Materialize to create once, under the
+// transaction lock, and never overwrite. Only repo-root paths are accepted: a
+// seed inside the managed directory would be wiped by the very next apply,
+// which is the opposite of "created once, then the user's". Path.check
+// already refuses repo-root paths inside rdk-managed/ or .rdk/, so those are
+// rejected here too, by the same rule as any outside file.
+func (s *FileSet) Seed(p Path, data []byte) error {
+	if p.root != rootRepo {
+		return fmt.Errorf("repofs: seed %q must be at the repo root, not inside the managed directory", p.p)
+	}
+	if err := p.check(); err != nil {
+		return err
+	}
+	s.seeds[p] = data
+	return nil
+}
+
+// sortedSeeds returns the seeds' repo-relative paths in deterministic order,
+// so that which seed fails first (and therefore which already exist after a
+// failure) is the same on every run.
+func (s *FileSet) sortedSeeds() []string {
+	paths := make([]string, 0, len(s.seeds))
+	for p := range s.seeds {
+		paths = append(paths, p.p)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// seedBytes returns the content for a seed path added via Seed.
+func (s *FileSet) seedBytes(p string) []byte {
+	return s.seeds[Path{p: p, root: rootRepo}]
 }
 
 // Len reports the number of entries.

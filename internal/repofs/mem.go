@@ -122,6 +122,15 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	if err := m.checkStillLocked(); err != nil {
 		return err
 	}
+	// Mirrors osStore.Materialize's seed step, at the same point: after the
+	// last lock check, before anything the caller can observe in the managed
+	// tree changes, so a failing seed leaves it untouched. See store.go for
+	// why it sits here.
+	for _, p := range set.sortedSeeds() {
+		if err := m.seedOne(p, set.seedBytes(p)); err != nil {
+			return &seedPathError{path: p, err: err}
+		}
+	}
 	prefix := managedDir + "/"
 	for p := range m.files {
 		if strings.HasPrefix(p, prefix) {
@@ -353,8 +362,36 @@ func (m *Mem) BreakLock(id string) (LockInfo, error) {
 // return means it never runs, so there is no truncated state for Mem to
 // produce or guard against.
 func (m *Mem) Seed(name string, data []byte) error {
+	return m.seedOne(name, data)
+}
+
+// seedOne mirrors osStore.seedOne: the one place Mem decides what creating a
+// seed means, shared by Seed and Materialize. Mem has no symlinks, but it
+// does have the two shapes of obstruction a map can express, and osStore
+// rejects both, so Mem must too: a regular file where a parent directory
+// would have to be (ErrUnsafePath, as checkPathComponents reports it) and a
+// directory — a path that other files live under — at the target
+// (ErrSeedTarget).
+func (m *Mem) seedOne(name string, data []byte) error {
+	parts := strings.Split(name, "/")
+	for i := 1; i < len(parts); i++ {
+		parent := strings.Join(parts[:i], "/")
+		if _, ok := m.files[parent]; ok {
+			return &unsafePathError{err: fmt.Errorf("%s is a file, not a directory", parent)}
+		}
+	}
 	if _, ok := m.files[name]; ok {
 		return nil
+	}
+	for p := range m.files {
+		if strings.HasPrefix(p, name+"/") {
+			return &seedTargetError{err: fmt.Errorf("it is a directory")}
+		}
+	}
+	if beforeSeedCreate != nil {
+		if err := beforeSeedCreate(name); err != nil {
+			return err
+		}
 	}
 	m.files[name] = append([]byte(nil), data...)
 	return nil
