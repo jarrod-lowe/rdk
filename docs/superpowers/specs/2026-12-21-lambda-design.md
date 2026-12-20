@@ -215,9 +215,14 @@ still a compile error, just in a worse place.
 
 `Start` sets up the following before the first invocation:
 
-- **Logging:** a JSON `slog` handler on stdout as the default logger. Every
-  record carries the request id and the trace id, using the logger from the
-  context.
+- **Logging:** a JSON `slog` handler on stdout as the default logger. A record
+  logged with the invocation's context (`slog.InfoContext(ctx, ...)`) carries
+  the request id and the trace id. A record logged without it (`slog.Info`)
+  carries neither. That is deliberate: the only context-free alternative is a
+  process-wide "current invocation", which would put the wrong request id on log
+  lines once Lambda runs invocations concurrently in one process, and a missing
+  id is better than a wrong one. The seeded `handler.go` tells the user to log
+  with the context.
 - **Tracing:** an OpenTelemetry tracer provider, with the Lambda
   instrumentation wrapping each invocation in a span and the span placed in
   `ctx`. User code adds child spans with the ordinary OpenTelemetry API.
