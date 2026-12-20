@@ -1,0 +1,32 @@
+// Package emit is the contract between code-generating kinds and the generator.
+// It is a leaf package because kind imports each kind's package, and a kind's
+// Generate method must name these types in its signature; defining them in
+// kind, or in generate, would be an import cycle.
+package emit
+
+// Context is everything a generating kind needs besides its own definition.
+// A struct so that a later addition does not change every Generate signature.
+type Context struct {
+	// ModulePath is the repository's Go module path, from go.mod. Empty when
+	// no definition generates code: apply does not read go.mod then.
+	ModulePath string
+}
+
+// Emitter receives the files a definition generates. Every method refuses to
+// silently overwrite: two definitions that produce different content for one
+// path are a generator bug, and last-write-wins would make the output depend
+// on definition order.
+type Emitter interface {
+	// Managed adds a file under rdk-managed/, owned by this definition alone.
+	// Emitting the same path twice is an error, even with identical content.
+	Managed(path string, data []byte) error
+	// Shared adds a file under rdk-managed/ that several definitions need,
+	// such as the runtime package every Lambda imports. Emitting identical
+	// content again is a no-op; different content for the same path is an
+	// error.
+	Shared(path string, data []byte) error
+	// Seed adds a user-owned file at path, relative to the repository root.
+	// It is created once and never overwritten. Emitting the same path twice
+	// is an error.
+	Seed(path string, data []byte) error
+}

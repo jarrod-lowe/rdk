@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	pathpkg "path"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -31,21 +33,40 @@ type Result struct {
 	Warnings []diag.Diagnostic
 }
 
-// needsGoModule reports whether any definition's kind generates Go code, and
-// so needs the module path from go.mod. No registered kind does yet; Task 7
-// (the kind.CodeGen interface) fills this in for kinds implementing it.
-func needsGoModule(defs []parse.Definition) bool { return false }
+// needsGoModule returns the first definition whose kind generates Go code,
+// and so needs the module path from go.mod. Returning the definition, not just
+// a bool, lets the go-mod-missing error name what asked for it.
+func needsGoModule(defs []parse.Definition) (parse.Definition, bool) {
+	for _, d := range defs {
+		if k, ok := kind.Lookup(d.Kind); ok {
+			if _, generates := k.(kind.CodeGen); generates {
+				return d, true
+			}
+		}
+	}
+	return parse.Definition{}, false
+}
 
 // generateContext builds what generate.Build needs besides the definitions.
 // go.mod is the user's file and a repo with nothing that generates code need
-// not have one, so it is read only when needed.
-func generateContext(store repofs.Store, needed bool) (generate.Context, error) {
+// not have one, so it is read only when gen, the definition that needs it, is
+// non-nil.
+func generateContext(store repofs.Store, gen *parse.Definition) (generate.Context, error) {
 	var gctx generate.Context
-	if !needed {
+	if gen == nil {
 		return gctx, nil
 	}
 	path, err := gomod.ModulePath(store)
 	if err != nil {
+		var de *diag.Error
+		if errors.As(err, &de) && de.Code == diag.CodeGoModMissing {
+			// gomod does not know why it was asked; say which definition needs
+			// go.mod, since a reader with several would otherwise have to guess.
+			d := de.Diagnostic
+			d.Summary = fmt.Sprintf("%s (kind: %s) generates Go code, which needs go.mod's module path, and this repository has no go.mod",
+				pathpkg.Join(DefsDir, gen.File), gen.Kind)
+			return generate.Context{}, diag.New(d)
+		}
 		return generate.Context{}, err
 	}
 	gctx.ModulePath = path
@@ -95,7 +116,11 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
 	// through the interrupted-swap notice defer above.
-	gctx, err := generateContext(store, needsGoModule(defs))
+	var gen *parse.Definition
+	if d, ok := needsGoModule(defs); ok {
+		gen = &d
+	}
+	gctx, err := generateContext(store, gen)
 	if err != nil {
 		return Result{}, err
 	}

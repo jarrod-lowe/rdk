@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -49,6 +50,45 @@ func copyDir(t *testing.T, src, dst string) {
 	}
 }
 
+// seedTree returns the files apply seeded into the work directory: everything
+// outside the definitions, rdk's own directories and the go.mod fixture.
+func seedTree(t *testing.T, work string) map[string]string {
+	t.Helper()
+	seeds := map[string]string{}
+	for rel, content := range readTree(t, work) {
+		top, _, _ := strings.Cut(rel, "/")
+		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || rel == "go.mod" {
+			continue
+		}
+		seeds[rel] = content
+	}
+	return seeds
+}
+
+// writeTree replaces dir with the given files; it removes dir when there are none.
+func writeTree(t *testing.T, dir string, tree map[string]string) {
+	t.Helper()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range tree {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestGolden applies each case's definitions and compares the result with
+// want/ (the managed tree) and want-seeds/ (the files seeded at repo-root
+// paths). A case that generates Go code needs a go.mod for its module path:
+// a case provides one by putting a go.mod fixture in its directory, which is
+// copied into the work directory. A fixture beats generating one in the test
+// because the module path it holds is then visible next to the want trees it
+// ends up in.
 func TestGolden(t *testing.T) {
 	cases, err := os.ReadDir("testdata/golden")
 	if err != nil {
@@ -62,6 +102,11 @@ func TestGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			if mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod")); err == nil {
+				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			// Golden output must not depend on the dev's build, so the
 			// version is fixed.
@@ -74,35 +119,56 @@ func TestGolden(t *testing.T) {
 			}
 			got := readTree(t, filepath.Join(work, apply.ManagedDir))
 
+			gotSeeds := seedTree(t, work)
+
 			wantDir := filepath.Join(caseDir, "want")
+			wantSeedsDir := filepath.Join(caseDir, "want-seeds")
 			if *update {
-				if err := os.RemoveAll(wantDir); err != nil {
-					t.Fatal(err)
-				}
-				for rel, content := range got {
-					p := filepath.Join(wantDir, filepath.FromSlash(rel))
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				t.Logf("updated %s", wantDir)
+				writeTree(t, wantDir, got)
+				writeTree(t, wantSeedsDir, gotSeeds)
+				t.Logf("updated %s and %s", wantDir, wantSeedsDir)
 				return
 			}
 			want := readTree(t, wantDir)
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("generated tree differs from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
+			// No want-seeds directory means the case promises to seed nothing.
+			wantSeeds := map[string]string{}
+			if _, err := os.Stat(wantSeedsDir); err == nil {
+				wantSeeds = readTree(t, wantSeedsDir)
+			}
+			if diff := cmp.Diff(wantSeeds, gotSeeds); diff != "" {
+				t.Errorf("seeded files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
+			}
 
-			// Idempotence (DD-1): applying again must change nothing.
+			// Idempotence (DD-1): applying again must change nothing, seeds
+			// included.
 			if _, err := apply.Run(store, "golden"); err != nil {
 				t.Fatalf("second apply: %v", err)
 			}
 			again := readTree(t, filepath.Join(work, apply.ManagedDir))
 			if diff := cmp.Diff(got, again); diff != "" {
 				t.Errorf("apply is not idempotent (-first +second):\n%s", diff)
+			}
+			if diff := cmp.Diff(gotSeeds, seedTree(t, work)); diff != "" {
+				t.Errorf("a second apply changed the seeds (-first +second):\n%s", diff)
+			}
+
+			// Seeds are the user's once created: an edit must survive apply.
+			for rel := range gotSeeds {
+				edited := gotSeeds[rel] + "// edited by the user\n"
+				if err := os.WriteFile(filepath.Join(work, filepath.FromSlash(rel)), []byte(edited), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := apply.Run(store, "golden"); err != nil {
+					t.Fatalf("apply after editing %s: %v", rel, err)
+				}
+				b, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(rel)))
+				if err != nil || string(b) != edited {
+					t.Errorf("apply overwrote the edited seed %s (err %v)", rel, err)
+				}
+				break // one is enough: every seed goes through the same create-once path
 			}
 		})
 	}
@@ -129,6 +195,9 @@ func TestTerraformValidate(t *testing.T) {
 			work := t.TempDir()
 			os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
 			copyDir(t, filepath.Join("testdata", "golden", c.Name(), "rdk"), filepath.Join(work, "rdk"))
+			if mod, err := os.ReadFile(filepath.Join("testdata", "golden", c.Name(), "go.mod")); err == nil {
+				os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644)
+			}
 			store, err := repofs.New(work)
 			if err != nil {
 				t.Fatal(err)

@@ -1,0 +1,26 @@
+package thumbnailer
+
+import (
+	"context"
+	"errors"
+
+	"example.com/golden/rdk-managed/lambdaruntime"
+)
+
+// The compiler checks this line against the types in the rdk definition.
+// If you change input or output there, this is where the error appears.
+var _ lambdaruntime.Handler[ResizeRequest, ResizeResult] = (*Handler)(nil)
+
+// Handler is the code behind the thumbnailer function. rdk created this file
+// once; from now on it is yours, and rdk will not touch it again.
+type Handler struct{}
+
+// New runs once per cold start: create SDK clients and read config here.
+func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
+
+// Handle serves one invocation.
+func (h *Handler) Handle(
+	ctx context.Context, in ResizeRequest,
+) (ResizeResult, error) {
+	return ResizeResult{}, errors.New("thumbnailer: not implemented")
+}

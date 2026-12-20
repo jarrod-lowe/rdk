@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"sort"
 
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -26,6 +27,18 @@ type Resource interface {
 	Kind
 	ModuleFS() fs.FS                                         // embedded HCL subtree, rooted at the module dir
 	ModuleCall(attrs map[string]any) (map[string]any, error) // attrs -> module inputs; home for kind-specific mapping
+}
+
+// CodeGen is an optional capability of a kind: it generates source code in
+// addition to (or instead of) a Terraform module. Apply asks for the module
+// path from go.mod only when a definition's kind implements it.
+//
+// Generate takes the definition's validated attrs rather than a
+// parse.Definition: parse imports this package, so naming its type here would
+// be an import cycle. The name is attrs["name"], as for ModuleCall.
+type CodeGen interface {
+	Kind
+	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
 }
 
 // buildRegistry indexes kinds by name, rejecting a duplicate name as a
