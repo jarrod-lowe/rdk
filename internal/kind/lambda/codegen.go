@@ -26,7 +26,11 @@ var templateFS embed.FS
 
 var templates = template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 
-const runtimeDir = "lambdaruntime"
+const (
+	runtimeDir = "lambdaruntime"
+	// handlerAlias is how main.go refers to the user's handler package.
+	handlerAlias = "userhandler"
+)
 
 // typeData names one input or output type as generated code spells it.
 type typeData struct {
@@ -61,19 +65,19 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	d := codeData{ModulePath: ctx.ModulePath, Name: name, Package: strings.ReplaceAll(name, "-", "")}
 	var useEvents bool
 	var err error
-	if d.In, useEvents, err = describe(d.Package, in, useEvents); err != nil {
+	if d.In, useEvents, err = describe(handlerAlias, in, useEvents); err != nil {
 		return fmt.Errorf("input: %w", err)
 	}
-	if d.Out, useEvents, err = describe(d.Package, output, useEvents); err != nil {
+	if d.Out, useEvents, err = describe(handlerAlias, output, useEvents); err != nil {
 		return fmt.Errorf("output: %w", err)
 	}
 
 	runtimeImport := `"` + path.Join(ctx.ModulePath, "rdk-managed", runtimeDir) + `"`
-	handlerImport := `"` + path.Join(ctx.ModulePath, "handlers", name) + `"`
-	if d.Package != name {
-		// Say the package name out loud when the directory name differs.
-		handlerImport = d.Package + " " + handlerImport
-	}
+	// Always aliased: main.go's own identifiers (context, events, handler,
+	// lambdaruntime) would clash with a package named after the definition.
+	// With an explicit alias the package's own name never enters main.go's
+	// scope, whatever the definition is called.
+	handlerImport := handlerAlias + ` "` + path.Join(ctx.ModulePath, "handlers", name) + `"`
 	base := []string{runtimeImport}
 	if useEvents {
 		base = append(base, `"`+eventsImport+`"`)

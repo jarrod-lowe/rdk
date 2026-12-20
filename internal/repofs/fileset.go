@@ -171,6 +171,13 @@ func (s *FileSet) seedBytes(p string) []byte {
 	return s.seeds[Path{p: p, root: rootRepo}]
 }
 
+// Has reports whether a file is already in the set at p. It lets a generator
+// that writes through a wrapper notice a path something else has claimed.
+func (s *FileSet) Has(p Path) bool {
+	_, ok := s.content[p]
+	return ok
+}
+
 // Len reports the number of entries.
 func (s *FileSet) Len() int { return len(s.content) }
 

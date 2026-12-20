@@ -5,17 +5,17 @@ package main
 import (
 	"context"
 
-	"example.com/golden/handlers/thumbnailer"
+	userhandler "example.com/golden/handlers/thumbnailer"
 	"example.com/golden/rdk-managed/lambdaruntime"
 )
 
 // handler names the types from the definition, so this file never has to
 // discover them from user code.
 type handler = lambdaruntime.Handler[
-	thumbnailer.ResizeRequest, thumbnailer.ResizeResult]
+	userhandler.ResizeRequest, userhandler.ResizeResult]
 
 func main() {
 	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
-		return thumbnailer.New(ctx)
+		return userhandler.New(ctx)
 	})
 }

@@ -104,3 +104,12 @@ func TestLogRecordWithoutLambdaContextHasNoIDs(t *testing.T) {
 		t.Errorf("unexpected ids in %s", buf.String())
 	}
 }
+
+func TestNilHandlerWithNilErrorIsAnError(t *testing.T) {
+	_, err := prepare(context.Background(), func(context.Context) (Handler[string, string], error) {
+		return nil, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "nil handler") {
+		t.Errorf("err = %v, want a nil-handler error rather than a later panic", err)
+	}
+}

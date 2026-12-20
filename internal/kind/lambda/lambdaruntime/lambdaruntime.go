@@ -7,6 +7,7 @@ package lambdaruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -28,10 +29,11 @@ type Handler[In, Out any] interface {
 }
 
 // Start sets up slog and OpenTelemetry, calls newHandler once per cold start,
-// then serves invocations through the handler. It returns only if the Lambda
-// runtime stops; a failure during start-up is logged and ends the process with
-// a non-zero status, which Lambda reports as an init error. It never panics:
-// a stack trace in the log would bury the one line that says what went wrong.
+// then serves invocations through the handler. It does not return: the Lambda
+// runtime ends the process when it stops (lambda.Start logs fatally on
+// failure). A failure during start-up is logged and ends the process with a
+// non-zero status, which Lambda reports as an init error. It never panics: a
+// stack trace in the log would bury the one line that says what went wrong.
 func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error)) {
 	slog.SetDefault(slog.New(newLogHandler(os.Stdout)))
 	ctx := context.Background()
@@ -42,6 +44,7 @@ func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], erro
 	}
 }
 
+// serve returns only an error: lambda.Start does not come back.
 func serve[In, Out any](ctx context.Context, newHandler func(context.Context) (Handler[In, Out], error)) error {
 	tp, err := xrayconfig.NewTracerProvider(ctx)
 	if err != nil {
@@ -55,7 +58,7 @@ func serve[In, Out any](ctx context.Context, newHandler func(context.Context) (H
 		return err
 	}
 	lambda.Start(otellambda.InstrumentHandler(invoke, xrayconfig.WithRecommendedOptions(tp)...))
-	return nil
+	return errors.New("lambda runtime returned unexpectedly")
 }
 
 // prepare runs newHandler, once, and returns the function that serves each
@@ -66,6 +69,11 @@ func prepare[In, Out any](ctx context.Context, newHandler func(context.Context) 
 	h, err := newHandler(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create handler: %w", err)
+	}
+	if h == nil {
+		// A typed-nil pointer inside the interface is not caught here; a nil
+		// interface is the mistake a constructor makes by returning early.
+		return nil, errors.New("lambdaruntime: New returned a nil handler")
 	}
 	// The handler's own error goes back to the runtime unchanged: Lambda
 	// reports its type and message, and wrapping would change both.

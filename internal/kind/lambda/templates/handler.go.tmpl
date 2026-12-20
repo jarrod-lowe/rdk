@@ -19,7 +19,9 @@ type Handler struct{}
 // New runs once per cold start: create SDK clients and read config here.
 func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
 
-// Handle serves one invocation.
+// Handle serves one invocation. Log with the invocation's context, as in
+// slog.InfoContext(ctx, ...), so lines carry the request and trace ids. Handle
+// may be called concurrently if the function is configured for concurrency.
 func (h *Handler) Handle(
 	ctx context.Context, in {{.In.Local}},
 ) ({{.Out.Local}}, error) {

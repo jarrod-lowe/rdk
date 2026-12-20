@@ -50,6 +50,12 @@ func (e *emitter) Shared(path string, data []byte) error {
 }
 
 func (e *emitter) add(path string, data []byte, shared bool) error {
+	// Build writes README.md, the Terraform document and vendored modules
+	// straight to the set, before any kind generates code; FileSet.Bytes would
+	// let a kind silently replace them.
+	if e.set.Has(repofs.Managed(path)) {
+		return fmt.Errorf("generated file %s collides with a file rdk already produces", path)
+	}
 	if err := e.set.Bytes(repofs.Managed(path), data); err != nil {
 		return err
 	}

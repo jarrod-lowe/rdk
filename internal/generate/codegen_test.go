@@ -147,3 +147,19 @@ func TestBuildWithoutModulePathFailsForCodeGeneratingKind(t *testing.T) {
 		t.Fatal("want an error: a lambda cannot be generated without a module path")
 	}
 }
+
+func TestEmitterRefusesPathsBuildAlreadyWrote(t *testing.T) {
+	set := repofs.NewFileSet()
+	if err := set.Bytes(repofs.Managed("README.md"), []byte("banner")); err != nil {
+		t.Fatal(err)
+	}
+	e := newEmitter(set)
+	for name, emit := range map[string]func() error{
+		"managed": func() error { return e.Managed("README.md", []byte("x")) },
+		"shared":  func() error { return e.Shared("README.md", []byte("banner")) },
+	} {
+		if err := emit(); err == nil || !strings.Contains(err.Error(), "README.md") {
+			t.Errorf("%s: err = %v, want a collision naming README.md", name, err)
+		}
+	}
+}

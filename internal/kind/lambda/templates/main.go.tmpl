@@ -16,6 +16,6 @@ type handler = lambdaruntime.Handler[
 
 func main() {
 	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
-		return {{.Package}}.New(ctx)
+		return userhandler.New(ctx)
 	})
 }
