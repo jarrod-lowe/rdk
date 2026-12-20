@@ -99,19 +99,39 @@ a **directory/import boundary**, not marker-regions inside a shared file.
 (#6). Managed code is fully owned and overwritten freely; user code is created
 once and then untouched. No in-file merging, ever.
 
+**Delivered in PR-2 (Lambda).**
+
+- **Seeding happens under the transaction lock.** A seed is a write, and
+  `rdk lock` promises that no apply writes while the repository is held. So
+  seeds ride along on the `FileSet` and `Materialize` creates them under
+  `.rdk/apply.lock`, after the re-check that precedes anything becoming visible
+  and before the publish renames. A file that exists is left alone; a failed
+  seed aborts the apply with nothing published, and re-running is safe.
+- **The contract is a generic interface, asserted in the user's file.** The
+  seeded handler carries `var _ lambdaruntime.Handler[In, Out] = (*Handler)(nil)`.
+  If a later rdk changes the required signature, the compile error lands on that
+  line in the developer's file, not in managed code.
+- **Seeded type files are named `<snake>_type.go`.** Go treats `_test` and
+  `_<GOOS>`/`_<GOARCH>` suffixes as build constraints, so a type called
+  `MainTest` or `FooWindows` would otherwise seed a file that is test-only or
+  never built for Lambda. The fixed suffix means no seeded name can match those
+  rules. Whether a type already exists is decided per file, never by parsing
+  user Go.
+- **Warn-and-leave is the `orphaned-handler` diagnostic.** `rdk apply` warns
+  about any `handlers/<dir>/` with no matching definition and leaves it alone.
+
 **Residual risk / still open.**
 
-- **Express the call-in contract as a Go interface** the user code implements,
-  rather than a bare function the entrypoint calls. The compiler then enforces
-  the signature; when a future rdk version must change the required signature,
-  the failure is a localized, clear compile error *in the user's file* (good, and
-  AI-friendly) instead of a confusing error buried in managed code.
-- Seeding rule is "file absent → seed; file present → never touch." Decide what
-  happens to user files when their resource is *deleted*: leaving them (orphaned)
-  is safer than rdk deleting developer code — prefer **warn-and-leave** over
-  silent removal.
-- Signature evolution across rdk versions still needs a migration/messaging story
-  (ties into Improved Defaults, fault #5 — a later pass).
+- ~~Express the call-in contract as a Go interface.~~ **Resolved (PR-2):** the
+  `Handler[In, Out]` interface and the `var _` assertion above; the compiler
+  enforces the signature and reports it in the user's file.
+- ~~Decide what happens to user files when their resource is deleted.~~
+  **Resolved (PR-2):** warn-and-leave, implemented as `orphaned-handler`. rdk
+  never deletes developer code.
+- Signature evolution across rdk versions still needs a migration/messaging
+  story (ties into Improved Defaults, fault #5 — a later pass). The assertion
+  makes a break visible and local, but nothing yet tells the developer how to
+  fix it.
 
 ## DD-4 — Reconcile happens before the commit, in the working tree
 
@@ -516,6 +536,20 @@ PRs, each independently valuable and de-risking the next. Proposed order:
 2. **First resource end-to-end:** Lambda (module + seeded Go handler behind an
    interface) + local single-env `terraform apply` by hand. Proves definition →
    deterministic repo → deployable.
+   **Delivered (PR-2).** It decided:
+   - The build runs *outside* apply: `go run ./rdk-managed/build`, a generated
+     standard-library Go program. Apply stays pure and offline (DD-8); it never
+     invokes a compiler.
+   - `go.mod` is seeded by `rdk init`, with the module path from `--module` or
+     the `origin` remote. Without either, init warns and succeeds; apply reports
+     the missing module path only when a Lambda needs one.
+   - The build *checks* `go.mod` (`go mod tidy -diff`) and never edits it. It
+     also verifies that the runtime's dependency versions, which rdk pins, are
+     selected, and prints the exact `go get` if not.
+   - Zips are reproducible for the same Go toolchain, so an unchanged source
+     means no redeploy. The build environment is pinned (`GOOS`, `GOARCH`,
+     `CGO_ENABLED`, `GOARM64`, `GOFIPS140`, `GOWORK`, `-mod=readonly`, and so
+     on) so a developer's own Go settings cannot change the binary.
 3. **Value spine:** add S3 + one connection type (Lambda reads S3 → graph +
    bilateral IAM/env injection), + a naming-policy sliver (DD-7), + multi-env
    model (type + labels).

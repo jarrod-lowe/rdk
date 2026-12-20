@@ -3,6 +3,9 @@
   "language": "en,en-GB",
   "words": [
     "rdk",
+    "GOARM",
+    "GOFIPS",
+    "GOWORK",
     "OpenTofu",
     "Terragrunt",
     "terratest",
