@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	pathpkg "path"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
@@ -298,7 +299,66 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 			Hint:    "check permissions and free space",
 		})
 	}
+	// After Materialize, deliberately: a failed apply returns no Result, so
+	// warnings about a tree that was never published would be lost or, worse,
+	// shown beside an error. Read-only, and the seeds this run created under
+	// the lock already exist by now, so a new lambda's directory is never
+	// mistaken for an orphan.
+	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	return Result{FilesWritten: set.Len(), Warnings: warnings}, nil
+}
+
+// HandlersDir holds user-owned handler code, one directory per lambda.
+const HandlersDir = "handlers"
+
+// orphanedHandlers warns about directories directly under handlers/ that no
+// kind: lambda definition names (DD-3: user code is never rewritten or
+// deleted, so the user is told rather than the directory removed). Names
+// starting with "." or "_" are skipped, as Go's tooling skips them and editors
+// create them. Entries come back sorted by name, so output is deterministic.
+//
+// It never fails the apply. By this point the tree is published; failing now
+// would report a failed run for a successful one. A handlers/ that cannot be
+// listed (permissions, or a file or escaping symlink in its place) is
+// therefore a warning, so the user still hears the check did not happen. A
+// missing handlers/ is normal and silent. A symlink to a directory is read
+// through by the Store, but symlinked entries inside handlers/ are not
+// counted as handler directories.
+func orphanedHandlers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	entries, err := store.ReadDir(HandlersDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []diag.Diagnostic{{
+			Code:    diag.CodeHandlersUnreadable,
+			File:    HandlersDir,
+			Summary: "cannot list it, so orphaned handler directories were not checked: " + err.Error(),
+			Hint:    "fix the problem named above, then re-run; the apply itself succeeded",
+		}}
+	}
+	lambdas := map[string]bool{}
+	for _, d := range defs {
+		if d.Kind == "lambda" {
+			lambdas[d.Name] = true
+		}
+	}
+	var out []diag.Diagnostic
+	for _, e := range entries {
+		if !e.IsDir || strings.HasPrefix(e.Name, ".") || strings.HasPrefix(e.Name, "_") || lambdas[e.Name] {
+			continue
+		}
+		// Trailing slash: Line() renders "File: Summary", so the line reads
+		// "handlers/old/: no kind: lambda ...", naming a directory.
+		dir := pathpkg.Join(HandlersDir, e.Name) + "/"
+		out = append(out, diag.Diagnostic{
+			Code:    diag.CodeOrphanedHandler,
+			File:    dir,
+			Summary: fmt.Sprintf("no kind: lambda definition is named %q", e.Name),
+			Hint:    "delete it if you no longer need it; rdk never deletes your code",
+		})
+	}
+	return out
 }
 
 // interruptedSwapPending reports whether ManagedDir is absent while

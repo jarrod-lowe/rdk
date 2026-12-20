@@ -1631,3 +1631,38 @@ func TestInitNoRemoteNoFlagWarnsCLI(t *testing.T) {
 		t.Error("go.mod created")
 	}
 }
+
+func TestApplyWarnsAboutOrphanedHandlerDirCLI(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, "init", "--module", "example.com/svc"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	def := "kind: lambda\nname: thumbnailer\ndescription: d\ninput: { type: ResizeRequest }\noutput: { type: ResizeResult }\n"
+	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"), []byte("kind: config\nname: demo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"), []byte(def), 0o644)
+	if _, err := run(t, dir, "apply"); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	// Rename the definition: handlers/thumbnailer/ now has no owner.
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"),
+		[]byte(strings.Replace(def, "name: thumbnailer", "name: resizer", 1)), 0o644)
+
+	out, errOut, err := runSplit(t, dir, "apply")
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(errOut, "handlers/thumbnailer/") || !strings.Contains(errOut, "rdk never deletes your code") {
+		t.Errorf("human warning missing on stderr: %q", errOut)
+	}
+	if strings.Contains(out, "orphaned") || strings.Contains(out, "handlers/thumbnailer") {
+		t.Errorf("warning leaked to stdout: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "handlers", "thumbnailer")); err != nil {
+		t.Errorf("orphan directory was removed: %v", err)
+	}
+
+	_, errOut, err = runSplit(t, dir, "apply", "--log-format=jsonl")
+	if err != nil || !strings.Contains(errOut, `"code":"orphaned-handler"`) || !strings.Contains(errOut, `"level":"WARN"`) {
+		t.Errorf("jsonl stderr=%q err=%v", errOut, err)
+	}
+}

@@ -92,6 +92,8 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `editor-artifact` | An editor or merge leftover (`.orig`, `.rej`, `.bak`, `~`) sits in `rdk/`. | Delete it, or move it out of the definitions dir. |
 | `machine-file` | A file nobody chose to create (`.DS_Store`, `Thumbs.db`, a vim swap file) or a git housekeeping file (`.gitignore`, `.gitkeep`) sits in `rdk/`. | Delete it, or move it out of the definitions dir. |
 | `module-path-unknown` | `rdk init` could not seed `go.mod`: `--module` was not given and the `origin` git remote is absent or has no usable URL (a fresh repository, or a local `file://` remote). `rdk init` still succeeded and `rdk/config.yaml` is seeded; only `go.mod` is missing. A repository with no Lambda does not need it. | Run `rdk init --module <path>`, for example `rdk init --module github.com/acme/svc`. |
+| `orphaned-handler` | A directory under `handlers/` has no `kind: lambda` definition of that name, typically after a rename or removal. The directory is named in the warning. Names starting with `.` or `_`, and plain files, are ignored. rdk never deletes or rewrites your code. | Delete the directory if you no longer need it, or restore the definition. |
+| `handlers-unreadable` | `handlers/` exists but could not be listed, so orphaned handler directories could not be checked. The apply itself succeeded. | Fix the permissions or the path the cause names, then re-run. |
 
 ## Results
 

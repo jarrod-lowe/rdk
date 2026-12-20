@@ -61,6 +61,8 @@ const (
 	CodeGoModInvalid       = "go-mod-invalid"
 	CodeStringTooLong      = "string-too-long"
 	CodeBadLambdaName      = "bad-lambda-name"
+	CodeOrphanedHandler    = "orphaned-handler"
+	CodeHandlersUnreadable = "handlers-unreadable"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -81,6 +83,7 @@ var all = []string{
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
+	CodeOrphanedHandler, CodeHandlersUnreadable,
 }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks
