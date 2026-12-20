@@ -676,3 +676,76 @@ func TestRegisteredKindFieldsAreUsable(t *testing.T) {
 		}
 	}
 }
+
+// The kind-level Validate hook runs after every field has been validated, sees
+// the normalised attrs (type refs already parsed), and its error is reported
+// as a diagnostic with the code, field and hint the hook chose.
+func TestKindValidateHook(t *testing.T) {
+	var seen map[string]any
+	k := schema.Kind{Name: "fake", Fields: fakeFields, Validate: func(attrs map[string]any) *schema.FieldError {
+		seen = attrs
+		if r, ok := attrs["input"].(schema.TypeRef); ok && r.Type == "Bad" {
+			return &schema.FieldError{Code: diag.CodeBadTypeRef, Field: "input", Summary: "Bad is reserved", Hint: "rename it"}
+		}
+		return nil
+	}}
+	run := func(body string) error {
+		var doc map[string]any
+		if err := yaml.Unmarshal([]byte("kind: fake\nname: f\n"+body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		_, err := validateFields("f.yaml", "fake", k, doc)
+		return err
+	}
+	if err := run("input: { type: Good }\n"); err != nil {
+		t.Fatalf("good: %v", err)
+	}
+	if _, ok := seen["input"].(schema.TypeRef); !ok {
+		t.Errorf("hook saw %#v, want parsed TypeRef", seen["input"])
+	}
+	err := run("input: { type: Bad }\n")
+	var d *diag.Error
+	if !errors.As(err, &d) {
+		t.Fatalf("error is not a diagnostic: %v", err)
+	}
+	if d.Code != diag.CodeBadTypeRef || d.File != "f.yaml" || d.Field != "input" || d.Hint != "rename it" || !strings.Contains(d.Error(), "Bad is reserved") {
+		t.Errorf("diagnostic = %+v", d)
+	}
+	// A field-level error wins: the hook never sees invalid attrs.
+	seen = nil
+	if err := run("memory_mb: 1\n"); err == nil || seen != nil {
+		t.Errorf("hook ran despite a field error (err=%v)", err)
+	}
+}
+
+func lambdaDef(in, out string) string {
+	return "kind: lambda\nname: thumb\ndescription: d\ninput: " + in + "\noutput: " + out + "\n"
+}
+
+func TestLambdaReservedTypeNames(t *testing.T) {
+	cases := []struct{ label, in, out string }{
+		{"input is Handler", "{ type: Handler }", "{ type: ResizeResult }"},
+		{"output is Handler", "{ aws: S3Event }", "{ type: Handler }"},
+		{"input collides with output", "{ type: HTTPRequest }", "{ type: HttpRequest }"},
+	}
+	for _, c := range cases {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "t.yaml": lambdaDef(c.in, c.out)}), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) {
+			t.Errorf("%s: error is not a diagnostic: %v", c.label, err)
+			continue
+		}
+		if d.Code != diag.CodeBadTypeRef || !strings.Contains(strings.ToLower(d.Hint), "rename") {
+			t.Errorf("%s: code/hint = %q/%q, want bad-type-ref with a rename hint", c.label, d.Code, d.Hint)
+		}
+	}
+	for _, ok := range [][2]string{
+		{"{ type: ResizeRequest }", "{ type: ResizeResult }"},
+		{"{ type: Same }", "{ type: Same }"}, // one type used twice is one seed file
+		{"{ type: HandlerV2 }", "{ aws: SQSEvent }"},
+	} {
+		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "t.yaml": lambdaDef(ok[0], ok[1])}), "rdk"); err != nil {
+			t.Errorf("%v: %v", ok, err)
+		}
+	}
+}

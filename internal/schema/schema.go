@@ -51,6 +51,21 @@ type Kind struct {
 	Name        string
 	Description string
 	Fields      []Field
+
+	// Validate is an optional hook for rules that span fields or depend on the
+	// parsed values (see FieldError). Parse calls it once per definition,
+	// after every field has passed its own validation.
+	Validate func(attrs map[string]any) *FieldError
+}
+
+// FieldError is a kind's report from Kind.Validate. Parse turns it into a
+// diagnostic verbatim; Code is a diag code, held as a string so schema does
+// not import diag.
+type FieldError struct {
+	Code    string
+	Field   string
+	Summary string
+	Hint    string
 }
 
 // Field returns the named field, if the kind has it.

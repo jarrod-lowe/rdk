@@ -1,0 +1,20 @@
+{
+  "terraform": {
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "~\u003e 6.0"
+      }
+    }
+  },
+  "module": {
+    "thumbnailer": {
+      "description": "Makes thumbnails of uploaded images",
+      "memory_mb": 256,
+      "name": "thumbnailer",
+      "source": "./modules/lambda",
+      "timeout_seconds": 30,
+      "zip_path": "${path.root}/../../.rdk/build/thumbnailer.zip"
+    }
+  }
+}

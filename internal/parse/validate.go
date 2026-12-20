@@ -88,6 +88,19 @@ func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (m
 			})
 		}
 	}
+	// After every field is valid, so the hook sees normalised attrs (ints as
+	// int, type references as schema.TypeRef) and never has to re-check them.
+	if k.Validate != nil {
+		if fe := k.Validate(attrs); fe != nil {
+			return nil, diag.New(diag.Diagnostic{
+				Code:    fe.Code,
+				File:    file,
+				Field:   fe.Field,
+				Summary: fe.Summary,
+				Hint:    fe.Hint,
+			})
+		}
+	}
 	return attrs, nil
 }
 
