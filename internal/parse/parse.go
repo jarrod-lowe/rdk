@@ -245,6 +245,20 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 				})
 			}
 		}
+		if v, present := attrs[f.Name]; present && f.Type == schema.IntType {
+			n, err := parseInt(name, f, v)
+			if err != nil {
+				return Definition{}, err
+			}
+			attrs[f.Name] = n
+		}
+		if v, present := attrs[f.Name]; present && f.Type == schema.TypeRefType {
+			ref, err := parseTypeRef(name, f, v)
+			if err != nil {
+				return Definition{}, err
+			}
+			attrs[f.Name] = ref
+		}
 		if v, present := attrs[f.Name]; present && (f.Type == schema.StringType || f.Type == schema.IdentifierType) {
 			s, isStr := v.(string)
 			if !isStr {

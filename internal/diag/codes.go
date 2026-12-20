@@ -16,6 +16,10 @@ const (
 	CodeEmptyField         = "empty-field"
 	CodeFieldNotIdentifier = "field-not-identifier"
 	CodeTemplateSyntax     = "template-syntax"
+	CodeFieldNotInt        = "field-not-int"
+	CodeIntOutOfRange      = "int-out-of-range"
+	CodeBadTypeRef         = "bad-type-ref"
+	CodeUnknownAWSType     = "unknown-aws-type"
 	CodeMultiDocument      = "multi-document"
 	CodeDuplicateName      = "duplicate-name"
 	CodeConfigCardinality  = "config-cardinality"
@@ -59,7 +63,7 @@ const (
 var all = []string{
 	CodeInvalidYAML, CodeEmptyFile, CodeMissingKind, CodeKindNotString,
 	CodeEmptyKind, CodeUnknownKind, CodeUnknownField, CodeMissingField,
-	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeMultiDocument, CodeDuplicateName,
+	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeFieldNotInt, CodeIntOutOfRange, CodeBadTypeRef, CodeUnknownAWSType, CodeMultiDocument, CodeDuplicateName,
 	CodeConfigCardinality, CodeDirInDefs, CodeWrongExtension,
 	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeMachineFile,
 	CodeReadDefsDir,

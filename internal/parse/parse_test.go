@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // memWith seeds an in-memory store with definition files under rdk/.
@@ -499,6 +501,138 @@ func TestStringFieldAcceptsDollarsPercentsAndBraces(t *testing.T) {
 		body := fmt.Sprintf("kind: s3-bucket\nname: assets\ndescription: %q\n", v)
 		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": body}), "rdk"); err != nil {
 			t.Errorf("%q: Dir: %v", v, err)
+		}
+	}
+}
+
+// fakeKind lets these tests exercise field types without depending on the
+// real kind that will use them.
+type fakeKind struct{ fields []schema.Field }
+
+func (fakeKind) Name() string { return "fake" }
+func (f fakeKind) Schema() schema.Kind {
+	return schema.Kind{Name: "fake", Description: "test kind", Fields: f.fields}
+}
+
+func intp(i int) *int { return &i }
+
+func withFake(t *testing.T, fields ...schema.Field) {
+	t.Helper()
+	t.Cleanup(kind.RegisterForTest(fakeKind{fields}))
+}
+
+var fakeFields = []schema.Field{
+	{Name: "name", Type: schema.StringType, Required: true, Description: "n", Example: "x"},
+	{Name: "memory_mb", Type: schema.IntType, Description: "memory", Example: "256", Min: intp(128), Max: intp(10240)},
+	{Name: "input", Type: schema.TypeRefType, Description: "input type", Example: "{ aws: S3Event }", Choices: []string{"S3Event", "SQSEvent"}},
+}
+
+func parseFake(t *testing.T, body string) (Definition, error) {
+	t.Helper()
+	withFake(t, fakeFields...)
+	defs, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "f.yaml": "kind: fake\nname: f\n" + body}), "rdk")
+	if err != nil {
+		return Definition{}, err
+	}
+	for _, d := range defs {
+		if d.Kind == "fake" {
+			return d, nil
+		}
+	}
+	return Definition{}, errors.New("fake definition missing")
+}
+
+func TestIntFieldParsesToInt(t *testing.T) {
+	for _, body := range []string{"memory_mb: 256\n", "memory_mb: 256.0\n"} {
+		d, err := parseFake(t, body)
+		if err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		v, ok := d.Attrs["memory_mb"].(int)
+		if !ok || v != 256 {
+			t.Errorf("%q: attr = %#v, want int 256", body, d.Attrs["memory_mb"])
+		}
+	}
+}
+
+func TestIntFieldAbsentIsNotInAttrs(t *testing.T) {
+	d, err := parseFake(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := d.Attrs["memory_mb"]; present {
+		t.Error("absent optional int was added to attrs")
+	}
+}
+
+func TestFieldValueErrors(t *testing.T) {
+	cases := []struct {
+		label, body, code, field string
+		wants                    []string
+	}{
+		{"string int", "memory_mb: \"256\"\n", diag.CodeFieldNotInt, "memory_mb", []string{"string"}},
+		{"fractional", "memory_mb: 256.5\n", diag.CodeFieldNotInt, "memory_mb", []string{"256.5"}},
+		{"bool int", "memory_mb: true\n", diag.CodeFieldNotInt, "memory_mb", []string{"boolean"}},
+		{"too small", "memory_mb: 64\n", diag.CodeIntOutOfRange, "memory_mb", []string{"64", "128", "10240"}},
+		{"too large", "memory_mb: 99999\n", diag.CodeIntOutOfRange, "memory_mb", []string{"99999", "128", "10240"}},
+		{"negative", "memory_mb: -5\n", diag.CodeIntOutOfRange, "memory_mb", []string{"-5"}},
+		{"huge", "memory_mb: 18446744073709551615\n", diag.CodeIntOutOfRange, "memory_mb", []string{"18446744073709551615"}},
+		{"bare string", "input: S3Event\n", diag.CodeBadTypeRef, "input", []string{"S3Event"}},
+		{"empty mapping", "input: {}\n", diag.CodeBadTypeRef, "input", nil},
+		{"two keys", "input: { aws: S3Event, type: Foo }\n", diag.CodeBadTypeRef, "input", []string{"aws", "type"}},
+		{"unknown key", "input: { kind: Foo }\n", diag.CodeBadTypeRef, "input", []string{"kind"}},
+		{"non-string value", "input: { type: 5 }\n", diag.CodeBadTypeRef, "input", []string{"5"}},
+		{"unexported", "input: { type: resizeRequest }\n", diag.CodeBadTypeRef, "input", []string{"resizeRequest"}},
+		{"digit first", "input: { type: 9x }\n", diag.CodeBadTypeRef, "input", []string{"9x"}},
+		{"keyword", "input: { type: func }\n", diag.CodeBadTypeRef, "input", []string{"func"}},
+		{"unknown aws", "input: { aws: Nope }\n", diag.CodeUnknownAWSType, "input", []string{"Nope"}},
+	}
+	for _, c := range cases {
+		_, err := parseFake(t, c.body)
+		var d *diag.Error
+		if !errors.As(err, &d) {
+			t.Fatalf("%s: error is not a diagnostic: %v", c.label, err)
+		}
+		if d.Code != c.code || d.File != "f.yaml" || d.Field != c.field {
+			t.Errorf("%s: code/file/field = %q/%q/%q, want %q/f.yaml/%q", c.label, d.Code, d.File, d.Field, c.code, c.field)
+		}
+		for _, w := range c.wants {
+			if !strings.Contains(d.Error(), w) {
+				t.Errorf("%s: error %q does not contain %q", c.label, d.Error(), w)
+			}
+		}
+	}
+}
+
+// The known names are the next step for the author, so they belong in the hint.
+func TestUnknownAWSTypeHintListsKnownNames(t *testing.T) {
+	_, err := parseFake(t, "input: { aws: Nope }\n")
+	var d *diag.Error
+	if !errors.As(err, &d) {
+		t.Fatalf("error is not a diagnostic: %v", err)
+	}
+	for _, w := range []string{"S3Event", "SQSEvent"} {
+		if !strings.Contains(d.Hint, w) {
+			t.Errorf("hint %q does not mention %q", d.Hint, w)
+		}
+	}
+}
+
+func TestTypeRefAccepted(t *testing.T) {
+	cases := []struct {
+		body string
+		want schema.TypeRef
+	}{
+		{"input: { aws: S3Event }\n", schema.TypeRef{AWS: "S3Event"}},
+		{"input: { type: ResizeRequest }\n", schema.TypeRef{Type: "ResizeRequest"}},
+	}
+	for _, c := range cases {
+		d, err := parseFake(t, c.body)
+		if err != nil {
+			t.Fatalf("%q: %v", c.body, err)
+		}
+		if got := d.Attrs["input"]; got != c.want {
+			t.Errorf("%q: attr = %#v, want %#v", c.body, got, c.want)
 		}
 	}
 }

@@ -13,7 +13,22 @@ const (
 	// IdentifierType is a string that must also be a legal Terraform identifier,
 	// because it reaches generated Terraform as a label rather than as a value.
 	IdentifierType FieldType = "identifier"
+
+	// IntType is a whole number, optionally bounded by Field.Min and Max.
+	IntType FieldType = "int"
+
+	// TypeRefType names a Go type: either a known AWS event/response type
+	// (one of Field.Choices) or one of the user's own. It parses to a TypeRef.
+	TypeRefType FieldType = "type-ref"
 )
+
+// TypeRef is the parsed form of a TypeRefType field. Exactly one member is
+// set: AWS names an entry from the field's Choices, Type names an exported Go
+// identifier the user owns.
+type TypeRef struct {
+	AWS  string
+	Type string
+}
 
 // Field describes one settable field of a kind.
 type Field struct {
@@ -22,6 +37,13 @@ type Field struct {
 	Required    bool
 	Description string // shown in starters, docs, and error messages
 	Example     string
+
+	// Min and Max bound an IntType field, inclusive; nil means unbounded.
+	Min, Max *int
+
+	// Choices lists the AWS names a TypeRefType field accepts under `aws:`.
+	// It lives on the field, not in parse, so parse stays kind-agnostic.
+	Choices []string
 }
 
 // Kind describes one definition kind.
