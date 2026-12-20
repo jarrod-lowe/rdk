@@ -2098,7 +2098,7 @@ readable id is recovered by path rather than by --break-lock."
 go test ./... && gofmt -l . && go vet ./... && go build ./...
 ```
 
-- [ ] **Step 2: Re-run the audit's own reproductions**
+- [x] **Step 2: Re-run the audit's own reproductions**
 
 The two that were measurable before the fixes. Write these as throwaway scripts under the scratchpad, not in the repo, and delete them afterwards.
 
@@ -2113,7 +2113,7 @@ git status --porcelain --untracked-files=all
 
 Expected: only `TODO.md`, which was already untracked before this work.
 
-- [ ] **Step 4: Push**
+- [x] **Step 4: Push**
 
 ```bash
 git push
