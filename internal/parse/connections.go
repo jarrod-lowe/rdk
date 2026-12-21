@@ -99,10 +99,10 @@ func connectionLines(raw []byte) map[string]int {
 		return lines
 	}
 	for _, kv := range top.Values {
-		if kv.Key.GetToken().Value != connectionsField {
+		if tok := kv.Key.GetToken(); tok == nil || tok.Value != connectionsField {
 			continue
 		}
-		conns, ok := kv.Value.(*ast.MappingNode)
+		conns, ok := unwrap(kv.Value).(*ast.MappingNode)
 		if !ok {
 			return lines
 		}
@@ -113,4 +113,18 @@ func connectionLines(raw []byte) map[string]int {
 		}
 	}
 	return lines
+}
+
+// unwrap strips anchors and tags, which wrap the node they decorate.
+func unwrap(n ast.Node) ast.Node {
+	for {
+		switch x := n.(type) {
+		case *ast.AnchorNode:
+			n = x.Value
+		case *ast.TagNode:
+			n = x.Value
+		default:
+			return n
+		}
+	}
 }

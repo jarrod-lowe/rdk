@@ -57,7 +57,8 @@ Rules, all checked at parse time with diagnostics that name the file and field:
   capabilities yet, so `connections:` on a bucket is an error.
 - Each entry is valid against the offer's settings schema: the same field
   machinery as a kind's own fields (types, choices, defaults, per-field docs per
-  DD-13, the kind-level `Validate` hook, registered codes only).
+  DD-13, registered codes only). Offers have no cross-field `Validate` hook
+  yet; it is needed when `profile` and `prefix` can interact.
 - A target listed more than once is impossible, since it is a map key. A list
   with more than one entry is `connection-multiple-entries`, with a hint that
   this is planned but not yet supported.
@@ -170,6 +171,8 @@ by name, and golden-tested. It answers "what shapes this Lambda's IAM?" until
 ## Out of scope
 
 - `prefix` and other S3 settings, and several entries per target.
+- A cross-field validation hook for offers (kinds have one); add it with the
+  first offer whose settings interact.
 - Triggers and other non-IAM effects.
 - Per-caller scoping (each user only their own prefix). A static policy on the
   Lambda's role cannot express it; it needs scoped credentials per request or

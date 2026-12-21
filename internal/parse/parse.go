@@ -59,14 +59,12 @@ type Definition struct {
 // Connection is one `connections:` entry: a target name and the raw settings
 // the author wrote for it. Settings are not yet validated or defaulted.
 type Connection struct {
-	Target   string
+	Target string
+	// Settings may be shared between connections through YAML aliases; do not
+	// mutate it.
 	Settings map[string]any
 	Line     int // line of the target key in the file; 0 when unknown
 }
-
-// lookupKind is the registry lookup, a variable so tests can supply a fake
-// consumer kind without touching the global registry.
-var lookupKind = kind.Lookup
 
 // Dir loads every *.yaml in dir (read through the store, sorted), validates each
 // against its kind schema, and enforces cross-file rules (unique names, exactly
@@ -74,6 +72,12 @@ var lookupKind = kind.Lookup
 // around; the few that are ignorable come back as warnings for the caller to
 // report. Warnings inherit ReadDir's sorted order (DD-1).
 func Dir(store repofs.Store, dir string) ([]Definition, []diag.Diagnostic, error) {
+	return parseDir(store, dir, kind.Lookup)
+}
+
+// parseDir is Dir with the kind registry passed in, so tests can supply fake
+// kinds without any package-level seam.
+func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bool)) ([]Definition, []diag.Diagnostic, error) {
 	entries, err := store.ReadDir(dir)
 	if err != nil {
 		return nil, nil, diag.Wrap(err, diag.Diagnostic{
@@ -106,7 +110,7 @@ func Dir(store repofs.Store, dir string) ([]Definition, []diag.Diagnostic, error
 			warnings = append(warnings, w)
 			continue
 		}
-		def, err := parseFile(store, dir, name)
+		def, err := parseFile(store, dir, name, lookup)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -139,7 +143,7 @@ func Dir(store repofs.Store, dir string) ([]Definition, []diag.Diagnostic, error
 	return defs, warnings, nil
 }
 
-func parseFile(store repofs.Store, dir, name string) (Definition, error) {
+func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.Kind, bool)) (Definition, error) {
 	raw, err := store.ReadFile(path.Join(dir, name))
 	if err != nil {
 		return Definition{}, diag.Wrap(err, diag.Diagnostic{
@@ -208,7 +212,7 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 			Hint:    "e.g. kind: s3-bucket",
 		})
 	}
-	ki, ok := lookupKind(kindVal)
+	ki, ok := lookup(kindVal)
 	if !ok {
 		known := knownKinds()
 		return Definition{}, diag.New(diag.Diagnostic{

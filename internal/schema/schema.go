@@ -45,10 +45,12 @@ type Field struct {
 	// unbounded.
 	MaxLen int
 
-	// Choices has two uses, both keeping parse kind-agnostic. On a TypeRefType
-	// field it lists the AWS names accepted under `aws:`. On a StringType field
-	// it is the closed set of values the string may take (an enumeration, such
-	// as a connection profile); any other value is field-not-in-choices.
+	// Choices is honoured by three field types, keeping parse kind-agnostic.
+	// On a TypeRefType field it lists the AWS names accepted under `aws:`. On
+	// a StringType or IdentifierType field it is the closed set of values the
+	// field may take (an enumeration, such as a connection profile); any other
+	// value is field-not-in-choices. Other types ignore it, and a registry test
+	// rejects Choices on them.
 	Choices []string
 
 	// Default is the value used when the field is absent: nil means none. It

@@ -170,7 +170,7 @@ func checkString(file string, f schema.Field, v any) error {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Type == schema.StringType && len(f.Choices) > 0 && !slices.Contains(f.Choices, s) {
+	if (f.Type == schema.StringType || f.Type == schema.IdentifierType) && len(f.Choices) > 0 && !slices.Contains(f.Choices, s) {
 		return diag.New(diag.Diagnostic{
 			Code:    diag.CodeFieldNotInChoices,
 			File:    file,

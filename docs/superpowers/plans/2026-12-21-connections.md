@@ -78,12 +78,12 @@
 **Files:** `internal/connect/connect.go` and its tests, `internal/apply/apply.go`, `internal/apply/*_test.go`, `internal/diag/codes.go`, `docs/errors.md`.
 
 - [ ] **Step 1: Write the failing tests**, again with fake kinds.
-  - `Resolve(defs)` returns a `Graph` and diagnostics. Each diagnostic names the consumer's file and the field path.
+  - `Resolve(defs)` returns a `Graph` and diagnostics, and wraps unexported `resolve(defs, lookup)` that takes the kind lookup as an argument (no package-level seams; tests pass fake kinds). Each diagnostic names the consumer's file and the field path.
   - An unknown target gives `connection-target-unknown`, listing the nearest resource names in the hint.
   - A target whose kind is not an `Offerer` gives `connection-target-no-offer`, naming its kind.
   - A consumer lacking a capability in the offer's `Requires` gives `connection-capability-missing`, naming the capability and both kinds. This is checked before `Effects` is called, and `Effects` receives the consumer's capabilities.
-  - A returned effect whose `Needs()` the consumer lacks is an rdk bug in the offer, reported as `CodeInternal`.
-  - Settings are validated against the offer with the exported parse helper. Defaults come from the offer's fields and are applied before `Effects` is called.
+  - Each returned effect is checked with `Valid()` before `Needs()` is read. A returned effect whose `Needs()` the consumer lacks is an rdk bug in the offer, reported as `CodeInternal`.
+  - Settings are validated against the offer with the exported parse helper. `ValidateSettings` returns the first problem per entry (use `errors.As` into `*diag.Error`), so the resolver collects one diagnostic per entry across entries. Defaults come from the offer's fields and are applied before `Effects` is called.
   - Each entry's `Ref`s are rendered against the target's module label: `Ref{Output: "arn", Suffix: "/*"}` on target `photos` becomes `${module.photos.arn}/*`. Rendering is the only place that knows the label format.
   - Two connections producing the same key-value key give `connection-key-collision`, naming both targets.
   - The graph exposes, for each resource, its connections out (target, settings with defaults, effects) and in (consumer, settings), sorted by name. The README task reads this.
@@ -115,6 +115,9 @@
     - `data "aws_iam_policy_document" "connections"` with a `dynamic "statement"` over `var.policy_statements`, and an `aws_iam_role_policy` attached to the role, created only when there are statements (`count`).
     - An `environment` block, created only when `connection_values` is non-empty (`dynamic`), so a Lambda with no connections has no empty environment block and no perpetual diff.
     - The function `depends_on` the new role policy, so the first invocation already has access.
+  - Every `RefTo` output an offer can return exists in the target module's `outputs.tf`.
+  - Each `Consumer`'s `Capabilities()` are valid and unique.
+  - The S3 offer's setting `Default`s are members of their `Choices`: covered by the registry test `TestRegisteredFieldsAreCoherent` in `internal/parse` (Task 2), so no new test is needed.
   - `TestModuleBuildsPoliciesWithPolicyDocuments` still passes.
 - [ ] **Step 2: Run them and confirm they fail.**
 - [ ] **Step 3: Implement.**

@@ -8,6 +8,7 @@ package offer
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -53,6 +54,8 @@ func (o Offer) Validate() error {
 			return fmt.Errorf("setting %q has no description", f.Name)
 		case f.Example == "":
 			return fmt.Errorf("setting %q has no example", f.Name)
+		case f.Required && f.Default != nil:
+			return fmt.Errorf("setting %q is required and has a default, which can never apply", f.Name)
 		}
 		seen[f.Name] = true
 	}
@@ -159,7 +162,8 @@ type IdentityPolicy struct {
 }
 
 // KeyValuePair is a short string the consumer receives. MaxLen is the longest
-// the value can be, in characters; it is required for a Ref value, whose text
+// the value can be, in bytes (the unit of Consumer.KeyValueLimit, so connect
+// adds like with like; a literal counts as len()); it is required for a Ref value, whose text
 // is unknown until Terraform runs, and lets connect check the consumer's size
 // limit before generating anything.
 type KeyValuePair struct {
@@ -177,7 +181,7 @@ type Effect struct {
 
 // Policy is an identity policy statement effect.
 func Policy(effect string, actions []string, resources []Value) Effect {
-	return Effect{policy: &IdentityPolicy{Effect: effect, Actions: actions, Resources: resources}}
+	return Effect{policy: &IdentityPolicy{Effect: effect, Actions: slices.Clone(actions), Resources: slices.Clone(resources)}}
 }
 
 // Pair is a key-value effect.
@@ -190,7 +194,9 @@ func (e Effect) Policy() (IdentityPolicy, bool) {
 	if e.policy == nil {
 		return IdentityPolicy{}, false
 	}
-	return *e.policy, true
+	p := *e.policy
+	p.Actions, p.Resources = slices.Clone(p.Actions), slices.Clone(p.Resources)
+	return p, true
 }
 
 // Pair returns the key-value pair, if that is the member set.
@@ -296,7 +302,9 @@ func (r Rendered) Policy() (RenderedPolicy, bool) {
 	if r.policy == nil {
 		return RenderedPolicy{}, false
 	}
-	return *r.policy, true
+	p := *r.policy
+	p.Actions, p.Resources = slices.Clone(p.Actions), slices.Clone(p.Resources)
+	return p, true
 }
 
 // Pair returns the rendered pair, if that is the member set.

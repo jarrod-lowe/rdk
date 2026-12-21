@@ -162,3 +162,40 @@ func TestHas(t *testing.T) {
 		t.Error("Has(nil) = true")
 	}
 }
+
+func TestOfferRejectsRequiredWithDefault(t *testing.T) {
+	o := Offer{Description: "d", Settings: []schema.Field{{Name: "a", Description: "d", Example: "e", Required: true, Default: "x"}}}
+	if err := o.Validate(); err == nil {
+		t.Error("required setting with a default: want error")
+	}
+}
+
+func TestEffectCopiesCallerSlices(t *testing.T) {
+	actions := []string{"s3:GetObject"}
+	res := []Value{Literal("a")}
+	e := Policy("Allow", actions, res)
+	actions[0], res[0] = "changed", Literal("changed")
+	p, _ := e.Policy()
+	if p.Actions[0] != "s3:GetObject" || p.Resources[0] != Literal("a") {
+		t.Errorf("constructor aliased its inputs: %#v", p)
+	}
+	p.Actions[0], p.Resources[0] = "changed", Literal("changed")
+	again, _ := e.Policy()
+	if again.Actions[0] != "s3:GetObject" || again.Resources[0] != Literal("a") {
+		t.Errorf("accessor aliased the effect: %#v", again)
+	}
+}
+
+func TestRenderedCopiesSlices(t *testing.T) {
+	e := Policy("Allow", []string{"a"}, []Value{Literal("r")})
+	r, err := e.Render(func(o, s string) string { return o + s })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := r.Policy()
+	p.Actions[0], p.Resources[0] = "changed", "changed"
+	again, _ := r.Policy()
+	if again.Actions[0] != "a" || again.Resources[0] != "r" {
+		t.Errorf("rendered accessor aliased: %#v", again)
+	}
+}

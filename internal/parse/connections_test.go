@@ -2,6 +2,7 @@ package parse
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,26 +31,21 @@ func (fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
 
 var _ kind.Consumer = fakeConsumer{}
 
-// withFakeConsumer makes "fake-consumer" a known kind for one test.
-func withFakeConsumer(t *testing.T) {
-	t.Helper()
-	orig := lookupKind
-	lookupKind = func(name string) (kind.Kind, bool) {
-		if name == "fake-consumer" {
-			return fakeConsumer{}, true
-		}
-		return orig(name)
+// fakeLookup knows the fake kinds and falls back to the real registry, so a
+// test passes it to dir without any global being touched.
+func fakeLookup(name string) (kind.Kind, bool) {
+	if name == "fake-consumer" {
+		return fakeConsumer{}, true
 	}
-	t.Cleanup(func() { lookupKind = orig })
+	return kind.Lookup(name)
 }
 
 func parseConsumer(t *testing.T, body string) ([]Definition, error) {
 	t.Helper()
-	withFakeConsumer(t)
-	defs, _, err := Dir(memWith(t, map[string]string{
+	defs, _, err := parseDir(memWith(t, map[string]string{
 		"config.yaml": goodConfig,
 		"c.yaml":      "kind: fake-consumer\nname: thumb\n" + body,
-	}), "rdk")
+	}), "rdk", fakeLookup)
 	return defs, err
 }
 
@@ -239,4 +235,95 @@ func TestStringWithoutChoicesAcceptsAnything(t *testing.T) {
 	if _, present := got["s"]; present {
 		t.Error("absent field without default was added")
 	}
+}
+
+func TestChoicesAlsoBindIdentifierFields(t *testing.T) {
+	f := []schema.Field{{Name: "id", Type: schema.IdentifierType, Description: "d", Example: "a", Choices: []string{"a", "b"}}}
+	if _, err := ValidateSettings("f", "", f, map[string]any{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ValidateSettings("f", "", f, map[string]any{"id": "c"})
+	if d := diagOf(t, err); d.Code != diag.CodeFieldNotInChoices {
+		t.Errorf("code = %q, want field-not-in-choices", d.Code)
+	}
+}
+
+func intp2(n int) *int { return &n }
+
+func TestFieldProblemsDetectsIncoherence(t *testing.T) {
+	ok := schema.Field{Name: "a", Type: schema.StringType, Description: "d", Example: "e"}
+	bad := map[string]schema.Field{
+		"required and default": {Name: "a", Type: schema.StringType, Description: "d", Example: "e", Required: true, Default: "x"},
+		"default not in choices": {Name: "a", Type: schema.StringType, Description: "d", Example: "e",
+			Choices: []string{"x", "y"}, Default: "z"},
+		"default wrong type": {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Default: "x"},
+		"default out of range": {Name: "a", Type: schema.IntType, Description: "d", Example: "1",
+			Max: intp2(5), Default: 9},
+		"choices on int":    {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Choices: []string{"1"}},
+		"named connections": {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
+	}
+	for name, f := range bad {
+		if got := fieldProblems("fake", []schema.Field{f}); len(got) != 1 {
+			t.Errorf("%s: problems = %v, want exactly one", name, got)
+		}
+	}
+	good := schema.Field{Name: "p", Type: schema.StringType, Description: "d", Example: "e", Choices: []string{"x"}, Default: "x"}
+	if got := fieldProblems("fake", []schema.Field{ok, good}); len(got) != 0 {
+		t.Errorf("good fields: problems = %v", got)
+	}
+}
+
+// Every real kind's fields, and every real offer's settings, must be coherent:
+// a bad Default would otherwise surface as an error blaming the user.
+func TestRegisteredFieldsAreCoherent(t *testing.T) {
+	for _, k := range kind.All() {
+		for _, p := range fieldProblems(k.Name(), k.Schema().Fields) {
+			t.Error(p)
+		}
+		if o, ok := k.(kind.Offerer); ok {
+			for _, p := range fieldProblems(k.Name()+" offer", o.Offer().Settings) {
+				t.Error(p)
+			}
+		}
+	}
+}
+
+func TestConnectionLineSurvivesAnchor(t *testing.T) {
+	defs, err := parseConsumer(t, "connections: &c\n  photos: [{}]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range defs {
+		if d.Name == "thumb" && (len(d.Connections) != 1 || d.Connections[0].Line != 4) {
+			t.Errorf("Connections = %#v, want line 4", d.Connections)
+		}
+	}
+}
+
+// fieldProblems lists the ways a field list is incoherent. It is shared by the
+// registry test and its own negative test.
+func fieldProblems(owner string, fields []schema.Field) []string {
+	var out []string
+	for _, f := range fields {
+		bad := func(format string, args ...any) {
+			out = append(out, owner+": field "+f.Name+": "+fmt.Sprintf(format, args...))
+		}
+		if f.Name == connectionsField {
+			bad("the name %q is reserved and would be silently stripped", connectionsField)
+		}
+		if f.Required && f.Default != nil {
+			bad("is Required and has a Default, which can never apply")
+		}
+		if len(f.Choices) > 0 && f.Type != schema.StringType && f.Type != schema.IdentifierType && f.Type != schema.TypeRefType {
+			bad("has Choices but type %q does not use them", f.Type)
+		}
+		if f.Default != nil {
+			probe := f
+			probe.Required = false
+			if _, err := ValidateSettings("probe", "", []schema.Field{probe}, map[string]any{}); err != nil {
+				bad("its Default is invalid: %v", err)
+			}
+		}
+	}
+	return out
 }
