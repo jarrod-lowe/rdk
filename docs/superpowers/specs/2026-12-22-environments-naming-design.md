@@ -111,6 +111,9 @@ type NameRequest struct {
     Data      NameData
     Shape     NameShape
     Namespace string   // Uniqueness: opaque, only compared
+    Tag       string   // For the caller's messages only: never read by the
+                       // policy; carried into a Clash to say which request
+                       // (for example "function") each side was
 }
 
 // A Namer is one naming run: one per rdk apply.
@@ -120,7 +123,7 @@ type Namer interface {
     Name(req NameRequest) (string, error)
     // Clashes is called once, after every request, and reports every pair of
     // equal names in one namespace, sorted, naming both requests.
-    Clashes() []error
+    Clashes() []Clash
 }
 
 type Policy interface {
@@ -199,10 +202,19 @@ resource names are only unique within this repo, while no one else can own
 resources in this account. A future provider's environments will carry their
 own identifier, and the default policy will use that instead.
 
-The default policy **reports** clashes and never renames. Its names include the
-environment and the resource, and logical names are unique across the repo, so
-a clash means a kind asked twice in one namespace without qualifiers: an rdk
-bug, reported as internal.
+The default policy **reports** clashes and never renames. Parts are joined with
+`-` and may contain `-`, so different definitions can collide: environment
+`prod` with resource `eu-api`, and environment `prod-eu` with resource `api`,
+both give `acme-prod-eu-api`; resource `photos-reader` and resource `photos`
+with qualifier `reader` likewise. That is allowed and reported as `name-clash`
+(the user's to fix, by renaming one). Only a clash between two requests from
+the **same resource in the same environment** is an rdk bug (a kind asked twice
+in one namespace without qualifiers), reported as internal.
+
+The default policy also checks its data before building: the project,
+environment name and resource must be non-empty and Flat (so a `/` in one
+cannot pass as a path separator), as must the qualifier when given and, for a
+global name, the account.
 
 What this means for logical name lengths under the default policy:
 
@@ -271,7 +283,7 @@ guidance), and they are already in the committed variables files.
 | `no-environments` (warning) | No `kind: environment` definition exists. |
 | `account-not-string` | `account` was written as a YAML number. |
 | `name-not-possible` | The naming policy cannot produce a name meeting a kind's request in some environment; one diagnostic per resource, label and environment. |
-| `name-clash` | Two physical names are equal in one namespace; names both requests (resource, label, environment). |
+| `name-clash` | Two physical names are equal in one namespace; names both requests (resource, label, environment) and suggests renaming one. Between different resources or environments it is the user's; between two requests of one resource in one environment it is an internal error. |
 
 Bad `type`, `region` or name length use the existing field errors.
 

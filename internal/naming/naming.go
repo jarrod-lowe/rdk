@@ -13,7 +13,6 @@ package naming
 import (
 	"errors"
 	"fmt"
-	"slices"
 )
 
 // Environment is a deployment target, as far as naming cares. Type is one of
@@ -96,13 +95,6 @@ func (s NameShape) Valid() error {
 	return nil
 }
 
-// clone copies the one slice, so a shape stored by a tracker or returned in a
-// clash cannot be changed through the caller's backing array.
-func (s NameShape) clone() NameShape {
-	s.Forbidden = slices.Clone(s.Forbidden)
-	return s
-}
-
 // NameRequest asks for one name.
 type NameRequest struct {
 	Data  NameData
@@ -111,6 +103,10 @@ type NameRequest struct {
 	// namespaces are equal strings. The kind, which knows the provider, builds
 	// it to include whatever the provider's own uniqueness depends on.
 	Namespace string
+	// Tag is for the caller's messages only: the policy never reads it. The
+	// tracker carries it into a Clash, so the caller can say which request
+	// (for example which label of which resource) each side was.
+	Tag string
 }
 
 // Namer is one naming run: one per rdk apply. It is not safe for concurrent

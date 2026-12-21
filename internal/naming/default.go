@@ -1,7 +1,6 @@
 package naming
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -22,10 +21,13 @@ import (
 // the other parts are only unique within this repo, while no one else can own
 // resources in this account.
 //
-// The default policy never renames to avoid a clash: it reports clashes, and
-// since its names include the environment and the unique logical resource
-// name, a clash means a kind asked twice in one namespace without
-// qualifiers. A name depends on its request alone, so adding a resource can
+// The default policy never renames to avoid a clash: it reports clashes. Parts
+// are joined with "-" and may contain "-", so different definitions can
+// collide (environment prod and resource eu-api, or environment prod-eu and
+// resource api, both give acme-prod-eu-api); that is allowed and reported, and
+// is the user's to fix by renaming. Only a clash between two requests from the
+// same resource in the same environment is an rdk bug: a kind asked twice in
+// one namespace without qualifiers. A name depends on its request alone, so adding a resource can
 // never rename another.
 type Default struct{}
 
@@ -35,19 +37,28 @@ func (Default) NewNamer() Namer { return &defaultNamer{} }
 type defaultNamer struct{ tracker Tracker }
 
 func (n *defaultNamer) Name(req NameRequest) (string, error) {
-	req.Shape = req.Shape.clone()
 	if err := req.Shape.Valid(); err != nil {
 		return "", fmt.Errorf("invalid shape: %w", err)
 	}
 	d := req.Data
 	parts := []string{d.Project, d.Environment.Name, d.Resource}
+	for _, p := range []struct{ what, v string }{
+		{"project", d.Project}, {"environment name", d.Environment.Name}, {"resource", d.Resource},
+	} {
+		if err := checkPart(p.what, p.v); err != nil {
+			return "", err
+		}
+	}
 	if req.Shape.Global {
-		if d.Environment.Account == "" {
-			return "", errors.New("a global name needs the environment's account, which is empty")
+		if err := checkPart("account", d.Environment.Account); err != nil {
+			return "", fmt.Errorf("a global name needs the environment's account: %w", err)
 		}
 		parts = append(parts, d.Environment.Account)
 	}
 	if d.Qualifier != "" {
+		if err := checkPart("qualifier", d.Qualifier); err != nil {
+			return "", err
+		}
 		parts = append(parts, d.Qualifier)
 	}
 	var name string
@@ -61,6 +72,19 @@ func (n *defaultNamer) Name(req NameRequest) (string, error) {
 	}
 	n.tracker.Add(req, name)
 	return name, nil
+}
+
+// checkPart rejects a part that is empty or outside the Flat grammar, naming
+// it. Checking parts, not just the joined name, stops a "/" in one part from
+// passing as a path separator.
+func checkPart(what, v string) error {
+	if v == "" {
+		return fmt.Errorf("%s is empty", what)
+	}
+	if why := flatProblem(v); why != "" {
+		return fmt.Errorf("%s %q: %s", what, v, why)
+	}
+	return nil
 }
 
 func (n *defaultNamer) Clashes() []Clash { return n.tracker.Clashes() }

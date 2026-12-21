@@ -57,14 +57,14 @@ func TestCheck(t *testing.T) {
 		{"flat trailing dash", shape(Flat, 1, 64), "a-", "dash"},
 		{"flat doubled dash", shape(Flat, 1, 64), "a--b", "dash"},
 		{"flat slash", shape(Flat, 1, 64), "a/b", "lowercase"},
-		{"flat empty", shape(Flat, 1, 64), "", "at least 1"},
+		{"flat empty", shape(Flat, 1, 64), "", "0 bytes"},
 		{"path ok", shape(Path, 1, 512), "/acme/prod/x", ""},
 		{"path no leading slash", shape(Path, 1, 512), "acme/prod", "start with"},
 		{"path trailing slash", shape(Path, 1, 512), "/acme/", "segment"},
 		{"path empty segment", shape(Path, 1, 512), "/acme//x", "segment"},
 		{"path bad segment", shape(Path, 1, 512), "/acme/Prod", "segment"},
 		{"path doubled dash", shape(Path, 1, 512), "/a--b", "segment"},
-		{"min", shape(Flat, 3, 63), "ab", "2 characters"},
+		{"min", shape(Flat, 3, 63), "ab", "2 bytes"},
 		{"min at bound", shape(Flat, 3, 63), "abc", ""},
 		{"max", shape(Flat, 1, 5), "abcdef", "limit of 5"},
 		{"max at bound", shape(Flat, 1, 5), "abcde", ""},
@@ -98,7 +98,7 @@ func TestCheckLengthErrorIsTyped(t *testing.T) {
 	if le.Name != "abcdefg" || le.Min != 3 || le.Max != 5 {
 		t.Fatalf("LengthError = %+v", le)
 	}
-	for _, want := range []string{`"abcdefg"`, "7 characters", "limit of 5"} {
+	for _, want := range []string{`"abcdefg"`, "7 bytes", "limit of 5"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}
@@ -171,7 +171,7 @@ func TestDefaultPolicyTooLongNamesNameLengthAndLimit(t *testing.T) {
 	if !errors.As(err, &le) || le.Name != want {
 		t.Fatalf("error %v: want a *LengthError naming %q", err, want)
 	}
-	for _, s := range []string{want, "50 characters", "limit of 20"} {
+	for _, s := range []string{want, "50 bytes", "limit of 20"} {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("error %q lacks %q", err, s)
 		}
@@ -271,7 +271,7 @@ func TestTrackerClashes(t *testing.T) {
 	tr.Add(NameRequest{Data: data("acme", "prod", "c", ""), Namespace: "ns"}, "different")
 	tr.Add(NameRequest{Data: data("acme", "prod", "d", ""), Namespace: "elsewhere"}, "same")
 	got := tr.Clashes()
-	want := []Clash{{Namespace: "ns", Name: "same", A: a.Data, B: b.Data}}
+	want := []Clash{{Namespace: "ns", Name: "same", A: Side{Data: a.Data}, B: Side{Data: b.Data}}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clashes = %+v, want %+v", got, want)
 	}
@@ -286,8 +286,8 @@ func TestTrackerThreeWayClash(t *testing.T) {
 	}
 	// Each later-sorted request is paired with the first: a-b and a-c.
 	want := []Clash{
-		{Namespace: "ns", Name: "same", A: reqs[1].Data, B: reqs[2].Data},
-		{Namespace: "ns", Name: "same", A: reqs[1].Data, B: reqs[0].Data},
+		{Namespace: "ns", Name: "same", A: Side{Data: reqs[1].Data}, B: Side{Data: reqs[2].Data}},
+		{Namespace: "ns", Name: "same", A: Side{Data: reqs[1].Data}, B: Side{Data: reqs[0].Data}},
 	}
 	if got := tr.Clashes(); !slices.Equal(got, want) {
 		t.Fatalf("clashes = %+v, want %+v", got, want)
@@ -330,6 +330,82 @@ func TestTrackerOrderDoesNotMatter(t *testing.T) {
 	}
 }
 
+func TestDashesCanMakeDifferentDefinitionsClash(t *testing.T) {
+	// Parts are joined with "-" and may contain "-", so these collide. The
+	// default policy allows it and reports it.
+	fl := shape(Flat, 1, 64)
+	tests := []struct {
+		name string
+		a, b NameData
+	}{
+		{"env and resource", data("acme", "prod", "eu-api", ""), data("acme", "prod-eu", "api", "")},
+		{"resource and qualifier", data("acme", "prod", "photos-reader", ""), data("acme", "prod", "photos", "reader")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := Default{}.NewNamer()
+			for _, d := range []NameData{tt.a, tt.b} {
+				if _, err := n.Name(NameRequest{Data: d, Shape: fl, Namespace: "ns"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := n.Clashes()
+			if len(got) != 1 {
+				t.Fatalf("clashes = %+v, want exactly one", got)
+			}
+			if got[0].Name != "acme-prod-"+map[bool]string{true: "eu-api", false: "photos-reader"}[tt.name == "env and resource"] {
+				t.Errorf("clash name = %q", got[0].Name)
+			}
+		})
+	}
+}
+
+func TestClashCarriesTags(t *testing.T) {
+	var tr Tracker
+	// Tags differ only on the side that sorts second, and sorting ignores
+	// nothing: equal data with different tags is ordered by tag.
+	a := NameRequest{Data: data("acme", "prod", "a", ""), Namespace: "ns", Tag: "function"}
+	b := NameRequest{Data: data("acme", "prod", "a", ""), Namespace: "ns", Tag: "role"}
+	tr.Add(b, "same")
+	tr.Add(a, "same")
+	want := []Clash{{Namespace: "ns", Name: "same", A: Side{a.Data, "function"}, B: Side{b.Data, "role"}}}
+	if got := tr.Clashes(); !slices.Equal(got, want) {
+		t.Fatalf("clashes = %+v, want %+v", got, want)
+	}
+}
+
+func TestDefaultPolicyChecksItsData(t *testing.T) {
+	fl := shape(Flat, 1, 64)
+	set := func(f func(*NameData)) NameRequest {
+		d := data("acme", "prod", "photos", "")
+		f(&d)
+		return NameRequest{Data: d, Shape: fl}
+	}
+	tests := []struct {
+		name string
+		req  NameRequest
+		want string
+	}{
+		{"empty project", set(func(d *NameData) { d.Project = "" }), "project is empty"},
+		{"empty environment", set(func(d *NameData) { d.Environment.Name = "" }), "environment name is empty"},
+		{"empty resource", set(func(d *NameData) { d.Resource = "" }), "resource is empty"},
+		{"slash in project", set(func(d *NameData) { d.Project = "a/b" }), `project "a/b"`},
+		{"slash in environment", set(func(d *NameData) { d.Environment.Name = "p/q" }), `environment name "p/q"`},
+		{"slash in resource", set(func(d *NameData) { d.Resource = "x/y" }), `resource "x/y"`},
+		{"uppercase qualifier", set(func(d *NameData) { d.Qualifier = "Rd" }), `qualifier "Rd"`},
+		{"bad account", set(func(d *NameData) { d.Environment.Account = "1/2" }), `account "1/2"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.req.Shape.Global = tt.name == "bad account"
+			_, err := Default{}.NewNamer().Name(tt.req)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestAWS(t *testing.T) {
 	tests := []struct {
 		service string
@@ -341,6 +417,8 @@ func TestAWS(t *testing.T) {
 		{"iam-role", []string{"123456789012"}, "aws/iam-role/123456789012", ""},
 		{"lambda-function", []string{"123456789012", "ap-southeast-2"}, "aws/lambda-function/123456789012/ap-southeast-2", ""},
 		{"", nil, "", "service"},
+		{"a", []string{"b/c"}, "", "part 1"},
+		{"a/b", []string{"c"}, "", "service"},
 		{"iam-role", []string{""}, "", "part 1"},
 		{"log-group", []string{"123456789012", ""}, "", "part 2"},
 	}

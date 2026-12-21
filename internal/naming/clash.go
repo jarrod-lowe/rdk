@@ -6,16 +6,26 @@ import (
 )
 
 // Clash is two requests given the same name in one namespace. A is the
-// request that sorts first (see Tracker.Clashes).
+// request that sorts first (see Tracker.Clashes). Whether it is the user's
+// problem or rdk's depends on the sides: different definitions or
+// environments are the user's, the same definition and environment is a kind
+// that asked twice in one namespace without qualifiers.
 type Clash struct {
 	Namespace string
 	Name      string
-	A, B      NameData
+	A, B      Side
+}
+
+// Side is one of the two requests in a Clash.
+type Side struct {
+	Data NameData
+	Tag  string
 }
 
 type entry struct {
 	namespace, name string
 	data            NameData
+	tag             string
 }
 
 // Tracker records every name handed out and finds clashes. The zero value is
@@ -27,12 +37,12 @@ type Tracker struct {
 
 // Add records that the request was given name.
 func (t *Tracker) Add(req NameRequest, name string) {
-	t.entries = append(t.entries, entry{req.Namespace, name, req.Data})
+	t.entries = append(t.entries, entry{req.Namespace, name, req.Data, req.Tag})
 }
 
 // Clashes returns every pair of equal names in one namespace. The result does
 // not depend on the order of Add: entries are sorted by (namespace, name,
-// data) first. Where three or more requests share a name, each later-sorted
+// data, tag) first. Where three or more requests share a name, each later-sorted
 // request is paired with the first, so n requests give n-1 clashes, all
 // naming the same A. Pairs are ordered by (namespace, name, B's data).
 func (t *Tracker) Clashes() []Clash {
@@ -42,13 +52,14 @@ func (t *Tracker) Clashes() []Clash {
 			cmp.Compare(a.namespace, b.namespace),
 			cmp.Compare(a.name, b.name),
 			compareData(a.data, b.data),
+			cmp.Compare(a.tag, b.tag),
 		)
 	})
 	var out []Clash
 	for i := 0; i < len(es); {
 		j := i + 1
 		for j < len(es) && es[j].namespace == es[i].namespace && es[j].name == es[i].name {
-			out = append(out, Clash{Namespace: es[i].namespace, Name: es[i].name, A: es[i].data, B: es[j].data})
+			out = append(out, Clash{Namespace: es[i].namespace, Name: es[i].name, A: Side{es[i].data, es[i].tag}, B: Side{es[j].data, es[j].tag}})
 			j++
 		}
 		i = j

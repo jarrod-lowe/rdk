@@ -8,7 +8,8 @@ import (
 // LengthError is a name outside the shape's length bounds. It is a type so a
 // caller can report the name, its length and the limits without parsing text.
 // The policy never truncates: a name that does not fit is an error carrying
-// the name it would have produced.
+// the name it would have produced. Lengths are in bytes, which equal
+// characters because every valid name is ASCII.
 type LengthError struct {
 	Name     string
 	Min, Max int
@@ -17,14 +18,14 @@ type LengthError struct {
 func (e *LengthError) Error() string {
 	n := len(e.Name)
 	if n < e.Min {
-		return fmt.Sprintf("name %q is %d characters; at least %d are required", e.Name, n, e.Min)
+		return fmt.Sprintf("name %q is %d bytes; at least %d are required", e.Name, n, e.Min)
 	}
-	return fmt.Sprintf("name %q is %d characters; over the limit of %d", e.Name, n, e.Max)
+	return fmt.Sprintf("name %q is %d bytes; over the limit of %d", e.Name, n, e.Max)
 }
 
 // Check reports the first rule the name breaks, independently of whichever
 // policy produced it, so a faulty policy is caught before it reaches a deploy.
-// Names are ASCII by construction, so length is bytes.
+// Length is in bytes; a non-ASCII name fails the style check anyway.
 func Check(shape NameShape, name string) error {
 	if err := shape.Valid(); err != nil {
 		return fmt.Errorf("invalid shape: %w", err)
