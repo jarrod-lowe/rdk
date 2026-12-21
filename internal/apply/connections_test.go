@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -70,6 +71,28 @@ func TestRunConnectsALambdaToABucket(t *testing.T) {
 	})
 	if _, err := Run(m, "v"); err != nil {
 		t.Fatalf("Run: %v", err)
+	}
+	b, err := m.ReadFile("rdk-managed/terraform/main.tf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Module map[string]map[string]any `json:"module"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	call := doc.Module["thumbnailer"]
+	vals, _ := call["connection_values"].(map[string]any)
+	if vals["PHOTOS_BUCKET_NAME"] != "${module.photos.name}" || vals["PHOTOS_BUCKET_ARN"] != "${module.photos.arn}" {
+		t.Errorf("connection_values = %v", call["connection_values"])
+	}
+	stmts, _ := json.Marshal(call["policy_statements"])
+	if !strings.Contains(string(stmts), "${module.photos.arn}/*") {
+		t.Errorf("policy_statements = %s", stmts)
+	}
+	if _, has := doc.Module["photos"]["policy_statements"]; has {
+		t.Error("the bucket's module call carries policy_statements")
 	}
 }
 

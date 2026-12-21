@@ -1,0 +1,77 @@
+{
+  "terraform": {
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "~\u003e 6.0"
+      }
+    }
+  },
+  "module": {
+    "archive": {
+      "description": "Long-term archive",
+      "name": "archive",
+      "source": "./modules/s3-bucket"
+    },
+    "photos": {
+      "description": "Original photos",
+      "name": "photos",
+      "source": "./modules/s3-bucket"
+    },
+    "thumbnailer": {
+      "connection_values": {
+        "ARCHIVE_BUCKET_ARN": "${module.archive.arn}",
+        "ARCHIVE_BUCKET_NAME": "${module.archive.name}",
+        "PHOTOS_BUCKET_ARN": "${module.photos.arn}",
+        "PHOTOS_BUCKET_NAME": "${module.photos.name}"
+      },
+      "description": "Makes thumbnails of uploaded images",
+      "memory_mb": 128,
+      "name": "thumbnailer",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "s3:AbortMultipartUpload"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.archive.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.archive.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.photos.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.photos.arn}"
+          ]
+        }
+      ],
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"
+    }
+  }
+}

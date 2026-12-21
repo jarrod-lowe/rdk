@@ -123,8 +123,6 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 	if err := connect.Error(cds); err != nil {
 		return Result{}, err
 	}
-	// Not read until generation consumes it (a later change wires it in).
-	_ = graph
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
@@ -138,7 +136,7 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 		return Result{}, err
 	}
 
-	set, err := generate.Build(defs, gctx)
+	set, err := generate.Build(defs, graph, gctx)
 	if err != nil {
 		return Result{}, err
 	}

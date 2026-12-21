@@ -130,15 +130,15 @@
 
 **Files:** `internal/generate/generate.go`, `tfjson.go`, tests, `golden_test.go`, `testdata/golden/connections/`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `generate.Build` takes the resolved graph (through `Context`, or an extra argument; pick one and say why). For each consumer, it merges `ConnectionInputs` into the module call. Inputs from the two sources never silently overwrite each other.
   - New golden case `testdata/golden/connections/`: one Lambda `thumbnailer` with `connections: { photos: [ { profile: read-only } ], archive: [ {} ] }`, and two `s3-bucket` definitions `photos` and `archive`. Regenerate with `-update` and read every file: the module call carries `policy_statements` with `${module.photos.arn}/*` and similar, and `connection_values` with `PHOTOS_BUCKET_NAME` and the rest.
   - `TestTerraformValidate` runs over the new case and passes.
   - The Lambda golden case without connections is unchanged apart from the new module inputs' defaults in the vendored module.
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run `go test ./...`. It must pass.** `TestGeneratedLambdaCompiles` must still pass.
-- [ ] **Step 5: Commit.** `feat(generate): wire connection effects into module calls`
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run `go test ./...`. It must pass.** `TestGeneratedLambdaCompiles` must still pass.
+- [x] **Step 5: Commit.** `feat(generate): wire connection effects into module calls`
 
 ---
 

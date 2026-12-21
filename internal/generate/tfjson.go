@@ -3,7 +3,11 @@ package generate
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
@@ -76,7 +80,7 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 // block per resource definition, plus the stack-level provider pin. Non-resource
 // kinds (e.g. config) contribute no module block. Serialized to deterministic
 // JSON by repofs (DD-1); this function does not encode.
-func tfDoc(defs []parse.Definition) (tfRoot, error) {
+func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 	modules := map[string]moduleCall{}
 	for _, d := range defs {
 		r, ok, err := resource(d)
@@ -89,6 +93,17 @@ func tfDoc(defs []parse.Definition) (tfRoot, error) {
 		inputs, err := r.ModuleCall(d.Attrs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
+		}
+		if c, isConsumer := consumer(d); isConsumer {
+			if node, connected := graph.Node(d.Name); connected {
+				extra, err := c.ConnectionInputs(node.Rendered())
+				if err != nil {
+					return tfRoot{}, fmt.Errorf("%s: kind %q: connection inputs: %w", d.File, d.Kind, err)
+				}
+				if inputs, err = mergeInputs(d.File, d.Name, inputs, extra); err != nil {
+					return tfRoot{}, err
+				}
+			}
 		}
 		call, err := newModuleCall("./modules/"+d.Kind, inputs)
 		if err != nil {
@@ -104,4 +119,32 @@ func tfDoc(defs []parse.Definition) (tfRoot, error) {
 		},
 		Module: modules,
 	}, nil
+}
+
+// consumer returns d's kind as a Consumer, if it is one.
+func consumer(d parse.Definition) (kind.Consumer, bool) {
+	k, ok := kind.Lookup(d.Kind)
+	if !ok {
+		return nil, false
+	}
+	c, ok := k.(kind.Consumer)
+	return c, ok
+}
+
+// mergeInputs adds the connection inputs to a module call's own. A key in both
+// is an rdk bug (the kind's ConnectionInputs is meant to refuse it already),
+// not something the user wrote, so it is an error naming the definition and
+// the key rather than a silent overwrite either way. Neither map is modified.
+func mergeInputs(file, name string, base, extra map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for _, k := range slices.Sorted(maps.Keys(extra)) {
+		if _, clash := out[k]; clash {
+			return nil, fmt.Errorf("%s: internal error: connection input %q for %q is also a module input the kind sets itself", file, k, name)
+		}
+		out[k] = extra[k]
+	}
+	return out, nil
 }

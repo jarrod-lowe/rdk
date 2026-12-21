@@ -2,6 +2,7 @@ package generate
 
 import (
 	"encoding/json"
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -16,7 +17,7 @@ func demoDefs() []parse.Definition {
 }
 
 func TestBuildFileSet(t *testing.T) {
-	set, err := Build(demoDefs(), Context{})
+	set, err := Build(demoDefs(), connect.Graph{}, Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +27,7 @@ func TestBuildFileSet(t *testing.T) {
 }
 
 func TestTFDocPinsProviderAndModules(t *testing.T) {
-	doc, err := tfDoc(demoDefs())
+	doc, err := tfDoc(demoDefs(), connect.Graph{})
 	if err != nil {
 		t.Fatal(err)
 	}
