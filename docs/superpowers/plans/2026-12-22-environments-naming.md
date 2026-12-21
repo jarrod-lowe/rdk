@@ -126,8 +126,16 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Final verification
 
-- [ ] **Step 1:** Fresh repo built from this branch's binary: project `fv`, environments `dev` (development) and `stage` (stage) in the sandbox account and region, a Lambda with `read-only` on a bucket. Handler as in the connections verification (list ok, put denied).
-- [ ] **Step 2:** `rdk apply`; build; for each environment, `terraform workspace select -or-create <env>` and `apply -var-file=environments/<env>.tfvars.json` with `AWS_PROFILE=sandbox`. Both stacks coexist; physical names match the README; each Lambda lists its own bucket and is denied a put; the log group is the policy's path name and receives the function's logs.
-- [ ] **Step 3:** `terraform plan` per environment shows no changes. A variables file naming another account (`111111111111`) is refused by the provider before any change.
-- [ ] **Step 4:** Destroy both workspaces; confirm every function, role, log group and bucket is gone with `AWS_PROFILE=sandbox-ro`; empty the scratchpad.
+- [x] **Step 1:** Fresh repo built from this branch's binary: project `fv`, environments `dev` (development) and `stage` (stage) in the sandbox account and region, a Lambda with `read-only` on a bucket. Handler as in the connections verification (list ok, put denied).
+- [x] **Step 2:** `rdk apply`; build; for each environment, `terraform workspace select -or-create <env>` and `apply -var-file=environments/<env>.tfvars.json` with `AWS_PROFILE=sandbox`. Both stacks coexist; physical names match the README; each Lambda lists its own bucket and is denied a put; the log group is the policy's path name and receives the function's logs.
+- [x] **Step 3:** `terraform plan` per environment shows no changes. A variables file naming another account (`111111111111`) is refused by the provider before any change.
+- [x] **Step 4:** Destroy both workspaces; confirm every function, role, log group and bucket is gone with `AWS_PROFILE=sandbox-ro`; empty the scratchpad.
+
+  Done 2026-12-22 in the sandbox (385898312997, ap-southeast-2), project `fv`, environments `dev` (development) and `stage` (stage) in one account, Lambda `lister` with `read-only` on bucket `photos`:
+  - Before deploying, both guards refused with read-only plans: the `dev` workspace with `stage`'s variables file failed the workspace precondition, and a variables file naming account `111111111111` failed with "AWS account ID not allowed".
+  - Each environment applied 9 resources. The stacks coexisted: `fv-dev-lister` / `fv-stage-lister`, roles of the same names, buckets `fv-dev-photos-385898312997` / `fv-stage-photos-385898312997`, log groups `/fv/dev/lister` / `/fv/stage/lister`.
+  - Each invocation returned `{"list":"ok","put":"AccessDenied"}` for its own bucket; its environment held that environment's bucket name and ARN; the `probed` log line, with `request_id` and `trace_id`, arrived in the policy's log group.
+  - State was in `.rdk/state/dev` and `.rdk/state/stage`; it survived a further `rdk apply`, and after `terraform init` each workspace's `terraform plan` found no differences.
+  - `terraform destroy` removed 9 resources per environment; every function, role, log group and bucket confirmed gone; scratchpad emptied.
+
 - [ ] **Step 5:** Record the results here; push; open the PR; wait for CI and a Codex receipt naming the head commit.
