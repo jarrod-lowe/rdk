@@ -105,7 +105,7 @@
     - `read-only`: `s3:GetObject` on `Ref{arn, "/*"}`, and `s3:ListBucket` on `Ref{arn}`;
     - `write-only`: `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on `Ref{arn, "/*"}`;
     - `read-write`: all of the above;
-    - for every profile, key-value `<TARGET>_BUCKET_NAME` (`Ref{name}`, max length 63) and `<TARGET>_BUCKET_ARN` (`Ref{arn}`, max length 76), where `<TARGET>` is the target's name upper-cased with `-` turned into `_`.
+    - for every profile, key-value `<TARGET>_BUCKET_NAME` (`Ref{name}`, max length 63) and `<TARGET>_BUCKET_ARN` (`Ref{arn}`, max length 83: the worst case across partitions, `arn:aws-us-gov:s3:::` plus 63), where `<TARGET>` is the target's name upper-cased with `-` turned into `_`.
   - Key-value pairs are emitted only when the consumer has `KeyValue`; a test passes a consumer with only `Principal` and expects policies and no pairs, and another passes both.
   - Statements use one statement per resource shape, so the output is stable and readable: the object actions in one, `s3:ListBucket` in another.
   - **S3 module:** gains an output `name` (the bucket name). Keep `id` for compatibility within the module.

@@ -130,6 +130,9 @@ Key-value data, for every profile:
 `<TARGET>` is the target's name in upper case with `-` turned into `_`
 (`photo-store` → `PHOTO_STORE_BUCKET_NAME`). Two targets mapping to the same key
 (`photo-store` and `photo_store`) are `connection-key-collision`, naming both.
+The consumer's kind also checks each key against its own rules: a Lambda
+rejects keys outside its environment-variable grammar or among the names Lambda
+reserves, as `connection-bad-key`, naming the target to rename.
 
 Same-account access needs only the identity policy, so this offer adds no
 bucket-policy statement.
@@ -138,8 +141,8 @@ bucket-policy statement.
 
 A Lambda's whole environment is capped at 4 KB. The values are Terraform
 references, unknown at generate time, so each offer declares the maximum length
-of each value it produces (a bucket name is at most 63 characters, its ARN at
-most 76). rdk adds up the keys, the worst-case values and the environment rdk
+of each value it produces, in bytes (a bucket name is at most 63, its ARN at
+most 83 in the longest partition, `arn:aws-us-gov:s3:::`). rdk adds up the keys, the worst-case values and the environment rdk
 itself sets, and fails with `connection-values-too-large` if the total could
 exceed the limit, naming the connections in order of size. The limit belongs to
 the consumer's kind, since another kind may deliver key-value data differently.
