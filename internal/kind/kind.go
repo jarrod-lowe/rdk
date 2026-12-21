@@ -73,9 +73,13 @@ type Consumer interface {
 	Kind
 	// Capabilities lists what this kind can receive.
 	Capabilities() []offer.Capability
-	// KeyValueLimit is the most bytes of key-value data (keys plus values) the
-	// kind can deliver; 0 means no limit.
-	KeyValueLimit() int
+	// CheckReceived is called once per consumer with the definition's
+	// attributes and every rendered effect its connections deliver. The kind
+	// checks the whole of what it will deliver (a Lambda's environment is
+	// capped as a whole, so its own variables share the quota with connection
+	// values) and returns nil if all is well. The code must be registered
+	// (diag.Known), as for Validate.
+	CheckReceived(attrs map[string]any, effects []offer.Rendered) *schema.FieldError
 	// CheckKey reports why the kind cannot receive a key-value pair under
 	// key (its naming grammar, or reserved names), or nil. The resolver calls
 	// it on every generated key, since a target's name is user text.

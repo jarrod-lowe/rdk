@@ -70,8 +70,10 @@ func TestOfferProblemsDetectsGaps(t *testing.T) {
 type fakeConsumer struct{ named }
 
 func (fakeConsumer) Capabilities() []offer.Capability { return []offer.Capability{offer.Principal} }
-func (fakeConsumer) KeyValueLimit() int               { return 0 }
-func (fakeConsumer) CheckKey(string) error            { return nil }
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) *schema.FieldError {
+	return nil
+}
+func (fakeConsumer) CheckKey(string) error { return nil }
 func (fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
 	return nil, nil
 }

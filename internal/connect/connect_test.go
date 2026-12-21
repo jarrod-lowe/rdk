@@ -2,12 +2,15 @@ package connect
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -17,13 +20,19 @@ import (
 type fakeConsumer struct {
 	name     string
 	caps     []offer.Capability
-	checkKey func(string) error // nil accepts every key
+	checkKey func(string) error                                                      // nil accepts every key
+	check    func(attrs map[string]any, effects []offer.Rendered) *schema.FieldError // nil: accepts everything
 }
 
 func (f fakeConsumer) Name() string                     { return f.name }
 func (f fakeConsumer) Schema() schema.Kind              { return schema.Kind{Name: f.name} }
 func (f fakeConsumer) Capabilities() []offer.Capability { return f.caps }
-func (f fakeConsumer) KeyValueLimit() int               { return 0 }
+func (f fakeConsumer) CheckReceived(attrs map[string]any, effects []offer.Rendered) *schema.FieldError {
+	if f.check == nil {
+		return nil
+	}
+	return f.check(attrs, effects)
+}
 func (f fakeConsumer) CheckKey(k string) error {
 	if f.checkKey == nil {
 		return nil
@@ -538,5 +547,142 @@ func TestErrorJoinsEveryDiagnosticAndStaysAUserError(t *testing.T) {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("%q lacks %q", err.Error(), w)
 		}
+	}
+}
+
+func checkKinds(check func(map[string]any, []offer.Rendered) *schema.FieldError) kinds {
+	k := stdKinds()
+	k["consumer"] = fakeConsumer{name: "consumer", caps: both, check: check}
+	return k
+}
+
+func tooBig(summary string) *schema.FieldError {
+	return &schema.FieldError{Code: diag.CodeEnvironmentTooLarge, Field: "connections", Summary: summary, Hint: "remove connections"}
+}
+
+func TestConsumerCheckReceivedSeesEverythingOnceAndItsFailureIsReported(t *testing.T) {
+	var calls int
+	var gotAttrs map[string]any
+	var gotEffects []offer.Rendered
+	k := checkKinds(func(attrs map[string]any, effects []offer.Rendered) *schema.FieldError {
+		calls++
+		gotAttrs, gotEffects = attrs, effects
+		return tooBig("too big")
+	})
+	defs := []parse.Definition{
+		def("target", "a", "a.yaml"), def("target", "b", "b.yaml"),
+		def("consumer", "thumb", "thumb.yaml", conn("a", nil), conn("b", nil)),
+	}
+	_, ds := resolve(defs, k.lookup)
+	d := only(t, ds, diag.CodeEnvironmentTooLarge)
+	if d.File != "thumb.yaml" || d.Field != "connections" || d.Summary != "too big" || d.Hint != "remove connections" {
+		t.Errorf("diagnostic = %+v", d)
+	}
+	if calls != 1 {
+		t.Fatalf("hook called %d times, want once per consumer", calls)
+	}
+	if gotAttrs["name"] != "thumb" {
+		t.Errorf("attrs = %v", gotAttrs)
+	}
+	// Each of the two targets gives one policy and one pair (ARN), in target order.
+	var sources []string
+	var policies int
+	for _, r := range gotEffects {
+		if _, ok := r.Policy(); ok {
+			policies++
+		}
+		if p, ok := r.Pair(); ok {
+			sources = append(sources, p.Source)
+		}
+	}
+	if policies != 2 || !reflect.DeepEqual(sources, []string{"a", "b"}) {
+		t.Errorf("policies = %d, pair sources = %v, want 2 and [a b]", policies, sources)
+	}
+}
+
+func TestNilFromCheckReceivedMeansNoDiagnostic(t *testing.T) {
+	defs := []parse.Definition{def("target", "a", "a.yaml"), def("consumer", "thumb", "thumb.yaml", conn("a", nil))}
+	if _, ds := resolve(defs, checkKinds(func(map[string]any, []offer.Rendered) *schema.FieldError { return nil }).lookup); len(ds) != 0 {
+		t.Fatalf("%+v", ds)
+	}
+}
+
+func TestACodeCheckReceivedInventsIsInternal(t *testing.T) {
+	k := checkKinds(func(map[string]any, []offer.Rendered) *schema.FieldError {
+		return &schema.FieldError{Code: "made-up-code", Field: "connections", Summary: "x"}
+	})
+	defs := []parse.Definition{def("target", "a", "a.yaml"), def("consumer", "thumb", "thumb.yaml", conn("a", nil))}
+	_, ds := resolve(defs, k.lookup)
+	d := only(t, ds, diag.CodeInternal)
+	if !strings.Contains(d.Summary, "made-up-code") {
+		t.Errorf("summary = %q", d.Summary)
+	}
+}
+
+func TestCheckReceivedIsReportedWithOtherDiagnosticsInOrder(t *testing.T) {
+	k := checkKinds(func(map[string]any, []offer.Rendered) *schema.FieldError { return tooBig("big") })
+	defs := []parse.Definition{
+		def("target", "a", "a.yaml"),
+		def("consumer", "zed", "zed.yaml", conn("a", nil)),
+		def("consumer", "mid", "mid.yaml", conn("nowhere", nil)),
+		def("consumer", "amy", "amy.yaml", conn("a", nil), conn("a2", nil)),
+	}
+	_, ds := resolve(defs, k.lookup)
+	var got []string
+	for _, d := range ds {
+		got = append(got, d.File+" "+d.Field+" "+d.Code)
+	}
+	want := []string{
+		"amy.yaml connections environment-too-large",
+		"amy.yaml connections.a2 connection-target-unknown",
+		"mid.yaml connections.nowhere connection-target-unknown",
+		"zed.yaml connections environment-too-large",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("diagnostics =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestRefWithoutMaxLenIsInternalAndNeverReachesTheConsumer(t *testing.T) {
+	var called bool
+	k := checkKinds(func(map[string]any, []offer.Rendered) *schema.FieldError { called = true; return nil })
+	k["target"] = fakeTarget{name: "target", effects: func(string, map[string]any, []offer.Capability) ([]offer.Effect, error) {
+		return []offer.Effect{offer.Pair("A_K", offer.RefTo("arn", ""), 0)}, nil
+	}}
+	defs := []parse.Definition{def("target", "a", "a.yaml"), def("consumer", "thumb", "thumb.yaml", conn("a", nil))}
+	_, ds := resolve(defs, k.lookup)
+	d := only(t, ds, diag.CodeInternal)
+	if !strings.Contains(d.Summary, "MaxLen") {
+		t.Errorf("summary = %q", d.Summary)
+	}
+	if called {
+		t.Error("the consumer's hook saw an invalid effect")
+	}
+}
+
+// With the real S3 offer each bucket connection to a target with a 3-byte name
+// adds two variables: "<T>_BUCKET_NAME" (len T + 12) with a value of at most
+// 63 bytes, and "<T>_BUCKET_ARN" (len T + 11) with at most 83:
+// (3+12+63) + (3+11+83) = 175 bytes. 4096 / 175 = 23.4, so 23 connections
+// (4025 bytes) fit in a Lambda's environment and a 24th (4200) does not.
+func realBuckets(n int) []parse.Definition {
+	defs := []parse.Definition{def("lambda", "fn", "fn.yaml")}
+	for i := 1; i <= n; i++ {
+		name := fmt.Sprintf("b%02d", i)
+		defs = append(defs, def("s3-bucket", name, name+".yaml"))
+		defs[0].Connections = append(defs[0].Connections, conn(name, nil))
+	}
+	return defs
+}
+
+func TestRealS3BucketsFitTwentyThreeLambdaConnections(t *testing.T) {
+	k := kinds{"lambda": lambda.New(), "s3-bucket": s3bucket.New(), "config": bare{"config"}}
+	if _, ds := resolve(realBuckets(23), k.lookup); len(ds) != 0 {
+		t.Fatalf("23 buckets (4025 bytes) should fit in 4096: %+v", ds)
+	}
+	_, ds := resolve(realBuckets(24), k.lookup)
+	d := only(t, ds, diag.CodeEnvironmentTooLarge)
+	if d.File != "fn.yaml" || d.Field != "connections" || !strings.Contains(d.Summary, "4200") || !strings.Contains(d.Summary, "4096") {
+		t.Errorf("diagnostic = %+v", d)
 	}
 }

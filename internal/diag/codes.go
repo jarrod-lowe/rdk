@@ -75,6 +75,7 @@ const (
 	CodeConnectionCapabilityMissing = "connection-capability-missing"
 	CodeConnectionKeyCollision      = "connection-key-collision"
 	CodeConnectionBadKey            = "connection-bad-key"
+	CodeEnvironmentTooLarge         = "environment-too-large"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -99,6 +100,7 @@ var all = []string{
 	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
+	CodeEnvironmentTooLarge,
 }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks

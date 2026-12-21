@@ -141,13 +141,22 @@ bucket-policy statement.
 
 ## Size of key-value data
 
-A Lambda's whole environment is capped at 4 KB. The values are Terraform
-references, unknown at generate time, so each offer declares the maximum length
-of each value it produces, in bytes (a bucket name is at most 63, its ARN at
-most 83 in the longest partition, `arn:aws-us-gov:s3:::`). rdk adds up the keys, the worst-case values and the environment rdk
-itself sets, and fails with `connection-values-too-large` if the total could
-exceed the limit, naming the connections in order of size. The limit belongs to
-the consumer's kind, since another kind may deliver key-value data differently.
+A Lambda's whole environment is capped at 4 KB, and connection values are only
+part of it: variables the definition sets itself (not yet possible) share the
+same quota. So the check belongs to the consumer kind, over everything it will
+deliver, not to connect over connection pairs. The resolver calls the kind's
+`CheckReceived` once per consumer with its attributes and every rendered effect;
+the Lambda adds its own variables to the connection pairs and fails with
+`environment-too-large` if the total could exceed 4096 bytes, naming each
+contribution from largest to smallest.
+
+The values are Terraform references, unknown at generate time, so each offer
+declares the maximum length of each value it produces, in bytes (a bucket name
+is at most 63, its ARN at most 83 in the longest partition,
+`arn:aws-us-gov:s3:::`). `offer.WorstCaseBytes` adds each key's length and each
+value's longest possible length; a literal counts its own length. Whether the
+`=` between name and value counts towards Lambda's quota is undocumented; rdk
+counts names plus values. Exactly at the limit is accepted.
 
 ## Connections in the generated README
 
@@ -184,3 +193,7 @@ by name, and golden-tested. It answers "what shapes this Lambda's IAM?" until
   checks in user code, and belongs with a future identity resource.
 - Targets that rdk does not manage, and connections across environments.
 - Overriding the key names of key-value data.
+- Setting environment variables on a lambda definition, and removing or
+  overwriting a variable, including one a connection provides. When that
+  lands, an explicit override of a connection's key is a deliberate choice, not
+  a key collision, and the variables count towards the same quota.

@@ -199,3 +199,41 @@ func TestRenderedCopiesSlices(t *testing.T) {
 		t.Errorf("rendered accessor aliased: %#v", again)
 	}
 }
+
+func TestWorstCaseBytesCountsKeysAndValueLengths(t *testing.T) {
+	pairs := []RenderedPair{{Key: "KEY", MaxLen: 10}, {Key: "K2", MaxLen: 0}}
+	if got := WorstCaseBytes(pairs); got != 15 {
+		t.Errorf("WorstCaseBytes = %d, want 15", got)
+	}
+	if got := WorstCaseBytes(nil); got != 0 {
+		t.Errorf("WorstCaseBytes(nil) = %d", got)
+	}
+}
+
+func TestRenderGivesALiteralItsOwnLengthAsMaxLen(t *testing.T) {
+	r, err := Pair("K", Literal("hello"), 0).Render(func(string, string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := r.Pair(); p.MaxLen != 5 {
+		t.Errorf("MaxLen = %d, want 5", p.MaxLen)
+	}
+	ref, _ := Pair("K", RefTo("name", ""), 63).Render(func(string, string) string { return "${x}" })
+	if p, _ := ref.Pair(); p.MaxLen != 63 {
+		t.Errorf("ref MaxLen = %d, want 63", p.MaxLen)
+	}
+}
+
+func TestWithSourceMarksAPairAndLeavesAPolicyAlone(t *testing.T) {
+	r, _ := Pair("K", Literal("v"), 0).Render(func(string, string) string { return "" })
+	if p, _ := r.WithSource("photos").Pair(); p.Source != "photos" {
+		t.Errorf("Source = %q", p.Source)
+	}
+	if p, _ := r.Pair(); p.Source != "" {
+		t.Error("WithSource mutated the original")
+	}
+	pol, _ := Policy("Allow", []string{"a"}, []Value{Literal("r")}).Render(func(string, string) string { return "" })
+	if got, ok := pol.WithSource("x").Policy(); !ok || got.Effect != "Allow" {
+		t.Errorf("policy lost: %+v", got)
+	}
+}

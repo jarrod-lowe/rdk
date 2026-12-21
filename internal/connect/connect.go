@@ -209,6 +209,26 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 			Hint:    "remove one of the connections; the receiving kind cannot hold two values under one key",
 		})
 	}
+
+	if len(links) > 0 {
+		var received []offer.Rendered
+		for _, l := range links {
+			for _, r := range l.Rendered {
+				received = append(received, r.WithSource(l.Target))
+			}
+		}
+		if fe := cons.CheckReceived(c.Attrs, received); fe != nil {
+			if !diag.Known(fe.Code) {
+				ds = append(ds, internal("connections", "kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary))
+			} else {
+				field := fe.Field
+				if field == "" {
+					field = "connections"
+				}
+				ds = append(ds, diag.Diagnostic{Code: fe.Code, File: c.File, Field: field, Summary: fe.Summary, Hint: fe.Hint})
+			}
+		}
+	}
 	return links, ds
 }
 

@@ -162,8 +162,8 @@ type IdentityPolicy struct {
 }
 
 // KeyValuePair is a short string the consumer receives. MaxLen is the longest
-// the value can be, in bytes (the unit of Consumer.KeyValueLimit, so connect
-// adds like with like; a literal counts as len()); it is required for a Ref value, whose text
+// the value can be, in bytes (the unit a consumer's CheckReceived adds in; a literal counts
+// as len()); it is required for a Ref value, whose text
 // is unknown until Terraform runs, and lets connect check the consumer's size
 // limit before generating anything.
 type KeyValuePair struct {
@@ -270,7 +270,11 @@ func (e Effect) Render(refFn func(output, suffix string) string) (Rendered, erro
 		}
 		return Rendered{policy: rp}, nil
 	}
-	return Rendered{pair: &RenderedPair{Key: e.pair.Key, Value: e.pair.Value.Render(refFn), MaxLen: e.pair.MaxLen}}, nil
+	maxLen := e.pair.MaxLen
+	if lit, ok := e.pair.Value.Literal(); ok {
+		maxLen = len(lit) // a literal is its own worst case
+	}
+	return Rendered{pair: &RenderedPair{Key: e.pair.Key, Value: e.pair.Value.Render(refFn), MaxLen: maxLen}}, nil
 }
 
 // RenderedPolicy is IdentityPolicy with every resource a plain string
@@ -285,9 +289,35 @@ type RenderedPolicy struct {
 // size check runs on the unrendered effects, before the references exist, but
 // a rendered pair still describes its worst case and a consumer may report it.
 type RenderedPair struct {
-	Key    string
-	Value  string
+	Key   string
+	Value string
+	// MaxLen is the longest Value can be, in bytes: the declared MaxLen of a
+	// reference, or the length of a literal.
 	MaxLen int
+	// Source names what produced the pair (for a connection, its target), so a
+	// consumer can say where its data came from. Empty if not set.
+	Source string
+}
+
+// WorstCaseBytes is the most bytes pairs can occupy when delivered as
+// name=value data: each key's length plus its value's MaxLen. It does not
+// count a separator between key and value (see the Lambda kind for why).
+func WorstCaseBytes(pairs []RenderedPair) int {
+	n := 0
+	for _, p := range pairs {
+		n += len(p.Key) + p.MaxLen
+	}
+	return n
+}
+
+// WithSource returns r with its pair, if any, marked as coming from source.
+func (r Rendered) WithSource(source string) Rendered {
+	if r.pair != nil {
+		p := *r.pair
+		p.Source = source
+		r.pair = &p
+	}
+	return r
 }
 
 // Rendered is an Effect after rendering, and what Consumer.ConnectionInputs

@@ -1,12 +1,14 @@
 package lambda
 
 import (
+	"fmt"
 	"io/fs"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
 
@@ -27,10 +29,6 @@ func TestIsAConsumerWithPrincipalAndKeyValue(t *testing.T) {
 	k := New()
 	if got, want := k.Capabilities(), []offer.Capability{offer.Principal, offer.KeyValue}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Capabilities = %v, want %v", got, want)
-	}
-	// Lambda's environment variables are limited to 4 KB in total.
-	if got := k.KeyValueLimit(); got != 4096 {
-		t.Errorf("KeyValueLimit = %d, want 4096", got)
 	}
 }
 
@@ -182,5 +180,80 @@ func TestModuleCallInputsAreInTheStaticList(t *testing.T) {
 		if !found {
 			t.Errorf("ModuleCall sets %q, missing from moduleCallInputs", k)
 		}
+	}
+}
+
+// envEffects renders one literal pair per size: key "K<i>" (2 bytes for i<10)
+// and a value of that many bytes, from the source named for the index.
+func envEffects(t *testing.T, sources []string, sizes ...int) []offer.Rendered {
+	t.Helper()
+	var out []offer.Rendered
+	for i, n := range sizes {
+		r, err := offer.Pair(fmt.Sprintf("K%d", i), offer.Literal(strings.Repeat("v", n)), 0).Render(func(string, string) string { return "" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r.WithSource(sources[i]))
+	}
+	return out
+}
+
+func TestEnvironmentExactlyAtTheQuotaIsAccepted(t *testing.T) {
+	// 2 + 2046 + 2 + 2046 = 4096.
+	if fe := New().CheckReceived(map[string]any{"name": "fn"}, envEffects(t, []string{"a", "b"}, 2046, 2046)); fe != nil {
+		t.Fatalf("at the limit: %+v", fe)
+	}
+}
+
+func TestEnvironmentOverTheQuotaIsRejectedBiggestFirst(t *testing.T) {
+	fe := New().CheckReceived(map[string]any{"name": "fn"}, envEffects(t, []string{"small", "big", "mid-a", "mid-b"}, 100, 3000, 500, 500))
+	// 102 + 3002 + 502 + 502 = 4108.
+	if fe == nil {
+		t.Fatal("4108 bytes accepted")
+	}
+	if fe.Code != diag.CodeEnvironmentTooLarge || fe.Field != "connections" {
+		t.Errorf("code/field = %q / %q", fe.Code, fe.Field)
+	}
+	for _, want := range []string{"4108", "4096"} {
+		if !strings.Contains(fe.Summary, want) {
+			t.Errorf("summary %q lacks %q", fe.Summary, want)
+		}
+	}
+	prev := -1
+	for _, want := range []string{`"big" 3002`, `"mid-a" 502`, `"mid-b" 502`, `"small" 102`} {
+		i := strings.Index(fe.Summary, want)
+		if i < 0 || i < prev {
+			t.Fatalf("%q missing or out of order in %q", want, fe.Summary)
+		}
+		prev = i
+	}
+	if !strings.Contains(fe.Hint, "remove") {
+		t.Errorf("hint = %q", fe.Hint)
+	}
+}
+
+func TestEnvironmentOneByteOver(t *testing.T) {
+	if fe := New().CheckReceived(nil, envEffects(t, []string{"a", "b"}, 2046, 2047)); fe == nil || !strings.Contains(fe.Summary, "4097") {
+		t.Fatalf("4097 bytes: %+v", fe)
+	}
+}
+
+func TestOneTargetsPairsAreSummedIntoOneLine(t *testing.T) {
+	fe := New().CheckReceived(nil, envEffects(t, []string{"a", "a"}, 3000, 3000))
+	if fe == nil || strings.Count(fe.Summary, `"a"`) != 1 || !strings.Contains(fe.Summary, `"a" 6004`) {
+		t.Fatalf("%+v", fe)
+	}
+}
+
+func TestOwnEnvironmentIsEmptyForNow(t *testing.T) {
+	if got := ownEnvironment(map[string]any{"name": "fn"}); len(got) != 0 {
+		t.Errorf("ownEnvironment = %v, want none: the definition sets no variables yet", got)
+	}
+}
+
+func TestPoliciesDoNotCountTowardsTheEnvironment(t *testing.T) {
+	p, _ := offer.Policy("Allow", []string{strings.Repeat("a", 5000)}, []offer.Value{offer.Literal("r")}).Render(func(string, string) string { return "" })
+	if fe := New().CheckReceived(nil, []offer.Rendered{p}); fe != nil {
+		t.Errorf("%+v", fe)
 	}
 }

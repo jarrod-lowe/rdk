@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"io/fs"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -228,8 +229,56 @@ func (Kind) Capabilities() []offer.Capability {
 // together (keys plus values).
 const maxEnvironmentBytes = 4096
 
-// KeyValueLimit is Lambda's 4 KB limit on environment variables in total.
-func (Kind) KeyValueLimit() int { return maxEnvironmentBytes }
+// CheckReceived checks Lambda's whole environment against its 4 KB quota.
+//
+// The environment is the variables the definition itself sets (ownEnvironment)
+// plus the key-value pairs connections deliver, so both draw on one quota.
+// Lambda documents the limit as the total size of all environment variables
+// and does not say whether the "=" between name and value counts; we count
+// name bytes plus value bytes, the documented reading, with no separator.
+func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) *schema.FieldError {
+	own := ownEnvironment(attrs)
+	var conn []offer.RenderedPair
+	bySource := map[string]int{}
+	for _, r := range effects {
+		if p, ok := r.Pair(); ok {
+			conn = append(conn, p)
+			bySource[p.Source] += offer.WorstCaseBytes([]offer.RenderedPair{p})
+		}
+	}
+	total := offer.WorstCaseBytes(own) + offer.WorstCaseBytes(conn)
+	if total <= maxEnvironmentBytes {
+		return nil
+	}
+	type line struct {
+		who   string
+		bytes int
+	}
+	var lines []line
+	if n := offer.WorstCaseBytes(own); n > 0 {
+		lines = append(lines, line{"the definition's own variables", n})
+	}
+	for src, n := range bySource {
+		lines = append(lines, line{fmt.Sprintf("%q", src), n})
+	}
+	sort.Slice(lines, func(i, j int) bool {
+		if lines[i].bytes != lines[j].bytes {
+			return lines[i].bytes > lines[j].bytes
+		}
+		return lines[i].who < lines[j].who
+	})
+	parts := make([]string, len(lines))
+	for i, l := range lines {
+		parts[i] = fmt.Sprintf("%s %d", l.who, l.bytes)
+	}
+	return &schema.FieldError{
+		Code:  diag.CodeEnvironmentTooLarge,
+		Field: "connections",
+		Summary: fmt.Sprintf("the Lambda's environment could reach %d bytes in the worst case, over Lambda's %d byte limit on all environment variables together; bytes by connection, largest first: %s",
+			total, maxEnvironmentBytes, strings.Join(parts, ", ")),
+		Hint: "remove connections (or variables), starting with the largest; each connection to a bucket adds its name and ARN",
+	}
+}
 
 // ConnectionInputs maps received effects to the module's policy_statements and
 // connection_values variables. Effects arrive in a deterministic order and
@@ -318,3 +367,11 @@ func (Kind) CheckKey(key string) error {
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
 var moduleCallInputs = []string{"name", "description", "memory_mb", "timeout_seconds", "zip_path"}
+
+// ownEnvironment is the environment variables the definition itself sets.
+//
+// It is empty today: the definition has no way to set variables yet. When an
+// `environment:` field lands (with the ability to remove or overwrite a
+// connection's variable) it plugs in here, and CheckReceived counts it with
+// the connection values, which share the same quota.
+func ownEnvironment(attrs map[string]any) []offer.RenderedPair { return nil }
