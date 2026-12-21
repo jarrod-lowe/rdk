@@ -82,13 +82,44 @@ func TestInterfacesAreOptional(t *testing.T) {
 	if _, ok := c.(Consumer); !ok {
 		t.Error("fakeConsumer should be a Consumer")
 	}
-	for _, name := range []string{"config", "s3-bucket"} {
+	for name, want := range map[string]struct{ offerer, consumer bool }{
+		"config":    {false, false},
+		"s3-bucket": {true, false},
+		"lambda":    {false, true},
+	} {
 		k, _ := Lookup(name)
-		if _, ok := k.(Offerer); ok {
-			t.Errorf("%s must not be an Offerer yet", name)
+		if _, ok := k.(Offerer); ok != want.offerer {
+			t.Errorf("%s: Offerer = %v, want %v", name, ok, want.offerer)
 		}
-		if _, ok := k.(Consumer); ok {
-			t.Errorf("%s must not be a Consumer", name)
+		if _, ok := k.(Consumer); ok != want.consumer {
+			t.Errorf("%s: Consumer = %v, want %v", name, ok, want.consumer)
 		}
+	}
+}
+
+func TestRegisteredConsumerCapabilitiesAreValidAndUnique(t *testing.T) {
+	n := 0
+	for _, k := range All() {
+		c, ok := k.(Consumer)
+		if !ok {
+			continue
+		}
+		n++
+		var seen []offer.Capability
+		for _, cap := range c.Capabilities() {
+			if err := cap.Valid(); err != nil {
+				t.Errorf("%s: %v", k.Name(), err)
+			}
+			if offer.Has(seen, cap) {
+				t.Errorf("%s: capability %q listed twice", k.Name(), cap)
+			}
+			seen = append(seen, cap)
+		}
+		if len(seen) == 0 {
+			t.Errorf("%s: a Consumer with no capabilities can receive nothing", k.Name())
+		}
+	}
+	if n == 0 {
+		t.Error("no registered Consumer: the check is vacuous")
 	}
 }

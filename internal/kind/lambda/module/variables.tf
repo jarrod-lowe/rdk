@@ -31,3 +31,19 @@ variable "adot_layer_arn" {
   default     = null
   description = "ARN of the AWS Distro for OpenTelemetry collector layer; null selects the pinned arm64 layer for the current region."
 }
+
+variable "policy_statements" {
+  type = list(object({
+    effect    = string
+    actions   = list(string)
+    resources = list(string)
+  }))
+  default     = []
+  description = "IAM policy statements granted to the function's role by its connections; empty means no extra policy."
+}
+
+variable "connection_values" {
+  type        = map(string)
+  default     = {}
+  description = "Environment variables the function receives from its connections; empty means no environment block."
+}

@@ -88,7 +88,7 @@
   - Two connections producing the same key-value key give `connection-key-collision`, naming both targets.
   - The graph exposes, for each resource, its connections out (target, settings with defaults, effects) and in (consumer, settings), sorted by name. The README task reads this.
   - Every collected error is reported in one run, not just the first.
-  - `apply.Run` calls `Resolve` after parse and before generation. A broken definition is still reported ahead of connection errors, and connection errors ahead of a missing `go.mod`. Nothing is published when there are connection errors. *(Partly deferred: `apply.Run` calls `Resolve` and returns every diagnostic, but no registered kind is a `Consumer` yet, so the Run-level ordering and nothing-published tests land with Task 4. `connect.Error` and the logger reporting every joined diagnostic are tested now.)*
+  - `apply.Run` calls `Resolve` after parse and before generation. A broken definition is still reported ahead of connection errors, and connection errors ahead of a missing `go.mod`. Nothing is published when there are connection errors. *(Partly deferred, now done in Task 4 with the real kinds: `apply.Run` calls `Resolve` and returns every diagnostic, but no registered kind is a `Consumer` yet, so the Run-level ordering and nothing-published tests land with Task 4. `connect.Error` and the logger reporting every joined diagnostic are tested now.)*
 - [x] **Step 2: Run them and confirm they fail.**
 - [x] **Step 3: Implement.** Effects are sorted (by target, then effect kind, then content) so output is deterministic.
 - [x] **Step 4: Run `go test ./...`. It must pass.**
@@ -100,7 +100,7 @@
 
 **Files:** `internal/kind/s3bucket/` (Go, `module/outputs.tf`, tests), `internal/kind/lambda/` (Go, `module/*.tf`, tests).
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - **S3 offer:** `Requires` is `Principal`. One setting, `profile`, with choices `read-only`, `write-only` and `read-write`, default `read-write`, and a description and example. `Effects` returns, per the spec's table:
     - `read-only`: `s3:GetObject` on `Ref{arn, "/*"}`, and `s3:ListBucket` on `Ref{arn}`;
     - `write-only`: `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on `Ref{arn, "/*"}`;
@@ -119,10 +119,10 @@
   - Each `Consumer`'s `Capabilities()` are valid and unique.
   - The S3 offer's setting `Default`s are members of their `Choices`: covered by the registry test `TestRegisteredFieldsAreCoherent` in `internal/parse` (Task 2), so no new test is needed.
   - `TestModuleBuildsPoliciesWithPolicyDocuments` still passes.
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run `go test ./...`. It must pass.**
-- [ ] **Step 5: Commit.** `feat(kind): s3-bucket offers profiles; lambda receives connections`
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run `go test ./...`. It must pass.**
+- [x] **Step 5: Commit.** `feat(kind): s3-bucket offers profiles; lambda receives connections`
 
 ---
 

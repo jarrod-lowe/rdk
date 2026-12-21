@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -50,7 +51,7 @@ func (Kind) Schema() schema.Kind {
 	choices := AWSTypeNames()
 	return schema.Kind{
 		Name:        "lambda",
-		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing.",
+		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing. It may declare `connections:` to other resources (a map of target name to a list of settings, each as that target offers); the target decides what access the Lambda gets and which names it receives as environment variables.",
 		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -215,4 +216,61 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		inputs["timeout_seconds"] = v
 	}
 	return inputs, nil
+}
+
+// Capabilities lists what a Lambda can receive from a connection: policies on
+// its role, and short key-value data (delivered as environment variables).
+func (Kind) Capabilities() []offer.Capability {
+	return []offer.Capability{offer.Principal, offer.KeyValue}
+}
+
+// maxEnvironmentBytes is Lambda's limit on all environment variables
+// together (keys plus values).
+const maxEnvironmentBytes = 4096
+
+// KeyValueLimit is Lambda's 4 KB limit on environment variables in total.
+func (Kind) KeyValueLimit() int { return maxEnvironmentBytes }
+
+// ConnectionInputs maps received effects to the module's policy_statements and
+// connection_values variables. Effects arrive in a deterministic order and
+// keep it. It returns no inputs at all when there are no effects, so a Lambda
+// without connections is generated exactly as before.
+func (k Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
+	// ModuleCall is asked for its keys only; the attrs are not read for them.
+	base, err := k.ModuleCall(map[string]any{"name": "x", "description": "x"})
+	if err != nil {
+		return nil, err
+	}
+	return connectionInputs(base, effects)
+}
+
+// connectionInputs builds the extra inputs, failing if one is already in
+// reserved (the inputs ModuleCall sets): two sources must never silently
+// overwrite each other.
+func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[string]any, error) {
+	var statements []map[string]any
+	values := map[string]string{}
+	for _, r := range effects {
+		if p, ok := r.Policy(); ok {
+			statements = append(statements, map[string]any{
+				"effect": p.Effect, "actions": p.Actions, "resources": p.Resources,
+			})
+		}
+		if kv, ok := r.Pair(); ok {
+			values[kv.Key] = kv.Value
+		}
+	}
+	out := map[string]any{}
+	if len(statements) > 0 {
+		out["policy_statements"] = statements
+	}
+	if len(values) > 0 {
+		out["connection_values"] = values
+	}
+	for k := range out {
+		if _, clash := reserved[k]; clash {
+			return nil, fmt.Errorf("lambda: connection input %q clashes with an input the module call already sets", k)
+		}
+	}
+	return out, nil
 }
