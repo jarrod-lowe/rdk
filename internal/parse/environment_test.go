@@ -54,11 +54,11 @@ func TestEnvironmentFieldRules(t *testing.T) {
 		{"region bad", "region: ap-southeast-2", "region: Sydney", diag.CodeFieldBadFormat, "region"},
 		{"region without number", "region: ap-southeast-2", "region: ap-southeast", diag.CodeFieldBadFormat, "region"},
 		{"region gov ok", "region: ap-southeast-2", "region: us-gov-west-1", "", ""},
-		{"account number", `account: "123456789012"`, "account: 123456789012", diag.CodeAccountNotString, `account: "`},
-		{"account number short", `account: "123456789012"`, "account: 12345", diag.CodeAccountNotString, "leading zeros"},
+		{"account number", `account: "123456789012"`, "account: 210987654321", diag.CodeNumberNotString, `account: "210987654321"`},
+		{"account number short", `account: "123456789012"`, "account: 12345", diag.CodeNumberNotString, "leading zeros"},
 		// Octal digits only: YAML reads this as an octal number, so the
 		// leading zero is already lost by the time rdk sees it.
-		{"account octal looking", `account: "123456789012"`, "account: 012345670123", diag.CodeAccountNotString, "leading zeros"},
+		{"account octal looking", `account: "123456789012"`, "account: 012345670123", diag.CodeNumberNotString, "leading zeros"},
 		// Contains 8 and 9, so YAML does not read it as a number and it
 		// arrives as the string it was meant to be.
 		{"account leading zero not octal", `account: "123456789012"`, "account: 012345678901", "", ""},
@@ -127,11 +127,21 @@ func TestPatternThatDoesNotCompileIsInternal(t *testing.T) {
 func TestRejectNumber(t *testing.T) {
 	f := patternField()
 	f.RejectNumber = true
-	for _, body := range []string{"x: 123\n", "x: 12.5\n"} {
+	// A whole number: the hint quotes what the author wrote, not the example.
+	_, err := validateFake(t, withName(f), "x: 456\n")
+	d := diagOf(t, err)
+	if d.Code != diag.CodeNumberNotString || !strings.Contains(d.Hint, `x: "456"`) || strings.Contains(d.Hint, `"123"`) || !strings.Contains(d.Hint, "leading zeros") {
+		t.Errorf("whole number: err = %v, hint = %q", err, d.Hint)
+	}
+	// (Hex and octal arrive as whole numbers already converted, so the hint
+	// shows the converted value and tells the author to re-type it.)
+	// Not a whole number: nothing of the author's text survives, so the hint
+	// can only show the example.
+	for _, body := range []string{"x: 12.5\n", "x: .inf\n"} {
 		_, err := validateFake(t, withName(f), body)
 		d := diagOf(t, err)
-		if d.Code != diag.CodeAccountNotString || !strings.Contains(d.Hint, `x: "123"`) || !strings.Contains(d.Hint, "leading zeros") {
-			t.Errorf("%q: err = %v", body, err)
+		if d.Code != diag.CodeNumberNotString || !strings.Contains(d.Hint, `e.g. x: "123"`) {
+			t.Errorf("%q: err = %v, hint = %q", body, err, d.Hint)
 		}
 	}
 	if _, err := validateFake(t, withName(f), "x: \"123\"\n"); err != nil {
@@ -139,8 +149,24 @@ func TestRejectNumber(t *testing.T) {
 	}
 	// Without the flag a number is the ordinary type mismatch.
 	g := patternField()
-	_, err := validateFake(t, withName(g), "x: 123\n")
+	_, err = validateFake(t, withName(g), "x: 123\n")
 	if d := diagOf(t, err); d.Code != diag.CodeFieldNotString {
 		t.Fatalf("code = %s", d.Code)
+	}
+}
+
+func TestEmptyValueOnAPatternFieldIsEmptyFieldNotBadFormat(t *testing.T) {
+	_, err := validateFake(t, withName(patternField()), "x: \"\"\n")
+	if d := diagOf(t, err); d.Code != diag.CodeEmptyField {
+		t.Fatalf("code = %s: %v", d.Code, err)
+	}
+}
+
+func TestDuplicateNameSaysNameNotResourceName(t *testing.T) {
+	bucket := "kind: s3-bucket\nname: stage\ndescription: x\n"
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "stage.yaml": goodEnv, "bucket.yaml": bucket}), "rdk")
+	d := diagOf(t, err)
+	if !strings.Contains(d.Error(), "duplicate name") || strings.Contains(d.Error()+d.Hint, "resource name") || !strings.Contains(d.Hint, "names must be unique") {
+		t.Fatalf("err = %v, hint = %q", err, d.Hint)
 	}
 }

@@ -281,11 +281,15 @@ guidance), and they are already in the committed variables files.
 | Code | When |
 | --- | --- |
 | `no-environments` (warning) | No `kind: environment` definition exists. |
-| `account-not-string` | `account` was written as a YAML number. |
+| `number-not-string` | `account` was written as a YAML number. |
 | `name-not-possible` | The naming policy cannot produce a name meeting a kind's request in some environment; one diagnostic per resource, label and environment. |
 | `name-clash` | Two physical names are equal in one namespace; names both requests (resource, label, environment) and suggests renaming one. Between different resources or environments it is the user's; between two requests of one resource in one environment it is an internal error. |
+| `field-bad-format` | A string field with a fixed shape (the account's 12 digits, the region code) does not match it. The message says what is accepted. |
 
-Bad `type`, `region` or name length use the existing field errors.
+Bad `type` and name length use the existing field errors
+(`field-not-in-choices`, `string-too-long`). `number-not-string` is generic: any
+string field that is flagged to reject numbers reports it, and `account` is
+the first.
 
 ## Changes to existing decisions
 

@@ -78,7 +78,7 @@ const (
 	CodeEnvironmentTooLarge         = "environment-too-large"
 	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
 	CodeFieldBadFormat              = "field-bad-format"
-	CodeAccountNotString            = "account-not-string"
+	CodeNumberNotString             = "number-not-string"
 	CodeNoEnvironments              = "no-environments"
 	CodeNameNotPossible             = "name-not-possible"
 	CodeNameClash                   = "name-clash"
@@ -107,7 +107,7 @@ var all = []string{
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
-	CodeFieldBadFormat, CodeAccountNotString, CodeNoEnvironments,
+	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
 }
 

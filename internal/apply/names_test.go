@@ -2,12 +2,16 @@ package apply
 
 import (
 	"errors"
+	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 func envYAML(name, typ, account string) string {
@@ -246,9 +250,60 @@ func TestAPolicyErrorIsNameNotPossible(t *testing.T) {
 	}
 }
 
-func TestNamingDiagnosticsAreSorted(t *testing.T) {
-	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: func(naming.NameRequest) (string, error) { return "", errors.New("x") }})
-	if len(ds) != 2 || ds[0].File > ds[1].File {
+func TestNamingDiagnosticsAreSortedWhateverTheDefinitionOrder(t *testing.T) {
+	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "123456789012")}
+	for _, n := range []string{"echo", "alpha", "delta", "bravo", "charlie"} {
+		files["rdk/"+n+".yaml"] = bucketYAMLNamed(n)
+	}
+	defs := defsOf(t, files)
+	fail := fakePolicy{name: func(naming.NameRequest) (string, error) { return "", errors.New("x") }}
+	_, want := NameTable(defs, fail)
+	if len(want) != 5 {
+		t.Fatalf("diagnostics = %d, want 5", len(want))
+	}
+	for i := 1; i < len(want); i++ {
+		if want[i-1].File > want[i].File {
+			t.Fatalf("not sorted by file: %v then %v", want[i-1].File, want[i].File)
+		}
+	}
+	rev := slices.Clone(defs)
+	slices.Reverse(rev)
+	_, got := NameTable(rev, fail)
+	if !slices.EqualFunc(want, got, func(a, b diag.Diagnostic) bool { return a.File == b.File && a.Summary == b.Summary }) {
+		t.Fatalf("order depends on the definitions' order:\n%+v\n%+v", want, got)
+	}
+}
+
+// twoNames is a Named kind that lists one input twice, which Table.Set would
+// silently collapse into one.
+type twoNames struct{}
+
+func (twoNames) Name() string                                      { return "twice" }
+func (twoNames) Schema() schema.Kind                               { return schema.Kind{Name: "twice"} }
+func (twoNames) ModuleFS() fs.FS                                   { return nil }
+func (twoNames) ModuleCall(map[string]any) (map[string]any, error) { return nil, nil }
+func (twoNames) NameNeeds(map[string]any, naming.Environment) ([]naming.Need, error) {
+	n := naming.Need{Input: "name", Label: "a", Namespace: "ns", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}}
+	m := n
+	m.Label = "b"
+	return []naming.Need{n, m}, nil
+}
+
+func TestAKindListingOneInputTwiceIsInternal(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		envDef("dev", "123456789012"),
+		{Kind: "twice", Name: "x", File: "x.yaml", Attrs: map[string]any{"name": "x"}},
+	}
+	lookup := func(string) (kind.Kind, bool) { return twoNames{}, true }
+	_, ds := nameTable(defs, naming.Default{}, lookup)
+	found := false
+	for _, d := range ds {
+		if d.Code == diag.CodeInternal && strings.Contains(d.Summary, `"name"`) && strings.Contains(d.Summary, "twice") {
+			found = true
+		}
+	}
+	if !found {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
 }
@@ -275,12 +330,17 @@ func TestRunReportsNamingErrorsAndPublishesNothing(t *testing.T) {
 	}
 }
 
-func TestRunReportsNamingBeforeConnectionErrors(t *testing.T) {
+// Every error in one run: a naming failure does not hide a connection error.
+func TestRunReportsNamingAndConnectionErrorsTogether(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/b.yaml":           bucketYAMLNamed(strings.Repeat("x", 45)),
 		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n"),
 		"rdk/dev.yaml":         envYAML("dev", "development", "123456789012"),
 	})
 	_, err := Run(m, "v")
-	wantCodes(t, err, diag.CodeNameNotPossible)
+	// Sorted as one set, by file: b.yaml, then thumbnailer.yaml.
+	wantCodes(t, err, diag.CodeNameNotPossible, diag.CodeConnectionTargetUnknown)
+	if _, err := m.ReadDir(ManagedDir); err == nil {
+		t.Error("managed dir exists after a failed apply")
+	}
 }

@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
@@ -8,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
 const (
@@ -89,7 +91,19 @@ func TestEnvironmentGeneratesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Len() != b.Len() {
-		t.Fatalf("file count %d with an environment, %d without", b.Len(), a.Len())
+	files := func(set *repofs.FileSet) map[string]string {
+		m := repofs.NewMem()
+		if err := m.Materialize(ManagedDir, set); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for p, b := range m.Files() {
+			out[p] = string(b)
+		}
+		return out
+	}
+	fa, fb := files(a), files(b)
+	if len(fa) == 0 || !maps.Equal(fa, fb) {
+		t.Fatalf("an environment changed the generated files:\nwithout %d files, with %d", len(fa), len(fb))
 	}
 }

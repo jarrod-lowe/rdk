@@ -41,7 +41,10 @@ func (t Table) Get(env, resource, input string) (string, bool) {
 	return it.Name, ok
 }
 
-// Environments lists the environments that have any name, sorted.
+// Environments lists the environments that have any name, sorted. It is not
+// the list of environments: an environment with no resource that needs a name
+// is absent, so callers that must cover every environment (the variables
+// files) loop over the environment definitions, not this.
 func (t Table) Environments() []string { return sortedKeys(t.m) }
 
 // Resources lists the resources with names in env, sorted.

@@ -112,8 +112,8 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 					Code:    diag.CodeDuplicateName,
 					File:    name,
 					Field:   "name",
-					Summary: fmt.Sprintf("duplicate resource name %q (also defined in %s)", def.Name, prev),
-					Hint:    "resource names must be unique; rename one of them",
+					Summary: fmt.Sprintf("duplicate name %q (also defined in %s)", def.Name, prev),
+					Hint:    "names must be unique across resources and environments; rename one of them",
 				})
 			}
 			seen[def.Name] = name

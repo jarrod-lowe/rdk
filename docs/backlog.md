@@ -34,3 +34,14 @@ could squat on first.
 
 Sources: [AWS announcement](https://aws.amazon.com/about-aws/whats-new/2026/03/amazon-s3-account-regional-namespaces),
 [S3 user guide: namespaces for general purpose buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/gpbucketnamespaces.html).
+
+## ISO-partition regions
+
+**Why.** The environment `region` pattern (`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
+rejects the ISO partitions' codes (`us-iso-east-1`, `us-isob-east-1`,
+`eu-isoe-west-1`). They are out of scope while rdk targets the standard and
+GovCloud partitions.
+
+**What it touches.** The pattern in the environment kind, and the partition
+prefixes in value lengths (`arn:aws-iso:s3:::` and similar). Widen both
+together if and when ISO support is wanted.

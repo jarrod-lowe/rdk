@@ -56,7 +56,7 @@ type Field struct {
 	PatternHint string
 
 	// RejectNumber, on a StringType field, reports a value YAML read as a
-	// number (an unquoted 123456789012) as account-not-string error
+	// number (an unquoted 123456789012) as number-not-string error
 	// rather than as a plain type mismatch, because the author meant a string
 	// of digits and YAML may already have dropped leading zeros.
 	RejectNumber bool

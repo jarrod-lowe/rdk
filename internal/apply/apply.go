@@ -3,10 +3,12 @@
 package apply
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	pathpkg "path"
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
@@ -124,23 +126,24 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		return Result{}, err
 	}
 
-	// Physical names come first: connections will read them for value lengths,
-	// so there is nothing sensible to resolve if a name cannot be made. A
-	// naming failure is therefore reported without connection errors; fix the
-	// names, and any connection errors follow on the next run. Every naming
-	// problem is reported at once.
+	// Every error in one run: naming and connection errors are gathered
+	// together and reported as one set, so fixing one never uncovers another
+	// that was already there. Physical names are made first because checks
+	// that read them (value lengths, from the next task) need them: when
+	// naming failed, only those checks are held back; everything else in
+	// connection resolution still runs. A broken definition is still reported
+	// ahead of both, and both ahead of a missing go.mod.
 	names, nds := NameTable(defs, policy)
-	if err := connect.Error(nds); err != nil {
-		return Result{}, err
-	}
 	_ = names // generate and connect read it from the next tasks
-
-	// Connections span files, so they are resolved once every definition has
-	// parsed: a broken definition is reported ahead of a connection problem,
-	// and a connection problem ahead of a missing go.mod. Every connection
-	// problem is reported, and nothing is written.
 	graph, cds := resolve(defs)
-	if err := connect.Error(cds); err != nil {
+	// Naming first, then the resolver's own order (sorted by file and field);
+	// a stable sort by file and field merges them, so the result does not
+	// depend on definition order.
+	all := append(slices.Clone(nds), cds...)
+	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
+		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
+	})
+	if err := connect.Error(all); err != nil {
 		return Result{}, err
 	}
 	// Warnings (a size rdk could not fully check) ride on the result like the

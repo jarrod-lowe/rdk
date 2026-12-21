@@ -163,15 +163,26 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 func checkString(file string, f schema.Field, v any) error {
 	s, isStr := v.(string)
 	if !isStr && f.RejectNumber && f.Type == schema.StringType && isNumber(v) {
-		// The author meant a string of digits. YAML read it as a number, and
-		// for a value with a leading zero may already have changed it, so
-		// the hint cannot show what they wrote, only how to write it.
+		// The author meant a string of digits. For a whole number the hint
+		// quotes the value as rdk received it. YAML may already have changed
+		// what was typed (leading zeros are dropped, and a number written
+		// with a leading zero and only octal digits, or in hex, is read as such), so
+		// the hint says to re-type it; other numbers (a fraction, hex, .inf)
+		// keep nothing of the author's text, so the hint can only give the
+		// example.
+		var how string
+		switch n := v.(type) {
+		case int, int64, uint64:
+			how = fmt.Sprintf("write it in quotes, as %s: \"%d\"", f.Name, n)
+		default:
+			how = fmt.Sprintf("write it in quotes, e.g. %s: %s", f.Name, f.Example)
+		}
 		return diag.New(diag.Diagnostic{
-			Code:    diag.CodeAccountNotString,
+			Code:    diag.CodeNumberNotString,
 			File:    file,
 			Field:   f.Name,
 			Summary: fmt.Sprintf("field %q is written as a number, but must be a string of digits", f.Name),
-			Hint:    fmt.Sprintf("write it in quotes, as %s: %s; YAML reads an unquoted number as a number and drops leading zeros, so the value here may already differ from what was typed", f.Name, f.Example),
+			Hint:    how + "; YAML reads an unquoted number as a number and drops leading zeros, so the value may already differ from what was typed: type it again exactly",
 		})
 	}
 	if !isStr {
@@ -229,9 +240,6 @@ func checkString(file string, f schema.Field, v any) error {
 		if err := checkLength(file, f, s); err != nil {
 			return err
 		}
-		if err := checkPattern(file, f, s); err != nil {
-			return err
-		}
 		if f.Required && strings.TrimSpace(s) == "" {
 			return diag.New(diag.Diagnostic{
 				Code:    diag.CodeEmptyField,
@@ -240,6 +248,11 @@ func checkString(file string, f schema.Field, v any) error {
 				Summary: fmt.Sprintf("required field %q must not be empty", f.Name),
 				Hint:    "give it a value",
 			})
+		}
+		// After the empty check, so a blank value is reported as blank (as
+		// for every other string field), not as a format problem.
+		if err := checkPattern(file, f, s); err != nil {
+			return err
 		}
 	}
 	return nil

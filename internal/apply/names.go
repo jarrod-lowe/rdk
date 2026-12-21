@@ -32,6 +32,12 @@ type answered struct {
 // between two requests of one resource in one environment, meaning a kind
 // asked twice in one namespace without qualifiers.
 func NameTable(defs []parse.Definition, policy naming.Policy) (naming.Table, []diag.Diagnostic) {
+	return nameTable(defs, policy, kind.Lookup)
+}
+
+// nameTable is NameTable with the kind lookup passed in, so a test can supply
+// a kind that misbehaves with no package-level seam.
+func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string) (kind.Kind, bool)) (naming.Table, []diag.Diagnostic) {
 	var table naming.Table
 	envs := environments(defs)
 	if len(envs) == 0 {
@@ -62,7 +68,7 @@ func NameTable(defs []parse.Definition, policy naming.Policy) (naming.Table, []d
 	var answers []answered
 	for _, env := range envs {
 		for _, d := range resources {
-			k, _ := kind.Lookup(d.Kind)
+			k, _ := lookup(d.Kind)
 			named, ok := k.(kind.Named)
 			if !ok {
 				continue
@@ -70,6 +76,19 @@ func NameTable(defs []parse.Definition, policy naming.Policy) (naming.Table, []d
 			needs, err := named.NameNeeds(d.Attrs, env)
 			if err != nil {
 				internal(d.File, "kind %q cannot describe the names %q needs in environment %q: %v", d.Kind, d.Name, env.Name, err)
+				continue
+			}
+			seenInputs := map[string]bool{}
+			dup := false
+			for _, need := range needs {
+				if seenInputs[need.Input] {
+					// Table.Set would silently keep only one of the two.
+					internal(d.File, "kind %q lists the input %q twice for %q in environment %q", d.Kind, need.Input, d.Name, env.Name)
+					dup = true
+				}
+				seenInputs[need.Input] = true
+			}
+			if dup {
 				continue
 			}
 			for _, need := range needs {

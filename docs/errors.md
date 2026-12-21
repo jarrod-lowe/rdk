@@ -47,7 +47,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `missing-field` | A required field is absent. | Add the field the message names. |
 | `field-not-string` | A string field holds another YAML type. | Quote the value. |
 | `field-bad-format` | A string field must follow a fixed shape (the account id, the region code) and does not. The message says what is accepted. | Write it in the form the hint shows. |
-| `account-not-string` | The account id was written as a YAML number (`account: 123456789012`). YAML reads an unquoted number as a number and drops leading zeros, so the value may already differ from what was typed. | Quote it: `account: "012345678901"`. |
+| `number-not-string` | A field that must be a string of digits, such as an environment's `account`, was written as a YAML number (`account: 123456789012`). YAML reads an unquoted number as a number and drops leading zeros, so the value may already differ from what was typed. | Quote it: `account: "012345678901"`. |
 | `name-not-possible` | The naming policy cannot produce a physical name that meets a resource's needs in some environment: too long (or short) for the provider's limit, or otherwise unacceptable. One diagnostic per resource, label and environment; the message gives the environment, the label, the name the policy would have produced, its length and the limit. rdk never truncates a name. | Shorten the resource name, the project name or the environment name, as the hint says. |
 | `name-clash` | Two physical names are equal in one namespace, so the provider would refuse the second (or one resource would overwrite the other). The message names both requests: resource, label and environment. The default policy joins parts with dashes, so different definitions can collide, for example environment `prod` with resource `eu-api` and environment `prod-eu` with resource `api`. If both requests come from the same resource in the same environment it is an rdk bug and reported as `internal` instead. | Rename one of the resources or environments. |
 | `empty-field` | A required string field is blank. | Give it a value. |
@@ -72,7 +72,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `bad-lambda-name` | A lambda's `name` is not 1 to 32 characters of lowercase letters, digits and dashes starting with a letter, or it is a Go keyword or `main` once the dashes are removed. The name becomes the function and IAM role name, the Go package and the `handlers/<name>/` directory. | Pick a shorter lowercase name, e.g. `thumbnailer` or `resize-images`. |
 | `unknown-aws-type` | The name under `aws:` is not one rdk knows. | Pick one of the names listed in the hint, or use `type:` for your own type. |
 | `multi-document` | One file holds several `---`-separated documents. | Split them into one definition per file. |
-| `duplicate-name` | Two definitions share a resource name. | Rename one; the message names the other file. |
+| `duplicate-name` | Two definitions (resources or environments) share a name. | Rename one; the message names the other file. |
 | `config-cardinality` | The definitions dir does not hold exactly one `kind: config`. | Add the missing one, or remove the extras. |
 | `dir-in-defs` | `rdk/` contains a subdirectory. | Move the definitions up into `rdk/`, or move the directory out of `rdk/` if it holds none. |
 | `wrong-extension` | A definition uses `.yml`. | Rename it to `.yaml`. |
