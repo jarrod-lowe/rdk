@@ -94,7 +94,7 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
   - `providers.tf.json`: `provider "aws" { region = var.environment.region, allowed_account_ids = [var.environment.account] }`.
   - `main.tf.json`: each name input of a `Named` kind is `${var.names["<resource>"]["<input>"]}`, merged with `mergeInputs` (a clash with a `ModuleCall` input is an internal error).
 - [ ] **Step 2: `environments/<env>.tfvars.json`**, one per environment: `{"environment": {...}, "names": {...}}` from the table; deterministic JSON. None when there are no environments.
-- [ ] **Step 3: Goldens.** Existing cases regenerate (no environments: no variables files; read every diff). New `testdata/golden/environments/`: two environments (`dev`, development; `stage`, stage) in one account, a Lambda connected to a bucket. `TestTerraformValidate` covers it. Additionally, in that test or a new one guarded like it, run `terraform plan` is impossible offline; instead `terraform validate` plus a check that every `var.names[...]` reference in `main.tf.json` has an entry in every variables file.
+- [ ] **Step 3: Golden cases.** Existing cases regenerate (no environments: no variables files; read every diff). New `testdata/golden/environments/`: two environments (`dev`, development; `stage`, stage) in one account, a Lambda connected to a bucket. `TestTerraformValidate` covers it. Additionally, in that test or a new one guarded like it, run `terraform plan` is impossible offline; instead `terraform validate` plus a check that every `var.names[...]` reference in `main.tf.json` has an entry in every variables file.
 - [ ] **Step 4:** gates; commit `feat(generate): one root, a variables file per environment`.
 
 ## Task 5: Connections use the physical names
@@ -122,7 +122,7 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Final verification
 
-- [ ] **Step 1:** Fresh repo built from this branch's binary: project `rdkfv`, environments `dev` (development) and `stage` (stage) in the sandbox account and region, a Lambda with `read-only` on a bucket. Handler as in the connections verification (list ok, put denied).
+- [ ] **Step 1:** Fresh repo built from this branch's binary: project `fv`, environments `dev` (development) and `stage` (stage) in the sandbox account and region, a Lambda with `read-only` on a bucket. Handler as in the connections verification (list ok, put denied).
 - [ ] **Step 2:** `rdk apply`; build; for each environment, `terraform workspace select -or-create <env>` and `apply -var-file=environments/<env>.tfvars.json` with `AWS_PROFILE=sandbox`. Both stacks coexist; physical names match the README; each Lambda lists its own bucket and is denied a put; the log group is the policy's path name and receives the function's logs.
 - [ ] **Step 3:** `terraform plan` per environment shows no changes. A variables file naming another account (`111111111111`) is refused by the provider before any change.
 - [ ] **Step 4:** Destroy both workspaces; confirm every function, role, log group and bucket is gone with `AWS_PROFILE=sandbox-ro`; empty the scratchpad.
