@@ -268,12 +268,22 @@ A connected value that is a physical name now varies by environment. The
 Terraform reference does not change (`${module.photos.name}`), but its length
 does, and `ValueLength` already describes a range: the S3 offer reports
 `Between(shortest, longest)` over the declared environments, and the Lambda's
-4 KB check uses it unchanged. With no environments, the offer uses the bounds
-of the formula itself (environment 1–8 characters, account 12).
+4 KB check uses it unchanged. With no environments there is no physical name
+and the policy is opaque, so there is no formula to take bounds from: the offer
+reports only a lower bound (the definition's own name length, and the ARN
+prefix on top), and the Lambda's check warns that it cannot be sure
+(`environment-size-unchecked`) rather than guessing.
 
 The offer therefore needs the naming policy's answers for its target. `Effects`
-gains an argument carrying the target's physical names per environment, as the
-policy returned them, so the offer never builds or guesses a name.
+gains an argument carrying the target's physical primary names (its `name`
+input in each environment that has one, sorted), as the policy returned them,
+so the offer never builds or guesses a name. Only the primary name: an offer
+describes the values it delivers, which are that name and values derived from
+it, not a secondary name such as a role or log group.
+
+When naming failed, names are missing, so the size check (which reads them) is
+not run; resolution otherwise runs as usual and its errors are reported with
+the naming errors in one set.
 
 ## Generated README
 

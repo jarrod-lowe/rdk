@@ -86,7 +86,7 @@ func Run(store repofs.Store, version string) (Result, error) {
 
 // resolver is connect.Resolve, passed in so a test can supply warnings no
 // registered kind produces yet.
-type resolver func([]parse.Definition) (connect.Graph, []diag.Diagnostic)
+type resolver func([]parse.Definition, connect.Names) (connect.Graph, []diag.Diagnostic)
 
 func run(store repofs.Store, version string, resolve resolver, policy naming.Policy) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
@@ -134,7 +134,11 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// connection resolution still runs. A broken definition is still reported
 	// ahead of both, and both ahead of a missing go.mod.
 	names, nds := NameTable(defs, policy)
-	graph, cds := resolve(defs)
+	var envNames []string
+	for _, e := range environments(defs) {
+		envNames = append(envNames, e.Name)
+	}
+	graph, cds := resolve(defs, connect.Names{Table: names, Environments: envNames, Failed: len(nds) > 0})
 	// Naming first, then the resolver's own order (sorted by file and field);
 	// a stable sort by file and field merges them, so the result does not
 	// depend on definition order.

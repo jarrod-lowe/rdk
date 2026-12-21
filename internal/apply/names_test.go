@@ -2,6 +2,7 @@ package apply
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -344,4 +345,37 @@ func TestRunReportsNamingAndConnectionErrorsTogether(t *testing.T) {
 	if _, err := m.ReadDir(ManagedDir); err == nil {
 		t.Error("managed dir exists after a failed apply")
 	}
+}
+
+// A bucket that cannot be named is a naming error; the connection size check
+// reads names, so it is held back rather than add a misleading size error
+// (here the 59 other buckets alone would exceed the Lambda's 4 KB).
+func TestRunNamingFailureHoldsBackTheSizeCheck(t *testing.T) {
+	long := strings.Repeat("x", 45)
+	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "123456789012")}
+	conns := "connections:\n  " + long + ": [{}]\n"
+	files["rdk/"+long+".yaml"] = bucketYAMLNamed(long)
+	for i := 1; i < 60; i++ {
+		b := fmt.Sprintf("b%02d", i)
+		files["rdk/"+b+".yaml"] = bucketYAMLNamed(b)
+		conns += "  " + b + ": [{}]\n"
+	}
+	files["rdk/thumbnailer.yaml"] = lambdaWith(conns)
+	_, err := Run(repoOf(t, files), "v")
+	wantCodes(t, err, diag.CodeNameNotPossible)
+}
+
+// The same connections with every name possible do exceed the quota, so the
+// test above holds something back.
+func TestRunSizeCheckStillRunsWhenNamingSucceeds(t *testing.T) {
+	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "123456789012")}
+	conns := "connections:\n"
+	for i := 1; i < 60; i++ {
+		b := fmt.Sprintf("b%02d", i)
+		files["rdk/"+b+".yaml"] = bucketYAMLNamed(b)
+		conns += "  " + b + ": [{}]\n"
+	}
+	files["rdk/thumbnailer.yaml"] = lambdaWith(conns)
+	_, err := Run(repoOf(t, files), "v")
+	wantCodes(t, err, diag.CodeEnvironmentTooLarge)
 }

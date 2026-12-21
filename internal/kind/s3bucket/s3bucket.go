@@ -125,7 +125,7 @@ func (Kind) Offer() offer.Offer {
 // and ARN as <TARGET>_BUCKET_NAME and <TARGET>_BUCKET_ARN. There is one
 // statement per resource shape (the objects, then the bucket itself) so the
 // result is stable and readable.
-func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error) {
+func (Kind) Effects(target string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	profile, _ := settings["profile"].(string)
 	var objectActions []string
 	var canList bool
@@ -145,21 +145,37 @@ func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.
 	}
 	if offer.Has(consumer, offer.KeyValue) {
 		prefix := strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_BUCKET_"
+		nameLen, arnLen := valueLengths(target, names)
 		effects = append(effects,
-			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), offer.Exactly(len(target))),
-			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), offer.Between(len(shortestARNPrefix)+len(target), len(longestARNPrefix)+len(target))),
+			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), nameLen),
+			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), arnLen),
 		)
 	}
 	return effects, nil
 }
 
-// Value lengths, in bytes. The bucket is named after its definition today (the
-// module sets bucket = var.name), so its name is exactly len(target) bytes;
-// when naming policy lands the offer will compute the length from the composed
-// name instead. The ARN is a partition prefix plus the name, and the prefix
-// varies by partition, from "arn:aws:s3:::" (13 bytes) to
-// "arn:aws-us-gov:s3:::" (20), so the bounds hold in every partition rdk might
-// one day target.
+// valueLengths are the lengths, in bytes, of the bucket's name and ARN as the
+// consumer receives them. The name is what the naming policy chose, one per
+// environment, so its length ranges from the shortest to the longest of
+// names. The ARN is a partition prefix plus the name, and the prefix varies
+// by partition, from "arn:aws:s3:::" (13 bytes) to "arn:aws-us-gov:s3:::"
+// (20), so the bounds hold in every partition rdk might one day target.
+//
+// With no names (no environment is defined) the policy is opaque, so nothing
+// is known but that a name is at least as long as the definition's own name:
+// both lengths have only a lower bound, and the consumer's size check warns
+// that it cannot be sure rather than guessing.
+func valueLengths(target string, names []string) (name, arn offer.Length) {
+	if len(names) == 0 {
+		return offer.AtLeast(len(target)), offer.AtLeast(len(shortestARNPrefix) + len(target))
+	}
+	shortest, longest := len(names[0]), len(names[0])
+	for _, n := range names {
+		shortest, longest = min(shortest, len(n)), max(longest, len(n))
+	}
+	return offer.Between(shortest, longest), offer.Between(len(shortestARNPrefix)+shortest, len(longestARNPrefix)+longest)
+}
+
 const (
 	shortestARNPrefix = "arn:aws:s3:::"
 	longestARNPrefix  = "arn:aws-us-gov:s3:::"

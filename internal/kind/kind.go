@@ -69,8 +69,14 @@ type Named interface {
 // kind adds connections without touching any consumer.
 //
 // Effects takes the connection's target name, the target's own validated
-// attrs, the connection's validated settings (defaults applied), and the
-// consumer's capabilities. Values the target only knows at apply time are
+// attrs, the connection's validated settings (defaults applied), the target's
+// physical names, and the consumer's capabilities. The names are the target's
+// primary name (its Named input "name") in each environment that has one,
+// sorted, and empty when there are none. Only the primary name: an offer
+// describes the values it delivers, and what a kind delivers is that name and
+// values derived from it (an ARN), so its lengths follow from this list; a
+// secondary name (a role, a log group) is not something a connection hands
+// over. Values the target only knows at apply time are
 // offer.RefTo references, not strings.
 //
 // Contract: Effects returns only effects the consumer can receive. The
@@ -81,7 +87,7 @@ type Named interface {
 type Offerer interface {
 	Kind
 	Offer() offer.Offer
-	Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)
+	Effects(target string, targetAttrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error)
 }
 
 // Consumer is an optional capability of a kind: it declares connections to

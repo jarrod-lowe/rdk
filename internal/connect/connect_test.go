@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -64,7 +65,7 @@ func (f fakeTarget) Offer() offer.Offer {
 			Default: "read", Description: "d", Example: "read"}},
 	}
 }
-func (f fakeTarget) Effects(target string, _, settings map[string]any, caps []offer.Capability) ([]offer.Effect, error) {
+func (f fakeTarget) Effects(target string, _, settings map[string]any, _ []string, caps []offer.Capability) ([]offer.Effect, error) {
 	if f.called != nil {
 		*f.called++
 	}
@@ -528,8 +529,8 @@ func TestResolveDoesNotMutateDefinitions(t *testing.T) {
 func TestResolveUsesTheRealRegistry(t *testing.T) {
 	// No consumers are registered yet, so this only proves Resolve wires the
 	// registry in and is quiet when there is nothing to connect.
-	if g, ds := Resolve(nil); len(ds) != 0 || len(g.Nodes()) != 0 {
-		t.Errorf("Resolve(nil) = %v, %v", g, ds)
+	if g, ds := Resolve(nil, Names{}); len(ds) != 0 || len(g.Nodes()) != 0 {
+		t.Errorf("Resolve(nil, Names{}) = %v, %v", g, ds)
 	}
 }
 
@@ -712,18 +713,22 @@ func TestWarningsFromTheConsumerAreSplitFromErrors(t *testing.T) {
 	}
 }
 
-// With the real S3 offer, a bucket connection to a target whose name is n
-// bytes long gives two variables:
+// With the real S3 offer and the default policy, a bucket connection to a
+// target with an n-byte name, in a project of 4 bytes and environments dev and
+// stage, gives two variables. The bucket is named <project>-<env>-<name>-<12
+// digit account>, so n+22 bytes in dev and n+24 in stage:
 //
-//	<T>_BUCKET_NAME: key n+12, value exactly n          = 2n+12
-//	<T>_BUCKET_ARN:  key n+11, value n+13 to n+20       = 2n+24 to 2n+31
+//	<T>_BUCKET_NAME: key n+12, value n+22 to n+24
+//	<T>_BUCKET_ARN:  key n+11, value (13+n+22) to (20+n+24)
 //
-// so one connection takes 4n+36 bytes at least and 4n+43 at most. A Lambda's
-// environment is 4096 bytes. For n=3 that is 48 to 55: 74 connections surely
-// fit (74*55 = 4070); the 75th could push it over (75*55 = 4125, though
-// 75*48 = 3600 would fit), and from 86 connections it surely exceeds it
-// (86*48 = 4128). For n=20 it is 116 to 123: 33 fit (33*123 = 4059) and 34
-// could exceed (4182).
+// For n=3 one connection takes 15+25 + 14+38 = 92 bytes at least and
+// 15+27 + 14+47 = 103 at most. A Lambda's environment is 4096 bytes: 39
+// connections surely fit (39*103 = 4017); the 40th could push it over (40*103
+// = 4120, though 40*92 = 3680 would fit), and from 45 connections it surely
+// exceeds it (45*92 = 4140; 44*92 = 4048 still fits at the least). For n=20 it
+// is 32+42 + 31+55 = 160 to 32+44 + 31+64 = 171: 23 fit (23*171 = 3933), 24
+// could exceed (4104) and 26 will (26*160 = 4160; 25*160 = 4000 could still
+// fit).
 func realBuckets(n int, name func(i int) string) []parse.Definition {
 	defs := []parse.Definition{def("lambda", "fn", "fn.yaml")}
 	for i := 1; i <= n; i++ {
@@ -741,6 +746,37 @@ func realKinds() kinds {
 	return kinds{"lambda": lambda.New(), "s3-bucket": s3bucket.New(), "config": bare{"config"}}
 }
 
+// realNames asks the default policy for every s3-bucket's name in the
+// environments, as apply does, so the lengths under test are the real ones.
+func realNames(t *testing.T, defs []parse.Definition, envs ...string) Names {
+	t.Helper()
+	var table naming.Table
+	namer := naming.Default{}.NewNamer()
+	needs, err := s3bucket.New().NameNeeds(nil, naming.Environment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range envs {
+		env := naming.Environment{Name: e, Type: "development", Account: "123456789012", Region: "ap-southeast-2"}
+		for _, d := range defs {
+			if d.Kind != "s3-bucket" {
+				continue
+			}
+			name, err := namer.Name(naming.NameRequest{
+				Data:      naming.NameData{Project: "demo", Environment: env, Resource: d.Name},
+				Shape:     needs[0].Shape,
+				Namespace: needs[0].Namespace,
+				Tag:       needs[0].Label,
+			})
+			if err != nil {
+				t.Fatalf("%s in %s: %v", d.Name, e, err)
+			}
+			table.Set(e, d.Name, naming.Item{Input: "name", Label: "bucket", Name: name})
+		}
+	}
+	return Names{Table: table, Environments: envs}
+}
+
 func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -748,16 +784,19 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		names   func(int) string
 		wantErr string // "", "could" or "will"
 	}{
-		{"74 short names fit", 74, shortName, ""},
-		{"75 short names could exceed", 75, shortName, "could"},
-		{"85 short names could exceed", 85, shortName, "could"},
-		{"86 short names will exceed", 86, shortName, "will"},
-		{"33 long names fit", 33, longName, ""},
-		{"34 long names could exceed", 34, longName, "could"},
+		{"39 short names fit", 39, shortName, ""},
+		{"40 short names could exceed", 40, shortName, "could"},
+		{"44 short names could exceed", 44, shortName, "could"},
+		{"45 short names will exceed", 45, shortName, "will"},
+		{"23 long names fit", 23, longName, ""},
+		{"24 long names could exceed", 24, longName, "could"},
+		{"25 long names could exceed", 25, longName, "could"},
+		{"26 long names will exceed", 26, longName, "will"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, ds := resolve(realBuckets(c.n, c.names), realKinds().lookup)
+			defs := realBuckets(c.n, c.names)
+			_, ds := resolveWith(defs, realKinds().lookup, realNames(t, defs, "dev", "stage"))
 			if c.wantErr == "" {
 				if len(ds) != 0 {
 					t.Fatalf("should fit: %+v", ds)
@@ -769,5 +808,30 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 				t.Errorf("diagnostic = %+v", d)
 			}
 		})
+	}
+}
+
+// With no environment there is no physical name to measure, so the check says
+// it cannot be sure (a warning) however few connections there are.
+func TestRealS3BucketsWithoutEnvironmentsWarn(t *testing.T) {
+	_, ds := resolveWith(realBuckets(2, shortName), realKinds().lookup, Names{})
+	d := only(t, ds, diag.CodeEnvironmentSizeUnchecked)
+	if !diag.IsWarning(d.Code) {
+		t.Errorf("%s is not a warning", d.Code)
+	}
+}
+
+// When naming failed the names are missing, so the size check is not run: it
+// would add a misleading error to the naming error that is the real problem.
+func TestFailedNamingSkipsTheSizeCheck(t *testing.T) {
+	defs := realBuckets(60, shortName) // would "will exceed" with real names
+	n := realNames(t, defs, "dev", "stage")
+	n.Failed = true
+	if _, ds := resolveWith(defs, realKinds().lookup, n); len(ds) != 0 {
+		t.Fatalf("diagnostics = %+v, want none", ds)
+	}
+	n.Failed = false
+	if _, ds := resolveWith(defs, realKinds().lookup, n); len(ds) == 0 {
+		t.Fatal("the same set without a naming failure must be checked")
 	}
 }

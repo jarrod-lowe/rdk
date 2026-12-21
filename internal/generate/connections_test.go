@@ -26,7 +26,7 @@ func connectedDefs() []parse.Definition {
 
 func resolved(t *testing.T, defs []parse.Definition) connect.Graph {
 	t.Helper()
-	g, ds := connect.Resolve(defs)
+	g, ds := connect.Resolve(defs, connect.Names{})
 	if err := connect.Error(ds); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}

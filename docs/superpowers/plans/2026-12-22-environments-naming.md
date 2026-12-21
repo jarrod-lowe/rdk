@@ -97,14 +97,14 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
   - `main.tf.json`: each name input of a `Named` kind is `${var.names["<resource>"]["<input>"]}`, merged with `mergeInputs` (a clash with a `ModuleCall` input is an internal error).
 - [x] **Step 2: `environments/<env>.tfvars.json`**, one per environment: `{"environment": {...}, "names": {...}}` from the table; deterministic JSON. None when there are no environments. Loop over the environment **definitions** (`apply.environments`), not `Table.Environments()`: that lists only environments that have a name, so an environment with no named resource would get no file.
 - [x] **Step 3: Golden cases.** Existing cases regenerate (no environments: no variables files; read every diff). New `testdata/golden/environments/`: two environments (`dev`, development; `stage`, stage) in one account, a Lambda connected to a bucket. `TestTerraformValidate` covers it. Additionally, in that test or a new one guarded like it, run `terraform plan` is impossible offline; instead `terraform validate` plus a check that every `var.names[...]` reference in `main.tf.json` has an entry in every variables file.
-- [ ] **Step 4:** gates; commit `feat(generate): one root, a variables file per environment`.
+- [x] **Step 4:** gates; commit `feat(generate): one root, a variables file per environment`.
 
 ## Task 5: Connections use the physical names
 
-- [ ] **Step 1:** `Offerer.Effects` gains `names []string`: the target's physical name for its `name` input in each environment, sorted (choose the smallest shape that serves; document why only the primary name). `connect.Resolve(defs, table)`.
-- [ ] **Step 2: S3.** `BUCKET_NAME` length is `Between(shortest, longest)` over the names; `BUCKET_ARN` is `Between(len("arn:aws:s3:::")+shortest, len("arn:aws-us-gov:s3:::")+longest)`. With no environments: `AtLeast(len(target))` for the name, so the Lambda's size check warns rather than guessing (record this in the spec, which said "the bounds of the formula": the policy is now opaque, so there is no formula to take bounds from).
-- [ ] **Step 3: Tests.** Update the realistic boundary tests to use environments and real names; recompute how many connections fit and record the numbers in the test names or comments.
-- [ ] **Step 4:** gates; commit `feat(connect): value lengths from the physical names`.
+- [x] **Step 1:** `Offerer.Effects` gains `names []string`: the target's physical name for its `name` input in each environment, sorted (choose the smallest shape that serves; document why only the primary name). `connect.Resolve(defs, connect.Names{Table, Environments, Failed})`: the environments come from the definitions; `Failed` (set when naming reported errors) skips `CheckReceived`, the size check that reads names, so a too-long bucket gives no misleading size error.
+- [x] **Step 2: S3.** `BUCKET_NAME` length is `Between(shortest, longest)` over the names; `BUCKET_ARN` is `Between(len("arn:aws:s3:::")+shortest, len("arn:aws-us-gov:s3:::")+longest)`. With no environments: `AtLeast(len(target))` for the name, so the Lambda's size check warns rather than guessing (record this in the spec, which said "the bounds of the formula": the policy is now opaque, so there is no formula to take bounds from).
+- [x] **Step 3: Tests.** Update the realistic boundary tests to use environments and real names; recomputed (project `demo`, `dev`/`stage`, 3-byte names): 39 fit, 40 could exceed, 45 will exceed; 20-byte names: 23 fit, 24 could exceed, 26 will exceed. Recorded in the test.
+- [x] **Step 4:** gates; commit `feat(connect): value lengths from the physical names`.
 
 ## Task 6: The README
 
