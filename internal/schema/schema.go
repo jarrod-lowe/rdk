@@ -48,6 +48,19 @@ type Field struct {
 	// unbounded.
 	MaxLen int
 
+	// Pattern is a regular expression (Go syntax, matched against the whole
+	// value, so write the anchors) a StringType field must match, with
+	// PatternHint saying in words what it accepts, for the error message.
+	// Both or neither: a pattern with no words is an error nobody can act on.
+	Pattern     string
+	PatternHint string
+
+	// RejectNumber, on a StringType field, reports a value YAML read as a
+	// number (an unquoted 123456789012) as account-not-string error
+	// rather than as a plain type mismatch, because the author meant a string
+	// of digits and YAML may already have dropped leading zeros.
+	RejectNumber bool
+
 	// Choices is honoured by three field types, keeping parse kind-agnostic.
 	// On a TypeRefType field it lists the AWS names accepted under `aws:`. On
 	// a StringType or IdentifierType field it is the closed set of values the

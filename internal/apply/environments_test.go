@@ -1,0 +1,95 @@
+package apply
+
+import (
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+)
+
+const (
+	stageYAML = "kind: environment\nname: stage\ndescription: Pre-production\ntype: stage\naccount: \"123456789012\"\nregion: ap-southeast-2\n"
+	devYAML   = "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: \"123456789012\"\nregion: ap-southeast-2\n"
+)
+
+func envDef(name, account string) parse.Definition {
+	return parse.Definition{Kind: "environment", Name: name, File: name + ".yaml", Attrs: map[string]any{
+		"name": name, "type": "development", "account": account, "region": "ap-southeast-2", "description": "x"}}
+}
+
+func TestEnvironmentsAreSortedByNameAndSkipOtherKinds(t *testing.T) {
+	defs := []parse.Definition{
+		envDef("stage", "1"), {Kind: "s3-bucket", Name: "a", Attrs: map[string]any{"name": "a"}},
+		envDef("dev", "2"), envDef("prod", "3"),
+	}
+	got := environments(defs)
+	want := []naming.Environment{
+		{Name: "dev", Type: "development", Account: "2", Region: "ap-southeast-2"},
+		{Name: "prod", Type: "development", Account: "3", Region: "ap-southeast-2"},
+		{Name: "stage", Type: "development", Account: "1", Region: "ap-southeast-2"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func noEnvWarnings(res Result) []diag.Diagnostic {
+	var out []diag.Diagnostic
+	for _, w := range res.Warnings {
+		if w.Code == diag.CodeNoEnvironments {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func TestRunWarnsWhenNoEnvironmentIsDefinedAndStillGenerates(t *testing.T) {
+	res, err := Run(repoOf(t, map[string]string{"rdk/photos.yaml": photosYAML}), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := noEnvWarnings(res)
+	if len(ws) != 1 || ws[0].File != "rdk" || ws[0].Hint == "" {
+		t.Fatalf("warnings = %+v", res.Warnings)
+	}
+	if res.FilesWritten == 0 {
+		t.Error("nothing generated")
+	}
+}
+
+func TestRunDoesNotWarnWithAnEnvironment(t *testing.T) {
+	res, err := Run(repoOf(t, map[string]string{"rdk/photos.yaml": photosYAML, "rdk/stage.yaml": stageYAML}), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws := noEnvWarnings(res); len(ws) != 0 {
+		t.Fatalf("warnings = %+v", ws)
+	}
+}
+
+func TestEnvironmentGeneratesNothing(t *testing.T) {
+	without := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
+	}
+	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)
+	a, err := generate.Build(without, connect.Graph{}, generate.Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := generate.Build(with, connect.Graph{}, generate.Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Len() != b.Len() {
+		t.Fatalf("file count %d with an environment, %d without", b.Len(), a.Len())
+	}
+}

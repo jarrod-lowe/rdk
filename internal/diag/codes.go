@@ -77,6 +77,9 @@ const (
 	CodeConnectionBadKey            = "connection-bad-key"
 	CodeEnvironmentTooLarge         = "environment-too-large"
 	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
+	CodeFieldBadFormat              = "field-bad-format"
+	CodeAccountNotString            = "account-not-string"
+	CodeNoEnvironments              = "no-environments"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -102,6 +105,7 @@ var all = []string{
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
+	CodeFieldBadFormat, CodeAccountNotString, CodeNoEnvironments,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -109,7 +113,7 @@ var all = []string{
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
-	CodeEnvironmentSizeUnchecked: true,
+	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

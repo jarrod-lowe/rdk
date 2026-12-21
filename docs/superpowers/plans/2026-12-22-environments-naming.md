@@ -52,11 +52,11 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Task 2: The environment kind
 
-- [ ] **Step 1:** `internal/kind/environment`: a `Kind` (not a `Resource`), fields `name` (identifier, `MaxLen` 8), `description`, `type` (`Choices`: `development`, `stage`, `production`), `account` (string, `^[0-9]{12}$`), `region` (string, pattern `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`), each with description and example. Register it.
-- [ ] **Step 2: `account-not-string`.** An unquoted account arrives as a YAML number. Find where parse reports a type mismatch and make this field's case its own code, with the hint showing the quoted form built from the number as written where possible (note that a leading zero is already lost: say so in the hint). Test with `account: 123456789012` and `account: 012345678901`.
-- [ ] **Step 3: Environments from definitions.** A helper (in `apply` or a small function in the environment package taking attrs) returns `[]naming.Environment` sorted by name. Shared name space: a test that an environment and a bucket both named `stage` give the existing duplicate-name error.
-- [ ] **Step 4: `no-environments`** (warning, `IsWarning`, docs row under Warnings): `apply.Run` adds it to `Result.Warnings` when no environment is defined, and still generates. Run-level test.
-- [ ] **Step 5:** `connections:` on an environment gives `connections-not-accepted` (test). Gates; commit `feat(kind): environments`.
+- [x] **Step 1:** `internal/kind/environment`: a `Kind` (not a `Resource`), fields `name` (identifier, `MaxLen` 8), `description`, `type` (`Choices`: `development`, `stage`, `production`), `account` (string, `^[0-9]{12}$`), `region` (string, pattern `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`), each with description and example. Register it.
+- [x] **Step 2: `account-not-string`.** An unquoted account arrives as a YAML number. Find where parse reports a type mismatch and make this field's case its own code, with the hint showing the quoted form built from the number as written where possible (note that a leading zero is already lost: say so in the hint). Test with `account: 123456789012` and `account: 012345678901`.
+- [x] **Step 3: Environments from definitions.** A helper (in `apply` or a small function in the environment package taking attrs) returns `[]naming.Environment` sorted by name. Shared name space: a test that an environment and a bucket both named `stage` give the existing duplicate-name error.
+- [x] **Step 4: `no-environments`** (warning, `IsWarning`, docs row under Warnings): `apply.Run` adds it to `Result.Warnings` when no environment is defined, and still generates. Run-level test.
+- [x] **Step 5:** `connections:` on an environment gives `connections-not-accepted` (test). Gates; commit `feat(kind): environments`.
 
 ## Task 3: Kinds ask for names; apply runs the namer
 

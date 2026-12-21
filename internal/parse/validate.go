@@ -2,6 +2,7 @@ package parse
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -161,6 +162,18 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 // IdentifierType value.
 func checkString(file string, f schema.Field, v any) error {
 	s, isStr := v.(string)
+	if !isStr && f.RejectNumber && f.Type == schema.StringType && isNumber(v) {
+		// The author meant a string of digits. YAML read it as a number, and
+		// for a value with a leading zero may already have changed it, so
+		// the hint cannot show what they wrote, only how to write it.
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeAccountNotString,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q is written as a number, but must be a string of digits", f.Name),
+			Hint:    fmt.Sprintf("write it in quotes, as %s: %s; YAML reads an unquoted number as a number and drops leading zeros, so the value here may already differ from what was typed", f.Name, f.Example),
+		})
+	}
 	if !isStr {
 		return diag.New(diag.Diagnostic{
 			Code:    diag.CodeFieldNotString,
@@ -216,6 +229,9 @@ func checkString(file string, f schema.Field, v any) error {
 		if err := checkLength(file, f, s); err != nil {
 			return err
 		}
+		if err := checkPattern(file, f, s); err != nil {
+			return err
+		}
 		if f.Required && strings.TrimSpace(s) == "" {
 			return diag.New(diag.Diagnostic{
 				Code:    diag.CodeEmptyField,
@@ -225,6 +241,42 @@ func checkString(file string, f schema.Field, v any) error {
 				Hint:    "give it a value",
 			})
 		}
+	}
+	return nil
+}
+
+func isNumber(v any) bool {
+	switch v.(type) {
+	case int, int64, uint64, float64:
+		return true
+	}
+	return false
+}
+
+// checkPattern applies Field.Pattern. A pattern that does not compile is a
+// kind's bug, not the author's, so it is reported as internal.
+func checkPattern(file string, f schema.Field, s string) error {
+	if f.Pattern == "" {
+		return nil
+	}
+	re, err := regexp.Compile(f.Pattern)
+	if err != nil {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q has a pattern that does not compile: %v", f.Name, err),
+			Hint:    "this is an rdk bug: report it",
+		})
+	}
+	if !re.MatchString(s) {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldBadFormat,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q must be %s, got %q", f.Name, f.PatternHint, s),
+			Hint:    "example: " + f.Example,
+		})
 	}
 	return nil
 }

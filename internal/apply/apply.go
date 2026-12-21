@@ -135,6 +135,9 @@ func run(store repofs.Store, version string, resolve resolver) (res Result, err 
 	// ignorable-file warnings, so a failed apply shows none of them.
 	_, connWarnings := connect.Split(cds)
 	warnings = append(warnings, connWarnings...)
+	if len(environments(defs)) == 0 {
+		warnings = append(warnings, noEnvironments())
+	}
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows

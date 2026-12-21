@@ -46,6 +46,8 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `unknown-field` | A field is not valid for the definition's kind. | Remove it, or use one of the fields the message lists. |
 | `missing-field` | A required field is absent. | Add the field the message names. |
 | `field-not-string` | A string field holds another YAML type. | Quote the value. |
+| `field-bad-format` | A string field must follow a fixed shape (the account id, the region code) and does not. The message says what is accepted. | Write it in the form the hint shows. |
+| `account-not-string` | The account id was written as a YAML number (`account: 123456789012`). YAML reads an unquoted number as a number and drops leading zeros, so the value may already differ from what was typed. | Quote it: `account: "012345678901"`. |
 | `empty-field` | A required string field is blank. | Give it a value. |
 | `field-not-identifier` | A resource name (or another name-typed field, such as a connection target or the config's project name) breaks the name rule. Names feed S3 bucket names, IAM, DNS labels, environment-variable keys and Go packages, so the rule is narrower than Terraform's. | Use lowercase letters, digits and dashes, starting with a letter and not ending with a dash, e.g. `photo-store`. |
 | `template-syntax` | A string field contains `${` or `%{`, which Terraform would evaluate as an expression rather than keep as text (DD-12: definitions name values, they never compute them). | Reword the value without `${` or `%{`. |
@@ -106,6 +108,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `module-path-unknown` | `rdk init` could not seed `go.mod`: `--module` was not given and the `origin` git remote is absent or has no usable URL (a fresh repository, or a local `file://` remote). `rdk init` still succeeded and `rdk/config.yaml` is seeded; only `go.mod` is missing. A repository with no Lambda does not need it. | Run `rdk init --module <path>`, for example `rdk init --module github.com/acme/svc`. |
 | `orphaned-handler` | A directory under `handlers/` has no `kind: lambda` definition of that name, typically after a rename or removal. The directory is named in the warning. Names starting with `.` or `_`, and plain files, are ignored. rdk never deletes or rewrites your code. | Delete the directory if you no longer need it, or restore the definition. |
 | `environment-size-unchecked` | A Lambda's environment is within its 4096 byte limit as far as rdk can tell, but some value has no known maximum length (for example a connection's target could not say how long its value is), so the limit cannot be fully checked. The message names the sources. | Nothing, unless a deploy fails for size; if it does, remove connections or variables. |
+| `no-environments` | No `kind: environment` definition exists. `rdk apply` still generates everything, but no physical names or variables files exist, so nothing can be deployed yet. | Add an environment, for example `rdk/dev.yaml` with `kind: environment`, `name`, `description`, `type`, `account` and `region`. |
 | `handlers-unreadable` | `handlers/` exists but could not be listed, so orphaned handler directories could not be checked. The apply itself succeeded. | Fix the permissions or the path the cause names, then re-run. |
 
 ## Results
