@@ -1,0 +1,165 @@
+# Connections — offers made by the target, taken up by the consumer
+
+**Status:** draft, for review. Revises DD-6 before any connection code exists.
+
+## Problem
+
+DD-11 step 3 starts with "a Lambda reads an S3 bucket". DD-6 describes
+connections as types from one global rdk catalogue (`reads`, `writes`,
+`triggered-by`, …), each fixing its effects, declared on a side the type names.
+Two problems surfaced before any code was written:
+
+- **Connections have no settings.** "Read-only", or "only under `thumbnails/`",
+  has nowhere to go. A global type would need its own settings schema, which
+  duplicates what each resource kind already knows about itself.
+- **The effects depend on both ends.** A Lambda reading a bucket gets a role
+  policy and the bucket's name and ARN. A CloudFront distribution reading a
+  bucket (later) needs Origin Access Control and a bucket-policy statement, and
+  gets no values at all. A global type that fixes its effects cannot express
+  that.
+
+## Decisions taken in review
+
+| Question | Decision |
+| --- | --- |
+| Who defines what a connection means | The **target's kind**. It publishes an **offer**: the settings a consumer may give, with their documentation, and the effects those settings produce. There is no global catalogue of connection types. |
+| Which side declares the connection | Always the **consumer**, the resource that uses the target. One rule, so readers always know where to look. |
+| The YAML shape | `connections:` maps a target's name to a **list** of entries, each entry being settings from the target's offer. |
+| More than one entry per target | Allowed by the shape, rejected for now with a clear error. The list exists so that, for example, read on one prefix and write on another can be added later without a breaking change. |
+| Where effects land | On either end. An entry is metadata that the two kinds turn into actions on their own side. |
+| What a consumer can receive | Declared by the consumer's kind as **capabilities**. The offer produces effects only through capabilities the consumer has. |
+| Values passed to the consumer | A capability named **key-value data**: short string pairs. How a kind delivers them is its own business: a Lambda turns them into environment variables. |
+| The first offer | S3 offers `profile: read-only \| write-only \| read-write`, defaulting to `read-write`. |
+
+## The definition
+
+```yaml
+kind: lambda
+name: thumbnailer
+description: Resizes uploaded images
+input: { type: ResizeRequest }
+output: { type: ResizeResult }
+connections:
+  photos:                  # an s3-bucket definition named photos
+    - profile: read-only   # settings from s3-bucket's offer
+  archive:
+    - {}                   # the offer's defaults: read-write
+```
+
+Rules, all checked at parse time with diagnostics that name the file and field:
+
+- The target exists, and its kind makes an offer. A kind with no offer cannot be
+  a target.
+- The consumer's kind has every capability the offer needs. `s3-bucket` has no
+  capabilities yet, so `connections:` on a bucket is an error.
+- Each entry is valid against the offer's settings schema: the same field
+  machinery as a kind's own fields (types, choices, defaults, per-field docs per
+  DD-13, the kind-level `Validate` hook, registered codes only).
+- A target listed more than once is impossible, since it is a map key. A list
+  with more than one entry is `connection-multiple-entries`, with a hint that
+  this is planned but not yet supported.
+- A resource cannot connect to itself.
+- `connections:` is optional and may be empty. An empty list (`photos: []`) is
+  an error, since it is probably a mistake; write `- {}` for the defaults.
+
+## Offers and capabilities
+
+```text
+target kind                       consumer kind
+  Offer                             Capabilities
+    Settings  (schema.Field list)     principal       an IAM principal (role ARN)
+    Effects(settings, consumer)       key-value data  short string pairs
+      → []Effect                    (more later: event source, network, …)
+```
+
+An offer's `Effects` gets the entry's settings and the consumer's capabilities,
+and returns effects. Each effect names which side it lands on and what it is:
+
+| Effect | Lands on | Needs | Becomes |
+| --- | --- | --- | --- |
+| Identity policy statement | consumer | principal | A statement in the consumer's role policy. |
+| Key-value pair | consumer | key-value data | For a Lambda, an environment variable. |
+| Resource policy statement | target | principal | A statement in the target's resource policy (bucket policy). Not used by the first offer. |
+
+Later effects (event notifications, invoke permissions) are added the same way,
+which is how triggers fit in: S3 could offer `{ trigger: object-created }`, whose
+effects are a bucket notification on the target and an invoke permission on the
+consumer. That is the case that will first need several entries per target.
+
+### How effects reach Terraform
+
+Computation lives in modules (DD-12). rdk does not write IAM JSON; it passes
+structured data as module inputs:
+
+- The consumer's module gets `policy_statements`, a list of
+  `{ effect, actions, resources }` objects, and builds the policy with
+  `data "aws_iam_policy_document"` (never `jsonencode`).
+- The consumer's module gets `connection_values`, a map of key-value data. The
+  lambda module merges it into the function's environment.
+- ARNs and names cross between modules as Terraform references
+  (`${module.photos.arn}`) through the DD-12 output contract, so a target kind
+  declares the outputs its offer uses.
+- Effects are sorted (by target name, then by effect) so output is deterministic
+  (DD-1).
+
+## The S3 offer
+
+| `profile` | Actions on objects (`<arn>/*`) | Actions on the bucket (`<arn>`) |
+| --- | --- | --- |
+| `read-only` | `s3:GetObject` | `s3:ListBucket` |
+| `write-only` | `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | none |
+| `read-write` (default) | all of the above | `s3:ListBucket` |
+
+Key-value data, for every profile:
+
+| Key | Value |
+| --- | --- |
+| `<TARGET>_BUCKET_NAME` | the bucket name |
+| `<TARGET>_BUCKET_ARN` | the bucket ARN |
+
+`<TARGET>` is the target's name in upper case with `-` turned into `_`
+(`photo-store` → `PHOTO_STORE_BUCKET_NAME`). Two targets mapping to the same key
+(`photo-store` and `photo_store`) are `connection-key-collision`, naming both.
+
+Same-account access needs only the identity policy, so this offer adds no
+bucket-policy statement.
+
+## Changes to existing decisions
+
+- **DD-6** is rewritten. It keeps: connections declared once, inline in a
+  resource; normalised into a validated graph that drives IAM, values and
+  diagrams; wiring over the DD-12 output contract. It changes: no global typed
+  catalogue (offers belong to target kinds); the declaring side is always the
+  consumer; connections carry settings; effects depend on the consumer's
+  capabilities.
+- **DD-12** is unchanged. References still carry a single value; connections
+  carry behaviour.
+- **The lambda kind** gains the capabilities principal and key-value data, the
+  `connections` field, and the `policy_statements` and `connection_values`
+  module inputs.
+- **The s3-bucket kind** gains its offer and declares the outputs it uses
+  (`arn`, `name`).
+
+## Out of scope
+
+- `prefix` and other S3 settings, and several entries per target.
+- Triggers and other non-IAM effects.
+- Per-caller scoping (each user only their own prefix). A static policy on the
+  Lambda's role cannot express it; it needs scoped credentials per request or
+  checks in user code, and belongs with a future identity resource.
+- Targets that rdk does not manage, and connections across environments.
+- Overriding the key names of key-value data.
+
+## Open questions
+
+1. Does `write-only` include `s3:DeleteObject`? Proposed yes: "write" means
+   change, and a writer that cannot delete is a surprise. The alternative is a
+   fourth profile later.
+2. Key-value data limits: a Lambda's whole environment is capped at 4 KB. Check
+   the total at generate time, or leave it to the AWS API error? The values are
+   Terraform references, unknown at generate time, but each offer can declare a
+   maximum length (a bucket name is at most 63 characters). Proposed: check the
+   worst case at generate time and name the connections that push it over.
+3. `rdk explain` (DD-6's residual) is still the answer to "what shapes this
+   Lambda's IAM?". Until it exists, the generated README could list each
+   resource's connections in and out.
