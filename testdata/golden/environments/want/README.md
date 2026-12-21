@@ -4,9 +4,62 @@ Everything in this directory is deleted and rewritten by `rdk apply`.
 Edit the definitions in `rdk/` instead.
 
 If you have Lambdas, build them before deploying: run
-`go run ./rdk-managed/build` from anywhere in the module, then
-`terraform apply` in `rdk-managed/terraform`. The `build/` directory holds
-the program's source files, and is generated too.
+`go run ./rdk-managed/build` from anywhere in the module. The `build/`
+directory holds the program's source files, and is generated too.
+
+## Environments
+
+### dev
+
+- Type: development
+- Account: `123456789012`
+- Region: `ap-southeast-2`
+- Description: Development
+
+### stage
+
+- Type: stage
+- Account: `123456789012`
+- Region: `ap-southeast-2`
+- Description: Pre-production
+
+## Physical names
+
+### photos
+
+- dev
+  - bucket: `demo-dev-photos-123456789012`
+- stage
+  - bucket: `demo-stage-photos-123456789012`
+
+### thumbnailer
+
+- dev
+  - log group: `/demo/dev/thumbnailer`
+  - function: `demo-dev-thumbnailer`
+  - execution role: `demo-dev-thumbnailer`
+- stage
+  - log group: `/demo/stage/thumbnailer`
+  - function: `demo-stage-thumbnailer`
+  - execution role: `demo-stage-thumbnailer`
+
+## Deploying by hand
+
+Until the generated pipeline exists, deploy each environment yourself from
+`rdk-managed/terraform`, after building any Lambdas as above. Use
+credentials for that environment's account: the provider refuses any other.
+
+```sh
+terraform init
+
+# dev
+terraform workspace select -or-create dev
+terraform apply -var-file=environments/dev.tfvars.json
+
+# stage
+terraform workspace select -or-create stage
+terraform apply -var-file=environments/stage.tfvars.json
+```
 
 ## Connections
 

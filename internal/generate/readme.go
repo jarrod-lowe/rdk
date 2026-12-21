@@ -3,10 +3,14 @@ package generate
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
 // connectionsSection is the README's "Connections" section for the graph, or
@@ -106,4 +110,83 @@ func codeSpan(s string) string {
 		s = " " + s + " "
 	}
 	return fence + s + fence
+}
+
+// environmentsSection is the README's "Environments" section: each declared
+// environment, sorted by name, with what it deploys to. With none, one line
+// says so and shows how to add one. Account ids are identifiers, not secrets,
+// and are already in the committed variables files.
+func environmentsSection(defs []parse.Definition) string {
+	envs := Environments(defs)
+	var b strings.Builder
+	b.WriteString("\n## Environments\n")
+	if len(envs) == 0 {
+		b.WriteString("\nNo environment is defined. Add one as `rdk/<name>.yaml`, for example:\n\n")
+		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: \"123456789012\"\nregion: ap-southeast-2\n```\n")
+		return b.String()
+	}
+	description := map[string]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			description[d.Name], _ = d.Attrs["description"].(string)
+		}
+	}
+	for _, e := range envs {
+		b.WriteString(fmt.Sprintf("\n### %s\n\n- Type: %s\n- Account: %s\n- Region: %s\n- Description: %s\n",
+			e.Name, e.Type, codeSpan(e.Account), codeSpan(e.Region), escapeNewlines(description[e.Name])))
+	}
+	return b.String()
+}
+
+// namesSection lists each resource's physical names per environment, with the
+// label the kind gave each name. The names are literals known at generate
+// time, so they may appear here. Empty when no resource has a name.
+func namesSection(defs []parse.Definition, names naming.Table) string {
+	envs := Environments(defs)
+	resources := map[string]bool{}
+	for _, e := range envs {
+		for _, r := range names.Resources(e.Name) {
+			resources[r] = true
+		}
+	}
+	if len(resources) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Physical names\n")
+	for _, r := range slices.Sorted(maps.Keys(resources)) {
+		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
+		for _, e := range envs {
+			items := names.Names(e.Name, r)
+			if len(items) == 0 {
+				continue
+			}
+			b.WriteString(fmt.Sprintf("- %s\n", e.Name))
+			for _, it := range items {
+				b.WriteString(fmt.Sprintf("  - %s: %s\n", it.Label, codeSpan(it.Name)))
+			}
+		}
+	}
+	return b.String()
+}
+
+// deploySection says how to deploy each environment by hand. The build step
+// is described once, in the static text above. Empty when there are no
+// environments, since there is nothing to deploy to.
+func deploySection(defs []parse.Definition) string {
+	envs := Environments(defs)
+	if len(envs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Deploying by hand\n\n")
+	b.WriteString("Until the generated pipeline exists, deploy each environment yourself from\n")
+	b.WriteString("`rdk-managed/terraform`, after building any Lambdas as above. Use\n")
+	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
+	b.WriteString("```sh\nterraform init\n")
+	for _, e := range envs {
+		b.WriteString(fmt.Sprintf("\n# %s\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name))
+	}
+	b.WriteString("```\n")
+	return b.String()
 }

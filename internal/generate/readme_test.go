@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
 func buildReadme(t *testing.T, withConnections bool) string {
@@ -20,9 +21,25 @@ func buildReadme(t *testing.T, withConnections bool) string {
 	return read(t, materialize(t, set), "rdk-managed/README.md")
 }
 
-func TestReadmeUnchangedWithoutConnections(t *testing.T) {
-	if got := buildReadme(t, false); got != readme {
-		t.Errorf("README changed without connections:\n%s", got)
+// noEnvironments is the Environments section of a repo that has none.
+const noEnvironmentsText = `
+## Environments
+
+No environment is defined. Add one as ` + "`rdk/<name>.yaml`" + `, for example:
+
+` + "```yaml" + `
+kind: environment
+name: dev
+description: Development
+type: development
+account: "123456789012"
+region: ap-southeast-2
+` + "```" + `
+`
+
+func TestReadmeWithoutConnectionsOrEnvironments(t *testing.T) {
+	if got, want := buildReadme(t, false), readme+noEnvironmentsText; got != want {
+		t.Errorf("README:\n got: %q\nwant: %q", got, want)
 	}
 }
 
@@ -59,8 +76,100 @@ Connects to:
   - Settings: ` + "`profile: read-only`" + `
   - Receives: ` + "`PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`" + `
 `
-	if rest := strings.TrimPrefix(got, readme); rest != want {
+	if rest := strings.TrimPrefix(got, readme+noEnvironmentsText); rest != want {
 		t.Errorf("connections section:\n got: %q\nwant: %q", rest, want)
+	}
+}
+
+func readmeFor(t *testing.T, defs []parse.Definition, table naming.Table) string {
+	t.Helper()
+	set, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return read(t, materialize(t, set), "rdk-managed/README.md")
+}
+
+func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
+	stage := envDef("stage", "stage")
+	stage.Attrs["description"] = "Pre-production"
+	got := readmeFor(t, namedDefs(stage, envDef("dev", "development")), tableFor("dev", "stage"))
+	want := `
+## Environments
+
+### dev
+
+- Type: development
+- Account: ` + "`123456789012`" + `
+- Region: ` + "`ap-southeast-2`" + `
+- Description: dev
+
+### stage
+
+- Type: stage
+- Account: ` + "`123456789012`" + `
+- Region: ` + "`ap-southeast-2`" + `
+- Description: Pre-production
+
+## Physical names
+
+### photos
+
+- dev
+  - bucket: ` + "`demo-dev-photos-123456789012`" + `
+- stage
+  - bucket: ` + "`demo-stage-photos-123456789012`" + `
+
+### thumbnailer
+
+- dev
+  - log group: ` + "`/demo/dev/thumbnailer`" + `
+  - function: ` + "`demo-dev-thumbnailer`" + `
+  - execution role: ` + "`demo-dev-thumbnailer`" + `
+- stage
+  - log group: ` + "`/demo/stage/thumbnailer`" + `
+  - function: ` + "`demo-stage-thumbnailer`" + `
+  - execution role: ` + "`demo-stage-thumbnailer`" + `
+
+## Deploying by hand
+
+Until the generated pipeline exists, deploy each environment yourself from
+` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
+credentials for that environment's account: the provider refuses any other.
+
+` + "```sh" + `
+terraform init
+
+# dev
+terraform workspace select -or-create dev
+terraform apply -var-file=environments/dev.tfvars.json
+
+# stage
+terraform workspace select -or-create stage
+terraform apply -var-file=environments/stage.tfvars.json
+` + "```" + `
+`
+	if rest := strings.TrimPrefix(got, readme); rest != want {
+		t.Errorf("README:\n got: %q\nwant: %q", rest, want)
+	}
+}
+
+// Names are listed in the table's order (by module input), which is stable.
+
+// An environment with no named resource still appears; with one environment
+// the listing is the same shape, and no resource section appears when nothing
+// has a name.
+func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		envDef("dev", "development"),
+	}
+	got := readmeFor(t, defs, naming.Table{})
+	if !strings.Contains(got, "### dev\n") || strings.Contains(got, "## Physical names") {
+		t.Errorf("README:\n%s", got)
+	}
+	if !strings.Contains(got, "terraform workspace select -or-create dev") || strings.Contains(got, "No environment is defined") {
+		t.Errorf("README:\n%s", got)
 	}
 }
 

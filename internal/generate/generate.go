@@ -38,7 +38,7 @@ type Context = emit.Context
 // goes for the names table: kinds never see another environment's names.
 func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 

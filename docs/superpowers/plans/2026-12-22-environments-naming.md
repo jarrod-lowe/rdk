@@ -108,10 +108,10 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Task 6: The README
 
-- [ ] **Step 1:** An **Environments** section: name, type, account, region, description, sorted by name. With none, one line saying none are defined and how to add one.
-- [ ] **Step 2:** Per resource, its physical names per environment, with the label ("function: acme-dev-thumbnailer"). Keep it a compact list; markdownlint clean.
-- [ ] **Step 3:** A short "Deploying by hand" note: per environment, `terraform workspace select -or-create <env>` then `terraform apply -var-file=environments/<env>.tfvars.json`, until the pipeline exists (DD-8).
-- [ ] **Step 4:** gates; commit `feat(generate): environments and physical names in the README`.
+- [x] **Step 1:** An **Environments** section: name, type, account, region, description, sorted by name. With none, one line saying none are defined and how to add one.
+- [x] **Step 2:** Per resource, its physical names per environment, with the label ("function: acme-dev-thumbnailer"). Keep it a compact list; markdownlint clean. Done as a "Physical names" section, a nested list per resource then environment, items in module-input order; the deploy section appears only when environments exist, and the build step stays described once, in the static intro.
+- [x] **Step 3:** A short "Deploying by hand" note: per environment, `terraform workspace select -or-create <env>` then `terraform apply -var-file=environments/<env>.tfvars.json`, until the pipeline exists (DD-8).
+- [x] **Step 4:** gates; commit `feat(generate): environments and physical names in the README`.
 
 ## Task 7: Documentation
 

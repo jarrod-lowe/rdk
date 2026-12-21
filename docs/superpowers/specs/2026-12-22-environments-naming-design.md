@@ -288,7 +288,10 @@ the naming errors in one set.
 ## Generated README
 
 - An **Environments** section: name, type, account, region, description.
-- Each resource lists its physical name per environment.
+- Each resource lists its physical names per environment, with their labels.
+- A **Deploying by hand** section: the `terraform workspace` and
+  `-var-file` commands per environment, until the pipeline exists.
+- With no environment, the Environments section is one line and an example.
 
 Account ids appear in the README. They are identifiers, not secrets (AWS's own
 guidance), and they are already in the committed variables files.

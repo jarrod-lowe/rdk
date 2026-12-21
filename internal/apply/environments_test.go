@@ -109,6 +109,9 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 		t.Fatalf("no variables file for dev in %d files", len(fb))
 	}
 	delete(fb, ManagedDir+"/terraform/environments/dev.tfvars.json")
+	// The README describes environments, so it differs too.
+	delete(fa, ManagedDir+"/README.md")
+	delete(fb, ManagedDir+"/README.md")
 	if len(fa) == 0 || !maps.Equal(fa, fb) {
 		t.Fatalf("an environment changed the generated files:\nwithout %d files, with %d", len(fa), len(fb))
 	}
