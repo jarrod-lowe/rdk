@@ -1,6 +1,6 @@
 # Environments and the naming policy
 
-**Status:** draft 2026-12-22, for review. Completes DD-11 step 3 after the
+**Status:** approved 2026-12-22, pre-implementation. Completes DD-11 step 3 after the
 connections slice.
 
 ## Problem
@@ -152,7 +152,7 @@ type Policy interface {
   | s3-bucket | bucket | Flat | yes | 3–63 |
 
   The bucket also forbids AWS's reserved affixes (`xn--`, `sthree-`,
-  `amzn-s3-demo-`, `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`).
+  `amzn-s3-demo-`, `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`, and `-an`, which marks the account regional namespace; see `docs/backlog.md`).
 - **Qualifiers.** Names in different namespaces may be equal: a Lambda's
   function and role can both be `acme-prod-thumbnailer`. A kind that needs two
   names in one namespace asks with two qualifiers; otherwise they clash.
