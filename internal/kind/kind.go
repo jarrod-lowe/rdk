@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -40,6 +41,18 @@ type Resource interface {
 type CodeGen interface {
 	Kind
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
+}
+
+// Named is an optional capability of a Resource: the physical names it needs.
+// A kind never builds a name; it states what each must satisfy and the naming
+// policy answers. The spine fills in the project, environment and resource, so
+// a kind never sees the project name.
+type Named interface {
+	Resource
+	// NameNeeds lists the names the kind needs in env. It errors only when
+	// the kind cannot describe a need (a malformed namespace), which is an rdk
+	// bug, not the author's.
+	NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error)
 }
 
 // Offerer is an optional capability of a kind: other definitions may connect

@@ -80,6 +80,8 @@ const (
 	CodeFieldBadFormat              = "field-bad-format"
 	CodeAccountNotString            = "account-not-string"
 	CodeNoEnvironments              = "no-environments"
+	CodeNameNotPossible             = "name-not-possible"
+	CodeNameClash                   = "name-clash"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -106,6 +108,7 @@ var all = []string{
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeAccountNotString, CodeNoEnvironments,
+	CodeNameNotPossible, CodeNameClash,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

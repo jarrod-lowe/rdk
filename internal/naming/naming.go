@@ -125,3 +125,21 @@ type Namer interface {
 type Policy interface {
 	NewNamer() Namer
 }
+
+// Need is one physical name a kind needs: what it is for, what it must
+// satisfy and which names it must differ from. The spine adds the project,
+// environment and resource to make a NameRequest. It lives here, not in
+// package kind, because kinds import naming and kind imports the kinds.
+type Need struct {
+	// Input is the module input that receives the name.
+	Input string
+	// Label says what the name is, in messages and the README ("function",
+	// "execution role"). It becomes NameRequest.Tag, which the policy never
+	// reads.
+	Label string
+	Shape NameShape
+	// Namespace is which other names this one must differ from; see AWS.
+	Namespace string
+	// Qualifier tells apart two needs of one resource in one namespace.
+	Qualifier string
+}

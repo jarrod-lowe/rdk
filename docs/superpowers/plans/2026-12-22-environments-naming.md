@@ -60,7 +60,7 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Task 3: Kinds ask for names; apply runs the namer
 
-- [ ] **Step 1: `kind.Named`.**
+- [x] **Step 1: `kind.Named`.**
 
   ```go
   // Named is an optional capability of a Resource: the physical names it needs.
@@ -68,10 +68,12 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
       Resource
       // NameNeeds lists the names the kind needs in env. Input is the module
       // input that receives the name; Label is for messages and the README only.
-      NameNeeds(attrs map[string]any, env naming.Environment) []NameNeed
+      NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error)
   }
 
-  type NameNeed struct {
+  // naming.Need (in package naming, since kinds import naming and kind
+  // imports the kinds):
+  type Need struct {
       Input     string
       Label     string
       Shape     naming.NameShape
@@ -81,11 +83,11 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
   ```
 
   The spine fills `NameData` (project, environment, resource); kinds never see the project name.
-- [ ] **Step 2: Lambda.** Needs: `name` (label "function", Flat, 1–64, `AWS("lambda-function", account, region)`), `role_name` ("execution role", Flat, 1–64, `AWS("iam-role", account)`), `log_group_name` ("log group", Path, 1–512, `AWS("log-group", account, region)`). Module: `aws_iam_role.this.name = var.role_name`; `aws_cloudwatch_log_group.this.name = var.log_group_name`; new variables with descriptions. `ModuleCall` no longer sets `name`; `zip_path` still uses the logical name.
-- [ ] **Step 3: S3.** Need: `name` ("bucket", Flat, `Global`, 3–63, forbidden `xn--`, `sthree-`, `amzn-s3-demo-` prefixes and `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`, `-an` suffixes, `AWS("s3-bucket")`). `ModuleCall` copies attrs except `name`.
-- [ ] **Step 4: The names table.** In `apply.Run`, after parse and before `connect.Resolve`: for each environment (sorted), each definition whose kind is `Named` (sorted), each need: build the request, call the namer; then `Clashes()`; then rdk's own re-check: `naming.Check` on each answer and a fresh tracker over every answer (a failure here is an internal error: the policy broke its promise). Result: `naming.Table` (environment → resource → input → name), with accessors that return sorted slices. Errors: `name-not-possible` per failed request (file, field `name`, summary with environment, label, the name if any, length and limit; hint: shorten the resource name, project name or environment name, giving the room left); `name-clash` naming both definitions' files (fill `NameRequest.Tag` with the label so a `Clash` says which request each side was). A clash between different resources or environments is the user's (`name-clash`, hint: rename one; the default policy allows dash-joined collisions such as env `prod` + resource `eu-api` against env `prod-eu` + resource `api`); a clash between two requests of the same resource in the same environment is an rdk bug and an internal error. Report all, sorted, as for connection errors.
-- [ ] **Step 5: Tests.** Default policy end to end: a bucket name too long in one environment and fine in another gives one `name-not-possible` naming the environment; a fake policy (passed in, not a global: `run` already takes a resolver; give it a policy too) that returns duplicate names gives `name-clash`; a fake policy returning an invalid name gives an internal error. Shuffle tests include environments.
-- [ ] **Step 6:** gates; commit `feat: kinds ask the naming policy for physical names`.
+- [x] **Step 2: Lambda.** Needs: `name` (label "function", Flat, 1–64, `AWS("lambda-function", account, region)`), `role_name` ("execution role", Flat, 1–64, `AWS("iam-role", account)`), `log_group_name` ("log group", Path, 1–512, `AWS("log-group", account, region)`). **Moved to Task 4:** module: `aws_iam_role.this.name = var.role_name`; `aws_cloudwatch_log_group.this.name = var.log_group_name`; new variables with descriptions. `ModuleCall` no longer sets `name`; `zip_path` still uses the logical name.
+- [x] **Step 3: S3.** Need: `name` ("bucket", Flat, `Global`, 3–63, forbidden `xn--`, `sthree-`, `amzn-s3-demo-` prefixes and `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`, `-an` suffixes, `AWS("s3-bucket")`). **Moved to Task 4:** `ModuleCall` copies attrs except `name`.
+- [x] **Step 4: The names table.** (`apply.NameTable`, exported so the order tests can drive it; `naming.Table` holds the result. Naming errors are reported without connection errors, since connections will read the names.) In `apply.Run`, after parse and before `connect.Resolve`: for each environment (sorted), each definition whose kind is `Named` (sorted), each need: build the request, call the namer; then `Clashes()`; then rdk's own re-check: `naming.Check` on each answer and a fresh tracker over every answer (a failure here is an internal error: the policy broke its promise). Result: `naming.Table` (environment → resource → input → name), with accessors that return sorted slices. Errors: `name-not-possible` per failed request (file, field `name`, summary with environment, label, the name if any, length and limit; hint: shorten the resource name, project name or environment name, giving the room left); `name-clash` naming both definitions' files (fill `NameRequest.Tag` with the label so a `Clash` says which request each side was). A clash between different resources or environments is the user's (`name-clash`, hint: rename one; the default policy allows dash-joined collisions such as env `prod` + resource `eu-api` against env `prod-eu` + resource `api`); a clash between two requests of the same resource in the same environment is an rdk bug and an internal error. Report all, sorted, as for connection errors.
+- [x] **Step 5: Tests.** Default policy end to end: a bucket name too long in one environment and fine in another gives one `name-not-possible` naming the environment; a fake policy (passed in, not a global: `run` already takes a resolver; give it a policy too) that returns duplicate names gives `name-clash`; a fake policy returning an invalid name gives an internal error. Shuffle tests include environments.
+- [x] **Step 6:** gates; commit `feat: kinds ask the naming policy for physical names`.
 
 ## Task 4: Terraform for any environment
 

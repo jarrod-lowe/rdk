@@ -7,8 +7,10 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -63,6 +65,29 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		inputs[k] = v
 	}
 	return inputs, nil
+}
+
+// Affixes S3 reserves, so a bucket may not start or end with them. The
+// Flat grammar already forbids those with a doubled dash (xn--, --ol-s3,
+// --x-s3, --table-s3), which are listed anyway so the shape states AWS's rule
+// in full. "-an" marks the account regional namespace (docs/backlog.md).
+var reservedAffixes = []naming.Affix{
+	{Prefix: true, Text: "xn--"}, {Prefix: true, Text: "sthree-"}, {Prefix: true, Text: "amzn-s3-demo-"},
+	{Text: "-s3alias"}, {Text: "--ol-s3"}, {Text: "--x-s3"}, {Text: "--table-s3"}, {Text: "-an"},
+}
+
+// NameNeeds is the bucket's name: global, because bucket names are unique
+// across every AWS account, 3 to 63 characters, and without S3's reserved
+// affixes.
+func (Kind) NameNeeds(_ map[string]any, _ naming.Environment) ([]naming.Need, error) {
+	ns, err := naming.AWS("s3-bucket")
+	if err != nil {
+		return nil, err
+	}
+	return []naming.Need{{
+		Input: "name", Label: "bucket", Namespace: ns,
+		Shape: naming.NameShape{Style: naming.Flat, Global: true, MinLength: 3, MaxLength: 63, Forbidden: slices.Clone(reservedAffixes)},
+	}}, nil
 }
 
 const (

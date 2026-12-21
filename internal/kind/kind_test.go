@@ -119,3 +119,12 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 		t.Error("environment must not implement Offerer")
 	}
 }
+
+func TestOnlyLambdaAndBucketAreNamed(t *testing.T) {
+	for _, k := range All() {
+		_, isNamed := k.(Named)
+		if want := k.Name() == "lambda" || k.Name() == "s3-bucket"; isNamed != want {
+			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
+		}
+	}
+}

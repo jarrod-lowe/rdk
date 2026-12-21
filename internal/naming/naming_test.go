@@ -444,3 +444,30 @@ func TestAWSDoesNotRetainParts(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestTable(t *testing.T) {
+	var tb Table
+	if len(tb.Environments()) != 0 || len(tb.Resources("x")) != 0 || len(tb.Names("x", "y")) != 0 {
+		t.Fatal("zero Table is not empty")
+	}
+	tb.Set("stage", "photos", Item{Input: "name", Label: "bucket", Name: "demo-stage-photos"})
+	tb.Set("dev", "thumb", Item{Input: "role_name", Label: "execution role", Name: "demo-dev-thumb"})
+	tb.Set("dev", "thumb", Item{Input: "name", Label: "function", Name: "demo-dev-thumb"})
+	tb.Set("dev", "photos", Item{Input: "name", Label: "bucket", Name: "demo-dev-photos"})
+	if got := tb.Environments(); !slices.Equal(got, []string{"dev", "stage"}) {
+		t.Errorf("Environments = %v", got)
+	}
+	if got := tb.Resources("dev"); !slices.Equal(got, []string{"photos", "thumb"}) {
+		t.Errorf("Resources = %v", got)
+	}
+	want := []Item{{"name", "function", "demo-dev-thumb"}, {"role_name", "execution role", "demo-dev-thumb"}}
+	if got := tb.Names("dev", "thumb"); !slices.Equal(got, want) {
+		t.Errorf("Names = %v", got)
+	}
+	if n, ok := tb.Get("stage", "photos", "name"); !ok || n != "demo-stage-photos" {
+		t.Errorf("Get = %q, %v", n, ok)
+	}
+	if _, ok := tb.Get("stage", "photos", "nope"); ok {
+		t.Error("Get found a missing input")
+	}
+}

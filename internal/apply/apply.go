@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -78,14 +79,14 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
 func Run(store repofs.Store, version string) (Result, error) {
-	return run(store, version, connect.Resolve)
+	return run(store, version, connect.Resolve, naming.Default{})
 }
 
 // resolver is connect.Resolve, passed in so a test can supply warnings no
 // registered kind produces yet.
 type resolver func([]parse.Definition) (connect.Graph, []diag.Diagnostic)
 
-func run(store repofs.Store, version string, resolve resolver) (res Result, err error) {
+func run(store repofs.Store, version string, resolve resolver, policy naming.Policy) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -122,6 +123,17 @@ func run(store repofs.Store, version string, resolve resolver) (res Result, err 
 	if err != nil {
 		return Result{}, err
 	}
+
+	// Physical names come first: connections will read them for value lengths,
+	// so there is nothing sensible to resolve if a name cannot be made. A
+	// naming failure is therefore reported without connection errors; fix the
+	// names, and any connection errors follow on the next run. Every naming
+	// problem is reported at once.
+	names, nds := NameTable(defs, policy)
+	if err := connect.Error(nds); err != nil {
+		return Result{}, err
+	}
+	_ = names // generate and connect read it from the next tasks
 
 	// Connections span files, so they are resolved once every definition has
 	// parsed: a broken definition is reported ahead of a connection problem,

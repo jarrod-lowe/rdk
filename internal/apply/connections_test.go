@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -208,7 +209,7 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 	res, err := run(m, "v", func(defs []parse.Definition) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs)
 		return g, append(ds, warn)
-	})
+	}, naming.Default{})
 	if err != nil {
 		t.Fatalf("a warning must not fail the apply: %v", err)
 	}
@@ -231,7 +232,7 @@ func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
 	_, err := run(m, "v", func(defs []parse.Definition) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs)
 		return g, append(ds, diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, Summary: "w"})
-	})
+	}, naming.Default{})
 	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }
 
