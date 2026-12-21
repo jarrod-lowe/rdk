@@ -190,8 +190,8 @@ func checkString(file string, f schema.Field, v any) error {
 				Code:    diag.CodeFieldNotIdentifier,
 				File:    file,
 				Field:   f.Name,
-				Summary: fmt.Sprintf("field %q must be a Terraform identifier: %q", f.Name, s),
-				Hint:    "start with a letter or underscore; letters, digits, underscores and dashes only",
+				Summary: fmt.Sprintf("field %q must be a resource name: %q", f.Name, s),
+				Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. photo-store",
 			})
 		}
 	case schema.StringType:

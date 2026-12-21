@@ -411,20 +411,37 @@ func TestIdentifierFieldRejectsIllegalForms(t *testing.T) {
 	}
 }
 
-// Non-ASCII letters and digits are legal Terraform identifiers (HCL's
-// ID_Start/ID_Continue are the Unicode UAX#31 properties, not ASCII ranges);
-// confirmed against `terraform validate`. A pattern that rejected these would
-// be too strict: it would block a legal name with an error insisting it is
-// illegal.
+// Resource names are lowercase ASCII letters, digits and dashes, starting
+// with a letter and not ending with a dash. Names feed S3 bucket names, IAM
+// role names, DNS labels, environment-variable keys and Go packages, and many
+// of those accept nothing wider; one strict rule also stops near-duplicates
+// (photo-store and photo_store, Photos and photos) from colliding downstream.
 func TestIdentifierFieldAcceptsLegalForms(t *testing.T) {
 	for _, n := range []string{
-		"assets", "_private", "web-server", "a1",
-		"café", "naïve", "日本語", "café2", "a۱",
-		"_", "a", "trailing-dash-",
+		"assets", "web-server", "a1", "a", "x-1-y", "a--b",
 	} {
 		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": "kind: s3-bucket\nname: " + n + "\ndescription: d\n"}), "rdk")
 		if err != nil {
 			t.Errorf("%s: Dir: %v", n, err)
+		}
+	}
+}
+
+func TestIdentifierFieldRejectsAnythingOutsideTheNameRule(t *testing.T) {
+	for _, n := range []string{
+		"café", "naïve", "日本語", "a۱", // not ASCII
+		"Assets", "webServer", // upper case
+		"_private", "_", "under_score", // underscores
+		"trailing-dash-", "-lead", "1abc", "a.b", "a b",
+	} {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": "kind: s3-bucket\nname: \"" + n + "\"\ndescription: d\n"}), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeFieldNotIdentifier {
+			t.Errorf("%q: err = %v, want %s", n, err, diag.CodeFieldNotIdentifier)
+			continue
+		}
+		if !strings.Contains(d.Hint, "lowercase") {
+			t.Errorf("%q: hint %q does not state the rule", n, d.Hint)
 		}
 	}
 }

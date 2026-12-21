@@ -33,6 +33,7 @@ Two problems surfaced before any code was written:
 | Whether `write-only` can delete | Yes: "write" means change, and a writer that cannot delete would be a surprise. A write-but-not-delete profile can be added later if needed. |
 | The Lambda environment's 4 KB limit | Checked at generate time against the worst case (below). |
 | Seeing what shapes a resource | Until `rdk explain` exists, the generated README lists each resource's connections in and out (below). |
+| What a resource name may be | Every resource name (and connection target) is lowercase ASCII letters, digits and dashes, starting with a letter and not ending with a dash: `^[a-z]([a-z0-9-]*[a-z0-9])?$`. Names feed S3, IAM, DNS labels, keys and Go packages, which accept nothing wider, and the rule stops near-duplicates (`photo-store` and `photo_store`) from colliding. Kinds may be stricter. Decided 2026-12-21, replacing the wider Terraform-label rule. |
 
 ## The definition
 
@@ -128,8 +129,9 @@ Key-value data, for every profile:
 | `<TARGET>_BUCKET_ARN` | the bucket ARN |
 
 `<TARGET>` is the target's name in upper case with `-` turned into `_`
-(`photo-store` → `PHOTO_STORE_BUCKET_NAME`). Two targets mapping to the same key
-(`photo-store` and `photo_store`) are `connection-key-collision`, naming both.
+(`photo-store` → `PHOTO_STORE_BUCKET_NAME`). The name rule makes two targets
+mapping to the same key impossible today; `connection-key-collision` still
+guards it, naming both, in case a future offer builds keys differently.
 The consumer's kind also checks each key against its own rules: a Lambda
 rejects keys outside its environment-variable grammar or among the names Lambda
 reserves, as `connection-bad-key`, naming the target to rename.

@@ -47,7 +47,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `missing-field` | A required field is absent. | Add the field the message names. |
 | `field-not-string` | A string field holds another YAML type. | Quote the value. |
 | `empty-field` | A required string field is blank. | Give it a value. |
-| `field-not-identifier` | A field that becomes a Terraform label holds a value that is not a legal Terraform identifier. | Use only letters, digits, underscores and dashes, starting with a letter or underscore. |
+| `field-not-identifier` | A resource name (or another name-typed field, such as a connection target) breaks the name rule. Names feed S3 bucket names, IAM, DNS labels, environment-variable keys and Go packages, so the rule is narrower than Terraform's. | Use lowercase letters, digits and dashes, starting with a letter and not ending with a dash, e.g. `photo-store`. |
 | `template-syntax` | A string field contains `${` or `%{`, which Terraform would evaluate as an expression rather than keep as text (DD-12: definitions name values, they never compute them). | Reword the value without `${` or `%{`. |
 | `field-not-int` | An integer field holds something that is not a whole number: a string, a boolean, a list, or a number with a fractional part. | Write a plain whole number, such as `256`, without quotes. |
 | `int-out-of-range` | An integer field is outside the range its kind allows; the message states the bounds. | Use a value within the stated bounds. |

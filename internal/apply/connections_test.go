@@ -74,7 +74,7 @@ func TestRunConnectsALambdaToABucket(t *testing.T) {
 }
 
 func TestRunReportsABrokenDefinitionBeforeAConnectionError(t *testing.T) {
-	broken := strings.Replace(lambdaWith("connections:\n  nowhere: [{}]\n"), "name: thumbnailer", "name: Thumbnailer", 1)
+	broken := strings.Replace(lambdaWith("connections:\n  nowhere: [{}]\n"), "name: thumbnailer", "name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1)
 	_, err := Run(repoOf(t, map[string]string{"rdk/thumbnailer.yaml": broken}), "v")
 	wantCodes(t, err, diag.CodeBadLambdaName)
 }
@@ -157,17 +157,16 @@ func TestRunKeepsEveryConnectionErrorWhenASwapWasInterrupted(t *testing.T) {
 	}
 }
 
-// A target name is user text; the key built from it must be checked against
-// Lambda's grammar before it reaches Terraform.
-func TestRunRejectsATargetWhoseKeyLambdaCannotTake(t *testing.T) {
+// A name outside the resource-name rule never reaches the resolver: parse
+// refuses it at the front door, so no key such as CAFÉ_BUCKET_NAME can be
+// built from it. (The resolver's own key check is tested with a fake offer in
+// package connect.)
+func TestRunRefusesANonLatinTargetNameBeforeBuildingKeys(t *testing.T) {
 	m := repoOf(t, map[string]string{
-		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  café: [{}]\n"),
+		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  photos: [{}]\n"),
 		"rdk/café.yaml":        "kind: s3-bucket\nname: café\ndescription: d\n",
 		"go.mod":               goModText,
 	})
 	_, err := Run(m, "v")
-	wantCodes(t, err, diag.CodeConnectionBadKey)
-	if !strings.Contains(err.Error(), "CAFÉ_BUCKET_NAME") {
-		t.Errorf("error does not name the key: %v", err)
-	}
+	wantCodes(t, err, diag.CodeFieldNotIdentifier)
 }

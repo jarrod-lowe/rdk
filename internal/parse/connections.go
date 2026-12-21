@@ -43,7 +43,7 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 	for _, target := range targets {
 		field := connectionsField + "." + target
 		if !identifierPattern.MatchString(target) {
-			return nil, bad(field, "is not a legal resource name; names start with a letter or underscore, then letters, digits, underscores and dashes")
+			return nil, bad(field, "is not a legal resource name; names are lowercase letters, digits and dashes, starting with a letter and not ending with a dash")
 		}
 		list, ok := m[target].([]any)
 		if !ok {
