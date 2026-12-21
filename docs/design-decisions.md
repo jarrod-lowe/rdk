@@ -199,71 +199,83 @@ module *body* is the developer's; the *call* is rdk-managed.
   not an rdk-shipped module, so upgrade and `moved`-block discipline fall to the
   developer.
 
-## DD-6 — Connections are typed, declared once, and normalized into a graph
+## DD-6 — Connections are offers made by the target, taken up by the consumer
 
 **Decision.** Keep GOAL.md's rule (no connection files; a connection is mentioned
-in a resource), but pin down the three things it left open:
+in a resource). Revised 2026-12-21, before any connection code existed, from a
+global catalogue of typed connections to offers owned by kinds (spec:
+`docs/superpowers/specs/2026-12-21-connections-offers-design.md`):
 
-- **Connections are typed**, from a versioned rdk catalog (`reads`, `writes`,
-  `triggered-by`, `publishes-to`, `subscribes-to`, `invokes`, …). Each type
-  defines: the two endpoint *roles* it links, the direction, and the **bilateral
-  effects** — the IAM statements, resource policy, event-source config, and
-  injected identifiers (ARNs / names / URLs as module inputs or env vars) that
-  the link produces on *each* side. A connection type is a shipped, versioned
-  artifact like a module.
-- **Declared exactly once**, inline in one resource, on the **canonical side
-  named by the connection type** (not chosen ad hoc per repo). One source of
-  truth per edge — no dual declaration to drift.
-- rdk parses every definition into a **normalized, directed connection graph**.
-  That graph — not the scattered source mentions — is the single source of truth
-  for generating permissions/config on *both* endpoints, injecting identifiers,
-  and drawing the auto-diagram.
-- **Wiring runs over the DD-5 input/output contract.** A connection consumes
-  named *outputs* of one endpoint and feeds them as *inputs*/env vars to the
-  other. Because built-in modules and raw-Terraform modules (DD-5) both declare
-  I/O, they connect through the identical mechanism — this is the payoff that
-  makes #9 and DD-5 one design, not two.
-- **The graph is validated**: both endpoints exist; the connection type permits
-  those two resource types in its roles; duplicate/contradictory edges and
-  dependency cycles are hard errors.
+- **The target's kind makes an offer.** An offer is the settings a consumer may
+  give, documented field by field like a kind's own fields (DD-13), and the
+  effects those settings produce. There is no global catalogue of connection
+  types: S3 offers `profile: read-only | write-only | read-write`; another kind
+  offers what makes sense for it.
+- **Declared exactly once, always by the consumer**, the resource that uses the
+  target. One rule, so readers always know where to look:
+
+  ```yaml
+  connections:
+    photos:                  # the target's name
+      - profile: read-only   # settings from the target's offer
+  ```
+
+  Each target maps to a list of entries. One entry per target is supported for
+  now; the list keeps room for several (read on one prefix, write on another;
+  triggers) without a breaking change.
+- **Effects land on either end, through the consumer's capabilities.** The
+  consumer's kind declares what it can receive: an IAM principal, key-value data
+  (short string pairs), and later more. An offer produces effects only through
+  capabilities the consumer has: an identity-policy statement on the consumer, a
+  key-value pair for the consumer, a resource-policy statement on the target. How
+  a kind delivers key-value data is its own business (a Lambda uses environment
+  variables), and so is any size limit on it.
+- rdk parses every definition into a **normalised, directed connection graph**.
+  That graph is the single source of truth for permissions and values on both
+  endpoints, and for the connections listed in the generated README (and later
+  the diagram and `rdk explain`).
+- **Wiring runs over the DD-5 input/output contract.** Effects reach Terraform as
+  structured module inputs; names and ARNs cross between modules as Terraform
+  references to declared outputs (DD-12). rdk never writes IAM JSON: modules
+  build policies with `aws_iam_policy_document`.
+- **The graph is validated:** the target exists and makes an offer, the
+  consumer has the capabilities it needs, settings are valid against the offer,
+  no resource connects to itself, and key names do not collide.
 
 **Why.**
 
-- A single canonical declaration side kills the "which side owns it / what if
-  both mention it" inconsistency at the root.
-- Bilateral effects from one declaration mean "lambda reads bucket" (declared on
-  the lambda) can still emit the IAM on the lambda role, the env var into the
-  lambda, *and* a bucket-policy statement on the bucket — without the developer
-  touching the bucket definition.
-- Normalizing to a graph makes the auto-diagram and permission generation read
-  from one validated structure, so "scattered in source" stops mattering.
-- Unmodeled connections have an escape hatch already: a raw-Terraform resource
-  (DD-5) writes the wiring by hand — connections inherit DD-5's escape valve.
+- The kind that owns a resource knows what access to it means. Settings such as
+  "read-only" or a prefix need a schema, and the target's kind already has the
+  machinery for one; a global type would duplicate it.
+- Effects depend on both ends: a Lambda reading a bucket gets a role policy and
+  the bucket's name, while a CloudFront distribution reading one needs Origin
+  Access Control and a bucket-policy statement. Capabilities on the consumer
+  express that without a type per pair.
+- A single declaring side, the same for every connection, kills the "which side
+  owns it" inconsistency at the root, and a map keyed by target makes duplicate
+  edges impossible.
+- Connections rdk does not model have an escape hatch already: a
+  raw-Terraform resource (DD-5) writes the wiring by hand.
 
 **Residual risk / still open.**
 
-- **Effects on a resource now originate elsewhere.** To know everything shaping
-  my lambda's IAM/env, I must find every connection *pointing at* it, not just
-  the ones in its file. This is the same non-local readability problem as policy
-  precedence (#4/#12); the answer is the same — a traceability command
-  (`rdk explain <resource>`) and generated per-resource "connections in/out"
-  docs. Ties #9 to the #4/#5/#12 work.
-- **Choosing the canonical declaring side per type is a real taste call.** If it
-  mismatches developer intuition ("I looked in the lambda, but the trigger is
-  declared on the bucket"), it frustrates. Mitigation: document it in the type
-  catalog and have diagnostics say exactly where to declare. Considered
-  alternative — allow declaration on either end but forbid both — was rejected
-  because it makes "where do I look" non-deterministic for readers.
-- **Interaction with fault #2.** If env-specific resources are ever allowed, a
-  connection may reference a resource absent in some environment — needs a rule
-  (error, or conditional edge). Revisit when #2 is designed.
-- **Provider constraints leak through.** Some links have provider limits (e.g.
-  S3 event-notification overlap rules, one-config-per-event constraints). The
-  connection engine must validate against these, not just against rdk's own type
-  rules — extra per-type work.
-- **External/unmanaged endpoints** (connect to a pre-existing bucket/ARN not
-  managed by rdk) are out of scope initially; the I/O-contract model could later
-  admit a "data source" resource type to cover them.
+- **Effects on a resource originate elsewhere.** To know everything shaping a
+  Lambda's IAM, you must find every connection it declares, and to know who
+  reaches a bucket, every connection pointing at it. The generated README lists
+  connections in and out until `rdk explain` exists (ties to #4/#5/#12).
+- **Triggers.** An event notification (S3 invokes a Lambda) fits as an offer
+  whose effects include a notification on the target and an invoke permission on
+  the consumer. It will be the first case needing several entries per target.
+- **Per-caller scoping** (each end user only their own prefix) cannot be a
+  static policy on a consumer's role; it needs scoped credentials per request or
+  checks in user code, and belongs with a future identity resource.
+- **Environment-specific resources (fault #2).** A connection may name a
+  resource absent in some environment; needs a rule when #2 is designed.
+- **Provider constraints leak through** (S3 notification overlap rules, size
+  limits). Offers and capabilities must validate against them, not just against
+  rdk's own rules.
+- **External/unmanaged targets** (a pre-existing bucket) are out of scope; a
+  "data source" kind could later make offers too.
 
 ## DD-7 — Value resolution is one ordered, provenance-carrying pipeline
 

@@ -65,9 +65,10 @@ never share a file (rule 3).
 
 ### Connections and references
 
-Connections are typed links between resources (`reads`, `writes`,
-`triggered-by`, …) declared once, on the side the connection type names
-canonically (DD-6). rdk normalizes all definitions into a validated directed
+A connection is declared once, by the resource that uses another: under
+`connections:`, it names the target and gives settings from the target's
+**offer** (S3 offers `profile: read-only | write-only | read-write`). The
+target's kind defines what its settings do on both ends (DD-6). rdk normalizes all definitions into a validated directed
 graph — the single source for generating IAM on *both* endpoints, injecting
 ARNs/URLs/names as inputs and env vars, and drawing the architecture diagram.
 Where only a value (not behavior) must cross between resources, structured
