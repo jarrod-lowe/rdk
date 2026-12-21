@@ -73,13 +73,15 @@ type Consumer interface {
 	Kind
 	// Capabilities lists what this kind can receive.
 	Capabilities() []offer.Capability
-	// CheckReceived is called once per consumer with the definition's
-	// attributes and every rendered effect its connections deliver. The kind
+	// CheckReceived is called once for every consumer, even one with no
+	// connections, with the definition's attributes and every rendered effect
+	// its connections deliver (none, if it has none). The kind
 	// checks the whole of what it will deliver (a Lambda's environment is
 	// capped as a whole, so its own variables share the quota with connection
-	// values) and returns nil if all is well. The code must be registered
-	// (diag.Known), as for Validate.
-	CheckReceived(attrs map[string]any, effects []offer.Rendered) *schema.FieldError
+	// values) and returns what is wrong: errors, and warnings for what it cannot
+	// check (a code for which diag.IsWarning holds). Nil means all is well.
+	// Every code must be registered (diag.Known), as for Validate.
+	CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError
 	// CheckKey reports why the kind cannot receive a key-value pair under
 	// key (its naming grammar, or reserved names), or nil. The resolver calls
 	// it on every generated key, since a target's name is user text.

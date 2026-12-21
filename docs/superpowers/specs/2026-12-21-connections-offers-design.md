@@ -145,18 +145,50 @@ A Lambda's whole environment is capped at 4 KB, and connection values are only
 part of it: variables the definition sets itself (not yet possible) share the
 same quota. So the check belongs to the consumer kind, over everything it will
 deliver, not to connect over connection pairs. The resolver calls the kind's
-`CheckReceived` once per consumer with its attributes and every rendered effect;
-the Lambda adds its own variables to the connection pairs and fails with
-`environment-too-large` if the total could exceed 4096 bytes, naming each
-contribution from largest to smallest.
+`CheckReceived` once for every consumer (even one with no connections, so a
+future `environment:` field is checked too) with its attributes and every
+rendered effect, and the kind returns errors and warnings.
 
-The values are Terraform references, unknown at generate time, so each offer
-declares the maximum length of each value it produces, in bytes (a bucket name
-is at most 63, its ARN at most 83 in the longest partition,
-`arn:aws-us-gov:s3:::`). `offer.WorstCaseBytes` adds each key's length and each
-value's longest possible length; a literal counts its own length. Whether the
-`=` between name and value counts towards Lambda's quota is undocumented; rdk
-counts names plus values. Exactly at the limit is accepted.
+Each key-value pair declares a `ValueLength`, in bytes, with a minimum and a
+maximum that are each a number or explicitly unknown: `Exactly(n)`,
+`Between(min, max)`, `AtMost(max)`, `AtLeast(min)` or `UnknownLength()`. A
+literal is always exactly its own length. A bucket's name is exactly the
+definition's name (until naming policy composes it), and its ARN is between the
+`arn:aws:s3:::` and `arn:aws-us-gov:s3:::` prefixes plus the name.
+`offer.EnvironmentSize` adds each key's length and the known bounds, and lists
+the sources whose maximum is unknown.
+
+The Lambda then reports:
+
+- `environment-too-large` as an error, saying it *will* exceed 4096 bytes if
+  even the minimum is over, or *could* exceed it if only the maximum is over
+  (giving the range). Contributions are listed by source, largest first.
+- `environment-size-unchecked` as a warning, if the minimum fits but some
+  maximum is unknown, naming those sources: the limit cannot be fully checked.
+
+Whether the `=` between name and value counts towards Lambda's quota is
+undocumented; rdk counts names plus values. Exactly at the limit is accepted.
+
+## When a value is known
+
+A value becomes known to rdk at one of three times, and that decides where it
+can go:
+
+- **Generate time**: literals, and every key. Can go anywhere, including
+  generated code and the README.
+- **Deploy time**: Terraform references to a target's outputs, such as a bucket
+  ARN. Only module inputs, environment variables and policies, never generated
+  code or the README, because the text does not exist until Terraform has run.
+  `Value.KnownAt` reports it.
+- **Run time** (future): secrets the function fetches itself; rdk delivers a
+  pointer to them, not the value. No value can be built with it yet.
+
+Open design, not built: consumers will declare which times they accept (a
+build-time config consumer cannot take a deploy-time value); because keys are
+known at generate time, a typed accessor can be generated in Go, such as
+`func PhotosBucketName() string { return os.Getenv(...) }`; and sensitivity is
+a separate property (never in the README, plan output or plain environment
+variables).
 
 ## Connections in the generated README
 

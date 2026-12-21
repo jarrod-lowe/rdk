@@ -98,3 +98,12 @@ func TestMergeInputsRefusesToOverwrite(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the definition and the key", err)
 	}
 }
+
+func TestBuildRefusesAConsumerWhoseConnectionsAreMissingFromTheGraph(t *testing.T) {
+	// Connections declared but an empty graph: dropping them silently would
+	// generate a Lambda with no IAM, so it is an internal error.
+	_, err := Build(connectedDefs(), connect.Graph{}, Context{ModulePath: "example.com/m"})
+	if err == nil || !strings.Contains(err.Error(), "thumbnailer") || !strings.Contains(err.Error(), "internal error") {
+		t.Fatalf("err = %v, want an internal error naming the definition", err)
+	}
+}

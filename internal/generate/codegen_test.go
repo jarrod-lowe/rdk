@@ -1,10 +1,10 @@
 package generate
 
 import (
-	"github.com/jarrod-lowe/rdk/internal/connect"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"

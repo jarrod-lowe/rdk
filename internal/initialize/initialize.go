@@ -103,6 +103,11 @@ type Result struct {
 	ModuleIgnored bool
 	// GoModSeeded is set when this run created go.mod.
 	GoModSeeded bool
+	// ProjectName is the name seeded into rdk/config.yaml, a slug of the
+	// directory's name (empty if the config already existed). ProjectNameDiffers
+	// is set when that is not the directory's name, so the caller can say so.
+	ProjectName        string
+	ProjectNameDiffers bool
 	// Warnings are things the user should hear about that did not stop init.
 	Warnings []diag.Diagnostic
 }
@@ -172,8 +177,19 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 			})
 		}
 	}
-	if err := seed(store, "rdk/config.yaml", []byte(seedConfig), "cannot seed the config"); err != nil {
+	name := projectName(filepath.Base(dir))
+	existed := false
+	if entries, err := store.ReadDir("rdk"); err == nil {
+		for _, e := range entries {
+			existed = existed || e.Name == "config.yaml"
+		}
+	}
+	content := strings.Replace(seedConfig, "name: my-project", "name: "+name, 1)
+	if err := seed(store, "rdk/config.yaml", []byte(content), "cannot seed the config"); err != nil {
 		return res, err
+	}
+	if !existed { // an existing config is the user's, and keeps its name
+		res.ProjectName, res.ProjectNameDiffers = name, name != filepath.Base(dir)
 	}
 	return res, seedGoMod(store, dir, opts, &res)
 }
@@ -346,4 +362,34 @@ func modulePathFromRemote(raw string) (string, bool) {
 		return "", false
 	}
 	return p, true
+}
+
+// projectName turns a directory name into a valid project name: the resource
+// name rule, lowercase ASCII letters, digits and dashes, starting with a
+// letter and not ending with a dash. Runs of anything else become one dash,
+// edge dashes go, and a name that would start with a digit gets "project-" in
+// front (or is just "project" if nothing is left), so init never seeds a name
+// the config's own validation would reject.
+func projectName(dir string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(dir) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			dash = false
+			b.WriteRune(r)
+		} else {
+			dash = true
+		}
+	}
+	switch name := b.String(); {
+	case name == "":
+		return "project"
+	case name[0] >= '0' && name[0] <= '9':
+		return "project-" + name
+	default:
+		return name
+	}
 }

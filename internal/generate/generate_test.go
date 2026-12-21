@@ -2,9 +2,9 @@ package generate
 
 import (
 	"encoding/json"
-	"github.com/jarrod-lowe/rdk/internal/connect"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 

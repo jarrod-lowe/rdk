@@ -24,7 +24,7 @@ func (fakeConsumer) Schema() schema.Kind {
 	}}
 }
 func (fakeConsumer) Capabilities() []offer.Capability { return nil }
-func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) *schema.FieldError {
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
 	return nil
 }
 func (fakeConsumer) CheckKey(string) error { return nil }

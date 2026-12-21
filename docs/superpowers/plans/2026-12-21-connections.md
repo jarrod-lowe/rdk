@@ -43,9 +43,9 @@
 - [x] **Step 1: Write the failing tests.**
   - `offer.Offer` holds `Description string` and `Settings []schema.Field`. A test over every registered `Offerer` checks that each setting has a description and an example, and that each setting's name is unique (DD-13).
   - `offer.Capability` is a closed set: `Principal` and `KeyValue`. Unknown values are impossible to construct from outside the package, or rejected by a `Valid()` method.
-  - `offer.Effect` is a tagged value with exactly one member set: `IdentityPolicy{Effect, Actions, Resources}` or `KeyValuePair{Key, Value, MaxLen}` (not `KeyValue`, which is the capability). Resources and Value are `[]offer.Value`/`offer.Value`, where a `Value` is either a literal string (`offer.Literal`) or a reference built with `offer.RefTo(output, suffix)` (for example `RefTo("arn", "/*")`). Each effect reports the capability it needs through `Needs()` (an identity policy needs `Principal`, a key-value pair needs `KeyValue`).
+  - `offer.Effect` is a tagged value with exactly one member set: `IdentityPolicy{Effect, Actions, Resources}` or `KeyValuePair{Key, Value, ValueLength}` (a `Length` in bytes: a minimum and a maximum, each a number or unknown) (not `KeyValue`, which is the capability). Resources and Value are `[]offer.Value`/`offer.Value`, where a `Value` is either a literal string (`offer.Literal`) or a reference built with `offer.RefTo(output, suffix)` (for example `RefTo("arn", "/*")`). Each effect reports the capability it needs through `Needs()` (an identity policy needs `Principal`, a key-value pair needs `KeyValue`).
   - `offer.Offer` has `Requires []Capability`: the capabilities a consumer must have for the offer to mean anything. Other capabilities are optional. `Validate` rejects an invalid or duplicated entry. `offer.Has(caps, c)` is the shared membership test.
-  - `kind.Offerer`: `Offer() offer.Offer` and `Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)`. The offer returns only effects the consumer can receive. `kind.Consumer`: `Capabilities() []offer.Capability`, `CheckReceived(attrs map[string]any, effects []offer.Rendered) *schema.FieldError` (the kind checks everything it will receive, once per consumer; nil means fine), and `ConnectionInputs(effects []offer.Rendered) (map[string]any, error)`. `offer.Rendered` is an effect whose `Ref`s are already rendered to Terraform strings (see Task 3), so `kind` never imports `connect`.
+  - `kind.Offerer`: `Offer() offer.Offer` and `Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)`. The offer returns only effects the consumer can receive. `kind.Consumer`: `Capabilities() []offer.Capability`, `CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError` (the kind checks everything it will receive, once per consumer, and returns errors and warnings; nil means fine), and `ConnectionInputs(effects []offer.Rendered) (map[string]any, error)`. `offer.Rendered` is an effect whose `Ref`s are already rendered to Terraform strings (see Task 3), so `kind` never imports `connect`.
   - A kind implementing neither is unaffected: `s3-bucket` today, `config`.
 - [x] **Step 2: Run them and confirm they fail.**
 - [x] **Step 3: Implement.** No behaviour beyond the types and interfaces. Document each type with why it exists.
@@ -105,7 +105,7 @@
     - `read-only`: `s3:GetObject` on `Ref{arn, "/*"}`, and `s3:ListBucket` on `Ref{arn}`;
     - `write-only`: `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on `Ref{arn, "/*"}`;
     - `read-write`: all of the above;
-    - for every profile, key-value `<TARGET>_BUCKET_NAME` (`Ref{name}`, max length 63) and `<TARGET>_BUCKET_ARN` (`Ref{arn}`, max length 83: the worst case across partitions, `arn:aws-us-gov:s3:::` plus 63), where `<TARGET>` is the target's name upper-cased with `-` turned into `_`.
+    - for every profile, key-value `<TARGET>_BUCKET_NAME` (`Ref{name}`, exactly the target's name length) and `<TARGET>_BUCKET_ARN` (`Ref{arn}`, between the `arn:aws:s3:::` and `arn:aws-us-gov:s3:::` prefixes plus the name), where `<TARGET>` is the target's name upper-cased with `-` turned into `_`.
   - Key-value pairs are emitted only when the consumer has `KeyValue`; a test passes a consumer with only `Principal` and expects policies and no pairs, and another passes both.
   - Statements use one statement per resource shape, so the output is stable and readable: the object actions in one, `s3:ListBucket` in another.
   - **S3 module:** gains an output `name` (the bucket name). Keep `id` for compatibility within the module.
@@ -147,10 +147,10 @@
 **Files:** `internal/connect/connect.go`, tests, `internal/diag/codes.go`, `docs/errors.md`.
 
 - [x] **Step 1: Write the failing tests.**
-  - The resolver calls the consumer kind's `CheckReceived` once per consumer with its attributes and every rendered effect its connections deliver (key-value pairs marked with their target). The kind checks the whole of what it delivers: a Lambda's environment is capped at 4096 bytes in total, so its own variables (none yet) and connection values share the quota. `offer.WorstCaseBytes` adds each key's length and each value's longest possible length (a literal counts its own length).
-  - If the total could exceed the limit, the Lambda reports `environment-too-large`, giving the worst-case total and the limit, and naming the contributions from largest to smallest. Exactly at the limit is accepted; one byte over is rejected. A kind that returns nil is not checked.
-  - A key-value effect without a maximum length for a `Ref` value is an rdk bug, reported as `CodeInternal` upstream; the consumer never sees it.
-  - With the real S3 offer, 23 bucket connections (3-byte names) fit and 24 do not.
+  - The resolver calls the consumer kind's `CheckReceived` once for every consumer, even one with no connections, with its attributes and every rendered effect (key-value pairs marked with their target). The kind returns errors and warnings. A Lambda's environment is capped at 4096 bytes in total, so its own variables (none yet) and connection values share the quota.
+  - Each pair declares a `ValueLength` (bytes; min and max each a number or unknown: `Exactly`, `Between`, `AtMost`, `AtLeast`, `UnknownLength`); a literal is exactly its own length. `offer.EnvironmentSize` sums keys and known bounds and lists sources with an unknown maximum.
+  - The Lambda reports `environment-too-large` (an error) if the minimum is over (it will exceed) or the known maximum is over (it could exceed, with the range), naming contributions largest first; and `environment-size-unchecked` (a warning, carried through `connect.Split` into `apply.Result.Warnings`) if the minimum fits but a maximum is unknown. Exactly at the limit is accepted.
+  - With the real S3 offer, 74 bucket connections with 3-byte names surely fit; the 75th could exceed the limit and the 86th will.
 - [x] **Step 2: Run them and confirm they fail.**
 - [x] **Step 3: Implement.**
 - [x] **Step 4: Run `go test ./...`. It must pass.**

@@ -79,8 +79,10 @@ func (Kind) Schema() schema.Kind {
 
 // namePattern is what a lambda name may be. The name is also the function and
 // IAM role name (both capped at 64), a Go package and the handlers/<name>/
-// directory; 32 characters leave room for naming-policy prefixes (DD-7).
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+// directory; 32 characters leave room for naming-policy prefixes (DD-7). It
+// is the global resource-name rule (parse applies that first) with the length
+// cap, so the two cannot disagree about a trailing dash.
+var namePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
 // reservedIdents are the identifiers the seeded handler.go declares; a user
 // type of the same name would redeclare them in the same package.
@@ -236,48 +238,104 @@ const maxEnvironmentBytes = 4096
 // Lambda documents the limit as the total size of all environment variables
 // and does not say whether the "=" between name and value counts; we count
 // name bytes plus value bytes, the documented reading, with no separator.
-func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) *schema.FieldError {
-	own := ownEnvironment(attrs)
-	var conn []offer.RenderedPair
-	bySource := map[string]int{}
-	for _, r := range effects {
-		if p, ok := r.Pair(); ok {
-			conn = append(conn, p)
-			bySource[p.Source] += offer.WorstCaseBytes([]offer.RenderedPair{p})
+func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
+	pairs := ownEnvironment(attrs)
+	var sources []string
+	seen := map[string]bool{}
+	if len(pairs) > 0 {
+		for i := range pairs {
+			pairs[i].Source = ownVariables
 		}
 	}
-	total := offer.WorstCaseBytes(own) + offer.WorstCaseBytes(conn)
-	if total <= maxEnvironmentBytes {
-		return nil
+	for _, r := range effects {
+		if p, ok := r.Pair(); ok {
+			pairs = append(pairs, p)
+		}
 	}
+	for _, p := range pairs {
+		if !seen[p.Source] {
+			seen[p.Source] = true
+			sources = append(sources, p.Source)
+		}
+	}
+	total := offer.EnvironmentSize(pairs)
+
+	hint := "remove connections or variables, starting with the largest"
+	overBy := func(verb string, bytes string) []schema.FieldError {
+		return []schema.FieldError{{
+			Code:  diag.CodeEnvironmentTooLarge,
+			Field: "connections",
+			Summary: fmt.Sprintf("the Lambda's environment %s exceed Lambda's %d byte limit on all environment variables together (%s); bytes by source, largest first: %s",
+				verb, maxEnvironmentBytes, bytes, contributions(pairs, sources)),
+			Hint: hint,
+		}}
+	}
+	switch {
+	case total.Min > maxEnvironmentBytes:
+		return overBy("will", fmt.Sprintf("it needs at least %d bytes", total.Min))
+	case total.MaxKnown && total.Max > maxEnvironmentBytes:
+		return overBy("could", "between "+rangeText(total.Min, total.Max)+" bytes")
+	case !total.MaxKnown:
+		return []schema.FieldError{{
+			Code:  diag.CodeEnvironmentSizeUnchecked,
+			Field: "connections",
+			Summary: fmt.Sprintf("the Lambda's environment is at least %d bytes and cannot be checked against Lambda's %d byte limit, because the longest value is unknown for: %s",
+				total.Min, maxEnvironmentBytes, strings.Join(total.Unknown, ", ")),
+			Hint: "nothing to do unless the deployment fails for size; a connection whose target can state a maximum length lets rdk check it",
+		}}
+	}
+	return nil
+}
+
+// ownVariables names the definition's own variables in size reports.
+const ownVariables = "the definition's own variables"
+
+// rangeText is "n" for equal bounds and "min–max" otherwise.
+func rangeText(min, max int) string {
+	if min == max {
+		return fmt.Sprint(min)
+	}
+	return fmt.Sprintf("%d–%d", min, max)
+}
+
+// contributions lists each source's share of pairs, largest first (by its
+// maximum, or its minimum where the maximum is unknown), ties by name.
+func contributions(pairs []offer.RenderedPair, sources []string) string {
 	type line struct {
-		who   string
-		bytes int
+		who  string
+		size offer.Size
 	}
-	var lines []line
-	if n := offer.WorstCaseBytes(own); n > 0 {
-		lines = append(lines, line{"the definition's own variables", n})
+	lines := make([]line, 0, len(sources))
+	for _, src := range sources {
+		var mine []offer.RenderedPair
+		for _, p := range pairs {
+			if p.Source == src {
+				mine = append(mine, p)
+			}
+		}
+		lines = append(lines, line{src, offer.EnvironmentSize(mine)})
 	}
-	for src, n := range bySource {
-		lines = append(lines, line{fmt.Sprintf("%q", src), n})
+	weight := func(l line) int {
+		if l.size.MaxKnown {
+			return l.size.Max
+		}
+		return l.size.Min
 	}
 	sort.Slice(lines, func(i, j int) bool {
-		if lines[i].bytes != lines[j].bytes {
-			return lines[i].bytes > lines[j].bytes
+		if wi, wj := weight(lines[i]), weight(lines[j]); wi != wj {
+			return wi > wj
 		}
 		return lines[i].who < lines[j].who
 	})
 	parts := make([]string, len(lines))
 	for i, l := range lines {
-		parts[i] = fmt.Sprintf("%s %d", l.who, l.bytes)
+		text := rangeText(l.size.Min, l.size.Max) + " bytes"
+		if !l.size.MaxKnown {
+			text = fmt.Sprintf("at least %d bytes, maximum unknown", l.size.Min)
+		}
+		parts[i] = l.who + ": " + text
 	}
-	return &schema.FieldError{
-		Code:  diag.CodeEnvironmentTooLarge,
-		Field: "connections",
-		Summary: fmt.Sprintf("the Lambda's environment could reach %d bytes in the worst case, over Lambda's %d byte limit on all environment variables together; bytes by connection, largest first: %s",
-			total, maxEnvironmentBytes, strings.Join(parts, ", ")),
-		Hint: "remove connections (or variables), starting with the largest; each connection to a bucket adds its name and ARN",
-	}
+	return strings.Join(parts, ", ")
 }
 
 // ConnectionInputs maps received effects to the module's policy_statements and
@@ -347,8 +405,10 @@ var (
 )
 
 // CheckKey reports why Lambda cannot take key as an environment variable name.
-// A generated key includes a target's name, which is user text and may hold
-// characters (Unicode letters, a leading underscore) the grammar forbids.
+// A generated key includes a target's name. Resource names are lowercase ASCII
+// letters, digits and dashes, so a key is normally fine (dashes become
+// underscores); what remains is the names Lambda reserves, such as a target
+// called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME.
 func (Kind) CheckKey(key string) error {
 	if !envKeyPattern.MatchString(key) {
 		return fmt.Errorf("%q is not a valid Lambda environment variable name (grammar: a letter, then at least one letter, digit or underscore, ASCII only)", key)

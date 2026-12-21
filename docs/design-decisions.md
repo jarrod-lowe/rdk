@@ -339,11 +339,13 @@ explainability, because each layer announces itself.
   everyone to a new module version but must preserve one specific legacy value).
   Do not build both without settling this.
 - **Provider naming rules are unvalidated until the policy exists.** A
-  definition's `name` is validated as a Terraform identifier (it becomes the
-  module label verbatim), but *not* against the target provider's own naming
-  rules — and today that same name is used as the physical resource name. So
-  `Assets`, `asset_store` and the single character `a` all pass rdk and are
-  rejected by S3. Deliberately not fixed at the kind level: the naming policy
+  definition's `name` must be lowercase ASCII letters, digits and dashes,
+  starting with a letter and not ending with a dash (it becomes the module
+  label verbatim, and feeds many other names), but it is *not* checked against
+  the target provider's own naming rules — and today that same name is used as
+  the physical resource name. So the single character `a`, or a name over 63
+  characters, passes rdk and is rejected by S3 (3 to 63 characters is the
+  bucket kind's to enforce). Deliberately not fixed at the kind level: the naming policy
   is what will derive physical names from the logical one, and that is where
   provider rules belong — validating them twice, in two places, with two
   notions of what the name *is*, would be worse than the gap. **When the naming

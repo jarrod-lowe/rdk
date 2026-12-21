@@ -1694,3 +1694,26 @@ func TestApplyWithLockKeepsEveryConnectionError(t *testing.T) {
 		t.Errorf("under-lock notice appears %d times, want 2: %q", got, errOut)
 	}
 }
+
+// The seeded project name is made from the directory's name, and init says so
+// when it had to change it.
+func TestInitSaysWhenTheProjectNameDiffersFromTheDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "My Repo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, dir, "init")
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if !strings.Contains(out, `project name "my-repo"`) {
+		t.Errorf("init output does not name the project name: %s", out)
+	}
+	clean := filepath.Join(t.TempDir(), "my-repo")
+	if err := os.Mkdir(clean, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, clean, "init"); err != nil || strings.Contains(out, "project name") {
+		t.Errorf("a clean directory name must not be commented on: %v %s", err, out)
+	}
+}

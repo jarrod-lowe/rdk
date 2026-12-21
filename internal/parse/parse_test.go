@@ -486,15 +486,10 @@ func TestStringFieldRejectsTerraformTemplateSyntax(t *testing.T) {
 		// Terraform's own escape is still Terraform syntax in a definition:
 		// accepting it would make authors learn the target's quoting rules.
 		{"escaped interpolation", "x.yaml", "s3-bucket", "description", "costs $${x}"},
-		{"config kind too", "config.yaml", "config", "name", "demo-${env}"},
 	}
 	for _, c := range cases {
 		files := map[string]string{"config.yaml": goodConfig}
-		if c.kind == "config" {
-			files["config.yaml"] = fmt.Sprintf("kind: config\nname: %q\n", c.value)
-		} else {
-			files[c.file] = fmt.Sprintf("kind: %s\nname: assets\n%s: %q\n", c.kind, c.field, c.value)
-		}
+		files[c.file] = fmt.Sprintf("kind: %s\nname: assets\n%s: %q\n", c.kind, c.field, c.value)
 		_, _, err := Dir(memWith(t, files), "rdk")
 		var d *diag.Error
 		if !errors.As(err, &d) {
@@ -793,5 +788,22 @@ func TestStringMaxLen(t *testing.T) {
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeStringTooLong || d.Field != "description" {
 		t.Errorf("err = %v, want string-too-long on description", err)
+	}
+}
+
+// The project name is prefixed onto names later (naming policy), so it follows
+// the resource-name rule, not free text.
+func TestConfigNameFollowsTheResourceNameRule(t *testing.T) {
+	for _, ok := range []string{"demo", "my-service", "a1"} {
+		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": fmt.Sprintf("kind: config\nname: %s\n", ok)}), "rdk"); err != nil {
+			t.Errorf("%q rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"Acme, Inc.", "demo-${env}", "café", "-x", "x-", "My_Project", "9lives"} {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": fmt.Sprintf("kind: config\nname: %q\n", bad)}), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeFieldNotIdentifier || d.File != "config.yaml" || d.Field != "name" {
+			t.Errorf("%q: err = %v, want field-not-identifier on config.yaml name", bad, err)
+		}
 	}
 }

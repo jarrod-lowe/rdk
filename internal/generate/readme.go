@@ -71,7 +71,7 @@ func writeSettings(b *strings.Builder, settings map[string]any) {
 func settingText(v any) string {
 	switch v := v.(type) {
 	case string:
-		return v
+		return escapeNewlines(v)
 	case bool, int, int64, float64:
 		return fmt.Sprint(v)
 	}
@@ -80,6 +80,12 @@ func settingText(v any) string {
 		return fmt.Sprintf("%T", v)
 	}
 	return string(j)
+}
+
+// escapeNewlines makes line breaks visible, so a setting can never break the
+// list item (or the code span) it is written in.
+func escapeNewlines(s string) string {
+	return strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
 }
 
 // codeSpan renders s as an inline Markdown code span. The fence is one

@@ -1,6 +1,7 @@
 package offer
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -52,7 +53,7 @@ func TestEffectExactlyOneMember(t *testing.T) {
 	if p.Needs() != Principal {
 		t.Errorf("policy needs %q", p.Needs())
 	}
-	kv := Pair("K", RefTo("name", ""), 63)
+	kv := Pair("K", RefTo("name", ""), Exactly(63))
 	if err := kv.Valid(); err != nil {
 		t.Errorf("pair: %v", err)
 	}
@@ -74,9 +75,10 @@ func TestEffectRejectsBadContents(t *testing.T) {
 		"no resources":  Policy("Allow", []string{"a:B"}, nil),
 		"bad effect":    Policy("Maybe", []string{"a:B"}, []Value{Literal("*")}),
 		"zero resource": Policy("Allow", []string{"a:B"}, []Value{{}}),
-		"empty key":     Pair("", Literal("v"), 0),
-		"zero value":    Pair("K", Value{}, 0),
-		"ref no maxlen": Pair("K", RefTo("arn", ""), 0),
+		"empty key":     Pair("", Literal("v"), UnknownLength()),
+		"zero value":    Pair("K", Value{}, UnknownLength()),
+		"negative min":  Pair("K", RefTo("arn", ""), AtLeast(-1)),
+		"min above max": Pair("K", RefTo("arn", ""), Between(5, 4)),
 	}
 	for name, e := range cases {
 		if err := e.Valid(); err == nil {
@@ -98,12 +100,12 @@ func TestRenderEffect(t *testing.T) {
 	if _, ok := r.Pair(); ok {
 		t.Error("rendered policy also has a pair")
 	}
-	r, err = Pair("K", RefTo("name", ""), 63).Render(fn)
+	r, err = Pair("K", RefTo("name", ""), Exactly(63)).Render(fn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	kv, ok := r.Pair()
-	if !ok || kv.Key != "K" || kv.Value != "${module.t.name}" || kv.MaxLen != 63 {
+	if !ok || kv.Key != "K" || kv.Value != "${module.t.name}" || kv.ValueLength != Exactly(63) {
 		t.Errorf("rendered pair = %+v ok=%v", kv, ok)
 	}
 	if _, err := (Effect{}).Render(fn); err == nil {
@@ -200,32 +202,109 @@ func TestRenderedCopiesSlices(t *testing.T) {
 	}
 }
 
-func TestWorstCaseBytesCountsKeysAndValueLengths(t *testing.T) {
-	pairs := []RenderedPair{{Key: "KEY", MaxLen: 10}, {Key: "K2", MaxLen: 0}}
-	if got := WorstCaseBytes(pairs); got != 15 {
-		t.Errorf("WorstCaseBytes = %d, want 15", got)
+func TestLengthBoundsAreNumbersOrUnknown(t *testing.T) {
+	cases := []struct {
+		name         string
+		l            Length
+		min, max     int
+		minOK, maxOK bool
+	}{
+		{"exactly", Exactly(5), 5, 5, true, true},
+		{"between", Between(2, 9), 2, 9, true, true},
+		{"at most", AtMost(9), 0, 9, false, true},
+		{"at least", AtLeast(2), 2, 0, true, false},
+		{"unknown", UnknownLength(), 0, 0, false, false},
+		{"zero", Length{}, 0, 0, false, false},
 	}
-	if got := WorstCaseBytes(nil); got != 0 {
-		t.Errorf("WorstCaseBytes(nil) = %d", got)
+	for _, c := range cases {
+		if err := c.l.Valid(); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if n, ok := c.l.Min(); n != c.min || ok != c.minOK {
+			t.Errorf("%s: Min = %d, %v", c.name, n, ok)
+		}
+		if n, ok := c.l.Max(); n != c.max || ok != c.maxOK {
+			t.Errorf("%s: Max = %d, %v", c.name, n, ok)
+		}
+	}
+	for name, l := range map[string]Length{"negative": Exactly(-1), "negative max": AtMost(-2), "inverted": Between(3, 2)} {
+		if l.Valid() == nil {
+			t.Errorf("%s: want error", name)
+		}
 	}
 }
 
-func TestRenderGivesALiteralItsOwnLengthAsMaxLen(t *testing.T) {
-	r, err := Pair("K", Literal("hello"), 0).Render(func(string, string) string { return "" })
+func TestUnknownLengthIsAValidAnswerForAReference(t *testing.T) {
+	if err := Pair("K", RefTo("arn", ""), UnknownLength()).Valid(); err != nil {
+		t.Errorf("unknown length: %v", err)
+	}
+}
+
+func TestEnvironmentSizeAddsKeysAndKnownBounds(t *testing.T) {
+	pairs := []RenderedPair{
+		{Key: "KEY", ValueLength: Between(2, 10), Source: "a"},
+		{Key: "K2", ValueLength: Exactly(4), Source: "b"},
+	}
+	got := EnvironmentSize(pairs)
+	if got.Min != 3+2+2+4 || got.Max != 3+10+2+4 || !got.MaxKnown || len(got.Unknown) != 0 {
+		t.Errorf("size = %+v", got)
+	}
+	if z := EnvironmentSize(nil); z.Min != 0 || z.Max != 0 || !z.MaxKnown {
+		t.Errorf("empty = %+v", z)
+	}
+}
+
+func TestEnvironmentSizeUnknownMaxIsNamedAndUnknownMinCountsZero(t *testing.T) {
+	pairs := []RenderedPair{
+		{Key: "KEY", ValueLength: AtLeast(5), Source: "zed"},
+		{Key: "K2", ValueLength: UnknownLength(), Source: "amy"},
+		{Key: "K3", ValueLength: UnknownLength(), Source: "amy"},
+		{Key: "K4", ValueLength: AtMost(7)}, // no source: named by key if unknown
+		{Key: "K5", ValueLength: UnknownLength()},
+	}
+	got := EnvironmentSize(pairs)
+	if got.MaxKnown {
+		t.Error("MaxKnown with unknown maxima")
+	}
+	if want := 3 + 5 + 2 + 2 + 2 + 2; got.Min != want {
+		t.Errorf("Min = %d, want %d", got.Min, want)
+	}
+	if want := []string{"K5", "amy", "zed"}; !reflect.DeepEqual(got.Unknown, want) {
+		t.Errorf("Unknown = %v, want %v", got.Unknown, want)
+	}
+}
+
+func TestRenderGivesALiteralItsOwnLengthWhateverWasDeclared(t *testing.T) {
+	r, err := Pair("K", Literal("hello"), Between(1, 99)).Render(func(string, string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := r.Pair(); p.MaxLen != 5 {
-		t.Errorf("MaxLen = %d, want 5", p.MaxLen)
+	if p, _ := r.Pair(); p.ValueLength != Exactly(5) {
+		t.Errorf("literal length = %+v, want exactly 5", p.ValueLength)
 	}
-	ref, _ := Pair("K", RefTo("name", ""), 63).Render(func(string, string) string { return "${x}" })
-	if p, _ := ref.Pair(); p.MaxLen != 63 {
-		t.Errorf("ref MaxLen = %d, want 63", p.MaxLen)
+	ref, _ := Pair("K", RefTo("name", ""), AtMost(63)).Render(func(string, string) string { return "${x}" })
+	if p, _ := ref.Pair(); p.ValueLength != AtMost(63) {
+		t.Errorf("ref length = %+v", p.ValueLength)
+	}
+}
+
+func TestKnownAt(t *testing.T) {
+	if got := Literal("x").KnownAt(); got != GenerateTime {
+		t.Errorf("literal: %v", got)
+	}
+	if got := RefTo("arn", "").KnownAt(); got != DeployTime {
+		t.Errorf("ref: %v", got)
+	}
+	if got := (Value{}).KnownAt(); got != 0 {
+		t.Errorf("zero value: %v", got)
+	}
+	if GenerateTime == DeployTime || DeployTime == RunTime {
+		t.Error("phases must differ")
 	}
 }
 
 func TestWithSourceMarksAPairAndLeavesAPolicyAlone(t *testing.T) {
-	r, _ := Pair("K", Literal("v"), 0).Render(func(string, string) string { return "" })
+	r, _ := Pair("K", Literal("v"), UnknownLength()).Render(func(string, string) string { return "" })
 	if p, _ := r.WithSource("photos").Pair(); p.Source != "photos" {
 		t.Errorf("Source = %q", p.Source)
 	}

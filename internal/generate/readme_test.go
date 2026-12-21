@@ -76,3 +76,26 @@ func TestCodeSpanSurvivesBackticks(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingTextRendersMapsAndListsDeterministically(t *testing.T) {
+	cases := map[string]struct {
+		in   any
+		want string
+	}{
+		"string":       {"read-only", "read-only"},
+		"int":          {3, "3"},
+		"list":         {[]any{"a", "b"}, `["a","b"]`},
+		"map":          {map[string]any{"z": 1, "a": []any{true}}, `{"a":[true],"z":1}`},
+		"nil":          {nil, "null"},
+		"newline":      {"one\ntwo\r\nthree", `one\ntwo\r\nthree`},
+		"list newline": {[]any{"a\nb"}, `["a\nb"]`},
+	}
+	for name, c := range cases {
+		if got := settingText(c.in); got != c.want {
+			t.Errorf("%s: settingText = %q, want %q", name, got, c.want)
+		}
+		if strings.ContainsAny(settingText(c.in), "\r\n") {
+			t.Errorf("%s: output holds a raw newline", name)
+		}
+	}
+}

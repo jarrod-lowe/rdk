@@ -165,8 +165,8 @@ func TestEffectsPerProfile(t *testing.T) {
 					return
 				}
 				want := []offer.KeyValuePair{
-					{Key: "PHOTO_STORE_BUCKET_NAME", Value: offer.RefTo("name", ""), MaxLen: 63},
-					{Key: "PHOTO_STORE_BUCKET_ARN", Value: offer.RefTo("arn", ""), MaxLen: 83},
+					{Key: "PHOTO_STORE_BUCKET_NAME", Value: offer.RefTo("name", ""), ValueLength: offer.Exactly(11)},         // len("photo-store")
+					{Key: "PHOTO_STORE_BUCKET_ARN", Value: offer.RefTo("arn", ""), ValueLength: offer.Between(13+11, 20+11)}, // "arn:aws:s3:::" to "arn:aws-us-gov:s3:::", plus the name
 				}
 				if !reflect.DeepEqual(pairs, want) {
 					t.Errorf("pairs = %+v, want %+v", pairs, want)

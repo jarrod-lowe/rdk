@@ -115,8 +115,14 @@ func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Gr
 	}
 
 	for _, c := range consumers {
+		// Every consumer is asked what it receives, even with no connections:
+		// a kind may have things to check (its own variables) without them.
 		if len(c.Connections) == 0 {
-			continue
+			if k, ok := lookup(c.Kind); !ok {
+				continue
+			} else if _, isConsumer := k.(kind.Consumer); !isConsumer {
+				continue
+			}
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup)
 		ds = append(ds, problems...)
@@ -210,23 +216,27 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 		})
 	}
 
-	if len(links) > 0 {
+	{
+		// Clashing keys (see connection-key-collision) are all counted here, so
+		// a size check can over-count next to a collision report. When override
+		// and removal of variables land, de-duplicate by key first, the
+		// explicit choice winning.
 		var received []offer.Rendered
 		for _, l := range links {
 			for _, r := range l.Rendered {
 				received = append(received, r.WithSource(l.Target))
 			}
 		}
-		if fe := cons.CheckReceived(c.Attrs, received); fe != nil {
+		for _, fe := range cons.CheckReceived(c.Attrs, received) {
 			if !diag.Known(fe.Code) {
 				ds = append(ds, internal("connections", "kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary))
-			} else {
-				field := fe.Field
-				if field == "" {
-					field = "connections"
-				}
-				ds = append(ds, diag.Diagnostic{Code: fe.Code, File: c.File, Field: field, Summary: fe.Summary, Hint: fe.Hint})
+				continue
 			}
+			field := fe.Field
+			if field == "" {
+				field = "connections"
+			}
+			ds = append(ds, diag.Diagnostic{Code: fe.Code, File: c.File, Field: field, Summary: fe.Summary, Hint: fe.Hint})
 		}
 	}
 	return links, ds
@@ -339,10 +349,11 @@ func sortKey(r offer.Rendered) string {
 	return "1\x00" + p.Key + "\x00" + p.Value
 }
 
-// Error turns diagnostics into one error carrying all of them, or nil for
-// none. Each is a *diag.Error, so the exit code classification is that of the
+// Error turns the errors among diagnostics into one error carrying all of
+// them, or nil for none; warnings (see Split) are left out. Each is a *diag.Error, so the exit code classification is that of the
 // first, and the logger reports every one.
 func Error(ds []diag.Diagnostic) error {
+	ds, _ = Split(ds)
 	if len(ds) == 0 {
 		return nil
 	}
@@ -351,4 +362,16 @@ func Error(ds []diag.Diagnostic) error {
 		errs[i] = diag.New(d)
 	}
 	return errors.Join(errs...)
+}
+
+// Split separates the diagnostics Resolve returns into errors and warnings.
+func Split(ds []diag.Diagnostic) (errs, warns []diag.Diagnostic) {
+	for _, d := range ds {
+		if diag.IsWarning(d.Code) {
+			warns = append(warns, d)
+		} else {
+			errs = append(errs, d)
+		}
+	}
+	return errs, warns
 }

@@ -1,7 +1,6 @@
 package lambda
 
 import (
-	"fmt"
 	"io/fs"
 	"reflect"
 	"regexp"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 func render(t *testing.T, effects ...offer.Effect) []offer.Rendered {
@@ -36,8 +36,8 @@ func TestConnectionInputsShape(t *testing.T) {
 	rendered := render(t,
 		offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/*")}),
 		offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}),
-		offer.Pair("PHOTOS_BUCKET_NAME", offer.RefTo("name", ""), 63),
-		offer.Pair("MODE", offer.Literal("fast"), 0),
+		offer.Pair("PHOTOS_BUCKET_NAME", offer.RefTo("name", ""), offer.AtMost(63)),
+		offer.Pair("MODE", offer.Literal("fast"), offer.UnknownLength()),
 	)
 	got, err := New().ConnectionInputs(rendered)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestConnectionInputsOmitsWhatIsAbsent(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Errorf("no effects: %v, %v; want no inputs", got, err)
 	}
-	got, err = New().ConnectionInputs(render(t, offer.Pair("A", offer.Literal("b"), 0)))
+	got, err = New().ConnectionInputs(render(t, offer.Pair("A", offer.Literal("b"), offer.UnknownLength())))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestConnectionInputsRejectsAClashWithModuleCall(t *testing.T) {
 	// ModuleCall sets neither name today, so the clash is exercised on the
 	// merge helper with a reserved set that does.
 	_, err := connectionInputs(map[string]any{"policy_statements": 1},
-		render(t, offer.Pair("A", offer.Literal("b"), 0), offer.Policy("Allow", []string{"x:Y"}, []offer.Value{offer.Literal("*")})))
+		render(t, offer.Pair("A", offer.Literal("b"), offer.UnknownLength()), offer.Policy("Allow", []string{"x:Y"}, []offer.Value{offer.Literal("*")})))
 	if err == nil || !strings.Contains(err.Error(), "policy_statements") {
 		t.Errorf("err = %v, want a clash naming policy_statements", err)
 	}
@@ -183,65 +183,134 @@ func TestModuleCallInputsAreInTheStaticList(t *testing.T) {
 	}
 }
 
-// envEffects renders one literal pair per size: key "K<i>" (2 bytes for i<10)
-// and a value of that many bytes, from the source named for the index.
-func envEffects(t *testing.T, sources []string, sizes ...int) []offer.Rendered {
+// pair renders one pair with the given length, as if it came from source.
+func pair(t *testing.T, source, key string, l offer.Length) offer.Rendered {
 	t.Helper()
-	var out []offer.Rendered
-	for i, n := range sizes {
-		r, err := offer.Pair(fmt.Sprintf("K%d", i), offer.Literal(strings.Repeat("v", n)), 0).Render(func(string, string) string { return "" })
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, r.WithSource(sources[i]))
+	r, err := offer.Pair(key, offer.RefTo("x", ""), l).Render(func(string, string) string { return "${x}" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.WithSource(source)
+}
+
+// literal renders a literal pair of n value bytes.
+func literal(t *testing.T, source, key string, n int) offer.Rendered {
+	t.Helper()
+	r, err := offer.Pair(key, offer.Literal(strings.Repeat("v", n)), offer.UnknownLength()).Render(func(string, string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.WithSource(source)
+}
+
+func codes(fes []schema.FieldError) []string {
+	var out []string
+	for _, f := range fes {
+		out = append(out, f.Code)
 	}
 	return out
 }
 
 func TestEnvironmentExactlyAtTheQuotaIsAccepted(t *testing.T) {
 	// 2 + 2046 + 2 + 2046 = 4096.
-	if fe := New().CheckReceived(map[string]any{"name": "fn"}, envEffects(t, []string{"a", "b"}, 2046, 2046)); fe != nil {
-		t.Fatalf("at the limit: %+v", fe)
+	if fes := New().CheckReceived(map[string]any{"name": "fn"}, []offer.Rendered{literal(t, "a", "K0", 2046), literal(t, "b", "K1", 2046)}); fes != nil {
+		t.Fatalf("at the limit: %+v", fes)
 	}
 }
 
-func TestEnvironmentOverTheQuotaIsRejectedBiggestFirst(t *testing.T) {
-	fe := New().CheckReceived(map[string]any{"name": "fn"}, envEffects(t, []string{"small", "big", "mid-a", "mid-b"}, 100, 3000, 500, 500))
-	// 102 + 3002 + 502 + 502 = 4108.
-	if fe == nil {
-		t.Fatal("4108 bytes accepted")
+func TestEnvironmentOneByteOverTheQuotaWillExceedIt(t *testing.T) {
+	fes := New().CheckReceived(nil, []offer.Rendered{literal(t, "a", "K0", 2046), literal(t, "b", "K1", 2047)})
+	if len(fes) != 1 || fes[0].Code != diag.CodeEnvironmentTooLarge || fes[0].Field != "connections" {
+		t.Fatalf("%+v", fes)
 	}
-	if fe.Code != diag.CodeEnvironmentTooLarge || fe.Field != "connections" {
-		t.Errorf("code/field = %q / %q", fe.Code, fe.Field)
-	}
-	for _, want := range []string{"4108", "4096"} {
-		if !strings.Contains(fe.Summary, want) {
-			t.Errorf("summary %q lacks %q", fe.Summary, want)
+	for _, want := range []string{"will exceed", "4097", "4096"} {
+		if !strings.Contains(fes[0].Summary, want) {
+			t.Errorf("summary %q lacks %q", fes[0].Summary, want)
 		}
 	}
+}
+
+func TestEnvironmentThatCouldExceedTheQuotaGivesTheRange(t *testing.T) {
+	// Keys 2+2 = 4. Min 4+100+100 = 204 fits; max 4+4000+100 = 4104 does not.
+	fes := New().CheckReceived(nil, []offer.Rendered{
+		pair(t, "a", "K0", offer.Between(100, 4000)),
+		pair(t, "b", "K1", offer.Exactly(100)),
+	})
+	if len(fes) != 1 || fes[0].Code != diag.CodeEnvironmentTooLarge {
+		t.Fatalf("%+v", fes)
+	}
+	for _, want := range []string{"could exceed", "204–4104", "4096"} {
+		if !strings.Contains(fes[0].Summary, want) {
+			t.Errorf("summary %q lacks %q", fes[0].Summary, want)
+		}
+	}
+}
+
+func TestEnvironmentAtTheMaximumIsAcceptedEvenIfItCouldVary(t *testing.T) {
+	// min 2+2000, max 2+4094 = 4096 exactly.
+	if fes := New().CheckReceived(nil, []offer.Rendered{pair(t, "a", "K0", offer.Between(2000, 4094))}); fes != nil {
+		t.Fatalf("%+v", fes)
+	}
+}
+
+func TestEnvironmentContributionsAreListedLargestFirstWithRanges(t *testing.T) {
+	fes := New().CheckReceived(nil, []offer.Rendered{
+		literal(t, "small", "K0", 100), literal(t, "big", "K1", 3000),
+		pair(t, "mid-a", "K2", offer.Between(400, 500)), literal(t, "mid-b", "K3", 500),
+	})
+	if len(fes) != 1 {
+		t.Fatalf("%+v", fes)
+	}
 	prev := -1
-	for _, want := range []string{`"big" 3002`, `"mid-a" 502`, `"mid-b" 502`, `"small" 102`} {
-		i := strings.Index(fe.Summary, want)
+	for _, want := range []string{"big: 3002 bytes", "mid-a: 402–502 bytes", "mid-b: 502 bytes", "small: 102 bytes"} {
+		i := strings.Index(fes[0].Summary, want)
 		if i < 0 || i < prev {
-			t.Fatalf("%q missing or out of order in %q", want, fe.Summary)
+			t.Fatalf("%q missing or out of order in %q", want, fes[0].Summary)
 		}
 		prev = i
 	}
-	if !strings.Contains(fe.Hint, "remove") {
-		t.Errorf("hint = %q", fe.Hint)
+	if strings.Contains(fes[0].Hint, "bucket") || !strings.Contains(fes[0].Hint, "remove") {
+		t.Errorf("hint = %q", fes[0].Hint)
 	}
 }
 
-func TestEnvironmentOneByteOver(t *testing.T) {
-	if fe := New().CheckReceived(nil, envEffects(t, []string{"a", "b"}, 2046, 2047)); fe == nil || !strings.Contains(fe.Summary, "4097") {
-		t.Fatalf("4097 bytes: %+v", fe)
+func TestOneSourcesPairsAreSummedIntoOneLine(t *testing.T) {
+	fes := New().CheckReceived(nil, []offer.Rendered{literal(t, "a", "K0", 3000), literal(t, "a", "K1", 3000)})
+	if len(fes) != 1 || strings.Count(fes[0].Summary, "a:") != 1 || !strings.Contains(fes[0].Summary, "a: 6004 bytes") {
+		t.Fatalf("%+v", fes)
 	}
 }
 
-func TestOneTargetsPairsAreSummedIntoOneLine(t *testing.T) {
-	fe := New().CheckReceived(nil, envEffects(t, []string{"a", "a"}, 3000, 3000))
-	if fe == nil || strings.Count(fe.Summary, `"a"`) != 1 || !strings.Contains(fe.Summary, `"a" 6004`) {
-		t.Fatalf("%+v", fe)
+func TestUnknownMaximumWithinTheMinimumIsAWarningNamingTheSources(t *testing.T) {
+	fes := New().CheckReceived(nil, []offer.Rendered{
+		pair(t, "zed", "K0", offer.AtLeast(10)), pair(t, "amy", "K1", offer.UnknownLength()), literal(t, "own", "K2", 10),
+	})
+	if got := codes(fes); !reflect.DeepEqual(got, []string{diag.CodeEnvironmentSizeUnchecked}) {
+		t.Fatalf("codes = %v (%+v)", got, fes)
+	}
+	if !diag.IsWarning(fes[0].Code) {
+		t.Error("must be a warning")
+	}
+	for _, want := range []string{"amy", "zed", "4096"} {
+		if !strings.Contains(fes[0].Summary, want) {
+			t.Errorf("summary %q lacks %q", fes[0].Summary, want)
+		}
+	}
+	if strings.Contains(fes[0].Summary, `"own"`) || strings.Contains(fes[0].Summary, "own,") {
+		t.Errorf("a source with a known maximum is named: %q", fes[0].Summary)
+	}
+}
+
+func TestUnknownMaximumWithMinimumOverTheQuotaIsStillAnError(t *testing.T) {
+	fes := New().CheckReceived(nil, []offer.Rendered{pair(t, "a", "K0", offer.AtLeast(4100))})
+	if got := codes(fes); !reflect.DeepEqual(got, []string{diag.CodeEnvironmentTooLarge}) || !strings.Contains(fes[0].Summary, "will exceed") {
+		t.Fatalf("%+v", fes)
+	}
+}
+
+func TestNoEffectsMeansNoFindings(t *testing.T) {
+	if fes := New().CheckReceived(map[string]any{"name": "fn"}, nil); fes != nil {
+		t.Errorf("%+v", fes)
 	}
 }
 
@@ -253,7 +322,7 @@ func TestOwnEnvironmentIsEmptyForNow(t *testing.T) {
 
 func TestPoliciesDoNotCountTowardsTheEnvironment(t *testing.T) {
 	p, _ := offer.Policy("Allow", []string{strings.Repeat("a", 5000)}, []offer.Value{offer.Literal("r")}).Render(func(string, string) string { return "" })
-	if fe := New().CheckReceived(nil, []offer.Rendered{p}); fe != nil {
-		t.Errorf("%+v", fe)
+	if fes := New().CheckReceived(nil, []offer.Rendered{p}); fes != nil {
+		t.Errorf("%+v", fes)
 	}
 }

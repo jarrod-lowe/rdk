@@ -10,8 +10,11 @@ type FieldType string
 const (
 	StringType FieldType = "string"
 
-	// IdentifierType is a string that must also be a legal Terraform identifier,
-	// because it reaches generated Terraform as a label rather than as a value.
+	// IdentifierType is a string that must follow the resource-name rule:
+	// lowercase ASCII letters, digits and dashes, starting with a letter and
+	// not ending with a dash. A name reaches generated Terraform as a label and
+	// also becomes bucket names, IAM names, environment variable keys and Go
+	// package names, so one strict rule is applied at the front door.
 	IdentifierType FieldType = "identifier"
 
 	// IntType is a whole number, optionally bounded by Field.Min and Max.

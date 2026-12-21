@@ -20,13 +20,13 @@ func (Kind) Schema() schema.Kind {
 		Name:        "config",
 		Description: "Global repository configuration. Exactly one config definition is required.",
 		Fields: []schema.Field{
-			// Plain StringType, not IdentifierType: config produces no module
-			// block, so this name is not a Terraform label today. A future
-			// naming policy may constrain it, but that policy doesn't exist yet
-			// — imposing identifier rules now would reject legitimate project
-			// names ("Acme, Inc.") against a requirement nothing enforces.
-			{Name: "name", Type: schema.StringType, Required: true,
-				Description: "Project name; used in generated documentation and, later, naming policy.",
+			// IdentifierType: the project name follows the resource-name rule
+			// (lowercase letters, digits and dashes, starting with a letter and
+			// not ending with a dash). Naming policy will prefix it onto bucket
+			// and role names, which accept nothing wider. rdk init seeds a
+			// valid one made from the directory name.
+			{Name: "name", Type: schema.IdentifierType, Required: true,
+				Description: "Project name, a resource name: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. Used in generated documentation and, later, naming policy.",
 				Example:     "my-service"},
 		},
 	}

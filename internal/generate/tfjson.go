@@ -95,7 +95,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
 		if c, isConsumer := consumer(d); isConsumer {
-			if node, connected := graph.Node(d.Name); connected {
+			node, connected := graph.Node(d.Name)
+			if !connected && len(d.Connections) > 0 {
+				return tfRoot{}, fmt.Errorf("%s: internal error: %q declares connections but the resolved graph has none for it; refusing to generate it without their IAM", d.File, d.Name)
+			}
+			if connected {
 				extra, err := c.ConnectionInputs(node.Rendered())
 				if err != nil {
 					return tfRoot{}, fmt.Errorf("%s: kind %q: connection inputs: %w", d.File, d.Kind, err)

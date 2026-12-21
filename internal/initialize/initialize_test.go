@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -550,5 +551,56 @@ func TestInitGoModSeedErrorsAreMapped(t *testing.T) {
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeSeedNotAFile || d.File != "go.mod" {
 		t.Fatalf("err = %v (%+v), want seed-not-a-file for go.mod", err, d)
+	}
+}
+
+func TestProjectNameIsAValidSlugOfTheDirectory(t *testing.T) {
+	for dir, want := range map[string]string{
+		"rdk":        "rdk",
+		"my-service": "my-service",
+		"My Repo":    "my-repo",
+		"123abc":     "project-123abc",
+		"café":       "caf",
+		"  --x--  ":  "x",
+		"A__B..C":    "a-b-c",
+		"日本語":        "project",
+		"":           "project",
+		"-9":         "project-9",
+	} {
+		got := projectName(dir)
+		if got != want {
+			t.Errorf("projectName(%q) = %q, want %q", dir, got, want)
+		}
+		if !regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`).MatchString(got) {
+			t.Errorf("projectName(%q) = %q breaks the resource-name rule", dir, got)
+		}
+	}
+}
+
+func TestInitSeedsTheProjectNameFromTheDirectory(t *testing.T) {
+	for dirName, want := range map[string]string{"My Repo": "my-repo", "rdk": "rdk", "123abc": "project-123abc", "café": "caf"} {
+		t.Run(dirName, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), dirName)
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(cfg), "\nname: "+want+"\n") && !strings.Contains(string(cfg), "\nname: "+want+" ") {
+				t.Errorf("config.yaml = %q, want name %q", cfg, want)
+			}
+			if res.ProjectName != want {
+				t.Errorf("ProjectName = %q, want %q", res.ProjectName, want)
+			}
+			if differs := want != dirName; res.ProjectNameDiffers != differs {
+				t.Errorf("ProjectNameDiffers = %v, want %v", res.ProjectNameDiffers, differs)
+			}
+		})
 	}
 }

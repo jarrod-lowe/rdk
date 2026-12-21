@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -192,4 +194,43 @@ func TestRunRefusesANonLatinTargetNameBeforeBuildingKeys(t *testing.T) {
 	})
 	_, err := Run(m, "v")
 	wantCodes(t, err, diag.CodeFieldNotIdentifier)
+}
+
+// A warning from a consumer kind (a size that cannot be fully checked) must
+// reach the CLI as one of Result.Warnings, alongside the successful apply.
+func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
+	m := repoOf(t, map[string]string{
+		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  photos: [{ profile: read-only }]\n"),
+		"rdk/photos.yaml":      photosYAML,
+		"go.mod":               goModText,
+	})
+	warn := diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, File: "rdk/thumbnailer.yaml", Field: "connections", Summary: "cannot tell"}
+	res, err := run(m, "v", func(defs []parse.Definition) (connect.Graph, []diag.Diagnostic) {
+		g, ds := connect.Resolve(defs)
+		return g, append(ds, warn)
+	})
+	if err != nil {
+		t.Fatalf("a warning must not fail the apply: %v", err)
+	}
+	var found bool
+	for _, w := range res.Warnings {
+		if w.Code == diag.CodeEnvironmentSizeUnchecked && w.Summary == "cannot tell" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("warnings = %+v, want the connection warning", res.Warnings)
+	}
+	if _, err := m.ReadFile("rdk-managed/terraform/main.tf.json"); err != nil {
+		t.Errorf("the tree was not written: %v", err)
+	}
+}
+
+func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
+	m := repoOf(t, map[string]string{"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n"), "go.mod": goModText})
+	_, err := run(m, "v", func(defs []parse.Definition) (connect.Graph, []diag.Diagnostic) {
+		g, ds := connect.Resolve(defs)
+		return g, append(ds, diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, Summary: "w"})
+	})
+	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }

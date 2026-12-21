@@ -8,6 +8,7 @@ package offer
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -132,6 +133,35 @@ func (v Value) Literal() (string, bool) { return v.literal, v.form == formLitera
 // Ref returns the output name and suffix, if v is a reference.
 func (v Value) Ref() (output, suffix string, ok bool) { return v.output, v.suffix, v.form == formRef }
 
+// Phase is when a value becomes known to rdk.
+type Phase int
+
+const (
+	// GenerateTime: known when rdk generates files (literals, and every key).
+	// Such a value can go anywhere, including generated code and the README.
+	GenerateTime Phase = iota + 1
+	// DeployTime: known only once Terraform has applied (a reference to a
+	// target's output). Fit for module inputs, environment variables and
+	// policies, never for generated code or the README.
+	DeployTime
+	// RunTime: known only to the running function (a secret it fetches; rdk
+	// would deliver a pointer). Reserved for the future: no Value can be built
+	// with it yet.
+	RunTime
+)
+
+// KnownAt reports when v becomes known: GenerateTime for a literal, DeployTime
+// for a reference. The zero Value returns 0.
+func (v Value) KnownAt() Phase {
+	switch v.form {
+	case formLiteral:
+		return GenerateTime
+	case formRef:
+		return DeployTime
+	}
+	return 0
+}
+
 // Valid reports an error for the zero Value or a reference with no output.
 func (v Value) Valid() error {
 	switch v.form {
@@ -161,15 +191,59 @@ type IdentityPolicy struct {
 	Resources []Value
 }
 
-// KeyValuePair is a short string the consumer receives. MaxLen is the longest
-// the value can be, in bytes (the unit a consumer's CheckReceived adds in; a literal counts
-// as len()); it is required for a Ref value, whose text
-// is unknown until Terraform runs, and lets connect check the consumer's size
-// limit before generating anything.
+// Length bounds how long a delivered value is, in bytes (the unit a
+// consumer's quota is in). Each bound is a number or explicitly unknown: a
+// reference's text is unknown until Terraform runs, and a target that cannot
+// say how long it will be says so rather than guessing. The zero Length knows
+// neither bound.
+type Length struct {
+	min, max           int
+	minKnown, maxKnown bool
+}
+
+// Exactly is a value of exactly n bytes.
+func Exactly(n int) Length { return Length{n, n, true, true} }
+
+// Between is a value of at least min and at most max bytes.
+func Between(min, max int) Length { return Length{min, max, true, true} }
+
+// AtMost is a value of at most max bytes, with no known minimum.
+func AtMost(max int) Length { return Length{max: max, maxKnown: true} }
+
+// AtLeast is a value of at least min bytes, with no known maximum.
+func AtLeast(min int) Length { return Length{min: min, minKnown: true} }
+
+// UnknownLength is a value whose length is not known at all.
+func UnknownLength() Length { return Length{} }
+
+// Min returns the shortest the value can be, if known.
+func (l Length) Min() (int, bool) { return l.min, l.minKnown }
+
+// Max returns the longest the value can be, if known.
+func (l Length) Max() (int, bool) { return l.max, l.maxKnown }
+
+// Valid reports an error for a negative bound or a known min above a known max.
+func (l Length) Valid() error {
+	if l.minKnown && l.min < 0 {
+		return fmt.Errorf("minimum length %d is negative", l.min)
+	}
+	if l.maxKnown && l.max < 0 {
+		return fmt.Errorf("maximum length %d is negative", l.max)
+	}
+	if l.minKnown && l.maxKnown && l.min > l.max {
+		return fmt.Errorf("minimum length %d is above maximum %d", l.min, l.max)
+	}
+	return nil
+}
+
+// KeyValuePair is a short string the consumer receives. ValueLength bounds the
+// value in bytes so a consumer can check its quota before anything is
+// generated. A literal Value is always exactly its own length: whatever length
+// was declared for it is replaced, since rdk can count it.
 type KeyValuePair struct {
-	Key    string
-	Value  Value
-	MaxLen int
+	Key         string
+	Value       Value
+	ValueLength Length
 }
 
 // Effect is one thing a connection does. Exactly one member is set; build
@@ -185,8 +259,8 @@ func Policy(effect string, actions []string, resources []Value) Effect {
 }
 
 // Pair is a key-value effect.
-func Pair(key string, value Value, maxLen int) Effect {
-	return Effect{pair: &KeyValuePair{Key: key, Value: value, MaxLen: maxLen}}
+func Pair(key string, value Value, length Length) Effect {
+	return Effect{pair: &KeyValuePair{Key: key, Value: value, ValueLength: length}}
 }
 
 // Policy returns the identity policy, if that is the member set.
@@ -251,8 +325,8 @@ func (e Effect) Valid() error {
 	if err := kv.Value.Valid(); err != nil {
 		return fmt.Errorf("key-value %q: %w", kv.Key, err)
 	}
-	if kv.Value.IsRef() && kv.MaxLen <= 0 {
-		return fmt.Errorf("key-value %q: a reference needs a MaxLen", kv.Key)
+	if err := kv.ValueLength.Valid(); err != nil {
+		return fmt.Errorf("key-value %q: %w", kv.Key, err)
 	}
 	return nil
 }
@@ -270,11 +344,11 @@ func (e Effect) Render(refFn func(output, suffix string) string) (Rendered, erro
 		}
 		return Rendered{policy: rp}, nil
 	}
-	maxLen := e.pair.MaxLen
+	length := e.pair.ValueLength
 	if lit, ok := e.pair.Value.Literal(); ok {
-		maxLen = len(lit) // a literal is its own worst case
+		length = Exactly(len(lit)) // rdk can count a literal
 	}
-	return Rendered{pair: &RenderedPair{Key: e.pair.Key, Value: e.pair.Value.Render(refFn), MaxLen: maxLen}}, nil
+	return Rendered{pair: &RenderedPair{Key: e.pair.Key, Value: e.pair.Value.Render(refFn), ValueLength: length}}, nil
 }
 
 // RenderedPolicy is IdentityPolicy with every resource a plain string
@@ -285,29 +359,52 @@ type RenderedPolicy struct {
 	Resources []string
 }
 
-// RenderedPair is KeyValuePair with a plain string value. MaxLen is kept: the
-// size check runs on the unrendered effects, before the references exist, but
-// a rendered pair still describes its worst case and a consumer may report it.
+// RenderedPair is KeyValuePair with a plain string value. ValueLength is kept:
+// the size check runs on the unrendered text's declared bounds, since a
+// reference's real text exists only once Terraform has run.
 type RenderedPair struct {
-	Key   string
-	Value string
-	// MaxLen is the longest Value can be, in bytes: the declared MaxLen of a
-	// reference, or the length of a literal.
-	MaxLen int
+	Key         string
+	Value       string
+	ValueLength Length
 	// Source names what produced the pair (for a connection, its target), so a
 	// consumer can say where its data came from. Empty if not set.
 	Source string
 }
 
-// WorstCaseBytes is the most bytes pairs can occupy when delivered as
-// name=value data: each key's length plus its value's MaxLen. It does not
-// count a separator between key and value (see the Lambda kind for why).
-func WorstCaseBytes(pairs []RenderedPair) int {
-	n := 0
+// Size is the bounds on the bytes a set of pairs occupies when delivered as
+// name=value data. Min counts every key and each known minimum (an unknown
+// minimum counts 0). Max counts every key and each known maximum, and is only
+// a bound if MaxKnown; otherwise Unknown names the sources (the key, for a
+// pair with no source) whose maximum is not known, sorted.
+type Size struct {
+	Min, Max int
+	MaxKnown bool
+	Unknown  []string
+}
+
+// EnvironmentSize adds up pairs. It counts no separator between key and value.
+func EnvironmentSize(pairs []RenderedPair) Size {
+	s := Size{MaxKnown: true}
+	unknown := map[string]bool{}
 	for _, p := range pairs {
-		n += len(p.Key) + p.MaxLen
+		s.Min += len(p.Key)
+		s.Max += len(p.Key)
+		if n, ok := p.ValueLength.Min(); ok {
+			s.Min += n
+		}
+		if n, ok := p.ValueLength.Max(); ok {
+			s.Max += n
+		} else {
+			s.MaxKnown = false
+			who := p.Source
+			if who == "" {
+				who = p.Key
+			}
+			unknown[who] = true
+		}
 	}
-	return n
+	s.Unknown = slices.Sorted(maps.Keys(unknown))
+	return s
 }
 
 // WithSource returns r with its pair, if any, marked as coming from source.

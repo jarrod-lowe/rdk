@@ -115,19 +115,21 @@ func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.
 	if offer.Has(consumer, offer.KeyValue) {
 		prefix := strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_BUCKET_"
 		effects = append(effects,
-			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), maxBucketNameLen),
-			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), maxBucketARNLen),
+			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), offer.Exactly(len(target))),
+			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), offer.Between(len(shortestARNPrefix)+len(target), len(longestARNPrefix)+len(target))),
 		)
 	}
 	return effects, nil
 }
 
-// Worst cases, in bytes. S3 bucket names are at most 63 characters, all ASCII.
-// The ARN is a partition prefix plus the name, and the longest prefix is
-// "arn:aws-us-gov:s3:::" (20 bytes; "arn:aws:s3:::" is 13 and
-// "arn:aws-cn:s3:::" is 16), so the limit holds in every partition rdk might
-// one day target: 20 + 63 = 83.
+// Value lengths, in bytes. The bucket is named after its definition today (the
+// module sets bucket = var.name), so its name is exactly len(target) bytes;
+// when naming policy lands the offer will compute the length from the composed
+// name instead. The ARN is a partition prefix plus the name, and the prefix
+// varies by partition, from "arn:aws:s3:::" (13 bytes) to
+// "arn:aws-us-gov:s3:::" (20), so the bounds hold in every partition rdk might
+// one day target.
 const (
-	maxBucketNameLen = 63
-	maxBucketARNLen  = len("arn:aws-us-gov:s3:::") + maxBucketNameLen
+	shortestARNPrefix = "arn:aws:s3:::"
+	longestARNPrefix  = "arn:aws-us-gov:s3:::"
 )

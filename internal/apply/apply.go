@@ -77,7 +77,15 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
-func Run(store repofs.Store, version string) (res Result, err error) {
+func Run(store repofs.Store, version string) (Result, error) {
+	return run(store, version, connect.Resolve)
+}
+
+// resolver is connect.Resolve, passed in so a test can supply warnings no
+// registered kind produces yet.
+type resolver func([]parse.Definition) (connect.Graph, []diag.Diagnostic)
+
+func run(store repofs.Store, version string, resolve resolver) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -119,10 +127,14 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 	// parsed: a broken definition is reported ahead of a connection problem,
 	// and a connection problem ahead of a missing go.mod. Every connection
 	// problem is reported, and nothing is written.
-	graph, cds := connect.Resolve(defs)
+	graph, cds := resolve(defs)
 	if err := connect.Error(cds); err != nil {
 		return Result{}, err
 	}
+	// Warnings (a size rdk could not fully check) ride on the result like the
+	// ignorable-file warnings, so a failed apply shows none of them.
+	_, connWarnings := connect.Split(cds)
+	warnings = append(warnings, connWarnings...)
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows

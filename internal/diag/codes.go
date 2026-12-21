@@ -76,6 +76,7 @@ const (
 	CodeConnectionKeyCollision      = "connection-key-collision"
 	CodeConnectionBadKey            = "connection-bad-key"
 	CodeEnvironmentTooLarge         = "environment-too-large"
+	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -100,8 +101,17 @@ var all = []string{
 	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
-	CodeEnvironmentTooLarge,
+	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 }
+
+// warnings are the codes a kind hook can report that are warnings, not
+// errors: they never stop an apply.
+var warnings = map[string]bool{CodeEnvironmentSizeUnchecked: true}
+
+// IsWarning reports whether code is reported as a warning rather than an
+// error. It covers the codes that share a channel with errors, such as those
+// a kind's CheckReceived returns; the ignorable-file warnings travel apart.
+func IsWarning(code string) bool { return warnings[code] }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks
 // supply their own codes as strings, so parse uses this to catch a hook that
