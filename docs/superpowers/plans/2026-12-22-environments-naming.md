@@ -91,12 +91,12 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Task 4: Terraform for any environment
 
-- [ ] **Step 1: Root files.**
+- [x] **Step 1: Root files.** `generate.Build(defs, graph, names naming.Table, ctx)` takes the table as a parameter (not in `Context`, which kinds receive). `generate.Environments(defs)` is the one sorted list of environments (`apply.environments` delegates to it; apply imports generate, not the reverse). `kind.Named` gains `NameInputs() []string` (sorted; a per-kind test checks it against `NameNeeds`) so the root module is wired without an environment and identically in every one.
   - `variables.tf.json`: `variable "environment"` (object: name, type, account, region; description) and `variable "names"` (`map(map(string))`; description).
   - `providers.tf.json`: `provider "aws" { region = var.environment.region, allowed_account_ids = [var.environment.account] }`.
   - `main.tf.json`: each name input of a `Named` kind is `${var.names["<resource>"]["<input>"]}`, merged with `mergeInputs` (a clash with a `ModuleCall` input is an internal error).
-- [ ] **Step 2: `environments/<env>.tfvars.json`**, one per environment: `{"environment": {...}, "names": {...}}` from the table; deterministic JSON. None when there are no environments. Loop over the environment **definitions** (`apply.environments`), not `Table.Environments()`: that lists only environments that have a name, so an environment with no named resource would get no file.
-- [ ] **Step 3: Golden cases.** Existing cases regenerate (no environments: no variables files; read every diff). New `testdata/golden/environments/`: two environments (`dev`, development; `stage`, stage) in one account, a Lambda connected to a bucket. `TestTerraformValidate` covers it. Additionally, in that test or a new one guarded like it, run `terraform plan` is impossible offline; instead `terraform validate` plus a check that every `var.names[...]` reference in `main.tf.json` has an entry in every variables file.
+- [x] **Step 2: `environments/<env>.tfvars.json`**, one per environment: `{"environment": {...}, "names": {...}}` from the table; deterministic JSON. None when there are no environments. Loop over the environment **definitions** (`apply.environments`), not `Table.Environments()`: that lists only environments that have a name, so an environment with no named resource would get no file.
+- [x] **Step 3: Golden cases.** Existing cases regenerate (no environments: no variables files; read every diff). New `testdata/golden/environments/`: two environments (`dev`, development; `stage`, stage) in one account, a Lambda connected to a bucket. `TestTerraformValidate` covers it. Additionally, in that test or a new one guarded like it, run `terraform plan` is impossible offline; instead `terraform validate` plus a check that every `var.names[...]` reference in `main.tf.json` has an entry in every variables file.
 - [ ] **Step 4:** gates; commit `feat(generate): one root, a variables file per environment`.
 
 ## Task 5: Connections use the physical names

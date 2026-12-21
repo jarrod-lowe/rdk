@@ -3,11 +3,13 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -416,5 +418,75 @@ func TestLambdaBuildRejectsUntidyModule(t *testing.T) {
 	}
 	if zips, _ := filepath.Glob(filepath.Join(work, ".rdk", "build", "*.zip")); len(zips) > 0 {
 		t.Errorf("zips written despite the failure: %v", zips)
+	}
+}
+
+// namesRefPattern matches a reference into the names variable.
+var namesRefPattern = regexp.MustCompile(`var\.names\["([^"]+)"\]\["([^"]+)"\]`)
+
+// collectNameRefs gathers every var.names["resource"]["input"] in a decoded
+// JSON value, as "resource/input".
+func collectNameRefs(v any, into map[string]bool) {
+	switch x := v.(type) {
+	case string:
+		for _, m := range namesRefPattern.FindAllStringSubmatch(x, -1) {
+			into[m[1]+"/"+m[2]] = true
+		}
+	case []any:
+		for _, e := range x {
+			collectNameRefs(e, into)
+		}
+	case map[string]any:
+		for _, e := range x {
+			collectNameRefs(e, into)
+		}
+	}
+}
+
+// TestGoldenNamesMatchVariablesFiles checks, for every golden case, that each
+// name main.tf.json looks up is in every environment's variables file and that
+// the files hold nothing else. terraform plan cannot run offline, and validate
+// does not read variable values, so this is what stops a deploy failing on a
+// missing key. The want trees are what TestGolden proves apply generates.
+func TestGoldenNamesMatchVariablesFiles(t *testing.T) {
+	cases, err := os.ReadDir("testdata/golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkedFiles := 0
+	for _, c := range cases {
+		t.Run(c.Name(), func(t *testing.T) {
+			tree := readTree(t, filepath.Join("testdata", "golden", c.Name(), "want", "terraform"))
+			var main any
+			if err := json.Unmarshal([]byte(tree["main.tf.json"]), &main); err != nil {
+				t.Fatal(err)
+			}
+			refs := map[string]bool{}
+			collectNameRefs(main, refs)
+			for p, content := range tree {
+				if !strings.HasPrefix(p, "environments/") {
+					continue
+				}
+				checkedFiles++
+				var f struct {
+					Names map[string]map[string]string `json:"names"`
+				}
+				if err := json.Unmarshal([]byte(content), &f); err != nil {
+					t.Fatalf("%s: %v", p, err)
+				}
+				have := map[string]bool{}
+				for r, ins := range f.Names {
+					for in := range ins {
+						have[r+"/"+in] = true
+					}
+				}
+				if diff := cmp.Diff(refs, have); diff != "" {
+					t.Errorf("%s: names looked up by main.tf.json (-) and names in the file (+):\n%s", p, diff)
+				}
+			}
+		})
+	}
+	if checkedFiles == 0 {
+		t.Error("no case has a variables file, so nothing was checked")
 	}
 }

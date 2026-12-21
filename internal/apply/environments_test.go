@@ -77,17 +77,19 @@ func TestRunDoesNotWarnWithAnEnvironment(t *testing.T) {
 	}
 }
 
-func TestEnvironmentGeneratesNothing(t *testing.T) {
+// An environment adds only its own variables file: it is not a module, and
+// resources get no other file for it.
+func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	without := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
 	}
 	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)
-	a, err := generate.Build(without, connect.Graph{}, generate.Context{})
+	a, err := generate.Build(without, connect.Graph{}, naming.Table{}, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := generate.Build(with, connect.Graph{}, generate.Context{})
+	b, err := generate.Build(with, connect.Graph{}, naming.Table{}, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +105,10 @@ func TestEnvironmentGeneratesNothing(t *testing.T) {
 		return out
 	}
 	fa, fb := files(a), files(b)
+	if _, ok := fb[ManagedDir+"/terraform/environments/dev.tfvars.json"]; !ok {
+		t.Fatalf("no variables file for dev in %d files", len(fb))
+	}
+	delete(fb, ManagedDir+"/terraform/environments/dev.tfvars.json")
 	if len(fa) == 0 || !maps.Equal(fa, fb) {
 		t.Fatalf("an environment changed the generated files:\nwithout %d files, with %d", len(fa), len(fb))
 	}

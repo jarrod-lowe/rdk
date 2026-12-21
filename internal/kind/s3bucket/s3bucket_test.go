@@ -40,12 +40,13 @@ func TestModuleCallIsIdentityAndCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inputs["name"] != "assets" || inputs["description"] != "Static assets" {
-		t.Errorf("inputs = %v, want identity of attrs", inputs)
+	// Identity, except name: the root module fills that from the naming policy.
+	if _, has := inputs["name"]; has || inputs["description"] != "Static assets" || len(inputs) != 1 {
+		t.Errorf("inputs = %v, want the attrs without name", inputs)
 	}
 	// Must be a fresh map, never an alias of the caller's attrs.
-	inputs["name"] = "mutated"
-	if attrs["name"] != "assets" {
+	inputs["description"] = "mutated"
+	if attrs["description"] != "Static assets" {
 		t.Error("ModuleCall aliased the caller's attrs map")
 	}
 }

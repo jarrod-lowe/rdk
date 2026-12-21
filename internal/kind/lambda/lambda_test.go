@@ -119,15 +119,15 @@ func TestModuleCallAppliesDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"name": "thumbnailer", "description": "Makes thumbnails",
-		"memory_mb": 128, "timeout_seconds": 10,
+		"description": "Makes thumbnails",
+		"memory_mb":   128, "timeout_seconds": 10,
 		"zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ModuleCall = %v, want %v", got, want)
 	}
-	got["name"] = "mutated"
-	if attrs["name"] != "thumbnailer" {
+	got["description"] = "mutated"
+	if attrs["description"] != "Makes thumbnails" {
 		t.Error("ModuleCall aliased attrs")
 	}
 }

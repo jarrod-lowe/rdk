@@ -136,7 +136,7 @@ func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 	if !build {
 		return o
 	}
-	set, err := generate.Build(defs, graph, generate.Context{ModulePath: "example.com/golden"})
+	set, err := generate.Build(defs, graph, table, generate.Context{ModulePath: "example.com/golden"})
 	if err != nil {
 		o.buildErr = err.Error()
 		return o
@@ -239,6 +239,15 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	// Two environments, and names asked for in both.
 	if len(want.names) == 0 || len(want.nameDiags) != 0 {
 		t.Fatalf("names %d, naming diagnostics %q", len(want.names), want.nameDiags)
+	}
+
+	// The shuffle compares every generated file, so the variables files are
+	// covered; check they exist and hold names.
+	for _, env := range []string{"dev", "stage"} {
+		f := want.files["rdk-managed/terraform/environments/"+env+".tfvars.json"]
+		if !strings.Contains(f, `"zzz-bucket"`) || !strings.Contains(f, `"log_group_name"`) {
+			t.Errorf("the %s variables file is missing or lacks names:\n%s", env, f)
+		}
 	}
 
 	// The set must really exercise what it claims to: if these stop holding

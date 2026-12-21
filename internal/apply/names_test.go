@@ -282,6 +282,7 @@ func (twoNames) Name() string                                      { return "twi
 func (twoNames) Schema() schema.Kind                               { return schema.Kind{Name: "twice"} }
 func (twoNames) ModuleFS() fs.FS                                   { return nil }
 func (twoNames) ModuleCall(map[string]any) (map[string]any, error) { return nil, nil }
+func (twoNames) NameInputs() []string                              { return []string{"name"} }
 func (twoNames) NameNeeds(map[string]any, naming.Environment) ([]naming.Need, error) {
 	n := naming.Need{Input: "name", Label: "a", Namespace: "ns", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}}
 	m := n

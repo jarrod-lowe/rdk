@@ -16,8 +16,9 @@
         "ZEBRA_PHOTOS_BUCKET_NAME": "${module.zebra-photos.name}"
       },
       "description": "Archives photos and writes logs",
+      "log_group_name": "${var.names[\"archiver\"][\"log_group_name\"]}",
       "memory_mb": 128,
-      "name": "archiver",
+      "name": "${var.names[\"archiver\"][\"name\"]}",
       "policy_statements": [
         {
           "actions": [
@@ -59,18 +60,19 @@
           ]
         }
       ],
+      "role_name": "${var.names[\"archiver\"][\"role_name\"]}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/archiver.zip"
     },
     "yak-logs": {
       "description": "Archiver logs",
-      "name": "yak-logs",
+      "name": "${var.names[\"yak-logs\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     },
     "zebra-photos": {
       "description": "Photos to archive",
-      "name": "zebra-photos",
+      "name": "${var.names[\"zebra-photos\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     }
   }

@@ -234,14 +234,21 @@ warning says nothing can be deployed yet.
 
 ```text
 rdk-managed/terraform/
-  main.tf.json              module calls; name = var.names["photos"]
+  main.tf.json              module calls; each name input =
+                            var.names["photos"]["name"]
   variables.tf.json         variable "environment", variable "names"
   providers.tf.json         provider "aws" { region, allowed_account_ids }
   environments/
     stage.tfvars.json       { environment: {name, type, account, region},
-    prod.tfvars.json          names: {photos: "acme-prod-photos-1234…", …} }
+    prod.tfvars.json          names: {photos: {name: "acme-prod-…"}, …} }
 ```
 
+- The inputs a module call takes from `var.names` come from the kind's
+  `NameInputs()`, which is the same in every environment (a module call cannot
+  differ per environment) and needs no environment, so it works when none is
+  defined. A test per kind checks it against `NameNeeds`. A name input that the
+  kind's `ModuleCall` also sets is an internal error.
+- Every environment definition gets a file, even one with no named resource.
 - Module **labels** stay logical (`module.photos`), so Terraform addresses do
   not depend on the environment (DD-1).
 - The **names map is computed by rdk** and written into each environment's

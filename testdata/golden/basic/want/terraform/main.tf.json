@@ -10,7 +10,7 @@
   "module": {
     "assets": {
       "description": "Static assets",
-      "name": "assets",
+      "name": "${var.names[\"assets\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     }
   }

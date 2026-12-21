@@ -134,7 +134,6 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// connection resolution still runs. A broken definition is still reported
 	// ahead of both, and both ahead of a missing go.mod.
 	names, nds := NameTable(defs, policy)
-	_ = names // generate and connect read it from the next tasks
 	graph, cds := resolve(defs)
 	// Naming first, then the resolver's own order (sorted by file and field);
 	// a stable sort by file and field merges them, so the result does not
@@ -166,7 +165,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		return Result{}, err
 	}
 
-	set, err := generate.Build(defs, graph, gctx)
+	set, err := generate.Build(defs, graph, names, gctx)
 	if err != nil {
 		return Result{}, err
 	}

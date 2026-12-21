@@ -3,6 +3,8 @@ package generate
 import (
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/naming"
 )
 
 func buildReadme(t *testing.T, withConnections bool) string {
@@ -11,7 +13,7 @@ func buildReadme(t *testing.T, withConnections bool) string {
 	if !withConnections {
 		defs = defs[:3] // config and the two buckets: no consumer
 	}
-	set, err := Build(defs, resolved(t, defs), Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "An S3 bucket with safe defaults (public access blocked).",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
-				Description: "Resource name; becomes the bucket name until naming policy lands, and the Terraform module label always.",
+				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
 				Example:     "assets"},
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this bucket is for; feeds generated documentation.",
@@ -55,14 +55,17 @@ func (Kind) Schema() schema.Kind {
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity
-// today (every attr is a module input); it is the home for future structured
+// today (every attr is a module input) except name, which the root module
+// fills from the naming policy's answer (kind.Named); it is the home for future structured
 // transforms (e.g. S3 lifecycle rules). It returns a fresh map so callers never
 // alias the definition's attrs. The error return is always nil today but is
 // kept deliberately and must be checked by callers.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
-		inputs[k] = v
+		if k != "name" {
+			inputs[k] = v
+		}
 	}
 	return inputs, nil
 }
@@ -75,6 +78,9 @@ var reservedAffixes = []naming.Affix{
 	{Prefix: true, Text: "xn--"}, {Prefix: true, Text: "sthree-"}, {Prefix: true, Text: "amzn-s3-demo-"},
 	{Text: "-s3alias"}, {Text: "--ol-s3"}, {Text: "--x-s3"}, {Text: "--table-s3"}, {Text: "-an"},
 }
+
+// NameInputs lists the inputs NameNeeds fills.
+func (Kind) NameInputs() []string { return []string{"name"} }
 
 // NameNeeds is the bucket's name: global, because bucket names are unique
 // across every AWS account, 3 to 63 characters, and without S3's reserved

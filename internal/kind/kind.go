@@ -49,6 +49,13 @@ type CodeGen interface {
 // a kind never sees the project name.
 type Named interface {
 	Resource
+	// NameInputs lists the module inputs the names fill, sorted. The root
+	// module wires each to the names variable, and that must be the same in
+	// every environment (a module call cannot differ per environment), which
+	// is why it is stated here rather than read off NameNeeds, which needs an
+	// environment and so cannot be asked when none is defined. A test per kind
+	// checks it against NameNeeds.
+	NameInputs() []string
 	// NameNeeds lists the names the kind needs in env. It errors only when
 	// the kind cannot describe a need (a malformed namespace), which is an rdk
 	// bug, not the author's.

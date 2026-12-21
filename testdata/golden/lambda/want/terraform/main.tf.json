@@ -10,8 +10,10 @@
   "module": {
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images",
+      "log_group_name": "${var.names[\"thumbnailer\"][\"log_group_name\"]}",
       "memory_mb": 256,
-      "name": "thumbnailer",
+      "name": "${var.names[\"thumbnailer\"][\"name\"]}",
+      "role_name": "${var.names[\"thumbnailer\"][\"role_name\"]}",
       "source": "./modules/lambda",
       "timeout_seconds": 30,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

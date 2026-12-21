@@ -10,12 +10,12 @@
   "module": {
     "archive": {
       "description": "Long-term archive",
-      "name": "archive",
+      "name": "${var.names[\"archive\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     },
     "photos": {
       "description": "Original photos",
-      "name": "photos",
+      "name": "${var.names[\"photos\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     },
     "thumbnailer": {
@@ -26,8 +26,9 @@
         "PHOTOS_BUCKET_NAME": "${module.photos.name}"
       },
       "description": "Makes thumbnails of uploaded images",
+      "log_group_name": "${var.names[\"thumbnailer\"][\"log_group_name\"]}",
       "memory_mb": 128,
-      "name": "thumbnailer",
+      "name": "${var.names[\"thumbnailer\"][\"name\"]}",
       "policy_statements": [
         {
           "actions": [
@@ -69,6 +70,7 @@
           ]
         }
       ],
+      "role_name": "${var.names[\"thumbnailer\"][\"role_name\"]}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"
