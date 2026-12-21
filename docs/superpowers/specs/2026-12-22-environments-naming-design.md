@@ -70,8 +70,12 @@ a name of that shape, or an error saying why it cannot.
 
 The policy knows nothing about resource types. It never sees "bucket", "role"
 or "log group": a request is a shape, and the same request from two different
-kinds gets the same treatment. What the provider's name spaces are, and which
-names may share one, is the kind's knowledge, not the policy's.
+kinds gets the same treatment.
+
+The one exception is a **namespace**: an opaque string a request carries
+solely so duplicates can be found. The policy never interprets it; it only
+compares it. Names in the same namespace and the same uniqueness domain must
+differ.
 
 ```go
 // What a kind asks for: the shape of one physical name.
@@ -84,6 +88,7 @@ type NameRequest struct {
     MaxLength int
     Forbidden []Affix  // prefixes and suffixes the provider reserves
     Qualifier string   // optional, see below
+    Namespace string   // opaque; only compared, never interpreted
 }
 
 // What the policy is told, beyond the request: all generate-time literals.
@@ -93,8 +98,15 @@ type NameContext struct {
     Resource    string      // the definition's logical name
 }
 
+// The policy answers every request of the repo at once, so it can see
+// duplicates. Its answer must not depend on the order of the requests.
 type Policy interface {
-    Name(ctx NameContext, req NameRequest) (string, error)
+    Names(reqs []ContextRequest) ([]string, []error)
+}
+
+type ContextRequest struct {
+    Context NameContext
+    Request NameRequest
 }
 
 // What a kind declares: its requests, each with a label used only in messages
@@ -105,21 +117,34 @@ type NameNeed struct {
 }
 ```
 
-- **The policy's promise:** for a given context, different qualifiers or
-  styles give different names; and names for different resources or
-  environments never collide. Whether two of a kind's names *may* be equal is
-  the kind's call: a Lambda's function and its role can share
-  `acme-prod-thumbnailer` because AWS keeps functions and roles apart. A kind
-  that needs two names that must differ in the same style (two roles, say) asks
-  with two qualifiers, such as `reader` and `writer`.
+- **Qualifiers.** Names in different namespaces may be equal: a Lambda's
+  function and role can both be `acme-prod-thumbnailer`. A kind that needs two
+  names in one namespace (two roles, say) asks with two qualifiers, such as
+  `reader` and `writer`; otherwise the two requests clash.
+- **Duplicates.** Two names clash when they share a namespace and a
+  uniqueness domain: for `Global`, the namespace alone; for `Account`, the
+  namespace and account; for `Region`, the namespace, account and region. So
+  `stage` and `dev` in one account are compared, which is exactly when AWS
+  would refuse the second.
+  - What to do about a clash is the policy's choice: report it, or make the
+    names differ (by suffixing, say).
+  - Whatever the policy does, rdk then checks every answer for clashes itself,
+    so a policy that misses one produces an error, never a deploy that fails.
+  - A policy that resolves clashes must do it **stably**: adding a resource must
+    not change another resource's name, because a changed physical name
+    replaces the resource. Suffixing by order of arrival fails this; suffixing
+    with a short hash of the resource's own context passes.
+  - Namespace strings are shared by convention: they are constants in one
+    package, such as `aws/iam-role`, so two kinds that create roles use the same
+    one.
 - **What each kind asks for:**
 
-  | Kind | Label | Style | Scope | Length | Qualifier |
+  | Kind | Label | Namespace | Style | Scope | Length |
   | --- | --- | --- | --- | --- | --- |
-  | lambda | function | Flat | Region | 1–64 | — |
-  | lambda | execution role | Flat | Account | 1–64 | — |
-  | lambda | log group | Path | Region | 1–512 | — |
-  | s3-bucket | bucket | Flat | Global | 3–63 | — |
+  | lambda | function | `aws/lambda-function` | Flat | Region | 1–64 |
+  | lambda | execution role | `aws/iam-role` | Flat | Account | 1–64 |
+  | lambda | log group | `aws/log-group` | Path | Region | 1–512 |
+  | s3-bucket | bucket | `aws/s3-bucket` | Flat | Global | 3–63 |
 
   The bucket request forbids AWS's reserved affixes (`xn--`, `sthree-`,
   `amzn-s3-demo-`, `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`).
@@ -149,6 +174,12 @@ make it replaceable.
 
 A qualifier, when given, is appended: `-<qualifier>` for Flat, `/<qualifier>`
 for Path.
+
+The default policy **reports** clashes and never renames. With the formats
+above, logical names unique across the repo cannot clash, so in practice a
+clash means a kind made two requests in one namespace without qualifiers: an
+rdk bug, reported as internal. Reporting is also the only choice that is
+trivially stable.
 
 The account id is appended for global names because the project, environment
 and resource names are only unique within this repo; the account makes the name
@@ -222,6 +253,7 @@ guidance), and they are already in the committed variables files.
 | `no-environments` (warning) | No `kind: environment` definition exists. |
 | `account-not-string` | `account` was written as a YAML number. |
 | `name-not-possible` | The naming policy cannot produce a name meeting a kind's request in some environment; one diagnostic per resource, label and environment. |
+| `name-clash` | Two physical names clash in a namespace and uniqueness domain; names both resources and the environment(s). |
 
 Bad `type`, `region` or name length use the existing field errors.
 
