@@ -1,6 +1,6 @@
 # Connections — offers made by the target, taken up by the consumer
 
-**Status:** draft, for review. Revises DD-6 before any connection code exists.
+**Status:** reviewed 2026-12-21; open questions settled. Revises DD-6 before any connection code exists.
 
 ## Problem
 
@@ -30,6 +30,9 @@ Two problems surfaced before any code was written:
 | What a consumer can receive | Declared by the consumer's kind as **capabilities**. The offer produces effects only through capabilities the consumer has. |
 | Values passed to the consumer | A capability named **key-value data**: short string pairs. How a kind delivers them is its own business: a Lambda turns them into environment variables. |
 | The first offer | S3 offers `profile: read-only \| write-only \| read-write`, defaulting to `read-write`. |
+| Whether `write-only` can delete | Yes: "write" means change, and a writer that cannot delete would be a surprise. A write-but-not-delete profile can be added later if needed. |
+| The Lambda environment's 4 KB limit | Checked at generate time against the worst case (below). |
+| Seeing what shapes a resource | Until `rdk explain` exists, the generated README lists each resource's connections in and out (below). |
 
 ## The definition
 
@@ -124,6 +127,24 @@ Key-value data, for every profile:
 Same-account access needs only the identity policy, so this offer adds no
 bucket-policy statement.
 
+## Size of key-value data
+
+A Lambda's whole environment is capped at 4 KB. The values are Terraform
+references, unknown at generate time, so each offer declares the maximum length
+of each value it produces (a bucket name is at most 63 characters, its ARN at
+most 76). rdk adds up the keys, the worst-case values and the environment rdk
+itself sets, and fails with `connection-values-too-large` if the total could
+exceed the limit, naming the connections in order of size. The limit belongs to
+the consumer's kind, since another kind may deliver key-value data differently.
+
+## Connections in the generated README
+
+`rdk-managed/README.md` gains a section listing, for each resource with any,
+its connections out (target, settings, the values it receives) and in
+(consumer, settings). It is generated from the same graph as the effects, sorted
+by name, and golden-tested. It answers "what shapes this Lambda's IAM?" until
+`rdk explain` exists.
+
 ## Changes to existing decisions
 
 - **DD-6** is rewritten. It keeps: connections declared once, inline in a
@@ -149,17 +170,3 @@ bucket-policy statement.
   checks in user code, and belongs with a future identity resource.
 - Targets that rdk does not manage, and connections across environments.
 - Overriding the key names of key-value data.
-
-## Open questions
-
-1. Does `write-only` include `s3:DeleteObject`? Proposed yes: "write" means
-   change, and a writer that cannot delete is a surprise. The alternative is a
-   fourth profile later.
-2. Key-value data limits: a Lambda's whole environment is capped at 4 KB. Check
-   the total at generate time, or leave it to the AWS API error? The values are
-   Terraform references, unknown at generate time, but each offer can declare a
-   maximum length (a bucket name is at most 63 characters). Proposed: check the
-   worst case at generate time and name the connections that push it over.
-3. `rdk explain` (DD-6's residual) is still the answer to "what shapes this
-   Lambda's IAM?". Until it exists, the generated README could list each
-   resource's connections in and out.
