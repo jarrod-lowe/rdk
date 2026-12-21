@@ -32,7 +32,7 @@ So they are designed together.
 | Name space | Shared with resources: an environment and a resource cannot have the same name. |
 | Environment name | The resource-name rule, at most **8** characters (`prod`, `stage`, `dev`, `sandbox`). |
 | Environment type | A closed set: `development`, `stage`, `production`. It drives policy resolution and, later, pipeline gating. Labels are deferred until a policy needs them. |
-| Physical name | `<project>-<env>-<name>`; for an S3 bucket, `<project>-<env>-<name>-<account>`. |
+| Physical name | Decided by the **naming policy**, not by kinds. A kind asks for a name, stating what the name must satisfy; the policy answers. The default policy is described below; a different policy changes the format without changing any kind. |
 | How Terraform gets the environment | One root. rdk generates a variables file per environment; the provider refuses any other account. |
 | No environments | `rdk apply` still generates everything, with a warning. `rdk init` does not seed one, because it cannot know the account. |
 
@@ -64,26 +64,78 @@ Two environments may share an account and region: their names still differ.
 
 ## The naming policy
 
-The naming policy is a Go function at generate time, not a Terraform
-expression. For each environment and each resource it computes the physical
-name from values that are all literals (`KnownAt` generate time): the project
-name, the environment name, the resource name and the account id.
+Kinds never build physical names. A kind that needs one **asks the naming
+policy**, saying who the name is for and what the provider requires of it; the
+policy returns a name that meets those requirements, or an error saying why it
+cannot.
 
-| Kind | Physical name | AWS limit | Longest legal logical name |
-| --- | --- | --- | --- |
-| lambda (function, role, log group) | `<project>-<env>-<name>` | 64 | 32, the kind's own cap: 20 + 1 + 8 + 1 + 32 = 62 |
-| s3-bucket | `<project>-<env>-<name>-<account>` | 3–63 | 63 − (project + env + account + 3 dashes); at worst 63 − 43 = **20** |
+```go
+// What a kind asks for. One request per physical name it needs.
+type NameRequest struct {
+    Purpose     string      // "function", "role", "bucket": the kind's own label for the name
+    Scope       Scope       // where the provider requires the name to be unique
+    MaxLength   int         // the provider's limit
+    MinLength   int
+    Forbidden   []Affix     // provider-reserved prefixes and suffixes
+}
 
-The policy owns the provider rules (DD-7). Each kind declares its physical
-limits and forbidden forms; the policy checks every resource **in every
-environment** and reports each failure with the environment, the resource, the
-physical name, its length and the limit. For S3 that is the length and AWS's
-reserved prefixes and suffixes (`xn--`, `sthree-`, `amzn-s3-demo-`, `-s3alias`,
-`--ol-s3`, `--x-s3`, `--table-s3`). Our character rule already excludes upper
-case, dots and IP-address forms.
+type Scope int // Global (all AWS accounts), Account, Region (account + region)
 
-With no environments, nothing is checked against provider rules, and the
-`no-environments` warning says nothing can be deployed yet.
+// What the policy is told, beyond the request: all generate-time literals.
+type NameContext struct {
+    Project     string      // config name
+    Environment Environment // name, type, account, region
+    Resource    string      // the definition's logical name
+}
+
+type Policy interface {
+    Name(ctx NameContext, req NameRequest) (string, error)
+}
+```
+
+- The kind states facts about the provider: S3 bucket names are **global**,
+  3–63 characters, with reserved affixes (`xn--`, `sthree-`, `amzn-s3-demo-`,
+  `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`). Lambda function names are
+  unique per **region**, at most 64; IAM role names per **account**, at most 64.
+- The policy decides the format, and what to do about scope. It must return a
+  name that is unique within the requested scope across every environment of
+  the repo, and that meets every requirement; otherwise it returns an error. A
+  policy never truncates silently.
+- rdk checks the answer independently of the policy (length, affixes,
+  character rule), so a faulty policy produces an internal error, not a bad
+  deploy.
+- Requests are made for every resource **in every environment** at generate
+  time, and each failure is reported with the environment, the resource, the
+  purpose, the name the policy would have produced (when it has one), its
+  length and the limit.
+
+### The default policy
+
+The only policy in this slice. Not configurable yet; DD-7's policy layer will
+make it replaceable.
+
+| Scope | Name | Example |
+| --- | --- | --- |
+| Region or Account | `<project>-<env>-<resource>` | `acme-prod-thumbnailer` |
+| Global | `<project>-<env>-<resource>-<account>` | `acme-prod-photos-123456789012` |
+
+The account id is appended for global names because the project, environment
+and resource names are only unique within this repo; the account makes the name
+unique across AWS customers. Two environments in the same account still differ
+by environment name.
+
+What this means for logical name lengths under the default policy:
+
+| Kind and purpose | Limit | Room for the resource name, worst case |
+| --- | --- | --- |
+| lambda function, role | 64 | 64 − 20 − 8 − 2 = 34; the kind's own cap of 32 is lower |
+| s3-bucket bucket | 63 | 63 − 20 − 8 − 12 − 3 = **20** |
+
+These are worst cases. rdk asks with the real project and environment names, so
+most repos have more room.
+
+With no environments, no names are requested, and the `no-environments`
+warning says nothing can be deployed yet.
 
 ## How Terraform receives the environment
 
@@ -119,9 +171,9 @@ does, and `ValueLength` already describes a range: the S3 offer reports
 4 KB check uses it unchanged. With no environments, the offer uses the bounds
 of the formula itself (environment 1–8 characters, account 12).
 
-The offer therefore needs the naming policy's answer for its target. `Effects`
-gains an argument carrying the target's physical-name lengths, so the offer
-never computes names itself.
+The offer therefore needs the naming policy's answers for its target. `Effects`
+gains an argument carrying the target's physical names per environment, as the
+policy returned them, so the offer never builds or guesses a name.
 
 ## Generated README
 
@@ -137,7 +189,7 @@ guidance), and they are already in the committed variables files.
 | --- | --- |
 | `no-environments` (warning) | No `kind: environment` definition exists. |
 | `account-not-string` | `account` was written as a YAML number. |
-| `physical-name-invalid` | A resource's physical name breaks its provider's rule in some environment; one diagnostic per resource and environment. |
+| `name-not-possible` | The naming policy cannot produce a name meeting a kind's request in some environment; one diagnostic per resource, purpose and environment. |
 
 Bad `type`, `region` or name length use the existing field errors.
 
