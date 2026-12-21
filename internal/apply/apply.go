@@ -3,10 +3,12 @@
 package apply
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	pathpkg "path"
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
@@ -15,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -78,14 +81,14 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
 func Run(store repofs.Store, version string) (Result, error) {
-	return run(store, version, connect.Resolve)
+	return run(store, version, connect.Resolve, naming.Default{})
 }
 
 // resolver is connect.Resolve, passed in so a test can supply warnings no
 // registered kind produces yet.
-type resolver func([]parse.Definition) (connect.Graph, []diag.Diagnostic)
+type resolver func([]parse.Definition, connect.Names) (connect.Graph, []diag.Diagnostic)
 
-func run(store repofs.Store, version string, resolve resolver) (res Result, err error) {
+func run(store repofs.Store, version string, resolve resolver, policy naming.Policy) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -123,18 +126,43 @@ func run(store repofs.Store, version string, resolve resolver) (res Result, err 
 		return Result{}, err
 	}
 
-	// Connections span files, so they are resolved once every definition has
-	// parsed: a broken definition is reported ahead of a connection problem,
-	// and a connection problem ahead of a missing go.mod. Every connection
-	// problem is reported, and nothing is written.
-	graph, cds := resolve(defs)
-	if err := connect.Error(cds); err != nil {
+	// Every error in one run: naming and connection errors are gathered
+	// together and reported as one set, so fixing one never uncovers another
+	// that was already there. Physical names are made first because checks
+	// that read them (value lengths) need them: a target that could not be
+	// named reports lengths with no maximum, and everything else in connection
+	// resolution still runs. A broken definition is still reported
+	// ahead of both, and both ahead of a missing go.mod.
+	names, nds := NameTable(defs, policy)
+	var envNames []string
+	for _, e := range environments(defs) {
+		envNames = append(envNames, e.Name)
+	}
+	graph, cds := resolve(defs, connect.Names{Table: names, Environments: envNames})
+	// Naming first, then the resolver's own order (sorted by file and field);
+	// a stable sort by file and field merges them, so the result does not
+	// depend on definition order.
+	all := append(slices.Clone(nds), cds...)
+	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
+		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
+	})
+	if err := connect.Error(all); err != nil {
 		return Result{}, err
 	}
 	// Warnings (a size rdk could not fully check) ride on the result like the
 	// ignorable-file warnings, so a failed apply shows none of them.
 	_, connWarnings := connect.Split(cds)
+	if len(envNames) == 0 {
+		// No environment means no names to measure; no-environments says so,
+		// and a size warning for every connection would only repeat it.
+		connWarnings = slices.DeleteFunc(connWarnings, func(d diag.Diagnostic) bool {
+			return d.Code == diag.CodeEnvironmentSizeUnchecked
+		})
+	}
 	warnings = append(warnings, connWarnings...)
+	if len(envNames) == 0 {
+		warnings = append(warnings, noEnvironments())
+	}
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
@@ -148,8 +176,14 @@ func run(store repofs.Store, version string, resolve resolver) (res Result, err 
 		return Result{}, err
 	}
 
-	set, err := generate.Build(defs, graph, gctx)
+	set, err := generate.Build(defs, graph, names, gctx)
 	if err != nil {
+		return Result{}, err
+	}
+
+	// Before anything is published: replacing the managed dir would delete
+	// state that Terraform left there.
+	if err := stateInManagedDir(store); err != nil {
 		return Result{}, err
 	}
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -320,6 +321,22 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if len(f.Choices) > 0 && f.Type != schema.StringType && f.Type != schema.IdentifierType && f.Type != schema.TypeRefType {
 			bad("has Choices but type %q does not use them", f.Type)
 		}
+		if f.Pattern != "" {
+			if _, err := regexp.Compile(f.Pattern); err != nil {
+				bad("pattern does not compile: %v", err)
+			}
+			if f.PatternHint == "" {
+				bad("has a Pattern but no PatternHint")
+			}
+			if f.Type != schema.StringType {
+				bad("Pattern applies only to StringType, not %q", f.Type)
+			}
+		} else if f.PatternHint != "" {
+			bad("has a PatternHint but no Pattern")
+		}
+		if f.RejectNumber && f.Type != schema.StringType {
+			bad("RejectNumber applies only to StringType, not %q", f.Type)
+		}
 		if f.Default != nil {
 			probe := f
 			probe.Required = false
@@ -329,4 +346,15 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		}
 	}
 	return out
+}
+
+func TestFieldProblemsFlagsPatternOnANonString(t *testing.T) {
+	bad := []schema.Field{{Name: "n", Type: schema.IdentifierType, Pattern: "^a$", PatternHint: "a"}}
+	if got := fieldProblems("k", bad); len(got) != 1 || !strings.Contains(got[0], "Pattern applies only to StringType") {
+		t.Fatalf("problems = %v", got)
+	}
+	ok := []schema.Field{{Name: "s", Type: schema.StringType, Pattern: "^a$", PatternHint: "a"}}
+	if got := fieldProblems("k", ok); len(got) != 0 {
+		t.Fatalf("problems = %v", got)
+	}
 }

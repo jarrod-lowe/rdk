@@ -41,7 +41,7 @@ type fakeOfferer struct {
 func (f fakeOfferer) Name() string        { return f.name }
 func (f fakeOfferer) Schema() schema.Kind { return schema.Kind{Name: f.name} }
 func (f fakeOfferer) Offer() offer.Offer  { return f.offer }
-func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []offer.Capability) ([]offer.Effect, error) {
+func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error) {
 	return nil, nil
 }
 
@@ -189,7 +189,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 		}
 		for _, settings := range settingCombinations(t, off.Offer()) {
 			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}} {
-				effects, err := off.Effects("target-x", map[string]any{"name": "target-x"}, withDefaults(off.Offer(), settings), caps)
+				effects, err := off.Effects("target-x", map[string]any{"name": "target-x"}, withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
 				if err != nil {
 					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
 					continue

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -202,13 +203,14 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  photos: [{ profile: read-only }]\n"),
 		"rdk/photos.yaml":      photosYAML,
+		"rdk/dev.yaml":         envYAML("dev", "development", "123456789012"),
 		"go.mod":               goModText,
 	})
 	warn := diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, File: "rdk/thumbnailer.yaml", Field: "connections", Summary: "cannot tell"}
-	res, err := run(m, "v", func(defs []parse.Definition) (connect.Graph, []diag.Diagnostic) {
-		g, ds := connect.Resolve(defs)
+	res, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
+		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, warn)
-	})
+	}, naming.Default{})
 	if err != nil {
 		t.Fatalf("a warning must not fail the apply: %v", err)
 	}
@@ -228,10 +230,10 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 
 func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
 	m := repoOf(t, map[string]string{"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n"), "go.mod": goModText})
-	_, err := run(m, "v", func(defs []parse.Definition) (connect.Graph, []diag.Diagnostic) {
-		g, ds := connect.Resolve(defs)
+	_, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
+		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, Summary: "w"})
-	})
+	}, naming.Default{})
 	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }
 

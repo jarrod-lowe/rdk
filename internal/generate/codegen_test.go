@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -95,7 +96,7 @@ func lambdaDef(name, in, out string) parse.Definition {
 }
 
 func TestBuildGeneratesLambdaCode(t *testing.T) {
-	set, err := Build([]parse.Definition{lambdaDef("thumbnailer", "ResizeRequest", "ResizeResult")}, connect.Graph{}, Context{ModulePath: "example.com/m"})
+	set, err := Build([]parse.Definition{lambdaDef("thumbnailer", "ResizeRequest", "ResizeResult")}, connect.Graph{}, naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestBuildTwoLambdasShareTheRuntimeAndAreOrderIndependent(t *testing.T) {
 	ctx := Context{ModulePath: "example.com/m"}
 	var trees []map[string]string
 	for _, defs := range [][]parse.Definition{{a, b}, {b, a}} {
-		set, err := Build(defs, connect.Graph{}, ctx)
+		set, err := Build(defs, connect.Graph{}, naming.Table{}, ctx)
 		if err != nil {
 			t.Fatalf("build: %v", err)
 		}
@@ -143,7 +144,7 @@ func TestBuildTwoLambdasShareTheRuntimeAndAreOrderIndependent(t *testing.T) {
 }
 
 func TestBuildWithoutModulePathFailsForCodeGeneratingKind(t *testing.T) {
-	_, err := Build([]parse.Definition{lambdaDef("x", "In", "Out")}, connect.Graph{}, Context{})
+	_, err := Build([]parse.Definition{lambdaDef("x", "In", "Out")}, connect.Graph{}, naming.Table{}, Context{})
 	if err == nil {
 		t.Fatal("want an error: a lambda cannot be generated without a module path")
 	}

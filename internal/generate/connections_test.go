@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
@@ -25,7 +26,7 @@ func connectedDefs() []parse.Definition {
 
 func resolved(t *testing.T, defs []parse.Definition) connect.Graph {
 	t.Helper()
-	g, ds := connect.Resolve(defs)
+	g, ds := connect.Resolve(defs, connect.Names{})
 	if err := connect.Error(ds); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -34,7 +35,7 @@ func resolved(t *testing.T, defs []parse.Definition) connect.Graph {
 
 func mainTF(t *testing.T, defs []parse.Definition) map[string]any {
 	t.Helper()
-	set, err := Build(defs, resolved(t, defs), Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestMergeInputsRefusesToOverwrite(t *testing.T) {
 func TestBuildRefusesAConsumerWhoseConnectionsAreMissingFromTheGraph(t *testing.T) {
 	// Connections declared but an empty graph: dropping them silently would
 	// generate a Lambda with no IAM, so it is an internal error.
-	_, err := Build(connectedDefs(), connect.Graph{}, Context{ModulePath: "example.com/m"})
+	_, err := Build(connectedDefs(), connect.Graph{}, naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "thumbnailer") || !strings.Contains(err.Error(), "internal error") {
 		t.Fatalf("err = %v, want an internal error naming the definition", err)
 	}

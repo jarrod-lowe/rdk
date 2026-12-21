@@ -3,6 +3,9 @@ package generate
 import (
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
 func buildReadme(t *testing.T, withConnections bool) string {
@@ -11,16 +14,32 @@ func buildReadme(t *testing.T, withConnections bool) string {
 	if !withConnections {
 		defs = defs[:3] // config and the two buckets: no consumer
 	}
-	set, err := Build(defs, resolved(t, defs), Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return read(t, materialize(t, set), "rdk-managed/README.md")
 }
 
-func TestReadmeUnchangedWithoutConnections(t *testing.T) {
-	if got := buildReadme(t, false); got != readme {
-		t.Errorf("README changed without connections:\n%s", got)
+// noEnvironments is the Environments section of a repo that has none.
+const noEnvironmentsText = `
+## Environments
+
+No environment is defined. Add one as ` + "`rdk/<name>.yaml`" + `, for example:
+
+` + "```yaml" + `
+kind: environment
+name: dev
+description: Development
+type: development
+account: "123456789012"
+region: ap-southeast-2
+` + "```" + `
+`
+
+func TestReadmeWithoutConnectionsOrEnvironments(t *testing.T) {
+	if got, want := buildReadme(t, false), readme+noEnvironmentsText; got != want {
+		t.Errorf("README:\n got: %q\nwant: %q", got, want)
 	}
 }
 
@@ -57,8 +76,110 @@ Connects to:
   - Settings: ` + "`profile: read-only`" + `
   - Receives: ` + "`PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`" + `
 `
-	if rest := strings.TrimPrefix(got, readme); rest != want {
+	if rest := strings.TrimPrefix(got, readme+noEnvironmentsText); rest != want {
 		t.Errorf("connections section:\n got: %q\nwant: %q", rest, want)
+	}
+}
+
+func readmeFor(t *testing.T, defs []parse.Definition, table naming.Table) string {
+	t.Helper()
+	set, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return read(t, materialize(t, set), "rdk-managed/README.md")
+}
+
+func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
+	stage := envDef("stage", "stage")
+	stage.Attrs["description"] = "Pre-production"
+	got := readmeFor(t, namedDefs(stage, envDef("dev", "development")), tableFor("dev", "stage"))
+	want := `
+## Environments
+
+### dev
+
+- Type: development
+- Account: ` + "`123456789012`" + `
+- Region: ` + "`ap-southeast-2`" + `
+- Description: dev
+
+### stage
+
+- Type: stage
+- Account: ` + "`123456789012`" + `
+- Region: ` + "`ap-southeast-2`" + `
+- Description: Pre-production
+
+## Physical names
+
+### photos
+
+- dev
+  - bucket: ` + "`demo-dev-photos-123456789012`" + `
+- stage
+  - bucket: ` + "`demo-stage-photos-123456789012`" + `
+
+### thumbnailer
+
+- dev
+  - function: ` + "`demo-dev-thumbnailer`" + `
+  - execution role: ` + "`demo-dev-thumbnailer`" + `
+  - log group: ` + "`/demo/dev/thumbnailer`" + `
+- stage
+  - function: ` + "`demo-stage-thumbnailer`" + `
+  - execution role: ` + "`demo-stage-thumbnailer`" + `
+  - log group: ` + "`/demo/stage/thumbnailer`" + `
+
+## Deploying by hand
+
+Until the generated pipeline exists, deploy each environment yourself from
+` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
+credentials for that environment's account: the provider refuses any other.
+
+Terraform keeps its state under ` + "`.rdk/state/`" + ` at the repository root, outside
+` + "`rdk-managed/`" + ` (so ` + "`rdk apply`" + ` never deletes it) and out of git. Each environment
+is a workspace named for it, and the plan fails in any other. An S3 backend
+replaces this once bootstrap exists.
+
+Run ` + "`terraform init`" + ` again after every ` + "`rdk apply`" + `: it replaces
+` + "`rdk-managed/`" + `, including Terraform's ` + "`.terraform`" + ` directory and the
+workspace it had selected.
+
+` + "```sh" + `
+terraform init
+
+# dev
+terraform workspace select -or-create dev
+terraform apply -var-file=environments/dev.tfvars.json
+
+# stage
+terraform workspace select -or-create stage
+terraform apply -var-file=environments/stage.tfvars.json
+` + "```" + `
+`
+	if rest := strings.TrimPrefix(got, readme); rest != want {
+		t.Errorf("README:\n got: %q\nwant: %q", rest, want)
+	}
+}
+
+// Names are listed in the order the kind declared them (function, execution
+// role, log group), not alphabetically by module input.
+
+// An environment with no named resource still appears; with one environment
+// the listing is the same shape, and no resource section appears when nothing
+// has a name.
+func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		envDef("dev", "development"),
+	}
+	got := readmeFor(t, defs, naming.Table{})
+	if !strings.Contains(got, "### dev\n") || strings.Contains(got, "## Physical names") {
+		t.Errorf("README:\n%s", got)
+	}
+	if !strings.Contains(got, "terraform workspace select -or-create dev") || strings.Contains(got, "No environment is defined") {
+		t.Errorf("README:\n%s", got)
 	}
 }
 
@@ -97,5 +218,18 @@ func TestSettingTextRendersMapsAndListsDeterministically(t *testing.T) {
 		if strings.ContainsAny(settingText(c.in), "\r\n") {
 			t.Errorf("%s: output holds a raw newline", name)
 		}
+	}
+}
+
+// A description is the author's prose, shown beside Markdown the generator
+// writes: characters that would start emphasis, code, links or HTML are
+// escaped, and it still reads as plain text.
+func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
+	dev := envDef("dev", "development")
+	dev.Attrs["description"] = "Uses *bold*, `code`, <b> and [a](b) with_underscores\\"
+	got := readmeFor(t, namedDefs(dev), tableFor("dev"))
+	want := "- Description: Uses \\*bold\\*, \\`code\\`, \\<b\\> and \\[a\\](b) with\\_underscores\\\\\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("README lacks %q:\n%s", want, got)
 	}
 }

@@ -7,8 +7,10 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -40,7 +42,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "An S3 bucket with safe defaults (public access blocked).",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
-				Description: "Resource name; becomes the bucket name until naming policy lands, and the Terraform module label always.",
+				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
 				Example:     "assets"},
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this bucket is for; feeds generated documentation.",
@@ -53,16 +55,45 @@ func (Kind) Schema() schema.Kind {
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity
-// today (every attr is a module input); it is the home for future structured
-// transforms (e.g. S3 lifecycle rules). It returns a fresh map so callers never
-// alias the definition's attrs. The error return is always nil today but is
-// kept deliberately and must be checked by callers.
+// today (every attr is a module input) except name, which the root module
+// fills from the naming policy's answer (kind.Named). It is the home for
+// future structured transforms (e.g. S3 lifecycle rules). It returns a fresh
+// map so callers never alias the definition's attrs. The error return is
+// always nil today but is kept deliberately and must be checked by callers.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
-		inputs[k] = v
+		if k != "name" {
+			inputs[k] = v
+		}
 	}
 	return inputs, nil
+}
+
+// Affixes S3 reserves, so a bucket may not start or end with them. The
+// Flat grammar already forbids those with a doubled dash (xn--, --ol-s3,
+// --x-s3, --table-s3), which are listed anyway so the shape states AWS's rule
+// in full. "-an" marks the account regional namespace (docs/backlog.md).
+var reservedAffixes = []naming.Affix{
+	{Prefix: true, Text: "xn--"}, {Prefix: true, Text: "sthree-"}, {Prefix: true, Text: "amzn-s3-demo-"},
+	{Text: "-s3alias"}, {Text: "--ol-s3"}, {Text: "--x-s3"}, {Text: "--table-s3"}, {Text: "-an"},
+}
+
+// NameInputs lists the inputs NameNeeds fills.
+func (Kind) NameInputs() []string { return []string{"name"} }
+
+// NameNeeds is the bucket's name: global, because bucket names are unique
+// across every AWS account, 3 to 63 characters, and without S3's reserved
+// affixes.
+func (Kind) NameNeeds(_ map[string]any, _ naming.Environment) ([]naming.Need, error) {
+	ns, err := naming.AWS("s3-bucket")
+	if err != nil {
+		return nil, err
+	}
+	return []naming.Need{{
+		Input: "name", Label: "bucket", Namespace: ns,
+		Shape: naming.NameShape{Style: naming.Flat, Global: true, MinLength: minBucketName, MaxLength: 63, Forbidden: slices.Clone(reservedAffixes)},
+	}}, nil
 }
 
 const (
@@ -94,7 +125,7 @@ func (Kind) Offer() offer.Offer {
 // and ARN as <TARGET>_BUCKET_NAME and <TARGET>_BUCKET_ARN. There is one
 // statement per resource shape (the objects, then the bucket itself) so the
 // result is stable and readable.
-func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error) {
+func (Kind) Effects(target string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	profile, _ := settings["profile"].(string)
 	var objectActions []string
 	var canList bool
@@ -114,22 +145,42 @@ func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.
 	}
 	if offer.Has(consumer, offer.KeyValue) {
 		prefix := strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_BUCKET_"
+		nameLen, arnLen := valueLengths(names)
 		effects = append(effects,
-			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), offer.Exactly(len(target))),
-			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), offer.Between(len(shortestARNPrefix)+len(target), len(longestARNPrefix)+len(target))),
+			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), nameLen),
+			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), arnLen),
 		)
 	}
 	return effects, nil
 }
 
-// Value lengths, in bytes. The bucket is named after its definition today (the
-// module sets bucket = var.name), so its name is exactly len(target) bytes;
-// when naming policy lands the offer will compute the length from the composed
-// name instead. The ARN is a partition prefix plus the name, and the prefix
-// varies by partition, from "arn:aws:s3:::" (13 bytes) to
-// "arn:aws-us-gov:s3:::" (20), so the bounds hold in every partition rdk might
-// one day target.
+// valueLengths are the lengths, in bytes, of the bucket's name and ARN as the
+// consumer receives them. The name is what the naming policy chose, one per
+// environment, so its length ranges from the shortest to the longest of
+// names. The ARN is a partition prefix plus the name, and the prefix varies
+// by partition, from "arn:aws:s3:::" (13 bytes) to "arn:aws-us-gov:s3:::"
+// (20), so the bounds hold in every partition rdk might one day target.
+//
+// An empty entry in names is an environment where the name could not be
+// chosen, and no environment at all means the policy is opaque. Either way
+// nothing is known about the longest name, and the shortest is only what the
+// bucket shape allows (an opaque policy may abbreviate): both lengths have a
+// lower bound only, and the consumer's size check warns that it cannot be sure
+// rather than guessing.
+func valueLengths(names []string) (name, arn offer.Length) {
+	if len(names) == 0 || slices.Contains(names, "") {
+		return offer.AtLeast(minBucketName), offer.AtLeast(len(shortestARNPrefix) + minBucketName)
+	}
+	shortest, longest := len(names[0]), len(names[0])
+	for _, n := range names {
+		shortest, longest = min(shortest, len(n)), max(longest, len(n))
+	}
+	return offer.Between(shortest, longest), offer.Between(len(shortestARNPrefix)+shortest, len(longestARNPrefix)+longest)
+}
+
 const (
+	// minBucketName is S3's minimum bucket name length, the shape's MinLength.
+	minBucketName     = 3
 	shortestARNPrefix = "arn:aws:s3:::"
 	longestARNPrefix  = "arn:aws-us-gov:s3:::"
 )

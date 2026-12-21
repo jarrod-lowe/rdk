@@ -1,9 +1,28 @@
 {
   "terraform": {
+    "required_version": "\u003e= 1.4",
+    "backend": {
+      "local": {
+        "path": "../../.rdk/state/default.tfstate",
+        "workspace_dir": "../../.rdk/state"
+      }
+    },
     "required_providers": {
       "aws": {
         "source": "hashicorp/aws",
         "version": "~\u003e 6.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
       }
     }
   },
@@ -16,8 +35,9 @@
         "ZEBRA_PHOTOS_BUCKET_NAME": "${module.zebra-photos.name}"
       },
       "description": "Archives photos and writes logs",
+      "log_group_name": "${var.names[\"archiver\"][\"log_group_name\"]}",
       "memory_mb": 128,
-      "name": "archiver",
+      "name": "${var.names[\"archiver\"][\"name\"]}",
       "policy_statements": [
         {
           "actions": [
@@ -59,18 +79,19 @@
           ]
         }
       ],
+      "role_name": "${var.names[\"archiver\"][\"role_name\"]}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/archiver.zip"
     },
     "yak-logs": {
       "description": "Archiver logs",
-      "name": "yak-logs",
+      "name": "${var.names[\"yak-logs\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     },
     "zebra-photos": {
       "description": "Photos to archive",
-      "name": "zebra-photos",
+      "name": "${var.names[\"zebra-photos\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     }
   }

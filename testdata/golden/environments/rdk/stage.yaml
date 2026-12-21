@@ -1,0 +1,6 @@
+kind: environment
+name: stage
+description: Pre-production
+type: stage
+account: "123456789012"
+region: ap-southeast-2

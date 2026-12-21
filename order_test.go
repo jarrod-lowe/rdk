@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -47,6 +48,15 @@ func shuffleSeed(t *testing.T) uint64 {
 	}
 	t.Logf("shuffle seed %d (reproduce with %s=%d)", seed, shuffleSeedEnv, seed)
 	return seed
+}
+
+// connectNames is what apply gives the resolver.
+func connectNames(defs []parse.Definition, table naming.Table) connect.Names {
+	var envs []string
+	for _, e := range generate.Environments(defs) {
+		envs = append(envs, e.Name)
+	}
+	return connect.Names{Table: table, Environments: envs}
 }
 
 func lambdaYAML(name string, conns string) string {
@@ -100,6 +110,8 @@ func goldenConnections(t *testing.T) map[string]string {
 type outcome struct {
 	files       map[string]string // every file Build produces, managed and seeds
 	diagnostics []string          // errors then warnings, in Resolve's order
+	names       []string          // the naming table, one line per name
+	nameDiags   []string          // naming diagnostics, in NameTable's order
 	warnings    []string
 	buildErr    string
 }
@@ -111,7 +123,18 @@ func render(d diag.Diagnostic) string {
 func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 	t.Helper()
 	var o outcome
-	graph, ds := connect.Resolve(defs)
+	table, nds := apply.NameTable(defs, naming.Default{})
+	for _, d := range nds {
+		o.nameDiags = append(o.nameDiags, render(d))
+	}
+	for _, e := range table.Environments() {
+		for _, r := range table.Resources(e) {
+			for _, it := range table.Names(e, r) {
+				o.names = append(o.names, fmt.Sprintf("%s/%s/%s (%s) = %s", e, r, it.Input, it.Label, it.Name))
+			}
+		}
+	}
+	graph, ds := connect.Resolve(defs, connectNames(defs, table))
 	for _, d := range ds {
 		o.diagnostics = append(o.diagnostics, render(d))
 	}
@@ -122,7 +145,7 @@ func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 	if !build {
 		return o
 	}
-	set, err := generate.Build(defs, graph, generate.Context{ModulePath: "example.com/golden"})
+	set, err := generate.Build(defs, graph, table, generate.Context{ModulePath: "example.com/golden"})
 	if err != nil {
 		o.buildErr = err.Error()
 		return o
@@ -155,7 +178,8 @@ func firstDifference(want, got outcome) string {
 	for _, c := range []struct {
 		what      string
 		want, got []string
-	}{{"diagnostics", want.diagnostics, got.diagnostics}, {"warnings", want.warnings, got.warnings}} {
+	}{{"diagnostics", want.diagnostics, got.diagnostics}, {"warnings", want.warnings, got.warnings},
+		{"names", want.names, got.names}, {"naming diagnostics", want.nameDiags, got.nameDiags}} {
 		if len(c.want) != len(c.got) {
 			return fmt.Sprintf("%s: %d want, %d got\n want %q\n  got %q", c.what, len(c.want), len(c.got), c.want, c.got)
 		}
@@ -216,16 +240,32 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	files["ingest.yaml"] = lambdaYAML("ingest", "  photos: [{ profile: write-only }]\n  uploads: [{}]\n")
 	files["reporter.yaml"] = lambdaYAML("reporter", "  archive: [{ profile: read-only }]\n  uploads: [{ profile: read-only }]\n")
 	files["uploads.yaml"] = bucketYAML("uploads")
+	files["dev.yaml"] = envYAML("dev", "development", "123456789012")
+	files["stage.yaml"] = envYAML("stage", "stage", "123456789012")
 	defs := parseSet(t, files)
 
 	want := assertOrderIndependent(t, defs, true)
+	// Two environments, and names asked for in both.
+	if len(want.names) == 0 || len(want.nameDiags) != 0 {
+		t.Fatalf("names %d, naming diagnostics %q", len(want.names), want.nameDiags)
+	}
+
+	// The shuffle compares every generated file, so the variables files are
+	// covered; check they exist and hold names.
+	for _, env := range []string{"dev", "stage"} {
+		f := want.files["rdk-managed/terraform/environments/"+env+".tfvars.json"]
+		if !strings.Contains(f, `"zzz-bucket"`) || !strings.Contains(f, `"log_group_name"`) {
+			t.Errorf("the %s variables file is missing or lacks names:\n%s", env, f)
+		}
+	}
 
 	// The set must really exercise what it claims to: if these stop holding
 	// the shuffle proves less than it appears to.
 	if len(want.diagnostics) != 0 {
 		t.Fatalf("the success set has diagnostics: %q", want.diagnostics)
 	}
-	graph, _ := connect.Resolve(defs)
+	table, _ := apply.NameTable(defs, naming.Default{})
+	graph, _ := connect.Resolve(defs, connectNames(defs, table))
 	archive, _ := graph.Node("archive")
 	if len(archive.In) != 3 { // thumbnailer, aaa-first, reporter
 		t.Errorf("archive is connected from %d consumers, want 3", len(archive.In))
@@ -262,5 +302,36 @@ func TestConnectionErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 	}
 	if len(want.diagnostics) < 7 {
 		t.Errorf("only %d diagnostics, want at least 7:\n%s", len(want.diagnostics), joined)
+	}
+}
+
+func envYAML(name, typ, account string) string {
+	return fmt.Sprintf("kind: environment\nname: %s\ndescription: %s\ntype: %s\naccount: \"%s\"\nregion: ap-southeast-2\n", name, name, typ, account)
+}
+
+func TestNamingErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
+	files := map[string]string{
+		"config.yaml":  "kind: config\nname: demo\n",
+		"dev.yaml":     envYAML("dev", "development", "123456789012"),
+		"dev-eu.yaml":  envYAML("dev-eu", "development", "123456789012"),
+		"sandbox.yaml": envYAML("sandbox", "development", "123456789012"),
+		// dev + eu-photos and dev-eu + photos are both demo-dev-eu-photos-<account>.
+		"eu-photos.yaml": bucketYAML("eu-photos"),
+		"photos.yaml":    bucketYAML("photos"),
+		// 40 characters: fits in dev (62) and not in sandbox (66) or dev-eu (65).
+		"long.yaml":  bucketYAML(strings.Repeat("x", 40)),
+		"fine.yaml":  lambdaYAML("fine", ""),
+		"other.yaml": bucketYAML("other"),
+	}
+	defs := parseSet(t, files)
+	want := assertOrderIndependent(t, defs, false)
+	joined := strings.Join(want.nameDiags, "\n")
+	for _, code := range []string{diag.CodeNameClash, diag.CodeNameNotPossible} {
+		if !strings.Contains(joined, "code="+code) {
+			t.Errorf("the error set produces no %s diagnostic:\n%s", code, joined)
+		}
+	}
+	if len(want.nameDiags) < 3 {
+		t.Errorf("only %d naming diagnostics, want at least 3:\n%s", len(want.nameDiags), joined)
 	}
 }

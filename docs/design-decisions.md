@@ -338,6 +338,10 @@ explainability, because each layer announces itself.
   mechanism; setting-level pins are the exception for when rdk *does* move
   everyone to a new module version but must preserve one specific legacy value).
   Do not build both without settling this.
+- **Resolved (2026-12-22): provider naming rules.** The naming policy now
+  owns physical names and checks each kind's provider rules in every
+  environment (`docs/superpowers/specs/2026-12-22-environments-naming-design.md`).
+  The original note follows.
 - **Provider naming rules are unvalidated until the policy exists.** A
   definition's `name` must be lowercase ASCII letters, digits and dashes,
   starting with a letter and not ending with a dash (it becomes the module
@@ -487,6 +491,10 @@ channels**, none of which change what resources exist:
   key-values so flags and selectors can resolve, and so `wl1-stage` and
   `wl1-prod` can share variant branding without repetition. Minimal proposal:
   **type + labels/values**; the exact shape is the open sub-decision (was Q2).
+  **Partly resolved (2026-12-22):** environments are declared as
+  `kind: environment` definitions with a closed type (`development`, `stage`,
+  `production`); labels and per-environment values wait for flags and
+  selectors, which need them.
 
 ## DD-10 — Pipeline escape hatch: generated pipeline calls user-owned hooks
 
@@ -572,8 +580,14 @@ PRs, each independently valuable and de-risking the next. Proposed order:
    `profile: read-only | write-only | read-write`, and a Lambda receives the
    IAM policy and its bucket names and ARNs as environment variables, with its
    whole environment checked against Lambda's 4 KB quota. Resource and project
-   names became lowercase letters, digits and dashes. Naming policy and
-   environments remain.
+   names became lowercase letters, digits and dashes.
+   **Second slice delivered: environments and the naming policy.** Environments
+   are `kind: environment` definitions (name, type, account, region). Kinds ask
+   a naming policy for every physical name, describing its shape and the
+   namespace it must be unique in; the default policy builds
+   `<project>-<env>-<resource>` (plus the account for globally unique names)
+   and checks every name in every environment. One Terraform root takes a
+   generated variables file per environment. **Step 3 is complete.**
 4. **Deployment:** generated GitHub Actions pipeline (DD-8) + bootstrap path +
    pipeline hooks (DD-10). Now stage→prod with gating works hands-off.
 5. **Breadth:** DynamoDB, then CloudFront (last — most complex connections:
@@ -786,7 +800,7 @@ user's, and apply may not write to or delete it.
 | --- | --- | --- | --- |
 | `rdk/` | the user | yes | definitions; rdk reads them, and seeds `config.yaml` once (DD-3) |
 | `rdk-managed/` | rdk | yes | deleted and wholly regenerated every apply |
-| `.rdk/` | rdk | no | scratch for the materialize swap; carries its own `.gitignore` of `*`, so git never sees it |
+| `.rdk/` | rdk | no | scratch for the materialize swap, and `state/`, where hand-run Terraform keeps its state until the S3 backend (DD-15) replaces it; carries its own `.gitignore` of `*`, so git never sees it |
 
 `.rdk/` earns its place by holding no state that is ever *read back*: `new/` is
 cleared at the start of every apply, and `old/` is cleared whenever a tree is
@@ -794,7 +808,9 @@ about to be renamed onto that name. Neither is ever inspected, parsed, or
 promoted — the contents of a previous run can only be deleted, never trusted.
 That is what lets rdk clear it without validating it first: it is rdk's working
 space, not rdk's memory, and the manifest above remains rdk's only cross-apply
-state. (`old/` is deliberately *not* cleared when the managed dir is absent,
+state. (`.rdk/state/` is the exception in kind, not in rule: it is Terraform's, not
+rdk's. rdk never reads, clears or writes it; apply only refuses to run while
+state sits in `rdk-managed/`, where it would be deleted.) (`old/` is deliberately *not* cleared when the managed dir is absent,
 since the name is not needed then and clearing it would destroy the only local
 copy of the previous tree after a failed publish. Not reading it and not
 needlessly deleting it are different properties; only the first is load-bearing.) It has to be a directory

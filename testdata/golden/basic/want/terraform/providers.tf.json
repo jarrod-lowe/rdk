@@ -1,0 +1,10 @@
+{
+  "provider": {
+    "aws": {
+      "allowed_account_ids": [
+        "${var.environment.account}"
+      ],
+      "region": "${var.environment.region}"
+    }
+  }
+}

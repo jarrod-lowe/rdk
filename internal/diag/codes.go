@@ -37,6 +37,7 @@ const (
 	CodePublishFailed      = "publish-failed"
 	CodeScratchNotRemoved  = "scratch-not-removed"
 	CodeScratchTarget      = "scratch-target"
+	CodeStateInManagedDir  = "state-in-managed-dir"
 	CodeUnsafePath         = "unsafe-path"
 	CodeSeedNotAFile       = "seed-not-a-file"
 	CodeSeedFailed         = "seed-failed"
@@ -77,6 +78,11 @@ const (
 	CodeConnectionBadKey            = "connection-bad-key"
 	CodeEnvironmentTooLarge         = "environment-too-large"
 	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
+	CodeFieldBadFormat              = "field-bad-format"
+	CodeNumberNotString             = "number-not-string"
+	CodeNoEnvironments              = "no-environments"
+	CodeNameNotPossible             = "name-not-possible"
+	CodeNameClash                   = "name-clash"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -90,7 +96,7 @@ var all = []string{
 	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeMachineFile,
 	CodeReadDefsDir,
 	CodeReadFile, CodeGitInit, CodeGitUnusable, CodeWriteManagedDir, CodePublishFailed,
-	CodeScratchNotRemoved, CodeScratchTarget, CodeUnsafePath, CodeSeedNotAFile, CodeSeedFailed,
+	CodeScratchNotRemoved, CodeScratchTarget, CodeStateInManagedDir, CodeUnsafePath, CodeSeedNotAFile, CodeSeedFailed,
 	CodeInterrupted,
 	CodeApplyComplete, CodeInitComplete,
 	CodeVersion, CodeInternal, CodeInvalidFlag,
@@ -102,6 +108,8 @@ var all = []string{
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
+	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
+	CodeNameNotPossible, CodeNameClash,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -109,7 +117,7 @@ var all = []string{
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
-	CodeEnvironmentSizeUnchecked: true,
+	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

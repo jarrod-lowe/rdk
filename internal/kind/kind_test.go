@@ -103,3 +103,28 @@ func TestOnlyLambdaGeneratesCode(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentIsAKindNotAResource(t *testing.T) {
+	k, ok := Lookup("environment")
+	if !ok {
+		t.Fatal("environment is not registered")
+	}
+	if _, ok := k.(Resource); ok {
+		t.Error("environment must not implement Resource: it has no module")
+	}
+	if _, ok := k.(Consumer); ok {
+		t.Error("environment must not implement Consumer")
+	}
+	if _, ok := k.(Offerer); ok {
+		t.Error("environment must not implement Offerer")
+	}
+}
+
+func TestOnlyLambdaAndBucketAreNamed(t *testing.T) {
+	for _, k := range All() {
+		_, isNamed := k.(Named)
+		if want := k.Name() == "lambda" || k.Name() == "s3-bucket"; isNamed != want {
+			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
+		}
+	}
+}

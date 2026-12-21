@@ -8,6 +8,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
@@ -28,12 +29,43 @@ const sourceKey = "source"
 // so the struct tags are the schema, not decoration.
 type tfRoot struct {
 	Terraform tfSettings            `json:"terraform"`
+	Resource  map[string]any        `json:"resource"`
 	Module    map[string]moduleCall `json:"module"`
 }
 
 // tfSettings is the `terraform` block.
 type tfSettings struct {
+	// RequiredVersion is 1.4 for `terraform workspace select -or-create`.
+	RequiredVersion   string                         `json:"required_version"`
+	Backend           map[string]map[string]string   `json:"backend"`
 	RequiredProviders map[string]providerRequirement `json:"required_providers"`
+}
+
+// localBackend keeps hand-run state under .rdk/state, outside rdk-managed/
+// (which every apply replaces) and unseen by git (.rdk/ ignores itself).
+// Terraform resolves the paths against the directory it runs in,
+// rdk-managed/terraform, hence the two levels up; each workspace's state is
+// then .rdk/state/<workspace>/terraform.tfstate. The S3 backend written by
+// bootstrap replaces this (DD-15).
+func localBackend() map[string]map[string]string {
+	return map[string]map[string]string{"local": {
+		"path":          "../../.rdk/state/default.tfstate",
+		"workspace_dir": "../../.rdk/state",
+	}}
+}
+
+// workspaceGuard is a resource whose only job is its precondition: the
+// workspace must be named for the environment whose variables file is in use,
+// or state for one environment would be written under another's name. A
+// precondition fails the plan; a check block would only warn.
+func workspaceGuard() map[string]any {
+	return map[string]any{"terraform_data": map[string]any{"workspace_guard": map[string]any{
+		"lifecycle": map[string]any{"precondition": map[string]any{
+			"condition": "${terraform.workspace == var.environment.name}",
+			"error_message": "The Terraform workspace must be named for the environment: select it with " +
+				"`terraform workspace select -or-create <environment>` and pass the matching -var-file=environments/<environment>.tfvars.json.",
+		}},
+	}}}
 }
 
 // providerRequirement is one entry of `required_providers`.
@@ -109,6 +141,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 				}
 			}
 		}
+		if n, isNamed := namedKind(d); isNamed {
+			if inputs, err = withNameInputs(d.File, d.Name, inputs, n.NameInputs()); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		call, err := newModuleCall("./modules/"+d.Kind, inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
@@ -117,12 +154,25 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 	}
 	return tfRoot{
 		Terraform: tfSettings{
+			RequiredVersion: ">= 1.4",
+			Backend:         localBackend(),
 			RequiredProviders: map[string]providerRequirement{
 				"aws": {Source: awsProviderSource, Version: awsProviderVersion},
 			},
 		},
-		Module: modules,
+		Resource: workspaceGuard(),
+		Module:   modules,
 	}, nil
+}
+
+// namedKind returns d's kind as a Named, if it is one.
+func namedKind(d parse.Definition) (kind.Named, bool) {
+	k, ok := kind.Lookup(d.Kind)
+	if !ok {
+		return nil, false
+	}
+	n, ok := k.(kind.Named)
+	return n, ok
 }
 
 // consumer returns d's kind as a Consumer, if it is one.
@@ -151,4 +201,87 @@ func mergeInputs(file, name string, base, extra map[string]any) (map[string]any,
 		out[k] = extra[k]
 	}
 	return out, nil
+}
+
+// withNameInputs adds, for each name input of a Named kind, a reference to the
+// names variable: ${var.names["<resource>"]["<input>"]}. The reference is the
+// same in every environment; only the variables file differs. A key the kind's
+// ModuleCall already sets is an rdk bug, so it is an error and not an
+// overwrite either way. base is not modified.
+func withNameInputs(file, name string, base map[string]any, inputs []string) (map[string]any, error) {
+	extra := make(map[string]any, len(inputs))
+	for _, in := range inputs {
+		extra[in] = fmt.Sprintf("${var.names[%q][%q]}", name, in)
+	}
+	out := make(map[string]any, len(base)+len(extra))
+	maps.Copy(out, base)
+	for _, k := range slices.Sorted(maps.Keys(extra)) {
+		if _, clash := out[k]; clash {
+			return nil, fmt.Errorf("%s: internal error: name input %q for %q is also a module input the kind sets itself", file, k, name)
+		}
+		out[k] = extra[k]
+	}
+	return out, nil
+}
+
+// variablesDoc is variables.tf.json: the two variables every environment's
+// variables file fills. The environment's fields are typed so a hand-edited
+// file with a missing field fails at plan time, not mid-apply.
+func variablesDoc() map[string]any {
+	return map[string]any{"variable": map[string]any{
+		"environment": map[string]any{
+			"type":        "object({name=string,type=string,account=string,region=string})",
+			"description": "The environment this stack is deployed to, from the file for it in environments/. The provider refuses any other account.",
+		},
+		"names": map[string]any{
+			"type":        "map(map(string))",
+			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up.",
+		},
+	}}
+}
+
+// providersDoc is providers.tf.json. Region and allowed account come from the
+// environment, so applying one environment's file with another account's
+// credentials fails before any change.
+func providersDoc() map[string]any {
+	return map[string]any{"provider": map[string]any{
+		"aws": map[string]any{
+			"region":              "${var.environment.region}",
+			"allowed_account_ids": []string{"${var.environment.account}"},
+		},
+	}}
+}
+
+// checkNames confirms that every Named resource has every name input it
+// declares in env. Apply stops on any naming error first, so a gap here is an
+// rdk bug; refusing is better than a variables file that deploys an empty name.
+func checkNames(defs []parse.Definition, env naming.Environment, names naming.Table) error {
+	for _, d := range defs {
+		n, ok := namedKind(d)
+		if !ok {
+			continue
+		}
+		for _, in := range n.NameInputs() {
+			if _, have := names.Get(env.Name, d.Name, in); !have {
+				return fmt.Errorf("%s: internal error: no name for input %q of %q in environment %q", d.File, in, d.Name, env.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// tfvarsDoc is one environment's variables file.
+func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
+	byResource := map[string]any{}
+	for _, r := range names.Resources(env.Name) {
+		byInput := map[string]string{}
+		for _, it := range names.Names(env.Name, r) {
+			byInput[it.Input] = it.Name
+		}
+		byResource[r] = byInput
+	}
+	return map[string]any{
+		"environment": map[string]string{"name": env.Name, "type": env.Type, "account": env.Account, "region": env.Region},
+		"names":       byResource,
+	}
 }

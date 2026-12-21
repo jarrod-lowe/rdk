@@ -1,6 +1,16 @@
 variable "name" {
   type        = string
-  description = "Function name."
+  description = "Function name, as chosen by the naming policy."
+}
+
+variable "role_name" {
+  type        = string
+  description = "Name of the function's execution role, as chosen by the naming policy."
+}
+
+variable "log_group_name" {
+  type        = string
+  description = "Name of the function's CloudWatch log group, as chosen by the naming policy. Lambda writes to the group named by logging_config, so it need not be /aws/lambda/<function>."
 }
 
 variable "description" {

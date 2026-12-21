@@ -4,6 +4,5 @@ Everything in this directory is deleted and rewritten by `rdk apply`.
 Edit the definitions in `rdk/` instead.
 
 If you have Lambdas, build them before deploying: run
-`go run ./rdk-managed/build` from anywhere in the module, then
-`terraform apply` in `rdk-managed/terraform`. The `build/` directory holds
-the program's source files, and is generated too.
+`go run ./rdk-managed/build` from anywhere in the module. The `build/`
+directory holds the program's source files, and is generated too.

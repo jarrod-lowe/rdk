@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -56,7 +57,7 @@ func (Kind) Schema() schema.Kind {
 		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
-				Description: "Resource name; becomes the function name until naming policy lands, and the Terraform module label always.",
+				Description: "Resource name; the naming policy builds the physical function, role and log group names from it, and it is the Terraform module label always.",
 				Example:     "thumbnailer"},
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
@@ -75,6 +76,32 @@ func (Kind) Schema() schema.Kind {
 				Example:     "30"},
 		},
 	}
+}
+
+// NameInputs lists the inputs NameNeeds fills.
+func (Kind) NameInputs() []string { return []string{"log_group_name", "name", "role_name"} }
+
+// NameNeeds is the function, its execution role and its log group, in that
+// order. The function and role are Flat names of at most 64 characters (AWS's
+// limit for both); the log group is a path of at most 512. None is global.
+func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
+	fn, err := naming.AWS("lambda-function", env.Account, env.Region)
+	if err != nil {
+		return nil, err
+	}
+	role, err := naming.AWS("iam-role", env.Account)
+	if err != nil {
+		return nil, err
+	}
+	logs, err := naming.AWS("log-group", env.Account, env.Region)
+	if err != nil {
+		return nil, err
+	}
+	return []naming.Need{
+		{Input: "name", Label: "function", Namespace: fn, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}},
+		{Input: "role_name", Label: "execution role", Namespace: role, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}},
+		{Input: "log_group_name", Label: "log group", Namespace: logs, Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}},
+	}, nil
 }
 
 // namePattern is what a lambda name may be. The name is also the function and
@@ -204,9 +231,10 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // directory. path.module, not path.root, so it still points at the same place
 // when that directory is itself used as a child module. It returns a fresh map.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
+	// The logical name, not the physical one: the zip is written by the build
+	// step, which knows nothing of environments.
 	name, _ := attrs["name"].(string)
 	inputs := map[string]any{
-		"name":            name,
 		"description":     attrs["description"],
 		"memory_mb":       defaultMemoryMB,
 		"timeout_seconds": defaultTimeoutSeconds,
@@ -424,7 +452,7 @@ func (Kind) CheckKey(key string) error {
 
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
-var moduleCallInputs = []string{"name", "description", "memory_mb", "timeout_seconds", "zip_path"}
+var moduleCallInputs = []string{"description", "memory_mb", "timeout_seconds", "zip_path"}
 
 // ownEnvironment is the environment variables the definition itself sets.
 //

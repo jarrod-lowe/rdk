@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -42,6 +43,25 @@ type CodeGen interface {
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
 }
 
+// Named is an optional capability of a Resource: the physical names it needs.
+// A kind never builds a name; it states what each must satisfy and the naming
+// policy answers. The spine fills in the project, environment and resource, so
+// a kind never sees the project name.
+type Named interface {
+	Resource
+	// NameInputs lists the module inputs the names fill, sorted. The root
+	// module wires each to the names variable, and that must be the same in
+	// every environment (a module call cannot differ per environment), which
+	// is why it is stated here rather than read off NameNeeds, which needs an
+	// environment and so cannot be asked when none is defined. A test per kind
+	// checks it against NameNeeds.
+	NameInputs() []string
+	// NameNeeds lists the names the kind needs in env. It errors only when
+	// the kind cannot describe a need (a malformed namespace), which is an rdk
+	// bug, not the author's.
+	NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error)
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that
@@ -49,8 +69,17 @@ type CodeGen interface {
 // kind adds connections without touching any consumer.
 //
 // Effects takes the connection's target name, the target's own validated
-// attrs, the connection's validated settings (defaults applied), and the
-// consumer's capabilities. Values the target only knows at apply time are
+// attrs, the connection's validated settings (defaults applied), the target's
+// physical names, and the consumer's capabilities. The names are the target's
+// primary name (its Named input "name") in each environment, sorted, with an
+// empty string for an environment where naming failed (already reported), and
+// an empty list when there are no environments. An empty string means the name
+// is unknown, so the offer reports no maximum length and only the shape's
+// minimum. Only the primary name: an offer
+// describes the values it delivers, and what a kind delivers is that name and
+// values derived from it (an ARN), so its lengths follow from this list; a
+// secondary name (a role, a log group) is not something a connection hands
+// over. Values the target only knows at apply time are
 // offer.RefTo references, not strings.
 //
 // Contract: Effects returns only effects the consumer can receive. The
@@ -61,7 +90,7 @@ type CodeGen interface {
 type Offerer interface {
 	Kind
 	Offer() offer.Offer
-	Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)
+	Effects(target string, targetAttrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error)
 }
 
 // Consumer is an optional capability of a kind: it declares connections to

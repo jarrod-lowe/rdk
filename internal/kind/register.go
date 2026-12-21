@@ -2,6 +2,7 @@ package kind
 
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -12,6 +13,7 @@ import (
 // plus its package.
 var registry, regErr = buildRegistry(
 	config.New(),
+	environment.New(),
 	lambda.New(),
 	s3bucket.New(),
 )

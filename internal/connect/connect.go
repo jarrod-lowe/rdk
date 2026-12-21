@@ -15,6 +15,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -84,13 +85,49 @@ func renderRef(target, output, suffix string) string {
 // Resolve checks every connection in defs against the registered kinds. It
 // reports every problem it finds, not just the first, sorted by file then
 // field; the graph is meaningful only when there are none.
-func Resolve(defs []parse.Definition) (Graph, []diag.Diagnostic) {
-	return resolve(defs, kind.Lookup)
+func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
+	return resolveWith(defs, kind.Lookup, names)
+}
+
+// Names is what resolution needs to know about physical names: the answers,
+// and the environments to read them in. The environments are passed in
+// because the table lists only those that have a name.
+type Names struct {
+	Table        naming.Table
+	Environments []string
+}
+
+// primary is the target's "name" input in each environment, sorted. An
+// environment where the target has no name (naming failed for it) is an empty
+// entry, so the offer knows the list is incomplete. With no environments the
+// list is empty.
+func (n Names) primary(target string) []string {
+	var out []string
+	for _, env := range n.Environments {
+		name, _ := n.Table.Get(env, target, "name")
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// unnamed reports whether the target lacks its name in some environment. The
+// naming error already reports that, so a consumer of such a target does not
+// also warn that its size cannot be checked: the warning would only repeat it.
+// A "will exceed" or "could exceed" error is still reported, since it stands
+// without the missing name.
+func (n Names) unnamed(target string) bool {
+	return slices.Contains(n.primary(target), "")
 }
 
 // resolve is Resolve with the kind lookup passed in, so tests supply fake kinds
 // with no package-level seam.
 func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Graph, []diag.Diagnostic) {
+	return resolveWith(defs, lookup, Names{})
+}
+
+// resolveWith is resolve with the physical names.
+func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) (Graph, []diag.Diagnostic) {
 	byName := map[string]parse.Definition{}
 	var names []string
 	for _, d := range defs {
@@ -124,7 +161,7 @@ func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Gr
 				continue
 			}
 		}
-		links, problems := resolveConsumer(c, byName, names, lookup)
+		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
 		if len(links) == 0 {
 			continue
@@ -155,7 +192,7 @@ func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Gr
 // resolveConsumer resolves one definition's connections, collecting one
 // diagnostic per entry that fails, then looks for key collisions among those
 // that did not.
-func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool)) ([]Link, []diag.Diagnostic) {
+func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool), pn Names) ([]Link, []diag.Diagnostic) {
 	internal := func(field, format string, args ...any) diag.Diagnostic {
 		return diag.Diagnostic{
 			Code: diag.CodeInternal, File: c.File, Field: field,
@@ -174,7 +211,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	var ds []diag.Diagnostic
 	for _, cn := range c.Connections { // sorted by target by parse
 		field := "connections." + cn.Target
-		link, d, bad := resolveEntry(c, cn, field, cons, caps, byName, names, lookup, internal)
+		link, d, bad := resolveEntry(c, cn, field, cons, caps, byName, names, lookup, pn, internal)
 		if bad {
 			ds = append(ds, d)
 			continue
@@ -227,7 +264,14 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 				received = append(received, r.WithSource(l.Target))
 			}
 		}
+		unnamed := false
+		for _, l := range links {
+			unnamed = unnamed || pn.unnamed(l.Target)
+		}
 		for _, fe := range cons.CheckReceived(c.Attrs, received) {
+			if unnamed && fe.Code == diag.CodeEnvironmentSizeUnchecked {
+				continue
+			}
 			if !diag.Known(fe.Code) {
 				ds = append(ds, internal("connections", "kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary))
 				continue
@@ -243,7 +287,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 }
 
 func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons kind.Consumer, caps []offer.Capability,
-	byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool),
+	byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool), pn Names,
 	internal func(field, format string, args ...any) diag.Diagnostic) (Link, diag.Diagnostic, bool) {
 
 	fail := func(d diag.Diagnostic) (Link, diag.Diagnostic, bool) { return Link{}, d, true }
@@ -298,7 +342,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 		}
 		return fail(internal(field+"[0]", "validating settings: %v", err))
 	}
-	effects, err := off.Effects(cn.Target, t.Attrs, settings, caps)
+	effects, err := off.Effects(cn.Target, t.Attrs, settings, pn.primary(cn.Target), caps)
 	if err != nil {
 		return fail(internal(field, "kind %q failed to compute the effects of connecting to %q: %v", t.Kind, cn.Target, err))
 	}

@@ -1,5 +1,12 @@
 {
   "terraform": {
+    "required_version": "\u003e= 1.4",
+    "backend": {
+      "local": {
+        "path": "../../.rdk/state/default.tfstate",
+        "workspace_dir": "../../.rdk/state"
+      }
+    },
     "required_providers": {
       "aws": {
         "source": "hashicorp/aws",
@@ -7,15 +14,27 @@
       }
     }
   },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
   "module": {
     "archive": {
       "description": "Long-term archive",
-      "name": "archive",
+      "name": "${var.names[\"archive\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     },
     "photos": {
       "description": "Original photos",
-      "name": "photos",
+      "name": "${var.names[\"photos\"][\"name\"]}",
       "source": "./modules/s3-bucket"
     },
     "thumbnailer": {
@@ -26,8 +45,9 @@
         "PHOTOS_BUCKET_NAME": "${module.photos.name}"
       },
       "description": "Makes thumbnails of uploaded images",
+      "log_group_name": "${var.names[\"thumbnailer\"][\"log_group_name\"]}",
       "memory_mb": 128,
-      "name": "thumbnailer",
+      "name": "${var.names[\"thumbnailer\"][\"name\"]}",
       "policy_statements": [
         {
           "actions": [
@@ -69,6 +89,7 @@
           ]
         }
       ],
+      "role_name": "${var.names[\"thumbnailer\"][\"role_name\"]}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

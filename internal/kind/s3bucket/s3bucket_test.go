@@ -40,12 +40,13 @@ func TestModuleCallIsIdentityAndCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inputs["name"] != "assets" || inputs["description"] != "Static assets" {
-		t.Errorf("inputs = %v, want identity of attrs", inputs)
+	// Identity, except name: the root module fills that from the naming policy.
+	if _, has := inputs["name"]; has || inputs["description"] != "Static assets" || len(inputs) != 1 {
+		t.Errorf("inputs = %v, want the attrs without name", inputs)
 	}
 	// Must be a fresh map, never an alias of the caller's attrs.
-	inputs["name"] = "mutated"
-	if attrs["name"] != "assets" {
+	inputs["description"] = "mutated"
+	if attrs["description"] != "Static assets" {
 		t.Error("ModuleCall aliased the caller's attrs map")
 	}
 }
@@ -132,7 +133,7 @@ func TestEffectsPerProfile(t *testing.T) {
 		for _, caps := range [][]offer.Capability{both, onlyPrincipal} {
 			name := tc.profile + "/" + strings.Join(capNames(caps), "+")
 			t.Run(name, func(t *testing.T) {
-				effects, err := New().Effects("photo-store", map[string]any{"name": "photo-store"}, map[string]any{"profile": tc.profile}, caps)
+				effects, err := New().Effects("photo-store", map[string]any{"name": "photo-store"}, map[string]any{"profile": tc.profile}, []string{"photo-store"}, caps)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -185,8 +186,66 @@ func capNames(caps []offer.Capability) []string {
 }
 
 func TestEffectsRejectsAnUnknownProfile(t *testing.T) {
-	_, err := New().Effects("x", nil, map[string]any{"profile": "admin"}, []offer.Capability{offer.Principal})
+	_, err := New().Effects("x", nil, map[string]any{"profile": "admin"}, nil, []offer.Capability{offer.Principal})
 	if err == nil {
 		t.Error("want an error for a profile outside the choices (an rdk bug, not a user error)")
+	}
+}
+
+func pairsOf(t *testing.T, target string, names []string) map[string]offer.Length {
+	t.Helper()
+	effects, err := New().Effects(target, nil, map[string]any{"profile": "read-only"}, names, []offer.Capability{offer.Principal, offer.KeyValue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]offer.Length{}
+	for _, e := range effects {
+		if kv, ok := e.Pair(); ok {
+			out[kv.Key] = kv.ValueLength
+		}
+	}
+	return out
+}
+
+// The value lengths come from the physical names the policy chose, one per
+// environment: the shortest and longest bound the name, and the ARN adds the
+// shortest and longest partition prefixes.
+func TestEffectsLengthsSpanThePhysicalNames(t *testing.T) {
+	got := pairsOf(t, "photos", []string{"demo-dev-photos-123456789012", "demo-stage-photos-123456789012"}) // 28 and 30
+	want := map[string]offer.Length{
+		"PHOTOS_BUCKET_NAME": offer.Between(28, 30),
+		"PHOTOS_BUCKET_ARN":  offer.Between(13+28, 20+30),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lengths = %+v, want %+v", got, want)
+	}
+}
+
+// With no environment there is no physical name and the policy is opaque (it
+// may abbreviate), so only the bucket shape's minimum is certain: a lower bound
+// of 3 characters, which makes the consumer's size check warn instead of
+// guessing.
+func TestEffectsWithoutNamesOnlyKnowTheShapesMinimum(t *testing.T) {
+	got := pairsOf(t, "photos", nil)
+	want := map[string]offer.Length{
+		"PHOTOS_BUCKET_NAME": offer.AtLeast(3),
+		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 3),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lengths = %+v, want %+v", got, want)
+	}
+}
+
+// An empty name is an environment where naming failed: that name could be
+// anything the shape allows, so the maximum is unknown and the minimum is the
+// shape's, whatever the other environments chose.
+func TestEffectsWithAnUnknownNameHaveNoMaximum(t *testing.T) {
+	got := pairsOf(t, "photos", []string{"demo-dev-photos-123456789012", ""})
+	want := map[string]offer.Length{
+		"PHOTOS_BUCKET_NAME": offer.AtLeast(3),
+		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 3),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lengths = %+v, want %+v", got, want)
 	}
 }

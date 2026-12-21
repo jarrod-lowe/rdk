@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
@@ -17,7 +18,7 @@ func demoDefs() []parse.Definition {
 }
 
 func TestBuildFileSet(t *testing.T) {
-	set, err := Build(demoDefs(), connect.Graph{}, Context{})
+	set, err := Build(demoDefs(), connect.Graph{}, naming.Table{}, Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestTFDocPinsProviderAndModules(t *testing.T) {
 	}
 	mods := round["module"].(map[string]any)
 	assets := mods["assets"].(map[string]any)
-	if assets["source"] != "./modules/s3-bucket" || assets["name"] != "assets" {
+	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${var.names["assets"]["name"]}` {
 		t.Errorf("module call = %v", assets)
 	}
 	if len(mods) != 1 {

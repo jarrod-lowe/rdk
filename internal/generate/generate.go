@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -30,10 +34,11 @@ type Context = emit.Context
 // Build produces the managed file set for the given definitions. The resolved
 // connection graph is an argument, not a Context field: Context lives in emit,
 // which kind packages import, and connect imports kind, so a graph in Context
-// would make a cycle. It also keeps Context to what kinds receive.
-func Build(defs []parse.Definition, graph connect.Graph, ctx Context) (*repofs.FileSet, error) {
+// would make a cycle. It also keeps Context to what kinds receive. The same
+// goes for the names table: kinds never see another environment's names.
+func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -43,6 +48,23 @@ func Build(defs []parse.Definition, graph connect.Graph, ctx Context) (*repofs.F
 	}
 	if err := set.JSON(repofs.Managed("terraform/main.tf.json"), doc); err != nil {
 		return nil, err
+	}
+
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc()); err != nil {
+		return nil, err
+	}
+	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc()); err != nil {
+		return nil, err
+	}
+	// One variables file per environment definition (not per environment that
+	// has a name: one with no named resource still needs its account and region).
+	for _, env := range Environments(defs) {
+		if err := checkNames(defs, env, names); err != nil {
+			return nil, err
+		}
+		if err := set.JSON(repofs.Managed(path.Join("terraform/environments", env.Name+".tfvars.json")), tfvarsDoc(env, names)); err != nil {
+			return nil, err
+		}
 	}
 
 	// Vendor each distinct resource kind's module once. Non-resource kinds
@@ -83,6 +105,20 @@ func Build(defs []parse.Definition, graph connect.Graph, ctx Context) (*repofs.F
 		}
 	}
 	return set, nil
+}
+
+// Environments returns the declared environments sorted by name, so nothing
+// downstream depends on file order (DD-1). Here, not in apply, because both
+// generate and apply need it and apply imports generate.
+func Environments(defs []parse.Definition) []naming.Environment {
+	var out []naming.Environment
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			out = append(out, environment.FromAttrs(d.Attrs))
+		}
+	}
+	slices.SortFunc(out, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 // resource resolves d to its Resource kind. ok is false for a non-resource kind
