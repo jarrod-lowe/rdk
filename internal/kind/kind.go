@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -39,6 +40,39 @@ type Resource interface {
 type CodeGen interface {
 	Kind
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
+}
+
+// Offerer is an optional capability of a kind: other definitions may connect
+// to it (DD-6). The kind publishes an Offer (the settings a connection may
+// give) and computes the effects of one connection. It is the target that
+// decides what a connection means, not a global catalogue, so a new target
+// kind adds connections without touching any consumer.
+//
+// Effects takes the connection's target name, the target's own validated
+// attrs, and the connection's validated settings (defaults applied). Values
+// the target only knows at apply time are offer.RefTo references, not strings.
+type Offerer interface {
+	Kind
+	Offer() offer.Offer
+	Effects(target string, targetAttrs, settings map[string]any) ([]offer.Effect, error)
+}
+
+// Consumer is an optional capability of a kind: it declares connections to
+// other definitions. It states which capabilities it can receive, so connect
+// can reject an effect the consumer cannot apply, and turns the effects it
+// does receive into its own module inputs, which is where a Lambda's
+// environment variables (an implementation detail of "key-value data") live.
+type Consumer interface {
+	Kind
+	// Capabilities lists what this kind can receive.
+	Capabilities() []offer.Capability
+	// KeyValueLimit is the most bytes of key-value data (keys plus values) the
+	// kind can deliver; 0 means no limit.
+	KeyValueLimit() int
+	// ConnectionInputs maps rendered effects, in deterministic order, to extra
+	// module inputs. It returns an error if an input clashes with one
+	// ModuleCall already sets.
+	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
 }
 
 // buildRegistry indexes kinds by name, rejecting a duplicate name as a

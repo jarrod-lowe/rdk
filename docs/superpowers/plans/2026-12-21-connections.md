@@ -40,16 +40,16 @@
 
 **Files:** `internal/offer/offer.go` and its tests, `internal/kind/kind.go`, `internal/kind/kind_test.go`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `offer.Offer` holds `Description string` and `Settings []schema.Field`. A test over every registered `Offerer` checks that each setting has a description and an example, and that each setting's name is unique (DD-13).
   - `offer.Capability` is a closed set: `Principal` and `KeyValue`. Unknown values are impossible to construct from outside the package, or rejected by a `Valid()` method.
   - `offer.Effect` is a tagged value with exactly one member set: `IdentityPolicy{Effect, Actions, Resources}` or `KeyValue{Key, Value, MaxLen}`. Resources and Value are `[]offer.Value`/`offer.Value`, where a `Value` is either a literal string or a `Ref{Output, Suffix}` (for example `Ref{Output: "arn", Suffix: "/*"}`). Each effect records the capability it needs (`IdentityPolicy` needs `Principal`, `KeyValue` needs `KeyValue`).
   - `kind.Offerer`: `Offer() offer.Offer` and `Effects(target string, targetAttrs, settings map[string]any) ([]offer.Effect, error)`. `kind.Consumer`: `Capabilities() []offer.Capability`, `KeyValueLimit() int` (bytes; 0 means no limit), and `ConnectionInputs(effects []offer.Rendered) (map[string]any, error)`. `offer.Rendered` is an effect whose `Ref`s are already rendered to Terraform strings (see Task 3), so `kind` never imports `connect`.
   - A kind implementing neither is unaffected: `s3-bucket` today, `config`.
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.** No behaviour beyond the types and interfaces. Document each type with why it exists.
-- [ ] **Step 4: Run `go test ./...`. It must pass.**
-- [ ] **Step 5: Commit.** `feat(kind): offer, capability and effect types`
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.** No behaviour beyond the types and interfaces. Document each type with why it exists.
+- [x] **Step 4: Run `go test ./...`. It must pass.**
+- [x] **Step 5: Commit.** `feat(kind): offer, capability and effect types`
 
 ---
 

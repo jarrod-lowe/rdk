@@ -1,0 +1,291 @@
+// Package offer holds the types a target kind uses to describe what it offers
+// to consumers, and what a connection does as a result. It is a leaf package
+// (it imports only schema) because kind names these types in its interfaces
+// and connect, which imports kind, builds on them; defining them in either
+// would be an import cycle.
+package offer
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+// Offer is a target kind's public face for connections: the settings a
+// consumer may give, documented so authoring aids can project them (DD-13).
+// What those settings do is the kind's Effects function, not this type, so
+// that the schema can be read without computing anything.
+type Offer struct {
+	Description string
+	Settings    []schema.Field
+}
+
+// Validate reports the first way the offer is unfinished: a missing
+// description or example (DD-13), or two settings with one name.
+func (o Offer) Validate() error {
+	if o.Description == "" {
+		return errors.New("offer has no description")
+	}
+	seen := map[string]bool{}
+	for _, f := range o.Settings {
+		switch {
+		case f.Name == "":
+			return errors.New("setting with no name")
+		case seen[f.Name]:
+			return fmt.Errorf("duplicate setting %q", f.Name)
+		case f.Description == "":
+			return fmt.Errorf("setting %q has no description", f.Name)
+		case f.Example == "":
+			return fmt.Errorf("setting %q has no example", f.Name)
+		}
+		seen[f.Name] = true
+	}
+	return nil
+}
+
+// Capability is something a consumer kind can receive. It is a closed set
+// because every capability needs code on the consumer side; an unknown one is
+// a programming error, caught by Valid.
+type Capability string
+
+const (
+	// Principal: the consumer has an IAM principal that policies can attach to.
+	Principal Capability = "principal"
+	// KeyValue: the consumer accepts short key-value data. How it delivers
+	// them (a Lambda uses environment variables) is the consumer's business.
+	KeyValue Capability = "key-value"
+)
+
+// Valid reports an error unless c is one of the defined capabilities.
+func (c Capability) Valid() error {
+	switch c {
+	case Principal, KeyValue:
+		return nil
+	}
+	return fmt.Errorf("unknown capability %q", string(c))
+}
+
+type valueForm int
+
+const (
+	formNone valueForm = iota // the zero Value, deliberately invalid
+	formLiteral
+	formRef
+)
+
+// Value is either a literal string or a reference to an output a target
+// declares (DD-12). It has unexported fields so that "both" and "neither"
+// cannot be built from outside; use Literal or RefTo.
+type Value struct {
+	form    valueForm
+	literal string
+	output  string
+	suffix  string
+}
+
+// Literal is a fixed string.
+func Literal(s string) Value { return Value{form: formLiteral, literal: s} }
+
+// RefTo refers to the target's declared output, with a suffix appended after
+// it (for example RefTo("arn", "/*") for every object in a bucket). The
+// resolver turns it into a Terraform reference once the target's module name
+// is known.
+func RefTo(output, suffix string) Value {
+	return Value{form: formRef, output: output, suffix: suffix}
+}
+
+// IsRef reports whether v refers to a target output rather than being literal.
+func (v Value) IsRef() bool { return v.form == formRef }
+
+// Literal returns the literal string, if v is one.
+func (v Value) Literal() (string, bool) { return v.literal, v.form == formLiteral }
+
+// Ref returns the output name and suffix, if v is a reference.
+func (v Value) Ref() (output, suffix string, ok bool) { return v.output, v.suffix, v.form == formRef }
+
+// Valid reports an error for the zero Value or a reference with no output.
+func (v Value) Valid() error {
+	switch v.form {
+	case formLiteral:
+		return nil
+	case formRef:
+		if v.output == "" {
+			return errors.New("reference names no output")
+		}
+		return nil
+	}
+	return errors.New("value is neither a literal nor a reference")
+}
+
+// Render turns v into a plain string; refFn renders a reference.
+func (v Value) Render(refFn func(output, suffix string) string) string {
+	if v.form == formRef {
+		return refFn(v.output, v.suffix)
+	}
+	return v.literal
+}
+
+// IdentityPolicy is a statement for the consumer's IAM role.
+type IdentityPolicy struct {
+	Effect    string // "Allow" or "Deny"
+	Actions   []string
+	Resources []Value
+}
+
+// KeyValuePair is a short string the consumer receives. MaxLen is the longest
+// the value can be, in characters; it is required for a Ref value, whose text
+// is unknown until Terraform runs, and lets connect check the consumer's size
+// limit before generating anything.
+type KeyValuePair struct {
+	Key    string
+	Value  Value
+	MaxLen int
+}
+
+// Effect is one thing a connection does. Exactly one member is set; build
+// with Policy or Pair, and call Valid on anything that crosses a boundary.
+type Effect struct {
+	policy *IdentityPolicy
+	pair   *KeyValuePair
+}
+
+// Policy is an identity policy statement effect.
+func Policy(effect string, actions []string, resources []Value) Effect {
+	return Effect{policy: &IdentityPolicy{Effect: effect, Actions: actions, Resources: resources}}
+}
+
+// Pair is a key-value effect.
+func Pair(key string, value Value, maxLen int) Effect {
+	return Effect{pair: &KeyValuePair{Key: key, Value: value, MaxLen: maxLen}}
+}
+
+// Policy returns the identity policy, if that is the member set.
+func (e Effect) Policy() (IdentityPolicy, bool) {
+	if e.policy == nil {
+		return IdentityPolicy{}, false
+	}
+	return *e.policy, true
+}
+
+// Pair returns the key-value pair, if that is the member set.
+func (e Effect) Pair() (KeyValuePair, bool) {
+	if e.pair == nil {
+		return KeyValuePair{}, false
+	}
+	return *e.pair, true
+}
+
+// Needs is the capability the consumer must have for this effect to apply.
+// An invalid Effect needs nothing (the empty Capability).
+func (e Effect) Needs() Capability {
+	switch {
+	case e.policy != nil && e.pair == nil:
+		return Principal
+	case e.pair != nil && e.policy == nil:
+		return KeyValue
+	}
+	return ""
+}
+
+// Valid reports an error unless exactly one member is set and well formed.
+func (e Effect) Valid() error {
+	switch {
+	case e.policy == nil && e.pair == nil:
+		return errors.New("effect has no member set")
+	case e.policy != nil && e.pair != nil:
+		return errors.New("effect has more than one member set")
+	case e.policy != nil:
+		p := e.policy
+		if p.Effect != "Allow" && p.Effect != "Deny" {
+			return fmt.Errorf("policy effect %q is not Allow or Deny", p.Effect)
+		}
+		if len(p.Actions) == 0 {
+			return errors.New("policy has no actions")
+		}
+		if len(p.Resources) == 0 {
+			return errors.New("policy has no resources")
+		}
+		for _, r := range p.Resources {
+			if err := r.Valid(); err != nil {
+				return fmt.Errorf("policy resource: %w", err)
+			}
+		}
+		return nil
+	}
+	kv := e.pair
+	if kv.Key == "" {
+		return errors.New("key-value pair has no key")
+	}
+	if err := kv.Value.Valid(); err != nil {
+		return fmt.Errorf("key-value %q: %w", kv.Key, err)
+	}
+	if kv.Value.IsRef() && kv.MaxLen <= 0 {
+		return fmt.Errorf("key-value %q: a reference needs a MaxLen", kv.Key)
+	}
+	return nil
+}
+
+// Render resolves every Value with refFn, so a consumer sees plain strings
+// and never needs to know about references.
+func (e Effect) Render(refFn func(output, suffix string) string) (Rendered, error) {
+	if err := e.Valid(); err != nil {
+		return Rendered{}, err
+	}
+	if e.policy != nil {
+		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...)}
+		for _, r := range e.policy.Resources {
+			rp.Resources = append(rp.Resources, r.Render(refFn))
+		}
+		return Rendered{policy: rp}, nil
+	}
+	return Rendered{pair: &RenderedPair{Key: e.pair.Key, Value: e.pair.Value.Render(refFn), MaxLen: e.pair.MaxLen}}, nil
+}
+
+// RenderedPolicy is IdentityPolicy with every resource a plain string
+// (a Terraform expression or a literal).
+type RenderedPolicy struct {
+	Effect    string
+	Actions   []string
+	Resources []string
+}
+
+// RenderedPair is KeyValuePair with a plain string value. MaxLen is kept: the
+// size check runs on the unrendered effects, before the references exist, but
+// a rendered pair still describes its worst case and a consumer may report it.
+type RenderedPair struct {
+	Key    string
+	Value  string
+	MaxLen int
+}
+
+// Rendered is an Effect after rendering, and what Consumer.ConnectionInputs
+// receives. Exactly one member is set, as for Effect.
+type Rendered struct {
+	policy *RenderedPolicy
+	pair   *RenderedPair
+}
+
+// Policy returns the rendered policy, if that is the member set.
+func (r Rendered) Policy() (RenderedPolicy, bool) {
+	if r.policy == nil {
+		return RenderedPolicy{}, false
+	}
+	return *r.policy, true
+}
+
+// Pair returns the rendered pair, if that is the member set.
+func (r Rendered) Pair() (RenderedPair, bool) {
+	if r.pair == nil {
+		return RenderedPair{}, false
+	}
+	return *r.pair, true
+}
+
+// Valid reports an error unless exactly one member is set.
+func (r Rendered) Valid() error {
+	if (r.policy == nil) == (r.pair == nil) {
+		return errors.New("rendered effect must have exactly one member set")
+	}
+	return nil
+}
