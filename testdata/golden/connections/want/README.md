@@ -7,3 +7,30 @@ If you have Lambdas, build them before deploying: run
 `go run ./rdk-managed/build` from anywhere in the module, then
 `terraform apply` in `rdk-managed/terraform`. The `build/` directory holds
 the program's source files, and is generated too.
+
+## Connections
+
+### archive (s3-bucket)
+
+Connected from:
+
+- thumbnailer (lambda)
+  - Settings: `profile: read-write`
+
+### photos (s3-bucket)
+
+Connected from:
+
+- thumbnailer (lambda)
+  - Settings: `profile: read-only`
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- archive (s3-bucket)
+  - Settings: `profile: read-write`
+  - Receives: `ARCHIVE_BUCKET_ARN`, `ARCHIVE_BUCKET_NAME`
+- photos (s3-bucket)
+  - Settings: `profile: read-only`
+  - Receives: `PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`

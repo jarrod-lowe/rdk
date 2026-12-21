@@ -33,7 +33,7 @@ type Context = emit.Context
 // would make a cycle. It also keeps Context to what kinds receive.
 func Build(defs []parse.Definition, graph connect.Graph, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme)); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 

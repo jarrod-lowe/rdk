@@ -162,14 +162,14 @@
 
 **Files:** `internal/generate/generate.go`, `static/README.md`, tests, golden READMEs.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - When any connection exists, the README gains a "Connections" section. For each resource with connections, in name order: connections out (target, settings including defaults, the keys it receives) and connections in (consumer, settings).
   - With no connections, the README is byte-identical to today's, so existing golden cases do not change.
   - The section is Markdown that passes markdownlint (check it once by hand with `npx --yes markdownlint-cli2` on the generated golden file).
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.** Generated from the graph, never from definitions directly.
-- [ ] **Step 4: Run `go test ./...`. It must pass.**
-- [ ] **Step 5: Commit.** `feat(generate): list connections in the managed README`
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.** Generated from the graph, never from definitions directly.
+- [x] **Step 4: Run `go test ./...`. It must pass.**
+- [x] **Step 5: Commit.** `feat(generate): list connections in the managed README`
 
 ---
 
