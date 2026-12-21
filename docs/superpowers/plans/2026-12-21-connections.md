@@ -184,8 +184,8 @@
 
 ## Final verification
 
-- [ ] **Step 1:** Run `go test -race ./... && gofmt -l . && go vet ./... && go mod tidy -diff`, with tofu or terraform installed and network available.
-- [ ] **Step 2: Deploy in the sandbox** (account 385898312997, ap-southeast-2; `AWS_PROFILE=sandbox` to create and destroy, `sandbox-ro` to inspect). This also covers the trust policy's move to `aws_iam_policy_document`, which has not been deployed yet.
+- [x] **Step 1:** Run `go test -race ./... && gofmt -l . && go vet ./... && go mod tidy -diff`, with tofu or terraform installed and network available.
+- [x] **Step 2: Deploy in the sandbox** (account 385898312997, ap-southeast-2; `AWS_PROFILE=sandbox` to create and destroy, `sandbox-ro` to inspect). This also covers the trust policy's move to `aws_iam_policy_document`, which has not been deployed yet.
   1. In a fresh directory: `rdk init --module example.com/demo`; add a Lambda with `connections: { photos: [ { profile: read-only } ] }` and an `s3-bucket` named `photos` (pick a globally unique name, and delete it afterwards).
   2. `rdk apply`; edit the seeded handler to list the bucket named by `PHOTOS_BUCKET_NAME` with the AWS SDK for Go v2, then try to put an object; `go mod tidy`; `go run ./rdk-managed/build`.
   3. `terraform init` and `terraform apply` in `rdk-managed/terraform`.
@@ -194,4 +194,7 @@
   6. `terraform destroy`, then confirm with read-only calls that the function, role, log group and bucket are gone. Empty the scratchpad.
 
   Capture the output for the PR's evidence.
+
+  Done 2026-12-22 in the sandbox (ap-southeast-2): a Lambda `lister` with `read-only` on bucket `rdkfv-201cf5ee` deployed 8 resources (the trust policy built with `aws_iam_policy_document` included). Two invocations returned `{"list":"ok","put":"AccessDenied"}`; the environment held `RDKFV_201CF5EE_BUCKET_NAME` and `_ARN`; the log line carried `request_id` and `trace_id`. A from-scratch rebuild gave the same zip hash and `terraform plan` found no differences. `terraform destroy` removed all 8, confirmed gone; scratchpad emptied.
+
 - [ ] **Step 3:** Push, open the PR using the `pr` skill's template, and wait for CI and for a Codex review naming the head commit.
