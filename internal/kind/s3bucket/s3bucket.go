@@ -122,10 +122,12 @@ func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.
 	return effects, nil
 }
 
-// Worst cases, in bytes. S3 bucket names are at most 63 characters, all ASCII;
-// the ARN is "arn:aws:s3:::" plus the name. Stated limit: other partitions
-// (aws-cn, aws-us-gov) have longer ARN prefixes and are not supported yet.
+// Worst cases, in bytes. S3 bucket names are at most 63 characters, all ASCII.
+// The ARN is a partition prefix plus the name, and the longest prefix is
+// "arn:aws-us-gov:s3:::" (20 bytes; "arn:aws:s3:::" is 13 and
+// "arn:aws-cn:s3:::" is 16), so the limit holds in every partition rdk might
+// one day target: 20 + 63 = 83.
 const (
 	maxBucketNameLen = 63
-	maxBucketARNLen  = len("arn:aws:s3:::") + maxBucketNameLen
+	maxBucketARNLen  = len("arn:aws-us-gov:s3:::") + maxBucketNameLen
 )

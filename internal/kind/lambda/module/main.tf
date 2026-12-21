@@ -71,6 +71,10 @@ data "aws_iam_policy_document" "connections" {
   }
 }
 
+# Stated limit: IAM is eventually consistent, so for a few seconds after this
+# policy is created the function may still see AccessDenied, even though
+# depends_on makes the function wait for the policy resource. Callers that
+# invoke straight after the first apply should retry.
 resource "aws_iam_role_policy" "connections" {
   count  = length(var.policy_statements) > 0 ? 1 : 0
   name   = "connections"

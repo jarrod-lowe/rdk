@@ -3,7 +3,6 @@ package s3bucket
 import (
 	"io/fs"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -167,7 +166,7 @@ func TestEffectsPerProfile(t *testing.T) {
 				}
 				want := []offer.KeyValuePair{
 					{Key: "PHOTO_STORE_BUCKET_NAME", Value: offer.RefTo("name", ""), MaxLen: 63},
-					{Key: "PHOTO_STORE_BUCKET_ARN", Value: offer.RefTo("arn", ""), MaxLen: 76},
+					{Key: "PHOTO_STORE_BUCKET_ARN", Value: offer.RefTo("arn", ""), MaxLen: 83},
 				}
 				if !reflect.DeepEqual(pairs, want) {
 					t.Errorf("pairs = %+v, want %+v", pairs, want)
@@ -189,38 +188,5 @@ func TestEffectsRejectsAnUnknownProfile(t *testing.T) {
 	_, err := New().Effects("x", nil, map[string]any{"profile": "admin"}, []offer.Capability{offer.Principal})
 	if err == nil {
 		t.Error("want an error for a profile outside the choices (an rdk bug, not a user error)")
-	}
-}
-
-// Every output an offer refers to must exist in the module, or the generated
-// Terraform references something undeclared.
-func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
-	b, err := fs.ReadFile(New().ModuleFS(), "outputs.tf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	declared := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^output\s+"([^"]+)"`).FindAllStringSubmatch(string(b), -1) {
-		declared[m[1]] = true
-	}
-	for _, profile := range New().Offer().Settings[0].Choices {
-		effects, err := New().Effects("x", nil, map[string]any{"profile": profile}, []offer.Capability{offer.Principal, offer.KeyValue})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range effects {
-			var vals []offer.Value
-			if p, ok := e.Policy(); ok {
-				vals = p.Resources
-			}
-			if kv, ok := e.Pair(); ok {
-				vals = append(vals, kv.Value)
-			}
-			for _, v := range vals {
-				if out, _, ok := v.Ref(); ok && !declared[out] {
-					t.Errorf("profile %s refers to output %q, not declared in outputs.tf (have %v)", profile, out, declared)
-				}
-			}
-		}
 	}
 }

@@ -15,14 +15,21 @@ import (
 
 // fakeConsumer receives whatever capabilities a test gives it.
 type fakeConsumer struct {
-	name string
-	caps []offer.Capability
+	name     string
+	caps     []offer.Capability
+	checkKey func(string) error // nil accepts every key
 }
 
 func (f fakeConsumer) Name() string                     { return f.name }
 func (f fakeConsumer) Schema() schema.Kind              { return schema.Kind{Name: f.name} }
 func (f fakeConsumer) Capabilities() []offer.Capability { return f.caps }
 func (f fakeConsumer) KeyValueLimit() int               { return 0 }
+func (f fakeConsumer) CheckKey(k string) error {
+	if f.checkKey == nil {
+		return nil
+	}
+	return f.checkKey(k)
+}
 func (f fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
 	return nil, nil
 }
@@ -78,7 +85,7 @@ var both = []offer.Capability{offer.Principal, offer.KeyValue}
 
 func stdKinds() kinds {
 	return kinds{
-		"consumer": fakeConsumer{"consumer", both},
+		"consumer": fakeConsumer{name: "consumer", caps: both},
 		"target":   fakeTarget{name: "target", requires: []offer.Capability{offer.Principal}},
 		"config":   bare{"config"},
 		"plain":    bare{"plain"},
@@ -236,7 +243,7 @@ func TestTargetWithoutAnOfferNamesItsKind(t *testing.T) {
 func TestMissingRequiredCapabilityIsReportedBeforeEffects(t *testing.T) {
 	called := 0
 	k := stdKinds()
-	k["consumer"] = fakeConsumer{"consumer", []offer.Capability{offer.KeyValue}}
+	k["consumer"] = fakeConsumer{name: "consumer", caps: []offer.Capability{offer.KeyValue}}
 	k["target"] = fakeTarget{name: "target", requires: []offer.Capability{offer.Principal}, called: &called}
 	defs := []parse.Definition{
 		def("target", "photos", "photos.yaml"),
@@ -335,6 +342,66 @@ func TestKeyCollisionNamesBothTargets(t *testing.T) {
 	}
 }
 
+// Two targets clashing on several keys are one problem, not one per key.
+func TestKeyCollisionIsOneDiagnosticPerPairOfTargets(t *testing.T) {
+	k := stdKinds()
+	k["target"] = fakeTarget{name: "target", effects: func(string, map[string]any, []offer.Capability) ([]offer.Effect, error) {
+		return []offer.Effect{offer.Pair("BUCKET_NAME", offer.Literal("x"), 1), offer.Pair("BUCKET_ARN", offer.Literal("y"), 1)}, nil
+	}}
+	defs := []parse.Definition{
+		def("target", "a", "a.yaml"), def("target", "b", "b.yaml"),
+		def("consumer", "thumb", "thumb.yaml", conn("a", nil), conn("b", nil)),
+	}
+	_, ds := resolve(defs, k.lookup)
+	d := only(t, ds, diag.CodeConnectionKeyCollision)
+	if !strings.Contains(d.Summary, "BUCKET_NAME") || !strings.Contains(d.Summary, "BUCKET_ARN") {
+		t.Errorf("summary %q does not list both keys", d.Summary)
+	}
+}
+
+func TestARejectedKeyIsReportedWithTheTargetToRename(t *testing.T) {
+	k := stdKinds()
+	k["consumer"] = fakeConsumer{name: "consumer", caps: both, checkKey: func(key string) error {
+		if key == "BAD_ARN" {
+			return errors.New("not allowed")
+		}
+		return nil
+	}}
+	k["target"] = fakeTarget{name: "target", effects: func(target string, _ map[string]any, _ []offer.Capability) ([]offer.Effect, error) {
+		return []offer.Effect{offer.Pair(strings.ToUpper(target)+"_ARN", offer.Literal("x"), 1)}, nil
+	}}
+	defs := []parse.Definition{
+		def("target", "bad", "bad.yaml"), def("target", "good", "good.yaml"),
+		def("consumer", "thumb", "thumb.yaml", conn("bad", nil), conn("good", nil)),
+	}
+	_, ds := resolve(defs, k.lookup)
+	d := only(t, ds, diag.CodeConnectionBadKey)
+	if d.File != "thumb.yaml" || d.Field != "connections.bad" {
+		t.Errorf("file/field = %q / %q", d.File, d.Field)
+	}
+	for _, want := range []string{`"bad"`, "BAD_ARN", "not allowed"} {
+		if !strings.Contains(d.Summary, want) {
+			t.Errorf("summary %q lacks %q", d.Summary, want)
+		}
+	}
+	if !strings.Contains(d.Hint, "rename") {
+		t.Errorf("hint %q does not say to rename the target", d.Hint)
+	}
+}
+
+func TestUnknownTargetHintListsOnlyOfferersAndNotTheConsumer(t *testing.T) {
+	defs := []parse.Definition{
+		def("plain", "plainthing", "p.yaml"),
+		def("target", "photos", "photos.yaml"),
+		def("consumer", "thumb", "thumb.yaml", conn("zzzzzz", nil)),
+	}
+	_, ds := resolve(defs, stdKinds().lookup)
+	d := only(t, ds, diag.CodeConnectionTargetUnknown)
+	if !strings.Contains(d.Hint, "photos") || strings.Contains(d.Hint, "plainthing") || strings.Contains(d.Hint, "thumb") {
+		t.Errorf("hint = %q, want only offerers (photos)", d.Hint)
+	}
+}
+
 func TestInvalidEffectIsAnInternalError(t *testing.T) {
 	k := stdKinds()
 	k["target"] = fakeTarget{name: "target", effects: func(string, map[string]any, []offer.Capability) ([]offer.Effect, error) {
@@ -350,7 +417,7 @@ func TestInvalidEffectIsAnInternalError(t *testing.T) {
 
 func TestEffectNeedingAnAbsentCapabilityIsInternal(t *testing.T) {
 	k := stdKinds()
-	k["consumer"] = fakeConsumer{"consumer", []offer.Capability{offer.Principal}}
+	k["consumer"] = fakeConsumer{name: "consumer", caps: []offer.Capability{offer.Principal}}
 	k["target"] = fakeTarget{name: "target", effects: func(string, map[string]any, []offer.Capability) ([]offer.Effect, error) {
 		return []offer.Effect{offer.Pair("K", offer.Literal("v"), 1)}, nil
 	}}

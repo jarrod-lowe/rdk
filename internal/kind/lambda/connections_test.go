@@ -130,3 +130,57 @@ func TestModuleDeclaresConnectionInputs(t *testing.T) {
 		}
 	}
 }
+
+// Lambda's grammar for environment variable names is [a-zA-Z]([a-zA-Z0-9_])+
+// (at least two characters), and some names are reserved
+// (https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html).
+func TestCheckKey(t *testing.T) {
+	for _, ok := range []string{"PHOTOS_BUCKET_NAME", "ab", "a1_", "Mixed_Case9"} {
+		if err := New().CheckKey(ok); err != nil {
+			t.Errorf("CheckKey(%q) = %v, want nil", ok, err)
+		}
+	}
+	bad := map[string]string{
+		"café_BUCKET_NAME": "grammar", // non-ASCII letter
+		"CAFÉ_BUCKET_NAME": "grammar",
+		"_x":               "grammar", // leading underscore
+		"1ab":              "grammar",
+		"a":                "grammar", // too short
+		"":                 "grammar",
+		"A-B":              "grammar",
+		"AWS_REGION":       "reserved",
+		"AWS_LAMBDA_X":     "reserved",
+		"AWS_XRAY_FOO":     "reserved",
+		"TZ":               "reserved",
+		"_HANDLER":         "grammar", // also reserved, but fails the grammar first
+		"LAMBDA_TASK_ROOT": "reserved",
+	}
+	for key, why := range bad {
+		err := New().CheckKey(key)
+		if err == nil {
+			t.Errorf("CheckKey(%q) = nil, want a %s error", key, why)
+		} else if !strings.Contains(err.Error(), why) {
+			t.Errorf("CheckKey(%q) = %v, want it to mention %q", key, err, why)
+		}
+	}
+}
+
+// ModuleCall's inputs must all be in the static list ConnectionInputs checks
+// clashes against, or a new input could be silently overwritten.
+func TestModuleCallInputsAreInTheStaticList(t *testing.T) {
+	in, err := New().ModuleCall(map[string]any{
+		"name": "x", "description": "d", "memory_mb": 256, "timeout_seconds": 5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range in {
+		found := false
+		for _, n := range moduleCallInputs {
+			found = found || n == k
+		}
+		if !found {
+			t.Errorf("ModuleCall sets %q, missing from moduleCallInputs", k)
+		}
+	}
+}

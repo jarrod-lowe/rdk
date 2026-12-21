@@ -74,6 +74,7 @@ const (
 	CodeConnectionTargetNoOffer     = "connection-target-no-offer"
 	CodeConnectionCapabilityMissing = "connection-capability-missing"
 	CodeConnectionKeyCollision      = "connection-key-collision"
+	CodeConnectionBadKey            = "connection-bad-key"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -97,7 +98,7 @@ var all = []string{
 	CodeOrphanedHandler, CodeHandlersUnreadable,
 	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
-	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision,
+	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks

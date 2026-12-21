@@ -3,6 +3,8 @@ package apply
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,4 +130,44 @@ func TestRunRejectsAConnectionToALambda(t *testing.T) {
 	})
 	_, err := Run(m, "v")
 	wantCodes(t, err, diag.CodeConnectionTargetNoOffer)
+}
+
+// A join of connection errors must keep every diagnostic when the interrupted
+// swap notice is added.
+func TestRunKeepsEveryConnectionErrorWhenASwapWasInterrupted(t *testing.T) {
+	store, root := setupRepo(t)
+	if _, err := Run(store, "v"); err != nil {
+		t.Fatal(err)
+	}
+	simulateInterruptedSwap(t, root)
+	for name, body := range map[string]string{
+		"thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n  elsewhere: [{}]\n"),
+	} {
+		if err := os.WriteFile(filepath.Join(root, "rdk", name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := Run(store, "v")
+	wantCodes(t, err, diag.CodeConnectionTargetUnknown, diag.CodeConnectionTargetUnknown)
+	for _, e := range err.(interface{ Unwrap() []error }).Unwrap() {
+		var d *diag.Error
+		if !errors.As(e, &d) || !strings.Contains(d.Hint, repofs.ScratchDir+"/old") {
+			t.Errorf("member %v lacks the interrupted-swap hint", e)
+		}
+	}
+}
+
+// A target name is user text; the key built from it must be checked against
+// Lambda's grammar before it reaches Terraform.
+func TestRunRejectsATargetWhoseKeyLambdaCannotTake(t *testing.T) {
+	m := repoOf(t, map[string]string{
+		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  café: [{}]\n"),
+		"rdk/café.yaml":        "kind: s3-bucket\nname: café\ndescription: d\n",
+		"go.mod":               goModText,
+	})
+	_, err := Run(m, "v")
+	wantCodes(t, err, diag.CodeConnectionBadKey)
+	if !strings.Contains(err.Error(), "CAFÉ_BUCKET_NAME") {
+		t.Errorf("error does not name the key: %v", err)
+	}
 }

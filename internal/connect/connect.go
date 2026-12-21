@@ -168,7 +168,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	var ds []diag.Diagnostic
 	for _, cn := range c.Connections { // sorted by target by parse
 		field := "connections." + cn.Target
-		link, d, bad := resolveEntry(c, cn, field, caps, byName, names, lookup, internal)
+		link, d, bad := resolveEntry(c, cn, field, cons, caps, byName, names, lookup, internal)
 		if bad {
 			ds = append(ds, d)
 			continue
@@ -177,28 +177,42 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	}
 	sort.SliceStable(links, func(i, j int) bool { return links[i].Target < links[j].Target })
 
+	// One diagnostic per pair of targets, listing every key they clash on.
+	type pairKey struct{ first, second string }
 	keyOwner := map[string]string{}
+	clashes := map[pairKey][]string{}
+	var order []pairKey
 	for _, l := range links {
 		for _, e := range l.Effects {
 			p, ok := e.Pair()
 			if !ok {
 				continue
 			}
-			if first, dup := keyOwner[p.Key]; dup {
-				ds = append(ds, diag.Diagnostic{
-					Code: diag.CodeConnectionKeyCollision, File: c.File, Field: "connections." + l.Target,
-					Summary: fmt.Sprintf("connections to %q and %q both set the key %q", first, l.Target, p.Key),
-					Hint:    "remove one of the connections; the receiving kind cannot hold two values under one key",
-				})
+			first, dup := keyOwner[p.Key]
+			if !dup {
+				keyOwner[p.Key] = l.Target
 				continue
 			}
-			keyOwner[p.Key] = l.Target
+			pk := pairKey{first, l.Target}
+			if _, seen := clashes[pk]; !seen {
+				order = append(order, pk)
+			}
+			clashes[pk] = append(clashes[pk], p.Key)
 		}
+	}
+	for _, pk := range order {
+		keys := clashes[pk]
+		sort.Strings(keys)
+		ds = append(ds, diag.Diagnostic{
+			Code: diag.CodeConnectionKeyCollision, File: c.File, Field: "connections." + pk.second,
+			Summary: fmt.Sprintf("connections to %q and %q both set the key(s) %s", pk.first, pk.second, strings.Join(keys, ", ")),
+			Hint:    "remove one of the connections; the receiving kind cannot hold two values under one key",
+		})
 	}
 	return links, ds
 }
 
-func resolveEntry(c parse.Definition, cn parse.Connection, field string, caps []offer.Capability,
+func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons kind.Consumer, caps []offer.Capability,
 	byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool),
 	internal func(field, format string, args ...any) diag.Diagnostic) (Link, diag.Diagnostic, bool) {
 
@@ -206,8 +220,16 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, caps []
 	t, ok := byName[cn.Target]
 	if !ok {
 		hint := "connect to a resource defined in rdk/"
-		if len(names) > 0 {
-			hint += "; resources: " + strings.Join(names, ", ")
+		var offerers []string
+		for _, n := range names {
+			if k, ok := lookup(byName[n].Kind); ok && n != c.Name {
+				if _, offers := k.(kind.Offerer); offers {
+					offerers = append(offerers, n)
+				}
+			}
+		}
+		if len(offerers) > 0 {
+			hint += "; resources that offer connections: " + strings.Join(offerers, ", ")
 		}
 		if best, near := parse.Nearest(cn.Target, names); near {
 			hint = fmt.Sprintf("did you mean %q?", best)
@@ -266,6 +288,15 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, caps []
 		if need := e.Needs(); !offer.Has(caps, need) {
 			return fail(internal(field, "kind %q returned an effect needing the %q capability, which %q (kind %q) lacks",
 				t.Kind, string(need), c.Name, c.Kind))
+		}
+		if kv, ok := r.Pair(); ok {
+			if err := cons.CheckKey(kv.Key); err != nil {
+				return fail(diag.Diagnostic{
+					Code: diag.CodeConnectionBadKey, File: c.File, Field: field,
+					Summary: fmt.Sprintf("%q connects to %q, which would give %q (kind %q) the key %q, and it cannot take it: %v", field, cn.Target, c.Name, c.Kind, kv.Key, err),
+					Hint:    fmt.Sprintf("the key is built from the target's name; rename %q to something the receiving kind accepts", cn.Target),
+				})
+			}
 		}
 		pairs = append(pairs, pair{e, r, sortKey(r)})
 	}

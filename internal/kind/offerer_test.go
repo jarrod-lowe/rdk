@@ -1,6 +1,8 @@
 package kind
 
 import (
+	"io/fs"
+	"regexp"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -69,6 +71,7 @@ type fakeConsumer struct{ named }
 
 func (fakeConsumer) Capabilities() []offer.Capability { return []offer.Capability{offer.Principal} }
 func (fakeConsumer) KeyValueLimit() int               { return 0 }
+func (fakeConsumer) CheckKey(string) error            { return nil }
 func (fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
 	return nil, nil
 }
@@ -122,4 +125,106 @@ func TestRegisteredConsumerCapabilitiesAreValidAndUnique(t *testing.T) {
 	if n == 0 {
 		t.Error("no registered Consumer: the check is vacuous")
 	}
+}
+
+// settingCombinations lists every settings map worth trying: each choice of
+// each setting with choices (or its default when it has none), crossed, plus
+// the empty map (every default applies).
+func settingCombinations(t *testing.T, o offer.Offer) []map[string]any {
+	t.Helper()
+	combos := []map[string]any{{}}
+	for _, f := range o.Settings {
+		var vals []any
+		switch {
+		case len(f.Choices) > 0:
+			for _, c := range f.Choices {
+				vals = append(vals, c)
+			}
+		case f.Default != nil:
+			vals = append(vals, f.Default)
+		case f.Required:
+			t.Fatalf("setting %q is required and has no choices or default: teach settingCombinations how to enumerate it", f.Name)
+		default:
+			continue
+		}
+		var next []map[string]any
+		for _, c := range combos {
+			for _, v := range vals {
+				n := map[string]any{f.Name: v}
+				for k, x := range c {
+					n[k] = x
+				}
+				next = append(next, n)
+			}
+		}
+		combos = append(combos, next...)
+	}
+	return combos
+}
+
+// Every output an offer can refer to must be declared by the target's module,
+// or the generated Terraform refers to something that does not exist.
+func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
+	checked := 0
+	for _, k := range All() {
+		off, isOfferer := k.(Offerer)
+		res, isResource := k.(Resource)
+		if !isOfferer {
+			continue
+		}
+		if !isResource {
+			t.Errorf("%s offers connections but has no module to refer to", k.Name())
+			continue
+		}
+		b, err := fs.ReadFile(res.ModuleFS(), "outputs.tf")
+		if err != nil {
+			t.Errorf("%s: %v", k.Name(), err)
+			continue
+		}
+		declared := map[string]bool{}
+		for _, m := range regexp.MustCompile(`(?m)^output\s+"([^"]+)"`).FindAllStringSubmatch(string(b), -1) {
+			declared[m[1]] = true
+		}
+		for _, settings := range settingCombinations(t, off.Offer()) {
+			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}} {
+				effects, err := off.Effects("target-x", map[string]any{"name": "target-x"}, withDefaults(off.Offer(), settings), caps)
+				if err != nil {
+					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
+					continue
+				}
+				checked += len(effects)
+				for _, e := range effects {
+					var vals []offer.Value
+					if p, ok := e.Policy(); ok {
+						vals = p.Resources
+					}
+					if kv, ok := e.Pair(); ok {
+						vals = append(vals, kv.Value)
+					}
+					for _, v := range vals {
+						if out, _, ok := v.Ref(); ok && !declared[out] {
+							t.Errorf("%s %v refers to output %q, not declared in outputs.tf (have %v)", k.Name(), settings, out, declared)
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("no effects checked: the test is vacuous")
+	}
+}
+
+// withDefaults fills in the offer's defaults, as parse does before Effects.
+func withDefaults(o offer.Offer, settings map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, f := range o.Settings {
+		if f.Default != nil {
+			out[f.Name] = f.Default
+		}
+	}
+	for k, v := range settings {
+		out[k] = v
+	}
+	return out
 }

@@ -334,3 +334,17 @@ func TestFailReportsEveryDiagnosticInAJoinedError(t *testing.T) {
 		}
 	}
 }
+
+// emptyJoin joins nothing, so reporting its members would report nothing.
+type emptyJoin struct{}
+
+func (emptyJoin) Error() string   { return "joined nothing" }
+func (emptyJoin) Unwrap() []error { return nil }
+
+func TestFailOnAnEmptyJoinStillReportsIt(t *testing.T) {
+	l, _, errBuf := newTestLogger(FormatText)
+	l.Fail(emptyJoin{})
+	if !strings.Contains(errBuf.String(), "joined nothing") {
+		t.Errorf("an empty join vanished: %q", errBuf.String())
+	}
+}

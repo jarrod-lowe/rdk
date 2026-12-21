@@ -235,13 +235,12 @@ func (Kind) KeyValueLimit() int { return maxEnvironmentBytes }
 // connection_values variables. Effects arrive in a deterministic order and
 // keep it. It returns no inputs at all when there are no effects, so a Lambda
 // without connections is generated exactly as before.
-func (k Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	// ModuleCall is asked for its keys only; the attrs are not read for them.
-	base, err := k.ModuleCall(map[string]any{"name": "x", "description": "x"})
-	if err != nil {
-		return nil, err
+func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
+	reserved := make(map[string]any, len(moduleCallInputs))
+	for _, n := range moduleCallInputs {
+		reserved[n] = nil
 	}
-	return connectionInputs(base, effects)
+	return connectionInputs(reserved, effects)
 }
 
 // connectionInputs builds the extra inputs, failing if one is already in
@@ -274,3 +273,48 @@ func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[st
 	}
 	return out, nil
 }
+
+// envKeyPattern is Lambda's grammar for environment variable names:
+// [a-zA-Z]([a-zA-Z0-9_])+, so at least two characters, ASCII only, and no
+// leading underscore.
+var envKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]+$`)
+
+// reservedEnvKeys and reservedEnvPrefixes are the names Lambda sets itself,
+// from the "Reserved environment variables" and "Unreserved environment
+// variables" tables of
+// https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html.
+// Setting a reserved one fails at deploy time. TZ is documented as
+// overridable; it is kept off the list of allowed keys because a connection
+// has no business changing the function's time zone. The _-prefixed ones can
+// never match the grammar and are listed for completeness.
+var (
+	reservedEnvKeys = map[string]bool{
+		"_HANDLER": true, "_X_AMZN_TRACE_ID": true,
+		"AWS_REGION": true, "AWS_DEFAULT_REGION": true, "AWS_EXECUTION_ENV": true,
+		"AWS_ACCESS_KEY": true, "AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_SESSION_TOKEN": true,
+		"LAMBDA_TASK_ROOT": true, "LAMBDA_RUNTIME_DIR": true, "TZ": true,
+	}
+	reservedEnvPrefixes = []string{"AWS_LAMBDA_", "AWS_XRAY_"}
+)
+
+// CheckKey reports why Lambda cannot take key as an environment variable name.
+// A generated key includes a target's name, which is user text and may hold
+// characters (Unicode letters, a leading underscore) the grammar forbids.
+func (Kind) CheckKey(key string) error {
+	if !envKeyPattern.MatchString(key) {
+		return fmt.Errorf("%q is not a valid Lambda environment variable name (grammar: a letter, then at least one letter, digit or underscore, ASCII only)", key)
+	}
+	if reservedEnvKeys[key] {
+		return fmt.Errorf("%q is reserved by Lambda (reserved name)", key)
+	}
+	for _, p := range reservedEnvPrefixes {
+		if strings.HasPrefix(key, p) {
+			return fmt.Errorf("%q is reserved by Lambda (reserved %s prefix)", key, p+"*")
+		}
+	}
+	return nil
+}
+
+// moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
+// can refuse to overwrite one. A test checks it against ModuleCall.
+var moduleCallInputs = []string{"name", "description", "memory_mb", "timeout_seconds", "zip_path"}

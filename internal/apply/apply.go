@@ -437,22 +437,20 @@ func interruptedSwapAttrs() []diag.Attr {
 // wants this fact specifically can match on prev_tree_path's presence, the
 // same way apply-complete's lock_id already works.
 func withInterruptedSwapNotice(err error) error {
-	var d *diag.Error
-	if !errors.As(err, &d) {
+	// Every diagnostic of a join gets the notice, not only the first.
+	mapped, found := diag.MapDiagnostics(err, func(d diag.Error) diag.Error {
+		d.Hint += interruptedSwapHintSuffix
+		d.Attrs = append(append([]diag.Attr{}, d.Attrs...), interruptedSwapAttrs()...)
+		return d
+	})
+	if !found {
 		// Not every path through Run upgrades its error to *diag.Error: the
 		// manifest write (FileSet.JSON) and a few of generate.Build's own
-		// internal-consistency checks (an unknown kind reaching it despite
-		// parse.Dir's own rejection, an embedded module's fs.WalkDir/ReadFile
-		// failing) return a plain error instead — reachable in principle, not
-		// in practice, but not provably impossible either. Mirrors
-		// cmd/apply.go's withLockErr, which keeps the same fallback for the
-		// same reason rather than assuming it away.
+		// internal-consistency checks return a plain error instead. Mirrors
+		// cmd/apply.go's withLockErr, which keeps the same fallback.
 		return fmt.Errorf("%w%s", err, interruptedSwapHintSuffix)
 	}
-	upgraded := *d
-	upgraded.Hint += interruptedSwapHintSuffix
-	upgraded.Attrs = append(append([]diag.Attr{}, d.Attrs...), interruptedSwapAttrs()...)
-	return &upgraded
+	return mapped
 }
 
 // LockedDiagnostic builds the apply-locked diagnostic from an error wrapping

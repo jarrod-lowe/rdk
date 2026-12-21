@@ -167,7 +167,7 @@ func (l *Logger) Fail(err error) {
 	}
 	// An error joining several (errors.Join) is reported member by member, so a
 	// run that found many problems shows them all.
-	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+	if multi, ok := err.(interface{ Unwrap() []error }); ok && len(multi.Unwrap()) > 0 {
 		for _, e := range multi.Unwrap() {
 			l.Fail(e)
 		}

@@ -76,6 +76,10 @@ type Consumer interface {
 	// KeyValueLimit is the most bytes of key-value data (keys plus values) the
 	// kind can deliver; 0 means no limit.
 	KeyValueLimit() int
+	// CheckKey reports why the kind cannot receive a key-value pair under
+	// key (its naming grammar, or reserved names), or nil. The resolver calls
+	// it on every generated key, since a target's name is user text.
+	CheckKey(key string) error
 	// ConnectionInputs maps rendered effects, in deterministic order, to extra
 	// module inputs. It returns an error if an input clashes with one
 	// ModuleCall already sets.
