@@ -175,10 +175,10 @@
 
 ## Task 8: Documentation
 
-- [ ] **Step 1:** In DD-11, note under step 3 that the first slice (connections, with S3's offer and the Lambda as consumer) is delivered, and that naming policy and environments remain.
-- [ ] **Step 2:** Check `docs/errors.md` has every new code, and that the spec's "Status" says implemented.
-- [ ] **Step 3:** Run `npx --yes cspell@10 lint` and `npx --yes markdownlint-cli2` on the changed Markdown; add genuine new words to `cspell.json` as single inserted lines.
-- [ ] **Step 4: Commit.** `docs: record the first connection slice`
+- [x] **Step 1:** In DD-11, note under step 3 that the first slice (connections, with S3's offer and the Lambda as consumer) is delivered, and that naming policy and environments remain.
+- [x] **Step 2:** Check `docs/errors.md` has every new code, and that the spec's "Status" says implemented.
+- [x] **Step 3:** Run `npx --yes cspell@10 lint` and `npx --yes markdownlint-cli2` on the changed Markdown; add genuine new words to `cspell.json` as single inserted lines.
+- [x] **Step 4: Commit.** `docs: record the first connection slice`
 
 ---
 

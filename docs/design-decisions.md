@@ -567,6 +567,13 @@ PRs, each independently valuable and de-risking the next. Proposed order:
 3. **Value spine:** add S3 + one connection type (Lambda reads S3 → graph +
    bilateral IAM/env injection), + a naming-policy sliver (DD-7), + multi-env
    model (type + labels).
+   **First slice delivered (PR-3): connections.** DD-6 was revised to offers
+   made by the target's kind, taken up by the consumer; S3 offers
+   `profile: read-only | write-only | read-write`, and a Lambda receives the
+   IAM policy and its bucket names and ARNs as environment variables, with its
+   whole environment checked against Lambda's 4 KB quota. Resource and project
+   names became lowercase letters, digits and dashes. Naming policy and
+   environments remain.
 4. **Deployment:** generated GitHub Actions pipeline (DD-8) + bootstrap path +
    pipeline hooks (DD-10). Now stage→prod with gating works hands-off.
 5. **Breadth:** DynamoDB, then CloudFront (last — most complex connections:
