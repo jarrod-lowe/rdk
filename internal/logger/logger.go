@@ -165,6 +165,14 @@ func (l *Logger) Fail(err error) {
 	if err == nil {
 		return
 	}
+	// An error joining several (errors.Join) is reported member by member, so a
+	// run that found many problems shows them all.
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range multi.Unwrap() {
+			l.Fail(e)
+		}
+		return
+	}
 	var d *diag.Error
 	if errors.As(err, &d) {
 		emit(l.err, slog.LevelError, d.Diagnostic, d.Cause)

@@ -15,7 +15,7 @@ import (
 // candidate is close enough. Returning the whole clause keeps the callers'
 // format strings readable, since the clause is optional in every one of them.
 func didYouMean(s string, candidates []string) string {
-	if best, ok := nearest(s, candidates); ok {
+	if best, ok := Nearest(s, candidates); ok {
 		return fmt.Sprintf("; did you mean %q?", best)
 	}
 	return ""
@@ -31,10 +31,10 @@ func knownKinds() []string {
 	return names
 }
 
-// nearest returns the candidate closest to s, when one is close enough that a
+// Nearest returns the candidate closest to s, when one is close enough that a
 // typo is the likely explanation. Short names get a tighter budget: at two
 // edits, a four-letter word is no longer a misspelling of another.
-func nearest(s string, candidates []string) (string, bool) {
+func Nearest(s string, candidates []string) (string, bool) {
 	budget := 2
 	if len(s) < 4 {
 		budget = 1

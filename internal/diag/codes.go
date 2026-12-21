@@ -64,12 +64,16 @@ const (
 	CodeOrphanedHandler    = "orphaned-handler"
 	CodeHandlersUnreadable = "handlers-unreadable"
 
-	CodeFieldNotInChoices      = "field-not-in-choices"
-	CodeConnectionsNotAccepted = "connections-not-accepted"
-	CodeBadConnections         = "bad-connections"
-	CodeConnectionEmpty        = "connection-empty"
-	CodeConnectionMultiple     = "connection-multiple-entries"
-	CodeConnectionSelf         = "connection-self"
+	CodeFieldNotInChoices           = "field-not-in-choices"
+	CodeConnectionsNotAccepted      = "connections-not-accepted"
+	CodeBadConnections              = "bad-connections"
+	CodeConnectionEmpty             = "connection-empty"
+	CodeConnectionMultiple          = "connection-multiple-entries"
+	CodeConnectionSelf              = "connection-self"
+	CodeConnectionTargetUnknown     = "connection-target-unknown"
+	CodeConnectionTargetNoOffer     = "connection-target-no-offer"
+	CodeConnectionCapabilityMissing = "connection-capability-missing"
+	CodeConnectionKeyCollision      = "connection-key-collision"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -93,6 +97,7 @@ var all = []string{
 	CodeOrphanedHandler, CodeHandlersUnreadable,
 	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
+	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision,
 }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks

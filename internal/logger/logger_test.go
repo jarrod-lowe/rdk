@@ -318,3 +318,19 @@ func TestDeliveredLatchesTheFirstFailure(t *testing.T) {
 		t.Errorf("Delivered = %v, want the first failure (%v) to survive a later successful write", got, first)
 	}
 }
+
+// A joined error carries several diagnostics (every connection problem is
+// reported in one run); each is its own record, not just the first.
+func TestFailReportsEveryDiagnosticInAJoinedError(t *testing.T) {
+	l, _, errBuf := newTestLogger(FormatText)
+	l.Fail(errors.Join(
+		diag.New(diag.Diagnostic{Code: diag.CodeUnknownKind, File: "a.yaml", Summary: "first problem"}),
+		diag.New(diag.Diagnostic{Code: diag.CodeUnknownKind, File: "b.yaml", Summary: "second problem"}),
+	))
+	got := errBuf.String()
+	for _, want := range []string{"a.yaml: first problem", "b.yaml: second problem"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stderr lacks %q: %q", want, got)
+		}
+	}
+}

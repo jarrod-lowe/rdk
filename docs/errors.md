@@ -58,6 +58,10 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `connection-empty` | A target under `connections` has an empty list. | Write `- {}` to take the offer's defaults, or remove the target. |
 | `connection-multiple-entries` | A target under `connections` has more than one entry. Several entries per target are planned but not yet supported. | Keep one entry per target. |
 | `connection-self` | A definition connects to its own name. | Connect to a different resource, or remove the entry. |
+| `connection-target-unknown` | A target under `connections` names no resource. The hint suggests the nearest name. | Fix the spelling, or add the resource. |
+| `connection-target-no-offer` | A target exists but its kind offers no connections (for example `config`). The message names the kind. | Connect to a resource whose kind offers connections, such as `s3-bucket`. |
+| `connection-capability-missing` | The target's offer needs something the connecting kind cannot receive. The message names the capability and both kinds. | Connect from a kind that has the capability, or to a different target. |
+| `connection-key-collision` | Two connections of one definition would deliver the same key-value key. The message names both targets. | Remove one of the connections, or connect only one of the colliding targets. |
 | `string-too-long` | A string field is longer than its kind allows; the message states the limit in characters. | Shorten the value. |
 | `bad-lambda-name` | A lambda's `name` is not 1 to 32 characters of lowercase letters, digits and dashes starting with a letter, or it is a Go keyword or `main` once the dashes are removed. The name becomes the function and IAM role name, the Go package and the `handlers/<name>/` directory. | Pick a shorter lowercase name, e.g. `thumbnailer` or `resize-images`. |
 | `unknown-aws-type` | The name under `aws:` is not one rdk knows. | Pick one of the names listed in the hint, or use `type:` for your own type. |

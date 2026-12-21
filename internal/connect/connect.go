@@ -1,0 +1,303 @@
+// Package connect resolves every definition's `connections:` into a validated
+// graph. Parse can check only the shape of one file; connections span files,
+// so this is where targets are looked up, offers consulted, settings
+// validated and defaulted, effects computed and rendered, and collisions
+// found (DD-6). Generate then reads the graph and never the raw definitions.
+package connect
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+)
+
+// Graph is the resolved set of connections. It holds a Node for every
+// resource that takes part in one, sorted by name (DD-1).
+type Graph struct{ nodes []Node }
+
+// Node is one resource's connections: Out are the connections it makes (it is
+// the consumer), In are those made to it (it is the target). Both are sorted
+// by the other end's name.
+type Node struct {
+	Name, Kind string
+	Out        []Link
+	In         []Incoming
+}
+
+// Link is one resolved connection, as seen from the consumer.
+type Link struct {
+	Target, TargetKind string
+	// Settings are the validated settings with the offer's defaults applied.
+	Settings map[string]any
+	// Effects are what the target's offer returned, valid, in the order
+	// Rendered follows: policies first, then key-value pairs, each by content.
+	// The size check reads these, since it needs each reference's maximum
+	// length, which rendering discards.
+	Effects []offer.Effect
+	// Rendered is Effects with every reference turned into a Terraform
+	// expression, ready for Consumer.ConnectionInputs.
+	Rendered []offer.Rendered
+}
+
+// Incoming is one connection made to a resource, as seen from the target.
+type Incoming struct {
+	Consumer, ConsumerKind string
+	Settings               map[string]any
+}
+
+// Nodes returns every connected resource, sorted by name.
+func (g Graph) Nodes() []Node { return slices.Clone(g.nodes) }
+
+// Node returns the named resource's connections, if it has any.
+func (g Graph) Node(name string) (Node, bool) {
+	i := sort.Search(len(g.nodes), func(i int) bool { return g.nodes[i].Name >= name })
+	if i < len(g.nodes) && g.nodes[i].Name == name {
+		return g.nodes[i], true
+	}
+	return Node{}, false
+}
+
+// Rendered is every rendered effect of the node's outgoing connections, in
+// target order: what its kind's ConnectionInputs receives.
+func (n Node) Rendered() []offer.Rendered {
+	var out []offer.Rendered
+	for _, l := range n.Out {
+		out = append(out, l.Rendered...)
+	}
+	return out
+}
+
+// renderRef is the one place that knows how a reference to a target's output
+// is written in generated Terraform.
+func renderRef(target, output, suffix string) string {
+	return "${module." + target + "." + output + "}" + suffix
+}
+
+// Resolve checks every connection in defs against the registered kinds. It
+// reports every problem it finds, not just the first, sorted by file then
+// field; the graph is meaningful only when there are none.
+func Resolve(defs []parse.Definition) (Graph, []diag.Diagnostic) {
+	return resolve(defs, kind.Lookup)
+}
+
+// resolve is Resolve with the kind lookup passed in, so tests supply fake kinds
+// with no package-level seam.
+func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Graph, []diag.Diagnostic) {
+	byName := map[string]parse.Definition{}
+	var names []string
+	for _, d := range defs {
+		if d.Kind == "config" { // not a resource: it is never a target
+			continue
+		}
+		byName[d.Name] = d
+		names = append(names, d.Name)
+	}
+	sort.Strings(names)
+
+	consumers := slices.Clone(defs)
+	sort.SliceStable(consumers, func(i, j int) bool { return consumers[i].Name < consumers[j].Name })
+
+	var ds []diag.Diagnostic
+	nodes := map[string]*Node{}
+	node := func(d parse.Definition) *Node {
+		if nodes[d.Name] == nil {
+			nodes[d.Name] = &Node{Name: d.Name, Kind: d.Kind}
+		}
+		return nodes[d.Name]
+	}
+
+	for _, c := range consumers {
+		if len(c.Connections) == 0 {
+			continue
+		}
+		links, problems := resolveConsumer(c, byName, names, lookup)
+		ds = append(ds, problems...)
+		if len(links) == 0 {
+			continue
+		}
+		node(c).Out = links
+		for _, l := range links {
+			t := node(byName[l.Target])
+			t.In = append(t.In, Incoming{Consumer: c.Name, ConsumerKind: c.Kind, Settings: maps.Clone(l.Settings)})
+		}
+	}
+
+	g := Graph{}
+	for _, n := range nodes {
+		sort.SliceStable(n.In, func(i, j int) bool { return n.In[i].Consumer < n.In[j].Consumer })
+		g.nodes = append(g.nodes, *n)
+	}
+	sort.Slice(g.nodes, func(i, j int) bool { return g.nodes[i].Name < g.nodes[j].Name })
+
+	sort.SliceStable(ds, func(i, j int) bool {
+		if ds[i].File != ds[j].File {
+			return ds[i].File < ds[j].File
+		}
+		return ds[i].Field < ds[j].Field
+	})
+	return g, ds
+}
+
+// resolveConsumer resolves one definition's connections, collecting one
+// diagnostic per entry that fails, then looks for key collisions among those
+// that did not.
+func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool)) ([]Link, []diag.Diagnostic) {
+	internal := func(field, format string, args ...any) diag.Diagnostic {
+		return diag.Diagnostic{
+			Code: diag.CodeInternal, File: c.File, Field: field,
+			Summary: fmt.Sprintf(format, args...),
+			Hint:    "this is an rdk bug: report it",
+		}
+	}
+	ck, _ := lookup(c.Kind)
+	cons, ok := ck.(kind.Consumer)
+	if !ok {
+		return nil, []diag.Diagnostic{internal("connections", "kind %q has connections but cannot receive them; parse should have rejected this", c.Kind)}
+	}
+	caps := cons.Capabilities()
+
+	var links []Link
+	var ds []diag.Diagnostic
+	for _, cn := range c.Connections { // sorted by target by parse
+		field := "connections." + cn.Target
+		link, d, bad := resolveEntry(c, cn, field, caps, byName, names, lookup, internal)
+		if bad {
+			ds = append(ds, d)
+			continue
+		}
+		links = append(links, link)
+	}
+	sort.SliceStable(links, func(i, j int) bool { return links[i].Target < links[j].Target })
+
+	keyOwner := map[string]string{}
+	for _, l := range links {
+		for _, e := range l.Effects {
+			p, ok := e.Pair()
+			if !ok {
+				continue
+			}
+			if first, dup := keyOwner[p.Key]; dup {
+				ds = append(ds, diag.Diagnostic{
+					Code: diag.CodeConnectionKeyCollision, File: c.File, Field: "connections." + l.Target,
+					Summary: fmt.Sprintf("connections to %q and %q both set the key %q", first, l.Target, p.Key),
+					Hint:    "remove one of the connections; the receiving kind cannot hold two values under one key",
+				})
+				continue
+			}
+			keyOwner[p.Key] = l.Target
+		}
+	}
+	return links, ds
+}
+
+func resolveEntry(c parse.Definition, cn parse.Connection, field string, caps []offer.Capability,
+	byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool),
+	internal func(field, format string, args ...any) diag.Diagnostic) (Link, diag.Diagnostic, bool) {
+
+	fail := func(d diag.Diagnostic) (Link, diag.Diagnostic, bool) { return Link{}, d, true }
+	t, ok := byName[cn.Target]
+	if !ok {
+		hint := "connect to a resource defined in rdk/"
+		if len(names) > 0 {
+			hint += "; resources: " + strings.Join(names, ", ")
+		}
+		if best, near := parse.Nearest(cn.Target, names); near {
+			hint = fmt.Sprintf("did you mean %q?", best)
+		}
+		return fail(diag.Diagnostic{
+			Code: diag.CodeConnectionTargetUnknown, File: c.File, Field: field,
+			Summary: fmt.Sprintf("%q connects to %q, which is not a defined resource", field, cn.Target),
+			Hint:    hint,
+		})
+	}
+	tk, _ := lookup(t.Kind)
+	off, ok := tk.(kind.Offerer)
+	if !ok {
+		return fail(diag.Diagnostic{
+			Code: diag.CodeConnectionTargetNoOffer, File: c.File, Field: field,
+			Summary: fmt.Sprintf("%q connects to %q, whose kind %q offers no connections", field, cn.Target, t.Kind),
+			Hint:    "connect to a resource whose kind offers connections, such as s3-bucket",
+		})
+	}
+	o := off.Offer()
+	for _, need := range o.Requires {
+		if !offer.Has(caps, need) {
+			return fail(diag.Diagnostic{
+				Code: diag.CodeConnectionCapabilityMissing, File: c.File, Field: field,
+				Summary: fmt.Sprintf("%q connects %q (kind %q) to %q (kind %q), whose offer needs the consumer to have the %q capability",
+					field, c.Name, c.Kind, cn.Target, t.Kind, string(need)),
+				Hint: "connect from a kind that has the capability, or remove the connection",
+			})
+		}
+	}
+	settings, err := parse.ValidateSettings(c.File, field+"[0]", o.Settings, cn.Settings)
+	if err != nil {
+		var de *diag.Error
+		if errors.As(err, &de) {
+			return fail(de.Diagnostic)
+		}
+		return fail(internal(field+"[0]", "validating settings: %v", err))
+	}
+	effects, err := off.Effects(cn.Target, t.Attrs, settings, caps)
+	if err != nil {
+		return fail(internal(field, "kind %q failed to compute the effects of connecting to %q: %v", t.Kind, cn.Target, err))
+	}
+
+	type pair struct {
+		e   offer.Effect
+		r   offer.Rendered
+		key string
+	}
+	refFn := func(output, suffix string) string { return renderRef(cn.Target, output, suffix) }
+	pairs := make([]pair, 0, len(effects))
+	for i, e := range effects {
+		r, err := e.Render(refFn) // validates e first
+		if err != nil {
+			return fail(internal(field, "kind %q returned an invalid effect (#%d) for %q: %v", t.Kind, i, cn.Target, err))
+		}
+		if need := e.Needs(); !offer.Has(caps, need) {
+			return fail(internal(field, "kind %q returned an effect needing the %q capability, which %q (kind %q) lacks",
+				t.Kind, string(need), c.Name, c.Kind))
+		}
+		pairs = append(pairs, pair{e, r, sortKey(r)})
+	}
+	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key < pairs[j].key })
+
+	l := Link{Target: cn.Target, TargetKind: t.Kind, Settings: settings}
+	for _, p := range pairs {
+		l.Effects = append(l.Effects, p.e)
+		l.Rendered = append(l.Rendered, p.r)
+	}
+	return l, diag.Diagnostic{}, false
+}
+
+// sortKey orders rendered effects: policies before pairs, then by content.
+func sortKey(r offer.Rendered) string {
+	if p, ok := r.Policy(); ok {
+		return "0\x00" + p.Effect + "\x00" + strings.Join(p.Actions, "\x01") + "\x00" + strings.Join(p.Resources, "\x01")
+	}
+	p, _ := r.Pair()
+	return "1\x00" + p.Key + "\x00" + p.Value
+}
+
+// Error turns diagnostics into one error carrying all of them, or nil for
+// none. Each is a *diag.Error, so the exit code classification is that of the
+// first, and the logger reports every one.
+func Error(ds []diag.Diagnostic) error {
+	if len(ds) == 0 {
+		return nil
+	}
+	errs := make([]error, len(ds))
+	for i, d := range ds {
+		errs[i] = diag.New(d)
+	}
+	return errors.Join(errs...)
+}

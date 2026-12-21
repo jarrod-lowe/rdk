@@ -9,6 +9,7 @@ import (
 	pathpkg "path"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
@@ -113,6 +114,17 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 	if err != nil {
 		return Result{}, err
 	}
+
+	// Connections span files, so they are resolved once every definition has
+	// parsed: a broken definition is reported ahead of a connection problem,
+	// and a connection problem ahead of a missing go.mod. Every connection
+	// problem is reported, and nothing is written.
+	graph, cds := connect.Resolve(defs)
+	if err := connect.Error(cds); err != nil {
+		return Result{}, err
+	}
+	// Not read until generation consumes it (a later change wires it in).
+	_ = graph
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows

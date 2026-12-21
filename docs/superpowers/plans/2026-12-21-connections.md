@@ -77,7 +77,7 @@
 
 **Files:** `internal/connect/connect.go` and its tests, `internal/apply/apply.go`, `internal/apply/*_test.go`, `internal/diag/codes.go`, `docs/errors.md`.
 
-- [ ] **Step 1: Write the failing tests**, again with fake kinds.
+- [x] **Step 1: Write the failing tests**, again with fake kinds.
   - `Resolve(defs)` returns a `Graph` and diagnostics, and wraps unexported `resolve(defs, lookup)` that takes the kind lookup as an argument (no package-level seams; tests pass fake kinds). Each diagnostic names the consumer's file and the field path.
   - An unknown target gives `connection-target-unknown`, listing the nearest resource names in the hint.
   - A target whose kind is not an `Offerer` gives `connection-target-no-offer`, naming its kind.
@@ -88,11 +88,11 @@
   - Two connections producing the same key-value key give `connection-key-collision`, naming both targets.
   - The graph exposes, for each resource, its connections out (target, settings with defaults, effects) and in (consumer, settings), sorted by name. The README task reads this.
   - Every collected error is reported in one run, not just the first.
-  - `apply.Run` calls `Resolve` after parse and before generation. A broken definition is still reported ahead of connection errors, and connection errors ahead of a missing `go.mod`. Nothing is published when there are connection errors.
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.** Effects are sorted (by target, then effect kind, then content) so output is deterministic.
-- [ ] **Step 4: Run `go test ./...`. It must pass.**
-- [ ] **Step 5: Commit.** `feat(connect): resolve definitions into a validated connection graph`
+  - `apply.Run` calls `Resolve` after parse and before generation. A broken definition is still reported ahead of connection errors, and connection errors ahead of a missing `go.mod`. Nothing is published when there are connection errors. *(Partly deferred: `apply.Run` calls `Resolve` and returns every diagnostic, but no registered kind is a `Consumer` yet, so the Run-level ordering and nothing-published tests land with Task 4. `connect.Error` and the logger reporting every joined diagnostic are tested now.)*
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.** Effects are sorted (by target, then effect kind, then content) so output is deterministic.
+- [x] **Step 4: Run `go test ./...`. It must pass.**
+- [x] **Step 5: Commit.** `feat(connect): resolve definitions into a validated connection graph`
 
 ---
 
