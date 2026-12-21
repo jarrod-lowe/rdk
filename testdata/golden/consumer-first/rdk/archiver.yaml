@@ -1,0 +1,8 @@
+kind: lambda
+name: archiver
+description: Archives photos and writes logs
+input: { type: ArchiveRequest }
+output: { type: ArchiveResult }
+connections:
+  zebra-photos: [{ profile: read-only }]
+  yak-logs: [{}]

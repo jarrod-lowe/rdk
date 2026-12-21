@@ -1,0 +1,77 @@
+{
+  "terraform": {
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "~\u003e 6.0"
+      }
+    }
+  },
+  "module": {
+    "archiver": {
+      "connection_values": {
+        "YAK_LOGS_BUCKET_ARN": "${module.yak-logs.arn}",
+        "YAK_LOGS_BUCKET_NAME": "${module.yak-logs.name}",
+        "ZEBRA_PHOTOS_BUCKET_ARN": "${module.zebra-photos.arn}",
+        "ZEBRA_PHOTOS_BUCKET_NAME": "${module.zebra-photos.name}"
+      },
+      "description": "Archives photos and writes logs",
+      "memory_mb": 128,
+      "name": "archiver",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "s3:AbortMultipartUpload"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.yak-logs.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.yak-logs.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.zebra-photos.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.zebra-photos.arn}"
+          ]
+        }
+      ],
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/archiver.zip"
+    },
+    "yak-logs": {
+      "description": "Archiver logs",
+      "name": "yak-logs",
+      "source": "./modules/s3-bucket"
+    },
+    "zebra-photos": {
+      "description": "Photos to archive",
+      "name": "zebra-photos",
+      "source": "./modules/s3-bucket"
+    }
+  }
+}
