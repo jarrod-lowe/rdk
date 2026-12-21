@@ -76,9 +76,12 @@ A request has three separate groups of values, each with one job:
 | **Uniqueness** | namespace | which other names it must *differ from* |
 
 The groups do not reach into each other. In particular, "global" is a shape
-value: it asks the policy to make the name unique across all AWS customers
-(which it may do by adding the account id). It has nothing to do with clash
-detection, which uses the namespace alone.
+value: it asks the policy for a name unique across **everything**, not only
+within this repo: other repos, other organisations, and other providers when
+rdk supports them. No policy can promise that outright, since a stranger may
+choose any string; it must make a collision implausible (the default policy
+adds the environment's account id). It has nothing to do with clash detection,
+which uses the namespace alone.
 
 The policy knows nothing about resource types. It never sees "bucket", "role"
 or "log group", and the same request from two different kinds gets the same
@@ -98,7 +101,7 @@ type NameData struct {
 type NameShape struct {
     Style     Style    // Flat: lowercase letters, digits, dashes.
                        // Path: "/"-separated segments of those.
-    Global    bool     // must be unique across all AWS customers
+    Global    bool     // must be unique across everything, not just this repo
     MinLength int
     MaxLength int
     Forbidden []Affix  // prefixes and suffixes the provider reserves
@@ -192,8 +195,9 @@ for Path. The default policy ignores the namespace when building names, and
 uses environment type and region not at all.
 
 The account id is added for global names because the project, environment and
-resource names are only unique within this repo; the account makes the name
-unique across AWS customers.
+resource names are only unique within this repo, while no one else can own
+resources in this account. A future provider's environments will carry their
+own identifier, and the default policy will use that instead.
 
 The default policy **reports** clashes and never renames. Its names include the
 environment and the resource, and logical names are unique across the repo, so
