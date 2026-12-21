@@ -65,26 +65,26 @@ Two environments may share an account and region: their names still differ.
 ## The naming policy
 
 Kinds never build physical names. A kind that needs one **asks the naming
-policy**, saying who the name is for and what the provider requires of it; the
-policy returns a name that meets those requirements, or an error saying why it
-cannot.
+policy**, describing only the *shape* the provider requires; the policy returns
+a name of that shape, or an error saying why it cannot.
+
+The policy knows nothing about resource types. It never sees "bucket", "role"
+or "log group": a request is a shape, and the same request from two different
+kinds gets the same treatment. What the provider's name spaces are, and which
+names may share one, is the kind's knowledge, not the policy's.
 
 ```go
-// What a kind asks for. One request per physical name it needs.
+// What a kind asks for: the shape of one physical name.
 type NameRequest struct {
-    Namespace string     // the provider's name space: "s3-bucket", "lambda-function",
-                         // "iam-role", "log-group". Names are unique within one.
-    Qualifier string     // optional; tells apart two names one resource needs in the
-                         // same name space (e.g. two roles). Empty for most requests.
-    Style     Style      // the shape the provider accepts
-    Scope     Scope      // where the provider requires uniqueness
+    Style     Style    // Flat: lowercase letters, digits, dashes.
+                       // Path: "/"-separated segments of those.
+    Scope     Scope    // how widely the name must be unique:
+                       // Global (all AWS accounts), Account, or Region (account + region)
     MinLength int
     MaxLength int
-    Forbidden []Affix    // provider-reserved prefixes and suffixes
+    Forbidden []Affix  // prefixes and suffixes the provider reserves
+    Qualifier string   // optional, see below
 }
-
-type Style int // Flat: lowercase letters, digits, dashes. Path: "/"-separated segments of those.
-type Scope int // Global (all AWS accounts), Account, Region (account + region)
 
 // What the policy is told, beyond the request: all generate-time literals.
 type NameContext struct {
@@ -96,41 +96,45 @@ type NameContext struct {
 type Policy interface {
     Name(ctx NameContext, req NameRequest) (string, error)
 }
+
+// What a kind declares: its requests, each with a label used only in messages
+// and in the README. The label is never passed to the policy.
+type NameNeed struct {
+    Label   string      // "function", "execution role", "log group", "bucket"
+    Request NameRequest
+}
 ```
 
-- The kind states facts about the provider. The Lambda kind makes three
-  requests:
+- **The policy's promise:** for a given context, different qualifiers or
+  styles give different names; and names for different resources or
+  environments never collide. Whether two of a kind's names *may* be equal is
+  the kind's call: a Lambda's function and its role can share
+  `acme-prod-thumbnailer` because AWS keeps functions and roles apart. A kind
+  that needs two names that must differ in the same style (two roles, say) asks
+  with two qualifiers, such as `reader` and `writer`.
+- **What each kind asks for:**
 
-  | Namespace | Style | Scope | Length |
-  | --- | --- | --- | --- |
-  | `lambda-function` | Flat | Region | 1–64 |
-  | `iam-role` | Flat | Account | 1–64 |
-  | `log-group` | Path | Region | 1–512 |
+  | Kind | Label | Style | Scope | Length | Qualifier |
+  | --- | --- | --- | --- | --- | --- |
+  | lambda | function | Flat | Region | 1–64 | — |
+  | lambda | execution role | Flat | Account | 1–64 | — |
+  | lambda | log group | Path | Region | 1–512 | — |
+  | s3-bucket | bucket | Flat | Global | 3–63 | — |
 
-  The S3 kind makes one: `s3-bucket`, Flat, Global, 3–63, with AWS's reserved
-  affixes (`xn--`, `sthree-`, `amzn-s3-demo-`, `-s3alias`, `--ol-s3`,
-  `--x-s3`, `--table-s3`).
-- The policy decides the format for each style, and what to do about scope. It
-  must return a name in the requested style, unique within the namespace and
-  scope across every resource and environment of the repo, meeting every
-  requirement; otherwise it returns an error. A policy never truncates
-  silently.
-- Two kinds asking in the same namespace compete for the same names, which is
-  correct: a role made for a Lambda and a role made later for another kind
-  share IAM's name space. Resource names are unique across the repo, so the
-  default policy cannot collide; a qualifier keeps one resource's two names in
-  one namespace apart.
+  The bucket request forbids AWS's reserved affixes (`xn--`, `sthree-`,
+  `amzn-s3-demo-`, `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`).
+- **No silent fixes.** A policy that cannot meet a request returns an error; it
+  never truncates.
 - The Lambda's log group stops being `/aws/lambda/<function>`, which the module
   hard-codes today, and comes from the policy like every other name. The module
   already passes it to `logging_config`, and the basic-execution policy allows
   any log group, so nothing else changes in AWS.
-- rdk checks the answer independently of the policy (length, affixes,
-  character rule), so a faulty policy produces an internal error, not a bad
-  deploy.
+- rdk checks the answer independently of the policy (style, length, affixes),
+  so a faulty policy produces an internal error, not a bad deploy.
 - Requests are made for every resource **in every environment** at generate
   time, and each failure is reported with the environment, the resource, the
-  namespace, the name the policy would have produced (when it has one), its
-  length and the limit.
+  label, the name the policy would have produced (when it has one), its length
+  and the limit.
 
 ### The default policy
 
@@ -153,7 +157,7 @@ by environment name.
 
 What this means for logical name lengths under the default policy:
 
-| Kind and namespace | Limit | Room for the resource name, worst case |
+| Kind and label | Limit | Room for the resource name, worst case |
 | --- | --- | --- |
 | lambda function, role | 64 | 64 − 20 − 8 − 2 = 34; the kind's own cap of 32 is lower |
 | lambda log group | 512 | ample |
@@ -217,7 +221,7 @@ guidance), and they are already in the committed variables files.
 | --- | --- |
 | `no-environments` (warning) | No `kind: environment` definition exists. |
 | `account-not-string` | `account` was written as a YAML number. |
-| `name-not-possible` | The naming policy cannot produce a name meeting a kind's request in some environment; one diagnostic per resource, namespace and environment. |
+| `name-not-possible` | The naming policy cannot produce a name meeting a kind's request in some environment; one diagnostic per resource, label and environment. |
 
 Bad `type`, `region` or name length use the existing field errors.
 
