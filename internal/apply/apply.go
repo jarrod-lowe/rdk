@@ -9,6 +9,7 @@ import (
 	pathpkg "path"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
@@ -76,7 +77,15 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
-func Run(store repofs.Store, version string) (res Result, err error) {
+func Run(store repofs.Store, version string) (Result, error) {
+	return run(store, version, connect.Resolve)
+}
+
+// resolver is connect.Resolve, passed in so a test can supply warnings no
+// registered kind produces yet.
+type resolver func([]parse.Definition) (connect.Graph, []diag.Diagnostic)
+
+func run(store repofs.Store, version string, resolve resolver) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -114,6 +123,19 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 		return Result{}, err
 	}
 
+	// Connections span files, so they are resolved once every definition has
+	// parsed: a broken definition is reported ahead of a connection problem,
+	// and a connection problem ahead of a missing go.mod. Every connection
+	// problem is reported, and nothing is written.
+	graph, cds := resolve(defs)
+	if err := connect.Error(cds); err != nil {
+		return Result{}, err
+	}
+	// Warnings (a size rdk could not fully check) ride on the result like the
+	// ignorable-file warnings, so a failed apply shows none of them.
+	_, connWarnings := connect.Split(cds)
+	warnings = append(warnings, connWarnings...)
+
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
 	// through the interrupted-swap notice defer above.
@@ -126,7 +148,7 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 		return Result{}, err
 	}
 
-	set, err := generate.Build(defs, gctx)
+	set, err := generate.Build(defs, graph, gctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -425,22 +447,20 @@ func interruptedSwapAttrs() []diag.Attr {
 // wants this fact specifically can match on prev_tree_path's presence, the
 // same way apply-complete's lock_id already works.
 func withInterruptedSwapNotice(err error) error {
-	var d *diag.Error
-	if !errors.As(err, &d) {
+	// Every diagnostic of a join gets the notice, not only the first.
+	mapped, found := diag.MapDiagnostics(err, func(d diag.Error) diag.Error {
+		d.Hint += interruptedSwapHintSuffix
+		d.Attrs = append(append([]diag.Attr{}, d.Attrs...), interruptedSwapAttrs()...)
+		return d
+	})
+	if !found {
 		// Not every path through Run upgrades its error to *diag.Error: the
 		// manifest write (FileSet.JSON) and a few of generate.Build's own
-		// internal-consistency checks (an unknown kind reaching it despite
-		// parse.Dir's own rejection, an embedded module's fs.WalkDir/ReadFile
-		// failing) return a plain error instead — reachable in principle, not
-		// in practice, but not provably impossible either. Mirrors
-		// cmd/apply.go's withLockErr, which keeps the same fallback for the
-		// same reason rather than assuming it away.
+		// internal-consistency checks return a plain error instead. Mirrors
+		// cmd/apply.go's withLockErr, which keeps the same fallback.
 		return fmt.Errorf("%w%s", err, interruptedSwapHintSuffix)
 	}
-	upgraded := *d
-	upgraded.Hint += interruptedSwapHintSuffix
-	upgraded.Attrs = append(append([]diag.Attr{}, d.Attrs...), interruptedSwapAttrs()...)
-	return &upgraded
+	return mapped
 }
 
 // LockedDiagnostic builds the apply-locked diagnostic from an error wrapping

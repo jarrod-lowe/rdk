@@ -2,6 +2,7 @@ package parse
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -16,78 +17,9 @@ import (
 // the field rules can be tested against a schema literal, without the kind
 // registry.
 func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (map[string]any, error) {
-	// Sorted, not map order: with two unknown fields, Go's randomised map
-	// iteration would report a different one each run, so identical input
-	// would produce different diagnostics (rule 1).
-	keys := make([]string, 0, len(doc))
-	for key := range doc {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	attrs := map[string]any{}
-	for _, key := range keys {
-		if key == "kind" {
-			continue
-		}
-		val := doc[key]
-		if _, ok := k.Field(key); !ok {
-			valid := fieldNames(k)
-			return nil, diag.New(diag.Diagnostic{
-				Code:    diag.CodeUnknownField,
-				File:    file,
-				Field:   key,
-				Summary: fmt.Sprintf("unknown field %q for kind %q%s", key, kindName, didYouMean(key, valid)),
-				Hint:    "valid fields: " + strings.Join(valid, ", "),
-			})
-		}
-		attrs[key] = val
-	}
-	for _, f := range k.Fields {
-		if f.Required {
-			if _, present := attrs[f.Name]; !present {
-				return nil, diag.New(diag.Diagnostic{
-					Code:    diag.CodeMissingField,
-					File:    file,
-					Field:   f.Name,
-					Summary: fmt.Sprintf("kind %q has required field %q — %s", kindName, f.Name, f.Description),
-					Hint:    "example: " + f.Example,
-				})
-			}
-		}
-
-		v, present := attrs[f.Name]
-		if !present {
-			continue
-		}
-		// An explicit case per type, with a default that fails, so a FieldType
-		// added later cannot pass through unvalidated.
-		switch f.Type {
-		case schema.IntType:
-			n, err := parseInt(file, f, v)
-			if err != nil {
-				return nil, err
-			}
-			attrs[f.Name] = n
-		case schema.TypeRefType:
-			ref, err := parseTypeRef(file, f, v)
-			if err != nil {
-				return nil, err
-			}
-			attrs[f.Name] = ref
-		case schema.StringType, schema.IdentifierType:
-			if err := checkString(file, f, v); err != nil {
-				return nil, err
-			}
-		default:
-			return nil, diag.New(diag.Diagnostic{
-				Code:    diag.CodeInternal,
-				File:    file,
-				Field:   f.Name,
-				Summary: fmt.Sprintf("field %q has type %q, which parse does not know how to validate", f.Name, f.Type),
-				Hint:    "this is an rdk bug: report it",
-			})
-		}
+	attrs, err := checkFields(file, "", fmt.Sprintf("kind %q", kindName), k.Fields, doc, "kind")
+	if err != nil {
+		return nil, err
 	}
 	// After every field is valid, so the hook sees normalised attrs (ints as
 	// int, type references as schema.TypeRef) and never has to re-check them.
@@ -116,6 +48,115 @@ func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (m
 	return attrs, nil
 }
 
+// ValidateSettings checks a settings mapping (one connection entry) against an
+// offer's fields with exactly the rules kind fields get, and returns it
+// normalised with defaults applied. Diagnostics name each field under prefix,
+// for example "connections.photos[0]" gives "connections.photos[0].profile"; an
+// empty prefix names bare fields. The input is not modified. The returned error
+// is a *diag.Error.
+func ValidateSettings(file, prefix string, fields []schema.Field, doc map[string]any) (map[string]any, error) {
+	return checkFields(file, prefix, "this connection", fields, doc, "")
+}
+
+// checkFields is the per-field validation shared by definitions and
+// connection settings. subject names what owns the fields in messages; skip
+// is a key to ignore (a definition's "kind", which is not a schema field).
+// Defaults are applied before the required check, so a field with a Default is
+// never missing, and the default goes through the same validation.
+func checkFields(file, prefix, subject string, fields []schema.Field, doc map[string]any, skip string) (map[string]any, error) {
+	qualify := func(name string) string {
+		if prefix == "" {
+			return name
+		}
+		return prefix + "." + name
+	}
+	byName := make(map[string]schema.Field, len(fields))
+	names := make([]string, 0, len(fields)) // declaration order, as the kind lists them
+	for _, f := range fields {
+		byName[f.Name] = f
+		names = append(names, f.Name)
+	}
+	// Sorted, not map order: with two unknown fields, Go's randomised map
+	// iteration would report a different one each run, so identical input
+	// would produce different diagnostics (rule 1).
+	keys := make([]string, 0, len(doc))
+	for key := range doc {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	attrs := map[string]any{}
+	for _, key := range keys {
+		if key == skip && skip != "" {
+			continue
+		}
+		if _, ok := byName[key]; !ok {
+			return nil, diag.New(diag.Diagnostic{
+				Code:    diag.CodeUnknownField,
+				File:    file,
+				Field:   qualify(key),
+				Summary: fmt.Sprintf("unknown field %q for %s%s", qualify(key), subject, didYouMean(key, names)),
+				Hint:    "valid fields: " + strings.Join(names, ", "),
+			})
+		}
+		attrs[key] = doc[key]
+	}
+	for _, f := range fields {
+		if _, present := attrs[f.Name]; !present && f.Default != nil {
+			attrs[f.Name] = f.Default
+		}
+		// The qualified name is what diagnostics and the per-type checks
+		// print; f is a copy, so the schema is untouched.
+		orig := f.Name
+		f.Name = qualify(orig)
+		if f.Required {
+			if _, present := attrs[orig]; !present {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeMissingField,
+					File:    file,
+					Field:   f.Name,
+					Summary: fmt.Sprintf("%s has required field %q — %s", subject, f.Name, f.Description),
+					Hint:    "example: " + f.Example,
+				})
+			}
+		}
+
+		v, present := attrs[orig]
+		if !present {
+			continue
+		}
+		// An explicit case per type, with a default that fails, so a FieldType
+		// added later cannot pass through unvalidated.
+		switch f.Type {
+		case schema.IntType:
+			n, err := parseInt(file, f, v)
+			if err != nil {
+				return nil, err
+			}
+			attrs[orig] = n
+		case schema.TypeRefType:
+			ref, err := parseTypeRef(file, f, v)
+			if err != nil {
+				return nil, err
+			}
+			attrs[orig] = ref
+		case schema.StringType, schema.IdentifierType:
+			if err := checkString(file, f, v); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, diag.New(diag.Diagnostic{
+				Code:    diag.CodeInternal,
+				File:    file,
+				Field:   f.Name,
+				Summary: fmt.Sprintf("field %q has type %q, which parse does not know how to validate", f.Name, f.Type),
+				Hint:    "this is an rdk bug: report it",
+			})
+		}
+	}
+	return attrs, nil
+}
+
 // checkString applies the string and identifier rules to a StringType or
 // IdentifierType value.
 func checkString(file string, f schema.Field, v any) error {
@@ -126,6 +167,15 @@ func checkString(file string, f schema.Field, v any) error {
 			File:    file,
 			Field:   f.Name,
 			Summary: fmt.Sprintf("field %q must be a string, got %s", f.Name, yamlType(v)),
+			Hint:    "example: " + f.Example,
+		})
+	}
+	if (f.Type == schema.StringType || f.Type == schema.IdentifierType) && len(f.Choices) > 0 && !slices.Contains(f.Choices, s) {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldNotInChoices,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q must be one of %s, got %q%s", f.Name, strings.Join(f.Choices, ", "), s, didYouMean(s, f.Choices)),
 			Hint:    "example: " + f.Example,
 		})
 	}
@@ -140,9 +190,12 @@ func checkString(file string, f schema.Field, v any) error {
 				Code:    diag.CodeFieldNotIdentifier,
 				File:    file,
 				Field:   f.Name,
-				Summary: fmt.Sprintf("field %q must be a Terraform identifier: %q", f.Name, s),
-				Hint:    "start with a letter or underscore; letters, digits, underscores and dashes only",
+				Summary: fmt.Sprintf("field %q must be a resource name: %q", f.Name, s),
+				Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. " + nameExample(s, f.MaxLen),
 			})
+		}
+		if err := checkLength(file, f, s); err != nil {
+			return err
 		}
 	case schema.StringType:
 		// DD-12: a definition names values and never computes them.
@@ -160,14 +213,8 @@ func checkString(file string, f schema.Field, v any) error {
 				Hint:    "reword it without \"${\" or \"%{\"; definitions hold plain values, never expressions",
 			})
 		}
-		if f.MaxLen > 0 && utf8.RuneCountInString(s) > f.MaxLen {
-			return diag.New(diag.Diagnostic{
-				Code:    diag.CodeStringTooLong,
-				File:    file,
-				Field:   f.Name,
-				Summary: fmt.Sprintf("field %q is %d characters long; the limit is %d", f.Name, utf8.RuneCountInString(s), f.MaxLen),
-				Hint:    "shorten it",
-			})
+		if err := checkLength(file, f, s); err != nil {
+			return err
 		}
 		if f.Required && strings.TrimSpace(s) == "" {
 			return diag.New(diag.Diagnostic{
@@ -180,4 +227,28 @@ func checkString(file string, f schema.Field, v any) error {
 		}
 	}
 	return nil
+}
+
+// checkLength applies Field.MaxLen, in characters, to a StringType or
+// IdentifierType value.
+func checkLength(file string, f schema.Field, s string) error {
+	if f.MaxLen > 0 && utf8.RuneCountInString(s) > f.MaxLen {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeStringTooLong,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q is %d characters long; the limit is %d", f.Name, utf8.RuneCountInString(s), f.MaxLen),
+			Hint:    "shorten it",
+		})
+	}
+	return nil
+}
+
+// nameExample is the example a bad name's hint gives: the rejected text made
+// into a valid name when that differs from it, else a stock one.
+func nameExample(bad string, maxLen int) string {
+	if slug := schema.ResourceSlug(bad, maxLen); slug != bad {
+		return slug
+	}
+	return "photo-store"
 }

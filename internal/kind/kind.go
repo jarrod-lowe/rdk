@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -39,6 +40,56 @@ type Resource interface {
 type CodeGen interface {
 	Kind
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
+}
+
+// Offerer is an optional capability of a kind: other definitions may connect
+// to it (DD-6). The kind publishes an Offer (the settings a connection may
+// give) and computes the effects of one connection. It is the target that
+// decides what a connection means, not a global catalogue, so a new target
+// kind adds connections without touching any consumer.
+//
+// Effects takes the connection's target name, the target's own validated
+// attrs, the connection's validated settings (defaults applied), and the
+// consumer's capabilities. Values the target only knows at apply time are
+// offer.RefTo references, not strings.
+//
+// Contract: Effects returns only effects the consumer can receive. The
+// resolver first checks Offer().Requires against the consumer (reporting
+// connection-capability-missing), so Effects may assume those are present;
+// optional capabilities it must test with offer.Has and otherwise emit
+// nothing. A returned effect whose Needs() the consumer lacks is an rdk bug.
+type Offerer interface {
+	Kind
+	Offer() offer.Offer
+	Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)
+}
+
+// Consumer is an optional capability of a kind: it declares connections to
+// other definitions. It states which capabilities it can receive, so connect
+// can reject an effect the consumer cannot apply, and turns the effects it
+// does receive into its own module inputs, which is where a Lambda's
+// environment variables (an implementation detail of "key-value data") live.
+type Consumer interface {
+	Kind
+	// Capabilities lists what this kind can receive.
+	Capabilities() []offer.Capability
+	// CheckReceived is called once for every consumer, even one with no
+	// connections, with the definition's attributes and every rendered effect
+	// its connections deliver (none, if it has none). The kind
+	// checks the whole of what it will deliver (a Lambda's environment is
+	// capped as a whole, so its own variables share the quota with connection
+	// values) and returns what is wrong: errors, and warnings for what it cannot
+	// check (a code for which diag.IsWarning holds). Nil means all is well.
+	// Every code must be registered (diag.Known), as for Validate.
+	CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError
+	// CheckKey reports why the kind cannot receive a key-value pair under
+	// key (its naming grammar, or reserved names), or nil. The resolver calls
+	// it on every generated key, since a target's name is user text.
+	CheckKey(key string) error
+	// ConnectionInputs maps rendered effects, in deterministic order, to extra
+	// module inputs. It returns an error if an input clashes with one
+	// ModuleCall already sets.
+	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
 }
 
 // buildRegistry indexes kinds by name, rejecting a duplicate name as a

@@ -5,8 +5,11 @@ package s3bucket
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
+	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -61,3 +64,72 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	}
 	return inputs, nil
 }
+
+const (
+	profileReadOnly  = "read-only"
+	profileWriteOnly = "write-only"
+	profileReadWrite = "read-write"
+)
+
+// Offer is what a consumer may ask of a bucket: a profile, which says what the
+// consumer may do with the objects in it. Further settings (a key prefix, say)
+// can be added here later without touching any consumer.
+func (Kind) Offer() offer.Offer {
+	return offer.Offer{
+		Description: "Access to the bucket's objects, and the bucket's name and ARN.",
+		Requires:    []offer.Capability{offer.Principal},
+		Settings: []schema.Field{
+			{Name: "profile", Type: schema.StringType,
+				Choices: []string{profileReadOnly, profileWriteOnly, profileReadWrite},
+				Default: profileReadWrite,
+				Description: "What the consumer may do: read-only (get and list objects), write-only (put, delete and abort multipart uploads) " +
+					"or read-write (both). Default read-write.",
+				Example: "read-only"},
+		},
+	}
+}
+
+// Effects turns one connection into an IAM policy for the consumer's
+// principal and, if the consumer can receive key-value data, the bucket's name
+// and ARN as <TARGET>_BUCKET_NAME and <TARGET>_BUCKET_ARN. There is one
+// statement per resource shape (the objects, then the bucket itself) so the
+// result is stable and readable.
+func (Kind) Effects(target string, _, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error) {
+	profile, _ := settings["profile"].(string)
+	var objectActions []string
+	var canList bool
+	switch profile {
+	case profileReadOnly:
+		objectActions, canList = []string{"s3:GetObject"}, true
+	case profileWriteOnly:
+		objectActions = []string{"s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}
+	case profileReadWrite:
+		objectActions, canList = []string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}, true
+	default:
+		return nil, fmt.Errorf("s3-bucket: unknown profile %q (parse should have rejected it)", profile)
+	}
+	effects := []offer.Effect{offer.Policy("Allow", objectActions, []offer.Value{offer.RefTo("arn", "/*")})}
+	if canList {
+		effects = append(effects, offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}))
+	}
+	if offer.Has(consumer, offer.KeyValue) {
+		prefix := strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_BUCKET_"
+		effects = append(effects,
+			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), offer.Exactly(len(target))),
+			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), offer.Between(len(shortestARNPrefix)+len(target), len(longestARNPrefix)+len(target))),
+		)
+	}
+	return effects, nil
+}
+
+// Value lengths, in bytes. The bucket is named after its definition today (the
+// module sets bucket = var.name), so its name is exactly len(target) bytes;
+// when naming policy lands the offer will compute the length from the composed
+// name instead. The ARN is a partition prefix plus the name, and the prefix
+// varies by partition, from "arn:aws:s3:::" (13 bytes) to
+// "arn:aws-us-gov:s3:::" (20), so the bounds hold in every partition rdk might
+// one day target.
+const (
+	shortestARNPrefix = "arn:aws:s3:::"
+	longestARNPrefix  = "arn:aws-us-gov:s3:::"
+)

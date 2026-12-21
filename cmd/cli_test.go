@@ -1666,3 +1666,54 @@ func TestApplyWarnsAboutOrphanedHandlerDirCLI(t *testing.T) {
 		t.Errorf("jsonl stderr=%q err=%v", errOut, err)
 	}
 }
+
+// Several connection errors under --with-lock must each carry the notice, not
+// collapse to the first.
+func TestApplyWithLockKeepsEveryConnectionError(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := runSplit(t, dir, "init"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"), []byte("kind: config\nname: demo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"), []byte("kind: lambda\nname: thumbnailer\ndescription: d\n"+
+		"input: { type: In }\noutput: { type: Out }\nconnections:\n  nowhere: [{}]\n  elsewhere: [{}]\n"), 0o644)
+	if _, _, err := runSplit(t, dir, "lock", "-m", "agent"); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	id := lockIDFromDisk(t, dir)
+	_, errOut, err := runSplit(t, dir, "apply", "--with-lock="+id)
+	if err == nil {
+		t.Fatal("apply succeeded")
+	}
+	for _, want := range []string{"nowhere", "elsewhere"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q: %q", want, errOut)
+		}
+	}
+	if got := strings.Count(errOut, "under lock"); got != 2 {
+		t.Errorf("under-lock notice appears %d times, want 2: %q", got, errOut)
+	}
+}
+
+// The seeded project name is made from the directory's name, and init says so
+// when it had to change it.
+func TestInitSaysWhenTheProjectNameDiffersFromTheDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "My Repo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, dir, "init")
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if !strings.Contains(out, `project name "my-repo"`) {
+		t.Errorf("init output does not name the project name: %s", out)
+	}
+	clean := filepath.Join(t.TempDir(), "my-repo")
+	if err := os.Mkdir(clean, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, clean, "init"); err != nil || strings.Contains(out, "project name") {
+		t.Errorf("a clean directory name must not be commented on: %v %s", err, out)
+	}
+}

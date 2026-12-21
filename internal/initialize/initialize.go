@@ -18,7 +18,9 @@ import (
 	"golang.org/x/mod/module"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // seedConfig is the user-owned config seeded on first init. It lives on disk
@@ -103,6 +105,11 @@ type Result struct {
 	ModuleIgnored bool
 	// GoModSeeded is set when this run created go.mod.
 	GoModSeeded bool
+	// ProjectName is the name seeded into rdk/config.yaml, a slug of the
+	// directory's name (empty if the config already existed). ProjectNameDiffers
+	// is set when that is not the directory's name, so the caller can say so.
+	ProjectName        string
+	ProjectNameDiffers bool
 	// Warnings are things the user should hear about that did not stop init.
 	Warnings []diag.Diagnostic
 }
@@ -172,8 +179,22 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 			})
 		}
 	}
-	if err := seed(store, "rdk/config.yaml", []byte(seedConfig), "cannot seed the config"); err != nil {
+	name := projectName(filepath.Base(dir))
+	existed := false
+	if entries, err := store.ReadDir("rdk"); err == nil {
+		for _, e := range entries {
+			existed = existed || e.Name == "config.yaml"
+		}
+	}
+	content, err := renderSeedConfig(seedConfig, name)
+	if err != nil {
 		return res, err
+	}
+	if err := seed(store, "rdk/config.yaml", []byte(content), "cannot seed the config"); err != nil {
+		return res, err
+	}
+	if !existed { // an existing config is the user's, and keeps its name
+		res.ProjectName, res.ProjectNameDiffers = name, name != filepath.Base(dir)
 	}
 	return res, seedGoMod(store, dir, opts, &res)
 }
@@ -346,4 +367,24 @@ func modulePathFromRemote(raw string) (string, bool) {
 		return "", false
 	}
 	return p, true
+}
+
+// projectName turns a directory name into a valid project name: the resource
+// name rule (see schema.ResourceSlug) cut to the config's length cap, so init
+// never seeds a name the config's own validation would reject.
+func projectName(dir string) string { return schema.ResourceSlug(dir, config.MaxNameLen) }
+
+// seedPlaceholder is the project name in the seed file, which init replaces.
+const seedPlaceholder = "name: my-project"
+
+// renderSeedConfig puts the project name into the seed config.
+func renderSeedConfig(template, name string) (string, error) {
+	if !strings.Contains(template, seedPlaceholder) {
+		return "", diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			Summary: fmt.Sprintf("the seed config has no %q line to put the project name in", seedPlaceholder),
+			Hint:    "this is an rdk bug: report it",
+		})
+	}
+	return strings.Replace(template, seedPlaceholder, "name: "+name, 1), nil
 }

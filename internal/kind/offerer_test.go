@@ -1,0 +1,232 @@
+package kind
+
+import (
+	"io/fs"
+	"regexp"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+// offerProblems reports every documentation gap in the offers of kinds that
+// implement Offerer (DD-13). Kinds that do not are skipped.
+func offerProblems(kinds []Kind) []string {
+	var out []string
+	for _, k := range kinds {
+		o, ok := k.(Offerer)
+		if !ok {
+			continue
+		}
+		if err := o.Offer().Validate(); err != nil {
+			out = append(out, k.Name()+": "+err.Error())
+		}
+	}
+	return out
+}
+
+func TestRegisteredOffersAreDocumented(t *testing.T) {
+	for _, p := range offerProblems(All()) {
+		t.Error(p)
+	}
+}
+
+// fakeOfferer proves the check above can fail: it passes vacuously while no
+// real kind offers anything.
+type fakeOfferer struct {
+	name  string
+	offer offer.Offer
+}
+
+func (f fakeOfferer) Name() string        { return f.name }
+func (f fakeOfferer) Schema() schema.Kind { return schema.Kind{Name: f.name} }
+func (f fakeOfferer) Offer() offer.Offer  { return f.offer }
+func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []offer.Capability) ([]offer.Effect, error) {
+	return nil, nil
+}
+
+func TestOfferProblemsDetectsGaps(t *testing.T) {
+	good := schema.Field{Name: "profile", Description: "d", Example: "e"}
+	cases := map[string]offer.Offer{
+		"no example":     {Description: "x", Settings: []schema.Field{{Name: "a", Description: "d"}}},
+		"no description": {Description: "x", Settings: []schema.Field{{Name: "a", Example: "e"}}},
+		"bad requires":   {Description: "x", Requires: []offer.Capability{"nope"}},
+		"duplicate name": {Description: "x", Settings: []schema.Field{good, good}},
+	}
+	for name, o := range cases {
+		if got := offerProblems([]Kind{fakeOfferer{"fake", o}}); len(got) != 1 {
+			t.Errorf("%s: problems = %v, want exactly one", name, got)
+		}
+	}
+	if got := offerProblems([]Kind{fakeOfferer{"fake", offer.Offer{Description: "x", Settings: []schema.Field{good}}}}); len(got) != 0 {
+		t.Errorf("good offer: problems = %v", got)
+	}
+	// A kind that does not offer is not checked.
+	if got := offerProblems([]Kind{named("plain")}); len(got) != 0 {
+		t.Errorf("non-offerer: problems = %v", got)
+	}
+}
+
+type fakeConsumer struct{ named }
+
+func (fakeConsumer) Capabilities() []offer.Capability { return []offer.Capability{offer.Principal} }
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
+	return nil
+}
+func (fakeConsumer) CheckKey(string) error { return nil }
+func (fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
+	return nil, nil
+}
+
+func TestInterfacesAreOptional(t *testing.T) {
+	var k Kind = fakeOfferer{}
+	if _, ok := k.(Offerer); !ok {
+		t.Error("fakeOfferer should be an Offerer")
+	}
+	var c Kind = fakeConsumer{named("c")}
+	if _, ok := c.(Consumer); !ok {
+		t.Error("fakeConsumer should be a Consumer")
+	}
+	for name, want := range map[string]struct{ offerer, consumer bool }{
+		"config":    {false, false},
+		"s3-bucket": {true, false},
+		"lambda":    {false, true},
+	} {
+		k, _ := Lookup(name)
+		if _, ok := k.(Offerer); ok != want.offerer {
+			t.Errorf("%s: Offerer = %v, want %v", name, ok, want.offerer)
+		}
+		if _, ok := k.(Consumer); ok != want.consumer {
+			t.Errorf("%s: Consumer = %v, want %v", name, ok, want.consumer)
+		}
+	}
+}
+
+func TestRegisteredConsumerCapabilitiesAreValidAndUnique(t *testing.T) {
+	n := 0
+	for _, k := range All() {
+		c, ok := k.(Consumer)
+		if !ok {
+			continue
+		}
+		n++
+		var seen []offer.Capability
+		for _, cap := range c.Capabilities() {
+			if err := cap.Valid(); err != nil {
+				t.Errorf("%s: %v", k.Name(), err)
+			}
+			if offer.Has(seen, cap) {
+				t.Errorf("%s: capability %q listed twice", k.Name(), cap)
+			}
+			seen = append(seen, cap)
+		}
+		if len(seen) == 0 {
+			t.Errorf("%s: a Consumer with no capabilities can receive nothing", k.Name())
+		}
+	}
+	if n == 0 {
+		t.Error("no registered Consumer: the check is vacuous")
+	}
+}
+
+// settingCombinations lists every settings map worth trying: each choice of
+// each setting with choices (or its default when it has none), crossed, plus
+// the empty map (every default applies).
+func settingCombinations(t *testing.T, o offer.Offer) []map[string]any {
+	t.Helper()
+	combos := []map[string]any{{}}
+	for _, f := range o.Settings {
+		var vals []any
+		switch {
+		case len(f.Choices) > 0:
+			for _, c := range f.Choices {
+				vals = append(vals, c)
+			}
+		case f.Default != nil:
+			vals = append(vals, f.Default)
+		case f.Required:
+			t.Fatalf("setting %q is required and has no choices or default: teach settingCombinations how to enumerate it", f.Name)
+		default:
+			continue
+		}
+		var next []map[string]any
+		for _, c := range combos {
+			for _, v := range vals {
+				n := map[string]any{f.Name: v}
+				for k, x := range c {
+					n[k] = x
+				}
+				next = append(next, n)
+			}
+		}
+		combos = append(combos, next...)
+	}
+	return combos
+}
+
+// Every output an offer can refer to must be declared by the target's module,
+// or the generated Terraform refers to something that does not exist.
+func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
+	checked := 0
+	for _, k := range All() {
+		off, isOfferer := k.(Offerer)
+		res, isResource := k.(Resource)
+		if !isOfferer {
+			continue
+		}
+		if !isResource {
+			t.Errorf("%s offers connections but has no module to refer to", k.Name())
+			continue
+		}
+		b, err := fs.ReadFile(res.ModuleFS(), "outputs.tf")
+		if err != nil {
+			t.Errorf("%s: %v", k.Name(), err)
+			continue
+		}
+		declared := map[string]bool{}
+		for _, m := range regexp.MustCompile(`(?m)^output\s+"([^"]+)"`).FindAllStringSubmatch(string(b), -1) {
+			declared[m[1]] = true
+		}
+		for _, settings := range settingCombinations(t, off.Offer()) {
+			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}} {
+				effects, err := off.Effects("target-x", map[string]any{"name": "target-x"}, withDefaults(off.Offer(), settings), caps)
+				if err != nil {
+					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
+					continue
+				}
+				checked += len(effects)
+				for _, e := range effects {
+					var vals []offer.Value
+					if p, ok := e.Policy(); ok {
+						vals = p.Resources
+					}
+					if kv, ok := e.Pair(); ok {
+						vals = append(vals, kv.Value)
+					}
+					for _, v := range vals {
+						if out, _, ok := v.Ref(); ok && !declared[out] {
+							t.Errorf("%s %v refers to output %q, not declared in outputs.tf (have %v)", k.Name(), settings, out, declared)
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("no effects checked: the test is vacuous")
+	}
+}
+
+// withDefaults fills in the offer's defaults, as parse does before Effects.
+func withDefaults(o offer.Offer, settings map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, f := range o.Settings {
+		if f.Default != nil {
+			out[f.Name] = f.Default
+		}
+	}
+	for k, v := range settings {
+		out[k] = v
+	}
+	return out
+}

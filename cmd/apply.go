@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -281,18 +280,20 @@ func withBrokeLockErr(err error, info repofs.LockInfo) error {
 // avoids the alternative of a mode flag whose only job would be selecting
 // between two copies of the same plumbing.
 func withLockErr(err error, suffix string, attrs []diag.Attr) error {
-	var d *diag.Error
-	if !errors.As(err, &d) {
+	// Every diagnostic of a join gets the notice, not only the first.
+	mapped, found := diag.MapDiagnostics(err, func(d diag.Error) diag.Error {
+		d.Summary += suffix
+		d.Attrs = append(append([]diag.Attr{}, d.Attrs...), attrs...)
+		return d
+	})
+	if !found {
 		// apply.Run is documented to return diagnostics, not bare errors, so
 		// this is a defensive fallback, not the expected path — mirroring how
 		// Fail itself treats an error it cannot upgrade: render it rather than
 		// dropping the one fact this function exists to preserve.
 		return fmt.Errorf("%w%s", err, suffix)
 	}
-	upgraded := *d
-	upgraded.Summary += suffix
-	upgraded.Attrs = append(append([]diag.Attr{}, d.Attrs...), attrs...)
-	return &upgraded
+	return mapped
 }
 
 // brokeLockSuffix and brokeLockAttrs are shared by the result and error

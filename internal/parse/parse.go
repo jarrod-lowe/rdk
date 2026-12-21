@@ -16,32 +16,20 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// identifierPattern approximates HCL's real identifier grammar:
+// identifierPattern is the rule for resource names (and anything else typed
+// IdentifierType, such as connection targets): lowercase ASCII letters, digits
+// and dashes, starting with a letter and not ending with a dash.
 //
-//	Ident = (ID_Start | '_') (ID_Continue | '-')*
-//
-// (hashicorp/hcl/v2 hclsyntax/scan_tokens.rl), where ID_Start/ID_Continue are
-// the Unicode UAX#31 properties, not ASCII ranges — an earlier version of
-// this pattern was ASCII-only ([A-Za-z_][A-Za-z0-9_-]*) and so rejected
-// legal names like "café" or "日本語".
-//
-// Verified empirically against `terraform validate` (v1.14.6, the ground
-// truth: `terraform` shells out to the real HCL parser) by generating module
-// blocks with candidate labels and checking init/validate. Confirmed:
-// Unicode letters (café, naïve, 日本語, Ω) and Unicode decimal digits
-// (\p{Nd}, e.g. Arabic-Indic ۱) are accepted anywhere ASCII letters/digits
-// are; a leading digit, dot, space, leading dash, or emoji are all still
-// rejected, matching the ASCII-only cases already covered.
-//
-// \p{L} and \p{Nd} do not cover the whole of UAX#31: real ID_Start also
-// includes Nl (letter-numbers, e.g. Roman numeral code points), and real
-// ID_Continue also includes Mn/Mc (combining marks) and Pc (connector
-// punctuation generally, of which ASCII '_' is only one member) — all
-// confirmed accepted by `terraform validate` in the same experiment. Those
-// are left out here: no legitimate resource name is expected to use them,
-// and omitting them keeps the pattern auditable while staying safely
-// under-accepting rather than accepting something Terraform would reject.
-var identifierPattern = regexp.MustCompile(`^[\p{L}_][\p{L}\p{Nd}_-]*$`)
+// It is deliberately much narrower than what Terraform accepts as a label
+// (HCL takes Unicode letters, underscores and a trailing dash). A name is not
+// only a Terraform label: it becomes an S3 bucket name, an IAM role name, a
+// DNS-style label, part of environment-variable keys and a Go package, and
+// many of those accept nothing wider. One strict rule at the front door means
+// every later use can rely on it, and near-duplicates that would collide once
+// case or separators are normalised (photo-store and photo_store, Photos and
+// photos) cannot both exist. A kind may still be stricter (lambda caps the
+// length). Decided 2026-12-21.
+var identifierPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 
 // Definition is one parsed, schema-validated definition file.
 type Definition struct {
@@ -49,6 +37,21 @@ type Definition struct {
 	Name  string
 	File  string         // path relative to the definitions dir, for error messages
 	Attrs map[string]any // all fields except kind, validated against the schema
+
+	// Connections are the entries of the reserved `connections` field, sorted
+	// by target. Only the shape has been checked: the resolver looks up each
+	// target and validates the settings against its offer.
+	Connections []Connection
+}
+
+// Connection is one `connections:` entry: a target name and the raw settings
+// the author wrote for it. Settings are not yet validated or defaulted.
+type Connection struct {
+	Target string
+	// Settings may be shared between connections through YAML aliases; do not
+	// mutate it.
+	Settings map[string]any
+	Line     int // line of the target key in the file; 0 when unknown
 }
 
 // Dir loads every *.yaml in dir (read through the store, sorted), validates each
@@ -57,6 +60,12 @@ type Definition struct {
 // around; the few that are ignorable come back as warnings for the caller to
 // report. Warnings inherit ReadDir's sorted order (DD-1).
 func Dir(store repofs.Store, dir string) ([]Definition, []diag.Diagnostic, error) {
+	return parseDir(store, dir, kind.Lookup)
+}
+
+// parseDir is Dir with the kind registry passed in, so tests can supply fake
+// kinds without any package-level seam.
+func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bool)) ([]Definition, []diag.Diagnostic, error) {
 	entries, err := store.ReadDir(dir)
 	if err != nil {
 		return nil, nil, diag.Wrap(err, diag.Diagnostic{
@@ -89,7 +98,7 @@ func Dir(store repofs.Store, dir string) ([]Definition, []diag.Diagnostic, error
 			warnings = append(warnings, w)
 			continue
 		}
-		def, err := parseFile(store, dir, name)
+		def, err := parseFile(store, dir, name, lookup)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -122,7 +131,7 @@ func Dir(store repofs.Store, dir string) ([]Definition, []diag.Diagnostic, error
 	return defs, warnings, nil
 }
 
-func parseFile(store repofs.Store, dir, name string) (Definition, error) {
+func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.Kind, bool)) (Definition, error) {
 	raw, err := store.ReadFile(path.Join(dir, name))
 	if err != nil {
 		return Definition{}, diag.Wrap(err, diag.Diagnostic{
@@ -191,7 +200,7 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 			Hint:    "e.g. kind: s3-bucket",
 		})
 	}
-	ki, ok := kind.Lookup(kindVal)
+	ki, ok := lookup(kindVal)
 	if !ok {
 		known := knownKinds()
 		return Definition{}, diag.New(diag.Diagnostic{
@@ -204,11 +213,41 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 	}
 	k := ki.Schema()
 
+	// "connections" is reserved: it is not a kind field, so it never reaches
+	// the kind's validation, its Validate hook or its ModuleCall attrs. Its
+	// shape is checked below, once the definition's own name is known.
+	rawConns, hasConns := doc[connectionsField]
+	if hasConns {
+		if _, ok := ki.(kind.Consumer); !ok {
+			return Definition{}, diag.New(diag.Diagnostic{
+				Code:    diag.CodeConnectionsNotAccepted,
+				File:    name,
+				Field:   connectionsField,
+				Summary: fmt.Sprintf("kind %q does not accept connections", kindVal),
+				Hint:    "remove 'connections', or use a kind that connects to other resources, such as lambda",
+			})
+		}
+		rest := make(map[string]any, len(doc))
+		for key, v := range doc {
+			if key != connectionsField {
+				rest[key] = v
+			}
+		}
+		doc = rest
+	}
+
 	attrs, err := validateFields(name, kindVal, k, doc)
 	if err != nil {
 		return Definition{}, err
 	}
 
 	defName, _ := attrs["name"].(string)
-	return Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs}, nil
+	def := Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs}
+	if hasConns {
+		def.Connections, err = parseConnections(name, defName, rawConns, connectionLines(raw))
+		if err != nil {
+			return Definition{}, err
+		}
+	}
+	return def, nil
 }

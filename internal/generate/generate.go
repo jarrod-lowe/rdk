@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -26,14 +27,17 @@ var readme string
 // it without importing this one.
 type Context = emit.Context
 
-// Build produces the managed file set for the given definitions.
-func Build(defs []parse.Definition, ctx Context) (*repofs.FileSet, error) {
+// Build produces the managed file set for the given definitions. The resolved
+// connection graph is an argument, not a Context field: Context lives in emit,
+// which kind packages import, and connect imports kind, so a graph in Context
+// would make a cycle. It also keeps Context to what kinds receive.
+func Build(defs []parse.Definition, graph connect.Graph, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme)); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
-	doc, err := tfDoc(defs)
+	doc, err := tfDoc(defs, graph)
 	if err != nil {
 		return nil, err
 	}

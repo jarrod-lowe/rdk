@@ -57,6 +57,31 @@ resource "aws_iam_role_policy_attachment" "xray" {
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }
 
+# Access granted by connections to other resources. Built with a policy
+# document for the same reason as assume_role, and created only when there is
+# something to grant, because an IAM policy cannot have no statements.
+data "aws_iam_policy_document" "connections" {
+  dynamic "statement" {
+    for_each = var.policy_statements
+    content {
+      effect    = statement.value.effect
+      actions   = statement.value.actions
+      resources = statement.value.resources
+    }
+  }
+}
+
+# Stated limit: IAM is eventually consistent, so for a few seconds after this
+# policy is created the function may still see AccessDenied, even though
+# depends_on makes the function wait for the policy resource. Callers that
+# invoke straight after the first apply should retry.
+resource "aws_iam_role_policy" "connections" {
+  count  = length(var.policy_statements) > 0 ? 1 : 0
+  name   = "connections"
+  role   = aws_iam_role.this.name
+  policy = data.aws_iam_policy_document.connections.json
+}
+
 resource "aws_lambda_function" "this" {
   function_name = var.name
   description   = var.description
@@ -85,11 +110,22 @@ resource "aws_lambda_function" "this" {
     mode = "Active"
   }
 
+  # Only when there are connection values: an empty environment block would
+  # show as a perpetual diff.
+  dynamic "environment" {
+    for_each = length(var.connection_values) > 0 ? [var.connection_values] : []
+    content {
+      variables = environment.value
+    }
+  }
+
   # The log group must exist first, or Lambda creates its own unmanaged one
   # (without our retention) on first invocation.
   depends_on = [
     aws_cloudwatch_log_group.this,
     aws_iam_role_policy_attachment.basic_execution,
     aws_iam_role_policy_attachment.xray,
+    # So the first invocation already has the access its connections grant.
+    aws_iam_role_policy.connections,
   ]
 }

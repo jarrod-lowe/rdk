@@ -197,7 +197,7 @@ func TestValidateNames(t *testing.T) {
 			t.Errorf("%q rejected: %+v", ok, fe)
 		}
 	}
-	for _, bad := range []string{"café", "Foo", "9lives", "-x", strings.Repeat("a", 33), "under_score", "type", "ran-ge", "main", "ma-in", ""} {
+	for _, bad := range []string{"café", "Foo", "9lives", "-x", strings.Repeat("a", 33), "under_score", "x-", "abc-", strings.Repeat("a", 31) + "-", "type", "ran-ge", "main", "ma-in", ""} {
 		fe := v(attrsWith(map[string]any{"name": bad}))
 		if fe == nil {
 			t.Errorf("%q accepted", bad)

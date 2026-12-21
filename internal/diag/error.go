@@ -39,15 +39,72 @@ func Wrap(err error, d Diagnostic) *Error {
 	return &Error{Diagnostic: d, Cause: err}
 }
 
+// MapDiagnostics applies f to every *Error in err and reports whether it found
+// any. An error joining several (errors.Join, as connect.Error produces) is
+// mapped member by member and re-joined, so a wrapper that adds a notice does
+// not collapse the join to its first diagnostic; members that are not
+// diagnostics are kept as they are. Any other error is mapped through the first
+// *Error errors.As finds, as before. f receives a copy and returns the
+// replacement.
+func MapDiagnostics(err error, f func(Error) Error) (error, bool) {
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		members := multi.Unwrap()
+		if len(members) > 0 {
+			out := make([]error, len(members))
+			found := false
+			for i, m := range members {
+				mapped, ok := MapDiagnostics(m, f)
+				out[i], found = mapped, found || ok
+			}
+			if !found {
+				return err, false
+			}
+			return errors.Join(out...), true
+		}
+	}
+	var d *Error
+	if !errors.As(err, &d) {
+		return err, false
+	}
+	mapped := f(*d)
+	return &mapped, true
+}
+
 // ExitCode classifies a failure for the process exit status: 1 when the user's
-// definitions are at fault, 2 when rdk is.
+// definitions are at fault, 2 when rdk is: an error that is not a diagnostic,
+// or any diagnostic (including one inside a join) with the internal code.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
+	}
+	if hasInternal(err) {
+		return 2
 	}
 	var d *Error
 	if errors.As(err, &d) {
 		return 1
 	}
 	return 2
+}
+
+func hasInternal(err error) bool {
+	for err != nil {
+		if d, ok := err.(*Error); ok && d.Code == CodeInternal {
+			return true
+		}
+		switch u := err.(type) {
+		case interface{ Unwrap() []error }:
+			for _, m := range u.Unwrap() {
+				if hasInternal(m) {
+					return true
+				}
+			}
+			return false
+		case interface{ Unwrap() error }:
+			err = u.Unwrap()
+		default:
+			return false
+		}
+	}
+	return false
 }

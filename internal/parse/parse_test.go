@@ -411,20 +411,37 @@ func TestIdentifierFieldRejectsIllegalForms(t *testing.T) {
 	}
 }
 
-// Non-ASCII letters and digits are legal Terraform identifiers (HCL's
-// ID_Start/ID_Continue are the Unicode UAX#31 properties, not ASCII ranges);
-// confirmed against `terraform validate`. A pattern that rejected these would
-// be too strict: it would block a legal name with an error insisting it is
-// illegal.
+// Resource names are lowercase ASCII letters, digits and dashes, starting
+// with a letter and not ending with a dash. Names feed S3 bucket names, IAM
+// role names, DNS labels, environment-variable keys and Go packages, and many
+// of those accept nothing wider; one strict rule also stops near-duplicates
+// (photo-store and photo_store, Photos and photos) from colliding downstream.
 func TestIdentifierFieldAcceptsLegalForms(t *testing.T) {
 	for _, n := range []string{
-		"assets", "_private", "web-server", "a1",
-		"café", "naïve", "日本語", "café2", "a۱",
-		"_", "a", "trailing-dash-",
+		"assets", "web-server", "a1", "a", "x-1-y", "a--b",
 	} {
 		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": "kind: s3-bucket\nname: " + n + "\ndescription: d\n"}), "rdk")
 		if err != nil {
 			t.Errorf("%s: Dir: %v", n, err)
+		}
+	}
+}
+
+func TestIdentifierFieldRejectsAnythingOutsideTheNameRule(t *testing.T) {
+	for _, n := range []string{
+		"café", "naïve", "日本語", "a۱", // not ASCII
+		"Assets", "webServer", // upper case
+		"_private", "_", "under_score", // underscores
+		"trailing-dash-", "-lead", "1abc", "a.b", "a b",
+	} {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": "kind: s3-bucket\nname: \"" + n + "\"\ndescription: d\n"}), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeFieldNotIdentifier {
+			t.Errorf("%q: err = %v, want %s", n, err, diag.CodeFieldNotIdentifier)
+			continue
+		}
+		if !strings.Contains(d.Hint, "lowercase") {
+			t.Errorf("%q: hint %q does not state the rule", n, d.Hint)
 		}
 	}
 }
@@ -469,15 +486,10 @@ func TestStringFieldRejectsTerraformTemplateSyntax(t *testing.T) {
 		// Terraform's own escape is still Terraform syntax in a definition:
 		// accepting it would make authors learn the target's quoting rules.
 		{"escaped interpolation", "x.yaml", "s3-bucket", "description", "costs $${x}"},
-		{"config kind too", "config.yaml", "config", "name", "demo-${env}"},
 	}
 	for _, c := range cases {
 		files := map[string]string{"config.yaml": goodConfig}
-		if c.kind == "config" {
-			files["config.yaml"] = fmt.Sprintf("kind: config\nname: %q\n", c.value)
-		} else {
-			files[c.file] = fmt.Sprintf("kind: %s\nname: assets\n%s: %q\n", c.kind, c.field, c.value)
-		}
+		files[c.file] = fmt.Sprintf("kind: %s\nname: assets\n%s: %q\n", c.kind, c.field, c.value)
 		_, _, err := Dir(memWith(t, files), "rdk")
 		var d *diag.Error
 		if !errors.As(err, &d) {
@@ -776,5 +788,57 @@ func TestStringMaxLen(t *testing.T) {
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeStringTooLong || d.Field != "description" {
 		t.Errorf("err = %v, want string-too-long on description", err)
+	}
+}
+
+// The project name is prefixed onto names later (naming policy), so it follows
+// the resource-name rule, not free text.
+func TestConfigNameFollowsTheResourceNameRule(t *testing.T) {
+	for _, ok := range []string{"demo", "my-service", "a1"} {
+		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": fmt.Sprintf("kind: config\nname: %s\n", ok)}), "rdk"); err != nil {
+			t.Errorf("%q rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"Acme, Inc.", "demo-${env}", "café", "-x", "x-", "My_Project", "9lives"} {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": fmt.Sprintf("kind: config\nname: %q\n", bad)}), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeFieldNotIdentifier || d.File != "config.yaml" || d.Field != "name" {
+			t.Errorf("%q: err = %v, want field-not-identifier on config.yaml name", bad, err)
+		}
+	}
+}
+
+// The project name is capped at 20 characters so that naming policy can compose
+// <project>-<env>-<name> within AWS's 64-character function and role names,
+// leaving 32 for a Lambda's own name. MaxLen therefore applies to
+// IdentifierType fields, not only StringType.
+func TestConfigNameIsAtMostTwentyCharacters(t *testing.T) {
+	ok := strings.Repeat("a", 20)
+	if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: " + ok + "\n"}), "rdk"); err != nil {
+		t.Errorf("20 characters rejected: %v", err)
+	}
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: " + ok + "b\n"}), "rdk")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeStringTooLong || d.File != "config.yaml" || d.Field != "name" {
+		t.Fatalf("21 characters: err = %v, want string-too-long on config.yaml name", err)
+	}
+	if !strings.Contains(d.Error(), "21") || !strings.Contains(d.Error(), "20") {
+		t.Errorf("message does not give the length and the limit: %v", d)
+	}
+}
+
+func TestBadConfigNameHintSuggestsASlug(t *testing.T) {
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: \"Acme, Inc.\"\n"}), "rdk")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeFieldNotIdentifier {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(d.Hint, "e.g. acme-inc") {
+		t.Errorf("hint = %q, want it to suggest acme-inc", d.Hint)
+	}
+	// A name the slug cannot improve keeps the generic example.
+	_, _, err = Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: \"\"\n"}), "rdk")
+	if !errors.As(err, &d) || !strings.Contains(d.Hint, "photo-store") && !strings.Contains(d.Hint, "e.g. project") {
+		t.Errorf("empty name hint = %v", d)
 	}
 }

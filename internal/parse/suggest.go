@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
-	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // Typos are the common case for an unrecognised kind or field, so the error
@@ -16,7 +15,7 @@ import (
 // candidate is close enough. Returning the whole clause keeps the callers'
 // format strings readable, since the clause is optional in every one of them.
 func didYouMean(s string, candidates []string) string {
-	if best, ok := nearest(s, candidates); ok {
+	if best, ok := Nearest(s, candidates); ok {
 		return fmt.Sprintf("; did you mean %q?", best)
 	}
 	return ""
@@ -32,20 +31,10 @@ func knownKinds() []string {
 	return names
 }
 
-// fieldNames lists a kind's fields in the order the kind declares them, which
-// leads with the ones an author writes first.
-func fieldNames(k schema.Kind) []string {
-	names := make([]string, 0, len(k.Fields))
-	for _, f := range k.Fields {
-		names = append(names, f.Name)
-	}
-	return names
-}
-
-// nearest returns the candidate closest to s, when one is close enough that a
+// Nearest returns the candidate closest to s, when one is close enough that a
 // typo is the likely explanation. Short names get a tighter budget: at two
 // edits, a four-letter word is no longer a misspelling of another.
-func nearest(s string, candidates []string) (string, bool) {
+func Nearest(s string, candidates []string) (string, bool) {
 	budget := 2
 	if len(s) < 4 {
 		budget = 1

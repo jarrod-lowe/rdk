@@ -10,11 +10,13 @@ import (
 	"go/token"
 	"io/fs"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -50,7 +52,7 @@ func (Kind) Schema() schema.Kind {
 	choices := AWSTypeNames()
 	return schema.Kind{
 		Name:        "lambda",
-		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing.",
+		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing. It may declare `connections:` to other resources (a map of target name to a list of settings, each as that target offers); the target decides what access the Lambda gets and which names it receives as environment variables.",
 		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -77,8 +79,10 @@ func (Kind) Schema() schema.Kind {
 
 // namePattern is what a lambda name may be. The name is also the function and
 // IAM role name (both capped at 64), a Go package and the handlers/<name>/
-// directory; 32 characters leave room for naming-policy prefixes (DD-7).
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+// directory; 32 characters leave room for naming-policy prefixes (DD-7). It
+// is the global resource-name rule (parse applies that first) with the length
+// cap, so the two cannot disagree about a trailing dash.
+var namePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
 // reservedIdents are the identifiers the seeded handler.go declares; a user
 // type of the same name would redeclare them in the same package.
@@ -216,3 +220,216 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	}
 	return inputs, nil
 }
+
+// Capabilities lists what a Lambda can receive from a connection: policies on
+// its role, and short key-value data (delivered as environment variables).
+func (Kind) Capabilities() []offer.Capability {
+	return []offer.Capability{offer.Principal, offer.KeyValue}
+}
+
+// maxEnvironmentBytes is Lambda's limit on all environment variables
+// together (keys plus values).
+const maxEnvironmentBytes = 4096
+
+// CheckReceived checks Lambda's whole environment against its 4 KB quota.
+//
+// The environment is the variables the definition itself sets (ownEnvironment)
+// plus the key-value pairs connections deliver, so both draw on one quota.
+// Lambda documents the limit as the total size of all environment variables
+// and does not say whether the "=" between name and value counts; we count
+// name bytes plus value bytes, the documented reading, with no separator.
+func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
+	pairs := ownEnvironment(attrs)
+	var sources []string
+	seen := map[string]bool{}
+	for i := range pairs {
+		pairs[i].Source = ownVariables
+	}
+	for _, r := range effects {
+		if p, ok := r.Pair(); ok {
+			pairs = append(pairs, p)
+		}
+	}
+	for _, p := range pairs {
+		if !seen[p.Source] {
+			seen[p.Source] = true
+			sources = append(sources, p.Source)
+		}
+	}
+	total := offer.EnvironmentSize(pairs)
+
+	hint := "remove connections or variables, starting with the largest"
+	overBy := func(verb string, bytes string) []schema.FieldError {
+		return []schema.FieldError{{
+			Code:  diag.CodeEnvironmentTooLarge,
+			Field: "connections",
+			Summary: fmt.Sprintf("the Lambda's environment %s exceed Lambda's %d byte limit on all environment variables together (%s); bytes by source, largest first: %s",
+				verb, maxEnvironmentBytes, bytes, contributions(pairs, sources)),
+			Hint: hint,
+		}}
+	}
+	switch {
+	case total.Min > maxEnvironmentBytes:
+		return overBy("will", fmt.Sprintf("it needs at least %d bytes", total.Min))
+	case total.MaxKnown && total.Max > maxEnvironmentBytes:
+		return overBy("could", "between "+rangeText(total.Min, total.Max)+" bytes")
+	case !total.MaxKnown:
+		return []schema.FieldError{{
+			Code:  diag.CodeEnvironmentSizeUnchecked,
+			Field: "connections",
+			Summary: fmt.Sprintf("the Lambda's environment is at least %d bytes and cannot be checked against Lambda's %d byte limit, because the longest value is unknown for: %s",
+				total.Min, maxEnvironmentBytes, strings.Join(total.Unknown, ", ")),
+			Hint: "nothing to do unless the deployment fails for size; a connection whose target can state a maximum length lets rdk check it",
+		}}
+	}
+	return nil
+}
+
+// ownVariables names the definition's own variables in size reports.
+const ownVariables = "the definition's own variables"
+
+// rangeText is "n" for equal bounds and "min–max" otherwise.
+func rangeText(min, max int) string {
+	if min == max {
+		return fmt.Sprint(min)
+	}
+	return fmt.Sprintf("%d–%d", min, max)
+}
+
+// contributions lists each source's share of pairs, largest first (by its
+// maximum, or its minimum where the maximum is unknown), ties by name.
+func contributions(pairs []offer.RenderedPair, sources []string) string {
+	type line struct {
+		who  string
+		size offer.Size
+	}
+	lines := make([]line, 0, len(sources))
+	for _, src := range sources {
+		var mine []offer.RenderedPair
+		for _, p := range pairs {
+			if p.Source == src {
+				mine = append(mine, p)
+			}
+		}
+		lines = append(lines, line{src, offer.EnvironmentSize(mine)})
+	}
+	weight := func(l line) int {
+		if l.size.MaxKnown {
+			return l.size.Max
+		}
+		return l.size.Min
+	}
+	sort.Slice(lines, func(i, j int) bool {
+		if wi, wj := weight(lines[i]), weight(lines[j]); wi != wj {
+			return wi > wj
+		}
+		return lines[i].who < lines[j].who
+	})
+	parts := make([]string, len(lines))
+	for i, l := range lines {
+		text := rangeText(l.size.Min, l.size.Max) + " bytes"
+		if !l.size.MaxKnown {
+			text = fmt.Sprintf("at least %d bytes, maximum unknown", l.size.Min)
+		}
+		parts[i] = l.who + ": " + text
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ConnectionInputs maps received effects to the module's policy_statements and
+// connection_values variables. Effects arrive in a deterministic order and
+// keep it. It returns no inputs at all when there are no effects, so a Lambda
+// without connections is generated exactly as before.
+func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
+	reserved := make(map[string]any, len(moduleCallInputs))
+	for _, n := range moduleCallInputs {
+		reserved[n] = nil
+	}
+	return connectionInputs(reserved, effects)
+}
+
+// connectionInputs builds the extra inputs, failing if one is already in
+// reserved (the inputs ModuleCall sets): two sources must never silently
+// overwrite each other.
+func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[string]any, error) {
+	var statements []map[string]any
+	values := map[string]string{}
+	for _, r := range effects {
+		if p, ok := r.Policy(); ok {
+			statements = append(statements, map[string]any{
+				"effect": p.Effect, "actions": p.Actions, "resources": p.Resources,
+			})
+		}
+		if kv, ok := r.Pair(); ok {
+			values[kv.Key] = kv.Value
+		}
+	}
+	out := map[string]any{}
+	if len(statements) > 0 {
+		out["policy_statements"] = statements
+	}
+	if len(values) > 0 {
+		out["connection_values"] = values
+	}
+	for k := range out {
+		if _, clash := reserved[k]; clash {
+			return nil, fmt.Errorf("lambda: connection input %q clashes with an input the module call already sets", k)
+		}
+	}
+	return out, nil
+}
+
+// envKeyPattern is Lambda's grammar for environment variable names:
+// [a-zA-Z]([a-zA-Z0-9_])+, so at least two characters, ASCII only, and no
+// leading underscore.
+var envKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]+$`)
+
+// reservedEnvKeys and reservedEnvPrefixes are the names Lambda sets itself,
+// from the "Reserved environment variables" and "Unreserved environment
+// variables" tables of
+// https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html.
+// Setting a reserved one fails at deploy time. TZ is documented as
+// overridable; it is kept off the list of allowed keys because a connection
+// has no business changing the function's time zone. The _-prefixed ones can
+// never match the grammar and are listed for completeness.
+var (
+	reservedEnvKeys = map[string]bool{
+		"_HANDLER": true, "_X_AMZN_TRACE_ID": true,
+		"AWS_REGION": true, "AWS_DEFAULT_REGION": true, "AWS_EXECUTION_ENV": true,
+		"AWS_ACCESS_KEY": true, "AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_SESSION_TOKEN": true,
+		"LAMBDA_TASK_ROOT": true, "LAMBDA_RUNTIME_DIR": true, "TZ": true,
+	}
+	reservedEnvPrefixes = []string{"AWS_LAMBDA_", "AWS_XRAY_"}
+)
+
+// CheckKey reports why Lambda cannot take key as an environment variable name.
+// A generated key includes a target's name. Resource names are lowercase ASCII
+// letters, digits and dashes, so a key is normally fine (dashes become
+// underscores); what remains is the names Lambda reserves, such as a target
+// called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME.
+func (Kind) CheckKey(key string) error {
+	if !envKeyPattern.MatchString(key) {
+		return fmt.Errorf("%q is not a valid Lambda environment variable name (grammar: a letter, then at least one letter, digit or underscore, ASCII only)", key)
+	}
+	if reservedEnvKeys[key] {
+		return fmt.Errorf("%q is reserved by Lambda (reserved name)", key)
+	}
+	for _, p := range reservedEnvPrefixes {
+		if strings.HasPrefix(key, p) {
+			return fmt.Errorf("%q is reserved by Lambda (reserved %s prefix)", key, p+"*")
+		}
+	}
+	return nil
+}
+
+// moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
+// can refuse to overwrite one. A test checks it against ModuleCall.
+var moduleCallInputs = []string{"name", "description", "memory_mb", "timeout_seconds", "zip_path"}
+
+// ownEnvironment is the environment variables the definition itself sets.
+//
+// It is empty today: the definition has no way to set variables yet. When an
+// `environment:` field lands (with the ability to remove or overwrite a
+// connection's variable) it plugs in here, and CheckReceived counts it with
+// the connection values, which share the same quota.
+func ownEnvironment(attrs map[string]any) []offer.RenderedPair { return nil }

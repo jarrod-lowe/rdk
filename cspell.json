@@ -6,6 +6,7 @@
     "GOARM",
     "GOFIPS",
     "GOWORK",
+    "jsonencode",
     "OpenTofu",
     "Terragrunt",
     "terratest",

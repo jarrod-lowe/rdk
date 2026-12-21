@@ -10,8 +10,11 @@ type FieldType string
 const (
 	StringType FieldType = "string"
 
-	// IdentifierType is a string that must also be a legal Terraform identifier,
-	// because it reaches generated Terraform as a label rather than as a value.
+	// IdentifierType is a string that must follow the resource-name rule:
+	// lowercase ASCII letters, digits and dashes, starting with a letter and
+	// not ending with a dash. A name reaches generated Terraform as a label and
+	// also becomes bucket names, IAM names, environment variable keys and Go
+	// package names, so one strict rule is applied at the front door.
 	IdentifierType FieldType = "identifier"
 
 	// IntType is a whole number, optionally bounded by Field.Min and Max.
@@ -41,13 +44,23 @@ type Field struct {
 	// Min and Max bound an IntType field, inclusive; nil means unbounded.
 	Min, Max *int
 
-	// MaxLen bounds a StringType field in characters (not bytes); 0 means
+	// MaxLen bounds a StringType or IdentifierType field in characters (not bytes); 0 means
 	// unbounded.
 	MaxLen int
 
-	// Choices lists the AWS names a TypeRefType field accepts under `aws:`.
-	// It lives on the field, not in parse, so parse stays kind-agnostic.
+	// Choices is honoured by three field types, keeping parse kind-agnostic.
+	// On a TypeRefType field it lists the AWS names accepted under `aws:`. On
+	// a StringType or IdentifierType field it is the closed set of values the
+	// field may take (an enumeration, such as a connection profile); any other
+	// value is field-not-in-choices. Other types ignore it, and a registry test
+	// rejects Choices on them.
 	Choices []string
+
+	// Default is the value used when the field is absent: nil means none. It
+	// must be a value the field would itself accept (for a StringType in
+	// Choices, a string). Parse applies it, so a kind receives the field
+	// present; kinds that default in their own code simply leave it nil.
+	Default any
 }
 
 // Kind describes one definition kind.

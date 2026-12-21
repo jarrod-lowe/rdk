@@ -140,7 +140,7 @@ func TestRunWithoutGoModNamesTheLambdaAndPublishesNothing(t *testing.T) {
 }
 
 func TestRunReportsABrokenDefinitionBeforeAMissingGoMod(t *testing.T) {
-	broken := strings.Replace(lambdaYAML, "name: thumbnailer", "name: Thumbnailer", 1)
+	broken := strings.Replace(lambdaYAML, "name: thumbnailer", "name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1)
 	_, err := Run(lambdaRepo(t, broken, ""), "v")
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeBadLambdaName {

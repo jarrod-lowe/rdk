@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -46,6 +47,9 @@ func (a *app) initCmd() *cobra.Command {
 			summary := "rdk init: ready — edit rdk/config.yaml, then run 'rdk apply'"
 			if res.GoModSeeded {
 				summary = "rdk init: ready — edit rdk/config.yaml (go.mod is seeded too), then run 'rdk apply'"
+			}
+			if res.ProjectNameDiffers {
+				summary += fmt.Sprintf(" (project name %q, made from the directory name: names are lowercase letters, digits and dashes)", res.ProjectName)
 			}
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeInitComplete,

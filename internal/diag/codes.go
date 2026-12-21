@@ -63,6 +63,20 @@ const (
 	CodeBadLambdaName      = "bad-lambda-name"
 	CodeOrphanedHandler    = "orphaned-handler"
 	CodeHandlersUnreadable = "handlers-unreadable"
+
+	CodeFieldNotInChoices           = "field-not-in-choices"
+	CodeConnectionsNotAccepted      = "connections-not-accepted"
+	CodeBadConnections              = "bad-connections"
+	CodeConnectionEmpty             = "connection-empty"
+	CodeConnectionMultiple          = "connection-multiple-entries"
+	CodeConnectionSelf              = "connection-self"
+	CodeConnectionTargetUnknown     = "connection-target-unknown"
+	CodeConnectionTargetNoOffer     = "connection-target-no-offer"
+	CodeConnectionCapabilityMissing = "connection-capability-missing"
+	CodeConnectionKeyCollision      = "connection-key-collision"
+	CodeConnectionBadKey            = "connection-bad-key"
+	CodeEnvironmentTooLarge         = "environment-too-large"
+	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -84,7 +98,24 @@ var all = []string{
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable,
+	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
+	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
+	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
+	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 }
+
+// warnings are the codes that are warnings, not errors: they never stop an
+// apply. It must match the Warnings section of docs/errors.md (a test checks).
+var warnings = map[string]bool{
+	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
+	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
+	CodeEnvironmentSizeUnchecked: true,
+}
+
+// IsWarning reports whether code is a warning rather than an error. It is the
+// single registry: anything that must tell the two apart (connect.Split, for
+// the codes a kind's CheckReceived returns) asks here.
+func IsWarning(code string) bool { return warnings[code] }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks
 // supply their own codes as strings, so parse uses this to catch a hook that

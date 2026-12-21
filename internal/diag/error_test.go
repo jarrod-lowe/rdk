@@ -81,3 +81,23 @@ func TestExitCode(t *testing.T) {
 		}
 	}
 }
+
+func TestExitCodeOfAJoinWithAnInternalMemberIsTwo(t *testing.T) {
+	user := New(Diagnostic{Code: "connection-self", Summary: "x"})
+	bug := New(Diagnostic{Code: CodeInternal, Summary: "y"})
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"user errors only", errors.Join(user, user), 1},
+		{"internal among them", errors.Join(user, bug), 2},
+		{"nested", fmt.Errorf("w: %w", errors.Join(user, errors.Join(user, bug))), 2},
+		{"internal alone", bug, 2},
+	}
+	for _, c := range cases {
+		if got := ExitCode(c.err); got != c.want {
+			t.Errorf("%s: ExitCode = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
