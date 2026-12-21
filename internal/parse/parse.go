@@ -49,7 +49,24 @@ type Definition struct {
 	Name  string
 	File  string         // path relative to the definitions dir, for error messages
 	Attrs map[string]any // all fields except kind, validated against the schema
+
+	// Connections are the entries of the reserved `connections` field, sorted
+	// by target. Only the shape has been checked: the resolver looks up each
+	// target and validates the settings against its offer.
+	Connections []Connection
 }
+
+// Connection is one `connections:` entry: a target name and the raw settings
+// the author wrote for it. Settings are not yet validated or defaulted.
+type Connection struct {
+	Target   string
+	Settings map[string]any
+	Line     int // line of the target key in the file; 0 when unknown
+}
+
+// lookupKind is the registry lookup, a variable so tests can supply a fake
+// consumer kind without touching the global registry.
+var lookupKind = kind.Lookup
 
 // Dir loads every *.yaml in dir (read through the store, sorted), validates each
 // against its kind schema, and enforces cross-file rules (unique names, exactly
@@ -191,7 +208,7 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 			Hint:    "e.g. kind: s3-bucket",
 		})
 	}
-	ki, ok := kind.Lookup(kindVal)
+	ki, ok := lookupKind(kindVal)
 	if !ok {
 		known := knownKinds()
 		return Definition{}, diag.New(diag.Diagnostic{
@@ -204,11 +221,41 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 	}
 	k := ki.Schema()
 
+	// "connections" is reserved: it is not a kind field, so it never reaches
+	// the kind's validation, its Validate hook or its ModuleCall attrs. Its
+	// shape is checked below, once the definition's own name is known.
+	rawConns, hasConns := doc[connectionsField]
+	if hasConns {
+		if _, ok := ki.(kind.Consumer); !ok {
+			return Definition{}, diag.New(diag.Diagnostic{
+				Code:    diag.CodeConnectionsNotAccepted,
+				File:    name,
+				Field:   connectionsField,
+				Summary: fmt.Sprintf("kind %q does not accept connections", kindVal),
+				Hint:    "remove 'connections', or use a kind that connects to other resources, such as lambda",
+			})
+		}
+		rest := make(map[string]any, len(doc))
+		for key, v := range doc {
+			if key != connectionsField {
+				rest[key] = v
+			}
+		}
+		doc = rest
+	}
+
 	attrs, err := validateFields(name, kindVal, k, doc)
 	if err != nil {
 		return Definition{}, err
 	}
 
 	defName, _ := attrs["name"].(string)
-	return Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs}, nil
+	def := Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs}
+	if hasConns {
+		def.Connections, err = parseConnections(name, defName, rawConns, connectionLines(raw))
+		if err != nil {
+			return Definition{}, err
+		}
+	}
+	return def, nil
 }

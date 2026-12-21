@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
-	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // Typos are the common case for an unrecognised kind or field, so the error
@@ -28,16 +27,6 @@ func knownKinds() []string {
 	names := make([]string, 0, len(all))
 	for _, k := range all {
 		names = append(names, k.Name())
-	}
-	return names
-}
-
-// fieldNames lists a kind's fields in the order the kind declares them, which
-// leads with the ones an author writes first.
-func fieldNames(k schema.Kind) []string {
-	names := make([]string, 0, len(k.Fields))
-	for _, f := range k.Fields {
-		names = append(names, f.Name)
 	}
 	return names
 }

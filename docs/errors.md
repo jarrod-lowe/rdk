@@ -52,6 +52,12 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `field-not-int` | An integer field holds something that is not a whole number: a string, a boolean, a list, or a number with a fractional part. | Write a plain whole number, such as `256`, without quotes. |
 | `int-out-of-range` | An integer field is outside the range its kind allows; the message states the bounds. | Use a value within the stated bounds. |
 | `bad-type-ref` | A type field is not a mapping with exactly one of `aws` or `type`, or `type` is not an exported Go identifier (it must start with a capital letter and not be a Go keyword). | Write `{ aws: <Name> }` for an AWS type, or `{ type: <ExportedName> }` for your own. |
+| `field-not-in-choices` | A string field that takes one of a fixed set of values holds something else, for example a connection `profile` that is not one the target offers. The message lists the allowed values. | Use one of the listed values. |
+| `connections-not-accepted` | A definition has a `connections` field but its kind cannot make connections (for example `s3-bucket`). | Remove `connections`, or move it to a kind that connects, such as `lambda`. |
+| `bad-connections` | `connections` is not a mapping of target names to lists of mappings, or a target name is not a legal identifier. The message gives the path, such as `connections.photos[0]`. | Write `connections: { <target>: [ { ...settings } ] }`. |
+| `connection-empty` | A target under `connections` has an empty list. | Write `- {}` to take the offer's defaults, or remove the target. |
+| `connection-multiple-entries` | A target under `connections` has more than one entry. Several entries per target are planned but not yet supported. | Keep one entry per target. |
+| `connection-self` | A definition connects to its own name. | Connect to a different resource, or remove the entry. |
 | `string-too-long` | A string field is longer than its kind allows; the message states the limit in characters. | Shorten the value. |
 | `bad-lambda-name` | A lambda's `name` is not 1 to 32 characters of lowercase letters, digits and dashes starting with a letter, or it is a Go keyword or `main` once the dashes are removed. The name becomes the function and IAM role name, the Go package and the `handlers/<name>/` directory. | Pick a shorter lowercase name, e.g. `thumbnailer` or `resize-images`. |
 | `unknown-aws-type` | The name under `aws:` is not one rdk knows. | Pick one of the names listed in the hint, or use `type:` for your own type. |

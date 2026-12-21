@@ -63,6 +63,13 @@ const (
 	CodeBadLambdaName      = "bad-lambda-name"
 	CodeOrphanedHandler    = "orphaned-handler"
 	CodeHandlersUnreadable = "handlers-unreadable"
+
+	CodeFieldNotInChoices      = "field-not-in-choices"
+	CodeConnectionsNotAccepted = "connections-not-accepted"
+	CodeBadConnections         = "bad-connections"
+	CodeConnectionEmpty        = "connection-empty"
+	CodeConnectionMultiple     = "connection-multiple-entries"
+	CodeConnectionSelf         = "connection-self"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -84,6 +91,8 @@ var all = []string{
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable,
+	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
+	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks

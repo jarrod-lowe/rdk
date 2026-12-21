@@ -58,7 +58,7 @@
 
 **Files:** `internal/parse/parse.go`, `validate.go`, `parse_test.go`, `internal/diag/codes.go`, `docs/errors.md`.
 
-- [ ] **Step 1: Write the failing tests**, with fake kinds registered in the test so this task does not depend on Task 4.
+- [x] **Step 1: Write the failing tests**, with fake kinds registered in the test so this task does not depend on Task 4.
   - `connections` is a reserved field name. On a kind that does not implement `kind.Consumer`, its presence gives `connections-not-accepted`, naming the kind.
   - On a consumer kind, `connections` must be a mapping. Each key must be an identifier (the same rule as `name`), and each value must be a non-empty list of mappings. Other shapes give `bad-connections`, naming the path (`connections.photos[0]`).
   - An empty list gives `connection-empty`, with the hint "write `- {}` to take the offer's defaults".
@@ -66,10 +66,10 @@
   - Connecting to the definition's own name gives `connection-self`.
   - Parse does **not** validate the settings or look up the target: it cannot see other files. It stores the connections on `Definition` in a typed form (`[]Connection{Target string; Settings map[string]any; Line int}`, sorted by target) rather than leaving them in `Attrs`.
   - Export the settings validation that kind fields already use (for example `parse.ValidateSettings(file, fieldPrefix string, fields []schema.Field, doc map[string]any)`), so the resolver validates an entry exactly as parse validates a field, with field paths such as `connections.photos[0].profile`. Test it directly with a choice field and an unknown key.
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.** Keep parse kind-agnostic beyond the `kind.Consumer` type assertion.
-- [ ] **Step 4: Run `go test ./...`. It must pass.**
-- [ ] **Step 5: Commit.** `feat(parse): the shape of connections`
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.** Keep parse kind-agnostic beyond the `kind.Consumer` type assertion.
+- [x] **Step 4: Run `go test ./...`. It must pass.**
+- [x] **Step 5: Commit.** `feat(parse): the shape of connections`
 
 ---
 
