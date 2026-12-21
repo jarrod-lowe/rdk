@@ -684,3 +684,77 @@ func TestRunReportsLockNotReleasedEvenWhenTheCauseIsALockTargetFailure(t *testin
 		t.Errorf("ExitCode = %d, want 1", got)
 	}
 }
+
+// seedingStore adds a seed to whatever set apply hands Materialize, standing in
+// for a kind that generates one (none does yet). It delegates to the real store,
+// so the failure under test is the real one.
+type seedingStore struct {
+	repofs.Store
+	seed string
+}
+
+func (s seedingStore) Materialize(managedDir string, set *repofs.FileSet) error {
+	if err := set.Seed(repofs.AtRepoRoot(s.seed), []byte("package x\n")); err != nil {
+		return err
+	}
+	return s.Store.Materialize(managedDir, set)
+}
+
+// A failing seed is the seed's problem, not rdk-managed/'s: the diagnostic has
+// to name the seed file and say how to fix it, and say rdk-managed/ is as it was.
+func TestRunClassifiesSeedFailuresFromMaterialize(t *testing.T) {
+	const seed = "handlers/x/handler.go"
+	cases := []struct {
+		name     string
+		setup    func(t *testing.T, root string)
+		wantCode string
+		wantHint string
+	}{
+		{
+			name: "a directory at the seed path",
+			setup: func(t *testing.T, root string) {
+				if err := os.MkdirAll(filepath.Join(root, seed), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantCode: diag.CodeSeedNotAFile,
+			wantHint: "remove or rename it",
+		},
+		{
+			name: "a symlinked parent of the seed path",
+			setup: func(t *testing.T, root string) {
+				if err := os.MkdirAll(filepath.Join(root, "elsewhere"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("elsewhere", filepath.Join(root, "handlers")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantCode: diag.CodeUnsafePath,
+			wantHint: "remove or rename the path named above",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store, root := setupRepo(t)
+			tc.setup(t, root)
+			_, err := Run(seedingStore{Store: store, seed: seed}, "v")
+			var d *diag.Error
+			if !errors.As(err, &d) {
+				t.Fatalf("error is not a diagnostic: %v", err)
+			}
+			if d.Code != tc.wantCode {
+				t.Errorf("code = %q, want %q", d.Code, tc.wantCode)
+			}
+			if d.File != seed {
+				t.Errorf("File = %q, want the seed path %q", d.File, seed)
+			}
+			if !strings.Contains(d.Hint, tc.wantHint) {
+				t.Errorf("hint %q does not contain %q", d.Hint, tc.wantHint)
+			}
+			if _, statErr := os.Lstat(filepath.Join(root, ManagedDir)); !os.IsNotExist(statErr) {
+				t.Errorf("%s was published despite the failed seed", ManagedDir)
+			}
+		})
+	}
+}

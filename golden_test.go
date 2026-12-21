@@ -1,14 +1,20 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -49,6 +55,45 @@ func copyDir(t *testing.T, src, dst string) {
 	}
 }
 
+// seedTree returns the files apply seeded into the work directory: everything
+// outside the definitions, rdk's own directories and the go.mod fixture.
+func seedTree(t *testing.T, work string) map[string]string {
+	t.Helper()
+	seeds := map[string]string{}
+	for rel, content := range readTree(t, work) {
+		top, _, _ := strings.Cut(rel, "/")
+		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || rel == "go.mod" {
+			continue
+		}
+		seeds[rel] = content
+	}
+	return seeds
+}
+
+// writeTree replaces dir with the given files; it removes dir when there are none.
+func writeTree(t *testing.T, dir string, tree map[string]string) {
+	t.Helper()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range tree {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestGolden applies each case's definitions and compares the result with
+// want/ (the managed tree) and want-seeds/ (the files seeded at repo-root
+// paths). A case that generates Go code needs a go.mod for its module path:
+// a case provides one by putting a go.mod fixture in its directory, which is
+// copied into the work directory. A fixture beats generating one in the test
+// because the module path it holds is then visible next to the want trees it
+// ends up in.
 func TestGolden(t *testing.T) {
 	cases, err := os.ReadDir("testdata/golden")
 	if err != nil {
@@ -62,6 +107,11 @@ func TestGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			if mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod")); err == nil {
+				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			// Golden output must not depend on the dev's build, so the
 			// version is fixed.
@@ -74,29 +124,31 @@ func TestGolden(t *testing.T) {
 			}
 			got := readTree(t, filepath.Join(work, apply.ManagedDir))
 
+			gotSeeds := seedTree(t, work)
+
 			wantDir := filepath.Join(caseDir, "want")
+			wantSeedsDir := filepath.Join(caseDir, "want-seeds")
 			if *update {
-				if err := os.RemoveAll(wantDir); err != nil {
-					t.Fatal(err)
-				}
-				for rel, content := range got {
-					p := filepath.Join(wantDir, filepath.FromSlash(rel))
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				t.Logf("updated %s", wantDir)
+				writeTree(t, wantDir, got)
+				writeTree(t, wantSeedsDir, gotSeeds)
+				t.Logf("updated %s and %s", wantDir, wantSeedsDir)
 				return
 			}
 			want := readTree(t, wantDir)
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("generated tree differs from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
+			// No want-seeds directory means the case promises to seed nothing.
+			wantSeeds := map[string]string{}
+			if _, err := os.Stat(wantSeedsDir); err == nil {
+				wantSeeds = readTree(t, wantSeedsDir)
+			}
+			if diff := cmp.Diff(wantSeeds, gotSeeds); diff != "" {
+				t.Errorf("seeded files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
+			}
 
-			// Idempotence (DD-1): applying again must change nothing.
+			// Idempotence (DD-1): applying again must change nothing, seeds
+			// included.
 			if _, err := apply.Run(store, "golden"); err != nil {
 				t.Fatalf("second apply: %v", err)
 			}
@@ -104,13 +156,33 @@ func TestGolden(t *testing.T) {
 			if diff := cmp.Diff(got, again); diff != "" {
 				t.Errorf("apply is not idempotent (-first +second):\n%s", diff)
 			}
+			if diff := cmp.Diff(gotSeeds, seedTree(t, work)); diff != "" {
+				t.Errorf("a second apply changed the seeds (-first +second):\n%s", diff)
+			}
+
+			// Seeds are the user's once created: an edit must survive apply.
+			for rel := range gotSeeds {
+				edited := gotSeeds[rel] + "// edited by the user\n"
+				if err := os.WriteFile(filepath.Join(work, filepath.FromSlash(rel)), []byte(edited), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := apply.Run(store, "golden"); err != nil {
+					t.Fatalf("apply after editing %s: %v", rel, err)
+				}
+				b, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(rel)))
+				if err != nil || string(b) != edited {
+					t.Errorf("apply overwrote the edited seed %s (err %v)", rel, err)
+				}
+				break // one is enough: every seed goes through the same create-once path
+			}
 		})
 	}
 }
 
 // TestTerraformValidate is a local smoke test; skipped when terraform (or
 // tofu) isn't installed. It needs network for provider download, so it is
-// not part of the deterministic core suite.
+// not part of the deterministic core suite. It runs over every golden case
+// that produces Terraform modules.
 func TestTerraformValidate(t *testing.T) {
 	tf, err := exec.LookPath("tofu")
 	if err != nil {
@@ -119,22 +191,230 @@ func TestTerraformValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it — install OpenTofu or Terraform")
 	}
+	cases, err := os.ReadDir("testdata/golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		t.Run(c.Name(), func(t *testing.T) {
+			work := t.TempDir()
+			os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
+			copyDir(t, filepath.Join("testdata", "golden", c.Name(), "rdk"), filepath.Join(work, "rdk"))
+			if mod, err := os.ReadFile(filepath.Join("testdata", "golden", c.Name(), "go.mod")); err == nil {
+				os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644)
+			}
+			store, err := repofs.New(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apply.Run(store, "golden"); err != nil {
+				t.Fatal(err)
+			}
+			tfDir := filepath.Join(work, apply.ManagedDir, "terraform")
+			if _, err := os.Stat(filepath.Join(tfDir, "main.tf.json")); err != nil {
+				t.Fatalf("no terraform generated: %v", err)
+			}
+			// Finding (terraform 1.x, checked by hand): validate does not need
+			// the zip. filebase64sha256(var.zip_path) is not evaluated at
+			// validate time, so no placeholder is written; plan and apply do
+			// need the real zip, which the build step provides.
+			for _, args := range [][]string{{"init", "-backend=false"}, {"validate"}} {
+				cmd := exec.Command(tf, args...)
+				cmd.Dir = tfDir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%s %v: %v\n%s", tf, args, err, out)
+				}
+			}
+		})
+	}
+}
+
+// goTool runs the same go that is running this test, in dir, with a
+// controlled environment: the developer's own (GOENV, GOPROXY and GOPRIVATE
+// must keep working for module downloads) but with GOFLAGS emptied and
+// GOWORK=off, so neither a personal -mod/-race setting nor a parent go.work
+// changes what these tests prove. extraEnv is appended last and wins.
+//
+// "The same go" is exec.LookPath("go"): `go test` puts its own GOROOT/bin
+// first on PATH, so this is the toolchain under test. PATH is then pinned to
+// that go's directory for the child too, because the generated build program
+// itself runs "go" from PATH. It returns the combined output.
+func goTool(t *testing.T, dir string, extraEnv []string, args ...string) (string, error) {
+	t.Helper()
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go is not on PATH: %v", err)
+	}
+	cmd := exec.Command(goBin, args...)
+	cmd.Dir = dir
+	env := append(os.Environ(),
+		"GOFLAGS=",
+		"GOWORK=off",
+		"PATH="+filepath.Dir(goBin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
+	cmd.Env = append(env, extraEnv...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// mustGo is goTool that fails the test, showing the subprocess output.
+func mustGo(t *testing.T, dir string, extraEnv []string, args ...string) string {
+	t.Helper()
+	out, err := goTool(t, dir, extraEnv, args...)
+	if err != nil {
+		t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+// lambdaModule copies the Lambda golden case into a fresh temporary module,
+// adds any extra definitions (file name -> YAML), writes the go.mod that
+// `rdk init --module example.com/svc` would, and runs a real apply. It stops
+// before `go mod tidy`, so callers choose whether the module is tidy.
+func lambdaModule(t *testing.T, extraDefs map[string]string) string {
+	t.Helper()
 	work := t.TempDir()
-	os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
-	copyDir(t, "testdata/golden/basic/rdk", filepath.Join(work, "rdk"))
+	rdkDir := filepath.Join(work, apply.DefsDir)
+	if err := os.MkdirAll(rdkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyDir(t, filepath.Join("testdata", "golden", "lambda", "rdk"), rdkDir)
+	for name, yaml := range extraDefs {
+		if err := os.WriteFile(filepath.Join(rdkDir, name), []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(work, "go.mod"), []byte("module example.com/svc\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	store, err := repofs.New(work)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	return work
+}
+
+// awsPairDefs returns lambda definitions that between them use every entry of
+// the AWS type table as an input and as an output at least once (input i is
+// paired with output i+1, wrapping), plus the two regression shapes: a dashed
+// name, and a lambda named "events" taking an AWS type (its package name
+// would collide with the events import if the import were not aliased).
+func awsPairDefs() map[string]string {
+	def := func(name, in, out string) string {
+		return fmt.Sprintf("kind: lambda\nname: %s\ndescription: Smoke test\ninput: { %s }\noutput: { %s }\n", name, in, out)
+	}
+	defs := map[string]string{}
+	names := lambda.AWSTypeNames()
+	for i, in := range names {
+		out := names[(i+1)%len(names)]
+		name := fmt.Sprintf("pair-%d", i)
+		defs[name+".yaml"] = def(name, "aws: "+in, "aws: "+out)
+	}
+	defs["events.yaml"] = def("events", "aws: S3Event", "aws: SNSEvent")
+	defs["my-dashed-fn.yaml"] = def("my-dashed-fn", "type: DashedIn", "type: DashedOut")
+	return defs
+}
+
+// The Lambda smoke tests below shell out to go and download modules, so they
+// need network access and take a while. Like TestTerraformValidate they fail,
+// never skip, when that is unavailable: the suite must not pass without
+// proving that the generated code compiles and builds. They are not guarded
+// by -short for the same reason (the repo has no -short guards at all).
+
+// TestGeneratedLambdaCompiles applies the golden Lambda plus one lambda per
+// AWS type pairing in a single temporary module (so tidy downloads once), then
+// tidies, vets and cross-compiles everything for the Lambda target.
+func TestGeneratedLambdaCompiles(t *testing.T) {
+	defs := awsPairDefs()
+	work := lambdaModule(t, defs)
+
+	// Every AWS type must really be exercised, both ways.
+	gen := string(mustRead(t, filepath.Join(work, apply.ManagedDir, "lambda", "events", "main.go")))
+	if !strings.Contains(gen, "S3Event") {
+		t.Fatalf("events lambda does not use its AWS type:\n%s", gen)
+	}
+	for _, name := range lambda.AWSTypeNames() {
+		info, _ := lambda.AWSType(name)
+		var asIn, asOut bool
+		for _, def := range defs {
+			asIn = asIn || strings.Contains(def, "input: { aws: "+name+" }")
+			asOut = asOut || strings.Contains(def, "output: { aws: "+name+" }")
+		}
+		if !asIn || !asOut {
+			t.Errorf("AWS type %s (%s) not used as both input (%v) and output (%v)", name, info.GoType, asIn, asOut)
+		}
+	}
+
+	mustGo(t, work, nil, "mod", "tidy")
+	mustGo(t, work, nil, "vet", "./...")
+	mustGo(t, work, []string{"GOOS=linux", "GOARCH=arm64"}, "build", "./...")
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	tfDir := filepath.Join(work, apply.ManagedDir, "terraform")
-	for _, args := range [][]string{{"init", "-backend=false"}, {"validate"}} {
-		cmd := exec.Command(tf, args...)
-		cmd.Dir = tfDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%s %v: %v\n%s", tf, args, err, out)
+	return b
+}
+
+// TestLambdaBuildIsReproducible runs the generated build program twice, from
+// scratch each time, and requires byte-identical zips holding exactly one
+// executable `bootstrap` with the fixed timestamp.
+func TestLambdaBuildIsReproducible(t *testing.T) {
+	work := lambdaModule(t, nil)
+	mustGo(t, work, nil, "mod", "tidy")
+
+	zipPath := filepath.Join(work, ".rdk", "build", "thumbnailer.zip")
+	var zips [2][]byte
+	for i := range zips {
+		if err := os.RemoveAll(filepath.Join(work, ".rdk", "build")); err != nil {
+			t.Fatal(err)
 		}
+		mustGo(t, work, nil, "run", "./rdk-managed/build")
+		zips[i] = mustRead(t, zipPath)
+	}
+	if !bytes.Equal(zips[0], zips[1]) {
+		t.Fatalf("two builds of the same source gave different zips (%d and %d bytes)", len(zips[0]), len(zips[1]))
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(zips[0]), int64(len(zips[0])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(zr.File) != 1 {
+		t.Fatalf("zip has %d entries, want exactly 1", len(zr.File))
+	}
+	f := zr.File[0]
+	if f.Name != "bootstrap" {
+		t.Errorf("zip entry is %q, want bootstrap", f.Name)
+	}
+	if got := f.Mode().Perm(); got != 0o755 {
+		t.Errorf("bootstrap mode = %o, want 755", got)
+	}
+	if want := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC); !f.Modified.UTC().Equal(want) {
+		t.Errorf("bootstrap modified = %v, want %v", f.Modified.UTC(), want)
+	}
+}
+
+// TestLambdaBuildRejectsUntidyModule runs the build program before go mod
+// tidy: it must refuse, tell the user how to fix go.mod, and write no zip.
+func TestLambdaBuildRejectsUntidyModule(t *testing.T) {
+	work := lambdaModule(t, nil)
+	out, err := goTool(t, work, nil, "run", "./rdk-managed/build")
+	if err == nil {
+		t.Fatalf("build succeeded on an untidy module; output:\n%s", out)
+	}
+	for _, want := range []string{"go mod tidy", "go get"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output does not mention %q:\n%s", want, out)
+		}
+	}
+	if zips, _ := filepath.Glob(filepath.Join(work, ".rdk", "build", "*.zip")); len(zips) > 0 {
+		t.Errorf("zips written despite the failure: %v", zips)
 	}
 }

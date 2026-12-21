@@ -16,6 +16,10 @@ const (
 	CodeEmptyField         = "empty-field"
 	CodeFieldNotIdentifier = "field-not-identifier"
 	CodeTemplateSyntax     = "template-syntax"
+	CodeFieldNotInt        = "field-not-int"
+	CodeIntOutOfRange      = "int-out-of-range"
+	CodeBadTypeRef         = "bad-type-ref"
+	CodeUnknownAWSType     = "unknown-aws-type"
 	CodeMultiDocument      = "multi-document"
 	CodeDuplicateName      = "duplicate-name"
 	CodeConfigCardinality  = "config-cardinality"
@@ -51,6 +55,14 @@ const (
 	CodeLockHeld           = "lock-held"
 	CodeUnlocked           = "unlocked"
 	CodeOutputFailed       = "output-failed"
+	CodeModulePathUnknown  = "module-path-unknown"
+	CodeModuleIgnored      = "module-ignored"
+	CodeGoModMissing       = "go-mod-missing"
+	CodeGoModInvalid       = "go-mod-invalid"
+	CodeStringTooLong      = "string-too-long"
+	CodeBadLambdaName      = "bad-lambda-name"
+	CodeOrphanedHandler    = "orphaned-handler"
+	CodeHandlersUnreadable = "handlers-unreadable"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -59,7 +71,7 @@ const (
 var all = []string{
 	CodeInvalidYAML, CodeEmptyFile, CodeMissingKind, CodeKindNotString,
 	CodeEmptyKind, CodeUnknownKind, CodeUnknownField, CodeMissingField,
-	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeMultiDocument, CodeDuplicateName,
+	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeFieldNotInt, CodeIntOutOfRange, CodeBadTypeRef, CodeUnknownAWSType, CodeMultiDocument, CodeDuplicateName,
 	CodeConfigCardinality, CodeDirInDefs, CodeWrongExtension,
 	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeMachineFile,
 	CodeReadDefsDir,
@@ -69,5 +81,19 @@ var all = []string{
 	CodeApplyComplete, CodeInitComplete,
 	CodeVersion, CodeInternal, CodeInvalidFlag,
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
-	CodeOutputFailed,
+	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
+	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
+	CodeOrphanedHandler, CodeHandlersUnreadable,
+}
+
+// Known reports whether code is a registered diagnostic code. Kind hooks
+// supply their own codes as strings, so parse uses this to catch a hook that
+// invents one (or forgets it) instead of emitting an undocumented contract.
+func Known(code string) bool {
+	for _, c := range all {
+		if c == code {
+			return true
+		}
+	}
+	return false
 }

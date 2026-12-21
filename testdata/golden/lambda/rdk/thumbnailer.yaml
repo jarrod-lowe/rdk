@@ -1,0 +1,7 @@
+kind: lambda
+name: thumbnailer
+description: Makes thumbnails of uploaded images
+input: { type: ResizeRequest }
+output: { type: ResizeResult }
+memory_mb: 256
+timeout_seconds: 30

@@ -7,8 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // memWith seeds an in-memory store with definition files under rdk/.
@@ -500,5 +503,278 @@ func TestStringFieldAcceptsDollarsPercentsAndBraces(t *testing.T) {
 		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": body}), "rdk"); err != nil {
 			t.Errorf("%q: Dir: %v", v, err)
 		}
+	}
+}
+
+func intp(i int) *int { return &i }
+
+var fakeFields = []schema.Field{
+	{Name: "name", Type: schema.StringType, Required: true, Description: "n", Example: "x"},
+	{Name: "memory_mb", Type: schema.IntType, Description: "memory", Example: "256", Min: intp(128), Max: intp(10240)},
+	{Name: "count", Type: schema.IntType, Description: "unbounded count", Example: "3"},
+	{Name: "input", Type: schema.TypeRefType, Description: "input type", Example: "{ aws: S3Event }", Choices: []string{"S3Event", "SQSEvent"}},
+}
+
+// validateFake decodes body with the real YAML decoder, so the values have the
+// types goccy really produces, and validates it against a schema literal. The
+// registry is never involved.
+func validateFake(t *testing.T, fields []schema.Field, body string) (map[string]any, error) {
+	t.Helper()
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte("kind: fake\nname: f\n"+body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return validateFields("f.yaml", "fake", schema.Kind{Name: "fake", Fields: fields}, doc)
+}
+
+func parseFake(t *testing.T, body string) (Definition, error) {
+	t.Helper()
+	attrs, err := validateFake(t, fakeFields, body)
+	return Definition{Kind: "fake", Name: "f", File: "f.yaml", Attrs: attrs}, err
+}
+
+func TestIntFieldParsesToInt(t *testing.T) {
+	for _, body := range []string{"memory_mb: 256\n", "memory_mb: 256.0\n"} {
+		d, err := parseFake(t, body)
+		if err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		v, ok := d.Attrs["memory_mb"].(int)
+		if !ok || v != 256 {
+			t.Errorf("%q: attr = %#v, want int 256", body, d.Attrs["memory_mb"])
+		}
+	}
+}
+
+func TestIntFieldAbsentIsNotInAttrs(t *testing.T) {
+	d, err := parseFake(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := d.Attrs["memory_mb"]; present {
+		t.Error("absent optional int was added to attrs")
+	}
+}
+
+func TestFieldValueErrors(t *testing.T) {
+	cases := []struct {
+		label, body, code, field string
+		wants                    []string
+	}{
+		{"string int", "memory_mb: \"256\"\n", diag.CodeFieldNotInt, "memory_mb", []string{`"256"`}},
+		{"fractional", "memory_mb: 256.5\n", diag.CodeFieldNotInt, "memory_mb", []string{"256.5"}},
+		{"bool int", "memory_mb: true\n", diag.CodeFieldNotInt, "memory_mb", []string{"boolean"}},
+		{"exponent form", "memory_mb: 1e3\n", diag.CodeFieldNotInt, "memory_mb", []string{"1e3"}},
+		{"beyond uint64", "memory_mb: 18446744073709551616\n", diag.CodeIntOutOfRange, "memory_mb", []string{"18446744073709551616", "128", "10240"}},
+		{"unbounded overflow", "count: 18446744073709551615\n", diag.CodeIntOutOfRange, "count", []string{"18446744073709551615", "too large"}},
+		{"mapping for int", "memory_mb: { a: 1 }\n", diag.CodeFieldNotInt, "memory_mb", []string{"mapping"}},
+		{"too small", "memory_mb: 64\n", diag.CodeIntOutOfRange, "memory_mb", []string{"64", "128", "10240"}},
+		{"too large", "memory_mb: 99999\n", diag.CodeIntOutOfRange, "memory_mb", []string{"99999", "128", "10240"}},
+		{"negative", "memory_mb: -5\n", diag.CodeIntOutOfRange, "memory_mb", []string{"-5"}},
+		{"huge", "memory_mb: 18446744073709551615\n", diag.CodeIntOutOfRange, "memory_mb", []string{"18446744073709551615"}},
+		{"bare string", "input: S3Event\n", diag.CodeBadTypeRef, "input", []string{`"S3Event"`}},
+		{"empty mapping", "input: {}\n", diag.CodeBadTypeRef, "input", nil},
+		{"two keys", "input: { aws: S3Event, type: Foo }\n", diag.CodeBadTypeRef, "input", []string{"aws", "type"}},
+		{"unknown key", "input: { kind: Foo }\n", diag.CodeBadTypeRef, "input", []string{"kind"}},
+		{"non-string value", "input: { type: 5 }\n", diag.CodeBadTypeRef, "input", []string{"5"}},
+		{"unexported", "input: { type: resizeRequest }\n", diag.CodeBadTypeRef, "input", []string{"resizeRequest"}},
+		{"digit first", "input: { type: 9x }\n", diag.CodeBadTypeRef, "input", []string{"9x"}},
+		{"keyword", "input: { type: func }\n", diag.CodeBadTypeRef, "input", []string{"func"}},
+		{"unknown aws", "input: { aws: Nope }\n", diag.CodeUnknownAWSType, "input", []string{"Nope"}},
+	}
+	for _, c := range cases {
+		_, err := parseFake(t, c.body)
+		var d *diag.Error
+		if !errors.As(err, &d) {
+			t.Fatalf("%s: error is not a diagnostic: %v", c.label, err)
+		}
+		if d.Code != c.code || d.File != "f.yaml" || d.Field != c.field {
+			t.Errorf("%s: code/file/field = %q/%q/%q, want %q/f.yaml/%q", c.label, d.Code, d.File, d.Field, c.code, c.field)
+		}
+		for _, w := range c.wants {
+			if !strings.Contains(d.Error(), w) {
+				t.Errorf("%s: error %q does not contain %q", c.label, d.Error(), w)
+			}
+		}
+	}
+}
+
+// The known names are the next step for the author, so they belong in the hint.
+func TestUnknownAWSTypeHintListsKnownNames(t *testing.T) {
+	_, err := parseFake(t, "input: { aws: Nope }\n")
+	var d *diag.Error
+	if !errors.As(err, &d) {
+		t.Fatalf("error is not a diagnostic: %v", err)
+	}
+	for _, w := range []string{"S3Event", "SQSEvent"} {
+		if !strings.Contains(d.Hint, w) {
+			t.Errorf("hint %q does not mention %q", d.Hint, w)
+		}
+	}
+}
+
+func TestTypeRefAccepted(t *testing.T) {
+	cases := []struct {
+		body string
+		want schema.TypeRef
+	}{
+		{"input: { aws: S3Event }\n", schema.TypeRef{AWS: "S3Event"}},
+		{"input: { type: ResizeRequest }\n", schema.TypeRef{Type: "ResizeRequest"}},
+	}
+	for _, c := range cases {
+		d, err := parseFake(t, c.body)
+		if err != nil {
+			t.Fatalf("%q: %v", c.body, err)
+		}
+		if got := d.Attrs["input"]; got != c.want {
+			t.Errorf("%q: attr = %#v, want %#v", c.body, got, c.want)
+		}
+	}
+}
+
+func TestUnboundedIntSummaryHasNoRangePhrase(t *testing.T) {
+	_, err := validateFake(t, fakeFields, "count: 18446744073709551615\n")
+	if strings.Contains(err.Error(), "any whole number") || strings.Contains(err.Error(), "outside the allowed range") {
+		t.Errorf("unbounded field reports a range: %v", err)
+	}
+	attrs, err := validateFake(t, fakeFields, "count: 7\n")
+	if err != nil || attrs["count"] != 7 {
+		t.Errorf("count = %#v, err %v", attrs["count"], err)
+	}
+}
+
+func TestNumericLookingStringHintsAtPlainDigits(t *testing.T) {
+	_, err := validateFake(t, fakeFields, "memory_mb: 1e3\n")
+	var d *diag.Error
+	if !errors.As(err, &d) || !strings.Contains(d.Hint, "plain digits") {
+		t.Errorf("hint = %v", err)
+	}
+}
+
+// A new FieldType must be handled explicitly; one that is not fails loudly
+// instead of passing through unvalidated.
+func TestUnknownFieldTypeIsAnInternalError(t *testing.T) {
+	fields := []schema.Field{fakeFields[0], {Name: "x", Type: "bogus", Description: "d", Example: "e"}}
+	_, err := validateFake(t, fields, "x: 1\n")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeInternal || d.Field != "x" || !strings.Contains(d.Error(), "bogus") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Catches a kind that declares a type-ref field no author could satisfy, or an
+// impossible range, as soon as the kind is registered.
+func TestRegisteredKindFieldsAreUsable(t *testing.T) {
+	for _, k := range kind.All() {
+		for _, f := range k.Schema().Fields {
+			if f.Type == schema.TypeRefType && len(f.Choices) == 0 {
+				t.Errorf("%s.%s: type-ref field has no Choices", k.Name(), f.Name)
+			}
+			if f.Type == schema.IntType && f.Min != nil && f.Max != nil && *f.Min > *f.Max {
+				t.Errorf("%s.%s: Min %d > Max %d", k.Name(), f.Name, *f.Min, *f.Max)
+			}
+		}
+	}
+}
+
+// The kind-level Validate hook runs after every field has been validated, sees
+// the normalised attrs (type refs already parsed), and its error is reported
+// as a diagnostic with the code, field and hint the hook chose.
+func TestKindValidateHook(t *testing.T) {
+	var seen map[string]any
+	k := schema.Kind{Name: "fake", Fields: fakeFields, Validate: func(attrs map[string]any) *schema.FieldError {
+		seen = attrs
+		if r, ok := attrs["input"].(schema.TypeRef); ok && r.Type == "Bad" {
+			return &schema.FieldError{Code: diag.CodeBadTypeRef, Field: "input", Summary: "Bad is reserved", Hint: "rename it"}
+		}
+		return nil
+	}}
+	run := func(body string) error {
+		var doc map[string]any
+		if err := yaml.Unmarshal([]byte("kind: fake\nname: f\n"+body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		_, err := validateFields("f.yaml", "fake", k, doc)
+		return err
+	}
+	if err := run("input: { type: Good }\n"); err != nil {
+		t.Fatalf("good: %v", err)
+	}
+	if _, ok := seen["input"].(schema.TypeRef); !ok {
+		t.Errorf("hook saw %#v, want parsed TypeRef", seen["input"])
+	}
+	err := run("input: { type: Bad }\n")
+	var d *diag.Error
+	if !errors.As(err, &d) {
+		t.Fatalf("error is not a diagnostic: %v", err)
+	}
+	if d.Code != diag.CodeBadTypeRef || d.File != "f.yaml" || d.Field != "input" || d.Hint != "rename it" || !strings.Contains(d.Error(), "Bad is reserved") {
+		t.Errorf("diagnostic = %+v", d)
+	}
+	// A field-level error wins: the hook never sees invalid attrs.
+	seen = nil
+	if err := run("memory_mb: 1\n"); err == nil || seen != nil {
+		t.Errorf("hook ran despite a field error (err=%v)", err)
+	}
+}
+
+func lambdaDef(in, out string) string {
+	return "kind: lambda\nname: thumb\ndescription: d\ninput: " + in + "\noutput: " + out + "\n"
+}
+
+func TestLambdaReservedTypeNames(t *testing.T) {
+	cases := []struct{ label, in, out string }{
+		{"input is Handler", "{ type: Handler }", "{ type: ResizeResult }"},
+		{"output is Handler", "{ aws: S3Event }", "{ type: Handler }"},
+		{"input collides with output", "{ type: HTTPRequest }", "{ type: HttpRequest }"},
+	}
+	for _, c := range cases {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "t.yaml": lambdaDef(c.in, c.out)}), "rdk")
+		var d *diag.Error
+		if !errors.As(err, &d) {
+			t.Errorf("%s: error is not a diagnostic: %v", c.label, err)
+			continue
+		}
+		if d.Code != diag.CodeBadTypeRef || !strings.Contains(strings.ToLower(d.Hint), "rename") {
+			t.Errorf("%s: code/hint = %q/%q, want bad-type-ref with a rename hint", c.label, d.Code, d.Hint)
+		}
+	}
+	for _, ok := range [][2]string{
+		{"{ type: ResizeRequest }", "{ type: ResizeResult }"},
+		{"{ type: Same }", "{ type: Same }"}, // one type used twice is one seed file
+		{"{ type: HandlerV2 }", "{ aws: SQSEvent }"},
+	} {
+		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "t.yaml": lambdaDef(ok[0], ok[1])}), "rdk"); err != nil {
+			t.Errorf("%v: %v", ok, err)
+		}
+	}
+}
+
+func TestHookWithUnregisteredCodeIsInternal(t *testing.T) {
+	for _, code := range []string{"no-such-code", ""} {
+		k := schema.Kind{Name: "fake", Fields: fakeFields, Validate: func(map[string]any) *schema.FieldError {
+			return &schema.FieldError{Code: code, Field: "name", Summary: "x"}
+		}}
+		_, err := validateFields("f.yaml", "fake", k, map[string]any{"name": "f"})
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeInternal || !strings.Contains(d.Hint, "rdk bug") {
+			t.Errorf("code %q: err = %v, want internal diagnostic", code, err)
+		}
+	}
+}
+
+func TestStringMaxLen(t *testing.T) {
+	f := []schema.Field{{Name: "name", Type: schema.StringType, Required: true, Description: "n", Example: "x"},
+		{Name: "description", Type: schema.StringType, MaxLen: 5, Description: "d", Example: "x"}}
+	if _, err := validateFake(t, f, "description: abcde\n"); err != nil {
+		t.Errorf("at limit: %v", err)
+	}
+	if _, err := validateFake(t, f, "description: éééééé\n"); err == nil {
+		t.Error("6 characters accepted") // counted in characters, not bytes
+	}
+	_, err := validateFake(t, f, "description: abcdef\n")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeStringTooLong || d.Field != "description" {
+		t.Errorf("err = %v, want string-too-long on description", err)
 	}
 }

@@ -1,0 +1,95 @@
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+  }
+}
+
+data "aws_region" "current" {}
+data "aws_partition" "current" {}
+
+locals {
+  # The ADOT collector layer is published per region by AWS (account
+  # 901920570463). Version 0-156-0, layer revision 4, was confirmed against the
+  # sandbox account; bump both here, in one place.
+  #
+  # Stated limit: the layer account publishes in commercial regions only, so
+  # the default layer ARN keeps the literal "aws" partition. The managed policy
+  # ARNs below do follow the partition.
+  adot_layer_arn = coalesce(
+    var.adot_layer_arn,
+    "arn:aws:lambda:${data.aws_region.current.region}:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4",
+  )
+}
+
+resource "aws_cloudwatch_log_group" "this" {
+  name              = "/aws/lambda/${var.name}"
+  retention_in_days = 30
+}
+
+# A policy document rather than an encoded literal: the data source checks the
+# policy's shape at plan time and normalises the JSON, so it never shows a
+# spurious diff.
+data "aws_iam_policy_document" "assume_role" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "this" {
+  name               = var.name
+  assume_role_policy = data.aws_iam_policy_document.assume_role.json
+}
+
+resource "aws_iam_role_policy_attachment" "basic_execution" {
+  role       = aws_iam_role.this.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy_attachment" "xray" {
+  role       = aws_iam_role.this.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
+}
+
+resource "aws_lambda_function" "this" {
+  function_name = var.name
+  description   = var.description
+  role          = aws_iam_role.this.arn
+
+  runtime       = "provided.al2023"
+  architectures = ["arm64"]
+  handler       = "bootstrap"
+
+  filename         = var.zip_path
+  source_code_hash = filebase64sha256(var.zip_path)
+
+  memory_size = var.memory_mb
+  timeout     = var.timeout_seconds
+  layers      = [local.adot_layer_arn]
+
+  # Declares the link to the explicit log group; depends_on only orders creation.
+  logging_config {
+    log_group = aws_cloudwatch_log_group.this.name
+    # Required alongside log_group. JSON because the bootstrap logs with slog's
+    # JSON handler, so Lambda passes those lines through as structured logs.
+    log_format = "JSON"
+  }
+
+  tracing_config {
+    mode = "Active"
+  }
+
+  # The log group must exist first, or Lambda creates its own unmanaged one
+  # (without our retention) on first invocation.
+  depends_on = [
+    aws_cloudwatch_log_group.this,
+    aws_iam_role_policy_attachment.basic_execution,
+    aws_iam_role_policy_attachment.xray,
+  ]
+}

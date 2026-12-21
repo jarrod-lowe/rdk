@@ -62,3 +62,14 @@ func TestEveryDocumentedCodeExists(t *testing.T) {
 		}
 	}
 }
+
+func TestKnown(t *testing.T) {
+	if !Known(CodeBadTypeRef) {
+		t.Error("bad-type-ref should be known")
+	}
+	for _, c := range []string{"", "no-such-code"} {
+		if Known(c) {
+			t.Errorf("Known(%q) = true", c)
+		}
+	}
+}

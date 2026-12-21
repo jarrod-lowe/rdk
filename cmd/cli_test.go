@@ -1572,3 +1572,97 @@ func TestApplyRejectsBothLockFlagsEvenWhenOneIsEmpty(t *testing.T) {
 		t.Errorf("output = %q, want the mutual-exclusion error", out)
 	}
 }
+
+func TestInitModuleFlagCLI(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := runSplit(t, dir, "init", "--module", "github.com/acme/svc"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if !strings.HasPrefix(string(got), "module github.com/acme/svc\n\ngo ") {
+		t.Errorf("go.mod = %q", got)
+	}
+	// Second run: go.mod exists, so the flag is ignored with a note, not an error.
+	out, _, err := runSplit(t, dir, "init", "--module", "other.example/x")
+	if err != nil || !strings.Contains(out, "was ignored") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+}
+
+func TestInitEmptyModuleFlagIsInvalidCLI(t *testing.T) {
+	for _, args := range [][]string{{"init", "--module", "", "--log-format=jsonl"}, {"init", "--module=", "--log-format=jsonl"}, {"init", "--module", "not a path", "--log-format=jsonl"}} {
+		_, errOut, err := runSplit(t, t.TempDir(), args...)
+		if err == nil || !strings.Contains(errOut, `"code":"invalid-flag"`) {
+			t.Errorf("%v: err=%v stderr=%q", args, err, errOut)
+		}
+	}
+}
+
+func TestInitExistingGoModReportsModuleIgnoredCLI(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module a.example/b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runSplit(t, dir, "init", "--module", "github.com/acme/svc", "--log-format=jsonl")
+	if err != nil || !strings.Contains(out, `"code":"module-ignored"`) {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "go.mod")); string(got) != "module a.example/b\n" {
+		t.Errorf("go.mod changed: %q", got)
+	}
+}
+
+func TestInitNoRemoteNoFlagWarnsCLI(t *testing.T) {
+	dir := t.TempDir()
+	out, errOut, err := runSplit(t, dir, "init", "--log-format=jsonl")
+	if err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	if !strings.Contains(errOut, `"code":"module-path-unknown"`) || !strings.Contains(errOut, `"level":"WARN"`) {
+		t.Errorf("stderr=%q", errOut)
+	}
+	if strings.Contains(out, "go.mod is seeded") {
+		t.Errorf("claims go.mod seeded: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rdk", "config.yaml")); err != nil {
+		t.Errorf("config not seeded: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+		t.Error("go.mod created")
+	}
+}
+
+func TestApplyWarnsAboutOrphanedHandlerDirCLI(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, "init", "--module", "example.com/svc"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	def := "kind: lambda\nname: thumbnailer\ndescription: d\ninput: { type: ResizeRequest }\noutput: { type: ResizeResult }\n"
+	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"), []byte("kind: config\nname: demo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"), []byte(def), 0o644)
+	if _, err := run(t, dir, "apply"); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	// Rename the definition: handlers/thumbnailer/ now has no owner.
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"),
+		[]byte(strings.Replace(def, "name: thumbnailer", "name: resizer", 1)), 0o644)
+
+	out, errOut, err := runSplit(t, dir, "apply")
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(errOut, "handlers/thumbnailer/") || !strings.Contains(errOut, "rdk never deletes your code") {
+		t.Errorf("human warning missing on stderr: %q", errOut)
+	}
+	if strings.Contains(out, "orphaned") || strings.Contains(out, "handlers/thumbnailer") {
+		t.Errorf("warning leaked to stdout: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "handlers", "thumbnailer")); err != nil {
+		t.Errorf("orphan directory was removed: %v", err)
+	}
+
+	_, errOut, err = runSplit(t, dir, "apply", "--log-format=jsonl")
+	if err != nil || !strings.Contains(errOut, `"code":"orphaned-handler"`) || !strings.Contains(errOut, `"level":"WARN"`) {
+		t.Errorf("jsonl stderr=%q err=%v", errOut, err)
+	}
+}

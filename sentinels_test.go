@@ -74,15 +74,17 @@ var sentinelHandlers = map[string]sentinelDecision{
 		Consumers: []string{"internal/apply/apply.go"},
 	},
 	"ErrSeedTarget": {
-		// Only Store.Seed produces it, and Seed's one caller in the whole
-		// tree is internal/initialize.Run (rdk init) — apply.Run never seeds
-		// anything, so this cannot reach apply.Run or cmd/lock.go at all.
-		Consumers: []string{"internal/initialize/initialize.go"},
+		// Two producers: Store.Seed, whose caller is internal/initialize.Run
+		// (rdk init), and Materialize's seed step (seeds now live in the
+		// FileSet and are created under the lock), whose caller is apply.Run.
+		// HoldLock never seeds, so cmd/lock.go cannot see it.
+		Consumers: []string{"internal/initialize/initialize.go", "internal/apply/apply.go"},
 	},
 	"ErrUnsafePath": {
-		// checkPathComponents has exactly two callers: Materialize, on
-		// managedDir's parent (apply.Run), and Seed, on a seed's parent (rdk
-		// init via internal/initialize.Run). HoldLock never calls it.
+		// checkPathComponents is called by Materialize (on managedDir's parent
+		// and, through seedOne, on each seed's parent: both reach apply.Run)
+		// and by Seed (rdk init via internal/initialize.Run). HoldLock never
+		// calls it.
 		Consumers: []string{"internal/apply/apply.go", "internal/initialize/initialize.go"},
 	},
 	"ErrLocked": {

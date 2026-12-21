@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -20,8 +21,13 @@ import (
 //go:embed static/README.md
 var readme string
 
+// Context is everything Build needs besides the definitions. It is the same
+// type kinds receive in Generate; emit owns it so that kind packages can name
+// it without importing this one.
+type Context = emit.Context
+
 // Build produces the managed file set for the given definitions.
-func Build(defs []parse.Definition) (*repofs.FileSet, error) {
+func Build(defs []parse.Definition, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
 	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme)); err != nil {
 		return nil, err
@@ -52,6 +58,24 @@ func Build(defs []parse.Definition) (*repofs.FileSet, error) {
 		}
 		if err := vendorModule(d.Kind, r.ModuleFS(), set); err != nil {
 			return nil, err
+		}
+	}
+
+	// Code generation runs in definition order (parse sorts by file name), but
+	// the result does not depend on it: the emitter rejects any path two
+	// definitions would fill differently.
+	out := newEmitter(set)
+	for _, d := range defs {
+		k, ok := kind.Lookup(d.Kind)
+		if !ok {
+			continue // tfDoc has already rejected an unknown kind
+		}
+		cg, ok := k.(kind.CodeGen)
+		if !ok {
+			continue
+		}
+		if err := cg.Generate(d.Attrs, ctx, out); err != nil {
+			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}
 	}
 	return set, nil

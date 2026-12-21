@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	pathpkg "path"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/gomod"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -28,6 +32,46 @@ type Result struct {
 	// ignored file is a resource that does not get generated, so the CLI
 	// reports these even though the apply succeeded.
 	Warnings []diag.Diagnostic
+}
+
+// needsGoModule returns the first definition whose kind generates Go code,
+// and so needs the module path from go.mod. Returning the definition, not just
+// a bool, lets the go-mod-missing error name what asked for it.
+func needsGoModule(defs []parse.Definition) (parse.Definition, bool) {
+	for _, d := range defs {
+		if k, ok := kind.Lookup(d.Kind); ok {
+			if _, generates := k.(kind.CodeGen); generates {
+				return d, true
+			}
+		}
+	}
+	return parse.Definition{}, false
+}
+
+// generateContext builds what generate.Build needs besides the definitions.
+// go.mod is the user's file and a repo with nothing that generates code need
+// not have one, so it is read only when gen, the definition that needs it, is
+// non-nil.
+func generateContext(store repofs.Store, gen *parse.Definition) (generate.Context, error) {
+	var gctx generate.Context
+	if gen == nil {
+		return gctx, nil
+	}
+	path, err := gomod.ModulePath(store)
+	if err != nil {
+		var de *diag.Error
+		if errors.As(err, &de) && de.Code == diag.CodeGoModMissing {
+			// gomod does not know why it was asked; say which definition needs
+			// go.mod, since a reader with several would otherwise have to guess.
+			d := de.Diagnostic
+			d.Summary = fmt.Sprintf("%s (kind: %s) generates Go code, which needs go.mod's module path, and this repository has no go.mod",
+				pathpkg.Join(DefsDir, gen.File), gen.Kind)
+			return generate.Context{}, diag.New(d)
+		}
+		return generate.Context{}, err
+	}
+	gctx.ModulePath = path
+	return gctx, nil
 }
 
 // Run performs apply against the repo the store is rooted at. Pure generation:
@@ -70,7 +114,19 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 		return Result{}, err
 	}
 
-	set, err := generate.Build(defs)
+	// After parsing, so a broken definition is reported first. Like a parse
+	// error, a go.mod failure returns before anything is written, and flows
+	// through the interrupted-swap notice defer above.
+	var gen *parse.Definition
+	if d, ok := needsGoModule(defs); ok {
+		gen = &d
+	}
+	gctx, err := generateContext(store, gen)
+	if err != nil {
+		return Result{}, err
+	}
+
+	set, err := generate.Build(defs, gctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -84,6 +140,39 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 	}
 
 	if err := store.Materialize(ManagedDir, set); err != nil {
+		if seedPath, ok := repofs.SeedPath(err); ok {
+			// Checked first: a seed failure can wrap ErrUnsafePath, which the
+			// branch below would name as ManagedDir's problem. Seeds are
+			// created under the lock, before anything is published, so the
+			// hint can promise rdk-managed/ is as it was; seeds created before
+			// the failing one are the user's and stay, and a re-run skips them.
+			d := diag.Diagnostic{
+				File:    seedPath,
+				Summary: "cannot create this file",
+				Hint:    "check permissions and free space, then re-run; " + ManagedDir + "/ was not changed",
+			}
+			switch {
+			case errors.Is(err, repofs.ErrUnsafePath):
+				d.Code = diag.CodeUnsafePath
+				// A symlink or a plain file in a parent position: both are
+				// ErrUnsafePath, so the hint cannot say only "symlink".
+				d.Hint = "remove or rename the path named above, then re-run; " + ManagedDir + "/ was not changed"
+			case errors.Is(err, repofs.ErrScratchTarget):
+				// Not expected here (Materialize checks the scratch dir
+				// first), but a seed's temp file lives in it, so it can be
+				// reached; classified as the non-seed branch below would.
+				d.Code = diag.CodeScratchTarget
+				d.File = repofs.ScratchDir
+				d.Summary = "cannot use it as rdk's scratch space"
+				d.Hint = "remove " + repofs.ScratchDir + ", then re-run"
+			case errors.Is(err, repofs.ErrSeedTarget):
+				d.Code = diag.CodeSeedNotAFile
+				d.Hint = "remove or rename it, then re-run; " + ManagedDir + "/ was not changed"
+			default:
+				d.Code = diag.CodeSeedFailed
+			}
+			return Result{}, diag.Wrap(err, d)
+		}
 		if errors.Is(err, repofs.ErrUnsafePath) {
 			// Named for completeness with Store's contract: ManagedDir is a
 			// constant single path component today, so this cannot actually
@@ -157,7 +246,7 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 			return Result{}, diag.Wrap(err, diag.Diagnostic{
 				Code:    diag.CodeLockLost,
 				Summary: "this apply's lock was broken while it was running",
-				Hint:    "read the cause above for what, if anything, was published, then re-run — and check who is using --break-lock on a live lock",
+				Hint:    "read the cause above for what, if anything, was published (seed files already created, such as under handlers/, are yours and are kept), then re-run — and check who is using --break-lock on a live lock",
 			})
 		}
 		if errors.Is(err, repofs.ErrLocked) {
@@ -210,7 +299,66 @@ func Run(store repofs.Store, version string) (res Result, err error) {
 			Hint:    "check permissions and free space",
 		})
 	}
+	// After Materialize, deliberately: a failed apply returns no Result, so
+	// warnings about a tree that was never published would be lost or, worse,
+	// shown beside an error. Read-only, and the seeds this run created under
+	// the lock already exist by now, so a new lambda's directory is never
+	// mistaken for an orphan.
+	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	return Result{FilesWritten: set.Len(), Warnings: warnings}, nil
+}
+
+// HandlersDir holds user-owned handler code, one directory per lambda.
+const HandlersDir = "handlers"
+
+// orphanedHandlers warns about directories directly under handlers/ that no
+// kind: lambda definition names (DD-3: user code is never rewritten or
+// deleted, so the user is told rather than the directory removed). Names
+// starting with "." or "_" are skipped, as Go's tooling skips them and editors
+// create them. Entries come back sorted by name, so output is deterministic.
+//
+// It never fails the apply. By this point the tree is published; failing now
+// would report a failed run for a successful one. A handlers/ that cannot be
+// listed (permissions, or a file or escaping symlink in its place) is
+// therefore a warning, so the user still hears the check did not happen. A
+// missing handlers/ is normal and silent. A symlink to a directory is read
+// through by the Store, but symlinked entries inside handlers/ are not
+// counted as handler directories.
+func orphanedHandlers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	entries, err := store.ReadDir(HandlersDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []diag.Diagnostic{{
+			Code:    diag.CodeHandlersUnreadable,
+			File:    HandlersDir,
+			Summary: "cannot list it, so orphaned handler directories were not checked: " + err.Error(),
+			Hint:    "fix the problem named above, then re-run; the apply itself succeeded",
+		}}
+	}
+	lambdas := map[string]bool{}
+	for _, d := range defs {
+		if d.Kind == "lambda" {
+			lambdas[d.Name] = true
+		}
+	}
+	var out []diag.Diagnostic
+	for _, e := range entries {
+		if !e.IsDir || strings.HasPrefix(e.Name, ".") || strings.HasPrefix(e.Name, "_") || lambdas[e.Name] {
+			continue
+		}
+		// Trailing slash: Line() renders "File: Summary", so the line reads
+		// "handlers/old/: no kind: lambda ...", naming a directory.
+		dir := pathpkg.Join(HandlersDir, e.Name) + "/"
+		out = append(out, diag.Diagnostic{
+			Code:    diag.CodeOrphanedHandler,
+			File:    dir,
+			Summary: fmt.Sprintf("no kind: lambda definition is named %q", e.Name),
+			Hint:    "delete it if you no longer need it; rdk never deletes your code",
+		})
+	}
+	return out
 }
 
 // interruptedSwapPending reports whether ManagedDir is absent while

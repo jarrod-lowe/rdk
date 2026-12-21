@@ -1,0 +1,218 @@
+// Package lambda is the lambda resource kind: a Go function on the
+// provided.al2023 arm64 runtime, with its role, log group and tracing. It owns
+// its schema, its Terraform module (embedded below) and its
+// definition->module-input mapping. Generating the Go code is a later step.
+package lambda
+
+import (
+	"embed"
+	"fmt"
+	"go/token"
+	"io/fs"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+//go:embed module
+var moduleFS embed.FS
+
+const (
+	defaultMemoryMB       = 128
+	defaultTimeoutSeconds = 10
+)
+
+// Kind is the lambda resource kind.
+type Kind struct {
+	module fs.FS
+}
+
+// New returns the lambda kind with its module subtree rooted for vendoring.
+func New() Kind {
+	sub, err := fs.Sub(moduleFS, "module")
+	if err != nil {
+		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
+	}
+	return Kind{module: sub}
+}
+
+// Name is the kind's name as written in a definition file's `kind:` field.
+func (Kind) Name() string { return "lambda" }
+
+func intp(n int) *int { return &n }
+
+// Schema returns the lambda kind's field metadata.
+func (Kind) Schema() schema.Kind {
+	choices := AWSTypeNames()
+	return schema.Kind{
+		Name:        "lambda",
+		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing.",
+		Validate:    validate,
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.IdentifierType, Required: true,
+				Description: "Resource name; becomes the function name until naming policy lands, and the Terraform module label always.",
+				Example:     "thumbnailer"},
+			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
+				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
+				Example:     "Makes thumbnails of uploaded images"},
+			{Name: "input", Type: schema.TypeRefType, Required: true, Choices: choices,
+				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once.",
+				Example:     "{ type: ResizeRequest }"},
+			{Name: "output", Type: schema.TypeRefType, Required: true, Choices: choices,
+				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once.",
+				Example:     "{ aws: APIGatewayV2HTTPResponse }"},
+			{Name: "memory_mb", Type: schema.IntType, Min: intp(128), Max: intp(10240),
+				Description: fmt.Sprintf("Memory in MB, which also scales CPU. Default %d.", defaultMemoryMB),
+				Example:     "256"},
+			{Name: "timeout_seconds", Type: schema.IntType, Min: intp(1), Max: intp(900),
+				Description: fmt.Sprintf("Longest a single invocation may run, in seconds. Default %d.", defaultTimeoutSeconds),
+				Example:     "30"},
+		},
+	}
+}
+
+// namePattern is what a lambda name may be. The name is also the function and
+// IAM role name (both capped at 64), a Go package and the handlers/<name>/
+// directory; 32 characters leave room for naming-policy prefixes (DD-7).
+var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// reservedIdents are the identifiers the seeded handler.go declares; a user
+// type of the same name would redeclare them in the same package.
+var reservedIdents = map[string]bool{"Handler": true, "New": true}
+
+// validate is the kind's schema.Kind.Validate hook, so parse stays
+// kind-agnostic. It runs after field validation, so input and output are known
+// to be TypeRefs and name is a string.
+func validate(attrs map[string]any) *schema.FieldError {
+	if fe := validateName(attrs); fe != nil {
+		return fe
+	}
+	return validateTypes(attrs)
+}
+
+func validateName(attrs map[string]any) *schema.FieldError {
+	name, _ := attrs["name"].(string)
+	// Dashes are dropped for the keyword test because the Go package name is
+	// derived from the name that way (ran-ge would become package range).
+	pkg := strings.ReplaceAll(name, "-", "")
+	if namePattern.MatchString(name) && !token.IsKeyword(pkg) && pkg != "main" {
+		return nil
+	}
+	return &schema.FieldError{
+		Code:    diag.CodeBadLambdaName,
+		Field:   "name",
+		Summary: fmt.Sprintf("lambda name %q must be 1 to 32 lowercase letters, digits or dashes, starting with a letter, and not a Go keyword or main once dashes are removed", name),
+		Hint:    "the name is the function and IAM role name, the Go package and the handlers/<name>/ directory; 32 characters leave room for naming-policy prefixes; e.g. thumbnailer or resize-images",
+	}
+}
+
+// validateTypes rejects user types that would break the seeded code: one that
+// is not an ASCII exported identifier (seed file names and the generated
+// import must stay portable), one named like an identifier handler.go already
+// declares, and an input and output that are different types sharing a seed
+// file (<snake>_type.go).
+func validateTypes(attrs map[string]any) *schema.FieldError {
+	in, _ := attrs["input"].(schema.TypeRef)
+	out, _ := attrs["output"].(schema.TypeRef)
+	for _, f := range []struct {
+		field string
+		ref   schema.TypeRef
+	}{{"input", in}, {"output", out}} {
+		t := f.ref.Type
+		if t == "" {
+			continue
+		}
+		if !isASCII(t) {
+			return &schema.FieldError{
+				Code:    diag.CodeBadTypeRef,
+				Field:   f.field,
+				Summary: fmt.Sprintf("field %q names type %q, which is not plain ASCII", f.field, t),
+				Hint:    "rename the type using only ASCII letters and digits, e.g. ResizeRequest",
+			}
+		}
+		if reservedIdents[t] {
+			return &schema.FieldError{
+				Code:    diag.CodeBadTypeRef,
+				Field:   f.field,
+				Summary: fmt.Sprintf("field %q names type %q, which the seeded handler.go already declares", f.field, t),
+				Hint:    "rename the type, e.g. ResizeRequest; Handler and New are reserved",
+			}
+		}
+	}
+	if in.Type != "" && out.Type != "" && in.Type != out.Type && SnakeCase(in.Type) == SnakeCase(out.Type) {
+		return &schema.FieldError{
+			Code:    diag.CodeBadTypeRef,
+			Field:   "output",
+			Summary: fmt.Sprintf("input type %q and output type %q would both be seeded into %s", in.Type, out.Type, TypeFileName(in.Type)),
+			Hint:    "rename one of them so the two differ in more than capitalisation",
+		}
+	}
+	return nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// TypeFileName is the seed file for a user type. The _type suffix keeps Go's
+// filename build rules (_test, _<GOOS>, _<GOARCH>) from matching it, so
+// MainTest becomes main_test_type.go, never a test file.
+func TypeFileName(typeName string) string { return SnakeCase(typeName) + "_type.go" }
+
+// SnakeCase turns an exported Go identifier into the snake-case file name
+// rdk seeds its type under: ResizeRequest -> resize_request, HTTPRequest ->
+// http_request, S3Object -> s3_object. A word boundary is a lower-case letter
+// or digit followed by a capital, or the last capital of an acronym followed
+// by a lower-case letter.
+func SnakeCase(name string) string {
+	rs := []rune(name)
+	var b strings.Builder
+	for i, r := range rs {
+		if unicode.IsUpper(r) && i > 0 {
+			prev := rs[i-1]
+			nextLower := i+1 < len(rs) && unicode.IsLower(rs[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				b.WriteByte('_')
+			}
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+// ModuleFS returns the embedded HCL module, rooted at its top-level files.
+func (k Kind) ModuleFS() fs.FS { return k.module }
+
+// ModuleCall maps definition attrs to module inputs, applying the defaults for
+// the optional fields. input and output are deliberately absent: they matter
+// only to code generation. zip_path is an rdk-emitted Terraform expression
+// (DD-12 forbids them in user strings, not in rdk's own output); the build
+// step writes the zip there, two levels up from the generated terraform/
+// directory. path.module, not path.root, so it still points at the same place
+// when that directory is itself used as a child module. It returns a fresh map.
+func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
+	name, _ := attrs["name"].(string)
+	inputs := map[string]any{
+		"name":            name,
+		"description":     attrs["description"],
+		"memory_mb":       defaultMemoryMB,
+		"timeout_seconds": defaultTimeoutSeconds,
+		"zip_path":        "${path.module}/../../.rdk/build/" + name + ".zip",
+	}
+	if v, ok := attrs["memory_mb"]; ok {
+		inputs["memory_mb"] = v
+	}
+	if v, ok := attrs["timeout_seconds"]; ok {
+		inputs["timeout_seconds"] = v
+	}
+	return inputs, nil
+}

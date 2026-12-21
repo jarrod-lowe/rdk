@@ -182,3 +182,23 @@ var afterHoldLockReleasedTransactionLock func()
 // callback so the syncHeldLockDir call that follows fails for a genuine OS
 // reason rather than a stubbed one.
 var afterHeldLockRemoved func()
+
+// beforeSeedCreate is a test seam. Nil in production, so it costs one nil
+// check on a path that already does filesystem work.
+//
+// It exists for two things a test cannot get honestly any other way. First,
+// a seed that fails to write: RLIMIT_FSIZE can inject one on Unix, but only
+// process-wide and not at "the second of three seeds", so a failure at a
+// chosen seed in a chosen order needs a hook. Second, the order seeds are
+// created in: sorted order is observable only as a sequence of side effects,
+// and a recording callback makes that sequence the assertion instead of
+// something inferred from timestamps. It is a package-level var rather than a
+// field on osStore for the same reason as the other seams in this file:
+// nothing outside this package can set it, and nothing inside sets it except
+// a test.
+//
+// Fires inside seedOne (so for Store.Seed and Materialize alike, and for Mem
+// as well as osStore) once the target is known to be absent and before
+// anything is written. A non-nil return is reported as that seed's failure,
+// exactly as a failed write would be.
+var beforeSeedCreate func(name string) error

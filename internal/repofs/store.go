@@ -132,6 +132,34 @@ func (e *unsafePathError) Error() string        { return e.err.Error() }
 func (e *unsafePathError) Unwrap() error        { return e.err }
 func (e *unsafePathError) Is(target error) bool { return target == ErrUnsafePath }
 
+// seedPathError attaches the seed's repo-relative path to a failure that
+// happened while Materialize was creating it. It is its own wrapper, rather
+// than a field on seedTargetError, because three different failures need the
+// path (a non-file target, an unsafe parent, and a plain write failure) and
+// only the first is a seedTargetError. It adds no sentinel of its own: errors.Is
+// sees straight through it to whichever of ErrSeedTarget or ErrUnsafePath the
+// cause carries.
+type seedPathError struct {
+	path string
+	err  error
+}
+
+func (e *seedPathError) Error() string { return fmt.Sprintf("seeding %s: %v", e.path, e.err) }
+func (e *seedPathError) Unwrap() error { return e.err }
+
+// SeedPath reports the repo-relative path of the seed that made Materialize
+// fail, if err (or anything it wraps) is a seed failure. A caller needs it
+// to name the file in a diagnostic: Store.Seed's callers already know their
+// path, but Materialize creates many seeds and its caller does not know which
+// one it was.
+func SeedPath(err error) (string, bool) {
+	var e *seedPathError
+	if errors.As(err, &e) {
+		return e.path, true
+	}
+	return "", false
+}
+
 // ErrLocked reports that something else holds the repository's lock.
 var ErrLocked = errors.New("another rdk apply holds this repository")
 
@@ -424,6 +452,13 @@ type Store interface {
 	// re-check — is reported as an error wrapping ErrLocked; an adopted lock
 	// found simply gone is reported as a plain error, since nothing is
 	// actually holding the repository for ErrLocked to describe.
+	//
+	// Seeds in the set (FileSet.Seed) are created under the same lock, in
+	// sorted path order, after the last lock re-check and before anything in
+	// managedDir changes, with Seed's own rules (create once, never follow a
+	// symlink, ErrSeedTarget, ErrUnsafePath). A seed failure is wrapped so
+	// SeedPath names the file; it aborts with managedDir untouched, and seeds
+	// already created stay.
 	Materialize(managedDir string, set *FileSet) error
 	// Seed creates a user-owned file once: it never overwrites and never
 	// follows a symlink at the target, and it refuses via ErrUnsafePath if any
@@ -916,6 +951,37 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// remember to add this back.
 	if err := s.checkPathComponents(path.Dir(managedDir)); err != nil {
 		return err
+	}
+
+	// Seeds are created here and not earlier or later. Not earlier: a seed is
+	// a write to the user's tree, and `rdk lock` promises that nothing writes
+	// while the repository is held, so it must come after the held-lock
+	// checks and the transaction lock above and after checkStillLocked just
+	// now confirmed this run's claim is still good. Not later: once the
+	// displacing rename below has run, a failure leaves a half-published tree
+	// to explain, and a seed that fails here instead aborts with rdk-managed
+	// untouched. Seeds already created stay: they are the user's files from
+	// the moment they exist, and a re-run skips them (see seedOne). Sorted
+	// order makes which seeds exist after a failure the same on every run.
+	// Their parent directories get the same symlink check as managedDir's
+	// own, inside seedOne.
+	for _, p := range set.sortedSeeds() {
+		if err := s.seedOne(p, set.seedBytes(p)); err != nil {
+			return &seedPathError{path: p, err: err}
+		}
+	}
+	// Re-checked after the seeds, because the check above no longer sits
+	// directly before the renames: a --break-lock landing while seeds were
+	// being written would otherwise let both renames run unguarded for as long
+	// as the whole seed step took, widening the window Stated limits records
+	// from one rename pair to N file writes. Guarded by "there were seeds"
+	// rather than unconditional: with none, this would be a second read
+	// immediately after the first, and a set without seeds behaves exactly as
+	// it did before seeds existed.
+	if len(set.seeds) > 0 {
+		if err := s.checkStillLockedBeforePublish(); err != nil {
+			return err
+		}
 	}
 
 	// Displace by rename, not RemoveAll: a rename is all-or-nothing, so there
@@ -2121,6 +2187,15 @@ func hostname() string {
 }
 
 func (s *osStore) Seed(name string, data []byte) error {
+	return s.seedOne(name, data)
+}
+
+// seedOne is the whole of "create this user-owned file once". Store.Seed and
+// Materialize's seed step both call it, so create-once, symlink safety and
+// ErrSeedTarget live in exactly one place: a second copy would be a second
+// place for the two to drift apart, and a seed made under the lock must not
+// be subject to weaker rules than one made outside it.
+func (s *osStore) seedOne(name string, data []byte) error {
 	if dir := path.Dir(name); dir != "." {
 		// Checked before MkdirAll for the same reason as Materialize's scratch
 		// check: MkdirAll succeeds through a symlinked parent (e.g. `rdk ->
@@ -2194,6 +2269,12 @@ func seedExisting(info fs.FileInfo) error {
 // fails is wasted space, not a correctness problem — see the comment on the
 // final Remove below.
 func (s *osStore) seedNew(name string, data []byte) error {
+	// Test seam only: see beforeSeedCreate in seams.go.
+	if beforeSeedCreate != nil {
+		if err := beforeSeedCreate(name); err != nil {
+			return err
+		}
+	}
 	if err := s.ensureScratchDir(); err != nil {
 		return err
 	}

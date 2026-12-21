@@ -290,6 +290,8 @@ the per-file manifest hash check for outside files — when that lands.
 9. stage into .rdk/new
 10. re-check this run still holds .rdk/apply.lock  ← last point before anything visible
 11. check the managed dir's parent components
+11a. create the seeds, in sorted path order (each checks its own parents)
+11b. re-check this run still holds .rdk/apply.lock  ← again, so the renames stay guarded
 12. displace by rename, publish by rename
 13. re-check this run still holds .rdk/apply.lock
 14. sweep .rdk/old
@@ -311,6 +313,31 @@ so the abort there says so instead of claiming nothing was written. Neither
 check closes the window *between* them: a break landing after step 10 and
 before step 13 still lets the displacing and publishing renames run
 unguarded — see "Stated limits" for that window stated rather than hidden.
+
+Step 11a creates the seeds: user-owned files, such as a Lambda's handler
+package, that rdk writes once and never touches again (`FileSet.Seed`; see the
+Lambda design's "Seeding happens under the transaction lock"). A seed is a
+write to the user's tree, and `rdk lock` promises that nothing writes while the
+repository is held, so it cannot happen before step 10: a run that has lost its
+claim must not create one. It sits before step 12 for the opposite reason: a
+seed that fails (a directory in its way, a symlinked parent, a full disk)
+aborts with the managed directory exactly as it was, whereas the same failure
+after the displacing rename would leave a half-published tree to explain.
+Seeds already created stay, because they are the user's files from the moment
+they exist, and a re-run skips them.
+
+Step 11b exists because step 11a sits between step 10 and the renames. A
+`--break-lock` landing while seeds are being written would otherwise let every
+remaining seed through and then let both renames run unguarded for as long as
+the whole seed step took, widening the window "Stated limits" describes from
+one displace-and-publish rename pair to however many seed writes there are.
+The second re-check keeps that window exactly as "Stated limits" describes it.
+What a break during step 11a can still do is let the remaining seeds be
+created, which is harmless: they are user files that create-once never
+overwrites, so no later run is affected. (Step 11b only runs when the set has
+seeds; without any it would repeat step 10's read for nothing.) The 11a and 11b
+labels, rather than renumbering, keep the many references in this document to
+later step numbers meaning what they say.
 
 Step 2 sits outside the lock and is safe there: `MkdirAll` is idempotent and
 the symlink check is a read. Writing `.gitignore` is part of step 2 and also

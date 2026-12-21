@@ -1,7 +1,10 @@
 package initialize
 
 import (
+	"go/version"
+
 	"errors"
+	"golang.org/x/mod/modfile"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +14,12 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
+
+// runInit is plain `rdk init`; a repo with no remote just gets the warning.
+func runInit(store repofs.Store, dir string) error {
+	_, err := Run(store, dir, Options{GoVersion: "go1.26.1"})
+	return err
+}
 
 func newStore(t *testing.T, dir string) repofs.Store {
 	t.Helper()
@@ -23,7 +32,7 @@ func newStore(t *testing.T, dir string) repofs.Store {
 
 func TestInitCreatesLayout(t *testing.T) {
 	dir := t.TempDir()
-	if err := Run(newStore(t, dir), dir); err != nil {
+	if err := runInit(newStore(t, dir), dir); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
@@ -41,7 +50,7 @@ func TestInitCreatesLayout(t *testing.T) {
 func TestInitIsSeedOnce(t *testing.T) {
 	dir := t.TempDir()
 	store := newStore(t, dir)
-	if err := Run(store, dir); err != nil {
+	if err := runInit(store, dir); err != nil {
 		t.Fatal(err)
 	}
 	custom := "kind: config\nname: customized\n"
@@ -49,7 +58,7 @@ func TestInitIsSeedOnce(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(custom), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(store, dir); err != nil {
+	if err := runInit(store, dir); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(cfgPath)
@@ -60,7 +69,7 @@ func TestInitIsSeedOnce(t *testing.T) {
 
 func TestInitDoesNotCommit(t *testing.T) {
 	dir := t.TempDir()
-	if err := Run(newStore(t, dir), dir); err != nil {
+	if err := runInit(newStore(t, dir), dir); err != nil {
 		t.Fatal(err)
 	}
 	heads := filepath.Join(dir, ".git", "refs", "heads")
@@ -84,7 +93,7 @@ func TestGitInitFailureCarriesGitsOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Run(store, dir)
+	err = runInit(store, dir)
 	var d *diag.Error
 	if !errors.As(err, &d) {
 		t.Fatalf("error is not a diagnostic: %v", err)
@@ -129,7 +138,7 @@ func TestGitInitSucceedsButRepoStaysUnusable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Run(store, dir)
+	err = runInit(store, dir)
 	var d *diag.Error
 	if !errors.As(err, &d) {
 		t.Fatalf("error is not a diagnostic: %v", err)
@@ -156,7 +165,7 @@ func TestMalformedGitIsNotTreatedAsARepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Run(store, dir)
+	err = runInit(store, dir)
 	if err == nil {
 		t.Fatal("want an error for a .git git cannot use, got success")
 	}
@@ -181,7 +190,7 @@ func TestInitRefusesASymlinkedDefsDir(t *testing.T) {
 	if err := os.Symlink("docs", filepath.Join(dir, "rdk")); err != nil {
 		t.Fatal(err)
 	}
-	err := Run(newStore(t, dir), dir)
+	err := runInit(newStore(t, dir), dir)
 	if err == nil {
 		t.Fatal("want an error when rdk/ is a symlink, got success")
 	}
@@ -195,8 +204,8 @@ func TestInitRefusesASymlinkedDefsDir(t *testing.T) {
 	if !strings.Contains(d.Error(), "rdk") {
 		t.Errorf("rendered message %q does not name rdk", d.Error())
 	}
-	if !strings.Contains(d.Hint, "symlink") {
-		t.Errorf("hint %q does not say to remove the symlink", d.Hint)
+	if !strings.Contains(d.Hint, "remove or rename the path named above") {
+		t.Errorf("hint %q does not say to remove or rename the path", d.Hint)
 	}
 	if got := diag.ExitCode(err); got != 1 {
 		t.Errorf("ExitCode = %d, want 1", got)
@@ -214,7 +223,7 @@ func TestConfigPathIsADirectoryIsNotTreatedAsSeeded(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "rdk", "config.yaml"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := Run(newStore(t, dir), dir)
+	err := runInit(newStore(t, dir), dir)
 	if err == nil {
 		t.Fatal("want an error when rdk/config.yaml is a directory, got success")
 	}
@@ -302,7 +311,7 @@ func TestInitAcceptsDirectoryWithTrailingSpaceInName(t *testing.T) {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
 
-	if err := Run(newStore(t, dir), dir); err != nil {
+	if err := runInit(newStore(t, dir), dir); err != nil {
 		t.Fatalf("Run reported a healthy repository unusable: %v", err)
 	}
 }
@@ -321,5 +330,225 @@ func TestIsRepoRootIgnoresGitTraceOnStderr(t *testing.T) {
 
 	if !isRepoRoot(dir) {
 		t.Fatal("isRepoRoot reported a healthy repository as not a repository while GIT_TRACE was set")
+	}
+}
+
+func TestGoDirectiveVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"go1.26.1":                      "1.26.1",
+		"go1.26":                        "1.26",
+		"go1.26rc1":                     "1.26rc1",
+		"go1.27beta2":                   "1.27beta2",
+		"go1.26.1 X:aliastypeparams":    "1.26.1",
+		"devel go1.27-abcdef Mon Jan 1": "1.27",
+		"devel +abcdef Mon Jan 1 00:00": fallbackGoVersion,
+		"":                              fallbackGoVersion,
+	} {
+		if got := goDirectiveVersion(in); got != want {
+			t.Errorf("goDirectiveVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestModulePathFromRemote(t *testing.T) {
+	good := []string{
+		"git@github.com:acme/svc.git",
+		"https://github.com/acme/svc.git",
+		"https://github.com/acme/svc",
+		"ssh://git@github.com/acme/svc.git",
+		"ssh://git@github.com:2222/acme/svc.git",
+		"https://user:token@github.com/acme/svc.git",
+		"https://GitHub.com/acme/svc.GIT",
+	}
+	for _, in := range good {
+		got, ok := modulePathFromRemote(in)
+		if !ok || got != "github.com/acme/svc" {
+			t.Errorf("modulePathFromRemote(%q) = %q, %v", in, got, ok)
+		}
+	}
+	if got, ok := modulePathFromRemote("https://GitHub.com/Acme/Svc.git"); !ok || got != "github.com/Acme/Svc" {
+		t.Errorf("case handling: %q, %v", got, ok)
+	}
+	for _, in := range []string{"file:///tmp/x", "/tmp/x", "", "garbage", "https://github.com/", "https://", "ftp://github.com/a/b"} {
+		if got, ok := modulePathFromRemote(in); ok {
+			t.Errorf("modulePathFromRemote(%q) = %q, want not derivable", in, got)
+		}
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func TestInitSeedsGoModFromFlag(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Run(newStore(t, dir), dir, Options{Module: "github.com/acme/svc", ModuleGiven: true, GoVersion: "go1.26.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if want := "module github.com/acme/svc\n\ngo 1.26.1\n"; string(got) != want {
+		t.Errorf("go.mod = %q, want %q", got, want)
+	}
+}
+
+func TestInitDerivesModuleFromRemoteWithoutLeakingCredentials(t *testing.T) {
+	dir := t.TempDir()
+	gitIn(t, dir, "init")
+	gitIn(t, dir, "remote", "add", "origin", "https://user:s3cret@github.com/acme/svc.git")
+	if _, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if want := "module github.com/acme/svc\n\ngo 1.26.1\n"; string(got) != want {
+		t.Errorf("go.mod = %q, want %q", got, want)
+	}
+	if strings.Contains(string(got), "s3cret") {
+		t.Error("credentials leaked into go.mod")
+	}
+}
+
+func TestInitNoRemoteWarnsAndSeedsConfig(t *testing.T) {
+	dir := t.TempDir() // fresh: init creates the repo, so there is no remote at all
+	res, err := Run(newStore(t, dir), dir, Options{})
+	if err != nil {
+		t.Fatalf("no module path must not fail init: %v", err)
+	}
+	if len(res.Warnings) != 1 || res.Warnings[0].Code != diag.CodeModulePathUnknown {
+		t.Fatalf("warnings = %+v", res.Warnings)
+	}
+	if res.Warnings[0].Hint != "rdk init --module <path>" {
+		t.Errorf("hint = %q", res.Warnings[0].Hint)
+	}
+	if res.GoModSeeded {
+		t.Error("GoModSeeded set with no go.mod")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rdk", "config.yaml")); err != nil {
+		t.Errorf("config.yaml not seeded: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+		t.Error("go.mod created without a module path")
+	}
+}
+
+func TestInitUnusableRemoteWarns(t *testing.T) {
+	dir := t.TempDir()
+	gitIn(t, dir, "init")
+	gitIn(t, dir, "remote", "add", "origin", "file:///tmp/x")
+	res, err := Run(newStore(t, dir), dir, Options{})
+	if err != nil || len(res.Warnings) != 1 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// DD-18: "does go.mod exist" must be the store's answer, as Seed's is. A
+// symlink counts as present (Seed will not replace it), and a go.mod held only
+// in a Mem store is seen.
+func TestInitSeesSymlinkedGoModThroughTheStore(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "real.mod")
+	if err := os.WriteFile(target, []byte("module x.example/y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(newStore(t, dir), dir, Options{})
+	if err != nil || len(res.Warnings) != 0 || res.GoModSeeded {
+		t.Errorf("no flag: res=%+v err=%v", res, err)
+	}
+	res, err = Run(newStore(t, dir), dir, Options{Module: "github.com/acme/svc", ModuleGiven: true})
+	if err != nil || !res.ModuleIgnored {
+		t.Errorf("flag: res=%+v err=%v", res, err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "module x.example/y\n" {
+		t.Errorf("target changed: %q", got)
+	}
+}
+
+func TestGoModExistsReadsTheStore(t *testing.T) {
+	m := repofs.NewMem()
+	if ok, err := goModExists(m); err != nil || ok {
+		t.Errorf("empty: ok=%v err=%v", ok, err)
+	}
+	if err := m.Seed("go.mod", []byte("module a\n")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := goModExists(m); err != nil || !ok {
+		t.Errorf("held in Mem: ok=%v err=%v", ok, err)
+	}
+	d := repofs.NewMem()
+	if err := d.Seed("go.mod/x", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := goModExists(d); ok {
+		t.Error("a directory is not a go.mod")
+	}
+}
+
+func TestFallbackGoVersionMatchesOwnGoMod(t *testing.T) {
+	b, err := os.ReadFile("../../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := modfile.ParseLax("go.mod", b, nil)
+	if err != nil || f.Go == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if want := strings.TrimPrefix(version.Lang("go"+f.Go.Version), "go"); fallbackGoVersion != want {
+		t.Errorf("fallbackGoVersion = %q, rdk's go.mod language version is %q", fallbackGoVersion, want)
+	}
+}
+
+func TestInitLeavesExistingGoModAlone(t *testing.T) {
+	dir := t.TempDir()
+	orig := "module example.com/mine\n\ngo 1.22\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(newStore(t, dir), dir, Options{Module: "github.com/acme/svc", ModuleGiven: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.ModuleIgnored {
+		t.Error("ModuleIgnored not set")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "go.mod")); string(got) != orig {
+		t.Errorf("go.mod changed: %q", got)
+	}
+	// With no flag, an existing go.mod needs no module path and is no error.
+	if res, err := Run(newStore(t, dir), dir, Options{}); err != nil || res.ModuleIgnored {
+		t.Errorf("no flag: res=%+v err=%v", res, err)
+	}
+}
+
+func TestInitRejectsInvalidModuleFlag(t *testing.T) {
+	for _, m := range []string{"", "not a path"} {
+		dir := t.TempDir()
+		_, err := Run(newStore(t, dir), dir, Options{Module: m, ModuleGiven: true})
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeInvalidFlag {
+			t.Errorf("module %q: err = %v, want %s", m, err, diag.CodeInvalidFlag)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			t.Errorf("module %q: touched the directory before validating", m)
+		}
+	}
+}
+
+func TestInitGoModSeedErrorsAreMapped(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "go.mod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Run(newStore(t, dir), dir, Options{Module: "example.com/x", ModuleGiven: true})
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeSeedNotAFile || d.File != "go.mod" {
+		t.Fatalf("err = %v (%+v), want seed-not-a-file for go.mod", err, d)
 	}
 }

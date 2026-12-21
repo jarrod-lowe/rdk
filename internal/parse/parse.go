@@ -8,14 +8,12 @@ import (
 	"io"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // identifierPattern approximates HCL's real identifier grammar:
@@ -206,98 +204,9 @@ func parseFile(store repofs.Store, dir, name string) (Definition, error) {
 	}
 	k := ki.Schema()
 
-	// Sorted, not map order: with two unknown fields, Go's randomised map
-	// iteration would report a different one each run, so identical input
-	// would produce different diagnostics (rule 1).
-	keys := make([]string, 0, len(doc))
-	for key := range doc {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	attrs := map[string]any{}
-	for _, key := range keys {
-		if key == "kind" {
-			continue
-		}
-		val := doc[key]
-		if _, ok := k.Field(key); !ok {
-			valid := fieldNames(k)
-			return Definition{}, diag.New(diag.Diagnostic{
-				Code:    diag.CodeUnknownField,
-				File:    name,
-				Field:   key,
-				Summary: fmt.Sprintf("unknown field %q for kind %q%s", key, kindVal, didYouMean(key, valid)),
-				Hint:    "valid fields: " + strings.Join(valid, ", "),
-			})
-		}
-		attrs[key] = val
-	}
-	for _, f := range k.Fields {
-		if f.Required {
-			if _, present := attrs[f.Name]; !present {
-				return Definition{}, diag.New(diag.Diagnostic{
-					Code:    diag.CodeMissingField,
-					File:    name,
-					Field:   f.Name,
-					Summary: fmt.Sprintf("kind %q has required field %q — %s", kindVal, f.Name, f.Description),
-					Hint:    "example: " + f.Example,
-				})
-			}
-		}
-		if v, present := attrs[f.Name]; present && (f.Type == schema.StringType || f.Type == schema.IdentifierType) {
-			s, isStr := v.(string)
-			if !isStr {
-				return Definition{}, diag.New(diag.Diagnostic{
-					Code:    diag.CodeFieldNotString,
-					File:    name,
-					Field:   f.Name,
-					Summary: fmt.Sprintf("field %q must be a string, got %s", f.Name, yamlType(v)),
-					Hint:    "example: " + f.Example,
-				})
-			}
-			switch f.Type {
-			case schema.IdentifierType:
-				// The pattern itself excludes "", so a blank or whitespace-only
-				// value is reported as an illegal identifier rather than as a
-				// separate empty-field case — one diagnostic, not two disagreeing
-				// ones for the same field.
-				if !identifierPattern.MatchString(s) {
-					return Definition{}, diag.New(diag.Diagnostic{
-						Code:    diag.CodeFieldNotIdentifier,
-						File:    name,
-						Field:   f.Name,
-						Summary: fmt.Sprintf("field %q must be a Terraform identifier: %q", f.Name, s),
-						Hint:    "start with a letter or underscore; letters, digits, underscores and dashes only",
-					})
-				}
-			case schema.StringType:
-				// DD-12: a definition names values and never computes them.
-				// Terraform reads "${" and "%{" in any JSON string argument
-				// as template syntax, and JSON encoding does not escape
-				// them, so a value carrying either would be evaluated, not
-				// kept as text. Terraform's own "$${" escape is rejected too:
-				// accepting it would make authors learn the target's quoting.
-				if strings.Contains(s, "${") || strings.Contains(s, "%{") {
-					return Definition{}, diag.New(diag.Diagnostic{
-						Code:    diag.CodeTemplateSyntax,
-						File:    name,
-						Field:   f.Name,
-						Summary: fmt.Sprintf("field %q contains Terraform template syntax (\"${\" or \"%%{\"), which would be evaluated rather than kept as text: %q", f.Name, s),
-						Hint:    "reword it without \"${\" or \"%{\"; definitions hold plain values, never expressions",
-					})
-				}
-				if f.Required && strings.TrimSpace(s) == "" {
-					return Definition{}, diag.New(diag.Diagnostic{
-						Code:    diag.CodeEmptyField,
-						File:    name,
-						Field:   f.Name,
-						Summary: fmt.Sprintf("required field %q must not be empty", f.Name),
-						Hint:    "give it a value",
-					})
-				}
-			}
-		}
+	attrs, err := validateFields(name, kindVal, k, doc)
+	if err != nil {
+		return Definition{}, err
 	}
 
 	defName, _ := attrs["name"].(string)

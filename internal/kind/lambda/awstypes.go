@@ -1,0 +1,47 @@
+package lambda
+
+import "sort"
+
+// AWSTypeInfo says how generated code refers to one of the AWS types a
+// definition may name with `{ aws: <Name> }`.
+type AWSTypeInfo struct {
+	ImportPath string // Go import path, e.g. github.com/aws/aws-lambda-go/events
+	GoType     string // type expression as written in generated code, e.g. events.S3Event
+}
+
+const eventsImport = "github.com/aws/aws-lambda-go/events"
+
+// awsTypes is the one list of AWS types lambdas can take or return. The
+// definition-file name is the key; it is not always the Go name
+// (EventBridgeEvent is events.CloudWatchEvent, the name aws-lambda-go kept).
+// Keep it sorted by name: the schema's Choices are derived from it and appear
+// in error hints, where a stable order matters (DD-1).
+var awsTypes = []struct {
+	name string
+	info AWSTypeInfo
+}{
+	{"APIGatewayV2HTTPRequest", AWSTypeInfo{eventsImport, "events.APIGatewayV2HTTPRequest"}},
+	{"APIGatewayV2HTTPResponse", AWSTypeInfo{eventsImport, "events.APIGatewayV2HTTPResponse"}},
+	{"EventBridgeEvent", AWSTypeInfo{eventsImport, "events.CloudWatchEvent"}},
+	{"S3Event", AWSTypeInfo{eventsImport, "events.S3Event"}},
+	{"SNSEvent", AWSTypeInfo{eventsImport, "events.SNSEvent"}},
+	{"SQSEvent", AWSTypeInfo{eventsImport, "events.SQSEvent"}},
+}
+
+// AWSTypeNames returns the known AWS type names, sorted. The slice is fresh.
+func AWSTypeNames() []string {
+	names := make([]string, len(awsTypes))
+	for i, t := range awsTypes {
+		names[i] = t.name
+	}
+	return names
+}
+
+// AWSType looks up a known AWS type by its definition-file name.
+func AWSType(name string) (AWSTypeInfo, bool) {
+	i := sort.Search(len(awsTypes), func(i int) bool { return awsTypes[i].name >= name })
+	if i < len(awsTypes) && awsTypes[i].name == name {
+		return awsTypes[i].info, true
+	}
+	return AWSTypeInfo{}, false
+}

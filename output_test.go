@@ -36,7 +36,13 @@ func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
 			return nil
 		}
 		// The logger is the exception: it is what everything else routes through.
-		if strings.HasPrefix(filepath.ToSlash(p), "internal/logger/") {
+		// So is lambdaruntime: it is not rdk's CLI but the code rdk ships into
+		// the user's Lambda, where stdout is the log stream CloudWatch reads.
+		// And buildtool: a standalone program rdk ships into the user's repo,
+		// whose own stdout and stderr are its user interface.
+		if q := filepath.ToSlash(p); strings.HasPrefix(q, "internal/logger/") ||
+			strings.HasPrefix(q, "internal/kind/lambda/lambdaruntime/") ||
+			strings.HasPrefix(q, "internal/kind/lambda/buildtool/") {
 			return nil
 		}
 		body, err := os.ReadFile(p)
