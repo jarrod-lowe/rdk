@@ -1,0 +1,79 @@
+package naming
+
+import (
+	"fmt"
+	"strings"
+)
+
+// LengthError is a name outside the shape's length bounds. It is a type so a
+// caller can report the name, its length and the limits without parsing text.
+// The policy never truncates: a name that does not fit is an error carrying
+// the name it would have produced.
+type LengthError struct {
+	Name     string
+	Min, Max int
+}
+
+func (e *LengthError) Error() string {
+	n := len(e.Name)
+	if n < e.Min {
+		return fmt.Sprintf("name %q is %d characters; at least %d are required", e.Name, n, e.Min)
+	}
+	return fmt.Sprintf("name %q is %d characters; over the limit of %d", e.Name, n, e.Max)
+}
+
+// Check reports the first rule the name breaks, independently of whichever
+// policy produced it, so a faulty policy is caught before it reaches a deploy.
+// Names are ASCII by construction, so length is bytes.
+func Check(shape NameShape, name string) error {
+	if err := shape.Valid(); err != nil {
+		return fmt.Errorf("invalid shape: %w", err)
+	}
+	if n := len(name); n < shape.MinLength || n > shape.MaxLength {
+		return &LengthError{Name: name, Min: shape.MinLength, Max: shape.MaxLength}
+	}
+	switch shape.Style {
+	case Flat:
+		if why := flatProblem(name); why != "" {
+			return fmt.Errorf("name %q: %s", name, why)
+		}
+	case Path:
+		rest, ok := strings.CutPrefix(name, "/")
+		if !ok {
+			return fmt.Errorf("name %q: a path must start with \"/\"", name)
+		}
+		for seg := range strings.SplitSeq(rest, "/") {
+			if why := flatProblem(seg); why != "" {
+				return fmt.Errorf("name %q: segment %q: %s", name, seg, why)
+			}
+		}
+	}
+	for _, a := range shape.Forbidden {
+		if a.Prefix && strings.HasPrefix(name, a.Text) {
+			return fmt.Errorf("name %q: starts with the reserved prefix %q", name, a.Text)
+		}
+		if !a.Prefix && strings.HasSuffix(name, a.Text) {
+			return fmt.Errorf("name %q: ends with the reserved suffix %q", name, a.Text)
+		}
+	}
+	return nil
+}
+
+// flatProblem describes why s is not Flat, or returns "" if it is: lowercase
+// letters and digits in groups joined by single dashes (^[a-z0-9]+(-[a-z0-9]+)*$).
+func flatProblem(s string) string {
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return fmt.Sprintf("only lowercase letters, digits and dashes are allowed, not %q", r)
+		}
+	}
+	switch {
+	case s == "":
+		return "empty; it needs at least one letter or digit"
+	case strings.HasPrefix(s, "-"), strings.HasSuffix(s, "-"):
+		return "must not start or end with a dash"
+	case strings.Contains(s, "--"):
+		return "must not contain a doubled dash"
+	}
+	return ""
+}

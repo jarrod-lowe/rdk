@@ -1,0 +1,131 @@
+// Package naming holds the vocabulary for asking for a physical name (a
+// request), the default policy that answers, the policy-independent check of
+// every answer, and the tracker that finds clashes. It is a leaf package
+// (it imports no other internal package) because kinds build requests and
+// apply runs the namer; either owning these types would be an import cycle.
+// It returns plain errors; the caller turns them into diagnostics.
+//
+// A request has three groups of values that do not reach into each other:
+// NameData is what the name is made from, NameShape is what it must look
+// like, and the namespace is which other names it must differ from.
+package naming
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// Environment is a deployment target, as far as naming cares. Type is one of
+// development, stage or production; it is carried for policies and unused by
+// the default one.
+type Environment struct {
+	Name    string
+	Type    string
+	Account string
+	Region  string
+}
+
+// NameData is what a name is made from. All values are generate-time literals.
+type NameData struct {
+	Project     string
+	Environment Environment
+	Resource    string // the definition's logical name
+	// Qualifier tells apart two names one resource needs in one namespace
+	// ("reader", "writer"). Optional.
+	Qualifier string
+}
+
+// Style is the lexical form a name must take. Its zero value is deliberately
+// invalid, so a forgotten Style is caught by Shape.Valid.
+type Style int
+
+const (
+	// Flat is lowercase letters and digits in groups joined by single dashes.
+	Flat Style = iota + 1
+	// Path is "/"-separated segments, each of them Flat.
+	Path
+)
+
+func (s Style) String() string {
+	switch s {
+	case Flat:
+		return "flat"
+	case Path:
+		return "path"
+	}
+	return fmt.Sprintf("style(%d)", int(s))
+}
+
+// Affix is text a provider reserves at one end of a name. A single struct with
+// a Prefix flag keeps a shape one list, in the order the kind wrote it, rather
+// than two slices that must be read together.
+type Affix struct {
+	Prefix bool // true: name may not start with Text; false: may not end with it
+	Text   string
+}
+
+// NameShape is what a name must look like.
+type NameShape struct {
+	Style Style
+	// Global asks for a name unique across everything, not just this repo:
+	// other repos, organisations and providers. No policy can promise that
+	// outright; it must make a collision implausible. It does not affect clash
+	// detection, which uses the namespace alone.
+	Global    bool
+	MinLength int
+	MaxLength int
+	Forbidden []Affix
+}
+
+// Valid reports the first way the shape cannot be satisfied by any name.
+func (s NameShape) Valid() error {
+	switch {
+	case s.Style != Flat && s.Style != Path:
+		return fmt.Errorf("unknown style %v", s.Style)
+	case s.MinLength < 1:
+		return fmt.Errorf("minimum length %d is below 1", s.MinLength)
+	case s.MinLength > s.MaxLength:
+		return fmt.Errorf("minimum length %d is above maximum length %d", s.MinLength, s.MaxLength)
+	}
+	for _, a := range s.Forbidden {
+		if a.Text == "" {
+			return errors.New("forbidden affix has no text")
+		}
+	}
+	return nil
+}
+
+// clone copies the one slice, so a shape stored by a tracker or returned in a
+// clash cannot be changed through the caller's backing array.
+func (s NameShape) clone() NameShape {
+	s.Forbidden = slices.Clone(s.Forbidden)
+	return s
+}
+
+// NameRequest asks for one name.
+type NameRequest struct {
+	Data  NameData
+	Shape NameShape
+	// Namespace is opaque and only compared: two names clash only when their
+	// namespaces are equal strings. The kind, which knows the provider, builds
+	// it to include whatever the provider's own uniqueness depends on.
+	Namespace string
+}
+
+// Namer is one naming run: one per rdk apply. It is not safe for concurrent
+// use.
+type Namer interface {
+	// Name answers one request at once, so a caller can use the name straight
+	// away; nothing needs collecting first. It returns an error rather than a
+	// name that does not meet the shape.
+	Name(req NameRequest) (string, error)
+	// Clashes is called once, after every request, and reports every pair of
+	// equal names in one namespace, in a fixed order.
+	Clashes() []Clash
+}
+
+// Policy decides how names are made.
+type Policy interface {
+	NewNamer() Namer
+}
