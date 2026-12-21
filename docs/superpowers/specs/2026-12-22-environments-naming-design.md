@@ -1,6 +1,6 @@
 # Environments and the naming policy
 
-**Status:** approved 2026-12-22, pre-implementation. Completes DD-11 step 3 after the
+**Status:** implemented on branch `naming-environments` (2026-12-22). Completes DD-11 step 3 after the
 connections slice.
 
 ## Problem

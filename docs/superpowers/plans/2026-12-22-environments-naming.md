@@ -117,10 +117,10 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 
 ## Task 7: Documentation
 
-- [ ] **Step 1:** DD-7: mark the residual "provider naming rules are unvalidated until the policy exists" resolved by this slice. DD-9: environments exist as definitions. DD-11 step 3: complete. `goal.md` Environments: closed type set, labels deferred.
-- [ ] **Step 2:** `docs/errors.md` has every new code; spec status "implemented".
-- [ ] **Step 3:** cspell and markdownlint on changed Markdown; add genuine new words to `cspell.json` as single inserted lines.
-- [ ] **Step 4:** commit `docs: record environments and the naming policy`.
+- [x] **Step 1:** DD-7: mark the residual "provider naming rules are unvalidated until the policy exists" resolved by this slice. DD-9: environments exist as definitions. DD-11 step 3: complete. `goal.md` Environments: closed type set, labels deferred.
+- [x] **Step 2:** `docs/errors.md` has every new code; spec status "implemented".
+- [x] **Step 3:** cspell and markdownlint on changed Markdown; add genuine new words to `cspell.json` as single inserted lines.
+- [x] **Step 4:** commit `docs: record environments and the naming policy`.
 
 ---
 
