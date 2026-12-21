@@ -200,6 +200,9 @@ func deploySection(defs []parse.Definition) string {
 	b.WriteString("`rdk-managed/` (so `rdk apply` never deletes it) and out of git. Each environment\n")
 	b.WriteString("is a workspace named for it, and the plan fails in any other. An S3 backend\n")
 	b.WriteString("replaces this once bootstrap exists.\n\n")
+	b.WriteString("Run `terraform init` again after every `rdk apply`: it replaces\n")
+	b.WriteString("`rdk-managed/`, including Terraform's `.terraform` directory and the\n")
+	b.WriteString("workspace it had selected.\n\n")
 	b.WriteString("```sh\nterraform init\n")
 	for _, e := range envs {
 		b.WriteString(fmt.Sprintf("\n# %s\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name))

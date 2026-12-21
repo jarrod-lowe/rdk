@@ -142,6 +142,10 @@ Terraform keeps its state under ` + "`.rdk/state/`" + ` at the repository root, 
 is a workspace named for it, and the plan fails in any other. An S3 backend
 replaces this once bootstrap exists.
 
+Run ` + "`terraform init`" + ` again after every ` + "`rdk apply`" + `: it replaces
+` + "`rdk-managed/`" + `, including Terraform's ` + "`.terraform`" + ` directory and the
+workspace it had selected.
+
 ` + "```sh" + `
 terraform init
 
