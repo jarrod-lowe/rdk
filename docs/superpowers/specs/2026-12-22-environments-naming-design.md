@@ -101,7 +101,7 @@ type NameContext struct {
 // The policy answers every request of the repo at once, so it can see
 // duplicates. Its answer must not depend on the order of the requests.
 type Policy interface {
-    Names(reqs []ContextRequest) ([]string, []error)
+    Names(requests []ContextRequest) ([]string, []error)
 }
 
 type ContextRequest struct {
