@@ -1,6 +1,6 @@
 # Connections — offers made by the target, taken up by the consumer
 
-**Status:** reviewed 2026-12-21; open questions settled. Revises DD-6 before any connection code exists.
+**Status:** approved 2026-12-21, pre-implementation. Plan: `docs/superpowers/plans/2026-12-21-connections.md`. Revises DD-6 before any connection code exists.
 
 ## Problem
 
