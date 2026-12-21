@@ -556,16 +556,19 @@ func TestInitGoModSeedErrorsAreMapped(t *testing.T) {
 
 func TestProjectNameIsAValidSlugOfTheDirectory(t *testing.T) {
 	for dir, want := range map[string]string{
-		"rdk":        "rdk",
-		"my-service": "my-service",
-		"My Repo":    "my-repo",
-		"123abc":     "project-123abc",
-		"café":       "caf",
-		"  --x--  ":  "x",
-		"A__B..C":    "a-b-c",
-		"日本語":        "project",
-		"":           "project",
-		"-9":         "project-9",
+		"rdk":                            "rdk",
+		"my-service":                     "my-service",
+		"My Repo":                        "my-repo",
+		"123abc":                         "project-123abc",
+		"café":                           "cafe",
+		"cafe\u0301":                     "cafe",
+		strings.Repeat("a", 25):          strings.Repeat("a", 20),
+		strings.Repeat("a", 19) + "-bcd": strings.Repeat("a", 19),
+		"  --x--  ":                      "x",
+		"A__B..C":                        "a-b-c",
+		"日本語":                            "project",
+		"":                               "project",
+		"-9":                             "project-9",
 	} {
 		got := projectName(dir)
 		if got != want {
@@ -578,7 +581,7 @@ func TestProjectNameIsAValidSlugOfTheDirectory(t *testing.T) {
 }
 
 func TestInitSeedsTheProjectNameFromTheDirectory(t *testing.T) {
-	for dirName, want := range map[string]string{"My Repo": "my-repo", "rdk": "rdk", "123abc": "project-123abc", "café": "caf"} {
+	for dirName, want := range map[string]string{"My Repo": "my-repo", "rdk": "rdk", "123abc": "project-123abc", "café": "cafe", "cafe\u0301": "cafe", strings.Repeat("a", 25): strings.Repeat("a", 20), strings.Repeat("a", 19) + "-bcd": strings.Repeat("a", 19)} {
 		t.Run(dirName, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), dirName)
 			if err := os.Mkdir(dir, 0o755); err != nil {
@@ -602,5 +605,23 @@ func TestInitSeedsTheProjectNameFromTheDirectory(t *testing.T) {
 				t.Errorf("ProjectNameDiffers = %v, want %v", res.ProjectNameDiffers, differs)
 			}
 		})
+	}
+}
+
+func TestSeedConfigIsRenderedWithTheName(t *testing.T) {
+	got, err := renderSeedConfig(seedConfig, "my-repo")
+	if err != nil || !strings.Contains(got, "\nname: my-repo ") {
+		t.Fatalf("renderSeedConfig = %q, %v", got, err)
+	}
+	if strings.Contains(got, "my-project") {
+		t.Errorf("placeholder left behind: %q", got)
+	}
+}
+
+func TestSeedConfigWithoutThePlaceholderFailsLoudly(t *testing.T) {
+	_, err := renderSeedConfig("kind: config\nname: something-else\n", "my-repo")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeInternal {
+		t.Fatalf("err = %v, want an internal diagnostic", err)
 	}
 }

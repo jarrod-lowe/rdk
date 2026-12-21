@@ -44,7 +44,7 @@ type Field struct {
 	// Min and Max bound an IntType field, inclusive; nil means unbounded.
 	Min, Max *int
 
-	// MaxLen bounds a StringType field in characters (not bytes); 0 means
+	// MaxLen bounds a StringType or IdentifierType field in characters (not bytes); 0 means
 	// unbounded.
 	MaxLen int
 

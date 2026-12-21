@@ -34,6 +34,7 @@ Two problems surfaced before any code was written:
 | The Lambda environment's 4 KB limit | Checked at generate time against the worst case (below). |
 | Seeing what shapes a resource | Until `rdk explain` exists, the generated README lists each resource's connections in and out (below). |
 | What a resource name may be | Every resource name (and connection target) is lowercase ASCII letters, digits and dashes, starting with a letter and not ending with a dash: `^[a-z]([a-z0-9-]*[a-z0-9])?$`. Names feed S3, IAM, DNS labels, keys and Go packages, which accept nothing wider, and the rule stops near-duplicates (`photo-store` and `photo_store`) from colliding. Kinds may be stricter. Decided 2026-12-21, replacing the wider Terraform-label rule. |
+| What the project name may be | The `config` definition's `name` follows the same rule and is at most 20 characters. Naming policy will compose `<project>-<env>-<name>`; AWS caps function and role names at 64 and a Lambda's own name takes up to 32, so the project, the environment and two dashes share the other 32, and a project of up to 20 leaves 10 for `-<env>-`. `rdk init` seeds a slug of the directory name (accented Latin letters transliterated), cut to 20 and with any trailing dash dropped, and says so when it differs from the directory name. |
 
 ## The definition
 

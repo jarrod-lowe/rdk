@@ -104,13 +104,17 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 }
 
-// warnings are the codes a kind hook can report that are warnings, not
-// errors: they never stop an apply.
-var warnings = map[string]bool{CodeEnvironmentSizeUnchecked: true}
+// warnings are the codes that are warnings, not errors: they never stop an
+// apply. It must match the Warnings section of docs/errors.md (a test checks).
+var warnings = map[string]bool{
+	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
+	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
+	CodeEnvironmentSizeUnchecked: true,
+}
 
-// IsWarning reports whether code is reported as a warning rather than an
-// error. It covers the codes that share a channel with errors, such as those
-// a kind's CheckReceived returns; the ignorable-file warnings travel apart.
+// IsWarning reports whether code is a warning rather than an error. It is the
+// single registry: anything that must tell the two apart (connect.Split, for
+// the codes a kind's CheckReceived returns) asks here.
 func IsWarning(code string) bool { return warnings[code] }
 
 // Known reports whether code is a registered diagnostic code. Kind hooks

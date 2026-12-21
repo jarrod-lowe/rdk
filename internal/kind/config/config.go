@@ -5,6 +5,13 @@ package config
 
 import "github.com/jarrod-lowe/rdk/internal/schema"
 
+// MaxNameLen is the longest project name. Naming policy will compose
+// <project>-<env>-<name>, and AWS caps function and role names at 64
+// characters; a Lambda's own name takes up to 32, so project, environment and
+// the two dashes must fit in the other 32: 20 for the project leaves 10 for
+// the environment and its dashes.
+const MaxNameLen = 20
+
 // Kind is the config kind.
 type Kind struct{}
 
@@ -23,10 +30,11 @@ func (Kind) Schema() schema.Kind {
 			// IdentifierType: the project name follows the resource-name rule
 			// (lowercase letters, digits and dashes, starting with a letter and
 			// not ending with a dash). Naming policy will prefix it onto bucket
-			// and role names, which accept nothing wider. rdk init seeds a
-			// valid one made from the directory name.
-			{Name: "name", Type: schema.IdentifierType, Required: true,
-				Description: "Project name, a resource name: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. Used in generated documentation and, later, naming policy.",
+			// and role names, which accept nothing wider, and is capped at MaxNameLen
+			// (see there for why). rdk init seeds a valid one made from the
+			// directory name.
+			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: MaxNameLen,
+				Description: "Project name, a resource name of at most 20 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. Used in generated documentation and, later, naming policy.",
 				Example:     "my-service"},
 		},
 	}

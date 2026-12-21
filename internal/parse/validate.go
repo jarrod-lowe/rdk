@@ -191,8 +191,11 @@ func checkString(file string, f schema.Field, v any) error {
 				File:    file,
 				Field:   f.Name,
 				Summary: fmt.Sprintf("field %q must be a resource name: %q", f.Name, s),
-				Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. photo-store",
+				Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. " + nameExample(s, f.MaxLen),
 			})
+		}
+		if err := checkLength(file, f, s); err != nil {
+			return err
 		}
 	case schema.StringType:
 		// DD-12: a definition names values and never computes them.
@@ -210,14 +213,8 @@ func checkString(file string, f schema.Field, v any) error {
 				Hint:    "reword it without \"${\" or \"%{\"; definitions hold plain values, never expressions",
 			})
 		}
-		if f.MaxLen > 0 && utf8.RuneCountInString(s) > f.MaxLen {
-			return diag.New(diag.Diagnostic{
-				Code:    diag.CodeStringTooLong,
-				File:    file,
-				Field:   f.Name,
-				Summary: fmt.Sprintf("field %q is %d characters long; the limit is %d", f.Name, utf8.RuneCountInString(s), f.MaxLen),
-				Hint:    "shorten it",
-			})
+		if err := checkLength(file, f, s); err != nil {
+			return err
 		}
 		if f.Required && strings.TrimSpace(s) == "" {
 			return diag.New(diag.Diagnostic{
@@ -230,4 +227,28 @@ func checkString(file string, f schema.Field, v any) error {
 		}
 	}
 	return nil
+}
+
+// checkLength applies Field.MaxLen, in characters, to a StringType or
+// IdentifierType value.
+func checkLength(file string, f schema.Field, s string) error {
+	if f.MaxLen > 0 && utf8.RuneCountInString(s) > f.MaxLen {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeStringTooLong,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q is %d characters long; the limit is %d", f.Name, utf8.RuneCountInString(s), f.MaxLen),
+			Hint:    "shorten it",
+		})
+	}
+	return nil
+}
+
+// nameExample is the example a bad name's hint gives: the rejected text made
+// into a valid name when that differs from it, else a stock one.
+func nameExample(bad string, maxLen int) string {
+	if slug := schema.ResourceSlug(bad, maxLen); slug != bad {
+		return slug
+	}
+	return "photo-store"
 }

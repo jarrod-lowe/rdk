@@ -350,8 +350,9 @@ func sortKey(r offer.Rendered) string {
 }
 
 // Error turns the errors among diagnostics into one error carrying all of
-// them, or nil for none; warnings (see Split) are left out. Each is a *diag.Error, so the exit code classification is that of the
-// first, and the logger reports every one.
+// them, or nil for none; warnings (see Split) are left out. Each is a
+// *diag.Error, so the exit code classification is that of the first, and the
+// logger reports every one.
 func Error(ds []diag.Diagnostic) error {
 	ds, _ = Split(ds)
 	if len(ds) == 0 {

@@ -234,3 +234,17 @@ func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
 	})
 	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }
+
+// An existing config with a project name over the 20 character cap fails the
+// apply with a message that names the field, the length and the limit.
+func TestRunRejectsAProjectNameOverTwentyCharacters(t *testing.T) {
+	m := repofs.NewMem()
+	if err := m.Seed("rdk/config.yaml", []byte("kind: config\nname: "+strings.Repeat("a", 21)+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Run(m, "v")
+	wantCodes(t, err, diag.CodeStringTooLong)
+	if !strings.Contains(err.Error(), "21") || !strings.Contains(err.Error(), "limit is 20") || !strings.Contains(err.Error(), "config.yaml") {
+		t.Errorf("message = %v", err)
+	}
+}

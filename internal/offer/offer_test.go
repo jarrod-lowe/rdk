@@ -295,7 +295,7 @@ func TestKnownAt(t *testing.T) {
 	if got := RefTo("arn", "").KnownAt(); got != DeployTime {
 		t.Errorf("ref: %v", got)
 	}
-	if got := (Value{}).KnownAt(); got != 0 {
+	if got := (Value{}).KnownAt(); got != PhaseUnknown {
 		t.Errorf("zero value: %v", got)
 	}
 	if GenerateTime == DeployTime || DeployTime == RunTime {

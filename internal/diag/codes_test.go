@@ -73,3 +73,37 @@ func TestKnown(t *testing.T) {
 		}
 	}
 }
+
+// IsWarning is the one registry of warning codes, and the docs page is where a
+// reader looks them up: the two must agree, in both directions.
+func TestIsWarningMatchesTheWarningsSectionOfTheDocs(t *testing.T) {
+	body, err := os.ReadFile("../../docs/errors.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(body)
+	start := strings.Index(doc, "\n## Warnings\n")
+	if start < 0 {
+		t.Fatal("docs/errors.md has no ## Warnings section")
+	}
+	section := doc[start+1:]
+	if end := strings.Index(section[3:], "\n## "); end >= 0 {
+		section = section[:end+3]
+	}
+	row := regexp.MustCompile("(?m)^\\| `([a-z0-9-]+)` \\|")
+	listed := map[string]bool{}
+	for _, m := range row.FindAllStringSubmatch(section, -1) {
+		listed[m[1]] = true
+	}
+	if len(listed) == 0 {
+		t.Fatal("found no warning rows")
+	}
+	for _, c := range all {
+		if got := IsWarning(c); got != listed[c] {
+			t.Errorf("IsWarning(%q) = %v, but the Warnings section lists it: %v", c, got, listed[c])
+		}
+	}
+	if IsWarning("no-such-code") {
+		t.Error("an unknown code is not a warning")
+	}
+}

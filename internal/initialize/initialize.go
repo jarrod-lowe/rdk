@@ -18,7 +18,9 @@ import (
 	"golang.org/x/mod/module"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // seedConfig is the user-owned config seeded on first init. It lives on disk
@@ -184,7 +186,10 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 			existed = existed || e.Name == "config.yaml"
 		}
 	}
-	content := strings.Replace(seedConfig, "name: my-project", "name: "+name, 1)
+	content, err := renderSeedConfig(seedConfig, name)
+	if err != nil {
+		return res, err
+	}
 	if err := seed(store, "rdk/config.yaml", []byte(content), "cannot seed the config"); err != nil {
 		return res, err
 	}
@@ -365,31 +370,21 @@ func modulePathFromRemote(raw string) (string, bool) {
 }
 
 // projectName turns a directory name into a valid project name: the resource
-// name rule, lowercase ASCII letters, digits and dashes, starting with a
-// letter and not ending with a dash. Runs of anything else become one dash,
-// edge dashes go, and a name that would start with a digit gets "project-" in
-// front (or is just "project" if nothing is left), so init never seeds a name
-// the config's own validation would reject.
-func projectName(dir string) string {
-	var b strings.Builder
-	dash := false
-	for _, r := range strings.ToLower(dir) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			if dash && b.Len() > 0 {
-				b.WriteByte('-')
-			}
-			dash = false
-			b.WriteRune(r)
-		} else {
-			dash = true
-		}
+// name rule (see schema.ResourceSlug) cut to the config's length cap, so init
+// never seeds a name the config's own validation would reject.
+func projectName(dir string) string { return schema.ResourceSlug(dir, config.MaxNameLen) }
+
+// seedPlaceholder is the project name in the seed file, which init replaces.
+const seedPlaceholder = "name: my-project"
+
+// renderSeedConfig puts the project name into the seed config.
+func renderSeedConfig(template, name string) (string, error) {
+	if !strings.Contains(template, seedPlaceholder) {
+		return "", diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			Summary: fmt.Sprintf("the seed config has no %q line to put the project name in", seedPlaceholder),
+			Hint:    "this is an rdk bug: report it",
+		})
 	}
-	switch name := b.String(); {
-	case name == "":
-		return "project"
-	case name[0] >= '0' && name[0] <= '9':
-		return "project-" + name
-	default:
-		return name
-	}
+	return strings.Replace(template, seedPlaceholder, "name: "+name, 1), nil
 }

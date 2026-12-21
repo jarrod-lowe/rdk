@@ -1,4 +1,4 @@
 # rdk global configuration.
 # Docs: run 'rdk apply' after editing anything in this directory.
 kind: config
-name: my-project # project name: lowercase letters, digits and dashes, starting with a letter
+name: my-project # project name: up to 20 lowercase letters, digits and dashes, starting with a letter

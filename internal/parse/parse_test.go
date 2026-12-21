@@ -807,3 +807,38 @@ func TestConfigNameFollowsTheResourceNameRule(t *testing.T) {
 		}
 	}
 }
+
+// The project name is capped at 20 characters so that naming policy can compose
+// <project>-<env>-<name> within AWS's 64-character function and role names,
+// leaving 32 for a Lambda's own name. MaxLen therefore applies to
+// IdentifierType fields, not only StringType.
+func TestConfigNameIsAtMostTwentyCharacters(t *testing.T) {
+	ok := strings.Repeat("a", 20)
+	if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: " + ok + "\n"}), "rdk"); err != nil {
+		t.Errorf("20 characters rejected: %v", err)
+	}
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: " + ok + "b\n"}), "rdk")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeStringTooLong || d.File != "config.yaml" || d.Field != "name" {
+		t.Fatalf("21 characters: err = %v, want string-too-long on config.yaml name", err)
+	}
+	if !strings.Contains(d.Error(), "21") || !strings.Contains(d.Error(), "20") {
+		t.Errorf("message does not give the length and the limit: %v", d)
+	}
+}
+
+func TestBadConfigNameHintSuggestsASlug(t *testing.T) {
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: \"Acme, Inc.\"\n"}), "rdk")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeFieldNotIdentifier {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(d.Hint, "e.g. acme-inc") {
+		t.Errorf("hint = %q, want it to suggest acme-inc", d.Hint)
+	}
+	// A name the slug cannot improve keeps the generic example.
+	_, _, err = Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: \"\"\n"}), "rdk")
+	if !errors.As(err, &d) || !strings.Contains(d.Hint, "photo-store") && !strings.Contains(d.Hint, "e.g. project") {
+		t.Errorf("empty name hint = %v", d)
+	}
+}

@@ -137,9 +137,12 @@ func (v Value) Ref() (output, suffix string, ok bool) { return v.output, v.suffi
 type Phase int
 
 const (
+	// PhaseUnknown is the zero Phase: what KnownAt reports for the zero Value,
+	// which is neither a literal nor a reference.
+	PhaseUnknown Phase = iota
 	// GenerateTime: known when rdk generates files (literals, and every key).
 	// Such a value can go anywhere, including generated code and the README.
-	GenerateTime Phase = iota + 1
+	GenerateTime
 	// DeployTime: known only once Terraform has applied (a reference to a
 	// target's output). Fit for module inputs, environment variables and
 	// policies, never for generated code or the README.
@@ -151,7 +154,7 @@ const (
 )
 
 // KnownAt reports when v becomes known: GenerateTime for a literal, DeployTime
-// for a reference. The zero Value returns 0.
+// for a reference. The zero Value returns PhaseUnknown.
 func (v Value) KnownAt() Phase {
 	switch v.form {
 	case formLiteral:
@@ -159,7 +162,7 @@ func (v Value) KnownAt() Phase {
 	case formRef:
 		return DeployTime
 	}
-	return 0
+	return PhaseUnknown
 }
 
 // Valid reports an error for the zero Value or a reference with no output.

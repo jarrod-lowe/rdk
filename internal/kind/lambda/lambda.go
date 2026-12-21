@@ -242,10 +242,8 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 	pairs := ownEnvironment(attrs)
 	var sources []string
 	seen := map[string]bool{}
-	if len(pairs) > 0 {
-		for i := range pairs {
-			pairs[i].Source = ownVariables
-		}
+	for i := range pairs {
+		pairs[i].Source = ownVariables
 	}
 	for _, r := range effects {
 		if p, ok := r.Pair(); ok {
