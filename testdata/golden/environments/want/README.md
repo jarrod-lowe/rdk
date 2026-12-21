@@ -35,19 +35,24 @@ directory holds the program's source files, and is generated too.
 ### thumbnailer
 
 - dev
-  - log group: `/demo/dev/thumbnailer`
   - function: `demo-dev-thumbnailer`
   - execution role: `demo-dev-thumbnailer`
+  - log group: `/demo/dev/thumbnailer`
 - stage
-  - log group: `/demo/stage/thumbnailer`
   - function: `demo-stage-thumbnailer`
   - execution role: `demo-stage-thumbnailer`
+  - log group: `/demo/stage/thumbnailer`
 
 ## Deploying by hand
 
 Until the generated pipeline exists, deploy each environment yourself from
 `rdk-managed/terraform`, after building any Lambdas as above. Use
 credentials for that environment's account: the provider refuses any other.
+
+Terraform keeps its state under `.rdk/state/` at the repository root, outside
+`rdk-managed/` (so `rdk apply` never deletes it) and out of git. Each environment
+is a workspace named for it, and the plan fails in any other. An S3 backend
+replaces this once bootstrap exists.
 
 ```sh
 terraform init

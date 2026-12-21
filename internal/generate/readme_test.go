@@ -123,19 +123,24 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 ### thumbnailer
 
 - dev
-  - log group: ` + "`/demo/dev/thumbnailer`" + `
   - function: ` + "`demo-dev-thumbnailer`" + `
   - execution role: ` + "`demo-dev-thumbnailer`" + `
+  - log group: ` + "`/demo/dev/thumbnailer`" + `
 - stage
-  - log group: ` + "`/demo/stage/thumbnailer`" + `
   - function: ` + "`demo-stage-thumbnailer`" + `
   - execution role: ` + "`demo-stage-thumbnailer`" + `
+  - log group: ` + "`/demo/stage/thumbnailer`" + `
 
 ## Deploying by hand
 
 Until the generated pipeline exists, deploy each environment yourself from
 ` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
 credentials for that environment's account: the provider refuses any other.
+
+Terraform keeps its state under ` + "`.rdk/state/`" + ` at the repository root, outside
+` + "`rdk-managed/`" + ` (so ` + "`rdk apply`" + ` never deletes it) and out of git. Each environment
+is a workspace named for it, and the plan fails in any other. An S3 backend
+replaces this once bootstrap exists.
 
 ` + "```sh" + `
 terraform init
@@ -154,7 +159,8 @@ terraform apply -var-file=environments/stage.tfvars.json
 	}
 }
 
-// Names are listed in the table's order (by module input), which is stable.
+// Names are listed in the order the kind declared them (function, execution
+// role, log group), not alphabetically by module input.
 
 // An environment with no named resource still appears; with one environment
 // the listing is the same shape, and no resource section appears when nothing
@@ -208,5 +214,18 @@ func TestSettingTextRendersMapsAndListsDeterministically(t *testing.T) {
 		if strings.ContainsAny(settingText(c.in), "\r\n") {
 			t.Errorf("%s: output holds a raw newline", name)
 		}
+	}
+}
+
+// A description is the author's prose, shown beside Markdown the generator
+// writes: characters that would start emphasis, code, links or HTML are
+// escaped, and it still reads as plain text.
+func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
+	dev := envDef("dev", "development")
+	dev.Attrs["description"] = "Uses *bold*, `code`, <b> and [a](b) with_underscores\\"
+	got := readmeFor(t, namedDefs(dev), tableFor("dev"))
+	want := "- Description: Uses \\*bold\\*, \\`code\\`, \\<b\\> and \\[a\\](b) with\\_underscores\\\\\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("README lacks %q:\n%s", want, got)
 	}
 }

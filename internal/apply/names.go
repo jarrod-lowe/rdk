@@ -91,7 +91,7 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 			if dup {
 				continue
 			}
-			for _, need := range needs {
+			for order, need := range needs {
 				req := naming.NameRequest{
 					Data:      naming.NameData{Project: project, Environment: env, Resource: d.Name, Qualifier: need.Qualifier},
 					Shape:     need.Shape,
@@ -108,7 +108,7 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 					continue
 				}
 				answers = append(answers, answered{req, name})
-				table.Set(env.Name, d.Name, naming.Item{Input: need.Input, Label: need.Label, Name: name})
+				table.Set(env.Name, d.Name, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
 			}
 		}
 	}

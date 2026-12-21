@@ -6,11 +6,13 @@ import (
 )
 
 // Item is one answered name: the module input it fills, a label for messages
-// and the README, and the name the policy gave.
+// and the README, and the name the policy gave. Order is the position of the
+// need in its kind's declaration, so listings follow the kind's order.
 type Item struct {
 	Input string
 	Label string
 	Name  string
+	Order int
 }
 
 // Table holds every answered name: environment, then resource, then input.
@@ -50,13 +52,16 @@ func (t Table) Environments() []string { return sortedKeys(t.m) }
 // Resources lists the resources with names in env, sorted.
 func (t Table) Resources(env string) []string { return sortedKeys(t.m[env]) }
 
-// Names lists the resource's items in env, sorted by input.
+// Names lists the resource's items in env, in the kind's declared order and
+// then by input.
 func (t Table) Names(env, resource string) []Item {
 	var out []Item
 	for _, it := range t.m[env][resource] {
 		out = append(out, it)
 	}
-	slices.SortFunc(out, func(a, b Item) int { return cmp.Compare(a.Input, b.Input) })
+	slices.SortFunc(out, func(a, b Item) int {
+		return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(a.Input, b.Input))
+	})
 	return out
 }
 

@@ -113,6 +113,8 @@ Pure Go with no dependency on any other `internal` package: it returns plain err
 - [x] **Step 3:** A short "Deploying by hand" note: per environment, `terraform workspace select -or-create <env>` then `terraform apply -var-file=environments/<env>.tfvars.json`, until the pipeline exists (DD-8).
 - [x] **Step 4:** gates; commit `feat(generate): environments and physical names in the README`.
 
+**Review fixes** (commit `fix: state outside the managed dir; workspace guard; per-target unknown lengths; review fixes`): the root declares a local backend in `.rdk/state/` (replaced by the S3 backend at bootstrap) and `rdk apply` refuses with `state-in-managed-dir` if state is in `rdk-managed/terraform`; a `terraform_data` precondition requires the workspace to match `var.environment.name`, with `required_version >= 1.4`; naming failures give per-target unknown lengths instead of the global `connect.Names.Failed`, and the size check always runs; README names follow the kind's declaration order and the description is Markdown-escaped; the S3 minimum length is the shape's; no size warning without environments; a missing name input is an internal error.
+
 ## Task 7: Documentation
 
 - [ ] **Step 1:** DD-7: mark the residual "provider naming rules are unvalidated until the policy exists" resolved by this slice. DD-9: environments exist as definitions. DD-11 step 3: complete. `goal.md` Environments: closed type set, labels deferred.

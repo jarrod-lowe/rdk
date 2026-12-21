@@ -221,14 +221,29 @@ func TestEffectsLengthsSpanThePhysicalNames(t *testing.T) {
 	}
 }
 
-// With no environment there is no physical name and the policy is opaque, so
-// nothing but the logical name's length is known: a lower bound only, which
-// makes the consumer's size check warn instead of guessing.
-func TestEffectsWithoutNamesOnlyKnowALowerBound(t *testing.T) {
+// With no environment there is no physical name and the policy is opaque (it
+// may abbreviate), so only the bucket shape's minimum is certain: a lower bound
+// of 3 characters, which makes the consumer's size check warn instead of
+// guessing.
+func TestEffectsWithoutNamesOnlyKnowTheShapesMinimum(t *testing.T) {
 	got := pairsOf(t, "photos", nil)
 	want := map[string]offer.Length{
-		"PHOTOS_BUCKET_NAME": offer.AtLeast(6),
-		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 6),
+		"PHOTOS_BUCKET_NAME": offer.AtLeast(3),
+		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 3),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lengths = %+v, want %+v", got, want)
+	}
+}
+
+// An empty name is an environment where naming failed: that name could be
+// anything the shape allows, so the maximum is unknown and the minimum is the
+// shape's, whatever the other environments chose.
+func TestEffectsWithAnUnknownNameHaveNoMaximum(t *testing.T) {
+	got := pairsOf(t, "photos", []string{"demo-dev-photos-123456789012", ""})
+	want := map[string]offer.Length{
+		"PHOTOS_BUCKET_NAME": offer.AtLeast(3),
+		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 3),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lengths = %+v, want %+v", got, want)

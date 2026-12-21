@@ -37,6 +37,7 @@ const (
 	CodePublishFailed      = "publish-failed"
 	CodeScratchNotRemoved  = "scratch-not-removed"
 	CodeScratchTarget      = "scratch-target"
+	CodeStateInManagedDir  = "state-in-managed-dir"
 	CodeUnsafePath         = "unsafe-path"
 	CodeSeedNotAFile       = "seed-not-a-file"
 	CodeSeedFailed         = "seed-failed"
@@ -95,7 +96,7 @@ var all = []string{
 	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeMachineFile,
 	CodeReadDefsDir,
 	CodeReadFile, CodeGitInit, CodeGitUnusable, CodeWriteManagedDir, CodePublishFailed,
-	CodeScratchNotRemoved, CodeScratchTarget, CodeUnsafePath, CodeSeedNotAFile, CodeSeedFailed,
+	CodeScratchNotRemoved, CodeScratchTarget, CodeStateInManagedDir, CodeUnsafePath, CodeSeedNotAFile, CodeSeedFailed,
 	CodeInterrupted,
 	CodeApplyComplete, CodeInitComplete,
 	CodeVersion, CodeInternal, CodeInvalidFlag,

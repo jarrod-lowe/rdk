@@ -71,8 +71,11 @@ type Named interface {
 // Effects takes the connection's target name, the target's own validated
 // attrs, the connection's validated settings (defaults applied), the target's
 // physical names, and the consumer's capabilities. The names are the target's
-// primary name (its Named input "name") in each environment that has one,
-// sorted, and empty when there are none. Only the primary name: an offer
+// primary name (its Named input "name") in each environment, sorted, with an
+// empty string for an environment where naming failed (already reported), and
+// an empty list when there are no environments. An empty string means the name
+// is unknown, so the offer reports no maximum length and only the shape's
+// minimum. Only the primary name: an offer
 // describes the values it delivers, and what a kind delivers is that name and
 // values derived from it (an ARN), so its lengths follow from this list; a
 // secondary name (a role, a log group) is not something a connection hands

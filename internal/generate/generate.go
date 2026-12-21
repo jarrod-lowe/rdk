@@ -59,6 +59,9 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	// One variables file per environment definition (not per environment that
 	// has a name: one with no named resource still needs its account and region).
 	for _, env := range Environments(defs) {
+		if err := checkNames(defs, env, names); err != nil {
+			return nil, err
+		}
 		if err := set.JSON(repofs.Managed(path.Join("terraform/environments", env.Name+".tfvars.json")), tfvarsDoc(env, names)); err != nil {
 			return nil, err
 		}

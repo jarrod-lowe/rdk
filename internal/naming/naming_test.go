@@ -460,7 +460,7 @@ func TestTable(t *testing.T) {
 	if got := tb.Resources("dev"); !slices.Equal(got, []string{"photos", "thumb"}) {
 		t.Errorf("Resources = %v", got)
 	}
-	want := []Item{{"name", "function", "demo-dev-thumb"}, {"role_name", "execution role", "demo-dev-thumb"}}
+	want := []Item{{Input: "name", Label: "function", Name: "demo-dev-thumb"}, {Input: "role_name", Label: "execution role", Name: "demo-dev-thumb"}}
 	if got := tb.Names("dev", "thumb"); !slices.Equal(got, want) {
 		t.Errorf("Names = %v", got)
 	}
@@ -469,5 +469,22 @@ func TestTable(t *testing.T) {
 	}
 	if _, ok := tb.Get("stage", "photos", "nope"); ok {
 		t.Error("Get found a missing input")
+	}
+}
+
+// Items come back in the order the kind declared them (Order), which is how a
+// reader expects to see them; items with equal Order, or none, fall back to
+// the input's name so the result is always deterministic.
+func TestTableNamesFollowTheKindsOrder(t *testing.T) {
+	var tb Table
+	tb.Set("dev", "fn", Item{Input: "role_name", Label: "role", Name: "r", Order: 1})
+	tb.Set("dev", "fn", Item{Input: "log_group_name", Label: "logs", Name: "l", Order: 2})
+	tb.Set("dev", "fn", Item{Input: "name", Label: "function", Name: "f", Order: 0})
+	var got []string
+	for _, it := range tb.Names("dev", "fn") {
+		got = append(got, it.Input)
+	}
+	if want := []string{"name", "role_name", "log_group_name"}; !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
 	}
 }

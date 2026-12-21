@@ -257,10 +257,24 @@ rdk-managed/terraform/
   reviewer reads.
 - `allowed_account_ids = [var.environment.account]` makes applying one
   environment's file with another account's credentials fail before any change.
-- State: one root deployed many times needs one state per environment. The
-  backend comes with bootstrap (DD-15) and the pipeline (step 4). Until then a
-  person deploys by hand with a workspace or `-state` per environment; the
-  generated README says how.
+- State: one root deployed many times needs one state per environment. Until
+  bootstrap (DD-15) and the pipeline (step 4) bring the S3 backend, the root
+  declares a **local backend** with `path = "../../.rdk/state/default.tfstate"`
+  and `workspace_dir = "../../.rdk/state"` (Terraform resolves both against its
+  working directory, `rdk-managed/terraform`). Each environment's workspace
+  state is then `.rdk/state/<env>/terraform.tfstate`, outside `rdk-managed/`
+  (which every apply replaces) and out of git (`.rdk/` ignores itself). Without
+  this, hand-run state would sit in the managed dir and the next `rdk apply`
+  would delete it. As a safeguard, `rdk apply` refuses with
+  `state-in-managed-dir`, before writing anything, if `terraform.tfstate*` or
+  `terraform.tfstate.d/` exists there, and the hint gives the `mv` commands:
+  rdk never deletes state. The S3 backend replaces the local one.
+- `required_version = ">= 1.4"`, for `terraform workspace select -or-create`.
+- **Workspace guard.** A `terraform_data.workspace_guard` resource has a
+  `lifecycle` precondition that `terraform.workspace == var.environment.name`.
+  A precondition fails the plan (a `check` block would only warn), so one
+  environment's variables file cannot be applied in another's workspace and
+  write its names into the wrong state.
 
 ## Effect on connections
 
@@ -281,9 +295,18 @@ so the offer never builds or guesses a name. Only the primary name: an offer
 describes the values it delivers, which are that name and values derived from
 it, not a secondary name such as a role or log group.
 
-When naming failed, names are missing, so the size check (which reads them) is
-not run; resolution otherwise runs as usual and its errors are reported with
-the naming errors in one set.
+Naming can fail for a target in some environment. There is no global switch
+for that: the failure is per target. `Effects` receives the target's primary
+names with an empty entry for each environment where it has none, and the offer
+then reports lengths with no known maximum and only the bucket shape's minimum
+(3 characters; ARN prefix on top), since an opaque policy may abbreviate. The
+same minimum is used when there are no environments. The consumer's size check
+always runs: a "will exceed" error stands on the lower bound, and a "could
+exceed" error on the known ranges. Only the `environment-size-unchecked`
+warning is held back, for a consumer with an unnamed target, because the naming
+error already says why the maximum is unknown. With no environments at all
+`apply` drops that warning too, as `no-environments` covers it. Resolution
+errors are reported with the naming errors in one set.
 
 ## Generated README
 

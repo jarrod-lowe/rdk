@@ -34,9 +34,9 @@ func tableFor(envs ...string) naming.Table {
 	var t naming.Table
 	for _, e := range envs {
 		t.Set(e, "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-" + e + "-photos-123456789012"})
-		t.Set(e, "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-" + e + "-thumbnailer"})
-		t.Set(e, "thumbnailer", naming.Item{Input: "role_name", Label: "execution role", Name: "demo-" + e + "-thumbnailer"})
-		t.Set(e, "thumbnailer", naming.Item{Input: "log_group_name", Label: "log group", Name: "/demo/" + e + "/thumbnailer"})
+		t.Set(e, "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-" + e + "-thumbnailer", Order: 0})
+		t.Set(e, "thumbnailer", naming.Item{Input: "role_name", Label: "execution role", Name: "demo-" + e + "-thumbnailer", Order: 1})
+		t.Set(e, "thumbnailer", naming.Item{Input: "log_group_name", Label: "log group", Name: "/demo/" + e + "/thumbnailer", Order: 2})
 	}
 	return t
 }
@@ -66,7 +66,11 @@ func parseJSON(t *testing.T, s string) map[string]any {
 
 func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 	for _, envs := range [][]parse.Definition{nil, {envDef("dev", "development")}} {
-		files := buildFiles(t, namedDefs(envs...), naming.Table{})
+		table := naming.Table{}
+		if len(envs) > 0 {
+			table = tableFor("dev")
+		}
+		files := buildFiles(t, namedDefs(envs...), table)
 		vars := parseJSON(t, files["rdk-managed/terraform/variables.tf.json"])["variable"].(map[string]any)
 		env := vars["environment"].(map[string]any)
 		if env["type"] != "object({name=string,type=string,account=string,region=string})" || env["description"] == "" {
@@ -174,5 +178,55 @@ func TestNameInputClashingWithAModuleInputIsInternal(t *testing.T) {
 	got, err := withNameInputs("t.yaml", "t", map[string]any{"memory_mb": 1}, []string{"name"})
 	if err != nil || got["name"] != `${var.names["t"]["name"]}` || got["memory_mb"] != 1 {
 		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func rootOf(t *testing.T) map[string]any {
+	t.Helper()
+	files := buildFiles(t, namedDefs(envDef("dev", "development")), tableFor("dev"))
+	return parseJSON(t, files["rdk-managed/terraform/main.tf.json"])
+}
+
+// Hand-run Terraform keeps its state in .rdk/state, not in the managed dir
+// that every apply replaces. Terraform resolves the paths against the
+// directory it runs in, rdk-managed/terraform. This is replaced by the S3
+// backend from bootstrap (DD-15).
+func TestRootKeepsStateOutsideTheManagedDir(t *testing.T) {
+	tf := rootOf(t)["terraform"].(map[string]any)
+	local := tf["backend"].(map[string]any)["local"].(map[string]any)
+	if local["path"] != "../../.rdk/state/default.tfstate" || local["workspace_dir"] != "../../.rdk/state" {
+		t.Errorf("local backend = %v", local)
+	}
+	if tf["required_version"] != ">= 1.4" { // workspace select -or-create
+		t.Errorf("required_version = %v", tf["required_version"])
+	}
+}
+
+// A variables file for one environment applied in another's workspace would
+// put its names in the wrong state, so the plan must fail, not warn.
+func TestRootRefusesAWorkspaceThatIsNotTheEnvironment(t *testing.T) {
+	guard := rootOf(t)["resource"].(map[string]any)["terraform_data"].(map[string]any)["workspace_guard"].(map[string]any)
+	pre := guard["lifecycle"].(map[string]any)["precondition"].(map[string]any)
+	if pre["condition"] != "${terraform.workspace == var.environment.name}" {
+		t.Errorf("condition = %v", pre["condition"])
+	}
+	msg, _ := pre["error_message"].(string)
+	if !strings.Contains(msg, "terraform workspace select -or-create") || !strings.Contains(msg, "-var-file") {
+		t.Errorf("error_message = %q", msg)
+	}
+}
+
+// A Named kind with no name for an input in an environment would deploy with
+// an empty name; that is an rdk bug and generation refuses.
+func TestBuildRefusesAMissingName(t *testing.T) {
+	defs := namedDefs(envDef("dev", "development"))
+	var table naming.Table
+	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-123456789012"})
+	table.Set("dev", "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-dev-thumbnailer"})
+	// role_name and log_group_name are missing; the first in input order is reported
+	_, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	if err == nil || !strings.Contains(err.Error(), "internal error") || !strings.Contains(err.Error(), `"log_group_name"`) ||
+		!strings.Contains(err.Error(), `"thumbnailer"`) || !strings.Contains(err.Error(), `"dev"`) {
+		t.Fatalf("err = %v", err)
 	}
 }

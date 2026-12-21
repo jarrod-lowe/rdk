@@ -203,6 +203,7 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  photos: [{ profile: read-only }]\n"),
 		"rdk/photos.yaml":      photosYAML,
+		"rdk/dev.yaml":         envYAML("dev", "development", "123456789012"),
 		"go.mod":               goModText,
 	})
 	warn := diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, File: "rdk/thumbnailer.yaml", Field: "connections", Summary: "cannot tell"}

@@ -89,7 +89,11 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := generate.Build(with, connect.Graph{}, naming.Table{}, generate.Context{})
+	table, ds := NameTable(with, naming.Default{})
+	if len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	b, err := generate.Build(with, connect.Graph{}, table, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}

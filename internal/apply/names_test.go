@@ -347,14 +347,31 @@ func TestRunReportsNamingAndConnectionErrorsTogether(t *testing.T) {
 	}
 }
 
-// A bucket that cannot be named is a naming error; the connection size check
-// reads names, so it is held back rather than add a misleading size error
-// (here the 59 other buckets alone would exceed the Lambda's 4 KB).
-func TestRunNamingFailureHoldsBackTheSizeCheck(t *testing.T) {
+// A bucket that cannot be named is a naming error, and its connection adds
+// neither a size error nor a size warning: the lengths it cannot know are the
+// naming error's doing.
+func TestRunAnUnnameableTargetAddsNoSizeDiagnostic(t *testing.T) {
 	long := strings.Repeat("x", 45)
-	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "123456789012")}
-	conns := "connections:\n  " + long + ": [{}]\n"
-	files["rdk/"+long+".yaml"] = bucketYAMLNamed(long)
+	files := map[string]string{
+		"rdk/dev.yaml":          envYAML("dev", "development", "123456789012"),
+		"rdk/" + long + ".yaml": bucketYAMLNamed(long),
+		"rdk/b01.yaml":          bucketYAMLNamed("b01"),
+	}
+	files["rdk/thumbnailer.yaml"] = lambdaWith("connections:\n  " + long + ": [{}]\n  b01: [{}]\n")
+	_, err := Run(repoOf(t, files), "v")
+	wantCodes(t, err, diag.CodeNameNotPossible)
+}
+
+// A naming failure on a resource the Lambda does not connect to must not hide
+// a size error in the Lambda's own connections: 59 named buckets exceed the
+// quota whatever happens to the unrelated one.
+func TestRunNamingFailureElsewhereDoesNotHideASizeError(t *testing.T) {
+	long := strings.Repeat("x", 45)
+	files := map[string]string{
+		"rdk/dev.yaml":          envYAML("dev", "development", "123456789012"),
+		"rdk/" + long + ".yaml": bucketYAMLNamed(long), // not connected
+	}
+	conns := "connections:\n"
 	for i := 1; i < 60; i++ {
 		b := fmt.Sprintf("b%02d", i)
 		files["rdk/"+b+".yaml"] = bucketYAMLNamed(b)
@@ -362,7 +379,28 @@ func TestRunNamingFailureHoldsBackTheSizeCheck(t *testing.T) {
 	}
 	files["rdk/thumbnailer.yaml"] = lambdaWith(conns)
 	_, err := Run(repoOf(t, files), "v")
-	wantCodes(t, err, diag.CodeNameNotPossible)
+	wantCodes(t, err, diag.CodeEnvironmentTooLarge, diag.CodeNameNotPossible)
+}
+
+// With no environment the no-environments warning already says names and
+// lengths are unknown, so a connection adds no second warning about it.
+func TestRunWithoutEnvironmentsWarnsOnceNotAboutSizes(t *testing.T) {
+	m := repoOf(t, map[string]string{
+		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  photos: [{ profile: read-only }]\n"),
+		"rdk/photos.yaml":      photosYAML,
+		"go.mod":               goModText,
+	})
+	res, err := Run(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for _, w := range res.Warnings {
+		codes = append(codes, w.Code)
+	}
+	if !slices.Equal(codes, []string{diag.CodeNoEnvironments}) {
+		t.Errorf("warnings = %v, want only no-environments", codes)
+	}
 }
 
 // The same connections with every name possible do exceed the quota, so the
@@ -378,4 +416,23 @@ func TestRunSizeCheckStillRunsWhenNamingSucceeds(t *testing.T) {
 	files["rdk/thumbnailer.yaml"] = lambdaWith(conns)
 	_, err := Run(repoOf(t, files), "v")
 	wantCodes(t, err, diag.CodeEnvironmentTooLarge)
+}
+
+// A resource's names are listed in the order its kind declared them (function,
+// execution role, log group), not alphabetically by module input.
+func TestNameTableKeepsTheKindsOrder(t *testing.T) {
+	defs := defsOf(t, map[string]string{
+		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "development", "123456789012"),
+	})
+	tb, ds := NameTable(defs, naming.Default{})
+	if len(ds) != 0 {
+		t.Fatalf("diagnostics = %+v", ds)
+	}
+	var got []string
+	for _, it := range tb.Names("dev", "thumbnailer") {
+		got = append(got, it.Label)
+	}
+	if want := []string{"function", "execution role", "log group"}; !slices.Equal(got, want) {
+		t.Errorf("labels = %v, want %v", got, want)
+	}
 }

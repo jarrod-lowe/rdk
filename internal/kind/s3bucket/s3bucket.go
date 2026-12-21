@@ -56,10 +56,10 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity
 // today (every attr is a module input) except name, which the root module
-// fills from the naming policy's answer (kind.Named); it is the home for future structured
-// transforms (e.g. S3 lifecycle rules). It returns a fresh map so callers never
-// alias the definition's attrs. The error return is always nil today but is
-// kept deliberately and must be checked by callers.
+// fills from the naming policy's answer (kind.Named). It is the home for
+// future structured transforms (e.g. S3 lifecycle rules). It returns a fresh
+// map so callers never alias the definition's attrs. The error return is
+// always nil today but is kept deliberately and must be checked by callers.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
@@ -92,7 +92,7 @@ func (Kind) NameNeeds(_ map[string]any, _ naming.Environment) ([]naming.Need, er
 	}
 	return []naming.Need{{
 		Input: "name", Label: "bucket", Namespace: ns,
-		Shape: naming.NameShape{Style: naming.Flat, Global: true, MinLength: 3, MaxLength: 63, Forbidden: slices.Clone(reservedAffixes)},
+		Shape: naming.NameShape{Style: naming.Flat, Global: true, MinLength: minBucketName, MaxLength: 63, Forbidden: slices.Clone(reservedAffixes)},
 	}}, nil
 }
 
@@ -145,7 +145,7 @@ func (Kind) Effects(target string, _, settings map[string]any, names []string, c
 	}
 	if offer.Has(consumer, offer.KeyValue) {
 		prefix := strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_BUCKET_"
-		nameLen, arnLen := valueLengths(target, names)
+		nameLen, arnLen := valueLengths(names)
 		effects = append(effects,
 			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), nameLen),
 			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), arnLen),
@@ -161,13 +161,15 @@ func (Kind) Effects(target string, _, settings map[string]any, names []string, c
 // by partition, from "arn:aws:s3:::" (13 bytes) to "arn:aws-us-gov:s3:::"
 // (20), so the bounds hold in every partition rdk might one day target.
 //
-// With no names (no environment is defined) the policy is opaque, so nothing
-// is known but that a name is at least as long as the definition's own name:
-// both lengths have only a lower bound, and the consumer's size check warns
-// that it cannot be sure rather than guessing.
-func valueLengths(target string, names []string) (name, arn offer.Length) {
-	if len(names) == 0 {
-		return offer.AtLeast(len(target)), offer.AtLeast(len(shortestARNPrefix) + len(target))
+// An empty entry in names is an environment where the name could not be
+// chosen, and no environment at all means the policy is opaque. Either way
+// nothing is known about the longest name, and the shortest is only what the
+// bucket shape allows (an opaque policy may abbreviate): both lengths have a
+// lower bound only, and the consumer's size check warns that it cannot be sure
+// rather than guessing.
+func valueLengths(names []string) (name, arn offer.Length) {
+	if len(names) == 0 || slices.Contains(names, "") {
+		return offer.AtLeast(minBucketName), offer.AtLeast(len(shortestARNPrefix) + minBucketName)
 	}
 	shortest, longest := len(names[0]), len(names[0])
 	for _, n := range names {
@@ -177,6 +179,8 @@ func valueLengths(target string, names []string) (name, arn offer.Length) {
 }
 
 const (
+	// minBucketName is S3's minimum bucket name length, the shape's MinLength.
+	minBucketName     = 3
 	shortestARNPrefix = "arn:aws:s3:::"
 	longestARNPrefix  = "arn:aws-us-gov:s3:::"
 )

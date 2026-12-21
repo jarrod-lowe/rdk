@@ -821,17 +821,50 @@ func TestRealS3BucketsWithoutEnvironmentsWarn(t *testing.T) {
 	}
 }
 
-// When naming failed the names are missing, so the size check is not run: it
-// would add a misleading error to the naming error that is the real problem.
-func TestFailedNamingSkipsTheSizeCheck(t *testing.T) {
-	defs := realBuckets(60, shortName) // would "will exceed" with real names
-	n := realNames(t, defs, "dev", "stage")
-	n.Failed = true
+// realNamesExcept is realNames without the named buckets: their naming failed.
+func realNamesExcept(t *testing.T, defs []parse.Definition, skip string, envs ...string) Names {
+	t.Helper()
+	var kept []parse.Definition
+	for _, d := range defs {
+		if d.Name != skip {
+			kept = append(kept, d)
+		}
+	}
+	return realNames(t, kept, envs...)
+}
+
+// A target whose naming failed has names it cannot know, so its lengths have
+// no maximum; that is the naming error's doing and already reported, so the
+// size check does not add a warning for it.
+func TestAnUnnamedTargetAddsNoSizeWarning(t *testing.T) {
+	defs := realBuckets(3, shortName)
+	n := realNamesExcept(t, defs, "b03", "dev", "stage")
 	if _, ds := resolveWith(defs, realKinds().lookup, n); len(ds) != 0 {
 		t.Fatalf("diagnostics = %+v, want none", ds)
 	}
-	n.Failed = false
-	if _, ds := resolveWith(defs, realKinds().lookup, n); len(ds) == 0 {
-		t.Fatal("the same set without a naming failure must be checked")
+}
+
+// The lower bound still holds: an unnamed target contributes at least the
+// shortest name S3 allows, so the "will exceed" error survives it.
+func TestAnUnnamedTargetKeepsTheWillExceedError(t *testing.T) {
+	defs := realBuckets(60, shortName)
+	n := realNamesExcept(t, defs, "b03", "dev", "stage")
+	_, ds := resolveWith(defs, realKinds().lookup, n)
+	d := only(t, ds, diag.CodeEnvironmentTooLarge)
+	if !strings.Contains(d.Summary, "will exceed") {
+		t.Errorf("diagnostic = %+v", d)
+	}
+}
+
+// A missing name in one consumer's targets says nothing about another
+// consumer: the warning is held back only where a target is unnamed.
+func TestTheWarningIsHeldBackOnlyForConsumersWithUnnamedTargets(t *testing.T) {
+	defs := realBuckets(2, shortName)
+	other := def("lambda", "other", "other.yaml", conn("b01", nil))
+	defs = append(defs, other)
+	n := realNamesExcept(t, defs, "b02", "dev")
+	_, ds := resolveWith(defs, realKinds().lookup, n)
+	if len(ds) != 0 {
+		t.Fatalf("diagnostics = %+v: fn has an unnamed target and other has none, and other's names are all known", ds)
 	}
 }

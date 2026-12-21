@@ -51,12 +51,12 @@ func shuffleSeed(t *testing.T) uint64 {
 }
 
 // connectNames is what apply gives the resolver.
-func connectNames(defs []parse.Definition, table naming.Table, failed bool) connect.Names {
+func connectNames(defs []parse.Definition, table naming.Table) connect.Names {
 	var envs []string
 	for _, e := range generate.Environments(defs) {
 		envs = append(envs, e.Name)
 	}
-	return connect.Names{Table: table, Environments: envs, Failed: failed}
+	return connect.Names{Table: table, Environments: envs}
 }
 
 func lambdaYAML(name string, conns string) string {
@@ -134,7 +134,7 @@ func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 			}
 		}
 	}
-	graph, ds := connect.Resolve(defs, connectNames(defs, table, len(nds) > 0))
+	graph, ds := connect.Resolve(defs, connectNames(defs, table))
 	for _, d := range ds {
 		o.diagnostics = append(o.diagnostics, render(d))
 	}
@@ -264,8 +264,8 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	if len(want.diagnostics) != 0 {
 		t.Fatalf("the success set has diagnostics: %q", want.diagnostics)
 	}
-	table, nds := apply.NameTable(defs, naming.Default{})
-	graph, _ := connect.Resolve(defs, connectNames(defs, table, len(nds) > 0))
+	table, _ := apply.NameTable(defs, naming.Default{})
+	graph, _ := connect.Resolve(defs, connectNames(defs, table))
 	archive, _ := graph.Node("archive")
 	if len(archive.In) != 3 { // thumbnailer, aaa-first, reporter
 		t.Errorf("archive is connected from %d consumers, want 3", len(archive.In))

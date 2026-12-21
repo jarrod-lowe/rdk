@@ -18,7 +18,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
-	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // Graph is the resolved set of connections. It holds a Node for every
@@ -91,28 +90,34 @@ func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
 }
 
 // Names is what resolution needs to know about physical names: the answers,
-// the environments to read them in, and whether naming went wrong. The
-// environments are passed in because the table lists only those that have a
-// name.
+// and the environments to read them in. The environments are passed in
+// because the table lists only those that have a name.
 type Names struct {
 	Table        naming.Table
 	Environments []string
-	// Failed is set when naming reported errors. Names are then missing, so
-	// the checks that read them (the size of what a consumer receives) are
-	// not run: they would add a misleading error to the real one.
-	Failed bool
 }
 
-// primary is the target's "name" input in each environment that has one.
+// primary is the target's "name" input in each environment, sorted. An
+// environment where the target has no name (naming failed for it) is an empty
+// entry, so the offer knows the list is incomplete. With no environments the
+// list is empty.
 func (n Names) primary(target string) []string {
 	var out []string
 	for _, env := range n.Environments {
-		if name, ok := n.Table.Get(env, target, "name"); ok {
-			out = append(out, name)
-		}
+		name, _ := n.Table.Get(env, target, "name")
+		out = append(out, name)
 	}
 	slices.Sort(out)
 	return out
+}
+
+// unnamed reports whether the target lacks its name in some environment. The
+// naming error already reports that, so a consumer of such a target does not
+// also warn that its size cannot be checked: the warning would only repeat it.
+// A "will exceed" or "could exceed" error is still reported, since it stands
+// without the missing name.
+func (n Names) unnamed(target string) bool {
+	return slices.Contains(n.primary(target), "")
 }
 
 // resolve is Resolve with the kind lookup passed in, so tests supply fake kinds
@@ -259,11 +264,14 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 				received = append(received, r.WithSource(l.Target))
 			}
 		}
-		var problems []schema.FieldError
-		if !pn.Failed {
-			problems = cons.CheckReceived(c.Attrs, received)
+		unnamed := false
+		for _, l := range links {
+			unnamed = unnamed || pn.unnamed(l.Target)
 		}
-		for _, fe := range problems {
+		for _, fe := range cons.CheckReceived(c.Attrs, received) {
+			if unnamed && fe.Code == diag.CodeEnvironmentSizeUnchecked {
+				continue
+			}
 			if !diag.Known(fe.Code) {
 				ds = append(ds, internal("connections", "kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary))
 				continue

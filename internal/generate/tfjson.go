@@ -29,12 +29,43 @@ const sourceKey = "source"
 // so the struct tags are the schema, not decoration.
 type tfRoot struct {
 	Terraform tfSettings            `json:"terraform"`
+	Resource  map[string]any        `json:"resource"`
 	Module    map[string]moduleCall `json:"module"`
 }
 
 // tfSettings is the `terraform` block.
 type tfSettings struct {
+	// RequiredVersion is 1.4 for `terraform workspace select -or-create`.
+	RequiredVersion   string                         `json:"required_version"`
+	Backend           map[string]map[string]string   `json:"backend"`
 	RequiredProviders map[string]providerRequirement `json:"required_providers"`
+}
+
+// localBackend keeps hand-run state under .rdk/state, outside rdk-managed/
+// (which every apply replaces) and unseen by git (.rdk/ ignores itself).
+// Terraform resolves the paths against the directory it runs in,
+// rdk-managed/terraform, hence the two levels up; each workspace's state is
+// then .rdk/state/<workspace>/terraform.tfstate. The S3 backend written by
+// bootstrap replaces this (DD-15).
+func localBackend() map[string]map[string]string {
+	return map[string]map[string]string{"local": {
+		"path":          "../../.rdk/state/default.tfstate",
+		"workspace_dir": "../../.rdk/state",
+	}}
+}
+
+// workspaceGuard is a resource whose only job is its precondition: the
+// workspace must be named for the environment whose variables file is in use,
+// or state for one environment would be written under another's name. A
+// precondition fails the plan; a check block would only warn.
+func workspaceGuard() map[string]any {
+	return map[string]any{"terraform_data": map[string]any{"workspace_guard": map[string]any{
+		"lifecycle": map[string]any{"precondition": map[string]any{
+			"condition": "${terraform.workspace == var.environment.name}",
+			"error_message": "The Terraform workspace must be named for the environment: select it with " +
+				"`terraform workspace select -or-create <environment>` and pass the matching -var-file=environments/<environment>.tfvars.json.",
+		}},
+	}}}
 }
 
 // providerRequirement is one entry of `required_providers`.
@@ -123,11 +154,14 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 	}
 	return tfRoot{
 		Terraform: tfSettings{
+			RequiredVersion: ">= 1.4",
+			Backend:         localBackend(),
 			RequiredProviders: map[string]providerRequirement{
 				"aws": {Source: awsProviderSource, Version: awsProviderVersion},
 			},
 		},
-		Module: modules,
+		Resource: workspaceGuard(),
+		Module:   modules,
 	}, nil
 }
 
@@ -216,6 +250,24 @@ func providersDoc() map[string]any {
 			"allowed_account_ids": []string{"${var.environment.account}"},
 		},
 	}}
+}
+
+// checkNames confirms that every Named resource has every name input it
+// declares in env. Apply stops on any naming error first, so a gap here is an
+// rdk bug; refusing is better than a variables file that deploys an empty name.
+func checkNames(defs []parse.Definition, env naming.Environment, names naming.Table) error {
+	for _, d := range defs {
+		n, ok := namedKind(d)
+		if !ok {
+			continue
+		}
+		for _, in := range n.NameInputs() {
+			if _, have := names.Get(env.Name, d.Name, in); !have {
+				return fmt.Errorf("%s: internal error: no name for input %q of %q in environment %q", d.File, in, d.Name, env.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // tfvarsDoc is one environment's variables file.

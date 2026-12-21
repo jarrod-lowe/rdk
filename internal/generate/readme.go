@@ -92,6 +92,19 @@ func escapeNewlines(s string) string {
 	return strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
 }
 
+// escapeMarkdown backslash-escapes what would start emphasis, code, a link or
+// HTML in prose the author wrote, so it reads as plain text in the README.
+func escapeMarkdown(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune("\\`*_[]<>", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // codeSpan renders s as an inline Markdown code span. The fence is one
 // backtick longer than the longest run inside s, and s is padded with a space
 // when it starts or ends with a backtick, so any text is shown literally.
@@ -133,7 +146,7 @@ func environmentsSection(defs []parse.Definition) string {
 	}
 	for _, e := range envs {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n- Type: %s\n- Account: %s\n- Region: %s\n- Description: %s\n",
-			e.Name, e.Type, codeSpan(e.Account), codeSpan(e.Region), escapeNewlines(description[e.Name])))
+			e.Name, e.Type, codeSpan(e.Account), codeSpan(e.Region), escapeNewlines(escapeMarkdown(description[e.Name]))))
 	}
 	return b.String()
 }
@@ -183,6 +196,10 @@ func deploySection(defs []parse.Definition) string {
 	b.WriteString("Until the generated pipeline exists, deploy each environment yourself from\n")
 	b.WriteString("`rdk-managed/terraform`, after building any Lambdas as above. Use\n")
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
+	b.WriteString("Terraform keeps its state under `.rdk/state/` at the repository root, outside\n")
+	b.WriteString("`rdk-managed/` (so `rdk apply` never deletes it) and out of git. Each environment\n")
+	b.WriteString("is a workspace named for it, and the plan fails in any other. An S3 backend\n")
+	b.WriteString("replaces this once bootstrap exists.\n\n")
 	b.WriteString("```sh\nterraform init\n")
 	for _, e := range envs {
 		b.WriteString(fmt.Sprintf("\n# %s\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name))
