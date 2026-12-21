@@ -49,12 +49,19 @@ type CodeGen interface {
 // kind adds connections without touching any consumer.
 //
 // Effects takes the connection's target name, the target's own validated
-// attrs, and the connection's validated settings (defaults applied). Values
-// the target only knows at apply time are offer.RefTo references, not strings.
+// attrs, the connection's validated settings (defaults applied), and the
+// consumer's capabilities. Values the target only knows at apply time are
+// offer.RefTo references, not strings.
+//
+// Contract: Effects returns only effects the consumer can receive. The
+// resolver first checks Offer().Requires against the consumer (reporting
+// connection-capability-missing), so Effects may assume those are present;
+// optional capabilities it must test with offer.Has and otherwise emit
+// nothing. A returned effect whose Needs() the consumer lacks is an rdk bug.
 type Offerer interface {
 	Kind
 	Offer() offer.Offer
-	Effects(target string, targetAttrs, settings map[string]any) ([]offer.Effect, error)
+	Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)
 }
 
 // Consumer is an optional capability of a kind: it declares connections to

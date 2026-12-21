@@ -39,7 +39,7 @@ type fakeOfferer struct {
 func (f fakeOfferer) Name() string        { return f.name }
 func (f fakeOfferer) Schema() schema.Kind { return schema.Kind{Name: f.name} }
 func (f fakeOfferer) Offer() offer.Offer  { return f.offer }
-func (f fakeOfferer) Effects(string, map[string]any, map[string]any) ([]offer.Effect, error) {
+func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []offer.Capability) ([]offer.Effect, error) {
 	return nil, nil
 }
 
@@ -48,6 +48,7 @@ func TestOfferProblemsDetectsGaps(t *testing.T) {
 	cases := map[string]offer.Offer{
 		"no example":     {Description: "x", Settings: []schema.Field{{Name: "a", Description: "d"}}},
 		"no description": {Description: "x", Settings: []schema.Field{{Name: "a", Example: "e"}}},
+		"bad requires":   {Description: "x", Requires: []offer.Capability{"nope"}},
 		"duplicate name": {Description: "x", Settings: []schema.Field{good, good}},
 	}
 	for name, o := range cases {

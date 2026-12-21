@@ -43,8 +43,9 @@
 - [x] **Step 1: Write the failing tests.**
   - `offer.Offer` holds `Description string` and `Settings []schema.Field`. A test over every registered `Offerer` checks that each setting has a description and an example, and that each setting's name is unique (DD-13).
   - `offer.Capability` is a closed set: `Principal` and `KeyValue`. Unknown values are impossible to construct from outside the package, or rejected by a `Valid()` method.
-  - `offer.Effect` is a tagged value with exactly one member set: `IdentityPolicy{Effect, Actions, Resources}` or `KeyValue{Key, Value, MaxLen}`. Resources and Value are `[]offer.Value`/`offer.Value`, where a `Value` is either a literal string or a `Ref{Output, Suffix}` (for example `Ref{Output: "arn", Suffix: "/*"}`). Each effect records the capability it needs (`IdentityPolicy` needs `Principal`, `KeyValue` needs `KeyValue`).
-  - `kind.Offerer`: `Offer() offer.Offer` and `Effects(target string, targetAttrs, settings map[string]any) ([]offer.Effect, error)`. `kind.Consumer`: `Capabilities() []offer.Capability`, `KeyValueLimit() int` (bytes; 0 means no limit), and `ConnectionInputs(effects []offer.Rendered) (map[string]any, error)`. `offer.Rendered` is an effect whose `Ref`s are already rendered to Terraform strings (see Task 3), so `kind` never imports `connect`.
+  - `offer.Effect` is a tagged value with exactly one member set: `IdentityPolicy{Effect, Actions, Resources}` or `KeyValuePair{Key, Value, MaxLen}` (not `KeyValue`, which is the capability). Resources and Value are `[]offer.Value`/`offer.Value`, where a `Value` is either a literal string (`offer.Literal`) or a reference built with `offer.RefTo(output, suffix)` (for example `RefTo("arn", "/*")`). Each effect reports the capability it needs through `Needs()` (an identity policy needs `Principal`, a key-value pair needs `KeyValue`).
+  - `offer.Offer` has `Requires []Capability`: the capabilities a consumer must have for the offer to mean anything. Other capabilities are optional. `Validate` rejects an invalid or duplicated entry. `offer.Has(caps, c)` is the shared membership test.
+  - `kind.Offerer`: `Offer() offer.Offer` and `Effects(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error)`. The offer returns only effects the consumer can receive. `kind.Consumer`: `Capabilities() []offer.Capability`, `KeyValueLimit() int` (bytes; 0 means no limit), and `ConnectionInputs(effects []offer.Rendered) (map[string]any, error)`. `offer.Rendered` is an effect whose `Ref`s are already rendered to Terraform strings (see Task 3), so `kind` never imports `connect`.
   - A kind implementing neither is unaffected: `s3-bucket` today, `config`.
 - [x] **Step 2: Run them and confirm they fail.**
 - [x] **Step 3: Implement.** No behaviour beyond the types and interfaces. Document each type with why it exists.
@@ -80,7 +81,8 @@
   - `Resolve(defs)` returns a `Graph` and diagnostics. Each diagnostic names the consumer's file and the field path.
   - An unknown target gives `connection-target-unknown`, listing the nearest resource names in the hint.
   - A target whose kind is not an `Offerer` gives `connection-target-no-offer`, naming its kind.
-  - A consumer lacking a capability an effect needs gives `connection-capability-missing`, naming the capability and both kinds.
+  - A consumer lacking a capability in the offer's `Requires` gives `connection-capability-missing`, naming the capability and both kinds. This is checked before `Effects` is called, and `Effects` receives the consumer's capabilities.
+  - A returned effect whose `Needs()` the consumer lacks is an rdk bug in the offer, reported as `CodeInternal`.
   - Settings are validated against the offer with the exported parse helper. Defaults come from the offer's fields and are applied before `Effects` is called.
   - Each entry's `Ref`s are rendered against the target's module label: `Ref{Output: "arn", Suffix: "/*"}` on target `photos` becomes `${module.photos.arn}/*`. Rendering is the only place that knows the label format.
   - Two connections producing the same key-value key give `connection-key-collision`, naming both targets.
@@ -99,11 +101,12 @@
 **Files:** `internal/kind/s3bucket/` (Go, `module/outputs.tf`, tests), `internal/kind/lambda/` (Go, `module/*.tf`, tests).
 
 - [ ] **Step 1: Write the failing tests.**
-  - **S3 offer:** one setting, `profile`, with choices `read-only`, `write-only` and `read-write`, default `read-write`, and a description and example. `Effects` returns, per the spec's table:
+  - **S3 offer:** `Requires` is `Principal`. One setting, `profile`, with choices `read-only`, `write-only` and `read-write`, default `read-write`, and a description and example. `Effects` returns, per the spec's table:
     - `read-only`: `s3:GetObject` on `Ref{arn, "/*"}`, and `s3:ListBucket` on `Ref{arn}`;
     - `write-only`: `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on `Ref{arn, "/*"}`;
     - `read-write`: all of the above;
     - for every profile, key-value `<TARGET>_BUCKET_NAME` (`Ref{name}`, max length 63) and `<TARGET>_BUCKET_ARN` (`Ref{arn}`, max length 76), where `<TARGET>` is the target's name upper-cased with `-` turned into `_`.
+  - Key-value pairs are emitted only when the consumer has `KeyValue`; a test passes a consumer with only `Principal` and expects policies and no pairs, and another passes both.
   - Statements use one statement per resource shape, so the output is stable and readable: the object actions in one, `s3:ListBucket` in another.
   - **S3 module:** gains an output `name` (the bucket name). Keep `id` for compatibility within the module.
   - **Lambda consumer:** `Capabilities()` is `Principal` and `KeyValue`; `KeyValueLimit()` is 4096. `ConnectionInputs` returns `policy_statements` (a list of `{ effect, actions, resources }`) and `connection_values` (a map), or neither when there are no effects. A clash with an input `ModuleCall` already sets is an error.

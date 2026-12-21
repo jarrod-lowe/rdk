@@ -18,7 +18,12 @@ import (
 // that the schema can be read without computing anything.
 type Offer struct {
 	Description string
-	Settings    []schema.Field
+	// Requires lists the capabilities a consumer must have for this offer to
+	// mean anything. Capabilities not listed are optional: an offer that
+	// supports key-value data but does not require it simply emits none for a
+	// consumer that cannot receive it.
+	Requires []Capability
+	Settings []schema.Field
 }
 
 // Validate reports the first way the offer is unfinished: a missing
@@ -26,6 +31,16 @@ type Offer struct {
 func (o Offer) Validate() error {
 	if o.Description == "" {
 		return errors.New("offer has no description")
+	}
+	var reqs []Capability
+	for _, c := range o.Requires {
+		if err := c.Valid(); err != nil {
+			return fmt.Errorf("requires: %w", err)
+		}
+		if Has(reqs, c) {
+			return fmt.Errorf("requires: duplicate capability %q", string(c))
+		}
+		reqs = append(reqs, c)
 	}
 	seen := map[string]bool{}
 	for _, f := range o.Settings {
@@ -42,6 +57,16 @@ func (o Offer) Validate() error {
 		seen[f.Name] = true
 	}
 	return nil
+}
+
+// Has reports whether caps includes c.
+func Has(caps []Capability, c Capability) bool {
+	for _, x := range caps {
+		if x == c {
+			return true
+		}
+	}
+	return false
 }
 
 // Capability is something a consumer kind can receive. It is a closed set

@@ -70,13 +70,19 @@ Rules, all checked at parse time with diagnostics that name the file and field:
 ```text
 target kind                       consumer kind
   Offer                             Capabilities
-    Settings  (schema.Field list)     principal       an IAM principal (role ARN)
-    Effects(settings, consumer)       key-value data  short string pairs
+    Requires  (capabilities)          principal       an IAM principal (role ARN)
+    Settings  (schema.Field list)     key-value data  short string pairs
+    Effects(settings, consumer)
       → []Effect                    (more later: event source, network, …)
 ```
 
-An offer's `Effects` gets the entry's settings and the consumer's capabilities,
-and returns effects. Each effect names which side it lands on and what it is:
+An offer declares the capabilities a consumer must have for it to mean anything
+(`Requires`; the S3 offer requires a principal). A consumer lacking one is
+`connection-capability-missing`. Other capabilities are optional: a consumer
+with no key-value data, such as a future CloudFront distribution, simply
+receives none. An offer's `Effects` gets the entry's settings and the
+consumer's capabilities, and returns only effects that consumer can receive. A
+returned effect needing a capability the consumer lacks is an rdk bug. Each effect names which side it lands on and what it is:
 
 | Effect | Lands on | Needs | Becomes |
 | --- | --- | --- | --- |

@@ -131,3 +131,34 @@ func TestOfferValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestOfferRequires(t *testing.T) {
+	ok := schema.Field{Name: "profile", Description: "d", Example: "e"}
+	good := Offer{Description: "x", Requires: []Capability{Principal}, Settings: []schema.Field{ok}}
+	if err := good.Validate(); err != nil {
+		t.Errorf("good: %v", err)
+	}
+	bad := map[string][]Capability{
+		"invalid":   {"network"},
+		"duplicate": {Principal, Principal},
+	}
+	for name, req := range bad {
+		o := Offer{Description: "x", Requires: req, Settings: []schema.Field{ok}}
+		if err := o.Validate(); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+}
+
+func TestHas(t *testing.T) {
+	caps := []Capability{Principal}
+	if !Has(caps, Principal) {
+		t.Error("Has(Principal) = false")
+	}
+	if Has(caps, KeyValue) {
+		t.Error("Has(KeyValue) = true")
+	}
+	if Has(nil, Principal) {
+		t.Error("Has(nil) = true")
+	}
+}
