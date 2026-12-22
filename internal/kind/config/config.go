@@ -80,7 +80,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "repository", Type: schema.StringType, MaxLen: MaxOwnerLen + 1 + 100,
 				Pattern:     repositoryPattern,
 				PatternHint: "a GitHub owner and repository name joined by a slash, such as acme-org/acme",
-				Description: "The GitHub repository that deploys this project, as owner/name. The deployment roles' trust policies name it, so it is required once an environment exists. rdk init fills it in from the git remote when that is a GitHub URL.",
+				Description: "The GitHub repository that deploys this project, as owner/name. The deployment roles' trust policies name it, so it is required once an environment exists. It must match GitHub's capitalisation exactly: GitHub puts the repository's real case in the token it presents, and the trust policy compares it case-sensitively. rdk init fills it in from the git remote when that is a GitHub URL.",
 				Example:     "acme-org/acme"},
 			{Name: "state", Type: schema.ObjectType,
 				Description: "Where Terraform state lives. Every setting has a default, so the block can be left out.",
@@ -89,7 +89,7 @@ func (Kind) Schema() schema.Kind {
 					{Name: "prefix", Type: schema.IdentifierType, Default: DefaultStatePrefix,
 						Description: "The start of the state bucket's name, a resource name. The bucket is <prefix>-<account>-<region>-an, which must fit in 63 characters, so a longer prefix may not fit in every region.",
 						Example:     "rdk-terraform-state"},
-					{Name: "profile", Type: schema.StringType, Choices: []string{"standard"}, Default: "standard",
+					{Name: "profile", Type: schema.StringType, Choices: []string{DefaultStateProfile}, Default: DefaultStateProfile,
 						Description: "How the state bucket is configured. standard is versioned and encrypted with public access blocked, and expires old versions after 90 days.",
 						Example:     "standard"},
 				}},
@@ -128,4 +128,18 @@ func StatePrefix(attrs map[string]any) string {
 		return p
 	}
 	return DefaultStatePrefix
+}
+
+// DefaultStateProfile is the state bucket's profile when config does not set
+// one. It is the schema's default and the one place it is spelt.
+const DefaultStateProfile = "standard"
+
+// StateProfile returns the validated config attrs' state bucket profile, with
+// the same default handling as StatePrefix.
+func StateProfile(attrs map[string]any) string {
+	state, _ := attrs["state"].(map[string]any)
+	if p, ok := state["profile"].(string); ok && p != "" {
+		return p
+	}
+	return DefaultStateProfile
 }

@@ -120,6 +120,17 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 - stage
   - bucket: ` + "`demo-stage-photos-123456789012`" + `
 
+### rdk
+
+- dev
+  - plan role: ` + "`demo-dev-rdk-plan`" + `
+  - apply role: ` + "`demo-dev-rdk-apply`" + `
+  - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
+- stage
+  - plan role: ` + "`demo-stage-rdk-plan`" + `
+  - apply role: ` + "`demo-stage-rdk-apply`" + `
+  - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
+
 ### thumbnailer
 
 - dev
@@ -130,6 +141,15 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
   - function: ` + "`demo-stage-thumbnailer`" + `
   - execution role: ` + "`demo-stage-thumbnailer`" + `
   - log group: ` + "`/demo/stage/thumbnailer`" + `
+
+## Bootstrap
+
+Each account needs the shared Terraform state bucket and the deployment roles
+before anything can deploy to it. Someone with administrator access to the
+account runs its script once, from a reviewed branch; its README says what it
+creates:
+
+- ` + "`rdk-managed/bootstrap/123456789012/bootstrap.sh`" + `
 
 ## Deploying by hand
 
@@ -171,11 +191,14 @@ terraform apply -var-file=environments/stage.tfvars.json
 // has a name.
 func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	defs := []parse.Definition{
-		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
 		envDef("dev", "development"),
 	}
-	got := readmeFor(t, defs, naming.Table{})
-	if !strings.Contains(got, "### dev\n") || strings.Contains(got, "## Physical names") {
+	var table naming.Table
+	rdkNames(&table, "dev")
+	got := readmeFor(t, defs, table)
+	// Only rdk's own names: no resource section but rdk's.
+	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
 		t.Errorf("README:\n%s", got)
 	}
 	if !strings.Contains(got, "terraform workspace select -or-create dev") || strings.Contains(got, "No environment is defined") {

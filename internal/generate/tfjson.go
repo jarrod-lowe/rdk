@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -274,6 +275,9 @@ func checkNames(defs []parse.Definition, env naming.Environment, names naming.Ta
 func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
 	byResource := map[string]any{}
 	for _, r := range names.Resources(env.Name) {
+		if r == bootstrap.Resource {
+			continue // rdk's roles and stack are CloudFormation's, not Terraform's
+		}
 		byInput := map[string]string{}
 		for _, it := range names.Names(env.Name, r) {
 			byInput[it.Input] = it.Name

@@ -75,7 +75,8 @@ rdk-managed/bootstrap/
   222222222222/
     account.yaml          CloudFormation: state bucket(s), OIDC provider
     roles.yaml            CloudFormation: one environment's plan and apply roles
-    parameters/           one file per stack instance (region, environment, …)
+    parameters/           one file per stack instance: account-<region>.json
+                          (and account-<region>-oidc.json), roles-<env>.json
     bootstrap.sh          deploys the stacks in order; idempotent
     README.md             what it creates, who runs it, what it needs
   github.sh               (PR B) GitHub environments and protection
@@ -87,13 +88,18 @@ One stack per account and region, named by the prefix (`rdk-terraform-state`):
 it is shared by every repo, so no repo's naming policy may own its name.
 
 - **State bucket:** `BucketNamespace: account-regional`, name
-  `<prefix>-<account>-<region>-an`. Only this account can create that name.
+  `<prefix>-<account>-<region>-an`, built in the template from the prefix
+  parameter and `AWS::AccountId` and `AWS::Region`, so it can only ever be this
+  account's and this region's. Only this account can create that name.
 - **Profile `standard` version 1:** versioning on; SSE-S3 encryption; all public
   access blocked; a bucket policy denying non-TLS requests; noncurrent object
-  versions expire after 90 days; tag `rdk:state-profile = standard@1`.
+  versions expire after 90 days; tag `rdk:state-profile = standard@1`. The bucket
+  policy also holds the cross-project write guard (see the roles stack).
 - **OIDC provider** for `https://token.actions.githubusercontent.com`, created
   only when the parameter `CreateOIDCProvider` is `true` (CloudFormation cannot
-  look one up). `DeletionPolicy: Retain`: other repos depend on it.
+  look one up). `DeletionPolicy: Retain`: other repos depend on it. No
+  thumbprint is given: `ThumbprintList` is optional, and AWS verifies GitHub's
+  certificate against its own trusted authorities.
 - The bucket also has `DeletionPolicy: Retain`, and `bootstrap.sh` turns on
   termination protection for the stack.
 - **Outputs:** bucket name, profile, profile version, OIDC provider ARN.
@@ -109,28 +115,58 @@ resource name, so no definition can take it.
 
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
-| plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read of this environment's state file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock) |
-| apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing its policy, and writing any state path but this repo's |
+| plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
+| apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy, and changing the tags on rdk's two roles |
 
-Both also require `aud = sts.amazonaws.com`. The apply role may change the state
-bucket's configuration, which is how the pipeline's state job upgrades a
-profile. The plan role can read every account resource, as `terraform plan`
-needs; the only object it can write or delete is its own environment's lock
-file. Tag-based limits on the apply role are backlog (see below).
+Both also require `aud = sts.amazonaws.com`, compared with `StringEquals`
+against the repository **exactly as configured**: GitHub puts the repository's
+real capitalisation in the token and IAM compares it case-sensitively, so the
+`repository` field's description and the generated README say it must match
+GitHub's capitalisation. Both roles carry the tags `rdk:project` and
+`rdk:environment`. The role policies are YAML policy documents in the template.
+
+Writes to another project's state are stopped by the **bucket policy**, not
+the role: an identity policy cannot say "every object but this prefix" without
+also denying every other bucket in the account. The profile's bucket policy
+denies `PutObject`, `DeleteObject` and `DeleteObjectVersion` to any principal
+tagged `rdk:project`, with `NotResource` the bucket's `<that project>/*` (the
+tag as a policy variable); the apply role cannot change its own tags. This is a
+guardrail against mistakes, not a boundary against a repo that can run
+arbitrary code as an administrator (it could create an untagged role).
+
+The apply role may change the state bucket's configuration, which is how the
+pipeline's state job upgrades a profile, except its policy: a profile version
+that changes the bucket policy therefore cannot be applied by the pipeline's
+apply role and needs a person running `bootstrap.sh` (PR B must decide whether
+the state job uses another path). The plan role can read every account
+resource, as `terraform plan` needs, and with `ReadOnlyAccess` can read other
+projects' state too; the only object it can write or delete is its own
+environment's lock file. Tag-based limits on the apply role are backlog (see
+below).
 
 ### `bootstrap.sh`
 
 Run by a person with admin credentials for the account, from a branch whose diff
 they have reviewed. For each region the account's environments use:
 
-1. Find the account's OIDC provider; set `CreateOIDCProvider` accordingly.
-2. Deploy the account stack if it is missing. If it exists, read its profile
-   tag: a different name is an error; an older version is upgraded; a newer one
+1. Find the account's OIDC provider; choose `CreateOIDCProvider` accordingly
+   (a provider this stack already created stays in it). The CLI reads a
+   parameters file only when it is the sole `--parameter-overrides` value, so
+   rdk writes two files, `account-<region>.json` and `account-<region>-oidc.json`,
+   and the script picks one.
+2. Deploy the account stack if it is missing. If it exists, read the **bucket's**
+   `rdk:state-profile` tag (what a person would change by hand): a missing tag
+   or a different name is an error; an older version is upgraded; a newer one
    is left alone with a note. Never downgrade.
 3. Turn on termination protection.
 
-Then, for each environment in the account, deploy its roles stack. Every step is
-idempotent; a second run changes nothing.
+Then, for each environment in the account, deploy its roles stack with
+`aws cloudformation deploy`. Every step is idempotent; a second run changes
+nothing. The script checks first that the caller's account is this directory's.
+Names and the pseudo-resource: rdk's own names (`plan`, `apply` and `bootstrap`
+qualifiers of the resource `rdk`) go through the same naming run and clash check
+as resources, so a resource `rdk-plan` clashes with the plan role and is
+reported as `name-clash`.
 
 ### Terraform state
 

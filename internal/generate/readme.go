@@ -183,6 +183,30 @@ func namesSection(defs []parse.Definition, names naming.Table) string {
 	return b.String()
 }
 
+// bootstrapSection tells the reader that each account needs preparing before
+// anything deploys to it, and where the script is. Empty when there are no
+// environments, since no bootstrap is written then.
+func bootstrapSection(defs []parse.Definition) string {
+	envs := Environments(defs)
+	if len(envs) == 0 {
+		return ""
+	}
+	accounts := map[string]bool{}
+	for _, e := range envs {
+		accounts[e.Account] = true
+	}
+	var b strings.Builder
+	b.WriteString("\n## Bootstrap\n\n")
+	b.WriteString("Each account needs the shared Terraform state bucket and the deployment roles\n")
+	b.WriteString("before anything can deploy to it. Someone with administrator access to the\n")
+	b.WriteString("account runs its script once, from a reviewed branch; its README says what it\n")
+	b.WriteString("creates:\n\n")
+	for _, a := range slices.Sorted(maps.Keys(accounts)) {
+		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/bootstrap.sh`\n", a))
+	}
+	return b.String()
+}
+
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.

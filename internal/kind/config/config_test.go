@@ -104,3 +104,24 @@ func TestSchemaIsDocumented(t *testing.T) {
 		}
 	}
 }
+
+func TestStateProfileDefaultsAndReadsTheSetting(t *testing.T) {
+	if got := config.StateProfile(map[string]any{}); got != "standard" {
+		t.Errorf("default = %q", got)
+	}
+	if got := config.StateProfile(map[string]any{"state": map[string]any{"profile": "standard"}}); got != "standard" {
+		t.Errorf("set = %q", got)
+	}
+}
+
+func TestRepositoryDescriptionWarnsAboutCapitalisation(t *testing.T) {
+	for _, f := range config.New().Schema().Fields {
+		if f.Name == "repository" {
+			if !strings.Contains(f.Description, "capitalisation") {
+				t.Errorf("description = %q", f.Description)
+			}
+			return
+		}
+	}
+	t.Fatal("no repository field")
+}

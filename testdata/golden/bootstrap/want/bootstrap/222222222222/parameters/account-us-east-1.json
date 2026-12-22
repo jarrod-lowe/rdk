@@ -1,0 +1,10 @@
+[
+  {
+    "ParameterKey": "CreateOIDCProvider",
+    "ParameterValue": "false"
+  },
+  {
+    "ParameterKey": "StatePrefix",
+    "ParameterValue": "rdk-terraform-state"
+  }
+]

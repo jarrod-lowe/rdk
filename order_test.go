@@ -240,8 +240,13 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	files["ingest.yaml"] = lambdaYAML("ingest", "  photos: [{ profile: write-only }]\n  uploads: [{}]\n")
 	files["reporter.yaml"] = lambdaYAML("reporter", "  archive: [{ profile: read-only }]\n  uploads: [{ profile: read-only }]\n")
 	files["uploads.yaml"] = bucketYAML("uploads")
+	// Environments need a repository: the roles' trust policies name it.
+	files["config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\n"
 	files["dev.yaml"] = envYAML("dev", "development", "123456789012")
 	files["stage.yaml"] = envYAML("stage", "stage", "123456789012")
+	// A third environment in another account and region, so bootstrap has
+	// two directories, and two regions' parameters, to keep in order.
+	files["prod.yaml"] = "kind: environment\nname: prod\ndescription: prod\ntype: production\naccount: \"210987654321\"\nregion: us-east-1\nreviewers: [acme-org/platform]\n"
 	defs := parseSet(t, files)
 
 	want := assertOrderIndependent(t, defs, true)
@@ -257,6 +262,21 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 		if !strings.Contains(f, `"zzz-bucket"`) || !strings.Contains(f, `"log_group_name"`) {
 			t.Errorf("the %s variables file is missing or lacks names:\n%s", env, f)
 		}
+	}
+
+	// Bootstrap is built from the same shuffled definitions; the comparison
+	// above covers every file, so check that it is really there.
+	for _, f := range []string{
+		"123456789012/account.yaml", "123456789012/roles.yaml", "123456789012/bootstrap.sh", "123456789012/README.md",
+		"123456789012/parameters/account-ap-southeast-2.json", "123456789012/parameters/roles-dev.json", "123456789012/parameters/roles-stage.json",
+		"210987654321/bootstrap.sh", "210987654321/parameters/roles-prod.json", "210987654321/parameters/account-us-east-1-oidc.json",
+	} {
+		if _, ok := want.files["rdk-managed/bootstrap/"+f]; !ok {
+			t.Errorf("no bootstrap file %s", f)
+		}
+	}
+	if !strings.Contains(want.files["rdk-managed/bootstrap/123456789012/bootstrap.sh"], "roles_stack ap-southeast-2 dev demo-dev-rdk-bootstrap\nroles_stack ap-southeast-2 stage demo-stage-rdk-bootstrap\n") {
+		t.Error("the script does not deploy dev then stage")
 	}
 
 	// The set must really exercise what it claims to: if these stop holding
@@ -319,9 +339,11 @@ func TestNamingErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 		"eu-photos.yaml": bucketYAML("eu-photos"),
 		"photos.yaml":    bucketYAML("photos"),
 		// 40 characters: fits in dev (62) and not in sandbox (66) or dev-eu (65).
-		"long.yaml":  bucketYAML(strings.Repeat("x", 40)),
-		"fine.yaml":  lambdaYAML("fine", ""),
-		"other.yaml": bucketYAML("other"),
+		"long.yaml": bucketYAML(strings.Repeat("x", 40)),
+		"fine.yaml": lambdaYAML("fine", ""),
+		// Its execution role, demo-dev-rdk-plan, is rdk's own plan role.
+		"rdk-plan.yaml": lambdaYAML("rdk-plan", ""),
+		"other.yaml":    bucketYAML("other"),
 	}
 	defs := parseSet(t, files)
 	want := assertOrderIndependent(t, defs, false)
@@ -331,7 +353,10 @@ func TestNamingErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 			t.Errorf("the error set produces no %s diagnostic:\n%s", code, joined)
 		}
 	}
-	if len(want.nameDiags) < 3 {
+	if !strings.Contains(joined, "the plan role that rdk deploys with") {
+		t.Errorf("a clash with rdk's own role is not reported:\n%s", joined)
+	}
+	if len(want.nameDiags) < 4 {
 		t.Errorf("only %d naming diagnostics, want at least 3:\n%s", len(want.nameDiags), joined)
 	}
 }

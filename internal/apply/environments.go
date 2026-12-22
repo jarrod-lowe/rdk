@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
@@ -30,13 +31,6 @@ func noEnvironments() diag.Diagnostic {
 
 // maxBucketNameLen is S3's limit on a bucket name.
 const maxBucketNameLen = 63
-
-// stateBucketName is how the state bucket is named: <prefix>-<account>-
-// <region>-an, the "-an" marking the account regional namespace. It is the
-// one place the shape is written down for the length check.
-func stateBucketName(prefix, account, region string) string {
-	return prefix + "-" + account + "-" + region + "-an"
-}
 
 // checkDeployment reports what the deployment settings need of the
 // definitions together, which no single definition can know: a repository once
@@ -91,7 +85,7 @@ func checkDeployment(defs []parse.Definition) []diag.Diagnostic {
 		b.envs = append(b.envs, env.Name)
 	}
 	for _, b := range buckets {
-		name := stateBucketName(prefix, b.account, b.region)
+		name := bootstrap.StateBucketName(prefix, b.account, b.region)
 		if len(name) <= maxBucketNameLen {
 			continue
 		}

@@ -32,6 +32,17 @@ directory holds the program's source files, and is generated too.
 - stage
   - bucket: `demo-stage-photos-123456789012`
 
+### rdk
+
+- dev
+  - plan role: `demo-dev-rdk-plan`
+  - apply role: `demo-dev-rdk-apply`
+  - bootstrap stack: `demo-dev-rdk-bootstrap`
+- stage
+  - plan role: `demo-stage-rdk-plan`
+  - apply role: `demo-stage-rdk-apply`
+  - bootstrap stack: `demo-stage-rdk-bootstrap`
+
 ### thumbnailer
 
 - dev
@@ -42,6 +53,15 @@ directory holds the program's source files, and is generated too.
   - function: `demo-stage-thumbnailer`
   - execution role: `demo-stage-thumbnailer`
   - log group: `/demo/stage/thumbnailer`
+
+## Bootstrap
+
+Each account needs the shared Terraform state bucket and the deployment roles
+before anything can deploy to it. Someone with administrator access to the
+account runs its script once, from a reviewed branch; its README says what it
+creates:
+
+- `rdk-managed/bootstrap/123456789012/bootstrap.sh`
 
 ## Deploying by hand
 

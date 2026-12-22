@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -44,12 +45,15 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 		return table, nil
 	}
 	var project string
-	files := map[string]string{} // resource name -> file
+	// files maps a name to the definition's file. "rdk" is no definition: its
+	// names are rdk's own, so it maps to the config that supplies the project.
+	files := map[string]string{}
 	var resources []parse.Definition
 	for _, d := range defs {
 		switch d.Kind {
 		case "config":
 			project, _ = d.Attrs["name"].(string)
+			files[bootstrap.Resource] = d.File
 		case "environment":
 		default:
 			resources = append(resources, d)
@@ -111,6 +115,10 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 				table.Set(env.Name, d.Name, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
 			}
 		}
+		// rdk's own roles and stack, in the same run and the same checks as
+		// every resource: a user resource that happens to be named like one
+		// (rdk-plan, in the right environment) is found as the clash it is.
+		answers = append(answers, nameBootstrap(namer, project, env, files[bootstrap.Resource], &table, &ds, internal)...)
 	}
 
 	reported := map[naming.Clash]bool{}
@@ -134,6 +142,44 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 		return strings.Compare(a.File+"\x00"+a.Code+"\x00"+a.Summary, b.File+"\x00"+b.Code+"\x00"+b.Summary)
 	})
 	return table, ds
+}
+
+// nameBootstrap asks for rdk's own names in env and returns the answers for the
+// re-check. file is where a problem is reported: the config, since the names
+// come from the project and environment names and not from a definition of
+// their own.
+func nameBootstrap(namer naming.Namer, project string, env naming.Environment, file string, table *naming.Table, ds *[]diag.Diagnostic, internal func(file, format string, args ...any)) []answered {
+	needs, err := bootstrap.Needs(env)
+	if err != nil {
+		internal(file, "rdk cannot describe the names its own roles need in environment %q: %v", env.Name, err)
+		return nil
+	}
+	var out []answered
+	for order, need := range needs {
+		req := naming.NameRequest{
+			Data:      naming.NameData{Project: project, Environment: env, Resource: bootstrap.Resource, Qualifier: need.Qualifier},
+			Shape:     need.Shape,
+			Namespace: need.Namespace,
+			Tag:       need.Label,
+		}
+		name, err := namer.Name(req)
+		if err != nil {
+			nd := notPossible(parse.Definition{Name: bootstrap.Resource, File: file}, env, need, err)
+			// The generic hint tells the author to shorten a resource name
+			// they do not have.
+			nd.Summary = fmt.Sprintf("environment %q: cannot name the %s that rdk deploys with: %v", env.Name, need.Label, err)
+			nd.Hint = "shorten the project name or the environment name"
+			*ds = append(*ds, nd)
+			continue
+		}
+		if err := naming.Check(need.Shape, name); err != nil {
+			internal(file, "naming policy returned %q for the %s in environment %q, which breaks its shape: %v", name, need.Label, env.Name, err)
+			continue
+		}
+		out = append(out, answered{req, name})
+		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
+	}
+	return out
 }
 
 // notPossible turns a policy error into name-not-possible, with the numbers
@@ -163,15 +209,30 @@ func notPossible(d parse.Definition, env naming.Environment, need naming.Need, e
 	return nd
 }
 
+// where says which file a clash side comes from; rdk's own names have none.
+func where(resource string, files map[string]string) string {
+	if resource == bootstrap.Resource {
+		return "rdk's own names"
+	}
+	return files[resource]
+}
+
 // clashDiagnostic describes a clash. forceInternal is for a clash the policy
 // failed to report, which is internal whoever it is between.
 func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceInternal bool) diag.Diagnostic {
 	side := func(s naming.Side) string {
+		if s.Data.Resource == bootstrap.Resource {
+			return fmt.Sprintf("the %s that rdk deploys with in environment %q", s.Tag, s.Data.Environment.Name)
+		}
 		return fmt.Sprintf("the %s of %q in environment %q", s.Tag, s.Data.Resource, s.Data.Environment.Name)
 	}
 	both := fmt.Sprintf("%s and %s are both named %q", side(c.A), side(c.B), c.Name)
 	sameDefinition := c.A.Data.Resource == c.B.Data.Resource && c.A.Data.Environment.Name == c.B.Data.Environment.Name
 	file := files[c.A.Data.Resource]
+	if c.A.Data.Resource == bootstrap.Resource && !sameDefinition {
+		// rdk's side has no file of its own; the author's is the one to fix.
+		file = files[c.B.Data.Resource]
+	}
 	switch {
 	case forceInternal:
 		return diag.Diagnostic{Code: diag.CodeInternal, File: file, Field: "name",
@@ -186,7 +247,7 @@ func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceI
 		File:  file,
 		Field: "name",
 		Summary: fmt.Sprintf("%s (%s and %s; the same name in the same namespace is refused by the provider)", both,
-			files[c.A.Data.Resource], files[c.B.Data.Resource]),
+			where(c.A.Data.Resource, files), where(c.B.Data.Resource, files)),
 		Hint: "rename one of the resources or environments; the default policy joins names with dashes, so for example environment prod with resource eu-api matches environment prod-eu with resource api",
 	}
 }

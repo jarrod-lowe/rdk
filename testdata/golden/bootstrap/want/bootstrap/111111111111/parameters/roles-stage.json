@@ -1,0 +1,26 @@
+[
+  {
+    "ParameterKey": "ApplyRoleName",
+    "ParameterValue": "acme-stage-rdk-apply"
+  },
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "stage"
+  },
+  {
+    "ParameterKey": "PlanRoleName",
+    "ParameterValue": "acme-stage-rdk-plan"
+  },
+  {
+    "ParameterKey": "Project",
+    "ParameterValue": "acme"
+  },
+  {
+    "ParameterKey": "Repository",
+    "ParameterValue": "Acme-Org/acme"
+  },
+  {
+    "ParameterKey": "StateBucket",
+    "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"
+  }
+]

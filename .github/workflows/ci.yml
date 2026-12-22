@@ -25,6 +25,17 @@ jobs:
         with:
           tofu_wrapper: false
 
+      # The generated bootstrap is linted by TestShellcheck and TestCfnLint,
+      # which skip when their tool is missing; installing them here is what
+      # makes CI run them. shellcheck is preinstalled on ubuntu runners.
+      - name: Install cfn-lint
+        run: pip install cfn-lint
+
+      - name: Check the linters are present
+        run: |
+          shellcheck --version
+          cfn-lint --version
+
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)

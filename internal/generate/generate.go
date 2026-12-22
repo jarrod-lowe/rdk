@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -38,7 +40,7 @@ type Context = emit.Context
 // goes for the names table: kinds never see another environment's names.
 func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+deploySection(defs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -65,6 +67,14 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 		if err := set.JSON(repofs.Managed(path.Join("terraform/environments", env.Name+".tfvars.json")), tfvarsDoc(env, names)); err != nil {
 			return nil, err
 		}
+	}
+
+	spec, err := bootstrapSpec(defs, names)
+	if err != nil {
+		return nil, err
+	}
+	if err := bootstrap.Add(set, spec); err != nil {
+		return nil, err
 	}
 
 	// Vendor each distinct resource kind's module once. Non-resource kinds
@@ -119,6 +129,34 @@ func Environments(defs []parse.Definition) []naming.Environment {
 	}
 	slices.SortFunc(out, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// bootstrapSpec gathers what bootstrap needs from the definitions and the names
+// table. With no environments the spec has none, and bootstrap writes nothing.
+// The names must be there: the naming run asks for them with every other name,
+// so a missing one is an rdk bug and not the author's.
+func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec, error) {
+	var spec bootstrap.Spec
+	for _, d := range defs {
+		if d.Kind == "config" {
+			spec.Project, _ = d.Attrs["name"].(string)
+			spec.Repository = config.Repository(d.Attrs)
+			spec.StatePrefix = config.StatePrefix(d.Attrs)
+			spec.Profile = config.StateProfile(d.Attrs)
+		}
+	}
+	for _, env := range Environments(defs) {
+		e := bootstrap.Environment{Environment: env}
+		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &e.PlanRole, bootstrap.InputApplyRole: &e.ApplyRole, bootstrap.InputStack: &e.Stack} {
+			name, ok := names.Get(env.Name, bootstrap.Resource, input)
+			if !ok {
+				return spec, fmt.Errorf("internal error: no %s name for rdk in environment %q", input, env.Name)
+			}
+			*dst = name
+		}
+		spec.Environments = append(spec.Environments, e)
+	}
+	return spec, nil
 }
 
 // resource resolves d to its Resource kind. ok is false for a non-resource kind

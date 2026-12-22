@@ -2,6 +2,7 @@ package apply
 
 import (
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
@@ -77,11 +78,11 @@ func TestRunDoesNotWarnWithAnEnvironment(t *testing.T) {
 	}
 }
 
-// An environment adds only its own variables file: it is not a module, and
-// resources get no other file for it.
+// An environment adds only its own variables file and its account's
+// bootstrap: it is not a module, and resources get no other file for it.
 func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	without := []parse.Definition{
-		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo", "repository": "acme-org/demo"}},
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
 	}
 	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)
@@ -113,6 +114,12 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 		t.Fatalf("no variables file for dev in %d files", len(fb))
 	}
 	delete(fb, ManagedDir+"/terraform/environments/dev.tfvars.json")
+	// ...and the account's bootstrap, which an environment is what asks for.
+	for p := range fb {
+		if strings.HasPrefix(p, ManagedDir+"/bootstrap/") {
+			delete(fb, p)
+		}
+	}
 	// The README describes environments, so it differs too.
 	delete(fa, ManagedDir+"/README.md")
 	delete(fb, ManagedDir+"/README.md")
