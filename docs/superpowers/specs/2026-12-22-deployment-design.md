@@ -269,9 +269,16 @@ workspace and apply with the variables file, using their own credentials.
 ## The pipeline (PR B)
 
 `.github/workflows/rdk.yml`, an rdk-owned file outside the managed dir (DD-14).
+It is a static skeleton, byte-identical for every repository: triggers, per-job
+permissions, the job graph, concurrency, and `environment: ${{ matrix.env }}`
+on the apply jobs. A `setup` job reads `rdk-managed/pipeline/environments.json`
+and outputs the matrices; every working step is a composite action in
+`rdk-managed/pipeline/actions/<name>/`, used as
+`uses: ./rdk-managed/pipeline/actions/<name>`.
 
 ```text
 pull request
+  setup         read environments.json → matrices (all; dev+stage; production)
   check         install pinned rdk; rdk apply; fail if git shows changes
   build         go run ./rdk-managed/build → artifact
   plan/<env>    every environment, plan role: bootstrap check, then plan;
@@ -286,6 +293,19 @@ merge to main
 
 **Decided 2026-12-22 (PR B):**
 
+- **A static workflow; the pipeline lives in `rdk-managed/`.** A test showed
+  GitHub does not run a symlinked workflow file (run 51161796731 failed with
+  "workflow file issue" and no jobs), and reusable workflows called with
+  `uses: ./…` must also live in `.github/workflows`; so the workflow is a real
+  file, written once and identical everywhere. The environments, roles and
+  state buckets are in the generated `environments.json`; the actions and
+  helper scripts are in `rdk-managed/pipeline/`. Jobs whose matrix is empty
+  are skipped with `if:`, as GitHub fails a job with an empty matrix. Adding or
+  changing an environment changes only `rdk-managed/`; the workflow changes
+  only when rdk changes the skeleton. A pull request's run uses the PR
+  branch's actions, so a PR can change what its own plan job runs; the plan
+  role is read-only and trusts only pull requests, which bounds it, and this
+  adds no risk beyond any repository's.
 - **The bootstrap check is a step, not a job.** It runs at the start of each
   plan and apply job with that job's credentials. A separate per-account job
   has no role to use on `main`: the plan role trusts only pull requests, and an
