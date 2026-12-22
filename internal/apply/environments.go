@@ -63,6 +63,17 @@ func checkDeployment(defs []parse.Definition) []diag.Diagnostic {
 		})
 	}
 	prefix := config.StatePrefix(cfg.Attrs)
+	for _, r := range bootstrap.ReservedBucketPrefixes {
+		if strings.HasPrefix(prefix, r) {
+			ds = append(ds, diag.Diagnostic{
+				Code:    diag.CodeStatePrefixReserved,
+				File:    cfg.File,
+				Field:   "state.prefix",
+				Summary: fmt.Sprintf("the state prefix %q starts with %q, which S3 reserves, so no state bucket can be named with it", prefix, r),
+				Hint:    "choose a state.prefix that does not start with xn--, sthree- or amzn-s3-demo-",
+			})
+		}
+	}
 	// One bucket per account and region, shared by the environments in it, so
 	// one error per bucket, naming them all.
 	type bucket struct {

@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -44,7 +45,7 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 	if len(envs) == 0 {
 		return table, nil
 	}
-	var project string
+	var project, statePrefix string
 	// files maps a name to the definition's file. "rdk" is no definition: its
 	// names are rdk's own, so it maps to the config that supplies the project.
 	files := map[string]string{}
@@ -53,6 +54,7 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 		switch d.Kind {
 		case "config":
 			project, _ = d.Attrs["name"].(string)
+			statePrefix = config.StatePrefix(d.Attrs)
 			files[bootstrap.Resource] = d.File
 		case "environment":
 		default:
@@ -69,7 +71,29 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 	}
 
 	namer := policy.NewNamer()
+	var fixed []answered
 	var answers []answered
+	// The account stack is named by state.prefix: one per account and region,
+	// whatever environments share it. Fixed, so it skips the policy, but it is
+	// registered in the same namespace as every roles stack.
+	accountStacks := map[[2]string]bool{}
+	for _, env := range envs {
+		key := [2]string{env.Account, env.Region}
+		if accountStacks[key] {
+			continue
+		}
+		accountStacks[key] = true
+		ns, err := bootstrap.AccountStackNamespace(env.Account, env.Region)
+		if err != nil {
+			internal(files[bootstrap.Resource], "rdk cannot describe the namespace of its account stack in %s %s: %v", env.Account, env.Region, err)
+			continue
+		}
+		fixed = append(fixed, answered{naming.NameRequest{
+			Data:      naming.NameData{Project: project, Environment: naming.Environment{Account: env.Account, Region: env.Region}, Resource: bootstrap.Resource, Qualifier: bootstrap.AccountStackQualifier},
+			Namespace: ns,
+			Tag:       bootstrap.AccountStackLabel,
+		}, statePrefix})
+	}
 	for _, env := range envs {
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
@@ -132,7 +156,16 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 	for _, a := range answers {
 		tracker.Add(a.req, a.name)
 	}
+	for _, a := range fixed {
+		tracker.Add(a.req, a.name)
+	}
 	for _, c := range tracker.Clashes() {
+		if isAccountStack(c.A) || isAccountStack(c.B) {
+			// The policy never saw the fixed name, so it could not report it:
+			// this is the only place the clash is found, and it is the user's.
+			ds = append(ds, clashDiagnostic(c, files, "", false))
+			continue
+		}
 		if !reported[c] {
 			ds = append(ds, clashDiagnostic(c, files, "naming policy returned equal names without reporting the clash", true))
 		}
@@ -210,17 +243,29 @@ func notPossible(d parse.Definition, env naming.Environment, need naming.Need, e
 }
 
 // where says which file a clash side comes from; rdk's own names have none.
-func where(resource string, files map[string]string) string {
-	if resource == bootstrap.Resource {
+func where(s naming.Side, files map[string]string) string {
+	if isAccountStack(s) {
+		return files[bootstrap.Resource]
+	}
+	if s.Data.Resource == bootstrap.Resource {
 		return "rdk's own names"
 	}
-	return files[resource]
+	return files[s.Data.Resource]
+}
+
+// isAccountStack says whether the side is the account stack, whose name is
+// the state prefix and has no environment of its own.
+func isAccountStack(s naming.Side) bool {
+	return s.Data.Resource == bootstrap.Resource && s.Data.Qualifier == bootstrap.AccountStackQualifier
 }
 
 // clashDiagnostic describes a clash. forceInternal is for a clash the policy
 // failed to report, which is internal whoever it is between.
 func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceInternal bool) diag.Diagnostic {
 	side := func(s naming.Side) string {
+		if isAccountStack(s) {
+			return fmt.Sprintf("the %s of account %s in %s", s.Tag, s.Data.Environment.Account, s.Data.Environment.Region)
+		}
 		if s.Data.Resource == bootstrap.Resource {
 			return fmt.Sprintf("the %s that rdk deploys with in environment %q", s.Tag, s.Data.Environment.Name)
 		}
@@ -233,6 +278,10 @@ func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceI
 		// rdk's side has no file of its own; the author's is the one to fix.
 		file = files[c.B.Data.Resource]
 	}
+	accountStack := isAccountStack(c.A) || isAccountStack(c.B)
+	if accountStack {
+		file = files[bootstrap.Resource]
+	}
 	switch {
 	case forceInternal:
 		return diag.Diagnostic{Code: diag.CodeInternal, File: file, Field: "name",
@@ -242,12 +291,18 @@ func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceI
 			Summary: "a kind asked for two names in one namespace without qualifiers: " + both,
 			Hint:    "this is an rdk bug: report it"}
 	}
+	hint := defaultHint
+	if accountStack {
+		hint = "change state.prefix, or rename the environment or the project so the roles stack's name differs; the account stack is named by state.prefix alone"
+	}
 	return diag.Diagnostic{
 		Code:  diag.CodeNameClash,
 		File:  file,
 		Field: "name",
 		Summary: fmt.Sprintf("%s (%s and %s; the same name in the same namespace is refused by the provider)", both,
-			where(c.A.Data.Resource, files), where(c.B.Data.Resource, files)),
-		Hint: "rename one of the resources or environments; the default policy joins names with dashes, so for example environment prod with resource eu-api matches environment prod-eu with resource api",
+			where(c.A, files), where(c.B, files)),
+		Hint: hint,
 	}
 }
+
+const defaultHint = "rename one of the resources or environments; the default policy joins names with dashes, so for example environment prod with resource eu-api matches environment prod-eu with resource api"

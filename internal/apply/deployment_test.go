@@ -120,3 +120,29 @@ func TestDeploymentChecksDoNotDependOnDefinitionOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestStatePrefixWithAnS3ReservedPrefixIsRefused(t *testing.T) {
+	run := func(prefix string) error {
+		_, err := Run(repoOf(t, map[string]string{
+			"rdk/config.yaml": "kind: config\nname: demo\nrepository: acme-org/demo\nstate: { prefix: " + prefix + " }\n",
+			"rdk/dev.yaml":    devYAML,
+		}), "v")
+		return err
+	}
+	for _, p := range []string{"xn--state", "sthree-state", "amzn-s3-demo-state"} {
+		err := run(p)
+		if err == nil {
+			t.Errorf("%s: accepted", p)
+			continue
+		}
+		wantCodes(t, err, diag.CodeStatePrefixReserved)
+		if !strings.Contains(err.Error(), p) {
+			t.Errorf("message %q lacks %q", err, p)
+		}
+	}
+	for _, p := range []string{"xn-state", "amzn-s3-demo", "my-sthree-state", "s3-state"} {
+		if err := run(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}

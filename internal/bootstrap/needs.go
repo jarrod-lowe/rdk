@@ -56,3 +56,23 @@ func Needs(env naming.Environment) ([]naming.Need, error) {
 func StateBucketName(prefix, account, region string) string {
 	return prefix + "-" + account + "-" + region + "-an"
 }
+
+// The account stack is named by state.prefix, not by the naming policy, so it
+// is no Need. It still lives in the stack namespace of its account and region,
+// next to every roles stack, so apply registers it there as a fixed name under
+// this qualifier and label, and a clash is found like any other.
+const (
+	AccountStackQualifier = "account"
+	AccountStackLabel     = "account stack (state.prefix)"
+)
+
+// AccountStackNamespace is the namespace the account stack's name lives in:
+// CloudFormation stack names, per account and region.
+func AccountStackNamespace(account, region string) (string, error) {
+	return naming.AWS("cloudformation-stack", account, region)
+}
+
+// ReservedBucketPrefixes are the prefixes S3 does not allow a general purpose
+// bucket name to start with (the bucket naming rules). Its reserved suffixes
+// cannot apply: the state bucket's name always ends "-an".
+var ReservedBucketPrefixes = []string{"xn--", "sthree-", "amzn-s3-demo-"}
