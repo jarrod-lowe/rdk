@@ -19,6 +19,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -98,14 +99,47 @@ func copyDir(t *testing.T, src, dst string) {
 func seedTree(t *testing.T, work string) map[string]string {
 	t.Helper()
 	seeds := map[string]string{}
+	outside := outsideTree(t, work)
 	for rel, content := range readTree(t, work) {
 		top, _, _ := strings.Cut(rel, "/")
 		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || rel == "go.mod" {
 			continue
 		}
+		if _, ok := outside[rel]; ok {
+			continue // rdk's own file outside the managed dir, not a seed
+		}
 		seeds[rel] = content
 	}
 	return seeds
+}
+
+// outsideTree returns the rdk-owned files at repo-root paths (DD-14 outside
+// files, such as .github/workflows/rdk.yml): exactly the files the manifest
+// lists. A case's want-outside/ holds them. It also checks the manifest's
+// hash for each against the file on disk, since recording that hash is what
+// makes the file reconcilable on the next apply.
+func outsideTree(t *testing.T, work string) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(work, apply.ManagedDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := map[string]string{}
+	for rel, hash := range m.OutsideFiles {
+		content, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("manifest lists %s: %v", rel, err)
+		}
+		if manifest.Hash(content) != hash {
+			t.Errorf("manifest hash for %s does not match the file on disk", rel)
+		}
+		tree[rel] = string(content)
+	}
+	return tree
 }
 
 // writeTree replaces dir with the given files; it removes dir when there are none.
@@ -132,6 +166,43 @@ func writeTree(t *testing.T, dir string, tree map[string]string, executable []st
 		if err := os.Chmod(p, mode); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestGoldenTreesSeparateOutsideFilesFromSeeds shows the golden helpers treat a
+// repo-root file the manifest lists as an outside file (want-outside/) and not
+// a seed (want-seeds/). No golden case generates one yet, so the real Store
+// writes one here.
+func TestGoldenTreesSeparateOutsideFilesFromSeeds(t *testing.T) {
+	work := t.TempDir()
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wf = ".github/workflows/rdk.yml"
+	set := repofs.NewFileSet()
+	set.AllowOutside(wf)
+	if err := set.Executable(repofs.AtRepoRoot(wf), []byte("name: x\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Seed(repofs.AtRepoRoot("hooks/pre-build"), []byte("#!/bin/sh\n")); err != nil {
+		t.Fatal(err)
+	}
+	m := manifest.Manifest{RdkVersion: "golden", OutsideFiles: map[string]string{wf: manifest.Hash([]byte("name: x\n"))}}
+	if err := set.JSON(repofs.Managed("manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Materialize(apply.ManagedDir, set); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := outsideTree(t, work), map[string]string{wf: "name: x\n"}; !cmp.Equal(got, want) {
+		t.Errorf("outside tree = %v, want %v", got, want)
+	}
+	if got, want := seedTree(t, work), map[string]string{"hooks/pre-build": "#!/bin/sh\n"}; !cmp.Equal(got, want) {
+		t.Errorf("seed tree = %v, want %v", got, want)
+	}
+	if got := seedExecutables(t, work, outsideTree(t, work)); !slices.Equal(got, []string{wf}) {
+		t.Errorf("outside executables = %v", got)
 	}
 }
 
@@ -176,12 +247,17 @@ func TestGolden(t *testing.T) {
 			gotSeeds := seedTree(t, work)
 			gotSeedsExec := seedExecutables(t, work, gotSeeds)
 
+			gotOutside := outsideTree(t, work)
+			gotOutsideExec := seedExecutables(t, work, gotOutside)
+
 			wantDir := filepath.Join(caseDir, "want")
 			wantSeedsDir := filepath.Join(caseDir, "want-seeds")
+			wantOutsideDir := filepath.Join(caseDir, "want-outside")
 			if *update {
 				writeTree(t, wantDir, got, gotExec)
 				writeTree(t, wantSeedsDir, gotSeeds, gotSeedsExec)
-				t.Logf("updated %s and %s", wantDir, wantSeedsDir)
+				writeTree(t, wantOutsideDir, gotOutside, gotOutsideExec)
+				t.Logf("updated %s, %s and %s", wantDir, wantSeedsDir, wantOutsideDir)
 				return
 			}
 			want := readTree(t, wantDir)
@@ -203,6 +279,19 @@ func TestGolden(t *testing.T) {
 				t.Errorf("executable seeds differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 
+			// No want-outside directory means the case promises no files
+			// outside the managed dir.
+			wantOutside := map[string]string{}
+			if _, err := os.Stat(wantOutsideDir); err == nil {
+				wantOutside = readTree(t, wantOutsideDir)
+			}
+			if diff := cmp.Diff(wantOutside, gotOutside); diff != "" {
+				t.Errorf("outside files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
+			}
+			if diff := cmp.Diff(executableFiles(t, wantOutsideDir), gotOutsideExec); diff != "" {
+				t.Errorf("executable outside files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
+			}
+
 			// Idempotence (DD-1): applying again must change nothing, seeds
 			// included.
 			if _, err := apply.Run(store, "golden"); err != nil {
@@ -214,6 +303,9 @@ func TestGolden(t *testing.T) {
 			}
 			if diff := cmp.Diff(gotExec, executableFiles(t, filepath.Join(work, apply.ManagedDir))); diff != "" {
 				t.Errorf("a second apply changed the executable files (-first +second):\n%s", diff)
+			}
+			if diff := cmp.Diff(gotOutside, outsideTree(t, work)); diff != "" {
+				t.Errorf("a second apply changed the outside files (-first +second):\n%s", diff)
 			}
 			if diff := cmp.Diff(gotSeeds, seedTree(t, work)); diff != "" {
 				t.Errorf("a second apply changed the seeds (-first +second):\n%s", diff)

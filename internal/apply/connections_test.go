@@ -214,7 +214,7 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 	res, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, warn)
-	}, naming.Default{}, nil)
+	}, naming.Default{}, nil, defaultOutside())
 	if err != nil {
 		t.Fatalf("a warning must not fail the apply: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
 	_, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, Summary: "w"})
-	}, naming.Default{}, nil)
+	}, naming.Default{}, nil, defaultOutside())
 	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }
 

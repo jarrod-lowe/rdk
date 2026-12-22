@@ -848,6 +848,48 @@ worse than failing (rule 6). Note the contrast with *user-owned* seeded files
 split is pure ownership: ours → freely overwritten/removed; theirs → never
 touched.
 
+**Revised 2026-12-23** (outside files built; the workflow is still to come).
+Three things the table above does not say.
+
+*Order, and what a crash leaves.* Apply reads the previous manifest first, then
+reconciles every outside file (all conflicts reported together, nothing written
+if any). Then, under the apply lock: (1) each outside file is written
+atomically (a temporary file beside the target, created with its final mode,
+then renamed over it); (2) the managed tree is published, its manifest
+recording a hash for every outside file; (3) stale outside files are deleted,
+and a final manifest replaces the one published in step 2. The manifest
+therefore never claims a hash for content that is not on disk. A crash leaves
+one of three states, and the next apply recovers from each: before step 2, the
+disk holds new outside content that the old manifest does not describe (see
+the next paragraph); between 2 and 3, the published manifest still lists the
+files being deleted under `stale_outside_files`, so the next apply finishes the
+deletion (an edited one is refused as usual) rather than orphaning a file rdk
+owns; after 3, nothing is pending. A deletion whose file no longer has the
+content rdk wrote is refused by the Store under the lock, so an edit made
+after reconcile is never destroyed.
+
+*Content identical to rdk's output is not a conflict.* The table says a
+present file with no manifest entry is a collision and that rdk never adopts.
+That rule exists so apply never clobbers something the user owns. A file whose
+bytes equal what rdk is about to write cannot be clobbered: overwriting it
+changes nothing but its mode, which rdk sets. So a file equal to the new
+content is written without a conflict, whatever the manifest says. This is
+what step 1 followed by a crash looks like (no entry for a new file, a stale
+hash for a rewritten one), and without the rule the recovery would be a false
+"collision" or "edited" naming a file the user never touched. The residue: if
+the generated content changes between the crash and the re-run, the
+half-written file equals neither the old hash nor the new content, so it is
+reported as an edit; the message gives the way out (revert it with git, or
+delete it). Recording the intent in the old manifest instead would need a
+second write to the managed dir before any outside file, which this avoids.
+
+*The allow-list.* A repo-root content entry is accepted only if apply has
+allowed its path (today `.github/workflows/rdk.yml`, with the hooks (DD-10) as
+its sanctioned door); anything else is an internal error. Content and seeds
+stay separate namespaces: one path cannot be both. An unreadable or malformed
+manifest is a user error naming the file (`manifest-unreadable`), since
+guessing would either forget files rdk owns or claim ones it does not.
+
 **Decision — apply is loud about outside files.** Every apply summarizes
 outside-file writes and removals (removing a CI workflow changes deploy
 behavior; it must be visible in output, not just in `git diff`).

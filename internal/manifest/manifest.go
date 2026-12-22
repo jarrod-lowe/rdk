@@ -6,6 +6,7 @@ package manifest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 )
@@ -14,6 +15,38 @@ import (
 type Manifest struct {
 	RdkVersion   string            `json:"rdk_version"`
 	OutsideFiles map[string]string `json:"outside_files"` // repo-relative path -> sha256
+
+	// StaleOutsideFiles are files rdk wrote that this manifest's apply no
+	// longer generates and is deleting. It is present only in the manifest
+	// published for the span between the managed-dir swap and the deletes
+	// (apply then publishes a final manifest without it), so a crash in that
+	// span leaves a manifest that still names what must be deleted, instead
+	// of orphaning the file for ever. The hash has the same meaning as in
+	// OutsideFiles: what rdk last wrote there.
+	StaleOutsideFiles map[string]string `json:"stale_outside_files,omitempty"`
+}
+
+// Parse reads a manifest.json. Unknown fields are ignored (a newer rdk may
+// have added some); anything that is not a JSON object is an error.
+func Parse(b []byte) (Manifest, error) {
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Manifest{}, fmt.Errorf("not a valid manifest: %w", err)
+	}
+	return m, nil
+}
+
+// Tracked is every path rdk has written and not yet confirmed removed, with
+// the hash it wrote: the outside files and the pending removals together.
+func (m Manifest) Tracked() map[string]string {
+	t := make(map[string]string, len(m.OutsideFiles)+len(m.StaleOutsideFiles))
+	for p, h := range m.StaleOutsideFiles {
+		t[p] = h
+	}
+	for p, h := range m.OutsideFiles {
+		t[p] = h
+	}
+	return t
 }
 
 // Hash returns the hex sha256 of content.
@@ -28,12 +61,41 @@ type Plan struct {
 	Deletes []string
 }
 
+// Kind classifies a conflict.
+type Kind int
+
+const (
+	// Collision: the file exists and rdk never wrote it.
+	Collision Kind = iota
+	// Edited: rdk wrote it, it still generates it, and the hash differs.
+	Edited
+	// StaleEdited: rdk wrote it, no longer generates it, and the hash differs.
+	StaleEdited
+)
+
+// Conflict is one file Reconcile refuses to touch.
+type Conflict struct {
+	Path string
+	Kind Kind
+}
+
 // Reconcile applies the DD-14 decision table. planned maps repo-relative
 // paths to the content rdk wants to write this apply; readDisk reports the
-// current on-disk content of a repo-relative path. Any detected user edit of
-// an rdk-owned file is a hard error — never a silent overwrite or delete.
-func Reconcile(prev Manifest, planned map[string][]byte, readDisk func(string) ([]byte, bool)) (Plan, error) {
+// current on-disk content of a repo-relative path (and whether there is any),
+// or an error when it cannot tell. Any detected user edit of an rdk-owned
+// file is a conflict — never a silent overwrite or delete — and every
+// conflict is returned, sorted by path, so one run reports them all. An error
+// is for a file that could not be read at all.
+//
+// One addition to DD-14's table: a file whose content already equals what is
+// about to be written is written without conflict, whatever the manifest says
+// (see DD-14's note on crash recovery). Overwriting identical bytes destroys
+// nothing, and it is what a previous apply that wrote the file and then
+// failed before publishing the manifest looks like.
+func Reconcile(prev Manifest, planned map[string][]byte, readDisk func(string) ([]byte, bool, error)) (Plan, []Conflict, error) {
 	var plan Plan
+	var conflicts []Conflict
+	tracked := prev.Tracked()
 
 	var paths []string
 	for p := range planned {
@@ -41,15 +103,18 @@ func Reconcile(prev Manifest, planned map[string][]byte, readDisk func(string) (
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		prevHash, tracked := prev.OutsideFiles[p]
-		current, exists := readDisk(p)
+		prevHash, isTracked := tracked[p]
+		current, exists, err := readDisk(p)
+		if err != nil {
+			return Plan{}, nil, fmt.Errorf("%s: %w", p, err)
+		}
 		switch {
-		case !tracked && exists:
-			return Plan{}, fmt.Errorf(
-				"%s already exists but is not rdk-managed; rdk never adopts existing files — move it aside and re-run apply", p)
-		case tracked && exists && Hash(current) != prevHash:
-			return Plan{}, fmt.Errorf(
-				"%s was edited since rdk last wrote it; rdk-owned files must not be hand-edited — revert it (or move your changes to the sanctioned customization point) and re-run apply", p)
+		case exists && Hash(current) == Hash(planned[p]):
+			plan.Writes = append(plan.Writes, p)
+		case !isTracked && exists:
+			conflicts = append(conflicts, Conflict{p, Collision})
+		case isTracked && exists && Hash(current) != prevHash:
+			conflicts = append(conflicts, Conflict{p, Edited})
 		default:
 			// New, or ours-untouched, or ours-but-vanished: write
 			// unconditionally (philosophy rule 13 — never diff).
@@ -58,23 +123,28 @@ func Reconcile(prev Manifest, planned map[string][]byte, readDisk func(string) (
 	}
 
 	var stale []string
-	for p := range prev.OutsideFiles {
+	for p := range tracked {
 		if _, still := planned[p]; !still {
 			stale = append(stale, p)
 		}
 	}
 	sort.Strings(stale)
 	for _, p := range stale {
-		current, exists := readDisk(p)
+		current, exists, err := readDisk(p)
+		if err != nil {
+			return Plan{}, nil, fmt.Errorf("%s: %w", p, err)
+		}
 		switch {
 		case !exists:
 			// already gone; nothing to do
-		case Hash(current) == prev.OutsideFiles[p]:
+		case Hash(current) == tracked[p]:
 			plan.Deletes = append(plan.Deletes, p)
 		default:
-			return Plan{}, fmt.Errorf(
-				"%s is no longer generated but was edited since rdk last wrote it; revert or delete it yourself, then re-run apply", p)
+			conflicts = append(conflicts, Conflict{p, StaleEdited})
 		}
 	}
-	return plan, nil
+	if len(conflicts) > 0 {
+		return Plan{}, conflicts, nil
+	}
+	return plan, nil, nil
 }

@@ -88,7 +88,7 @@ type FileSet struct {
 	// seeds are user-owned files rdk creates once and never touches again.
 	// They are a separate list from content, not repo-root entries in it:
 	// outside files (DD-14) are rdk's own, reconciled against a manifest, so
-	// checkNoOutsideEntries keeps rejecting them, whereas a seed is the
+	// checkOutside keeps rejecting them, whereas a seed is the
 	// opposite — created if absent, left alone for ever after. Mixing the two
 	// would make "is this repo-root entry rdk's or the user's?" depend on
 	// which caller added it.
@@ -99,16 +99,32 @@ type FileSet struct {
 	// seeds are separate namespaces that may come to share a Path (a repo-root
 	// outside file and a seed at the same place): one flag per path would let
 	// one's bit leak onto, or be cleared from, the other, with nothing but
-	// checkNoOutsideEntries keeping them apart. Each is a flag per path, not a
+	// checkOutside keeping them apart. Each is a flag per path, not a
 	// mode, so no caller can ask for an odd permission: rdk writes exactly two
 	// shapes of file, and the Store owns both.
 	executable     map[Path]bool
 	seedExecutable map[Path]bool
+
+	// outsideAllowed is the allow-list of repo-root content entries (DD-14
+	// outside files). The caller that owns the list (apply) declares it with
+	// AllowOutside; a repo-root content entry not on it is a generator bug,
+	// refused by the Store. Empty by default, so a FileSet that never calls
+	// AllowOutside cannot write outside the managed dir.
+	outsideAllowed map[string]bool
+
+	// removals are outside files to delete once the new managed tree is
+	// published: repo-relative path to the sha256 the file must still have.
+	// afterRemovals, if set, replaces a managed file once they have all been
+	// done (see SettleAfterRemovals).
+	removals      map[string]string
+	settleName    string
+	settleContent []byte
 }
 
 // NewFileSet returns an empty FileSet.
 func NewFileSet() *FileSet {
-	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{}}
+	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{},
+		outsideAllowed: map[string]bool{}, removals: map[string]string{}}
 }
 
 // Bytes adds a file from raw bytes. The constructors that build p (Managed,
@@ -145,15 +161,24 @@ func (s *FileSet) JSON(p Path, v any) error {
 	if err := p.check(); err != nil {
 		return err
 	}
+	b, err := encodeJSON(v)
+	if err != nil {
+		return err
+	}
+	s.content[p] = b
+	delete(s.executable, p)
+	return nil
+}
+
+// encodeJSON is the single owner of the format JSON describes.
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		return err
+		return nil, err
 	}
-	s.content[p] = buf.Bytes()
-	delete(s.executable, p)
-	return nil
+	return buf.Bytes(), nil
 }
 
 // Seed adds a user-owned file for Materialize to create once, under the
@@ -268,10 +293,8 @@ func (s *FileSet) managedBytes(p string) []byte {
 	return s.content[Path{p: p, root: rootManaged}]
 }
 
-// outsideEntries returns the repo-relative paths of every repo-root entry, in
-// deterministic order. A non-empty result means the set cannot be
-// materialized yet: writing these needs DD-14's manifest reconcile, which
-// isn't wired.
+// outsideEntries returns the repo-relative paths of every repo-root content
+// entry, in deterministic order: DD-14's outside files.
 func (s *FileSet) outsideEntries() []string {
 	var paths []string
 	for p := range s.content {
@@ -283,15 +306,87 @@ func (s *FileSet) outsideEntries() []string {
 	return paths
 }
 
-// checkNoOutsideEntries rejects a set containing any repo-root entry. Outside
-// files need DD-14's manifest reconcile — hard error on a pre-existing unknown
-// file, hash comparison against the manifest, the stale-file delete. None of
-// that is wired, and writing them blindly is how apply clobbers files the user
-// owns.
-func (s *FileSet) checkNoOutsideEntries() error {
-	outside := s.outsideEntries()
-	if len(outside) == 0 {
-		return nil
+// OutsideFiles returns a copy of the repo-root content entries, keyed by
+// repo-relative path: what apply reconciles against the manifest.
+func (s *FileSet) OutsideFiles() map[string][]byte {
+	out := map[string][]byte{}
+	for p, b := range s.content {
+		if p.root == rootRepo {
+			out[p.p] = append([]byte(nil), b...)
+		}
 	}
-	return fmt.Errorf("repofs: %s: outside files are not yet supported (needs DD-14's manifest reconcile)", outside[0])
+	return out
+}
+
+// ManagedLen reports the number of entries inside the managed dir, which is
+// what an apply says it wrote there.
+func (s *FileSet) ManagedLen() int { return len(s.sortedPaths()) }
+
+// AllowOutside declares which repo-root content entries are legitimate outside
+// files. The list is a parameter, not a constant of this package, because
+// which files rdk may own outside rdk-managed/ is apply's decision (DD-14's
+// rule 12), not the file layer's.
+func (s *FileSet) AllowOutside(paths ...string) {
+	for _, p := range paths {
+		s.outsideAllowed[p] = true
+	}
+}
+
+// RemoveOutside schedules the deletion of an outside file rdk wrote earlier,
+// to happen after the new managed tree is published. wantHash is the sha256
+// (hex) the file must still have: the Store re-checks it under the lock and
+// refuses to delete anything else, so an edit made after apply reconciled is
+// never destroyed. A file already gone is not an error.
+func (s *FileSet) RemoveOutside(p, wantHash string) error {
+	if err := AtRepoRoot(p).check(); err != nil {
+		return err
+	}
+	if _, ok := s.content[AtRepoRoot(p)]; ok {
+		return fmt.Errorf("repofs: %q is both written and removed", p)
+	}
+	s.removals[p] = wantHash
+	return nil
+}
+
+// SettleJSON schedules the replacement of the managed file name with v,
+// serialized exactly as JSON would, once every outside removal has been done.
+// It exists for one thing: the manifest published with the new tree still
+// names the files being removed (so a crash before they are gone loses
+// nothing), and this swaps in the final manifest that does not.
+func (s *FileSet) SettleJSON(name string, v any) error {
+	b, err := encodeJSON(v)
+	if err != nil {
+		return err
+	}
+	s.settleName = name
+	s.settleContent = b
+	return nil
+}
+
+// sortedRemovals returns the paths to remove, in deterministic order.
+func (s *FileSet) sortedRemovals() []string {
+	paths := make([]string, 0, len(s.removals))
+	for p := range s.removals {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// checkOutside rejects a set whose repo-root content entries are not all on
+// the allow-list (writing anything else outside the managed dir is how apply
+// clobbers files the user owns) or that name a path as both content and seed
+// (content is rdk's, a seed the user's: one path cannot be both).
+func (s *FileSet) checkOutside() error {
+	for _, p := range s.outsideEntries() {
+		if !s.outsideAllowed[p] {
+			return fmt.Errorf("repofs: %s: not on the outside-file allow-list (DD-14)", p)
+		}
+		for q := range s.seeds {
+			if q.p == p || strings.HasPrefix(q.p, p+"/") || strings.HasPrefix(p, q.p+"/") {
+				return fmt.Errorf("repofs: %s: an outside file cannot also be, or sit under or over, the seed %s", p, q.p)
+			}
+		}
+	}
+	return nil
 }

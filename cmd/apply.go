@@ -179,6 +179,10 @@ func (a *app) applyCmd() *cobra.Command {
 			for _, w := range res.Warnings {
 				a.log.Warn(w)
 			}
+			// Outside files are reported on every apply (DD-14: loud).
+			for _, o := range res.Outside {
+				a.log.Result(o)
+			}
 			d := res.Diagnostic()
 			if brokeLock {
 				d = withBrokeLockNotice(d, brokenLock)

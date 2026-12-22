@@ -681,7 +681,7 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// Checked before any work: the store owns security, so it re-checks what
 	// FileSet already checked on add rather than trusting the caller passed a
 	// set that was never tampered with in between.
-	if err := set.checkNoOutsideEntries(); err != nil {
+	if err := set.checkOutside(); err != nil {
 		return err
 	}
 
@@ -992,6 +992,21 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		}
 	}
 
+	// Outside files (DD-14) are written before the managed tree is
+	// published, so the manifest inside that tree (which names their hashes)
+	// is never visible while the files are not on disk. A crash between a
+	// write and the publish leaves a file the previous manifest does not
+	// describe; the next apply recognises it by its content (see
+	// manifest.Reconcile). Each write is atomic.
+	if err := s.writeOutsideFiles(set); err != nil {
+		return err
+	}
+	if len(set.outsideEntries()) > 0 {
+		if err := s.checkStillLockedBeforePublish(); err != nil {
+			return err
+		}
+	}
+
 	// Displace by rename, not RemoveAll: a rename is all-or-nothing, so there
 	// is no half-deleted tree to be mistaken for a healthy one on the next run.
 	// It also works on Windows, where renaming onto an existing directory does
@@ -1020,6 +1035,12 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// the tree on disk is correct, so the caller must say so even while
 	// reporting a failure.
 	if err := s.checkStillLockedAfterPublish(); err != nil {
+		return err
+	}
+	// Stale outside files go only now that the manifest which no longer
+	// claims them is published; then the final manifest replaces the interim
+	// one that still named them.
+	if err := s.removeOutsideFiles(managedDir, set); err != nil {
 		return err
 	}
 	if err := s.root.RemoveAll(scratchOld); err != nil {

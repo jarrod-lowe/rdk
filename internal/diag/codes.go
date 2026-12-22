@@ -93,6 +93,13 @@ const (
 	CodeProductionUnreviewed        = "production-unreviewed"
 	CodeListDuplicate               = "list-duplicate"
 	CodeListTooLong                 = "list-too-long"
+	CodeOutsideFileCollision        = "outside-file-collision"
+	CodeOutsideFileEdited           = "outside-file-edited"
+	CodeOutsideFileStaleEdited      = "outside-file-stale-edited"
+	CodeOutsideFileFailed           = "outside-file-failed"
+	CodeOutsideFileWritten          = "outside-file-written"
+	CodeOutsideFileRemoved          = "outside-file-removed"
+	CodeManifestUnreadable          = "manifest-unreadable"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -123,6 +130,8 @@ var all = []string{
 	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing,
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeRepositoryDiffersFromOrigin, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
+	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
+	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
