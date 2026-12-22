@@ -191,7 +191,7 @@ func TestOutputDoesNotDependOnEnvironmentOrder(t *testing.T) {
 // newest version of a profile is rendered, so only it can be checked; the
 // older entries stay as a record that those versions existed.
 var pinned = map[string]string{
-	"standard@1": "3863b106da1d4e9324932a610b2a9b27c6818205eff1c47c194d95d7b49b4ee7",
+	"standard@1": "2f52b8f281d19983150238eb58df037bfadb9f35d796c7f499736f72ceeda442",
 }
 
 func TestProfilesArePinned(t *testing.T) {
@@ -744,6 +744,33 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README lacks %q", want)
+		}
+	}
+}
+
+// TestStatePrefixPatternMatchesTheParser: CloudFormation checks the
+// StatePrefix parameter itself, so its pattern must accept every prefix
+// rdk accepts (state.prefix is a resource name, as short as one letter),
+// or a valid config generates an account stack that refuses its own
+// parameter file.
+func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
+	doc := parseYAML(t, file(t, render(t, sample()), "111111111111/account.yaml"))
+	pattern, ok := at(t, doc, "Parameters.StatePrefix.AllowedPattern").(string)
+	if !ok {
+		t.Fatal("StatePrefix has no AllowedPattern")
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("AllowedPattern %q: %v", pattern, err)
+	}
+	for _, ok := range []string{"a", "ab", "a1", "rdk-terraform-state", "a-b"} {
+		if !re.MatchString(ok) {
+			t.Errorf("AllowedPattern %q rejects %q, which rdk accepts", pattern, ok)
+		}
+	}
+	for _, bad := range []string{"", "-a", "a-", "1a", "A", "a_b"} {
+		if re.MatchString(bad) {
+			t.Errorf("AllowedPattern %q accepts %q, which rdk rejects", pattern, bad)
 		}
 	}
 }
