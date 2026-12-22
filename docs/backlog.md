@@ -45,3 +45,16 @@ GovCloud partitions.
 **What it touches.** The pattern in the environment kind, and the partition
 prefixes in value lengths (`arn:aws-iso:s3:::` and similar). Widen both
 together if and when ISO support is wanted.
+
+## Narrow the GitHub deploy roles to what each repo uses
+
+**Why.** Bootstrap's per-repo apply role starts broad (DD-15: "a broad deploy
+policy, documented as such"), and the plan role is read-only across the
+account. rdk knows which kinds a repo uses, so it could generate roles that
+allow only the actions those kinds' modules need, on resources named by the
+repo's naming policy.
+
+**What it touches.** The roles stack's template (bootstrap is CloudFormation),
+an action list per kind kept beside each kind's module, and re-bootstrap when a
+repo starts using a new kind (the pipeline should detect a role that is too
+narrow and say so, rather than fail with a raw `AccessDenied`).
