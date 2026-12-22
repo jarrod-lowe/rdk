@@ -64,11 +64,14 @@ reviewers: [acme-org/platform]     # new, optional: GitHub users or org/team
 
 ## Bootstrap (PR A)
 
-rdk generates, per account, a directory outside the managed dir (DD-15), tracked
-by the manifest (DD-14):
+rdk generates, per account, a directory inside the managed dir. DD-15 put
+bootstrap outside it only because a Terraform bootstrap kept local state while
+it ran, which an intervening `rdk apply` would delete; CloudFormation keeps its
+state in AWS, so nothing here is written by anyone but rdk, and it is
+regenerated like everything else (rule 12: no outside file without a reason):
 
 ```text
-bootstrap/
+rdk-managed/bootstrap/
   222222222222/
     account.yaml          CloudFormation: state bucket(s), OIDC provider
     roles.yaml            CloudFormation: one environment's plan and apply roles
@@ -144,8 +147,7 @@ use_lockfile         = true
 
 With workspaces named for environments (kept from step 3, with their guard),
 state lands at `acme/prod/terraform.tfstate`. The local backend in `.rdk/state/`
-goes; the README says how to move existing state (`terraform init
--migrate-state`).
+goes (no repo has used it, so there is nothing to migrate).
 
 A person can still deploy by hand: `terraform init
 -backend-config=environments/<env>.s3.tfbackend -reconfigure`, then select the
@@ -175,7 +177,7 @@ merge to main
   the environment (from the roles stack's naming, known at generate time). A
   failure to assume a role is caught and reported as "environment `prod`
   (account 222222222222) is not bootstrapped: run
-  `bootstrap/222222222222/bootstrap.sh`", not a raw AWS error (DD-15).
+  `rdk-managed/bootstrap/222222222222/bootstrap.sh`", not a raw AWS error (DD-15).
 - **Missing state bucket** after bootstrap: the state job stops with an error
   naming the account; it never creates one.
 - **Pinned rdk:** the manifest records the rdk version of the last apply. A
@@ -183,7 +185,7 @@ merge to main
   build cannot be, so the check job then skips with a notice saying so.
 - **Concurrency:** one workflow run per branch at a time, and applies to `main`
   never overlap.
-- **GitHub settings:** `bootstrap/github.sh` creates each GitHub environment,
+- **GitHub settings:** `rdk-managed/bootstrap/github.sh` creates each GitHub environment,
   limits deployments to `main`, and sets production's required reviewers from
   `reviewers`. Run once by a repo admin, and again when environments change.
 
@@ -209,8 +211,11 @@ Hooks are trusted code: the README says so plainly.
 - **DD-15:** bootstrap is CloudFormation, not Terraform; per account and region
   rather than per environment; the state bucket is shared and lives in the
   account regional namespace; self-hosting state is no longer needed.
-- **DD-14:** `bootstrap/` and `.github/workflows/rdk.yml` become manifest-tracked
-  outside files; `hooks/` are seeds. `.rdk/state/` is retired.
+- **DD-14:** `.github/workflows/rdk.yml` is the first manifest-tracked outside
+  file (PR B wires the mechanism); bootstrap lives inside the managed dir;
+  `hooks/` are seeds. `.rdk/state/` is retired.
+- **DD-15:** bootstrap's location moves into the managed dir, since
+  CloudFormation leaves no local state to protect.
 - **DD-8, DD-10:** realised as described.
 - **Backlog:** account-local buckets for the `s3-bucket` kind need provider
   6.37 (`bucket_namespace`); roles narrowed per repo; tag conditions on the
