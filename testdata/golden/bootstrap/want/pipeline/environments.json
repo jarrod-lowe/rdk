@@ -1,0 +1,52 @@
+{
+  "project": "acme",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "development",
+      "account": "111111111111",
+      "region": "ap-southeast-2",
+      "plan_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-plan",
+      "apply_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-apply",
+      "state_bucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
+      "state_key": "acme/dev/terraform.tfstate",
+      "reviewers": []
+    },
+    {
+      "name": "prod",
+      "type": "production",
+      "account": "222222222222",
+      "region": "us-east-1",
+      "plan_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
+      "apply_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
+      "state_bucket": "rdk-terraform-state-222222222222-us-east-1-an",
+      "state_key": "acme/prod/terraform.tfstate",
+      "reviewers": [
+        "Acme-Org/platform"
+      ]
+    },
+    {
+      "name": "stage",
+      "type": "stage",
+      "account": "111111111111",
+      "region": "ap-southeast-2",
+      "plan_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-plan",
+      "apply_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-apply",
+      "state_bucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
+      "state_key": "acme/stage/terraform.tfstate",
+      "reviewers": []
+    }
+  ],
+  "all": [
+    "dev",
+    "prod",
+    "stage"
+  ],
+  "first_wave": [
+    "dev",
+    "stage"
+  ],
+  "production": [
+    "prod"
+  ]
+}

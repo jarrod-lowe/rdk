@@ -225,7 +225,7 @@ func TestRootUsesAnEmptyS3Backend(t *testing.T) {
 // object keys bootstrap's bucket policy and roles allow: <project>/<env>/
 // terraform.tfstate and its .tflock.
 func TestEachEnvironmentGetsABackendFile(t *testing.T) {
-	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("stage", "staging")), tableFor("dev", "stage"))
+	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("stage", "stage")), tableFor("dev", "stage"))
 	want := `bucket               = "rdk-terraform-state-123456789012-ap-southeast-2-an"
 region               = "ap-southeast-2"
 key                  = "terraform.tfstate"

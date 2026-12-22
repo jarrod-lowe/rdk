@@ -161,10 +161,33 @@ the plan role's ` + "`ReadOnlyAccess`" + ` can read every bucket in the account,
 including other projects' state. Environments sharing an account are kept apart
 in the state bucket by its policy.
 
+## Pipeline
+
+` + "`.github/workflows/rdk.yml`" + ` plans every environment on a pull request to
+` + "`main`" + `, and applies them when it merges: development and stage first, then
+production, after its required reviewers approve. It is the same file in every
+repository, and rdk owns it (editing it makes ` + "`rdk apply`" + ` fail). What it runs is
+in ` + "`rdk-managed/pipeline/`" + `: ` + "`environments.json`" + ` lists the environments, and
+the composite actions and scripts do the work, so adding an environment
+changes only ` + "`rdk-managed/`" + `.
+
+A pull request's run uses the actions on the pull request's own branch, so a
+pull request can change what its own plan job runs. The plan role is
+read-only and trusts only pull requests, which bounds that; it is no different
+from any repository's workflows.
+
+A production environment's reviewers are set in GitHub, not in the workflow, so
+the apply fails before taking any credentials if GitHub's environment lacks the
+required reviewers its definition lists. A repository with one owner lists
+that owner, who may approve their own deployment (rdk leaves GitHub's
+"prevent self-review" off). On private repositories GitHub offers required
+reviewers only on its Enterprise plan: otherwise make the repository public,
+or remove ` + "`reviewers`" + ` from the production definition.
+
 ## Deploying by hand
 
-Until the generated pipeline exists, deploy each environment yourself from
-` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
+The pipeline above is the way to deploy. To deploy an environment yourself
+instead, work from ` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
 credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap

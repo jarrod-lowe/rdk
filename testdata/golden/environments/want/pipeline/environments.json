@@ -1,0 +1,36 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "development",
+      "account": "123456789012",
+      "region": "ap-southeast-2",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+      "state_key": "demo/dev/terraform.tfstate",
+      "reviewers": []
+    },
+    {
+      "name": "stage",
+      "type": "stage",
+      "account": "123456789012",
+      "region": "ap-southeast-2",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-plan",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-apply",
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+      "state_key": "demo/stage/terraform.tfstate",
+      "reviewers": []
+    }
+  ],
+  "all": [
+    "dev",
+    "stage"
+  ],
+  "first_wave": [
+    "dev",
+    "stage"
+  ],
+  "production": []
+}

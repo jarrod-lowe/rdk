@@ -100,6 +100,7 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	}
 	files := func(set *repofs.FileSet) map[string]string {
 		m := repofs.NewMem()
+		set.AllowOutside(".github/workflows/rdk.yml") // the pipeline's workflow
 		if err := m.Materialize(ManagedDir, set); err != nil {
 			t.Fatal(err)
 		}
@@ -121,6 +122,12 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	// ...and the account's bootstrap, which an environment is what asks for.
 	for p := range fb {
 		if strings.HasPrefix(p, ManagedDir+"/bootstrap/") {
+			delete(fb, p)
+		}
+	}
+	// ...and the pipeline: its workflow, and what the workflow runs.
+	for p := range fb {
+		if strings.HasPrefix(p, ManagedDir+"/pipeline/") || p == ".github/workflows/rdk.yml" {
 			delete(fb, p)
 		}
 	}

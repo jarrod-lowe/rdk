@@ -226,8 +226,8 @@ func deploySection(defs []parse.Definition) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n## Deploying by hand\n\n")
-	b.WriteString("Until the generated pipeline exists, deploy each environment yourself from\n")
-	b.WriteString("`rdk-managed/terraform`, after building any Lambdas as above. Use\n")
+	b.WriteString("The pipeline above is the way to deploy. To deploy an environment yourself\n")
+	b.WriteString("instead, work from `rdk-managed/terraform`, after building any Lambdas as above. Use\n")
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
 	b.WriteString("Terraform keeps its state in the account's shared S3 bucket, which bootstrap\n")
 	b.WriteString("creates: deploy each account's stacks first (see Bootstrap above; its files are\n")
@@ -248,5 +248,34 @@ func deploySection(defs []parse.Definition) string {
 		b.WriteString(fmt.Sprintf("# %s\nterraform init -backend-config=environments/%s.s3.tfbackend -reconfigure\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name, e.Name))
 	}
 	b.WriteString("```\n")
+	return b.String()
+}
+
+// pipelineSection points at the generated pipeline. Empty when there are no
+// environments, since no workflow is written then.
+func pipelineSection(defs []parse.Definition) string {
+	if len(Environments(defs)) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Pipeline\n\n")
+	b.WriteString("`.github/workflows/rdk.yml` plans every environment on a pull request to\n")
+	b.WriteString("`main`, and applies them when it merges: development and stage first, then\n")
+	b.WriteString("production, after its required reviewers approve. It is the same file in every\n")
+	b.WriteString("repository, and rdk owns it (editing it makes `rdk apply` fail). What it runs is\n")
+	b.WriteString("in `rdk-managed/pipeline/`: `environments.json` lists the environments, and\n")
+	b.WriteString("the composite actions and scripts do the work, so adding an environment\n")
+	b.WriteString("changes only `rdk-managed/`.\n\n")
+	b.WriteString("A pull request's run uses the actions on the pull request's own branch, so a\n")
+	b.WriteString("pull request can change what its own plan job runs. The plan role is\n")
+	b.WriteString("read-only and trusts only pull requests, which bounds that; it is no different\n")
+	b.WriteString("from any repository's workflows.\n\n")
+	b.WriteString("A production environment's reviewers are set in GitHub, not in the workflow, so\n")
+	b.WriteString("the apply fails before taking any credentials if GitHub's environment lacks the\n")
+	b.WriteString("required reviewers its definition lists. A repository with one owner lists\n")
+	b.WriteString("that owner, who may approve their own deployment (rdk leaves GitHub's\n")
+	b.WriteString("\"prevent self-review\" off). On private repositories GitHub offers required\n")
+	b.WriteString("reviewers only on its Enterprise plan: otherwise make the repository public,\n")
+	b.WriteString("or remove `reviewers` from the production definition.\n")
 	return b.String()
 }

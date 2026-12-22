@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -40,7 +41,7 @@ type Context = emit.Context
 // goes for the names table: kinds never see another environment's names.
 func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -79,6 +80,9 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 		}
 	}
 	if err := bootstrap.Add(set, spec); err != nil {
+		return nil, err
+	}
+	if err := pipeline.Add(set, pipelineSpec(defs, spec)); err != nil {
 		return nil, err
 	}
 
@@ -162,6 +166,28 @@ func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec,
 		spec.Environments = append(spec.Environments, e)
 	}
 	return spec, nil
+}
+
+// pipelineSpec is what the pipeline needs, from the bootstrap spec (which has
+// the roles' names and the environments) and the definitions (the reviewers).
+func pipelineSpec(defs []parse.Definition, b bootstrap.Spec) pipeline.Spec {
+	reviewers := map[string][]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			reviewers[d.Name] = environment.Reviewers(d.Attrs)
+		}
+	}
+	spec := pipeline.Spec{Project: b.Project}
+	for _, e := range b.Environments {
+		spec.Environments = append(spec.Environments, pipeline.Environment{
+			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
+			StateBucket: bootstrap.StateBucketName(b.StatePrefix, e.Account, e.Region),
+			StateKey:    path.Join(b.Project, e.Name, "terraform.tfstate"),
+			Reviewers:   reviewers[e.Name],
+		})
+	}
+	return spec
 }
 
 // resource resolves d to its Resource kind. ok is false for a non-resource kind
