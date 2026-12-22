@@ -315,6 +315,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if f.Name == connectionsField {
 			bad("the name %q is reserved and would be silently stripped", connectionsField)
 		}
+		if f.Required && f.Type == schema.ObjectType && !hasRequired(f.Fields) {
+			bad("is a Required object whose nested fields are all optional, so an absent object is made present and Required can never fire")
+		}
 		if f.Required && f.Default != nil {
 			bad("is Required and has a Default, which can never apply")
 		}

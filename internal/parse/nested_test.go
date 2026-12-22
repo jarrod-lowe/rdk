@@ -145,3 +145,40 @@ func TestReservedNameRdk(t *testing.T) {
 		t.Errorf("project named rdk: %v", err)
 	}
 }
+
+func TestListUniqueAndMaxItems(t *testing.T) {
+	f := []schema.Field{fakeFields[0], {Name: "tags", Type: schema.ListType, Description: "t", Example: "[a]",
+		Unique: true, MaxItems: 2,
+		Item: &schema.Field{Type: schema.StringType, Required: true, Description: "i", Example: "a"}}}
+	if _, err := validateFake(t, f, "tags: [a, b]\n"); err != nil {
+		t.Fatalf("valid list: %v", err)
+	}
+	_, err := validateFake(t, f, "tags: [a, a]\n")
+	d := diagOf(t, err)
+	if d.Code != diag.CodeListDuplicate || d.Field != "tags[1]" || !strings.Contains(d.Summary, `"a"`) {
+		t.Errorf("duplicate: %+v", d)
+	}
+	_, err = validateFake(t, f, "tags: [a, b, c]\n")
+	if d := diagOf(t, err); d.Code != diag.CodeListTooLong || d.Field != "tags" {
+		t.Errorf("too long: %+v", d)
+	}
+}
+
+func TestListRejectNumberItemsGetTheQuotesHint(t *testing.T) {
+	f := []schema.Field{fakeFields[0], {Name: "l", Type: schema.ListType, Description: "t", Example: "[a]",
+		Item: &schema.Field{Type: schema.StringType, RejectNumber: true, Description: "i", Example: "a"}}}
+	_, err := validateFake(t, f, "l: [12345]\n")
+	d := diagOf(t, err)
+	if d.Code != diag.CodeNumberNotString || !strings.Contains(d.Hint, "quotes") {
+		t.Errorf("number item: %+v", d)
+	}
+}
+
+func TestFieldProblemsFlagsARequiredObjectThatCannotFire(t *testing.T) {
+	bad := []schema.Field{{Name: "o", Type: schema.ObjectType, Required: true,
+		Fields: []schema.Field{{Name: "p", Type: schema.StringType}}}}
+	got := fieldProblems("k", bad)
+	if len(got) != 1 || !strings.Contains(got[0], "Required object") {
+		t.Errorf("problems = %v", got)
+	}
+}

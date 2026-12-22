@@ -422,27 +422,38 @@ func renderSeedConfig(template, name, repository string) (string, error) {
 
 // repositoryFromRemote derives a GitHub owner/name from a git remote URL, in
 // any form git accepts for GitHub (scp-like, ssh://, https://, with or without
-// .git or credentials). It builds on modulePathFromRemote, which already
-// drops credentials and ports and never echoes the URL, and then insists on
-// github.com, exactly two path elements, and the characters the config's
-// repository field accepts, so init never seeds a value apply would reject.
-// Anything else (another host, a GitHub Enterprise host, a local path) is not
-// an error, just no repository.
+// .git, credentials, a port or a trailing slash). It parses the host and path
+// itself rather than through module-path validity, which refuses perfectly good
+// GitHub names such as .github, and requires the host to be exactly github.com
+// and the owner/name to pass the config's own repository rule, so init never
+// seeds a value apply would reject. Nothing but the validated owner/name ever
+// leaves it: the URL, which may carry credentials, is not echoed. Anything else
+// (another host, a GitHub Enterprise host, a local path) is not an error, just
+// no repository.
 func repositoryFromRemote(raw string) (string, bool) {
-	p, ok := modulePathFromRemote(raw)
-	if !ok {
+	var host, path string
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", false
+		}
+		switch u.Scheme {
+		case "http", "https", "ssh", "git":
+		default:
+			return "", false
+		}
+		host, path = u.Hostname(), u.Path
+	} else if m := scpRE.FindStringSubmatch(raw); m != nil {
+		host, path = m[1], m[2]
+	} else {
 		return "", false
 	}
-	repo, found := strings.CutPrefix(p, "github.com/")
-	if !found || strings.Count(repo, "/") != 1 {
+	if !strings.EqualFold(host, "github.com") {
 		return "", false
 	}
-	f, _ := config.New().Schema().Field("repository")
-	if !regexp.MustCompile(f.Pattern).MatchString(repo) {
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	if !config.ValidRepository(path) {
 		return "", false
 	}
-	if owner, _, _ := strings.Cut(repo, "/"); len(owner) > config.MaxOwnerLen {
-		return "", false
-	}
-	return repo, true
+	return path, true
 }

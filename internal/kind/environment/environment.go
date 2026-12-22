@@ -16,6 +16,9 @@ import (
 // buckets), so the environment gets few; 8 fits prod, stage, dev, sandbox.
 const MaxNameLen = 8
 
+// MaxReviewers is GitHub's limit on required reviewers per environment.
+const MaxReviewers = 6
+
 // Kind is the environment kind.
 type Kind struct{}
 
@@ -54,13 +57,13 @@ func (Kind) Schema() schema.Kind {
 			// The pattern is a GitHub user (alphanumerics with single hyphens,
 			// at most 39 characters in GitHub's own rules, not enforced here)
 			// or org/team-slug. A team slug is looser than a user name.
-			{Name: "reviewers", Type: schema.ListType,
-				Item: &schema.Field{Type: schema.StringType, Required: true,
+			{Name: "reviewers", Type: schema.ListType, Unique: true, MaxItems: MaxReviewers,
+				Item: &schema.Field{Type: schema.StringType, Required: true, RejectNumber: true,
 					Pattern:     `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`,
 					PatternHint: "a GitHub user, or an organisation and team joined by a slash",
 					Description: "A GitHub user or org/team that must approve a deployment to this environment.",
 					Example:     "acme-org/platform"},
-				Description: "Who must approve a deployment to this environment: GitHub users, or teams written org/team. Applies to production environments; a production environment with none is warned about, since only the branch rule then guards it.",
+				Description: "Who must approve a deployment to this environment: GitHub users, or teams written org/team. Takes effect only on production environments (it is accepted but unused elsewhere); at most 6, GitHub's limit; no repeats. A production environment with none is warned about, since only the branch rule then guards it.",
 				Example:     "[acme-org/platform]"},
 		},
 	}

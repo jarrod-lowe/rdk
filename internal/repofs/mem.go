@@ -58,7 +58,8 @@ func NewMem() *Mem { return &Mem{files: map[string][]byte{}, executable: map[str
 // Files exposes the backing map for test assertions.
 func (m *Mem) Files() map[string][]byte { return m.files }
 
-// Mode reports the permission bits osStore would have written for name, and
+// Mode reports the permission bits osStore would ask for (before the process
+// umask, which Mem does not model) for name, and
 // whether the file exists, for test assertions. Windows is not a target, so
 // only the two POSIX modes rdk writes are modelled (see modeFor).
 func (m *Mem) Mode(name string) (fs.FileMode, bool) {
@@ -142,7 +143,7 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	// tree changes, so a failing seed leaves it untouched. See store.go for
 	// why it sits here.
 	for _, p := range set.sortedSeeds() {
-		if err := m.seedOne(p, set.seedBytes(p), set.isExecutable(AtRepoRoot(p))); err != nil {
+		if err := m.seedOne(p, set.seedBytes(p), set.isSeedExecutable(AtRepoRoot(p))); err != nil {
 			return &seedPathError{path: p, err: err}
 		}
 	}

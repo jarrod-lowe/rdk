@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -160,5 +161,67 @@ func TestExecutableDoesNotChangeContentOrOrdering(t *testing.T) {
 	}
 	if !a.isExecutable(Managed("z.sh")) || b.isExecutable(Managed("z.sh")) {
 		t.Error("executable flag wrong")
+	}
+}
+
+// A private umask is the user's to set: files are created with their final
+// permission and the OS applies the umask, so 077 gives 0700/0600 and an
+// executable keeps its owner x bit. Not parallel: the umask is process-wide.
+func TestPrivateUmaskIsRespected(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	s, root := newTestStore(t)
+	set := NewFileSet()
+	if err := set.Executable(Managed("run.sh"), []byte("#!/bin/sh\n")); err != nil {
+		t.Fatal(err)
+	}
+	add(t, set, Managed("plain.txt"), []byte("p"))
+	if err := set.SeedExecutable(AtRepoRoot("hook.sh"), []byte("#!/bin/sh\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Seed(AtRepoRoot("seed.txt"), []byte("s")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Materialize("rdk-managed", set); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]fs.FileMode{
+		"rdk-managed/run.sh":    0o700,
+		"rdk-managed/plain.txt": 0o600,
+		"hook.sh":               0o700,
+		"seed.txt":              0o600,
+	} {
+		info, err := os.Lstat(filepath.Join(root, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %04o under umask 077, want %04o", p, got, want)
+		}
+	}
+}
+
+// The executable flag of a content entry and of a seed at the same path are
+// independent, so neither can leak onto or clear the other.
+func TestContentAndSeedExecutableFlagsAreIndependent(t *testing.T) {
+	set := NewFileSet()
+	if err := set.SeedExecutable(AtRepoRoot("tool.sh"), []byte("s")); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Bytes(AtRepoRoot("tool.sh"), []byte("c")); err != nil {
+		t.Fatal(err)
+	}
+	if !set.isSeedExecutable(AtRepoRoot("tool.sh")) || set.isExecutable(AtRepoRoot("tool.sh")) {
+		t.Errorf("after Bytes: seed executable = %v, content executable = %v; want true, false",
+			set.isSeedExecutable(AtRepoRoot("tool.sh")), set.isExecutable(AtRepoRoot("tool.sh")))
+	}
+	if err := set.Executable(AtRepoRoot("other.sh"), []byte("c")); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Seed(AtRepoRoot("other.sh"), []byte("s")); err != nil {
+		t.Fatal(err)
+	}
+	if !set.isExecutable(AtRepoRoot("other.sh")) || set.isSeedExecutable(AtRepoRoot("other.sh")) {
+		t.Error("a plain seed changed the content entry's flag, or inherited it")
 	}
 }

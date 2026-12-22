@@ -89,6 +89,8 @@ const (
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeReservedName                = "reserved-name"
 	CodeProductionUnreviewed        = "production-unreviewed"
+	CodeListDuplicate               = "list-duplicate"
+	CodeListTooLong                 = "list-too-long"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -118,6 +120,7 @@ var all = []string{
 	CodeNameNotPossible, CodeNameClash,
 	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing,
 	CodeStatePrefixTooLong, CodeReservedName, CodeProductionUnreviewed,
+	CodeListDuplicate, CodeListTooLong,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

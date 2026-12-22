@@ -69,18 +69,52 @@ func checkDeployment(defs []parse.Definition) []diag.Diagnostic {
 		})
 	}
 	prefix := config.StatePrefix(cfg.Attrs)
+	// One bucket per account and region, shared by the environments in it, so
+	// one error per bucket, naming them all.
+	type bucket struct {
+		account, region string
+		envs            []string
+	}
+	var buckets []*bucket
 	for _, e := range envs {
 		env := environment.FromAttrs(e.Attrs)
-		if name := stateBucketName(prefix, env.Account, env.Region); len(name) > maxBucketNameLen {
-			room := len(prefix) - (len(name) - maxBucketNameLen)
-			ds = append(ds, diag.Diagnostic{
-				Code:    diag.CodeStatePrefixTooLong,
-				File:    cfg.File,
-				Field:   "state.prefix",
-				Summary: fmt.Sprintf("the state bucket name %s-<account>-<region>-an would be %d characters for environment %q in %s, over the limit of %d; the prefix may have at most %d characters there (it has %d)", prefix, len(name), env.Name, env.Region, maxBucketNameLen, room, len(prefix)),
-				Hint:    fmt.Sprintf("shorten state.prefix to %d characters or fewer", room),
-			})
+		var b *bucket
+		for _, c := range buckets {
+			if c.account == env.Account && c.region == env.Region {
+				b = c
+			}
 		}
+		if b == nil {
+			b = &bucket{account: env.Account, region: env.Region}
+			buckets = append(buckets, b)
+		}
+		b.envs = append(b.envs, env.Name)
+	}
+	for _, b := range buckets {
+		name := stateBucketName(prefix, b.account, b.region)
+		if len(name) <= maxBucketNameLen {
+			continue
+		}
+		room := len(prefix) - (len(name) - maxBucketNameLen)
+		slices.Sort(b.envs)
+		quoted := make([]string, len(b.envs))
+		for i, n := range b.envs {
+			quoted[i] = fmt.Sprintf("%q", n)
+		}
+		noun := "environment"
+		if len(b.envs) > 1 {
+			noun = "environments"
+		}
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodeStatePrefixTooLong,
+			File:    cfg.File,
+			Field:   "state.prefix",
+			Summary: fmt.Sprintf("the state bucket name %s-<account>-<region>-an would be %d characters for %s %s in %s, over the limit of %d; the prefix may have at most %d characters there (it has %d)", prefix, len(name), noun, strings.Join(quoted, ", "), b.region, maxBucketNameLen, room, len(prefix)),
+			Hint:    fmt.Sprintf("shorten state.prefix to %d characters or fewer", room),
+		})
+	}
+	for _, e := range envs {
+		env := environment.FromAttrs(e.Attrs)
 		if env.Type == "production" && len(environment.Reviewers(e.Attrs)) == 0 {
 			ds = append(ds, diag.Diagnostic{
 				Code:    diag.CodeProductionUnreviewed,

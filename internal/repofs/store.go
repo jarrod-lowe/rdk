@@ -428,7 +428,8 @@ type Store interface {
 	// is removed and recreated rather than truncated so a symlink planted
 	// there cannot redirect the write either. A symlinked parent directory
 	// component of managedDir is refused via ErrUnsafePath for the same
-	// reason. Parent dirs are created; files use 0o644, dirs 0o755. managedDir
+	// reason. Parent dirs are created; files use 0o644 (0o755 if
+	// executable), dirs 0o755, each as the process umask allows. managedDir
 	// is repo-relative. Materialize checks the held lock is absent before
 	// acquiring the transaction lock, unless this Store adopted it via
 	// UseLock — in which case that pre-acquire read is skipped (UseLock
@@ -918,14 +919,12 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		}
 		// Written straight into the staging tree, which is published by a
 		// directory rename, so the final mode is in place before the file is
-		// ever visible at its real path. The explicit Chmod makes the mode
-		// independent of the process umask (WriteFile's mode is masked by
-		// it; a 0o077 umask would otherwise yield 0o700 scripts).
+		// ever visible at its real path. The file is created with its final
+		// permission and the OS applies the process umask: a private umask
+		// (077) is the user's choice and is respected (0700 scripts, 0600
+		// files), never widened by a Chmod.
 		mode := modeFor(set.isExecutable(Managed(p)))
 		if err := s.root.WriteFile(full, set.managedBytes(p), mode); err != nil {
-			return err
-		}
-		if err := s.root.Chmod(full, mode); err != nil {
 			return err
 		}
 	}
@@ -975,7 +974,7 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// Their parent directories get the same symlink check as managedDir's
 	// own, inside seedOne.
 	for _, p := range set.sortedSeeds() {
-		if err := s.seedOne(p, set.seedBytes(p), modeFor(set.isExecutable(AtRepoRoot(p)))); err != nil {
+		if err := s.seedOne(p, set.seedBytes(p), modeFor(set.isSeedExecutable(AtRepoRoot(p)))); err != nil {
 			return &seedPathError{path: p, err: err}
 		}
 	}
@@ -1041,9 +1040,10 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 // rather than remove it. On any failure the temp file is removed and the
 // error returned, so no caller has to clean one up itself.
 //
-// mode is the file's final permission, set on the temp file itself so that
-// whatever Link or Rename publishes already has it — a published file is never
-// briefly the wrong mode.
+// mode is the file's final permission, given when the temp file is created so
+// that whatever Link or Rename publishes already has it — a published file is
+// never briefly the wrong mode. The OS applies the process umask to it and
+// nothing widens the result: a private umask is respected.
 //
 // Random, not sequential or fixed: concurrent writers of the same kind must
 // not choose the same name and stomp each other's in-flight write.
@@ -1064,14 +1064,6 @@ func (s *osStore) writeScratchTemp(prefix string, b []byte, sync bool, mode fs.F
 	tmp := ScratchDir + "/" + prefix + "." + hex.EncodeToString(suffix) + ".tmp"
 	f, err := s.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
-		return "", err
-	}
-	// Chmod because the OpenFile mode is masked by the umask. Done on the
-	// temp file, before any Link or Rename, so the name that becomes visible
-	// already has its final mode.
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		_ = s.root.Remove(tmp)
 		return "", err
 	}
 	if _, err := f.Write(b); err != nil {

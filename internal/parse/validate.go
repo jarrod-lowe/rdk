@@ -222,7 +222,17 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 			Hint:    "this is an rdk bug: report it",
 		})
 	}
+	if f.MaxItems > 0 && len(list) > f.MaxItems {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeListTooLong,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q has %d items; the limit is %d", f.Name, len(list), f.MaxItems),
+			Hint:    "shorten it",
+		})
+	}
 	out := make([]string, 0, len(list))
+	seen := map[string]int{}
 	for i, item := range list {
 		it := *f.Item
 		it.Name = fmt.Sprintf("%s[%d]", f.Name, i)
@@ -232,7 +242,20 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 		if err := checkString(file, it, item); err != nil {
 			return nil, err
 		}
-		out = append(out, item.(string))
+		s := item.(string)
+		if f.Unique {
+			if first, dup := seen[s]; dup {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeListDuplicate,
+					File:    file,
+					Field:   it.Name,
+					Summary: fmt.Sprintf("field %q repeats %q, already given as %s[%d]", it.Name, s, f.Name, first),
+					Hint:    "remove the repeat",
+				})
+			}
+			seen[s] = i
+		}
+		out = append(out, s)
 	}
 	return out, nil
 }

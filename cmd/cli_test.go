@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1692,6 +1693,32 @@ func TestApplyWithLockKeepsEveryConnectionError(t *testing.T) {
 	}
 	if got := strings.Count(errOut, "under lock"); got != 2 {
 		t.Errorf("under-lock notice appears %d times, want 2: %q", got, errOut)
+	}
+}
+
+// init says when it filled the repository in, naming only the validated
+// owner/name, never the remote URL it came from.
+func TestInitSaysWhenItSeededTheRepository(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my-repo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://user:s3cret@github.com/acme-org/acme.git"}} {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	out, err := run(t, dir, "init")
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if !strings.Contains(out, "(repository acme-org/acme, from origin)") {
+		t.Errorf("init output does not say the repository was filled in: %s", out)
+	}
+	if strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
+		t.Errorf("init output leaks the remote's credentials: %s", out)
 	}
 }
 

@@ -43,14 +43,44 @@ func TestAllSortedAndDocumented(t *testing.T) {
 		if s.Description == "" {
 			t.Errorf("%s: empty kind description", k.Name())
 		}
-		for _, f := range s.Fields {
-			if f.Description == "" {
-				t.Errorf("%s.%s: empty field description (DD-13)", k.Name(), f.Name)
-			}
+		for _, p := range undocumented(k.Name(), s.Fields) {
+			t.Error(p)
 		}
 	}
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("All() not sorted by name: %v", names)
+	}
+}
+
+// undocumented lists every field lacking a description or an example,
+// reaching nested object fields and list items (DD-13).
+func undocumented(owner string, fields []schema.Field) []string {
+	var out []string
+	for _, f := range fields {
+		path := owner + "." + f.Name
+		if f.Description == "" {
+			out = append(out, path+": empty field description (DD-13)")
+		}
+		if f.Example == "" {
+			out = append(out, path+": empty field example (DD-13)")
+		}
+		out = append(out, undocumented(path, f.Fields)...)
+		if f.Item != nil {
+			item := *f.Item
+			item.Name = "[item]"
+			out = append(out, undocumented(path, []schema.Field{item})...)
+		}
+	}
+	return out
+}
+
+func TestDocumentationCheckReachesNestedFields(t *testing.T) {
+	got := undocumented("k", []schema.Field{
+		{Name: "o", Description: "d", Example: "e", Fields: []schema.Field{{Name: "n", Description: "d"}}},
+		{Name: "l", Description: "d", Example: "e", Item: &schema.Field{Description: "d"}},
+	})
+	if len(got) != 2 {
+		t.Errorf("undocumented = %v, want the nested field and the list item", got)
 	}
 }
 

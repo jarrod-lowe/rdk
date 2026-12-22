@@ -48,6 +48,9 @@ func TestStatePrefixTooLongReportsTheRoom(t *testing.T) {
 			"rdk/config.yaml": cfg(prefix),
 			"rdk/sydney.yaml": envIn("sydney", "development", "ap-southeast-2", ""),
 			"rdk/virgin.yaml": envIn("virgin", "development", "us-east-1", ""),
+			// Shares sydney's account and region, so its bucket: one error
+			// for the bucket, not one per environment.
+			"rdk/sydney2.yaml": envIn("sydney2", "stage", "ap-southeast-2", ""),
 		}), "v")
 		return err
 	}
@@ -56,7 +59,7 @@ func TestStatePrefixTooLongReportsTheRoom(t *testing.T) {
 	}
 	err := run(at(33))
 	wantCodes(t, err, diag.CodeStatePrefixTooLong)
-	for _, want := range []string{"sydney", "ap-southeast-2", "32"} {
+	for _, want := range []string{"sydney", "sydney2", "ap-southeast-2", "32"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("message %q lacks %q", err, want)
 		}
@@ -83,6 +86,9 @@ func TestProductionWithoutReviewersWarns(t *testing.T) {
 			}
 		}
 		return got
+	}
+	if got := run("reviewers: []\n"); !slices.Equal(got, []string{"prod.yaml:reviewers"}) {
+		t.Errorf("with an empty reviewers list: %v", got)
 	}
 	if got := run(""); !slices.Equal(got, []string{"prod.yaml:reviewers"}) {
 		t.Errorf("without reviewers: %v", got)

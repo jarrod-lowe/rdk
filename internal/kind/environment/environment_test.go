@@ -3,6 +3,7 @@ package environment
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -59,5 +60,15 @@ func TestFromAttrs(t *testing.T) {
 	want := naming.Environment{Name: "stage", Type: "stage", Account: "123456789012", Region: "ap-southeast-2"}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestReviewersLimitsAndNumbers(t *testing.T) {
+	f, _ := New().Schema().Field("reviewers")
+	if !f.Unique || f.MaxItems != 6 || !f.Item.RejectNumber {
+		t.Errorf("reviewers = unique %v, max %d, rejectNumber %v; want true, 6, true", f.Unique, f.MaxItems, f.Item.RejectNumber)
+	}
+	if !strings.Contains(f.Description, "only on production") {
+		t.Errorf("description does not say reviewers only apply to production: %q", f.Description)
 	}
 }

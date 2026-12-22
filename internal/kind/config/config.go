@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -23,6 +24,30 @@ const MaxNameLen = 20
 // single hyphens between runs of characters has no fixed length), so Validate
 // checks it.
 const MaxOwnerLen = 39
+
+// repositoryPattern is the repository field's pattern. A single pattern (RE2
+// has no lookahead) for owner/name. Owner: alphanumerics with single hyphens
+// between them, never leading or trailing (ValidRepository bounds its length).
+// Name: letters, digits, dot, dash and underscore, 1 to 100 characters, and
+// not "." or ".." (the three alternatives are "starts with a non-dot", "starts
+// with one dot and has more", and "starts with two dots and has more").
+const repositoryPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\.\.[A-Za-z0-9._-]{1,98})$`
+
+// repositoryRE is compiled once at package initialisation, from a constant
+// that is tested to compile.
+var repositoryRE = regexp.MustCompile(repositoryPattern)
+
+// ValidRepository reports whether s is an owner/name the repository field
+// accepts: the pattern, and an owner of at most MaxOwnerLen characters. It is
+// the one definition of the rule, for callers (rdk init) that must not seed a
+// value the config would then reject.
+func ValidRepository(s string) bool {
+	if !repositoryRE.MatchString(s) {
+		return false
+	}
+	owner, _, _ := strings.Cut(s, "/")
+	return len(owner) <= MaxOwnerLen
+}
 
 // DefaultStatePrefix is the state bucket's name prefix when config does not
 // set one. It is the schema's default and the one place it is spelt.
@@ -52,15 +77,8 @@ func (Kind) Schema() schema.Kind {
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: MaxNameLen,
 				Description: "Project name, a resource name of at most 20 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. Used in generated documentation and, later, naming policy.",
 				Example:     "my-service"},
-			// A single pattern (RE2 has no lookahead) for owner/name. Owner:
-			// alphanumerics with single hyphens between them, never leading
-			// or trailing (Validate bounds its length). Name: letters,
-			// digits, dot, dash and underscore, 1 to 100 characters, and not
-			// "." or ".." (the three alternatives are "starts with a
-			// non-dot", "starts with one dot and has more", and "starts with
-			// two dots and has more").
 			{Name: "repository", Type: schema.StringType, MaxLen: MaxOwnerLen + 1 + 100,
-				Pattern:     `^[A-Za-z0-9](?:-?[A-Za-z0-9])*/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\.\.[A-Za-z0-9._-]{1,98})$`,
+				Pattern:     repositoryPattern,
 				PatternHint: "a GitHub owner and repository name joined by a slash, such as acme-org/acme",
 				Description: "The GitHub repository that deploys this project, as owner/name. The deployment roles' trust policies name it, so it is required once an environment exists. rdk init fills it in from the git remote when that is a GitHub URL.",
 				Example:     "acme-org/acme"},

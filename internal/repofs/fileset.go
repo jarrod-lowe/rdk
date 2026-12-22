@@ -94,17 +94,21 @@ type FileSet struct {
 	// which caller added it.
 	seeds map[Path][]byte
 
-	// executable records which entries (of content or seeds; the two never
-	// share a Path, as a seed is always repo-root and checkNoOutsideEntries
-	// rejects repo-root content) are written 0o755. It is a flag per path,
-	// not a mode, so no caller can ask for an odd permission: rdk writes
-	// exactly two shapes of file, and the Store owns both.
-	executable map[Path]bool
+	// executable and seedExecutable record which content entries and which
+	// seeds are written 0o755. They are separate maps because content and
+	// seeds are separate namespaces that may come to share a Path (a repo-root
+	// outside file and a seed at the same place): one flag per path would let
+	// one's bit leak onto, or be cleared from, the other, with nothing but
+	// checkNoOutsideEntries keeping them apart. Each is a flag per path, not a
+	// mode, so no caller can ask for an odd permission: rdk writes exactly two
+	// shapes of file, and the Store owns both.
+	executable     map[Path]bool
+	seedExecutable map[Path]bool
 }
 
 // NewFileSet returns an empty FileSet.
 func NewFileSet() *FileSet {
-	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}}
+	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{}}
 }
 
 // Bytes adds a file from raw bytes. The constructors that build p (Managed,
@@ -175,7 +179,7 @@ func (s *FileSet) Seed(p Path, data []byte) error {
 		}
 	}
 	s.seeds[p] = data
-	delete(s.executable, p)
+	delete(s.seedExecutable, p)
 	return nil
 }
 
@@ -187,18 +191,21 @@ func (s *FileSet) SeedExecutable(p Path, data []byte) error {
 	if err := s.Seed(p, data); err != nil {
 		return err
 	}
-	s.executable[p] = true
+	s.seedExecutable[p] = true
 	return nil
 }
 
-// isExecutable reports whether the entry at p (a managed or seed path) was
-// added through Executable or SeedExecutable.
-func (s *FileSet) isExecutable(p Path) bool { return s.executable[p] }
+// isExecutable reports whether the content entry at p was added through
+// Executable; isSeedExecutable whether the seed at p was added through
+// SeedExecutable.
+func (s *FileSet) isExecutable(p Path) bool     { return s.executable[p] }
+func (s *FileSet) isSeedExecutable(p Path) bool { return s.seedExecutable[p] }
 
 // Permissions of the two shapes of file rdk writes. Windows is not a target
 // (the spec and the generated scripts assume a POSIX shell), so these are
 // plain POSIX bits and there is no attempt to model ACLs or the lack of an
-// executable bit there.
+// executable bit there. They are the permissions asked for: the OS applies
+// the process umask, which rdk never overrides.
 const (
 	modeFile       fs.FileMode = 0o644
 	modeExecutable fs.FileMode = 0o755

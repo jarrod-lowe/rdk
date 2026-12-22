@@ -34,6 +34,10 @@ const (
 	// the nested defaults applied, so a kind never has to default them itself.
 	ObjectType FieldType = "object"
 
+	// A Required ObjectType whose nested fields are all optional is a kind
+	// bug: an absent object is made present with its defaults, so Required
+	// could never fire. A registry test rejects it.
+
 	// ListType is a sequence of values that all follow Field.Item's rules.
 	// Only scalar items (StringType, IdentifierType) are supported: a list of
 	// lists or of objects has no use yet and so no validation to get wrong.
@@ -99,6 +103,12 @@ type Field struct {
 	// Item describes each element of a ListType field (its Type, Pattern,
 	// Choices and so on; its Name is ignored). Nil on a list is a kind bug.
 	Item *Field
+
+	// Unique, on a ListType field, rejects a value that appears twice.
+	Unique bool
+
+	// MaxItems bounds a ListType field's length; 0 means unbounded.
+	MaxItems int
 }
 
 // Kind describes one definition kind.
