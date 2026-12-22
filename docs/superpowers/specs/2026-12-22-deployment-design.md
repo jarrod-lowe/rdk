@@ -311,9 +311,10 @@ The open points noted above, collected:
   managed dir.
 - **Executable emitter option.** Kinds' emitters need a way to mark a file
   executable (the hooks, `github.sh`); the file layer supports it already.
-- **Reviewers limit.** The cap on an environment's `reviewers` list (the
-  `list-too-long` check) must match what GitHub's required-reviewers setting
-  allows, which `github.sh` sets.
+- **Reviewers limit.** An environment's `reviewers` list is capped at 6
+  (`environment.MaxReviewers`, the `list-too-long` check), GitHub's limit on
+  required reviewers per environment; `github.sh` sets them, so confirm the
+  limit against GitHub's API when PR B is built.
 - **The workflow is the first outside file**, so its collision, edit and
   removal errors (DD-14's table) need per-file-type door messages (rule 11).
 
