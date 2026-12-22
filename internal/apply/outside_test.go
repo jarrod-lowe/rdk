@@ -330,7 +330,7 @@ func TestOutsideConflictsAreReportedTogetherAndNothingIsWritten(t *testing.T) {
 		r.put(wfPath, "edited")
 		r.put(otherPath, "foreign")
 		_, err := applyWith(r, outsideSet{files: map[string]string{wfPath: "b", otherPath: "c"}})
-		// .github/... sorts before agent/...? No: "agent" < ".github" is false ('.' < 'a').
+		// ".github/..." sorts before "agent/..." ('.' < 'a').
 		wantCodes(t, err, diag.CodeOutsideFileEdited, diag.CodeOutsideFileCollision)
 		if got, _ := r.read(otherPath); got != "foreign" {
 			t.Errorf("foreign file = %q", got)
@@ -685,8 +685,8 @@ func TestOutsideManifestIsIndependentOfShuffledAddOrder(t *testing.T) {
 // which the Store's own hash check catches.
 func TestOutsideFileFailureDiagnosticsNameTheFileAndWhatState(t *testing.T) {
 	cause := errors.New("boom")
-	w := outsideFileFailure(cause, wfPath, false)
-	r := outsideFileFailure(cause, wfPath, true)
+	w := outsideFileFailure(repofs.NewOutsideFileError(wfPath, repofs.OutsideWrite, cause))
+	r := outsideFileFailure(repofs.NewOutsideFileError(wfPath, repofs.OutsideRemove, cause))
 	for _, e := range []error{w, r} {
 		wantCodes(t, e, diag.CodeOutsideFileFailed)
 		if !strings.Contains(e.Error(), wfPath) || !strings.Contains(e.Error(), "boom") {

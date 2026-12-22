@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -25,18 +27,44 @@ type outsideSpec struct {
 	// instead of editing it ("the hooks in hooks/ (DD-10)"). A path not here
 	// cannot be written outside ManagedDir.
 	doors map[string]string
-	add   func(*repofs.FileSet) error
+	// ever lists, besides doors, every path rdk has ever generated outside
+	// ManagedDir that it may still find in a manifest: only these are ever
+	// deleted as stale. See everWrittenOutside.
+	ever []string
+	add  func(*repofs.FileSet) error
+}
+
+// everWrittenOutside is every outside path any rdk release has generated.
+// APPEND-ONLY: when a path leaves the allow-list (so no longer generated) it
+// stays here, so that the rdk which dropped it can still delete the file it
+// wrote earlier, and nothing else can: the manifest is a file anyone can edit
+// (a merge, a hand edit, a malicious pull request), so a path in it that is not
+// here is refused, never deleted, however clean it looks.
+var everWrittenOutside = []string{
+	".github/workflows/rdk.yml",
 }
 
 // defaultOutside is the allow-list: DD-14's rule 12, kept deliberately tiny.
 func defaultOutside() outsideSpec {
-	return outsideSpec{doors: map[string]string{
-		".github/workflows/rdk.yml": "the hooks in hooks/ (DD-10)",
-	}}
+	return outsideSpec{
+		doors: map[string]string{
+			".github/workflows/rdk.yml": "the hooks in hooks/ (DD-10)",
+		},
+		ever: everWrittenOutside,
+	}
 }
 
 // door is where the user goes for p instead of editing it. A path that is no
 // longer on the allow-list (a file an older rdk wrote) has no door of its own.
+// knows reports whether rdk has ever generated p outside ManagedDir (or does
+// now): the only paths a manifest may name.
+func (o outsideSpec) knows(p string) bool {
+	if _, ok := o.doors[p]; ok {
+		return true
+	}
+	return slices.Contains(o.ever, p)
+}
+
 func (o outsideSpec) door(p string) string {
 	if d, ok := o.doors[p]; ok {
 		return d
@@ -71,26 +99,61 @@ func (c outsideChanges) notices() []diag.Diagnostic {
 
 // readPreviousManifest reads the manifest of the last apply, before the
 // managed dir is replaced. Absent is the first apply and means no history;
-// unreadable or malformed is the user's to fix, since guessing would either
-// forget files rdk owns or claim ones it does not.
-func readPreviousManifest(store repofs.Store) (manifest.Manifest, error) {
-	b, err := store.ReadFile(manifestPath)
+// unreadable, malformed or naming a path it must not is the user's to fix,
+// since guessing would either forget files rdk owns or claim ones it does not.
+// It also returns the raw bytes and whether the file existed, which Materialize
+// compares against under the lock.
+func readPreviousManifest(store repofs.Store, o outsideSpec) (m manifest.Manifest, raw []byte, present bool, err error) {
+	raw, err = store.ReadFile(manifestPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return manifest.Manifest{}, nil
+		return manifest.Manifest{}, nil, false, nil
 	}
 	if err == nil {
-		var m manifest.Manifest
-		if m, err = manifest.Parse(b); err == nil {
-			return m, nil
+		if m, err = manifest.Parse(raw); err == nil {
+			err = validateManifestPaths(m, o)
 		}
 	}
-	return manifest.Manifest{}, diag.Wrap(err, diag.Diagnostic{
-		Code:    diag.CodeManifestUnreadable,
-		File:    manifestPath,
-		Summary: "cannot read rdk's manifest of the files it owns outside " + ManagedDir + "/",
-		Hint: "if git left merge-conflict markers in it, resolve them (either side will do) and re-run; " +
-			"otherwise restore it with git checkout -- " + manifestPath + ". Deleting it makes rdk refuse the files it wrote earlier, until you move them aside",
-	})
+	if err != nil {
+		return manifest.Manifest{}, nil, false, diag.Wrap(err, diag.Diagnostic{
+			Code:    diag.CodeManifestUnreadable,
+			File:    manifestPath,
+			Summary: "cannot read rdk's manifest of the files it owns outside " + ManagedDir + "/",
+			Hint: "if git left merge-conflict markers in it, resolve them (either side will do) and re-run; " +
+				"otherwise restore it with git checkout -- " + manifestPath + ". Deleting it makes rdk refuse only those files it wrote earlier " +
+				"whose content differs from what rdk would now write, until you move them aside",
+		})
+	}
+	return m, raw, true, nil
+}
+
+// validateManifestPaths refuses a manifest naming a path rdk could never have
+// written there. The manifest is read from the working tree, so it is input:
+// without this, a key like "go.mod" with go.mod's own hash would make apply
+// delete the user's file. Every key must be a clean repo-relative path that is
+// not under ManagedDir, the scratch dir or .git, and must be a path rdk has
+// ever generated outside ManagedDir (everWrittenOutside). Keys are checked in
+// sorted order so the same bad manifest names the same key every time.
+func validateManifestPaths(m manifest.Manifest, o outsideSpec) error {
+	var keys []string
+	for p := range m.OutsideFiles {
+		keys = append(keys, p)
+	}
+	for p := range m.StaleOutsideFiles {
+		keys = append(keys, p)
+	}
+	slices.Sort(keys)
+	for _, p := range keys {
+		if err := repofs.AtRepoRoot(p).Check(); err != nil {
+			return fmt.Errorf("it names %q, which is not a path rdk writes: %w", p, err)
+		}
+		if p == ".git" || strings.HasPrefix(p, ".git/") {
+			return fmt.Errorf("it names %q, which is inside .git/", p)
+		}
+		if !o.knows(p) {
+			return fmt.Errorf("it names %q, which rdk has never written outside %s/", p, ManagedDir)
+		}
+	}
+	return nil
 }
 
 // outsideDiagnostics turns Reconcile's conflicts into diagnostics, each naming
@@ -152,10 +215,12 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 		}
 	}
 
-	prev, err := readPreviousManifest(store)
+	prev, rawPrev, hadPrev, err := readPreviousManifest(store, o)
 	if err != nil {
 		return outsideChanges{}, err
 	}
+	// Planned against this manifest; Materialize re-reads it under the lock.
+	set.ExpectManifest(path.Base(manifestPath), rawPrev, hadPrev)
 	readDisk := func(p string) ([]byte, bool, error) {
 		b, err := store.ReadFile(p)
 		// A file where a parent directory should be means nothing is at p;
@@ -206,11 +271,16 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 }
 
 // outsideFileFailure is the diagnostic for a Materialize failure on an outside
-// file. A write fails before the managed tree is touched; a removal after it
+// file (err carries which, via repofs.OutsideFilePath). A write fails before the managed tree is touched; a removal after it
 // is published, when the tree is correct and a re-run retries the removal.
-func outsideFileFailure(err error, p string, removing bool) error {
+func outsideFileFailure(err error) error {
+	p, removing, _ := repofs.OutsideFilePath(err)
 	d := diag.Diagnostic{File: p, Code: diag.CodeOutsideFileFailed}
-	if removing {
+	if repofs.OutsideFileSettle(err) {
+		d.Summary = "removed stale outside files but could not write the final manifest; re-run apply"
+		d.Hint = "the generated tree in " + ManagedDir + "/ is correct and the stale files are gone, but " + manifestPath +
+			" still lists them as pending; fix the cause above, then re-run, which settles it"
+	} else if removing {
 		d.Summary = "cannot remove this file, which rdk no longer generates"
 		d.Hint = "the generated tree in " + ManagedDir + "/ is correct; fix the cause above, then re-run, which retries the removal"
 	} else {

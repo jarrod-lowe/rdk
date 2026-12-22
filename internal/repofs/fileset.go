@@ -80,6 +80,11 @@ func (p Path) check() error {
 	return nil
 }
 
+// Check validates p as Bytes would, without adding anything, so a caller can
+// vet a path it did not build (one read from the manifest, say) by exactly the
+// rules that govern one it did.
+func (p Path) Check() error { return p.check() }
+
 // FileSet is an in-memory description of files to write. Content is resolved
 // to bytes at add time.
 type FileSet struct {
@@ -119,6 +124,26 @@ type FileSet struct {
 	removals      map[string]string
 	settleName    string
 	settleContent []byte
+
+	// expectManifest, when set, is the manifest the caller planned against
+	// (see ExpectManifest): Materialize re-reads it under the lock.
+	expectManifest        bool
+	expectManifestName    string
+	expectManifestContent []byte
+	expectManifestPresent bool
+}
+
+// ExpectManifest records the managed file name (the manifest) as the caller
+// read it when planning: its bytes, or that it was absent. Materialize re-reads
+// it under the apply lock and refuses with ErrManifestChanged if it differs,
+// because planning happens before the lock, so another apply may have
+// published since and this plan (what to write, what to delete) is then built
+// on a stale picture.
+func (s *FileSet) ExpectManifest(name string, content []byte, present bool) {
+	s.expectManifest = true
+	s.expectManifestName = name
+	s.expectManifestContent = append([]byte(nil), content...)
+	s.expectManifestPresent = present
 }
 
 // NewFileSet returns an empty FileSet.

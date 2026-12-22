@@ -858,7 +858,7 @@ atomically (a temporary file beside the target, created with its final mode,
 then renamed over it); (2) the managed tree is published, its manifest
 recording a hash for every outside file; (3) stale outside files are deleted,
 and a final manifest replaces the one published in step 2. The manifest
-therefore never claims a hash for content that is not on disk. A crash leaves
+therefore never claims a hash for content that is not on disk (given the directory flushes described below). A crash leaves
 one of three states, and the next apply recovers from each: before step 2, the
 disk holds new outside content that the old manifest does not describe (see
 the next paragraph); between 2 and 3, the published manifest still lists the
@@ -867,6 +867,31 @@ deletion (an edited one is refused as usual) rather than orphaning a file rdk
 owns; after 3, nothing is pending. A deletion whose file no longer has the
 content rdk wrote is refused by the Store under the lock, so an edit made
 after reconcile is never destroyed.
+
+*What the manifest is trusted for.* The manifest is a file in the working tree,
+so it is input, not authority: a hand edit, a merge or a malicious pull request
+can put any path in it. Apply therefore validates every key of `outside_files`
+and `stale_outside_files` before using it: a clean repo-relative path, not under
+`rdk-managed/`, `.rdk/` or `.git/`, and one of the paths rdk has ever generated
+outside the managed dir (a list kept beside the allow-list, append-only: a path
+that leaves the allow-list stays on it so the release that stops generating it
+can still delete it). Anything else is `manifest-unreadable` naming the key, and
+nothing is written or deleted. So the worst a forged manifest can do is make rdk
+delete a file it already generates, and only while its content equals the hash
+the manifest gives.
+
+*Durability, and the race it closes.* Each outside-file rename is followed by an
+fsync of its directory (and the ancestors, which may have just been created), and
+the managed publish by an fsync of the repo root and `.rdk/`, so that after a
+power loss a published manifest cannot name content whose rename was lost; the
+final manifest and each stale deletion are flushed the same way. Where the
+filesystem or OS cannot flush a directory (Windows, or storage that lies about
+fsync) this is best effort, as for the lock files. Planning (reading the
+manifest, reconciling) happens before the lock, so under the lock Materialize
+re-reads the manifest and refuses (`managed-dir-changed`, nothing written) if it
+is not the one planned against. A temporary file left beside an outside target by
+a crashed write (rdk's own naming only) is removed under the lock the next time
+that target is written or removed.
 
 *Content identical to rdk's output is not a conflict.* The table says a
 present file with no manifest entry is a collision and that rdk never adopts.

@@ -144,6 +144,9 @@ func Reconcile(prev Manifest, planned map[string][]byte, readDisk func(string) (
 		}
 	}
 	if len(conflicts) > 0 {
+		// Planned and stale files were checked in two passes; one run reports
+		// them in one order, by path.
+		sort.Slice(conflicts, func(i, j int) bool { return conflicts[i].Path < conflicts[j].Path })
 		return Plan{}, conflicts, nil
 	}
 	return plan, nil, nil

@@ -142,6 +142,12 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	// last lock check, before anything the caller can observe in the managed
 	// tree changes, so a failing seed leaves it untouched. See store.go for
 	// why it sits here.
+	if set.expectManifest {
+		b, ok := m.files[path.Join(managedDir, set.expectManifestName)]
+		if err := compareManifest(set, b, ok); err != nil {
+			return err
+		}
+	}
 	for _, p := range set.sortedSeeds() {
 		if err := m.seedOne(p, set.seedBytes(p), set.isSeedExecutable(AtRepoRoot(p))); err != nil {
 			return &seedPathError{path: p, err: err}
@@ -174,6 +180,14 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 		full := path.Join(managedDir, p)
 		m.files[full] = append([]byte(nil), set.managedBytes(p)...)
 		m.executable[full] = set.isExecutable(Managed(p))
+	}
+	if memAfterPublish != nil {
+		memAfterPublish(m)
+	}
+	// Mirrors osStore.Materialize's check after publishing, before the stale
+	// outside files go.
+	if err := m.checkStillLocked(); err != nil {
+		return err
 	}
 	for _, p := range set.sortedRemovals() {
 		if err := m.removeOutside(p, set.removals[p]); err != nil {

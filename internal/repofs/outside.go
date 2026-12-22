@@ -1,6 +1,7 @@
 package repofs
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/manifest"
@@ -20,12 +23,16 @@ import (
 type outsideFileError struct {
 	path     string
 	removing bool
+	settling bool // the final manifest write, after the removals
 	err      error
 }
 
 func (e *outsideFileError) Error() string {
 	verb := "writing"
-	if e.removing {
+	switch {
+	case e.settling:
+		verb = "writing the final manifest"
+	case e.removing:
 		verb = "removing"
 	}
 	return fmt.Sprintf("%s %s: %v", verb, e.path, e.err)
@@ -43,6 +50,29 @@ func OutsideFilePath(err error) (p string, removing bool, ok bool) {
 		return e.path, e.removing, true
 	}
 	return "", false, false
+}
+
+// OutsideOp is what a failed outside-file step was doing.
+type OutsideOp int
+
+const (
+	OutsideWrite  OutsideOp = iota // writing a file before the managed tree is published
+	OutsideRemove                  // removing a stale file after it is
+	OutsideSettle                  // replacing the manifest once the removals are done
+)
+
+// NewOutsideFileError builds the error Materialize returns for a failed
+// outside-file step, for Store wrappers and tests that need to produce one.
+func NewOutsideFileError(p string, op OutsideOp, err error) error {
+	return &outsideFileError{path: p, removing: op != OutsideWrite, settling: op == OutsideSettle, err: err}
+}
+
+// OutsideFileSettle reports whether err is the failure to write the final
+// manifest after stale outside files were removed: the files are gone, but the
+// published manifest still names them, so a re-run is needed to settle it.
+func OutsideFileSettle(err error) bool {
+	var e *outsideFileError
+	return errors.As(err, &e) && e.settling
 }
 
 // errOutsideEdited is why a removal is refused: the file no longer has the
@@ -76,6 +106,7 @@ func (s *osStore) writeOutside(name string, data []byte, mode fs.FileMode) error
 	case err != nil && !os.IsNotExist(err):
 		return err
 	}
+	s.removeOutsideTemps(name)
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {
 		return err
@@ -102,6 +133,104 @@ func (s *osStore) writeOutside(name string, data []byte, mode fs.FileMode) error
 	if err := s.root.Rename(tmp, name); err != nil {
 		_ = s.root.Remove(tmp)
 		return err
+	}
+	// Until the directory entry is flushed, a power loss can lose the rename
+	// while a manifest published later survives and names its content. The
+	// chain is synced too: MkdirAll may have just created the parents.
+	return s.syncDirChain(dir)
+}
+
+// outsideTempPattern is rdk's own temporary naming in writeOutside: the
+// target's base name, ".", sixteen lower-case hex digits, ".tmp".
+func outsideTempPattern(base string) *regexp.Regexp {
+	return regexp.MustCompile("^" + regexp.QuoteMeta(base) + `\.[0-9a-f]{16}\.tmp$`)
+}
+
+// removeOutsideTemps deletes leftovers of a crashed writeOutside of name: only
+// regular files in name's own directory matching rdk's temporary naming for
+// that name. Called under the apply lock, so none is in use; best effort,
+// since a stray temp is garbage, not a hazard, and must not fail an apply.
+func (s *osStore) removeOutsideTemps(name string) {
+	dir := path.Dir(name)
+	entries, err := fs.ReadDir(s.root.FS(), dir)
+	if err != nil {
+		return
+	}
+	re := outsideTempPattern(path.Base(name))
+	for _, e := range entries {
+		if e.Type().IsRegular() && re.MatchString(e.Name()) {
+			_ = s.root.Remove(path.Join(dir, e.Name()))
+		}
+	}
+}
+
+// syncDir flushes the directory dir (repo-relative) so entries created,
+// renamed or removed in it survive a power loss. Windows has no equivalent, as
+// HoldLock's doc comment says, so it does nothing there.
+func (s *osStore) syncDir(dir string) error {
+	if onDirSync != nil {
+		if err := onDirSync(dir); err != nil {
+			return err
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := s.root.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// syncDirChain syncs dir and each ancestor up to the repo root, which is what
+// makes a directory created on the way durable as well as the entry in it.
+func (s *osStore) syncDirChain(dir string) error {
+	for {
+		if err := s.syncDir(dir); err != nil {
+			return err
+		}
+		if dir == "." || dir == "" {
+			return nil
+		}
+		dir = path.Dir(dir)
+	}
+}
+
+// syncPublish flushes what the displace and publish renames changed: the
+// parent of managedDir (where it was displaced from and published to) and the
+// scratch dir (which took the old tree and gave up the new one).
+func (s *osStore) syncPublish(managedDir string) error {
+	if err := s.syncDir(path.Dir(managedDir)); err != nil {
+		return err
+	}
+	return s.syncDir(ScratchDir)
+}
+
+// notDurableError is ErrPublishNotDurable with its cause.
+type notDurableError struct{ err error }
+
+func (e *notDurableError) Error() string        { return "flushing the published tree: " + e.err.Error() }
+func (e *notDurableError) Unwrap() error        { return e.err }
+func (e *notDurableError) Is(target error) bool { return target == ErrPublishNotDurable }
+
+// checkManifestUnchanged is FileSet.ExpectManifest's check, under the lock.
+func (s *osStore) checkManifestUnchanged(managedDir string, set *FileSet) error {
+	if !set.expectManifest {
+		return nil
+	}
+	b, err := s.root.ReadFile(path.Join(managedDir, set.expectManifestName))
+	present := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return compareManifest(set, b, present)
+}
+
+func compareManifest(set *FileSet, b []byte, present bool) error {
+	if present != set.expectManifestPresent || !bytes.Equal(b, set.expectManifestContent) {
+		return fmt.Errorf("%w: another rdk apply changed %s/ while this one was planning; re-run", ErrManifestChanged, managedDirName)
 	}
 	return nil
 }
@@ -131,7 +260,11 @@ func (s *osStore) removeOutside(name, wantHash string) error {
 	if manifest.Hash(b) != wantHash {
 		return errOutsideEdited(name)
 	}
-	return s.root.Remove(name)
+	if err := s.root.Remove(name); err != nil {
+		return err
+	}
+	s.removeOutsideTemps(name)
+	return s.syncDir(path.Dir(name))
 }
 
 // settleManifest atomically replaces the managed file name with data: the
@@ -145,7 +278,7 @@ func (s *osStore) settleManifest(managedDir, name string, data []byte) error {
 		_ = s.root.Remove(tmp)
 		return err
 	}
-	return nil
+	return s.syncDir(managedDir)
 }
 
 // writeOutsideFiles and removeOutsideFiles run the outside-file steps of
@@ -169,7 +302,7 @@ func (s *osStore) removeOutsideFiles(managedDir string, set *FileSet) error {
 	}
 	if set.settleName != "" {
 		if err := s.settleManifest(managedDir, set.settleName, set.settleContent); err != nil {
-			return &outsideFileError{path: path.Join(managedDir, set.settleName), removing: true, err: err}
+			return &outsideFileError{path: path.Join(managedDir, set.settleName), removing: true, settling: true, err: err}
 		}
 	}
 	return nil

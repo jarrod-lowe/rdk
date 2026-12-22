@@ -163,3 +163,16 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+// Conflicts are sorted by path even when they come from the two passes
+// (still-generated files, then stale ones).
+func TestConflictsAreSortedByPathAcrossPlannedAndStale(t *testing.T) {
+	prev := prevOf(map[string]string{"a-stale.yml": "x"})
+	_, conflicts := reconcile(t, prev,
+		map[string]string{"z.yml": "n"},
+		map[string]string{"z.yml": "theirs", "a-stale.yml": "edited"})
+	want := []Conflict{{"a-stale.yml", StaleEdited}, {"z.yml", Collision}}
+	if !slices.Equal(conflicts, want) {
+		t.Errorf("conflicts = %v, want %v", conflicts, want)
+	}
+}

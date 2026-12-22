@@ -100,6 +100,7 @@ const (
 	CodeOutsideFileWritten          = "outside-file-written"
 	CodeOutsideFileRemoved          = "outside-file-removed"
 	CodeManifestUnreadable          = "manifest-unreadable"
+	CodeManagedDirChanged           = "managed-dir-changed"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -131,7 +132,7 @@ var all = []string{
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeRepositoryDiffersFromOrigin, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
-	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable,
+	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

@@ -208,8 +208,23 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	}
 
 	if err := store.Materialize(ManagedDir, set); err != nil {
-		if p, removing, ok := repofs.OutsideFilePath(err); ok {
-			return Result{}, outsideFileFailure(err, p, removing)
+		if errors.Is(err, repofs.ErrPublishNotDurable) {
+			return Result{}, diag.Wrap(err, diag.Diagnostic{
+				Code:    diag.CodeWriteManagedDir,
+				Summary: fmt.Sprintf("wrote %s/, but could not flush it to disk", ManagedDir),
+				Hint:    "the generated tree is in place; fix the cause above, then re-run, which finishes the apply",
+			})
+		}
+		if errors.Is(err, repofs.ErrManifestChanged) {
+			return Result{}, diag.Wrap(err, diag.Diagnostic{
+				Code:    diag.CodeManagedDirChanged,
+				File:    manifestPath,
+				Summary: "another rdk apply changed " + ManagedDir + "/ while this one was planning; re-run",
+				Hint:    "nothing was written; this apply planned against a manifest that is no longer the current one. Re-run rdk apply",
+			})
+		}
+		if _, _, ok := repofs.OutsideFilePath(err); ok {
+			return Result{}, outsideFileFailure(err)
 		}
 		if seedPath, ok := repofs.SeedPath(err); ok {
 			// Checked first: a seed failure can wrap ErrUnsafePath, which the

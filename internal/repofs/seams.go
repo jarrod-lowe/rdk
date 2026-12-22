@@ -202,3 +202,15 @@ var afterHeldLockRemoved func()
 // anything is written. A non-nil return is reported as that seed's failure,
 // exactly as a failed write would be.
 var beforeSeedCreate func(name string) error
+
+// onDirSync is a test seam, nil in production: it is told each directory
+// osStore.syncDir is about to flush, so a test can assert the durability steps
+// ran (a power loss cannot be simulated), in the order they ran.
+//
+// It returns an error so a test can make a flush fail; production never sets it.
+var onDirSync func(dir string) error
+
+// memAfterPublish is afterPublish for Mem, which the osStore seam cannot reach:
+// it fires once Mem has replaced the managed tree, before the lock re-check and
+// the stale-file removals that follow it.
+var memAfterPublish func(m *Mem)

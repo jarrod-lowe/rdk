@@ -68,6 +68,16 @@ var sentinelHandlers = map[string]sentinelDecision{
 		// Materialize for the managed tree. HoldLock never sweeps anything.
 		Consumers: []string{"internal/apply/apply.go"},
 	},
+	"ErrManifestChanged": {
+		// Produced by Materialize's under-the-lock manifest check, which only
+		// apply.Run's plan (FileSet.ExpectManifest) asks for.
+		Consumers: []string{"internal/apply/apply.go"},
+	},
+	"ErrPublishNotDurable": {
+		// Produced by Materialize's directory flush after the publish rename;
+		// HoldLock flushes its own directory and reports ErrLockNotDurable.
+		Consumers: []string{"internal/apply/apply.go"},
+	},
 	"ErrPublish": {
 		// Only Materialize's publish rename produces it. HoldLock never
 		// renames the managed tree.

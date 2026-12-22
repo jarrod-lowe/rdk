@@ -182,7 +182,7 @@ func TestGoldenTreesSeparateOutsideFilesFromSeeds(t *testing.T) {
 	const wf = ".github/workflows/rdk.yml"
 	set := repofs.NewFileSet()
 	set.AllowOutside(wf)
-	if err := set.Executable(repofs.AtRepoRoot(wf), []byte("name: x\n")); err != nil {
+	if err := set.Bytes(repofs.AtRepoRoot(wf), []byte("name: x\n")); err != nil {
 		t.Fatal(err)
 	}
 	if err := set.Seed(repofs.AtRepoRoot("hooks/pre-build"), []byte("#!/bin/sh\n")); err != nil {
@@ -201,8 +201,9 @@ func TestGoldenTreesSeparateOutsideFilesFromSeeds(t *testing.T) {
 	if got, want := seedTree(t, work), map[string]string{"hooks/pre-build": "#!/bin/sh\n"}; !cmp.Equal(got, want) {
 		t.Errorf("seed tree = %v, want %v", got, want)
 	}
-	if got := seedExecutables(t, work, outsideTree(t, work)); !slices.Equal(got, []string{wf}) {
-		t.Errorf("outside executables = %v", got)
+	// The workflow is not a script: it is written 0o644.
+	if got := seedExecutables(t, work, outsideTree(t, work)); len(got) != 0 {
+		t.Errorf("outside executables = %v, want none", got)
 	}
 }
 

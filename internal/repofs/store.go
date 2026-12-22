@@ -73,6 +73,16 @@ func (e *scratchTargetError) Error() string        { return e.err.Error() }
 func (e *scratchTargetError) Unwrap() error        { return e.err }
 func (e *scratchTargetError) Is(target error) bool { return target == ErrScratchTarget }
 
+// ErrManifestChanged reports that the managed dir's manifest is not the one the
+// caller planned against (FileSet.ExpectManifest): another apply published
+// between this one's planning and its lock. Nothing was written.
+var ErrManifestChanged = errors.New("manifest changed since it was read")
+
+// ErrPublishNotDurable reports that the new tree was published but flushing the
+// directory entries that make the renames survive a power loss failed. The
+// tree is correct now; a re-run settles it.
+var ErrPublishNotDurable = errors.New("published tree not flushed to disk")
+
 // ErrSweep reports that the tree was published but the displaced copy could
 // not be removed. It is separated from every other Materialize failure because
 // the caller has to lead with the fact that the apply succeeded — anything
@@ -961,6 +971,12 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		return err
 	}
 
+	// The plan was made before this lock; if another apply has published since,
+	// what to write and delete was worked out against a stale manifest.
+	if err := s.checkManifestUnchanged(managedDir, set); err != nil {
+		return err
+	}
+
 	// Seeds are created here and not earlier or later. Not earlier: a seed is
 	// a write to the user's tree, and `rdk lock` promises that nothing writes
 	// while the repository is held, so it must come after the held-lock
@@ -1022,6 +1038,13 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		// tree is safe at scratchOld rather than let the reader assume it is
 		// gone.
 		return &publishError{err: err}
+	}
+
+	// The renames are not durable until the directories holding the entries
+	// are flushed: after a power loss the published tree could be lost while
+	// the outside files, written before it, name content only it describes.
+	if err := s.syncPublish(managedDir); err != nil {
+		return &notDurableError{err: err}
 	}
 
 	if afterPublish != nil {
