@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -134,4 +135,51 @@ func checkDeployment(defs []parse.Definition) []diag.Diagnostic {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field), strings.Compare(a.Code, b.Code), strings.Compare(a.Summary, b.Summary))
 	})
 	return ds
+}
+
+// originWarning compares the config's repository with the GitHub repository
+// the origin remote names. IAM compares the trust policy's repository exactly
+// and GitHub's remotes are case-insensitive, so any difference is worth saying,
+// and a difference of capitalisation alone is said to be one. It says nothing
+// when there is no origin, when origin is not on github.com, or when no
+// environment exists (no roles are generated). The remote URL is not echoed.
+func originWarning(defs []parse.Definition, origin func() (string, bool)) []diag.Diagnostic {
+	if origin == nil {
+		return nil
+	}
+	var cfg *parse.Definition
+	envs := 0
+	for i, d := range defs {
+		switch d.Kind {
+		case "config":
+			cfg = &defs[i]
+		case "environment":
+			envs++
+		}
+	}
+	if cfg == nil || envs == 0 {
+		return nil
+	}
+	raw, ok := origin()
+	if !ok {
+		return nil
+	}
+	remote, ok := gitremote.Repository(raw)
+	configured := config.Repository(cfg.Attrs)
+	if !ok || configured == "" || remote == configured {
+		return nil
+	}
+	summary := fmt.Sprintf("%s/%s says repository: %s, but origin is %s; the deploy roles will trust %s", DefsDir, cfg.File, configured, remote, configured)
+	hint := "if origin is right, change repository in rdk/config.yaml; if the config is right, nothing needs doing"
+	if strings.EqualFold(remote, configured) {
+		summary += "; they differ only in capitalisation"
+		hint = "the trust policy must use GitHub's exact capitalisation, because IAM compares it exactly: set repository to the repository's name as GitHub shows it"
+	}
+	return []diag.Diagnostic{{
+		Code:    diag.CodeRepositoryDiffersFromOrigin,
+		File:    cfg.File,
+		Field:   "repository",
+		Summary: summary,
+		Hint:    hint,
+	}}
 }

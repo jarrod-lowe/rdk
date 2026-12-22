@@ -31,6 +31,7 @@
     "GOEXPERIMENT",
     "GOFIPS",
     "GOFLAGS",
+    "gitremote",
     "gofmt",
     "gomod",
     "GOWORK",

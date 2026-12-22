@@ -912,6 +912,10 @@ account. rdk itself never calls a cloud API; philosophy rule 2 holds absolutely.
   role** (trusted for the GitHub environment), each trusting the configured
   repository only. This keeps PR-triggered code away from write credentials,
   matching DD-8's plan-on-PR / apply-on-merge split.
+  rdk assumes a project name is unique within an account (two repos with the
+  same project and environment would share the stack and the state path).
+  `bootstrap.sh` refuses a roles stack deployed for another `Repository`, and
+  `rdk apply` warns when `repository` differs from `origin`.
 
 **Decision — state profiles.** The bucket's configuration is a named, versioned
 profile recorded on the bucket as the tag `rdk:state-profile = <name>@<version>`

@@ -56,7 +56,27 @@ roles stacks that use its bucket.
    aws s3api get-bucket-tagging --region ap-southeast-2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an
    ```
 
-   The script makes all three checks for you.
+4. If a roles stack already exists, check that it is this repository's. Project
+   names must be unique within an account: two repositories with project `acme`
+   and the same environment would share a roles stack (the second deploy would
+   re-point its trust) and a state path, `acme/<environment>/terraform.tfstate`.
+   Its `Repository` parameter must be exactly `Acme-Org/acme`:
+
+   ```sh
+   aws cloudformation describe-stacks --region ap-southeast-2 \
+     --stack-name acme-dev-rdk-bootstrap \
+     --query "Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue" \
+     --output text
+   aws cloudformation describe-stacks --region ap-southeast-2 \
+     --stack-name acme-stage-rdk-bootstrap \
+     --query "Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue" \
+     --output text
+   ```
+
+   A stack for another repository is not yours to update. If this repository was
+   renamed, update the stack deliberately, below.
+
+   The script makes all four checks for you.
 
 ## With the script
 
@@ -181,9 +201,9 @@ Nested stacks, StackSets or a platform pipeline can deploy `account.yaml` and
 `roles.yaml` as they are, with the parameters above. What rdk relies on, and
 so what any other way of deploying must keep true:
 
-- **The account stack's name.** It is `StatePrefix` alone. rdk cannot know every
-  stack in the account, so choose a prefix no other stack uses; a collision
-  surfaces when the stack is deployed.
+- **The account stack's name.** It is `StatePrefix` alone, shared by every rdk
+  repository in the account and region. Choose a prefix no non-rdk stack uses:
+  deploying over a stack of that name updates it.
 - **The bucket.** One per region, named `<prefix>-<account>-<region>-an` (the
   template builds it from `StatePrefix`), carrying the tag `rdk:state-profile`
   with this directory's profile, `standard@1`, or a newer version of the same

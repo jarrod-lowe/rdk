@@ -88,8 +88,9 @@ rdk-managed/bootstrap/
 
 One stack per account and region, named by the prefix (`rdk-terraform-state`):
 it is shared by every repo, so no repo's naming policy may own its name.
-rdk cannot know every stack in the account, so the user chooses a prefix no other
-stack uses; a collision surfaces when the stack is deployed.
+The stack is shared by every rdk repo in the account and region, and rdk cannot
+know every stack in the account, so the user chooses a prefix no non-rdk stack
+uses: deploying over a stack of that name updates it, so a clash is not an error.
 
 - **State bucket:** `BucketNamespace: account-regional`, name
   `<prefix>-<account>-<region>-an`, built in the template from the prefix
@@ -122,6 +123,17 @@ change set.
 One stack per environment, named by the naming policy (resource `rdk`,
 qualifier `bootstrap`: `acme-prod-rdk-bootstrap`). `rdk` becomes a reserved
 resource name, so no definition can take it.
+
+**Project names are unique within an account (an assumption).** Two repos with
+the same project and the same environment in one account would share this
+stack (the second bootstrap silently re-points its trust to the second repo)
+and the state path `<project>/<env>/terraform.tfstate` (the second repo's plan
+would see the first's resources). rdk cannot see other repos, so two checks stand
+in for it: `bootstrap.sh` refuses to deploy a roles stack that exists with a
+different `Repository` parameter (exact comparison, as IAM compares), and
+`rdk apply` warns (`repository-differs-from-origin`) when the config's
+`repository` differs from the repo that `origin` names, case differences
+included, so a mistyped value is caught before it reaches a stack.
 
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
@@ -202,8 +214,9 @@ agreement):
 
 Whichever way, the README says to check first that the caller is in the right
 account, whether the account has a GitHub OIDC provider
-(`aws iam list-open-id-connect-providers`), and the bucket's profile tag if it
-exists; the script makes those checks itself.
+(`aws iam list-open-id-connect-providers`), the bucket's profile tag if it
+exists, and the `Repository` parameter of any roles stack that exists (with
+the project-name rule); the script makes those checks itself.
 
 ### `bootstrap.sh`
 
@@ -222,7 +235,9 @@ account's environments use:
    is left alone with a note. Never downgrade.
 3. Turn on termination protection.
 
-Then, for each environment in the account, deploy its roles stack with
+Then, for each environment in the account: if its roles stack exists, read its
+deployed `Repository` parameter and stop unless it is exactly this repo's (see
+the roles stack); then deploy it with
 `aws cloudformation deploy`. Every step is idempotent; a second run changes
 nothing. The script checks first that the caller's account is this directory's.
 Names and the pseudo-resource: rdk's own names (`plan`, `apply` and `bootstrap`

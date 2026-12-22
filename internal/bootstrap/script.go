@@ -25,7 +25,7 @@ func shellQuote(s string) string {
 func script(spec Spec, prof profile, acct account) string {
 	var b strings.Builder
 	b.WriteString(scriptHead)
-	b.WriteString(fmt.Sprintf("ACCOUNT=%s\nSTATE_PREFIX=%s\nPROFILE=%s\nPROFILE_VERSION=%s\n", shellQuote(acct.id), shellQuote(spec.StatePrefix), shellQuote(prof.Name), shellQuote(prof.Version)))
+	b.WriteString(fmt.Sprintf("ACCOUNT=%s\nSTATE_PREFIX=%s\nPROFILE=%s\nPROFILE_VERSION=%s\nPROJECT=%s\nREPOSITORY=%s\n", shellQuote(acct.id), shellQuote(spec.StatePrefix), shellQuote(prof.Name), shellQuote(prof.Version), shellQuote(spec.Project), shellQuote(spec.Repository)))
 	b.WriteString(scriptFunctions)
 	b.WriteString(fmt.Sprintf("\ncheck_caller %s\n", shellQuote(acct.regions[0].name)))
 	for _, r := range acct.regions {
@@ -194,9 +194,31 @@ account_stack() {
   log "$stack: termination protection is on"
 }
 
+# stack_repository REGION STACK: sets STACK_REPOSITORY to the stack's deployed
+# Repository parameter, or to nothing when it has none. A roles stack for
+# another repository (the same project name used twice in one account) must not
+# be overwritten, so the comparison is exact: IAM compares exactly too.
+stack_repository() {
+  local value
+  value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query "Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue | [0]" --output text) ||
+    die "cannot read the Repository parameter of stack $2 in $1"
+  if [ "$value" = None ]; then
+    value=
+  fi
+  STACK_REPOSITORY=$value
+}
+
 # roles_stack REGION ENVIRONMENT STACK: one environment's plan and apply roles.
 roles_stack() {
   stack_state "$1" "$3"
+  if [ "$STACK_STATE" = present ]; then
+    stack_repository "$1" "$3"
+    [ -n "$STACK_REPOSITORY" ] ||
+      die "$3 in $1 has no Repository parameter, so it is not known to be for $REPOSITORY; update the stack deliberately (see README: With the CloudFormation console / With the AWS CLI)"
+    [ "$STACK_REPOSITORY" = "$REPOSITORY" ] ||
+      die "$3 in $1 is deployed for $STACK_REPOSITORY, not $REPOSITORY: another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths), or this repository was renamed from $STACK_REPOSITORY - if so, update the stack deliberately (see README: With the CloudFormation console / With the AWS CLI)"
+  fi
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \

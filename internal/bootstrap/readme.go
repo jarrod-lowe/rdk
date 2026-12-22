@@ -61,7 +61,24 @@ func readme(spec Spec, prof profile, acct account) string {
 		w("   aws s3api get-bucket-tagging --region %s --bucket %s\n", r.name, StateBucketName(spec.StatePrefix, acct.id, r.name))
 	}
 	w("   ```\n\n")
-	w("   The script makes all three checks for you.\n")
+	w("4. If a roles stack already exists, check that it is this repository's. Project\n")
+	w("   names must be unique within an account: two repositories with project `%s`\n", spec.Project)
+	w("   and the same environment would share a roles stack (the second deploy would\n")
+	w("   re-point its trust) and a state path, `%s/<environment>/terraform.tfstate`.\n", spec.Project)
+	w("   Its `Repository` parameter must be exactly `%s`:\n\n", spec.Repository)
+	w("   ```sh\n")
+	for _, r := range acct.regions {
+		for _, e := range r.envs {
+			w("   aws cloudformation describe-stacks --region %s \\\n", r.name)
+			w("     --stack-name %s \\\n", e.Stack)
+			w("     --query \"Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue\" \\\n")
+			w("     --output text\n")
+		}
+	}
+	w("   ```\n\n")
+	w("   A stack for another repository is not yours to update. If this repository was\n")
+	w("   renamed, update the stack deliberately, below.\n\n")
+	w("   The script makes all four checks for you.\n")
 
 	w("\n## With the script\n\n")
 	w("```sh\nAWS_PROFILE=<an admin profile for the account> ./bootstrap.sh\n```\n\n")
@@ -132,9 +149,9 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("Nested stacks, StackSets or a platform pipeline can deploy `account.yaml` and\n")
 	w("`roles.yaml` as they are, with the parameters above. What rdk relies on, and\n")
 	w("so what any other way of deploying must keep true:\n\n")
-	w("- **The account stack's name.** It is `StatePrefix` alone. rdk cannot know every\n")
-	w("  stack in the account, so choose a prefix no other stack uses; a collision\n")
-	w("  surfaces when the stack is deployed.\n")
+	w("- **The account stack's name.** It is `StatePrefix` alone, shared by every rdk\n")
+	w("  repository in the account and region. Choose a prefix no non-rdk stack uses:\n")
+	w("  deploying over a stack of that name updates it.\n")
 	w("- **The bucket.** One per region, named `<prefix>-<account>-<region>-an` (the\n")
 	w("  template builds it from `StatePrefix`), carrying the tag `rdk:state-profile`\n")
 	w("  with this directory's profile, `%s`, or a newer version of the same\n", tag)

@@ -88,6 +88,7 @@ const (
 	CodeRepositoryMissing           = "repository-missing"
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeStatePrefixReserved         = "state-prefix-reserved"
+	CodeRepositoryDiffersFromOrigin = "repository-differs-from-origin"
 	CodeReservedName                = "reserved-name"
 	CodeProductionUnreviewed        = "production-unreviewed"
 	CodeListDuplicate               = "list-duplicate"
@@ -120,7 +121,7 @@ var all = []string{
 	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
 	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing,
-	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,
+	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeRepositoryDiffersFromOrigin, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 }
 
@@ -130,7 +131,7 @@ var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
-	CodeProductionUnreviewed: true,
+	CodeProductionUnreviewed: true, CodeRepositoryDiffersFromOrigin: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

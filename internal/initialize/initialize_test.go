@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -667,9 +668,9 @@ func TestRepositoryFromRemote(t *testing.T) {
 		"https://user:tok3n@github.com":                        "",
 	}
 	for raw, want := range cases {
-		got, ok := repositoryFromRemote(raw)
+		got, ok := gitremote.Repository(raw)
 		if got != want || ok != (want != "") {
-			t.Errorf("repositoryFromRemote(%q) = %q, %v, want %q", strings.ReplaceAll(raw, "tok3n", "<secret>"), got, ok, want)
+			t.Errorf("gitremote.Repository(%q) = %q, %v, want %q", strings.ReplaceAll(raw, "tok3n", "<secret>"), got, ok, want)
 		}
 	}
 }

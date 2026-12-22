@@ -81,14 +81,22 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
 func Run(store repofs.Store, version string) (Result, error) {
-	return run(store, version, connect.Resolve, naming.Default{})
+	return run(store, version, connect.Resolve, naming.Default{}, nil)
+}
+
+// RunWithOrigin is Run that also compares config's repository with the origin
+// remote. origin returns the remote's URL and whether there is one; it is
+// injected so a test needs no git. The URL may hold credentials and is never
+// printed.
+func RunWithOrigin(store repofs.Store, version string, origin func() (string, bool)) (Result, error) {
+	return run(store, version, connect.Resolve, naming.Default{}, origin)
 }
 
 // resolver is connect.Resolve, passed in so a test can supply warnings no
 // registered kind produces yet.
 type resolver func([]parse.Definition, connect.Names) (connect.Graph, []diag.Diagnostic)
 
-func run(store repofs.Store, version string, resolve resolver, policy naming.Policy) (res Result, err error) {
+func run(store repofs.Store, version string, resolve resolver, policy naming.Policy, origin func() (string, bool)) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -166,6 +174,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	if len(envNames) == 0 {
 		warnings = append(warnings, noEnvironments())
 	}
+	warnings = append(warnings, originWarning(defs, origin)...)
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
