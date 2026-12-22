@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -20,6 +22,33 @@ var rolesTemplate []byte
 
 //go:embed static/account.yaml.tmpl
 var accountTemplate string
+
+// templateHashPlaceholder stands, in the embedded roles.yaml, for the hash of
+// that file. Hashing the source with the placeholder in it means the hash does
+// not depend on itself.
+const templateHashPlaceholder = "@TEMPLATE_SHA256@"
+
+func hashOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// RolesTemplateSHA256 identifies this rdk's roles template. The generated
+// roles.yaml carries it as the TemplateSha256 output, and the pipeline's
+// bootstrap check compares it with the deployed stack's, which survives
+// CloudFormation's re-serialisation of the template where a text comparison
+// would not.
+func RolesTemplateSHA256() string { return hashOf(rolesTemplate) }
+
+// ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
+// for the named profile.
+func ProfileTag(name string) (string, bool) {
+	p, ok := latest(name)
+	if !ok {
+		return "", false
+	}
+	return p.Name + "@" + p.Version, true
+}
 
 // Dir is where bootstrap files go, relative to the managed directory. One
 // subdirectory per account follows.
@@ -63,7 +92,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {
 			return err
 		}
-		if err := set.Bytes(file("roles.yaml"), rolesTemplate); err != nil {
+		if err := set.Bytes(file("roles.yaml"), bytes.ReplaceAll(rolesTemplate, []byte(templateHashPlaceholder), []byte(RolesTemplateSHA256()))); err != nil {
 			return err
 		}
 		for _, r := range acct.regions {

@@ -177,7 +177,8 @@ func pipelineSpec(defs []parse.Definition, b bootstrap.Spec) pipeline.Spec {
 			reviewers[d.Name] = environment.Reviewers(d.Attrs)
 		}
 	}
-	spec := pipeline.Spec{Project: b.Project}
+	profile, _ := bootstrap.ProfileTag(b.Profile) // checked when bootstrap rendered
+	spec := pipeline.Spec{Project: b.Project, Repository: b.Repository, Profile: profile}
 	for _, e := range b.Environments {
 		spec.Environments = append(spec.Environments, pipeline.Environment{
 			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,
@@ -185,6 +186,7 @@ func pipelineSpec(defs []parse.Definition, b bootstrap.Spec) pipeline.Spec {
 			StateBucket: bootstrap.StateBucketName(b.StatePrefix, e.Account, e.Region),
 			StateKey:    path.Join(b.Project, e.Name, "terraform.tfstate"),
 			Reviewers:   reviewers[e.Name],
+			Stack:       e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(),
 		})
 	}
 	return spec

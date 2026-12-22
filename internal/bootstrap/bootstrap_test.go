@@ -774,3 +774,47 @@ func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
 		}
 	}
 }
+
+// The pipeline's bootstrap check compares a hash the deployed roles stack
+// carries with the one it was generated with, since CloudFormation does not
+// hand a template back byte for byte. The hash is of the template source, with
+// its placeholder where the hash goes.
+func TestRolesTemplateCarriesItsHash(t *testing.T) {
+	got := file(t, render(t, sample()), "111111111111/roles.yaml")
+	hash := RolesTemplateSHA256()
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
+		t.Fatalf("hash %q is not a SHA-256", hash)
+	}
+	if !strings.Contains(got, "TemplateSha256:") || !strings.Contains(got, `Value: "`+hash+`"`) {
+		t.Errorf("roles.yaml does not carry its hash %s as the TemplateSha256 output", hash)
+	}
+	if strings.Contains(got, templateHashPlaceholder) {
+		t.Error("the placeholder is still in the generated roles.yaml")
+	}
+	// Putting the placeholder back gives the source the hash is of.
+	back := strings.Replace(got, hash, templateHashPlaceholder, 1)
+	sum := sha256.Sum256([]byte(back))
+	if hex.EncodeToString(sum[:]) != hash {
+		t.Error("the hash is not that of the generated template with the placeholder restored")
+	}
+}
+
+func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
+	was := hashOf(rolesTemplate)
+	changed := append(slices.Clone(rolesTemplate), []byte("# changed\n")...)
+	if hashOf(changed) == was {
+		t.Error("changing the template did not change its hash")
+	}
+	if RolesTemplateSHA256() != was {
+		t.Error("RolesTemplateSHA256 is not the hash of the embedded template")
+	}
+}
+
+func TestProfileTag(t *testing.T) {
+	if tag, ok := ProfileTag("standard"); !ok || tag != "standard@1" {
+		t.Errorf("ProfileTag(standard) = %q, %v", tag, ok)
+	}
+	if _, ok := ProfileTag("nope"); ok {
+		t.Error("an unknown profile has a tag")
+	}
+}

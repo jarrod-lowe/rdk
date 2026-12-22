@@ -86,6 +86,14 @@ in `rdk-managed/pipeline/`: `environments.json` lists the environments, and
 the composite actions and scripts do the work, so adding an environment
 changes only `rdk-managed/`.
 
+Every plan and apply job begins with a read-only bootstrap check, with the job's
+own credentials: it fails when the account's state bucket or the
+environment's roles stack is missing, broken, or for another repository, and
+only warns (an annotation on the run) when they are out of date: an older
+state profile, or a roles stack deployed from another template or other
+parameters than this repository holds. The pipeline never upgrades them;
+someone with administrator access runs the account's `bootstrap.sh`.
+
 A pull request's run uses the actions on the pull request's own branch, so a
 pull request can change what its own plan job runs. The plan role is
 read-only and trusts only pull requests, which bounds that; it is no different

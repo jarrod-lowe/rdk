@@ -30,14 +30,17 @@ func sample() Spec {
 			PlanRole: "acme-" + name + "-rdk-plan", ApplyRole: "acme-" + name + "-rdk-apply",
 			StateBucket: "rdk-terraform-state-" + acct + "-" + region + "-an",
 			StateKey:    "acme/" + name + "/terraform.tfstate", Reviewers: reviewers,
+			Stack: "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash,
 		}
 	}
-	return Spec{Project: "acme", Environments: []Environment{
+	return Spec{Project: "acme", Repository: "Acme-Org/acme", Profile: "standard@1", Environments: []Environment{
 		env("stage", "stage", "111111111111", "ap-southeast-2"),
 		env("prod", "production", "222222222222", "us-east-1", "Acme-Org/platform"),
 		env("dev", "development", "111111111111", "ap-southeast-2"),
 	}}
 }
+
+const testRolesHash = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
 
 // rendered is the files Add produces: managed ones relative to the managed
 // directory, outside ones by repo-relative path.

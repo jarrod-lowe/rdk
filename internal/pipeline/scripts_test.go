@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,6 +31,20 @@ case "$*" in
   none) ;;
   nobucket) echo 'An error occurred (NoSuchBucket) when calling the ListObjectsV2 operation: The specified bucket does not exist' >&2; exit 254 ;;
   *) echo 'An error occurred (AccessDenied) when calling the ListObjectsV2 operation: User is not authorized' >&2; exit 254 ;;
+  esac ;;
+*get-bucket-tagging*)
+  case "${FAKE_TAGS:-ok}" in
+  ok) printf '{"TagSet": [{"Key": "other", "Value": "x"}, {"Key": "rdk:state-profile", "Value": "%s"}]}\n' "${FAKE_PROFILE:-standard@1}" ;;
+  untagged) printf '{"TagSet": [{"Key": "other", "Value": "x"}]}\n' ;;
+  notagset) echo 'An error occurred (NoSuchTagSet) when calling the GetBucketTagging operation: The TagSet does not exist' >&2; exit 254 ;;
+  nobucket) echo 'An error occurred (NoSuchBucket) when calling the GetBucketTagging operation: The specified bucket does not exist' >&2; exit 254 ;;
+  *) echo 'An error occurred (AccessDenied) when calling the GetBucketTagging operation: Access Denied' >&2; exit 254 ;;
+  esac ;;
+*describe-stacks*)
+  case "${FAKE_STACK_ERR:-}" in
+  "") cat "$FAKE_STACK" ;;
+  missing) echo 'An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id acme-dev-rdk-bootstrap does not exist' >&2; exit 254 ;;
+  *) echo 'An error occurred (AccessDenied) when calling the DescribeStacks operation: not authorized' >&2; exit 254 ;;
   esac ;;
 esac
 `
@@ -599,4 +614,164 @@ func TestBuildScript(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	mustContain(t, "calls", s.log(), "go run ./rdk-managed/build")
+}
+
+// checkBootstrap sets up dev for check-bootstrap.sh: a good bootstrapped
+// account, which each test then spoils in one way.
+func checkBootstrap(t *testing.T, mutate func(*Spec)) *sandbox {
+	t.Helper()
+	spec := sample()
+	if mutate != nil {
+		mutate(&spec)
+	}
+	s := newSandbox(t, spec)
+	s.write("rdk-managed/bootstrap/111111111111/parameters/roles-dev.json", expectedParams)
+	s.setStack(stackDoc("CREATE_COMPLETE", "Acme-Org/acme", testRolesHash, nil))
+	return s
+}
+
+const expectedParams = `[
+  {"ParameterKey": "ApplyRoleName", "ParameterValue": "acme-dev-rdk-apply"},
+  {"ParameterKey": "Environment", "ParameterValue": "dev"},
+  {"ParameterKey": "PlanRoleName", "ParameterValue": "acme-dev-rdk-plan"},
+  {"ParameterKey": "Project", "ParameterValue": "acme"},
+  {"ParameterKey": "Repository", "ParameterValue": "Acme-Org/acme"},
+  {"ParameterKey": "StateBucket", "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"}
+]`
+
+// stackDoc is describe-stacks output; params, when set, replaces the
+// parameters wholesale (as key=value pairs).
+func stackDoc(status, repository, hash string, params map[string]string) string {
+	p := map[string]string{
+		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
+		"Project": "acme", "Repository": repository, "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
+	}
+	for k, v := range params {
+		p[k] = v
+	}
+	var list []map[string]string
+	for k, v := range p {
+		if v != "" {
+			list = append(list, map[string]string{"ParameterKey": k, "ParameterValue": v})
+		}
+	}
+	outputs := []map[string]string{{"OutputKey": "PlanRoleArn", "OutputValue": "arn:x"}}
+	if hash != "" {
+		outputs = append(outputs, map[string]string{"OutputKey": "TemplateSha256", "OutputValue": hash})
+	}
+	b, _ := json.Marshal(map[string]any{"Stacks": []any{map[string]any{"StackStatus": status, "Parameters": list, "Outputs": outputs}}})
+	return string(b)
+}
+
+func (s *sandbox) setStack(doc string) {
+	s.t.Helper()
+	s.set("FAKE_STACK=" + s.write("fake-stack.json", doc))
+}
+
+func TestBootstrapCheck(t *testing.T) {
+	stackFor := func(status, repo, hash string, params map[string]string) func(*sandbox) {
+		return func(s *sandbox) { s.setStack(stackDoc(status, repo, hash, params)) }
+	}
+	env := func(kv ...string) func(*sandbox) { return func(s *sandbox) { s.set(kv...) } }
+	const readme = "rdk-managed/bootstrap/111111111111/README.md"
+	cases := []struct {
+		name   string
+		mutate func(*Spec)
+		setup  func(*sandbox)
+		code   int
+		want   []string // in the output
+		not    []string
+	}{
+		{name: "all good", not: []string{"::error::", "::warning::", "::notice::"}},
+		{name: "bucket missing", setup: env("FAKE_TAGS=nobucket"), code: 1, want: []string{
+			"::error::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an does not exist: the account is not bootstrapped, see " + readme}},
+		{name: "no profile tag", setup: env("FAKE_TAGS=untagged"), code: 1, want: []string{
+			"::error::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has no rdk:state-profile tag, so its profile is unknown: see " + readme}},
+		{name: "no tag set", setup: env("FAKE_TAGS=notagset"), code: 1, want: []string{"::error::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has no rdk:state-profile tag"}},
+		{name: "another profile", setup: env("FAKE_PROFILE=custom@1"), code: 1, want: []string{
+			"::error::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an uses the state profile custom, but this repository asks for standard: see " + readme}},
+		{name: "malformed tag", setup: env("FAKE_PROFILE=standard@x"), code: 1, want: []string{"::error::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the malformed profile tag standard@x"}},
+		{name: "tag without version", setup: env("FAKE_PROFILE=standard"), code: 1, want: []string{"malformed profile tag standard"}},
+		{name: "bucket error", setup: env("FAKE_TAGS=denied"), code: 1, want: []string{"::error::cannot read the tags of the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an: ", "AccessDenied"}},
+		{name: "stack missing", setup: env("FAKE_STACK_ERR=missing"), code: 1, want: []string{
+			"::error::the roles stack acme-dev-rdk-bootstrap does not exist in ap-southeast-2: the environment is not bootstrapped, see " + readme}},
+		{name: "stack error", setup: env("FAKE_STACK_ERR=denied"), code: 1, want: []string{"::error::cannot look up the roles stack acme-dev-rdk-bootstrap in ap-southeast-2: ", "AccessDenied"}},
+		{name: "stack failed to create", setup: stackFor("ROLLBACK_COMPLETE", "Acme-Org/acme", testRolesHash, nil), code: 1, want: []string{
+			"::error::the roles stack acme-dev-rdk-bootstrap is in the state ROLLBACK_COMPLETE: it failed to create, see " + readme}},
+		{name: "stack update failed", setup: stackFor("UPDATE_FAILED", "Acme-Org/acme", testRolesHash, nil), code: 1, want: []string{"is in the state UPDATE_FAILED"}},
+		{name: "stack in progress", setup: stackFor("UPDATE_IN_PROGRESS", "Acme-Org/acme", testRolesHash, nil), code: 1, want: []string{"is in the state UPDATE_IN_PROGRESS"}},
+		{name: "stack rolled back an update is usable", setup: stackFor("UPDATE_ROLLBACK_COMPLETE", "Acme-Org/acme", testRolesHash, nil), not: []string{"::error::"}},
+		{name: "another repository", setup: stackFor("UPDATE_COMPLETE", "Other/thing", testRolesHash, nil), code: 1, want: []string{
+			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for Other/thing, not Acme-Org/acme: another repository with project acme may use this account, or this repository was renamed: see " + readme}},
+		{name: "no repository parameter", setup: stackFor("UPDATE_COMPLETE", "", testRolesHash, nil), code: 1, want: []string{"has no Repository parameter"}},
+		{name: "profile behind", mutate: func(sp *Spec) { sp.Profile = "standard@2" }, want: []string{
+			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@1, behind this rdk's standard@2: an administrator should run rdk-managed/bootstrap/111111111111/bootstrap.sh, see " + readme}, not: []string{"::error::"}},
+		{name: "profile newer", setup: env("FAKE_PROFILE=standard@2"), want: []string{
+			"::notice::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@2, newer than this rdk's standard@1"}, not: []string{"::warning::", "::error::"}},
+		{name: "template differs", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", "deadbeef", nil), want: []string{
+			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template than this rdk generates: an administrator should run rdk-managed/bootstrap/111111111111/bootstrap.sh, see " + readme}, not: []string{"::error::"}},
+		{name: "template from before the hash", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", "", nil), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}},
+		{name: "parameters differ", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", testRolesHash, map[string]string{"PlanRoleName": "old-plan"}), want: []string{
+			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than rdk-managed/bootstrap/111111111111/parameters/roles-dev.json: an administrator should run rdk-managed/bootstrap/111111111111/bootstrap.sh, see " + readme}, not: []string{"::error::"}},
+		{name: "extra parameter differs", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", testRolesHash, map[string]string{"Extra": "1"}), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := checkBootstrap(t, c.mutate)
+			if c.setup != nil {
+				c.setup(s)
+			}
+			code, out := s.run("check-bootstrap.sh", "dev")
+			if code != c.code {
+				t.Errorf("exit %d, want %d:\n%s", code, c.code, out)
+			}
+			mustContain(t, "output", out, c.want...)
+			mustNotContain(t, "output", out, c.not...)
+			mustContain(t, "aws calls", s.log(), "--region ap-southeast-2")
+		})
+	}
+}
+
+func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
+	s := checkBootstrap(t, func(sp *Spec) { sp.Profile = "standard@2" })
+	s.setStack(stackDoc("UPDATE_COMPLETE", "Acme-Org/acme", "deadbeef", map[string]string{"PlanRoleName": "old"}))
+	code, out := s.run("check-bootstrap.sh", "dev")
+	if code != 0 {
+		t.Fatalf("warnings failed the job (%d):\n%s", code, out)
+	}
+	if n := strings.Count(out, "::warning::"); n != 3 {
+		t.Errorf("%d warnings, want 3 (profile, template, parameters):\n%s", n, out)
+	}
+}
+
+func TestBootstrapCheckUnknownEnvironment(t *testing.T) {
+	s := checkBootstrap(t, nil)
+	code, out := s.run("check-bootstrap.sh", "qa")
+	if code == 0 {
+		t.Error("an unknown environment passed")
+	}
+	mustContain(t, "message", out, "environment qa is not in rdk-managed/pipeline/environments.json")
+}
+
+func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
+	r := render(t, sample())
+	var doc struct {
+		Repository   string `json:"repository"`
+		StateProfile string `json:"state_profile"`
+		Environments []struct {
+			Name, Stack string
+			Hash        string `json:"roles_template_sha256"`
+		} `json:"environments"`
+	}
+	if err := json.Unmarshal(r.managed["pipeline/environments.json"], &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Repository != "Acme-Org/acme" || doc.StateProfile != "standard@1" {
+		t.Errorf("repository %q, profile %q", doc.Repository, doc.StateProfile)
+	}
+	for _, e := range doc.Environments {
+		if e.Stack != "acme-"+e.Name+"-rdk-bootstrap" || e.Hash != testRolesHash {
+			t.Errorf("%s: stack %q, hash %q", e.Name, e.Stack, e.Hash)
+		}
+	}
 }

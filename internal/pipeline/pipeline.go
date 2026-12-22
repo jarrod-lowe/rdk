@@ -47,6 +47,10 @@ type Environment struct {
 	Name, Type, Account, Region string
 	PlanRole, ApplyRole         string // role names, from the names table
 	StateBucket, StateKey       string
+	// Stack is the environment's roles stack, and RolesTemplateSHA256 the
+	// hash of the roles template this rdk generates (the bootstrap check
+	// compares it with the one the deployed stack reports).
+	Stack, RolesTemplateSHA256 string
 	// Reviewers is who must approve a production deployment, from the
 	// definition. The pipeline only needs to know whether there is anyone.
 	Reviewers []string
@@ -55,6 +59,8 @@ type Environment struct {
 // Spec is everything Add needs, as plain values.
 type Spec struct {
 	Project      string
+	Repository   string // owner/name, as the roles' trust policies have it
+	Profile      string // the state profile's tag value, name@version
 	Environments []Environment
 }
 
@@ -103,6 +109,8 @@ func Add(set *repofs.FileSet, spec Spec) error {
 // document is environments.json.
 type document struct {
 	Project      string            `json:"project"`
+	Repository   string            `json:"repository"`
+	StateProfile string            `json:"state_profile"`
 	Environments []environmentJSON `json:"environments"`
 	All          []string          `json:"all"`
 	FirstWave    []string          `json:"first_wave"`
@@ -119,6 +127,10 @@ type environmentJSON struct {
 	StateBucket  string   `json:"state_bucket"`
 	StateKey     string   `json:"state_key"`
 	Reviewers    []string `json:"reviewers"`
+	// Stack and RolesTemplateSHA256 are what the bootstrap check compares the
+	// deployed roles stack with.
+	Stack               string `json:"stack"`
+	RolesTemplateSHA256 string `json:"roles_template_sha256"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -127,7 +139,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}}
+	doc := document{Project: spec.Project, Repository: spec.Repository, StateProfile: spec.Profile, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}}
 	for _, e := range envs {
 		switch e.Type {
 		case "development", "stage":
@@ -148,6 +160,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			PlanRoleARN:  roleARN(e.Region, e.Account, e.PlanRole),
 			ApplyRoleARN: roleARN(e.Region, e.Account, e.ApplyRole),
 			StateBucket:  e.StateBucket, StateKey: e.StateKey, Reviewers: reviewers,
+			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256,
 		})
 	}
 	return doc, nil

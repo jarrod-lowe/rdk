@@ -8,10 +8,10 @@ inputs:
 runs:
   using: composite
   steps:
-    # The read-only bootstrap check is added here: it runs with the credentials
-    # the calling action has already taken, and fails the job when the state
-    # bucket or the roles stack is missing or belongs to another repository.
+    # Runs with the credentials the calling action has already taken. A missing
+    # or broken bootstrap fails the job; stacks that are out of date warn.
     - shell: bash
       env:
+        RDK_PIPELINE: ${{ github.action_path }}/../..
         RDK_ENVIRONMENT_NAME: ${{ inputs.environment }}
-      run: echo "the bootstrap check for $RDK_ENVIRONMENT_NAME is not part of this rdk release"
+      run: '"$RDK_PIPELINE/check-bootstrap.sh" "$RDK_ENVIRONMENT_NAME"'

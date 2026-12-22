@@ -12,6 +12,12 @@ access to account `222222222222` deploys them, once, and again whenever this
 directory changes. Review the changes first: the stacks create IAM roles that
 can deploy to the account.
 
+Every plan and apply job checks the stacks first, read-only. It fails when the
+state bucket or an environment's roles stack is missing, broken, or for another
+repository. It only warns (an annotation on the run) when they are out of
+date: the pipeline does not upgrade them, so when you see that warning, review
+this directory and deploy it again.
+
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
 whichever way suits you, so long as you end up with the same stacks:
 

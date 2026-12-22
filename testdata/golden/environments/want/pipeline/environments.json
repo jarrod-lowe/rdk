@@ -1,5 +1,7 @@
 {
   "project": "demo",
+  "repository": "acme-org/environments",
+  "state_profile": "standard@1",
   "environments": [
     {
       "name": "dev",
@@ -10,7 +12,9 @@
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
       "state_key": "demo/dev/terraform.tfstate",
-      "reviewers": []
+      "reviewers": [],
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "eae4ccb9eda96865dc199b1bf14455d8e6ff4f527c034ff3ebf9f77dd542c681"
     },
     {
       "name": "stage",
@@ -21,7 +25,9 @@
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-apply",
       "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
       "state_key": "demo/stage/terraform.tfstate",
-      "reviewers": []
+      "reviewers": [],
+      "stack": "demo-stage-rdk-bootstrap",
+      "roles_template_sha256": "eae4ccb9eda96865dc199b1bf14455d8e6ff4f527c034ff3ebf9f77dd542c681"
     }
   ],
   "all": [

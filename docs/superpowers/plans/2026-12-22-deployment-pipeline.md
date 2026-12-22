@@ -54,15 +54,15 @@
 
 ## Task 4: The bootstrap check
 
-- [ ] **Step 1:** Read the spec's decisions ("Stale stacks warn; broken ones fail"), `internal/bootstrap` (profile, templates, parameters, `bootstrap.sh`'s checks).
-- [ ] **Step 2:** `rdk-managed/pipeline/check-bootstrap.sh <env>`, called by the `bootstrap-check` composite action: with the job's credentials, in the environment's account and region:
+- [x] **Step 1:** Read the spec's decisions ("Stale stacks warn; broken ones fail"), `internal/bootstrap` (profile, templates, parameters, `bootstrap.sh`'s checks).
+- [x] **Step 2:** `rdk-managed/pipeline/check-bootstrap.sh <env>`, called by the `bootstrap-check` composite action: with the job's credentials, in the environment's account and region:
   - fail: bucket missing; `rdk:state-profile` missing or another profile name; roles stack missing; its `Repository` parameter is another repository's;
   - warn (`::warning::` annotation, job continues): bucket profile version behind this rdk's; roles stack template differs from the generated `roles.yaml` (`aws cloudformation get-template`, compared after normalising), or its parameters differ from `parameters/roles-<env>.json`;
   - newer profile version: notice, no warning.
   - Every AWS failure fails loudly (no constructs that hide a failed command from `set -e`). The message for out-of-date stacks points to the account's README.
-- [ ] **Step 3:** Confirm `ReadOnlyAccess` covers every call for the plan role (`s3:GetBucketTagging`, `cloudformation:DescribeStacks`, `cloudformation:GetTemplate`); the apply role has Admin.
-- [ ] **Step 4:** Tests against a fake `aws`: each fail and warn case, an AWS error, the all-good case. Template comparison robust to CloudFormation's re-serialisation (decide: compare a hash the template carries in its `Metadata`, or normalise YAML; prefer a hash in `Metadata`, set from the generated template, if it keeps the check simple).
-- [ ] **Step 5:** gates; commit `feat(pipeline): read-only bootstrap check`.
+- [x] **Step 3:** Confirm `ReadOnlyAccess` covers every call for the plan role (`s3:GetBucketTagging`, `cloudformation:DescribeStacks`, `cloudformation:GetTemplate`); the apply role has Admin.
+- [x] **Step 4:** Tests against a fake `aws`: each fail and warn case, an AWS error, the all-good case. Template comparison robust to CloudFormation's re-serialisation (decide: compare a hash the template carries in its `Metadata`, or normalise YAML; prefer a hash in `Metadata`, set from the generated template, if it keeps the check simple). Decided: a `TemplateSha256` stack Output (same `describe-stacks` call as the parameters; Outputs survive re-serialisation), the hash of the template source with its placeholder; environments.json carries `roles_template_sha256`, `stack`, `repository` and `state_profile`.
+- [x] **Step 5:** gates; commit `feat(pipeline): read-only bootstrap check`.
 
 ## Task 5: Hooks
 
