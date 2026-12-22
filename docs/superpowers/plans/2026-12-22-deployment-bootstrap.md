@@ -18,12 +18,12 @@
 
 Pipelines, hooks and bootstrap all need executable files, and today every file is written `0o644` with no mode on a FileSet entry. Make it a general feature now.
 
-- [ ] **Step 1:** Read `internal/repofs` (FileSet entries, managed writes in `Materialize`, seeds, `Mem`, the golden and evolution tests' comparison of trees).
-- [ ] **Step 2:** A FileSet entry can be marked executable (for example `set.Executable(path)` or an option on the write; choose the smallest API that cannot be forgotten silently). Managed files and seeds both support it.
-- [ ] **Step 3:** `Store` writes executables `0o755` (files) and keeps `0o644` otherwise; the temp-and-rename paths set the mode before the rename, so a published file is never briefly non-executable. Seeds: written executable once, then never touched (DD-3), including their mode.
-- [ ] **Step 4:** `Mem` records modes, and the golden test compares them: a `want/` tree's executable bit is part of the expected output (git tracks it). Decide how golden cases record it (the file's mode in `testdata`, checked by the test) and document it in `golden_test.go`.
-- [ ] **Step 5:** Tests: executable managed file, executable seed, mode survives the swap, a non-executable file stays `0o644`, determinism unaffected. Windows is not a target (say so where modes are set).
-- [ ] **Step 6:** gates; commit `feat(repofs): executable files`.
+- [x] **Step 1:** Read `internal/repofs` (FileSet entries, managed writes in `Materialize`, seeds, `Mem`, the golden and evolution tests' comparison of trees).
+- [x] **Step 2:** A FileSet entry can be marked executable (for example `set.Executable(path)` or an option on the write; choose the smallest API that cannot be forgotten silently). Managed files and seeds both support it.
+- [x] **Step 3:** `Store` writes executables `0o755` (files) and keeps `0o644` otherwise; the temp-and-rename paths set the mode before the rename, so a published file is never briefly non-executable. Seeds: written executable once, then never touched (DD-3), including their mode.
+- [x] **Step 4:** `Mem` records modes, and the golden test compares them: a `want/` tree's executable bit is part of the expected output (git tracks it). Decide how golden cases record it (the file's mode in `testdata`, checked by the test) and document it in `golden_test.go`.
+- [x] **Step 5:** Tests: executable managed file, executable seed, mode survives the swap, a non-executable file stays `0o644`, determinism unaffected. Windows is not a target (say so where modes are set).
+- [x] **Step 6:** gates; commit `feat(repofs): executable files`.
 
 ## Task 2: Configuration
 

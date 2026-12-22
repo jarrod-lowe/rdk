@@ -916,7 +916,16 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		if err := s.root.MkdirAll(path.Dir(full), 0o755); err != nil {
 			return err
 		}
-		if err := s.root.WriteFile(full, set.managedBytes(p), 0o644); err != nil {
+		// Written straight into the staging tree, which is published by a
+		// directory rename, so the final mode is in place before the file is
+		// ever visible at its real path. The explicit Chmod makes the mode
+		// independent of the process umask (WriteFile's mode is masked by
+		// it; a 0o077 umask would otherwise yield 0o700 scripts).
+		mode := modeFor(set.isExecutable(Managed(p)))
+		if err := s.root.WriteFile(full, set.managedBytes(p), mode); err != nil {
+			return err
+		}
+		if err := s.root.Chmod(full, mode); err != nil {
 			return err
 		}
 	}
@@ -966,7 +975,7 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// Their parent directories get the same symlink check as managedDir's
 	// own, inside seedOne.
 	for _, p := range set.sortedSeeds() {
-		if err := s.seedOne(p, set.seedBytes(p)); err != nil {
+		if err := s.seedOne(p, set.seedBytes(p), modeFor(set.isExecutable(AtRepoRoot(p)))); err != nil {
 			return &seedPathError{path: p, err: err}
 		}
 	}
@@ -1032,6 +1041,10 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 // rather than remove it. On any failure the temp file is removed and the
 // error returned, so no caller has to clean one up itself.
 //
+// mode is the file's final permission, set on the temp file itself so that
+// whatever Link or Rename publishes already has it — a published file is never
+// briefly the wrong mode.
+//
 // Random, not sequential or fixed: concurrent writers of the same kind must
 // not choose the same name and stomp each other's in-flight write.
 //
@@ -1043,14 +1056,22 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 // today — a partial seed or a rewritten-from-nothing gitignore surviving a
 // crash is not the failure this task addresses — so they pass false and skip
 // the fsync's cost.
-func (s *osStore) writeScratchTemp(prefix string, b []byte, sync bool) (string, error) {
+func (s *osStore) writeScratchTemp(prefix string, b []byte, sync bool, mode fs.FileMode) (string, error) {
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
 	tmp := ScratchDir + "/" + prefix + "." + hex.EncodeToString(suffix) + ".tmp"
-	f, err := s.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := s.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
+		return "", err
+	}
+	// Chmod because the OpenFile mode is masked by the umask. Done on the
+	// temp file, before any Link or Rename, so the name that becomes visible
+	// already has its final mode.
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		_ = s.root.Remove(tmp)
 		return "", err
 	}
 	if _, err := f.Write(b); err != nil {
@@ -1242,7 +1263,7 @@ func (s *osStore) acquireLock(file, message string) (LockInfo, error) {
 	// wait out this call's fsync before it could even set shuttingDown,
 	// trading a rare, now-honestly-reported message for a slower Ctrl-C on
 	// every apply. Left as is on that basis, not overlooked.
-	tmp, err := s.writeScratchTemp("lock", b, true)
+	tmp, err := s.writeScratchTemp("lock", b, true, modeFile)
 	if err != nil {
 		return LockInfo{}, err
 	}
@@ -1764,7 +1785,7 @@ func (s *osStore) publishScratchGitignore() error {
 	// and the close; sync is false because a gitignore that reverts to
 	// nothing across a crash just gets rewritten by the next call (rule 13),
 	// which is cheaper than the fsync on every apply.
-	tmp, err := s.writeScratchTemp(".gitignore", []byte("*\n"), false)
+	tmp, err := s.writeScratchTemp(".gitignore", []byte("*\n"), false, modeFile)
 	if err != nil {
 		return err
 	}
@@ -2187,7 +2208,7 @@ func hostname() string {
 }
 
 func (s *osStore) Seed(name string, data []byte) error {
-	return s.seedOne(name, data)
+	return s.seedOne(name, data, modeFile)
 }
 
 // seedOne is the whole of "create this user-owned file once". Store.Seed and
@@ -2195,7 +2216,7 @@ func (s *osStore) Seed(name string, data []byte) error {
 // ErrSeedTarget live in exactly one place: a second copy would be a second
 // place for the two to drift apart, and a seed made under the lock must not
 // be subject to weaker rules than one made outside it.
-func (s *osStore) seedOne(name string, data []byte) error {
+func (s *osStore) seedOne(name string, data []byte, mode fs.FileMode) error {
 	if dir := path.Dir(name); dir != "." {
 		// Checked before MkdirAll for the same reason as Materialize's scratch
 		// check: MkdirAll succeeds through a symlinked parent (e.g. `rdk ->
@@ -2222,7 +2243,7 @@ func (s *osStore) seedOne(name string, data []byte) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return s.seedNew(name, data)
+	return s.seedNew(name, data, mode)
 }
 
 // seedExisting turns what's already occupying a seed target into Seed's
@@ -2268,7 +2289,7 @@ func seedExisting(info fs.FileInfo) error {
 // and is gitignored, so litter left there by, e.g., a Remove that itself
 // fails is wasted space, not a correctness problem — see the comment on the
 // final Remove below.
-func (s *osStore) seedNew(name string, data []byte) error {
+func (s *osStore) seedNew(name string, data []byte, mode fs.FileMode) error {
 	// Test seam only: see beforeSeedCreate in seams.go.
 	if beforeSeedCreate != nil {
 		if err := beforeSeedCreate(name); err != nil {
@@ -2283,7 +2304,7 @@ func (s *osStore) seedNew(name string, data []byte) error {
 	// needs is "never publish a partial write" (see the doc comment above),
 	// which write-then-link already gives without an fsync — durability
 	// across a power loss is not a promise Seed makes.
-	tmp, err := s.writeScratchTemp("seed", data, false)
+	tmp, err := s.writeScratchTemp("seed", data, false, mode)
 	if err != nil {
 		return err
 	}
