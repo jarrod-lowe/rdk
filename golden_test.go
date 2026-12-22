@@ -582,8 +582,8 @@ func TestGoldenNamesMatchVariablesFiles(t *testing.T) {
 			refs := map[string]bool{}
 			collectNameRefs(main, refs)
 			for p, content := range tree {
-				if !strings.HasPrefix(p, "environments/") {
-					continue
+				if !strings.HasPrefix(p, "environments/") || !strings.HasSuffix(p, ".tfvars.json") {
+					continue // the .s3.tfbackend files hold no names
 				}
 				checkedFiles++
 				var f struct {

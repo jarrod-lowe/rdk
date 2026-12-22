@@ -225,16 +225,23 @@ func deploySection(defs []parse.Definition) string {
 	b.WriteString("Until the generated pipeline exists, deploy each environment yourself from\n")
 	b.WriteString("`rdk-managed/terraform`, after building any Lambdas as above. Use\n")
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
-	b.WriteString("Terraform keeps its state under `.rdk/state/` at the repository root, outside\n")
-	b.WriteString("`rdk-managed/` (so `rdk apply` never deletes it) and out of git. Each environment\n")
-	b.WriteString("is a workspace named for it, and the plan fails in any other. An S3 backend\n")
-	b.WriteString("replaces this once bootstrap exists.\n\n")
+	b.WriteString("Terraform keeps its state in the account's shared S3 bucket, which bootstrap\n")
+	b.WriteString("creates: run each account's script first (see Bootstrap above; its files are in\n")
+	b.WriteString("`rdk-managed/bootstrap/<account>/`). Each environment's\n")
+	b.WriteString("`environments/<environment>.s3.tfbackend` names the bucket, and state is stored\n")
+	b.WriteString("at `<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object\n")
+	b.WriteString("beside it. Each environment is a workspace named for it, and the plan fails in\n")
+	b.WriteString("any other, including `default`.\n\n")
 	b.WriteString("Run `terraform init` again after every `rdk apply`: it replaces\n")
 	b.WriteString("`rdk-managed/`, including Terraform's `.terraform` directory and the\n")
-	b.WriteString("workspace it had selected.\n\n")
-	b.WriteString("```sh\nterraform init\n")
-	for _, e := range envs {
-		b.WriteString(fmt.Sprintf("\n# %s\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name))
+	b.WriteString("workspace it had selected. Initialise with the environment's backend file, and\n")
+	b.WriteString("`-reconfigure` so switching environment does not try to migrate state.\n\n")
+	b.WriteString("```sh\n")
+	for i, e := range envs {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(fmt.Sprintf("# %s\nterraform init -backend-config=environments/%s.s3.tfbackend -reconfigure\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name, e.Name))
 	}
 	b.WriteString("```\n")
 	return b.String()

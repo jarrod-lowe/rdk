@@ -47,11 +47,11 @@ Pipelines, hooks and bootstrap all need executable files, and today every file i
 
 ## Task 4: The S3 backend
 
-- [ ] **Step 1:** The root's backend becomes `s3` (empty block); per environment, `environments/<env>.s3.tfbackend` with bucket, region, `key = "terraform.tfstate"`, `workspace_key_prefix = "<project>"`, `use_lockfile = true`. The workspace guard and `required_version` stay.
-- [ ] **Step 2:** README "Deploying by hand": `terraform init -backend-config=environments/<env>.s3.tfbackend -reconfigure`, select the workspace, apply with the variables file; note bootstrap must have run. No migration instructions: no repo has used the local backend.
-- [ ] **Step 3:** `.rdk/state/` retired: DD-14's table, apply's state guard text, README. Keep the guard against state inside `rdk-managed/`.
-- [ ] **Step 4:** golden cases regenerated and read; `TestTerraformValidate` passes (`init -backend=false`).
-- [ ] **Step 5:** gates; commit `feat(generate): S3 backend per environment`.
+- [x] **Step 1:** The root's backend becomes `s3` (empty block); per environment, `environments/<env>.s3.tfbackend` with bucket, region, `key = "terraform.tfstate"`, `workspace_key_prefix = "<project>"`, `use_lockfile = true`. The workspace guard and `required_version` stay.
+- [x] **Step 2:** README "Deploying by hand": `terraform init -backend-config=environments/<env>.s3.tfbackend -reconfigure`, select the workspace, apply with the variables file; note bootstrap must have run. No migration instructions: no repo has used the local backend.
+- [x] **Step 3:** `.rdk/state/` retired: DD-14's table, apply's state guard text, README. Keep the guard against state inside `rdk-managed/`.
+- [x] **Step 4:** golden cases regenerated and read; `TestTerraformValidate` passes (`init -backend=false`).
+- [x] **Step 5:** gates; commit `feat(generate): S3 backend per environment`.
 
 ## Task 5: Documentation
 

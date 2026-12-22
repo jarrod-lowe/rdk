@@ -800,7 +800,7 @@ user's, and apply may not write to or delete it.
 | --- | --- | --- | --- |
 | `rdk/` | the user | yes | definitions; rdk reads them, and seeds `config.yaml` once (DD-3) |
 | `rdk-managed/` | rdk | yes | deleted and wholly regenerated every apply |
-| `.rdk/` | rdk | no | scratch for the materialize swap, and `state/`, where hand-run Terraform keeps its state until the S3 backend (DD-15) replaces it; carries its own `.gitignore` of `*`, so git never sees it |
+| `.rdk/` | rdk | no | scratch for the materialize swap; carries its own `.gitignore` of `*`, so git never sees it |
 
 `.rdk/` earns its place by holding no state that is ever *read back*: `new/` is
 cleared at the start of every apply, and `old/` is cleared whenever a tree is
@@ -808,9 +808,9 @@ about to be renamed onto that name. Neither is ever inspected, parsed, or
 promoted — the contents of a previous run can only be deleted, never trusted.
 That is what lets rdk clear it without validating it first: it is rdk's working
 space, not rdk's memory, and the manifest above remains rdk's only cross-apply
-state. (`.rdk/state/` is the exception in kind, not in rule: it is Terraform's, not
-rdk's. rdk never reads, clears or writes it; apply only refuses to run while
-state sits in `rdk-managed/`, where it would be deleted.) (`old/` is deliberately *not* cleared when the managed dir is absent,
+state. (Terraform's state is not here: it is in the S3 backend from bootstrap
+(DD-15). Apply only refuses to run while state sits in `rdk-managed/`, where it
+would be deleted.) (`old/` is deliberately *not* cleared when the managed dir is absent,
 since the name is not needed then and clearing it would destroy the only local
 copy of the previous tree after a failed publish. Not reading it and not
 needlessly deleting it are different properties; only the first is load-bearing.) It has to be a directory

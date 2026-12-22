@@ -73,6 +73,11 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	if err != nil {
 		return nil, err
 	}
+	for _, e := range spec.Environments {
+		if err := set.Bytes(repofs.Managed(path.Join("terraform/environments", e.Name+".s3.tfbackend")), []byte(backendFile(spec, e.Environment))); err != nil {
+			return nil, err
+		}
+	}
 	if err := bootstrap.Add(set, spec); err != nil {
 		return nil, err
 	}

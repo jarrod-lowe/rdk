@@ -10,8 +10,8 @@ import (
 
 // Terraform keeps state in the working directory unless told otherwise, and
 // the working directory is rdk-managed/terraform, which every apply replaces.
-// The generated root points Terraform at .rdk/state, but state a person made
-// before that, or by running a different configuration, must never be deleted
+// The generated root uses the S3 backend, but state a person made by running
+// Terraform with another backend in the directory must never be deleted
 // silently: apply refuses until it is moved.
 func TestApplyRefusesToReplaceStateInTheManagedDir(t *testing.T) {
 	for _, path := range []string{
@@ -27,7 +27,7 @@ func TestApplyRefusesToReplaceStateInTheManagedDir(t *testing.T) {
 			_, err := Run(m, "v")
 			wantCodes(t, err, diag.CodeStateInManagedDir)
 			d := diagOf(t, err)
-			if !strings.HasPrefix(path, d.File) || !strings.Contains(d.Hint, "mkdir -p .rdk/state") {
+			if !strings.HasPrefix(path, d.File) || strings.Contains(d.Hint, ".rdk/state") || !strings.Contains(d.Hint, "outside "+ManagedDir) {
 				t.Errorf("diagnostic = %+v", d)
 			}
 			if b, rerr := m.ReadFile(path); rerr != nil || string(b) != "{}" {
@@ -40,24 +40,22 @@ func TestApplyRefusesToReplaceStateInTheManagedDir(t *testing.T) {
 	}
 }
 
-// The hint names exactly what exists, so it can be pasted.
-func TestStateHintGivesTheMoveCommands(t *testing.T) {
+// The hint names where state belongs now, and never the retired local
+// directory.
+func TestStateHintPointsAtTheRemoteBackend(t *testing.T) {
 	m := repoOf(t, map[string]string{"rdk/photos.yaml": photosYAML})
-	for _, p := range []string{"terraform.tfstate", "terraform.tfstate.d/dev/terraform.tfstate"} {
-		if err := m.Seed("rdk-managed/terraform/"+p, []byte("{}")); err != nil {
-			t.Fatal(err)
-		}
+	if err := m.Seed("rdk-managed/terraform/terraform.tfstate", []byte("{}")); err != nil {
+		t.Fatal(err)
 	}
 	_, err := Run(m, "v")
 	d := diagOf(t, err)
-	for _, want := range []string{
-		"mkdir -p .rdk/state",
-		"mv rdk-managed/terraform/terraform.tfstate .rdk/state/default.tfstate",
-		"mv rdk-managed/terraform/terraform.tfstate.d/* .rdk/state/",
-	} {
+	for _, want := range []string{"outside rdk-managed/", "S3 backend"} {
 		if !strings.Contains(d.Hint, want) {
 			t.Errorf("hint lacks %q: %s", want, d.Hint)
 		}
+	}
+	if strings.Contains(d.Hint+d.Summary, ".rdk/state") {
+		t.Errorf("diagnostic still names .rdk/state: %+v", d)
 	}
 }
 

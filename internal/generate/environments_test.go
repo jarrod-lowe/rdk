@@ -204,18 +204,39 @@ func rootOf(t *testing.T) map[string]any {
 	return parseJSON(t, files["rdk-managed/terraform/main.tf.json"])
 }
 
-// Hand-run Terraform keeps its state in .rdk/state, not in the managed dir
-// that every apply replaces. Terraform resolves the paths against the
-// directory it runs in, rdk-managed/terraform. This is replaced by the S3
-// backend from bootstrap (DD-15).
-func TestRootKeepsStateOutsideTheManagedDir(t *testing.T) {
+// State lives in the shared S3 bucket that bootstrap creates (DD-15). The
+// root's backend block is empty on purpose: the bucket, region and key layout
+// differ per environment, so they come from environments/<env>.s3.tfbackend at
+// init. use_lockfile needs Terraform or OpenTofu 1.10, so required_version is
+// raised to match; an older binary would ignore the setting and not lock.
+func TestRootUsesAnEmptyS3Backend(t *testing.T) {
 	tf := rootOf(t)["terraform"].(map[string]any)
-	local := tf["backend"].(map[string]any)["local"].(map[string]any)
-	if local["path"] != "../../.rdk/state/default.tfstate" || local["workspace_dir"] != "../../.rdk/state" {
-		t.Errorf("local backend = %v", local)
+	backend := tf["backend"].(map[string]any)
+	s3, ok := backend["s3"].(map[string]any)
+	if len(backend) != 1 || !ok || len(s3) != 0 {
+		t.Errorf("backend = %v, want only an empty s3 block", backend)
 	}
-	if tf["required_version"] != ">= 1.4" { // workspace select -or-create
+	if tf["required_version"] != ">= 1.10" { // use_lockfile
 		t.Errorf("required_version = %v", tf["required_version"])
+	}
+}
+
+// Each environment gets a backend file whose settings put its state at the
+// object keys bootstrap's bucket policy and roles allow: <project>/<env>/
+// terraform.tfstate and its .tflock.
+func TestEachEnvironmentGetsABackendFile(t *testing.T) {
+	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("stage", "staging")), tableFor("dev", "stage"))
+	want := `bucket               = "rdk-terraform-state-123456789012-ap-southeast-2-an"
+region               = "ap-southeast-2"
+key                  = "terraform.tfstate"
+workspace_key_prefix = "demo"
+use_lockfile         = true
+encrypt              = true
+`
+	for _, env := range []string{"dev", "stage"} {
+		if got := files["rdk-managed/terraform/environments/"+env+".s3.tfbackend"]; got != want {
+			t.Errorf("%s backend file:\n got: %q\nwant: %q", env, got, want)
+		}
 	}
 }
 
@@ -224,7 +245,7 @@ func TestRootKeepsStateOutsideTheManagedDir(t *testing.T) {
 func TestRootRefusesAWorkspaceThatIsNotTheEnvironment(t *testing.T) {
 	guard := rootOf(t)["resource"].(map[string]any)["terraform_data"].(map[string]any)["workspace_guard"].(map[string]any)
 	pre := guard["lifecycle"].(map[string]any)["precondition"].(map[string]any)
-	if pre["condition"] != "${terraform.workspace == var.environment.name}" {
+	if pre["condition"] != `${terraform.workspace == var.environment.name && terraform.workspace != "default"}` {
 		t.Errorf("condition = %v", pre["condition"])
 	}
 	msg, _ := pre["error_message"].(string)
