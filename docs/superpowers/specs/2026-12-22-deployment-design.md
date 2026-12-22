@@ -370,6 +370,20 @@ The open points noted above, collected:
   (`environment.MaxReviewers`, the `list-too-long` check), GitHub's limit on
   required reviewers per environment; `github.sh` sets them, so confirm the
   limit against GitHub's API when PR B is built.
+- **Plan role's lock-file permissions are unused.** Plans run with
+  `-lock=false` (they are advisory, and must not contend with an apply on
+  main), so the plan role's write and delete of its lock file are no longer
+  needed. They stay, because narrowing them would force a re-bootstrap; remove
+  them with the next roles change (backlog).
+- **First-plan detection** lists the bucket by the state key as a prefix
+  (`list-objects-v2`, allowed by the role's `<project>/<env>/*` condition) and
+  looks for the exact key: HeadObject carries no `s3:prefix`, so a missing key
+  could be a 403.
+- **Fork and Dependabot pull requests** get no AWS credentials, so their plans
+  are skipped with a notice. GitHub's docs say Dependabot-triggered runs get a
+  read-only token and no Actions secrets, and treat them as fork runs; they do
+  not say whether `id-token: write` is honoured, so Dependabot is skipped to be
+  safe. Confirm in PR B's real run.
 - **The workflow is the first outside file**, so its collision, edit and
   removal errors (DD-14's table) need per-file-type door messages (rule 11).
 

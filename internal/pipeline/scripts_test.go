@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +17,19 @@ import (
 const fakeAWS = `#!/bin/sh
 echo "aws $*" >> "$CALLS"
 case "$*" in
-*head-object*)
-  case "${FAKE_HEAD:-ok}" in
-  ok) echo '{}' ;;
-  404) echo 'An error occurred (404) when calling the HeadObject operation: Not Found' >&2; exit 254 ;;
-  *) echo 'An error occurred (403) when calling the HeadObject operation: Forbidden' >&2; exit 254 ;;
+*list-objects-v2*)
+  prefix=
+  prev=
+  for a in "$@"; do
+    if [ "$prev" = --prefix ]; then prefix=$a; fi
+    prev=$a
+  done
+  case "${FAKE_LIST:-exact}" in
+  exact) printf '{"Contents": [{"Key": "%s"}]}\n' "$prefix" ;;
+  near) printf '{"Contents": [{"Key": "%s.tflock"}]}\n' "$prefix" ;;
+  none) ;;
+  nobucket) echo 'An error occurred (NoSuchBucket) when calling the ListObjectsV2 operation: The specified bucket does not exist' >&2; exit 254 ;;
+  *) echo 'An error occurred (AccessDenied) when calling the ListObjectsV2 operation: User is not authorized' >&2; exit 254 ;;
   esac ;;
 esac
 `
@@ -38,12 +47,17 @@ esac
 
 const fakeGH = `#!/bin/sh
 echo "gh $*" >> "$CALLS"
+if [ -n "$FAKE_GH_FAIL" ]; then echo "gh: HTTP 500" >&2; exit 1; fi
 for a in "$@"; do
   case "$a" in body=@*) cat "${a#body=@}" > "$CALLS.body" ;; esac
 done
 case "$*" in
 *issues/*/comments*)
-  case "$*" in *POST*|*PATCH*) ;; *) cat "$FAKE_COMMENTS" ;; esac ;;
+  case "$*" in
+  *POST*|*PATCH*) ;;
+  *--paginate*) cat "$FAKE_COMMENTS"; if [ -n "$FAKE_COMMENTS2" ]; then cat "$FAKE_COMMENTS2"; fi ;;
+  *) cat "$FAKE_COMMENTS" ;;
+  esac ;;
 *environments/*)
   if [ -n "$FAKE_ENV_ERR" ]; then echo "$FAKE_ENV_ERR" >&2; exit 1; fi
   cat "$FAKE_ENV_RESPONSE" ;;
@@ -239,14 +253,15 @@ const planJSON = `{
 func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
 	s := newSandbox(t, sample())
 	s.write("plan.json", planJSON)
-	s.set("FAKE_HEAD=404", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
+	s.set("FAKE_LIST=none", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
 	code, out := s.run("plan.sh", "dev")
 	if code != 0 {
 		t.Fatalf("plan.sh: %d\n%s", code, out)
 	}
 	log := s.log()
 	mustContain(t, "calls", log,
-		"aws s3api head-object --bucket rdk-terraform-state-111111111111-ap-southeast-2-an --key acme/dev/terraform.tfstate --region ap-southeast-2",
+		"aws s3api list-objects-v2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an --prefix acme/dev/terraform.tfstate --max-keys 1 --region ap-southeast-2",
+		"terraform plan -input=false -no-color -lock=false",
 		"(init saw the backend override)", "workspace select -or-create dev", "-var-file=environments/dev.tfvars.json")
 	mustNotContain(t, "calls", log, "-backend-config")
 	override := s.file(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json"))
@@ -264,7 +279,8 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 	}
 	log := s.log()
 	mustContain(t, "calls", log, "init -input=false -no-color -reconfigure -backend-config=environments/prod.s3.tfbackend",
-		"--bucket rdk-terraform-state-222222222222-us-east-1-an --key acme/prod/terraform.tfstate --region us-east-1")
+		"--bucket rdk-terraform-state-222222222222-us-east-1-an --prefix acme/prod/terraform.tfstate --max-keys 1 --region us-east-1",
+		"-lock=false")
 	mustNotContain(t, "calls", log, "(init saw the backend override)")
 	if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json")); err == nil {
 		t.Error("an override was written although the state exists")
@@ -272,17 +288,34 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 	mustNotContain(t, "summary", s.file(filepath.Join(s.tmp, "rdk-plan-prod.md")), "first plan")
 }
 
-func TestAnyOtherHeadObjectErrorFailsThePlan(t *testing.T) {
+// A near-miss (the lock file, a backup) is not the state: the check is for the
+// exact key, so the plan is a first plan.
+func TestOnlyANearMissKeyCountsAsNoState(t *testing.T) {
 	s := newSandbox(t, sample())
-	s.set("FAKE_HEAD=403")
-	code, out := s.run("plan.sh", "dev")
-	if code == 0 {
-		t.Fatal("plan.sh carried on after an error that is not not-found")
+	s.write("plan.json", planJSON)
+	s.set("FAKE_LIST=near", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
+	if code, out := s.run("plan.sh", "dev"); code != 0 {
+		t.Fatalf("plan.sh: %d\n%s", code, out)
 	}
-	mustContain(t, "message", out, "could not check for state", "Forbidden")
-	mustNotContain(t, "calls", s.log(), "terraform init", "terraform plan")
-	if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json")); err == nil {
-		t.Error("an override was written after a real error")
+	mustContain(t, "calls", s.log(), "(init saw the backend override)")
+	mustNotContain(t, "calls", s.log(), "-backend-config")
+}
+
+func TestListErrorsFailThePlan(t *testing.T) {
+	for mode, msg := range map[string]string{"nobucket": "NoSuchBucket", "denied": "AccessDenied"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.set("FAKE_LIST=" + mode)
+			code, out := s.run("plan.sh", "dev")
+			if code == 0 {
+				t.Fatal("plan.sh carried on after an error")
+			}
+			mustContain(t, "message", out, "could not check for state", msg)
+			mustNotContain(t, "calls", s.log(), "terraform init", "terraform plan")
+			if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json")); err == nil {
+				t.Error("an override was written after a real error")
+			}
+		})
 	}
 }
 
@@ -322,6 +355,57 @@ func TestPlanSummaryTruncatesALongList(t *testing.T) {
 	}
 }
 
+func TestPlanSummarySanitisesAddresses(t *testing.T) {
+	s := newSandbox(t, sample())
+	plan := s.write("odd.json", `{"resource_changes": [{"address": "a.b[\"x`+"`"+`y\nz\"]", "change": {"actions": ["create"]}}]}`)
+	_, out := s.run("plan-summary.sh", "dev", "false", plan)
+	mustContain(t, "summary", out, "- `a.b[\"xyz\"]` (create)")
+	mustNotContain(t, "summary", out, "y\nz")
+}
+
+func TestPlanSummaryStaysUnderTheCommentLimit(t *testing.T) {
+	s := newSandbox(t, sample())
+	var b strings.Builder
+	b.WriteString(`{"resource_changes": [`)
+	for i := range 100 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"address": "module.m%d.%s", "change": {"actions": ["create"]}}`, i, strings.Repeat("x", 2000))
+	}
+	b.WriteString(`]}`)
+	_, out := s.run("plan-summary.sh", "dev", "false", s.write("long.json", b.String()))
+	if n := len([]rune(out)); n > 25000 {
+		t.Errorf("summary is %d characters, too close to GitHub's 65536 limit", n)
+	}
+	mustContain(t, "summary", out, "Plan: 100 to add", "- and ", " more")
+}
+
+func TestPlanFailureUpdatesTheComment(t *testing.T) {
+	s := newSandbox(t, sample())
+	s.set("GH_TOKEN=x", "GITHUB_REPOSITORY=Acme-Org/acme", "PR_NUMBER=12",
+		"GITHUB_SERVER_URL=https://github.com", "GITHUB_RUN_ID=777",
+		"FAKE_COMMENTS="+s.write("comments.json", `[{"id": 33, "user": {"login": "github-actions[bot]"}, "body": "<!-- rdk-plan:dev -->\nold"}]`))
+	code, out := s.run("plan-failed.sh", "dev")
+	if code != 0 {
+		t.Fatalf("plan-failed.sh: %d\n%s", code, out)
+	}
+	mustContain(t, "calls", s.log(), "-X PATCH repos/Acme-Org/acme/issues/comments/33")
+	mustContain(t, "comment", s.file(s.calls+".body"), "<!-- rdk-plan:dev -->", "plan failed", "https://github.com/Acme-Org/acme/actions/runs/777")
+}
+
+func TestPlanFailureCommentIsBestEffort(t *testing.T) {
+	s := newSandbox(t, sample())
+	s.set("GH_TOKEN=x", "GITHUB_REPOSITORY=Acme-Org/acme", "PR_NUMBER=12",
+		"GITHUB_SERVER_URL=https://github.com", "GITHUB_RUN_ID=777",
+		"FAKE_GH_FAIL=1")
+	code, out := s.run("plan-failed.sh", "dev")
+	if code != 0 {
+		t.Errorf("plan-failed.sh exited %d: it must not fail on top of the failed plan\n%s", code, out)
+	}
+	mustContain(t, "output", out, "::warning::")
+}
+
 func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	s := newSandbox(t, sample())
 	body := "<!-- rdk-plan:dev -->\n### Plan for `dev`\n"
@@ -331,16 +415,20 @@ func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	s.set("GH_TOKEN=x", "GITHUB_REPOSITORY=Acme-Org/acme", "PR_NUMBER=12")
 
 	// A person typed the marker; a bot posted the real comment earlier.
-	s.set("FAKE_COMMENTS=" + s.write("comments.json", `[
+	// A bot comment that merely quotes the marker is not the plan comment;
+	// the real one is on the second page.
+	s.set("FAKE_COMMENTS="+s.write("comments.json", `[
 	  {"id": 11, "user": {"login": "mallory"}, "body": "<!-- rdk-plan:dev -->\nfake"},
 	  {"id": 22, "user": {"login": "github-actions[bot]"}, "body": "<!-- rdk-plan:stage -->\nother"},
+	  {"id": 44, "user": {"login": "github-actions[bot]"}, "body": "see\n<!-- rdk-plan:dev -->\nquoted"}]`),
+		"FAKE_COMMENTS2="+s.write("comments2.json", `[
 	  {"id": 33, "user": {"login": "github-actions[bot]"}, "body": "<!-- rdk-plan:dev -->\nold"}]`))
 	if code, out := s.run("plan-comment.sh", "dev"); code != 0 {
 		t.Fatalf("plan-comment.sh: %d\n%s", code, out)
 	}
 	log := s.log()
 	mustContain(t, "calls", log, "-X PATCH repos/Acme-Org/acme/issues/comments/33")
-	mustNotContain(t, "calls", log, "comments/11", "comments/22", "POST")
+	mustNotContain(t, "calls", log, "comments/11", "comments/22", "comments/44", "POST")
 	if got := s.file(s.calls + ".body"); got != body {
 		t.Errorf("comment body = %q, want the summary file", got)
 	}
@@ -349,6 +437,7 @@ func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	if err := os.Remove(s.calls); err != nil {
 		t.Fatal(err)
 	}
+	s.set("FAKE_COMMENTS2=")
 	s.set("FAKE_COMMENTS=" + s.write("none.json", `[{"id": 11, "user": {"login": "mallory"}, "body": "<!-- rdk-plan:dev -->"}]`))
 	if code, out := s.run("plan-comment.sh", "dev"); code != 0 {
 		t.Fatalf("plan-comment.sh: %d\n%s", code, out)
@@ -365,7 +454,7 @@ func TestApplyScript(t *testing.T) {
 	want := []string{
 		"terraform init -input=false -no-color -reconfigure -backend-config=environments/stage.s3.tfbackend",
 		"terraform workspace select -or-create stage",
-		"terraform apply -input=false -no-color -auto-approve -var-file=environments/stage.tfvars.json",
+		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))

@@ -259,13 +259,14 @@ func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
 // --- the workflow and the actions, parsed ---
 
 type step struct {
-	ID    string            `yaml:"id"`
-	If    string            `yaml:"if"`
-	Uses  string            `yaml:"uses"`
-	Run   string            `yaml:"run"`
-	Shell string            `yaml:"shell"`
-	With  map[string]any    `yaml:"with"`
-	Env   map[string]string `yaml:"env"`
+	ID              string            `yaml:"id"`
+	ContinueOnError bool              `yaml:"continue-on-error"`
+	If              string            `yaml:"if"`
+	Uses            string            `yaml:"uses"`
+	Run             string            `yaml:"run"`
+	Shell           string            `yaml:"shell"`
+	With            map[string]any    `yaml:"with"`
+	Env             map[string]string `yaml:"env"`
 }
 
 type job struct {
@@ -336,6 +337,7 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		"setup":            {"contents": "read"},
 		"check":            {"contents": "read"},
 		"build":            {"contents": "read"},
+		"plan-skipped":     {},
 		"plan":             {"id-token": "write", "contents": "read", "pull-requests": "write"},
 		"apply":            {"id-token": "write", "contents": "read"},
 		"apply-production": {"id-token": "write", "contents": "read", "actions": "read"},
@@ -369,13 +371,25 @@ func TestWorkflowJobGraph(t *testing.T) {
 			}
 		}
 	}
-	has("plan", "github.event_name == 'pull_request'", "needs.setup.outputs.all != '[]'")
+	// Plans need AWS credentials: a fork's, and Dependabot's, pull requests get none.
+	wantIf := func(name, want string) {
+		t.Helper()
+		if got := strings.Join(strings.Fields(w.Jobs[name].If), " "); got != want {
+			t.Errorf("%s: if = %q, want %q", name, got, want)
+		}
+	}
+	wantIf("plan", "github.event_name == 'pull_request' && needs.setup.outputs.all != '[]' && "+
+		"github.event.pull_request.head.repo.full_name == github.repository && "+
+		"github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'")
+	wantIf("plan-skipped", "github.event_name == 'pull_request' && "+
+		"(github.event.pull_request.head.repo.full_name != github.repository || "+
+		"github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')")
 	has("apply", "github.event_name == 'push'", "needs.setup.outputs.first_wave != '[]'")
 	// Production runs when the first wave was skipped for being empty, not
 	// when it failed, and never when check or build did not succeed.
-	has("apply-production", "always()", "github.event_name == 'push'", "needs.setup.outputs.production != '[]'",
-		"needs.check.result == 'success'", "needs.build.result == 'success'",
-		"needs.apply.result == 'success'", "needs.apply.result == 'skipped'")
+	wantIf("apply-production", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.production != '[]' && "+
+		"needs.setup.result == 'success' && needs.check.result == 'success' && needs.build.result == 'success' && "+
+		"(needs.apply.result == 'success' || needs.apply.result == 'skipped')")
 	// Every job with a matrix has the empty guard.
 	for name, j := range w.Jobs {
 		if len(j.Strategy.Matrix) > 0 && !strings.Contains(j.If, "!= '[]'") {
@@ -401,6 +415,14 @@ func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 
 func TestEveryJobChecksOutThenUsesOneLocalAction(t *testing.T) {
 	for name, j := range parseWorkflow(t).Jobs {
+		if name == "plan-skipped" {
+			// Prints one notice: nothing to check out, nothing to trust.
+			if len(j.Steps) != 1 || j.Steps[0].Uses != "" || !strings.Contains(j.Steps[0].Run, "::notice::plans are skipped for pull requests from forks") ||
+				len(j.Permissions) != 0 || j.Needs != nil {
+				t.Errorf("plan-skipped = %+v", j)
+			}
+			continue
+		}
 		if len(j.Steps) != 2 || !strings.HasPrefix(j.Steps[0].Uses, "actions/checkout@") ||
 			j.Steps[0].With["persist-credentials"] != false ||
 			!strings.HasPrefix(j.Steps[1].Uses, "./rdk-managed/pipeline/actions/") || j.Steps[1].Run != "" {
@@ -514,9 +536,19 @@ func TestComposedActions(t *testing.T) {
 				creds = s
 			}
 		}
+		if !creds.ContinueOnError {
+			t.Errorf("%s: the credentials step must continue-on-error, so the failure can be explained", name)
+		}
 		if creds.With["role-to-assume"] != "${{ steps.env.outputs."+field+" }}" {
 			t.Errorf("%s assumes %v", name, creds.With["role-to-assume"])
 		}
+	}
+	// A failed plan updates its comment, after everything else, without
+	// failing a step of its own.
+	plan := load("plan").Runs.Steps
+	last := plan[len(plan)-1]
+	if !strings.Contains(last.Run, "plan-failed.sh") || last.If != "failure()" || !last.ContinueOnError {
+		t.Errorf("plan's last step = %+v", last)
 	}
 	// The reviewer check is for production only and comes first.
 	apply := load("apply").Runs.Steps

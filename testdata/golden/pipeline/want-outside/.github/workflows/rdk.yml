@@ -59,9 +59,28 @@ jobs:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/build
 
+  # Pull requests from forks, and Dependabot's, get a read-only token and no
+  # secrets, and no AWS credentials: a plan could only fail.
+  plan-skipped:
+    if: >-
+      github.event_name == 'pull_request'
+      && (github.event.pull_request.head.repo.full_name != github.repository
+      || github.actor == 'dependabot[bot]'
+      || github.event.pull_request.user.login == 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "::notice::plans are skipped for pull requests from forks and from Dependabot - they get no AWS credentials. Review the change, then plan it from a branch in this repository."
+
   plan:
     needs: [setup, check, build]
-    if: github.event_name == 'pull_request' && needs.setup.outputs.all != '[]'
+    if: >-
+      github.event_name == 'pull_request'
+      && needs.setup.outputs.all != '[]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+      && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -106,7 +125,7 @@ jobs:
   apply-production:
     needs: [setup, check, build, apply]
     if: >-
-      always() && github.event_name == 'push'
+      !cancelled() && github.event_name == 'push'
       && needs.setup.outputs.production != '[]'
       && needs.setup.result == 'success'
       && needs.check.result == 'success'
@@ -118,8 +137,9 @@ jobs:
     permissions:
       id-token: write
       contents: read
-      # Reads the GitHub environment's required reviewers before any
-      # credentials are taken (GitHub's "Get an environment" needs it).
+      # The reviewer check reads the GitHub environment before any credentials
+      # are taken. GitHub does not document this permission as required for
+      # "Get an environment"; it is kept until a real run shows what is needed.
       actions: read
     strategy:
       fail-fast: false

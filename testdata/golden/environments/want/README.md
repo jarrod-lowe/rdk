@@ -88,6 +88,11 @@ pull request can change what its own plan job runs. The plan role is
 read-only and trusts only pull requests, which bounds that; it is no different
 from any repository's workflows.
 
+Plans are advisory: they run with `-lock=false`, so a plan never waits for, or
+blocks, an apply, and an apply waits up to ten minutes for the lock. Pull
+requests from forks, and Dependabot's, get no AWS credentials, so their plans
+are skipped with a notice.
+
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
 required reviewers its definition lists. A repository with one owner lists

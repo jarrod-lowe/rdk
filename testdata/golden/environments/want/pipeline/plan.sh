@@ -22,17 +22,26 @@ region=$(env_get "$name" region)
 tmp=${RUNNER_TEMP:?RUNNER_TEMP is not set}
 tf="$repo_root/rdk-managed/terraform"
 
+# HeadObject carries no s3:prefix, which the plan role's ListBucket permission
+# is conditioned on, so a missing key could come back as 403 (and a missing
+# bucket as a plain 404). Listing by the key as a prefix is what the role may
+# do: the state exists only if the exact key is listed. A near miss (the lock
+# file, a backup) is not the state, and any error fails the job.
 first_plan=false
-if head=$(aws s3api head-object --bucket "$bucket" --key "$key" --region "$region" 2>&1); then
+err=$(mktemp)
+if ! listing=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "$key" --max-keys 1 \
+  --region "$region" --output json 2>"$err"); then
+  msg=$(cat "$err")
+  rm -f "$err"
+  die "could not check for state at s3://$bucket/$key: $msg"
+fi
+rm -f "$err"
+found=$(printf '%s' "$listing" | jq -r --arg k "$key" '[.Contents[]? | select(.Key == $k)] | length')
+if [ "${found:-0}" -ge 1 ]; then
   echo "state found at s3://$bucket/$key"
 else
-  case $head in
-    *"(404)"* | *"Not Found"* | *NoSuchKey*)
-      first_plan=true
-      echo "no state yet at s3://$bucket/$key: planning against empty local state" ;;
-    *)
-      die "could not check for state at s3://$bucket/$key: $head" ;;
-  esac
+  first_plan=true
+  echo "no state yet at s3://$bucket/$key: planning against empty local state"
 fi
 
 if [ "$first_plan" = true ]; then
@@ -43,7 +52,10 @@ else
     "-backend-config=environments/$name.s3.tfbackend"
 fi
 terraform -chdir="$tf" workspace select -or-create "$name"
-terraform -chdir="$tf" plan -input=false -no-color \
+# -lock=false: a plan is advisory (an apply runs its own, and never from this
+# plan), and a pull request's plan must not wait on, or hold up, an apply on
+# main, which runs in another concurrency group.
+terraform -chdir="$tf" plan -input=false -no-color -lock=false \
   "-var-file=environments/$name.tfvars.json" "-out=$tmp/rdk-plan-$name.tfplan"
 terraform -chdir="$tf" show -json "$tmp/rdk-plan-$name.tfplan" >"$tmp/rdk-plan-$name.json"
 "$here/plan-summary.sh" "$name" "$first_plan" "$tmp/rdk-plan-$name.json" >"$tmp/rdk-plan-$name.md"

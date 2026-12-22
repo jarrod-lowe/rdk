@@ -57,3 +57,15 @@ runs:
         GH_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: '"$RDK_PIPELINE/plan-comment.sh" "$RDK_ENVIRONMENT_NAME"'
+    # Best effort, and after everything else: the comment would otherwise still
+    # show the plan of an earlier commit.
+    - if: failure()
+      continue-on-error: true
+      name: Mark the plan comment as failed
+      shell: bash
+      env:
+        RDK_PIPELINE: ${{ github.action_path }}/../..
+        RDK_ENVIRONMENT_NAME: ${{ inputs.environment }}
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: '"$RDK_PIPELINE/plan-failed.sh" "$RDK_ENVIRONMENT_NAME"'

@@ -14,5 +14,7 @@ tf="$repo_root/rdk-managed/terraform"
 terraform -chdir="$tf" init -input=false -no-color -reconfigure \
   "-backend-config=environments/$name.s3.tfbackend"
 terraform -chdir="$tf" workspace select -or-create "$name"
-terraform -chdir="$tf" apply -input=false -no-color -auto-approve \
+# -lock-timeout: a pull request's plan does not lock (it is advisory), but a
+# second apply, or a manual run, may hold the lock; wait for it rather than fail.
+terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-timeout=10m \
   "-var-file=environments/$name.tfvars.json"
