@@ -68,6 +68,7 @@
     "Terragrunt",
     "terratest",
     "testdata",
+    "tfbackend",
     "tfjson",
     "tfstate",
     "tfvars",
