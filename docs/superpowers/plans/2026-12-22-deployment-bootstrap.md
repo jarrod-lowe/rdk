@@ -14,7 +14,18 @@
 
 ---
 
-## Task 1: Configuration
+## Task 1: Executable files in repofs
+
+Pipelines, hooks and bootstrap all need executable files, and today every file is written `0o644` with no mode on a FileSet entry. Make it a general feature now.
+
+- [ ] **Step 1:** Read `internal/repofs` (FileSet entries, managed writes in `Materialize`, seeds, `Mem`, the golden and evolution tests' comparison of trees).
+- [ ] **Step 2:** A FileSet entry can be marked executable (for example `set.Executable(path)` or an option on the write; choose the smallest API that cannot be forgotten silently). Managed files and seeds both support it.
+- [ ] **Step 3:** `Store` writes executables `0o755` (files) and keeps `0o644` otherwise; the temp-and-rename paths set the mode before the rename, so a published file is never briefly non-executable. Seeds: written executable once, then never touched (DD-3), including their mode.
+- [ ] **Step 4:** `Mem` records modes, and the golden test compares them: a `want/` tree's executable bit is part of the expected output (git tracks it). Decide how goldens record it (the file's mode in `testdata`, checked by the test) and document it in `golden_test.go`.
+- [ ] **Step 5:** Tests: executable managed file, executable seed, mode survives the swap, a non-executable file stays `0o644`, determinism unaffected. Windows is not a target (say so where modes are set).
+- [ ] **Step 6:** gates; commit `feat(repofs): executable files`.
+
+## Task 2: Configuration
 
 - [ ] **Step 1:** `config`: `repository` (`owner/name`, GitHub's character rules, pattern field) and `state` (`prefix`, default `rdk-terraform-state`; `profile`, choices `standard`, default `standard`). Nested settings: check whether schema supports an object field; if not, add the smallest generic support, tested.
 - [ ] **Step 2:** `environment`: optional `reviewers` (list of `user` or `org/team`). Production without reviewers: warning `production-unreviewed`.
@@ -22,17 +33,17 @@
 - [ ] **Step 4:** `rdk init` seeds `repository` from `git remote get-url origin` when it is a GitHub URL (ssh or https, with or without `.git`), else leaves it commented out with an example. Never print credentials embedded in a remote URL. Tests for each URL form.
 - [ ] **Step 5:** gates; commit `feat(config): repository, state settings, reviewers`.
 
-## Task 2: Bootstrap generation
+## Task 3: Bootstrap generation
 
 - [ ] **Step 1: Names.** The naming run gains, per environment, requests for the pseudo-resource `rdk`: plan role (qualifier `plan`), apply role (`apply`), roles stack (`bootstrap`; Flat, 1–128, namespace `aws/cloudformation-stack/<account>/<region>`). Reported like any other names (README physical names list them under "rdk").
 - [ ] **Step 2: `account.yaml`.** As the spec: bucket with `BucketNamespace: account-regional` and its full name, profile `standard` version 1 (versioning, SSE-S3, public access block, TLS-only bucket policy, noncurrent expiry 90 days, tag `rdk:state-profile`), conditional OIDC provider (`CreateOIDCProvider`), `DeletionPolicy: Retain` on bucket and provider, outputs. Profile content pinned by a test (hash per version).
 - [ ] **Step 3: `roles.yaml`.** Parameters: repository, environment, account, region, role names, state bucket, state key prefix. Plan role: trust `repo:<owner>/<name>:pull_request` and `aud`; `ReadOnlyAccess`; `s3:GetObject` on `<project>/<env>/terraform.tfstate`; `s3:PutObject`/`DeleteObject` on only `<project>/<env>/terraform.tfstate.tflock`; `s3:ListBucket` on the bucket (with a prefix condition). Apply role: trust `repo:<owner>/<name>:environment:<env>`; `AdministratorAccess`; explicit denies on `s3:DeleteBucket` and `s3:PutBucketPolicy`/`DeleteBucketPolicy` for the state bucket and on writes to any state path outside `<project>/`.
-- [ ] **Step 4: parameters and `bootstrap.sh`.** One parameters file per stack instance. The script (bash, `set -euo pipefail`, shellcheck-clean): per region, find the OIDC provider, deploy or check the account stack (profile name mismatch → error; older version → update; newer → note; never downgrade), enable termination protection; then each environment's roles stack. Idempotent. Prints what it did. It never deletes anything. If the FileSet cannot record an executable mode, the README and messages say to run it as `bash rdk-managed/bootstrap/<account>/bootstrap.sh` (check before adding mode support; prefer not to add it just for this).
+- [ ] **Step 4: parameters and `bootstrap.sh`.** One parameters file per stack instance. The script (bash, `set -euo pipefail`, shellcheck-clean): per region, find the OIDC provider, deploy or check the account stack (profile name mismatch → error; older version → update; newer → note; never downgrade), enable termination protection; then each environment's roles stack. Idempotent. Prints what it did. It never deletes anything. Written executable (Task 1), so it runs as `rdk-managed/bootstrap/<account>/bootstrap.sh`.
 - [ ] **Step 5: README** per account: what the stacks create, who runs the script (AWS admin for that account), from a reviewed branch, that the OIDC provider and bucket are shared and retained, and how to remove a repo's roles (delete its role stacks) without touching shared parts.
 - [ ] **Step 6: Tests and linting.** Golden case `testdata/golden/bootstrap/` (two environments in one account, one in another). `cfn-lint` and `shellcheck` run in a test when installed (skipped otherwise, like the Terraform validate test) and in CI (add both to the workflow).
 - [ ] **Step 7:** gates; commit `feat(bootstrap): CloudFormation for state and deploy roles`.
 
-## Task 3: The S3 backend
+## Task 4: The S3 backend
 
 - [ ] **Step 1:** The root's backend becomes `s3` (empty block); per environment, `environments/<env>.s3.tfbackend` with bucket, region, `key = "terraform.tfstate"`, `workspace_key_prefix = "<project>"`, `use_lockfile = true`. The workspace guard and `required_version` stay.
 - [ ] **Step 2:** README "Deploying by hand": `terraform init -backend-config=environments/<env>.s3.tfbackend -reconfigure`, select the workspace, apply with the variables file; note bootstrap must have run. No migration instructions: no repo has used the local backend.
@@ -40,7 +51,7 @@
 - [ ] **Step 4:** golden cases regenerated and read; `TestTerraformValidate` passes (`init -backend=false`).
 - [ ] **Step 5:** gates; commit `feat(generate): S3 backend per environment`.
 
-## Task 4: Documentation
+## Task 5: Documentation
 
 - [ ] **Step 1:** DD-15 revised (CloudFormation; per account and region; shared bucket in the account regional namespace; profiles); DD-14 (`.rdk/state/` retired; outside files still unwired until PR B), DD-15's location (inside the managed dir); DD-11 step 4 progress; `docs/errors.md` complete; spec status.
 - [ ] **Step 2:** cspell, markdownlint; commit `docs: record bootstrap and remote state`.
