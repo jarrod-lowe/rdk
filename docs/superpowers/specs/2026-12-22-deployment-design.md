@@ -1,6 +1,6 @@
 # Deployment: bootstrap and the generated pipeline
 
-**Status:** draft 2026-12-22, for review. DD-11 step 4. Delivered in two PRs:
+**Status:** approved 2026-12-22, pre-implementation. DD-11 step 4. Delivered in two PRs:
 **A** bootstrap and remote state, **B** the generated pipeline and its hooks.
 
 ## Problem
@@ -106,13 +106,14 @@ resource name, so no definition can take it.
 
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
-| plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read and write of this repo's state path only (plans take the lock) |
+| plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read of this environment's state file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock) |
 | apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing its policy, and writing any state path but this repo's |
 
 Both also require `aud = sts.amazonaws.com`. The apply role may change the state
 bucket's configuration, which is how the pipeline's state job upgrades a
 profile. The plan role can read every account resource, as `terraform plan`
-needs; it can write nothing but its own lock.
+needs; the only object it can write or delete is its own environment's lock
+file. Tag-based limits on the apply role are backlog (see below).
 
 ### `bootstrap.sh`
 
@@ -212,7 +213,8 @@ Hooks are trusted code: the README says so plainly.
   outside files; `hooks/` are seeds. `.rdk/state/` is retired.
 - **DD-8, DD-10:** realised as described.
 - **Backlog:** account-local buckets for the `s3-bucket` kind need provider
-  6.37 (`bucket_namespace`); roles narrowed per repo.
+  6.37 (`bucket_namespace`); roles narrowed per repo; tag conditions on the
+  apply role (a separate PR after this step).
 
 ## Verification
 

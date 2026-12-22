@@ -20,9 +20,10 @@ could squat on first.
   AWS, not chosen by a policy, so it is the S3 kind's to add: it asks the
   policy for a name with the suffix's length taken off `MaxLength`, then
   appends the suffix. The suffix counts towards the 63 characters.
-- **The S3 module:** check how the AWS Terraform provider creates a bucket in
-  the account regional namespace (an argument, or only the name), and whether
-  regional endpoints are needed.
+- **The S3 module:** the AWS provider supports it from version 6.37 with
+  `bucket_namespace = "account-regional"` on `aws_s3_bucket` (the pin is
+  `~> 6.0` today, so the minimum rises). Bootstrap's state bucket already uses
+  the namespace, through CloudFormation's `BucketNamespace`.
 - **Availability:** not every region offers it (AWS's pages disagree on which);
   decide what happens in an environment whose region does not, likely falling
   back to a global name with a warning.
@@ -58,3 +59,17 @@ repo's naming policy.
 an action list per kind kept beside each kind's module, and re-bootstrap when a
 repo starts using a new kind (the pipeline should detect a role that is too
 narrow and say so, rather than fail with a raw `AccessDenied`).
+
+## Tag conditions on the apply role
+
+**Why.** The apply role is broad. Tag conditions would bound it without
+listing actions: everything the repo creates **must** carry rdk's tags (for
+example `rdk:project` and `rdk:environment`, set by the generated provider's
+`default_tags`), and the role may modify or delete only resources carrying this
+repo's and this environment's tags (`aws:RequestTag`, `aws:ResourceTag`,
+`aws:TagKeys` conditions).
+
+**What it touches.** The roles stack's template; the generated provider's
+`default_tags`; services or actions that do not support tag conditions, which
+need explicit, documented exceptions. Agreed as a separate PR after the
+deployment step (bootstrap and pipeline).
