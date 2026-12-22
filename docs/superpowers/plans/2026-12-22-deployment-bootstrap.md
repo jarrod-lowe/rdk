@@ -1,0 +1,66 @@
+# Deployment, PR A: Bootstrap and Remote State Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `rdk apply` generates, per AWS account, CloudFormation bootstrap (a shared state bucket in the account regional namespace, the OIDC provider, and per-environment plan and apply roles) plus a script a person runs once. The generated Terraform keeps its state in that bucket through the S3 backend. PR B (the pipeline) builds on this.
+
+**Architecture:** DD-14's outside-file machinery is wired first: rdk-owned files outside `rdk-managed/` (here `bootstrap/`) are recorded in the manifest with their hashes, rewritten when untouched, removed when stale, and refused when edited or foreign. A new `internal/bootstrap` package renders the templates, parameters, script and README from the definitions and the names table; role and stack names come from the naming policy under the reserved resource name `rdk`. The Terraform root switches from the local backend to S3, with a backend file per environment.
+
+**Tech Stack:** Go 1.26, CloudFormation (YAML), AWS CLI in the generated script, Terraform/OpenTofu S3 backend with `use_lockfile`.
+
+**Design spec:** `docs/superpowers/specs/2026-12-22-deployment-design.md`. **Decisions:** DD-14, DD-15 (revised), DD-11 step 4.
+
+**Standing rules for implementers:** test first, showing each behavioural failure; no panics; no mutable package-level test seams; every new diagnostic code in `internal/diag/codes.go` (`all`, `IsWarning` where a warning) and `docs/errors.md`; every new field has a description and an example; output deterministic and independent of definition order (extend `order_test.go`); IAM policies in CloudFormation are written as policy documents in the template, never assembled as strings; British English; do not touch files you did not change; if `git commit` fails on signing, stop and report.
+
+---
+
+## Task 1: Outside files (DD-14)
+
+- [ ] **Step 1:** Read DD-14, `internal/manifest` (`Reconcile`, `Plan`), `internal/repofs` (FileSet's outside-entry guard, `Materialize`, seeds) and `apply.run`'s manifest write.
+- [ ] **Step 2:** FileSet accepts outside entries under paths a generator declares (a small allow-list owned by apply: `bootstrap/` now, `.github/workflows/rdk.yml` in PR B); any other outside path is still an internal error.
+- [ ] **Step 3:** Apply reads the previous manifest, reconciles (write, rewrite, delete stale), and reports the DD-14 errors: `outside-file-collision` (present, not in the manifest), `outside-file-edited` (hash differs; the hint names the sanctioned door), for generated and stale files alike. Nothing is written when any is reported.
+- [ ] **Step 4:** Writing order and failure: the managed tree swap and the outside writes must not leave a manifest that disagrees with disk. Choose and document (e.g. write outside files first via temp-and-rename, then publish the managed tree with the new manifest; a failure before publishing leaves outside files that match neither manifest, so the next apply must treat "matches the newly generated content" as untouched). Test the failure paths with the Mem store.
+- [ ] **Step 5:** Apply's summary lists outside writes and removals (DD-14: loud).
+- [ ] **Step 6:** gates; commit `feat(apply): rdk-owned files outside the managed dir`.
+
+## Task 2: Configuration
+
+- [ ] **Step 1:** `config`: `repository` (`owner/name`, GitHub's character rules, pattern field) and `state` (`prefix`, default `rdk-terraform-state`; `profile`, choices `standard`, default `standard`). Nested settings: check whether schema supports an object field; if not, add the smallest generic support, tested.
+- [ ] **Step 2:** `environment`: optional `reviewers` (list of `user` or `org/team`). Production without reviewers: warning `production-unreviewed`.
+- [ ] **Step 3:** `repository-missing` when any environment exists and `repository` is unset; `reserved-name` for a definition named `rdk`; `state-prefix-too-long` when `<prefix>-<account>-<region>-an` exceeds 63 for any environment (report the room).
+- [ ] **Step 4:** `rdk init` seeds `repository` from `git remote get-url origin` when it is a GitHub URL (ssh or https, with or without `.git`), else leaves it commented out with an example. Never print credentials embedded in a remote URL. Tests for each URL form.
+- [ ] **Step 5:** gates; commit `feat(config): repository, state settings, reviewers`.
+
+## Task 3: Bootstrap generation
+
+- [ ] **Step 1: Names.** The naming run gains, per environment, requests for the pseudo-resource `rdk`: plan role (qualifier `plan`), apply role (`apply`), roles stack (`bootstrap`; Flat, 1–128, namespace `aws/cloudformation-stack/<account>/<region>`). Reported like any other names (README physical names list them under "rdk").
+- [ ] **Step 2: `account.yaml`.** As the spec: bucket with `BucketNamespace: account-regional` and its full name, profile `standard` version 1 (versioning, SSE-S3, public access block, TLS-only bucket policy, noncurrent expiry 90 days, tag `rdk:state-profile`), conditional OIDC provider (`CreateOIDCProvider`), `DeletionPolicy: Retain` on bucket and provider, outputs. Profile content pinned by a test (hash per version).
+- [ ] **Step 3: `roles.yaml`.** Parameters: repository, environment, account, region, role names, state bucket, state key prefix. Plan role: trust `repo:<owner>/<name>:pull_request` and `aud`; `ReadOnlyAccess`; `s3:GetObject` on `<project>/<env>/terraform.tfstate`; `s3:PutObject`/`DeleteObject` on only `<project>/<env>/terraform.tfstate.tflock`; `s3:ListBucket` on the bucket (with a prefix condition). Apply role: trust `repo:<owner>/<name>:environment:<env>`; `AdministratorAccess`; explicit denies on `s3:DeleteBucket` and `s3:PutBucketPolicy`/`DeleteBucketPolicy` for the state bucket and on writes to any state path outside `<project>/`.
+- [ ] **Step 4: parameters and `bootstrap.sh`.** One parameters file per stack instance. The script (bash, `set -euo pipefail`, shellcheck-clean): per region, find the OIDC provider, deploy or check the account stack (profile name mismatch → error; older version → update; newer → note; never downgrade), enable termination protection; then each environment's roles stack. Idempotent. Prints what it did. It never deletes anything.
+- [ ] **Step 5: README** per account: what the stacks create, who runs the script (AWS admin for that account), from a reviewed branch, that the OIDC provider and bucket are shared and retained, and how to remove a repo's roles (delete its role stacks) without touching shared parts.
+- [ ] **Step 6: Tests and linting.** Golden case `testdata/golden/bootstrap/` (two environments in one account, one in another). `cfn-lint` and `shellcheck` run in a test when installed (skipped otherwise, like the Terraform validate test) and in CI (add both to the workflow).
+- [ ] **Step 7:** gates; commit `feat(bootstrap): CloudFormation for state and deploy roles`.
+
+## Task 4: The S3 backend
+
+- [ ] **Step 1:** The root's backend becomes `s3` (empty block); per environment, `environments/<env>.s3.tfbackend` with bucket, region, `key = "terraform.tfstate"`, `workspace_key_prefix = "<project>"`, `use_lockfile = true`. The workspace guard and `required_version` stay.
+- [ ] **Step 2:** README "Deploying by hand": `terraform init -backend-config=environments/<env>.s3.tfbackend -reconfigure`, select the workspace, apply with the variables file; note bootstrap must have run; how to move state from `.rdk/state/` (`terraform init -migrate-state` with the backend file).
+- [ ] **Step 3:** `.rdk/state/` retired: DD-14's table, apply's state guard text, README. Keep the guard against state inside `rdk-managed/`.
+- [ ] **Step 4:** golden cases regenerated and read; `TestTerraformValidate` passes (`init -backend=false`).
+- [ ] **Step 5:** gates; commit `feat(generate): S3 backend per environment`.
+
+## Task 5: Documentation
+
+- [ ] **Step 1:** DD-15 revised (CloudFormation; per account and region; shared bucket in the account regional namespace; profiles); DD-14 (outside files wired; `bootstrap/`; `.rdk/state/` retired); DD-11 step 4 progress; `docs/errors.md` complete; spec status.
+- [ ] **Step 2:** cspell, markdownlint; commit `docs: record bootstrap and remote state`.
+
+---
+
+## Final verification (sandbox)
+
+- [ ] **Step 1:** Before anything: list the sandbox account's OIDC providers and CloudFormation stacks (read-only profile). If a GitHub OIDC provider already exists, the run must use it and must not delete it at clean-up.
+- [ ] **Step 2:** Fresh repo from this branch's binary: project `fv`, environments `dev` and `stage` in the sandbox account, a Lambda reading a bucket. Run `bootstrap/<account>/bootstrap.sh` with the admin profile. Confirm: bucket `rdk-terraform-state-<account>-ap-southeast-2-an` with versioning, encryption, public access block, TLS policy, lifecycle and profile tag; termination protection on; both role stacks; role names from the policy; trust policies naming the repository and environment.
+- [ ] **Step 3:** Run the script again: no changes. Change the profile tag's name on the bucket by hand: the script refuses. Restore it.
+- [ ] **Step 4:** Deploy both environments by hand through the S3 backend; state at `fv/dev/terraform.tfstate` and `fv/stage/terraform.tfstate`; invoke each Lambda; `terraform plan` shows no changes.
+- [ ] **Step 5:** Clean up: destroy both environments; delete both role stacks; disable termination protection and delete the account stack; empty and delete the retained bucket (all versions); delete the OIDC provider only if Step 1 found none; confirm everything is gone; empty the scratchpad.
+- [ ] **Step 6:** Record results here; push; open the PR; wait for CI and a Codex receipt naming the head commit.

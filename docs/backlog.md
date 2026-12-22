@@ -55,10 +55,19 @@ account. rdk knows which kinds a repo uses, so it could generate roles that
 allow only the actions those kinds' modules need, on resources named by the
 repo's naming policy.
 
-**What it touches.** The roles stack's template (bootstrap is CloudFormation),
-an action list per kind kept beside each kind's module, and re-bootstrap when a
-repo starts using a new kind (the pipeline should detect a role that is too
-narrow and say so, rather than fail with a raw `AccessDenied`).
+**Scope, agreed.** Restrict the roles to the services and actions of the kinds
+rdk understands, and let a definition declare additional permissions for what
+rdk does not model. That second part belongs with generic Terraform support
+(the `kind: terraform` escape hatch, DD-5), whose modules can create anything:
+the narrowing lands in the same PR as generic Terraform support, so the escape
+hatch is never blocked by a role that cannot deploy it.
+
+**What it touches.** The roles stack's template (bootstrap is CloudFormation);
+an action list per kind kept beside each kind's module; a definition field for
+extra permissions (validated, and shown in the README, since it widens the
+deploy role); and re-bootstrap when a repo starts using a new kind or adds
+permissions (the pipeline should detect a role that is too narrow and say so,
+rather than fail with a raw `AccessDenied`).
 
 ## Tag conditions on the apply role
 
