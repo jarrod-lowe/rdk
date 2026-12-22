@@ -110,6 +110,9 @@ type Result struct {
 	// is set when that is not the directory's name, so the caller can say so.
 	ProjectName        string
 	ProjectNameDiffers bool
+	// Repository is the GitHub owner/name seeded into rdk/config.yaml, taken
+	// from the origin remote; empty when none was (or the config existed).
+	Repository string
 	// Warnings are things the user should hear about that did not stop init.
 	Warnings []diag.Diagnostic
 }
@@ -186,7 +189,11 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 			existed = existed || e.Name == "config.yaml"
 		}
 	}
-	content, err := renderSeedConfig(seedConfig, name)
+	var repository string
+	if raw, ok := originURL(dir); ok {
+		repository, _ = repositoryFromRemote(raw)
+	}
+	content, err := renderSeedConfig(seedConfig, name, repository)
 	if err != nil {
 		return res, err
 	}
@@ -195,6 +202,7 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 	}
 	if !existed { // an existing config is the user's, and keeps its name
 		res.ProjectName, res.ProjectNameDiffers = name, name != filepath.Base(dir)
+		res.Repository = repository
 	}
 	return res, seedGoMod(store, dir, opts, &res)
 }
@@ -318,6 +326,17 @@ func goDirectiveVersion(v string) string {
 // moduleFromRemote asks git for origin's URL and derives a module path.
 // stdout is the only data; stderr is discarded (see repoToplevel).
 func moduleFromRemote(dir string) (string, bool) {
+	raw, ok := originURL(dir)
+	if !ok {
+		return "", false
+	}
+	return modulePathFromRemote(raw)
+}
+
+// originURL is git's answer for the origin remote's URL. A repository with no
+// origin is the ordinary case, not an error. The URL may carry credentials, so
+// callers must derive from it and never print it.
+func originURL(dir string) (string, bool) {
 	cmd := exec.Command("git", "remote", "get-url", "origin")
 	cmd.Dir = dir
 	var out bytes.Buffer
@@ -325,7 +344,7 @@ func moduleFromRemote(dir string) (string, bool) {
 	if err := cmd.Run(); err != nil {
 		return "", false
 	}
-	return modulePathFromRemote(strings.TrimSuffix(out.String(), "\n"))
+	return strings.TrimSuffix(out.String(), "\n"), true
 }
 
 var scpRE = regexp.MustCompile(`^(?:[^@/:]+@)?([^@/:]+):(.+)$`)
@@ -377,14 +396,53 @@ func projectName(dir string) string { return schema.ResourceSlug(dir, config.Max
 // seedPlaceholder is the project name in the seed file, which init replaces.
 const seedPlaceholder = "name: my-project"
 
-// renderSeedConfig puts the project name into the seed config.
-func renderSeedConfig(template, name string) (string, error) {
-	if !strings.Contains(template, seedPlaceholder) {
-		return "", diag.New(diag.Diagnostic{
-			Code:    diag.CodeInternal,
-			Summary: fmt.Sprintf("the seed config has no %q line to put the project name in", seedPlaceholder),
-			Hint:    "this is an rdk bug: report it",
-		})
+// seedRepositoryPlaceholder is the commented-out repository line in the seed
+// file. With a repository, init uncomments it and fills it in; without one it
+// is left as the example it is, so the seed never holds an invalid value.
+const seedRepositoryPlaceholder = "# repository: owner/name"
+
+// renderSeedConfig puts the project name, and the repository when known, into
+// the seed config.
+func renderSeedConfig(template, name, repository string) (string, error) {
+	for _, p := range []string{seedPlaceholder, seedRepositoryPlaceholder} {
+		if !strings.Contains(template, p) {
+			return "", diag.New(diag.Diagnostic{
+				Code:    diag.CodeInternal,
+				Summary: fmt.Sprintf("the seed config has no %q line to fill in", p),
+				Hint:    "this is an rdk bug: report it",
+			})
+		}
 	}
-	return strings.Replace(template, seedPlaceholder, "name: "+name, 1), nil
+	out := strings.Replace(template, seedPlaceholder, "name: "+name, 1)
+	if repository != "" {
+		out = strings.Replace(out, seedRepositoryPlaceholder, "repository: "+repository, 1)
+	}
+	return out, nil
+}
+
+// repositoryFromRemote derives a GitHub owner/name from a git remote URL, in
+// any form git accepts for GitHub (scp-like, ssh://, https://, with or without
+// .git or credentials). It builds on modulePathFromRemote, which already
+// drops credentials and ports and never echoes the URL, and then insists on
+// github.com, exactly two path elements, and the characters the config's
+// repository field accepts, so init never seeds a value apply would reject.
+// Anything else (another host, a GitHub Enterprise host, a local path) is not
+// an error, just no repository.
+func repositoryFromRemote(raw string) (string, bool) {
+	p, ok := modulePathFromRemote(raw)
+	if !ok {
+		return "", false
+	}
+	repo, found := strings.CutPrefix(p, "github.com/")
+	if !found || strings.Count(repo, "/") != 1 {
+		return "", false
+	}
+	f, _ := config.New().Schema().Field("repository")
+	if !regexp.MustCompile(f.Pattern).MatchString(repo) {
+		return "", false
+	}
+	if owner, _, _ := strings.Cut(repo, "/"); len(owner) > config.MaxOwnerLen {
+		return "", false
+	}
+	return repo, true
 }

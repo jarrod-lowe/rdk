@@ -83,6 +83,12 @@ const (
 	CodeNoEnvironments              = "no-environments"
 	CodeNameNotPossible             = "name-not-possible"
 	CodeNameClash                   = "name-clash"
+	CodeFieldNotObject              = "field-not-object"
+	CodeFieldNotList                = "field-not-list"
+	CodeRepositoryMissing           = "repository-missing"
+	CodeStatePrefixTooLong          = "state-prefix-too-long"
+	CodeReservedName                = "reserved-name"
+	CodeProductionUnreviewed        = "production-unreviewed"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -110,6 +116,8 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
+	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing,
+	CodeStatePrefixTooLong, CodeReservedName, CodeProductionUnreviewed,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -118,6 +126,7 @@ var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
+	CodeProductionUnreviewed: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

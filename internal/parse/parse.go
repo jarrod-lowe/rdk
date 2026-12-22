@@ -31,6 +31,9 @@ import (
 // length). Decided 2026-12-21.
 var identifierPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 
+// reservedName is the name rdk keeps for its own deployment resources.
+const reservedName = "rdk"
+
 // Definition is one parsed, schema-validated definition file.
 type Definition struct {
 	Kind  string
@@ -107,6 +110,19 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 		if def.Kind == "config" {
 			configs++
 		} else {
+			// rdk's own deployment roles and stacks are named as a
+			// pseudo-resource "rdk" in the same namespace as resources and
+			// environments, so a definition with that name would collide
+			// with them. The project name (config) is not in that namespace.
+			if def.Name == reservedName {
+				return nil, nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeReservedName,
+					File:    name,
+					Field:   "name",
+					Summary: fmt.Sprintf("the name %q is reserved: rdk uses it for the names of its own deployment roles and stacks", reservedName),
+					Hint:    "rename this definition",
+				})
+			}
 			if prev, dup := seen[def.Name]; dup {
 				return nil, nil, diag.New(diag.Diagnostic{
 					Code:    diag.CodeDuplicateName,

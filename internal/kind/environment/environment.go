@@ -51,6 +51,17 @@ func (Kind) Schema() schema.Kind {
 				PatternHint: "an AWS region code such as ap-southeast-2",
 				Description: "The AWS region code. Checked by shape rather than against a list, so new regions work without an rdk release.",
 				Example:     "ap-southeast-2"},
+			// The pattern is a GitHub user (alphanumerics with single hyphens,
+			// at most 39 characters in GitHub's own rules, not enforced here)
+			// or org/team-slug. A team slug is looser than a user name.
+			{Name: "reviewers", Type: schema.ListType,
+				Item: &schema.Field{Type: schema.StringType, Required: true,
+					Pattern:     `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`,
+					PatternHint: "a GitHub user, or an organisation and team joined by a slash",
+					Description: "A GitHub user or org/team that must approve a deployment to this environment.",
+					Example:     "acme-org/platform"},
+				Description: "Who must approve a deployment to this environment: GitHub users, or teams written org/team. Applies to production environments; a production environment with none is warned about, since only the branch rule then guards it.",
+				Example:     "[acme-org/platform]"},
 		},
 	}
 }
@@ -61,4 +72,11 @@ func (Kind) Schema() schema.Kind {
 func FromAttrs(attrs map[string]any) naming.Environment {
 	s := func(k string) string { v, _ := attrs[k].(string); return v }
 	return naming.Environment{Name: s("name"), Type: s("type"), Account: s("account"), Region: s("region")}
+}
+
+// Reviewers returns a validated environment definition's reviewers, none if
+// the field is absent.
+func Reviewers(attrs map[string]any) []string {
+	r, _ := attrs["reviewers"].([]string)
+	return r
 }

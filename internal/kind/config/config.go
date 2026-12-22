@@ -3,7 +3,13 @@
 // deployable resource, so it implements kind.Kind, not kind.Resource.
 package config
 
-import "github.com/jarrod-lowe/rdk/internal/schema"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
 
 // MaxNameLen is the longest project name. Naming policy will compose
 // <project>-<env>-<name>, and AWS caps function and role names at 64
@@ -11,6 +17,16 @@ import "github.com/jarrod-lowe/rdk/internal/schema"
 // the two dashes must fit in the other 32: 20 for the project leaves 10 for
 // the environment and its dashes.
 const MaxNameLen = 20
+
+// MaxOwnerLen is the longest GitHub user or organisation name. The repository
+// pattern cannot bound it (RE2 has no lookahead, and a pattern that allows
+// single hyphens between runs of characters has no fixed length), so Validate
+// checks it.
+const MaxOwnerLen = 39
+
+// DefaultStatePrefix is the state bucket's name prefix when config does not
+// set one. It is the schema's default and the one place it is spelt.
+const DefaultStatePrefix = "rdk-terraform-state"
 
 // Kind is the config kind.
 type Kind struct{}
@@ -36,6 +52,62 @@ func (Kind) Schema() schema.Kind {
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: MaxNameLen,
 				Description: "Project name, a resource name of at most 20 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. Used in generated documentation and, later, naming policy.",
 				Example:     "my-service"},
+			// A single pattern (RE2 has no lookahead) for owner/name. Owner:
+			// alphanumerics with single hyphens between them, never leading
+			// or trailing (Validate bounds its length). Name: letters,
+			// digits, dot, dash and underscore, 1 to 100 characters, and not
+			// "." or ".." (the three alternatives are "starts with a
+			// non-dot", "starts with one dot and has more", and "starts with
+			// two dots and has more").
+			{Name: "repository", Type: schema.StringType, MaxLen: MaxOwnerLen + 1 + 100,
+				Pattern:     `^[A-Za-z0-9](?:-?[A-Za-z0-9])*/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\.\.[A-Za-z0-9._-]{1,98})$`,
+				PatternHint: "a GitHub owner and repository name joined by a slash, such as acme-org/acme",
+				Description: "The GitHub repository that deploys this project, as owner/name. The deployment roles' trust policies name it, so it is required once an environment exists. rdk init fills it in from the git remote when that is a GitHub URL.",
+				Example:     "acme-org/acme"},
+			{Name: "state", Type: schema.ObjectType,
+				Description: "Where Terraform state lives. Every setting has a default, so the block can be left out.",
+				Example:     "{ prefix: rdk-terraform-state, profile: standard }",
+				Fields: []schema.Field{
+					{Name: "prefix", Type: schema.IdentifierType, Default: DefaultStatePrefix,
+						Description: "The start of the state bucket's name, a resource name. The bucket is <prefix>-<account>-<region>-an, which must fit in 63 characters, so a longer prefix may not fit in every region.",
+						Example:     "rdk-terraform-state"},
+					{Name: "profile", Type: schema.StringType, Choices: []string{"standard"}, Default: "standard",
+						Description: "How the state bucket is configured. standard is versioned and encrypted with public access blocked, and expires old versions after 90 days.",
+						Example:     "standard"},
+				}},
 		},
+		Validate: validate,
 	}
+}
+
+// validate checks what the repository pattern cannot: the owner's length.
+func validate(attrs map[string]any) *schema.FieldError {
+	owner, _, _ := strings.Cut(Repository(attrs), "/")
+	if len(owner) > MaxOwnerLen {
+		return &schema.FieldError{
+			Code:    diag.CodeFieldBadFormat,
+			Field:   "repository",
+			Summary: fmt.Sprintf("field \"repository\" has an owner of %d characters; GitHub allows at most %d", len(owner), MaxOwnerLen),
+			Hint:    "example: acme-org/acme",
+		}
+	}
+	return nil
+}
+
+// Repository returns the validated config attrs' GitHub repository
+// (owner/name), or "" when none is set.
+func Repository(attrs map[string]any) string {
+	r, _ := attrs["repository"].(string)
+	return r
+}
+
+// StatePrefix returns the validated config attrs' state bucket prefix. Parse
+// applies the default, so it is set for any attrs parse produced; a map built
+// by hand gets the default here rather than an empty name.
+func StatePrefix(attrs map[string]any) string {
+	state, _ := attrs["state"].(map[string]any)
+	if p, ok := state["prefix"].(string); ok && p != "" {
+		return p
+	}
+	return DefaultStatePrefix
 }

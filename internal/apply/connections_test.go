@@ -27,7 +27,11 @@ func lambdaWith(connections string) string { return lambdaYAML + connections }
 func repoOf(t *testing.T, files map[string]string) *repofs.Mem {
 	t.Helper()
 	m := repofs.NewMem()
-	files["rdk/config.yaml"] = "kind: config\nname: demo\n"
+	// A repository, so environments are allowed; a test of the missing one
+	// supplies its own config.
+	if _, ok := files["rdk/config.yaml"]; !ok {
+		files["rdk/config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\n"
+	}
 	for name, body := range files {
 		if err := m.Seed(name, []byte(body)); err != nil {
 			t.Fatal(err)

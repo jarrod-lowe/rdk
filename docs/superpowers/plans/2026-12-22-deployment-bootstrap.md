@@ -27,11 +27,11 @@ Pipelines, hooks and bootstrap all need executable files, and today every file i
 
 ## Task 2: Configuration
 
-- [ ] **Step 1:** `config`: `repository` (`owner/name`, GitHub's character rules, pattern field) and `state` (`prefix`, default `rdk-terraform-state`; `profile`, choices `standard`, default `standard`). Nested settings: check whether schema supports an object field; if not, add the smallest generic support, tested.
-- [ ] **Step 2:** `environment`: optional `reviewers` (list of `user` or `org/team`). Production without reviewers: warning `production-unreviewed`.
-- [ ] **Step 3:** `repository-missing` when any environment exists and `repository` is unset; `reserved-name` for a definition named `rdk`; `state-prefix-too-long` when `<prefix>-<account>-<region>-an` exceeds 63 for any environment (report the room).
-- [ ] **Step 4:** `rdk init` seeds `repository` from `git remote get-url origin` when it is a GitHub URL (ssh or https, with or without `.git`), else leaves it commented out with an example. Never print credentials embedded in a remote URL. Tests for each URL form.
-- [ ] **Step 5:** gates; commit `feat(config): repository, state settings, reviewers`.
+- [x] **Step 1:** `config`: `repository` (`owner/name`, GitHub's character rules, pattern field) and `state` (`prefix`, default `rdk-terraform-state`; `profile`, choices `standard`, default `standard`). Nested settings: check whether schema supports an object field; if not, add the smallest generic support, tested.
+- [x] **Step 2:** `environment`: optional `reviewers` (list of `user` or `org/team`). Production without reviewers: warning `production-unreviewed`.
+- [x] **Step 3:** `repository-missing` when any environment exists and `repository` is unset; `reserved-name` for a definition named `rdk`; `state-prefix-too-long` when `<prefix>-<account>-<region>-an` exceeds 63 for any environment (report the room).
+- [x] **Step 4:** `rdk init` seeds `repository` from `git remote get-url origin` when it is a GitHub URL (ssh or https, with or without `.git`), else leaves it commented out with an example. Never print credentials embedded in a remote URL. Tests for each URL form.
+- [x] **Step 5:** gates; commit `feat(config): repository, state settings, reviewers`.
 
 ## Task 3: Bootstrap generation
 

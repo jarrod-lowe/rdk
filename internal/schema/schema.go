@@ -23,6 +23,23 @@ const (
 	// TypeRefType names a Go type: either a known AWS event/response type
 	// (one of Field.Choices) or one of the user's own. It parses to a TypeRef.
 	TypeRefType FieldType = "type-ref"
+
+	// ObjectType is a mapping of named settings, described by Field.Fields.
+	// It exists so related settings (a state bucket's prefix and profile) can
+	// be grouped in the file without every kind inventing its own flattening.
+	// The nested fields get exactly the rules top-level fields get, and are
+	// named in diagnostics by their dotted path (state.prefix). The parsed
+	// value is a map[string]any holding only validated, normalised values.
+	// An absent object whose nested fields are all optional is present, with
+	// the nested defaults applied, so a kind never has to default them itself.
+	ObjectType FieldType = "object"
+
+	// ListType is a sequence of values that all follow Field.Item's rules.
+	// Only scalar items (StringType, IdentifierType) are supported: a list of
+	// lists or of objects has no use yet and so no validation to get wrong.
+	// The parsed value is a []string. Diagnostics name an item as
+	// reviewers[1].
+	ListType FieldType = "list"
 )
 
 // TypeRef is the parsed form of a TypeRefType field. Exactly one member is
@@ -74,6 +91,14 @@ type Field struct {
 	// Choices, a string). Parse applies it, so a kind receives the field
 	// present; kinds that default in their own code simply leave it nil.
 	Default any
+
+	// Fields describes the settings of an ObjectType field; ignored for other
+	// types, and a registry test rejects it on them.
+	Fields []Field
+
+	// Item describes each element of a ListType field (its Type, Pattern,
+	// Choices and so on; its Name is ignored). Nil on a list is a kind bug.
+	Item *Field
 }
 
 // Kind describes one definition kind.
