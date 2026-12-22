@@ -204,6 +204,11 @@ func bootstrapSection(defs []parse.Definition) string {
 	for _, a := range slices.Sorted(maps.Keys(accounts)) {
 		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/bootstrap.sh`\n", a))
 	}
+	b.WriteString("\nThe limits it sets are guardrails against mistakes, not security boundaries:\n")
+	b.WriteString("a role with administrator access can create another role they do not bind, and\n")
+	b.WriteString("the plan role's `ReadOnlyAccess` can read every bucket in the account,\n")
+	b.WriteString("including other projects' state. Environments sharing an account are kept apart\n")
+	b.WriteString("in the state bucket by its policy.\n")
 	return b.String()
 }
 

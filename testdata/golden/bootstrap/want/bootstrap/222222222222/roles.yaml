@@ -13,9 +13,11 @@ Parameters:
   Environment:
     Type: String
     Description: The rdk environment's name.
+    AllowedPattern: ^[a-z]([a-z0-9-]{0,6}[a-z0-9])?$
   Project:
     Type: String
     Description: The rdk project's name, the first path segment of its state.
+    AllowedPattern: ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$
   StateBucket:
     Type: String
     Description: The shared state bucket's name.
@@ -101,7 +103,7 @@ Resources:
       ManagedPolicyArns:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
       Policies:
-        - PolicyName: guard-state
+        - PolicyName: guard-rdk
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -112,16 +114,35 @@ Resources:
                   - s3:PutBucketPolicy
                   - s3:DeleteBucketPolicy
                 Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-              # The state bucket's policy stops a role tagged rdk:project from
-              # writing another project's state; changing the tag would undo it.
-              - Sid: KeepTheProjectTag
+              # The state bucket's policy stops a role tagged rdk:project and
+              # rdk:environment from writing another project's or environment's
+              # state; changing the tags, or the role's permissions, would
+              # undo it or this guard.
+              - Sid: KeepTheRoles
                 Effect: Deny
                 Action:
                   - iam:TagRole
                   - iam:UntagRole
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:DeleteRole
+                  - iam:PutRolePermissionsBoundary
+                  - iam:DeleteRolePermissionsBoundary
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${PlanRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
+              # Every roles stack in the account trusts this provider.
+              - Sid: KeepTheOIDCProvider
+                Effect: Deny
+                Action:
+                  - iam:DeleteOpenIDConnectProvider
+                  - iam:RemoveClientIDFromOpenIDConnectProvider
+                  - iam:UpdateOpenIDConnectProviderThumbprint
+                  - iam:AddClientIDToOpenIDConnectProvider
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
       Tags:
         - Key: rdk:project
           Value: !Ref Project

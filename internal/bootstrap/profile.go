@@ -3,8 +3,10 @@ package bootstrap
 // profile is one version of how the state bucket is configured. A profile is
 // recorded on the bucket as the tag rdk:state-profile = <name>@<version>, so
 // an rdk that finds a newer version than it knows can leave the bucket alone,
-// and an older bucket can be upgraded. Versions are only ever added, and the
-// text of one never changes: a test pins a hash of it.
+// and an older bucket can be upgraded. Versions are only ever added. What a
+// version promises is the whole account template, not just these fragments, so
+// a test pins a hash of the rendered template: any change to it needs a new
+// version.
 type profile struct {
 	Name    string
 	Version string
@@ -44,13 +46,15 @@ var profiles = []profile{
           Value: standard@1
 `,
 		// The second statement is the guard against one project's roles
-		// writing another's state. IAM cannot say "every object but these" in
-		// a role's own policy without also denying every other bucket, so it
-		// is here, where NotResource is confined to this bucket. It applies to
-		// any principal carrying the rdk:project tag (the roles stack tags
-		// its roles), and exempts that project's own prefix, written as a
-		// policy variable. "${!" is CloudFormation's escape for a literal
-		// "${" in Fn::Sub.
+		// writing another's state, and one environment's another's. IAM
+		// cannot say "every object but these" in a role's own policy without
+		// also denying every other bucket, so it is here, where NotResource
+		// is confined to this bucket. It applies to any principal carrying
+		// the rdk:project tag (the roles stack tags its roles), and exempts
+		// that project's and environment's own prefix, written as policy
+		// variables. A principal with a project tag but no environment tag
+		// matches no allowed path, so it cannot write at all, which is safe.
+		// "${!" is CloudFormation's escape for a literal "${" in Fn::Sub.
 		Policy: `        Version: "2012-10-17"
         Statement:
           - Sid: DenyInsecureTransport
@@ -63,14 +67,14 @@ var profiles = []profile{
             Condition:
               Bool:
                 aws:SecureTransport: "false"
-          - Sid: DenyWritesOutsideOwnProject
+          - Sid: DenyWritesOutsideOwnProjectAndEnvironment
             Effect: Deny
             Principal: "*"
             Action:
               - s3:PutObject
               - s3:DeleteObject
               - s3:DeleteObjectVersion
-            NotResource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${!aws:PrincipalTag/rdk:project}/*
+            NotResource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${!aws:PrincipalTag/rdk:project}/${!aws:PrincipalTag/rdk:environment}/*
             Condition:
               "Null":
                 aws:PrincipalTag/rdk:project: "false"

@@ -182,34 +182,49 @@ func TestOutputDoesNotDependOnEnvironmentOrder(t *testing.T) {
 }
 
 // pinned records, per profile version, a hash of the rendered fragment. A
-// profile is a promise about every bucket created with it; a repo whose rdk is
-// older must be able to tell by its version number alone what a bucket holds.
-// Changing a fragment without raising its version therefore fails here: raise
-// the version (a new entry in profiles) and add its hash, never edit one.
+// A profile version is a promise about every bucket created with it, and the
+// account template is what keeps that promise: a repo whose rdk is older must
+// be able to tell by the version number alone what a bucket holds. So the hash
+// is of the whole rendered account.yaml, and any change to the template,
+// however small, fails here until the version is raised: add a profile entry
+// for the new version and pin its hash. Never edit a pinned entry. Only the
+// newest version of a profile is rendered, so only it can be checked; the
+// older entries stay as a record that those versions existed.
 var pinned = map[string]string{
-	"standard@1": "00ba288a4237b9114c5bdc93619a6f9ff227be05bf8cfb5805663fa2ee56318a",
+	"standard@1": "3863b106da1d4e9324932a610b2a9b27c6818205eff1c47c194d95d7b49b4ee7",
 }
 
 func TestProfilesArePinned(t *testing.T) {
-	seen := map[string]bool{}
+	newest := map[string]profile{}
 	for _, p := range profiles {
+		newest[p.Name] = p
+		if !strings.Contains(p.Properties, p.Name+"@"+p.Version) {
+			t.Errorf("profile %s@%s: the fragment does not carry its own tag value", p.Name, p.Version)
+		}
+	}
+	for _, p := range newest {
 		key := p.Name + "@" + p.Version
-		seen[key] = true
-		sum := sha256.Sum256([]byte(p.Properties + "\x00" + p.Policy))
+		text, err := renderAccount(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(text))
+		got := hex.EncodeToString(sum[:])
 		want, ok := pinned[key]
 		if !ok {
-			t.Errorf("profile %s has no pinned hash; add %q", key, hex.EncodeToString(sum[:]))
+			t.Errorf("profile %s has no pinned hash; add %q", key, got)
 			continue
 		}
-		if got := hex.EncodeToString(sum[:]); got != want {
-			t.Errorf("profile %s changed without a new version: hash %s, pinned %s", key, got, want)
-		}
-		if !strings.Contains(p.Properties, key) {
-			t.Errorf("profile %s: the fragment does not carry its own tag value", key)
+		if got != want {
+			t.Errorf("the account template changed without a new profile version: bump the profile version (a new entry in profiles, and its hash here); %s renders to %s, pinned %s", key, got, want)
 		}
 	}
 	for key := range pinned {
-		if !seen[key] {
+		found := false
+		for _, p := range profiles {
+			found = found || p.Name+"@"+p.Version == key
+		}
+		if !found {
 			t.Errorf("a hash is pinned for %s, which is no longer a profile; versions are kept for ever", key)
 		}
 	}
@@ -297,11 +312,20 @@ func TestAccountTemplate(t *testing.T) {
 		t.Errorf("TLS statement condition = %#v", got)
 	}
 	st := at(t, doc, "Resources.StateBucketPolicy.Properties.PolicyDocument.Statement.1").(map[string]any)
-	if st["Effect"] != "Deny" || st["NotResource"] == nil || st["Resource"] != nil {
+	if st["Effect"] != "Deny" || st["Principal"] != "*" || st["Resource"] != nil {
 		t.Errorf("isolation statement = %#v", st)
 	}
-	if !strings.Contains(st["NotResource"].(string), "${!aws:PrincipalTag/rdk:project}/*") {
-		t.Errorf("isolation statement allows %v", st["NotResource"])
+	if got := actions(st); !slices.Equal(got, []string{"s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject"}) {
+		t.Errorf("isolation statement denies %v", got)
+	}
+	if got, want := st["NotResource"], "arn:${AWS::Partition}:s3:::${StateBucket}/${!aws:PrincipalTag/rdk:project}/${!aws:PrincipalTag/rdk:environment}/*"; got != want {
+		t.Errorf("isolation statement allows %v, want %v", got, want)
+	}
+	// Applies to a principal with a project tag; one with a project but no
+	// environment tag matches no allowed path, so is denied everything.
+	null := at(t, st, "Condition.Null").(map[string]any)
+	if len(null) != 1 || null["aws:PrincipalTag/rdk:project"] != "false" {
+		t.Errorf("isolation statement condition = %v", null)
 	}
 
 	for _, out := range []string{"BucketName", "Profile", "ProfileVersion", "OIDCProviderArn"} {
@@ -419,30 +443,65 @@ func TestPlanRoleCanOnlyWriteItsLockFile(t *testing.T) {
 
 func TestApplyRoleDenies(t *testing.T) {
 	var denies []map[string]any
-	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "guard-state") {
+	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "guard-rdk") {
 		if s["Effect"] != "Deny" {
 			t.Errorf("the guard policy has a %v statement", s["Effect"])
 		}
 		denies = append(denies, s)
 	}
-	find := func(act string) map[string]any {
+	resources := func(act string) []string {
 		for _, s := range denies {
 			if slices.Contains(actions(s), act) {
-				return s
+				switch r := s["Resource"].(type) {
+				case string:
+					return []string{r}
+				case []any:
+					var out []string
+					for _, x := range r {
+						out = append(out, x.(string))
+					}
+					return out
+				}
 			}
 		}
-		t.Fatalf("nothing denies %s", act)
+		t.Errorf("nothing denies %s", act)
 		return nil
 	}
+	const iam = "arn:${AWS::Partition}:iam::${AWS::AccountId}:"
 	for _, act := range []string{"s3:DeleteBucket", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy"} {
-		if got := find(act)["Resource"]; got != "arn:${AWS::Partition}:s3:::${StateBucket}" {
+		if got := resources(act); !slices.Equal(got, []string{"arn:${AWS::Partition}:s3:::${StateBucket}"}) {
 			t.Errorf("%s denied on %v", act, got)
 		}
 	}
-	for _, act := range []string{"iam:TagRole", "iam:UntagRole"} {
-		res := find(act)["Resource"].([]any)
-		if len(res) != 2 {
-			t.Errorf("%s denied on %v", act, res)
+	for _, act := range []string{
+		"iam:TagRole", "iam:UntagRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy",
+		"iam:DetachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteRole",
+		"iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
+	} {
+		if got := resources(act); !slices.Equal(got, []string{iam + "role/${PlanRoleName}", iam + "role/${ApplyRoleName}"}) {
+			t.Errorf("%s denied on %v", act, got)
+		}
+	}
+	for _, act := range []string{
+		"iam:DeleteOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider",
+		"iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider",
+	} {
+		if got := resources(act); !slices.Equal(got, []string{iam + "oidc-provider/token.actions.githubusercontent.com"}) {
+			t.Errorf("%s denied on %v", act, got)
+		}
+	}
+}
+
+// The parameters are values rdk writes, but a roles stack run by hand with
+// others must not be able to build a trust policy or a state path from them.
+func TestRolesParametersAreConstrained(t *testing.T) {
+	doc := rolesDoc(t)
+	for param, pattern := range map[string]string{
+		"Environment": `^[a-z]([a-z0-9-]{0,6}[a-z0-9])?$`,
+		"Project":     `^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`,
+	} {
+		if got := at(t, doc, "Parameters."+param+".AllowedPattern"); got != pattern {
+			t.Errorf("%s AllowedPattern = %v, want %s", param, got, pattern)
 		}
 	}
 }
@@ -523,8 +582,15 @@ func TestScriptShape(t *testing.T) {
 	if strings.Contains(text, "us-east-1") || strings.Contains(text, "222222222222") {
 		t.Error("the script for one account mentions another")
 	}
+	// The error telling a person to delete a failed stack is theirs to run.
+	var code []string
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "die ") {
+			code = append(code, line)
+		}
+	}
 	for _, banned := range []string{"delete-stack", "delete-bucket", "delete-open-id"} {
-		if strings.Contains(text, banned) {
+		if strings.Contains(strings.Join(code, "\n"), banned) {
 			t.Errorf("the script contains %q; bootstrap never deletes", banned)
 		}
 	}

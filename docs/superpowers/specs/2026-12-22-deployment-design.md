@@ -104,8 +104,14 @@ it is shared by every repo, so no repo's naming policy may own its name.
   termination protection for the stack.
 - **Outputs:** bucket name, profile, profile version, OIDC provider ARN.
 
-Profile versions are pinned: a test records a hash of each version's template
-fragment, so changing a profile without raising its version fails rdk's own CI.
+Profile versions are pinned over the **whole account template**, not just the
+profile's fragments: a test records a hash of the rendered `account.yaml` for
+each profile's newest version, so any change to the template (the OIDC
+provider, outputs, anything) without raising the profile version fails rdk's own
+CI with "bump the profile version". The bucket's tag is what an older rdk reads,
+so the version has to cover everything it deployed. Never downgrade (a newer
+deployed version is skipped); an equal version is redeployed, which is a no-op
+change set.
 
 ### The roles stack
 
@@ -116,7 +122,7 @@ resource name, so no definition can take it.
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
 | plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
-| apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy, and changing the tags on rdk's two roles |
+| apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy; tagging, untagging, deleting, or changing the policies, trust policy or permissions boundary of rdk's two roles; and changing the GitHub OIDC provider (deleting it, or changing its client IDs or thumbprint) |
 
 Both also require `aud = sts.amazonaws.com`, compared with `StringEquals`
 against the repository **exactly as configured**: GitHub puts the repository's
@@ -129,10 +135,23 @@ Writes to another project's state are stopped by the **bucket policy**, not
 the role: an identity policy cannot say "every object but this prefix" without
 also denying every other bucket in the account. The profile's bucket policy
 denies `PutObject`, `DeleteObject` and `DeleteObjectVersion` to any principal
-tagged `rdk:project`, with `NotResource` the bucket's `<that project>/*` (the
-tag as a policy variable); the apply role cannot change its own tags. This is a
-guardrail against mistakes, not a boundary against a repo that can run
-arbitrary code as an administrator (it could create an untagged role).
+tagged `rdk:project`, with `NotResource` the bucket's
+`<that project>/<that environment>/*` (both tags as policy variables), so
+environments sharing an account are isolated from each other as well as
+projects. A principal with a project tag but no environment tag matches no
+allowed path and so cannot write at all, which is safe. The apply role cannot
+change its own tags, policies or trust, or delete itself, or change the OIDC
+provider (guard policy `guard-rdk`). This is a guardrail against mistakes, not
+a boundary against a repo that can run arbitrary code as an administrator (it
+could create an untagged role); the READMEs say so, and that the plan role's
+`ReadOnlyAccess` can read every bucket in the account.
+
+**For PR B:** a `plan` before the first `apply` of an environment fails.
+OpenTofu creates the workspace's empty state on the first `workspace select
+-or-create`, a write to `<project>/<env>/terraform.tfstate`, which the plan
+role cannot make. PR B must handle it (for example by running the first
+apply of an environment before its plans, or by having the plan job skip an
+environment with no state).
 
 The apply role may change the state bucket's configuration, which is how the
 pipeline's state job upgrades a profile, except its policy: a profile version

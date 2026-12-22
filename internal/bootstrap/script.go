@@ -69,42 +69,77 @@ check_caller() {
     die "these credentials are for account $caller, but this directory is for account $ACCOUNT"
 }
 
-# stack_exists REGION STACK: succeeds when the stack exists, fails when it does
-# not, and stops the script on any other error (for example no permission), so
-# an unreadable stack is never mistaken for a missing one.
-stack_exists() {
+# Every aws call whose failure matters is checked with an explicit || die, and
+# its result is kept in a variable the caller reads, never in a command
+# substitution or an if condition: errexit is off in both, so a failure there
+# would read as "nothing found".
+
+# stack_state REGION STACK: sets STACK_STATE to present or missing, and stops
+# the script on any stack that cannot be updated, or any error (for example no
+# permission), so an unreadable or broken stack is never mistaken for a missing
+# one. A stack in REVIEW_IN_PROGRESS only has a change set waiting; deploying
+# carries on with it.
+stack_state() {
   local out
-  if out=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" 2>&1); then
-    return 0
+  if ! out=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query 'Stacks[0].StackStatus' --output text 2>&1); then
+    case $out in
+      *"does not exist"*) STACK_STATE=missing; return 0 ;;
+    esac
+    die "cannot look up stack $2 in $1: $out"
   fi
   case $out in
-    *"does not exist"*) return 1 ;;
+    REVIEW_IN_PROGRESS) STACK_STATE=missing ;;
+    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create; delete it (aws cloudformation delete-stack --region $1 --stack-name $2) and run again" ;;
+    *_FAILED | *_IN_PROGRESS) die "the stack $2 in $1 is in the state $out; wait for it, or fix it, and run again" ;;
+    *) STACK_STATE=present ;;
   esac
-  die "cannot look up stack $2 in $1: $out"
 }
 
-# stack_output REGION STACK KEY: the output's value, or nothing.
+# stack_output REGION STACK KEY: sets STACK_OUTPUT to the output's value, or to
+# nothing when the stack has no such output.
 stack_output() {
   local value
   value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
-    --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue | [0]" --output text)
-  if [ "$value" != None ]; then
-    printf '%s' "$value"
+    --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue | [0]" --output text) ||
+    die "cannot read the outputs of stack $2 in $1"
+  if [ "$value" = None ]; then
+    value=
   fi
+  STACK_OUTPUT=$value
 }
 
-# oidc_provider_exists REGION: whether the account already has GitHub's
-# provider, created by anyone.
-oidc_provider_exists() {
+# find_oidc_provider REGION: sets OIDC_FOUND to true when the account already
+# has GitHub's provider, created by anyone, and false when it has not.
+find_oidc_provider() {
   local arns arn
   arns=$(aws iam list-open-id-connect-providers --region "$1" \
-    --query 'OpenIDConnectProviderList[].Arn' --output text)
+    --query 'OpenIDConnectProviderList[].Arn' --output text) ||
+    die "cannot list the account's OIDC providers"
+  OIDC_FOUND=false
   for arn in $arns; do
     case $arn in
-      *":oidc-provider/$OIDC_HOST") return 0 ;;
+      *":oidc-provider/$OIDC_HOST") OIDC_FOUND=true ;;
     esac
   done
-  return 1
+}
+
+# bucket_profile REGION BUCKET: sets BUCKET_PROFILE to the bucket's
+# rdk:state-profile tag, or to nothing when the bucket has no tag set or no such
+# tag. Any other failure is an error, not an absent tag.
+bucket_profile() {
+  local out
+  if ! out=$(aws s3api get-bucket-tagging --region "$1" --bucket "$2" \
+    --query "TagSet[?Key=='rdk:state-profile'].Value | [0]" --output text 2>&1); then
+    case $out in
+      *NoSuchTagSet*) out=None ;;
+      *) die "cannot read the tags of bucket $2: $out" ;;
+    esac
+  fi
+  if [ "$out" = None ]; then
+    out=
+  fi
+  BUCKET_PROFILE=$out
 }
 
 # account_stack REGION: deploys the account stack unless the bucket's profile
@@ -115,12 +150,12 @@ oidc_provider_exists() {
 account_stack() {
   local region=$1 stack=$STATE_PREFIX params=account-$1 skip=false
   local bucket="$STATE_PREFIX-$ACCOUNT-$region-an" tag name version
-  if stack_exists "$region" "$stack"; then
-    tag=$(aws s3api get-bucket-tagging --region "$region" --bucket "$bucket" \
-      --query "TagSet[?Key=='rdk:state-profile'].Value | [0]" --output text 2>/dev/null) || tag=None
-    case $tag in
-      None | "") die "bucket $bucket has no rdk:state-profile tag, so its profile is unknown; restore the tag (standard@1 or later) and run this again" ;;
-    esac
+  stack_state "$region" "$stack"
+  if [ "$STACK_STATE" = present ]; then
+    bucket_profile "$region" "$bucket"
+    tag=$BUCKET_PROFILE
+    [ -n "$tag" ] ||
+      die "bucket $bucket has no rdk:state-profile tag, so its profile is unknown; restore the tag (standard@1 or later) and run this again"
     name=${tag%@*}
     version=${tag##*@}
     [ "$name" = "$PROFILE" ] ||
@@ -134,13 +169,17 @@ account_stack() {
     fi
     # A provider this stack created stays in it; leaving it out would drop it
     # from the stack (it is retained, but no longer managed).
-    if [ -n "$(stack_output "$region" "$stack" OIDCProviderArn)" ]; then
+    stack_output "$region" "$stack" OIDCProviderArn
+    if [ -n "$STACK_OUTPUT" ]; then
       params=$params-oidc
     fi
-  elif oidc_provider_exists "$region"; then
-    log "$stack: the account already has a GitHub OIDC provider; using it"
   else
-    params=$params-oidc
+    find_oidc_provider "$region"
+    if [ "$OIDC_FOUND" = true ]; then
+      log "$stack: the account already has a GitHub OIDC provider; using it"
+    else
+      params=$params-oidc
+    fi
   fi
   if [ "$skip" = false ]; then
     log "$stack: deploying the account stack in $region (parameters: $params.json)"
@@ -157,6 +196,7 @@ account_stack() {
 
 # roles_stack REGION ENVIRONMENT STACK: one environment's plan and apply roles.
 roles_stack() {
+  stack_state "$1" "$3"
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \

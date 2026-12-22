@@ -68,14 +68,14 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
-          - Sid: DenyWritesOutsideOwnProject
+          - Sid: DenyWritesOutsideOwnProjectAndEnvironment
             Effect: Deny
             Principal: "*"
             Action:
               - s3:PutObject
               - s3:DeleteObject
               - s3:DeleteObjectVersion
-            NotResource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${!aws:PrincipalTag/rdk:project}/*
+            NotResource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${!aws:PrincipalTag/rdk:project}/${!aws:PrincipalTag/rdk:environment}/*
             Condition:
               "Null":
                 aws:PrincipalTag/rdk:project: "false"

@@ -31,8 +31,8 @@ shared by every rdk repository in the account and region:
   state is under its own project name. It is configured by the state profile
   `standard@1` (recorded in the bucket's `rdk:state-profile` tag): versioned,
   encrypted with SSE-S3, public access blocked, TLS required, and old versions
-  expire after 90 days. It also refuses writes to another project's state by
-  any role tagged with a project.
+  expire after 90 days. It also refuses writes to another project's or
+  another environment's state by any role tagged with a project.
 - The GitHub OIDC provider, `https://token.actions.githubusercontent.com`,
   if the account has none. One exists per account and is shared by every
   repository.
@@ -52,8 +52,17 @@ One roles stack for each environment:
   that state's lock file; it can write nothing else.
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It has `AdministratorAccess`, except that it cannot delete the
-  state bucket, change its policy, or change its own tags, and the bucket
-  stops it writing another project's state.
+  state bucket, change its policy, change or delete its own roles, or change
+  the GitHub OIDC provider, and the bucket stops it writing another project's
+  or environment's state.
+
+## Guardrails, not boundaries
+
+These limits guard against mistakes. They are not security boundaries: a role
+with administrator access can create another role that they do not bind.
+Equally, the plan role's `ReadOnlyAccess` can read every bucket in the
+account, including other projects' state. Environments that share an account
+are kept apart in the state bucket by the bucket policy, not by the account.
 
 ## Repository capitalisation
 

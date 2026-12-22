@@ -151,6 +151,12 @@ creates:
 
 - ` + "`rdk-managed/bootstrap/123456789012/bootstrap.sh`" + `
 
+The limits it sets are guardrails against mistakes, not security boundaries:
+a role with administrator access can create another role they do not bind, and
+the plan role's ` + "`ReadOnlyAccess`" + ` can read every bucket in the account,
+including other projects' state. Environments sharing an account are kept apart
+in the state bucket by its policy.
+
 ## Deploying by hand
 
 Until the generated pipeline exists, deploy each environment yourself from

@@ -52,18 +52,15 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err != nil {
 		return err
 	}
-	account, err := template.New("account").Parse(accountTemplate)
+	accountText, err := renderAccount(prof)
 	if err != nil {
-		return fmt.Errorf("bootstrap: account template: %w", err)
+		return err
 	}
-	var accountYAML bytes.Buffer
-	if err := account.Execute(&accountYAML, prof); err != nil {
-		return fmt.Errorf("bootstrap: account template: %w", err)
-	}
+	accountYAML := []byte(accountText)
 
 	for _, acct := range byAccount(spec.Environments) {
 		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.id, name)) }
-		if err := set.Bytes(file("account.yaml"), accountYAML.Bytes()); err != nil {
+		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {
 			return err
 		}
 		if err := set.Bytes(file("roles.yaml"), rolesTemplate); err != nil {
@@ -98,6 +95,20 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		}
 	}
 	return nil
+}
+
+// renderAccount is account.yaml for a profile. Its text is what a profile
+// version promises, so a test pins a hash of it.
+func renderAccount(prof profile) (string, error) {
+	tmpl, err := template.New("account").Parse(accountTemplate)
+	if err != nil {
+		return "", fmt.Errorf("bootstrap: account template: %w", err)
+	}
+	var out bytes.Buffer
+	if err := tmpl.Execute(&out, prof); err != nil {
+		return "", fmt.Errorf("bootstrap: account template: %w", err)
+	}
+	return out.String(), nil
 }
 
 // check reports why spec cannot be rendered, and returns the profile it asks
