@@ -21,7 +21,6 @@ want_repository=$(jq -er '.repository' "$environments_json")
 want_profile=$(jq -er '.state_profile' "$environments_json")
 
 readme="rdk-managed/bootstrap/$account/README.md"
-bootstrap_sh="rdk-managed/bootstrap/$account/bootstrap.sh"
 params_file="$here/../bootstrap/$account/parameters/roles-$name.json"
 params_rel="rdk-managed/bootstrap/$account/parameters/roles-$name.json"
 
@@ -65,7 +64,7 @@ esac
 [ "$have_name" = "$want_name" ] ||
   die "the state bucket $bucket uses the state profile $have_name, but this repository asks for $want_name: see $readme"
 if [ "$have_version" -lt "$want_version" ]; then
-  warn "the state bucket $bucket has the profile $tag, behind this rdk's $want_profile: an administrator should run $bootstrap_sh, see $readme"
+  warn "the state bucket $bucket has the profile $tag, behind this rdk's $want_profile: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
 elif [ "$have_version" -gt "$want_version" ]; then
   notice "the state bucket $bucket has the profile $tag, newer than this rdk's $want_profile; nothing to do"
 fi
@@ -100,7 +99,7 @@ deployed_repository=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Parameters[
 deployed_hash=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "TemplateSha256") | .OutputValue][0] // ""') ||
   die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
 if [ "$deployed_hash" != "$want_hash" ]; then
-  warn "the roles stack $stack was deployed from a different roles template than this rdk generates: an administrator should run $bootstrap_sh, see $readme"
+  warn "the roles stack $stack was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
 fi
 
 # Parameters: exact, as sorted key/value pairs (the order is not significant).
@@ -110,7 +109,7 @@ expected=$(jq -S 'map({(.ParameterKey): .ParameterValue}) | add // {}' "$params_
 deployed=$(printf '%s' "$stack_json" | jq -S '[.Stacks[0].Parameters[]? | {(.ParameterKey): .ParameterValue}] | add // {}') ||
   die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
 if [ "$expected" != "$deployed" ]; then
-  warn "the roles stack $stack was deployed with different parameters than $params_rel: an administrator should run $bootstrap_sh, see $readme"
+  warn "the roles stack $stack was deployed with different parameters than $params_rel: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
 fi
 
 printf 'bootstrap check for %s: the state bucket and the roles stack exist and are for this repository\n' "$name"

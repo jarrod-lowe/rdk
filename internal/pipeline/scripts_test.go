@@ -705,14 +705,14 @@ func TestBootstrapCheck(t *testing.T) {
 			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for Other/thing, not Acme-Org/acme: another repository with project acme may use this account, or this repository was renamed: see " + readme}},
 		{name: "no repository parameter", setup: stackFor("UPDATE_COMPLETE", "", testRolesHash, nil), code: 1, want: []string{"has no Repository parameter"}},
 		{name: "profile behind", mutate: func(sp *Spec) { sp.Profile = "standard@2" }, want: []string{
-			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@1, behind this rdk's standard@2: an administrator should run rdk-managed/bootstrap/111111111111/bootstrap.sh, see " + readme}, not: []string{"::error::"}},
+			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@1, behind this rdk's standard@2: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
 		{name: "profile newer", setup: env("FAKE_PROFILE=standard@2"), want: []string{
 			"::notice::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@2, newer than this rdk's standard@1"}, not: []string{"::warning::", "::error::"}},
 		{name: "template differs", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", "deadbeef", nil), want: []string{
-			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template than this rdk generates: an administrator should run rdk-managed/bootstrap/111111111111/bootstrap.sh, see " + readme}, not: []string{"::error::"}},
+			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
 		{name: "template from before the hash", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", "", nil), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}},
 		{name: "parameters differ", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", testRolesHash, map[string]string{"PlanRoleName": "old-plan"}), want: []string{
-			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than rdk-managed/bootstrap/111111111111/parameters/roles-dev.json: an administrator should run rdk-managed/bootstrap/111111111111/bootstrap.sh, see " + readme}, not: []string{"::error::"}},
+			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than rdk-managed/bootstrap/111111111111/parameters/roles-dev.json: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
 		{name: "extra parameter differs", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", testRolesHash, map[string]string{"Extra": "1"}), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters"}},
 	}
 	for _, c := range cases {

@@ -177,7 +177,8 @@ environment's roles stack is missing, broken, or for another repository, and
 only warns (an annotation on the run) when they are out of date: an older
 state profile, or a roles stack deployed from another template or other
 parameters than this repository holds. The pipeline never upgrades them;
-someone with administrator access runs the account's ` + "`bootstrap.sh`" + `.
+someone with administrator access updates them, by any of the ways in the
+account's README.
 
 A pull request's run uses the actions on the pull request's own branch, so a
 pull request can change what its own plan job runs. The plan role is
