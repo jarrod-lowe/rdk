@@ -55,8 +55,8 @@ Pipelines, hooks and bootstrap all need executable files, and today every file i
 
 ## Task 5: Documentation
 
-- [ ] **Step 1:** DD-15 revised (CloudFormation; per account and region; shared bucket in the account regional namespace; profiles); DD-14 (`.rdk/state/` retired; outside files still unwired until PR B), DD-15's location (inside the managed dir); DD-11 step 4 progress; `docs/errors.md` complete; spec status.
-- [ ] **Step 2:** cspell, markdownlint; commit `docs: record bootstrap and remote state`.
+- [x] **Step 1:** DD-15 revised (CloudFormation; per account and region; shared bucket in the account regional namespace; profiles); DD-14 (`.rdk/state/` retired; outside files still unwired until PR B), DD-15's location (inside the managed dir); DD-11 step 4 progress; `docs/errors.md` complete; spec status.
+- [x] **Step 2:** cspell, markdownlint; commit `docs: record bootstrap and remote state`.
 
 ---
 

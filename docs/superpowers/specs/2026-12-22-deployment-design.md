@@ -1,7 +1,8 @@
 # Deployment: bootstrap and the generated pipeline
 
-**Status:** approved 2026-12-22, pre-implementation. DD-11 step 4. Delivered in two PRs:
-**A** bootstrap and remote state, **B** the generated pipeline and its hooks.
+**Status:** PR A implemented (branch `deployment`); PR B pending. DD-11 step 4,
+delivered in two PRs: **A** bootstrap and remote state, **B** the generated
+pipeline and its hooks.
 
 ## Problem
 
@@ -291,6 +292,30 @@ does nothing until edited: `pre-build`, `post-build`, `pre-plan`, `pre-apply`,
 `post-apply`. The pipeline runs a hook if it exists, with the environment's
 name, type, account and region in its environment, and the job's credentials.
 Hooks are trusted code: the README says so plainly.
+
+## For PR B
+
+The open points noted above, collected:
+
+- **Plan before the first apply.** A `plan` before an environment's first
+  `apply` fails, because creating the workspace's empty state is a write the
+  plan role cannot make. Run the first apply before plans, or have the plan job
+  skip an environment with no state.
+- **The read-only state check.** One job per account and region comparing the
+  bucket's `rdk:state-profile` tag, and each roles stack's deployed template and
+  parameters, with what this rdk generates; fail or warn, never update (Who
+  upgrades the stacks).
+- **Outside-file wiring.** `.github/workflows/rdk.yml` is the first outside
+  file and the first user of DD-14's manifest. Wiring it needs the FileSet to
+  separate content from seeds, so a file can be manifest-tracked outside the
+  managed dir.
+- **Executable emitter option.** Kinds' emitters need a way to mark a file
+  executable (the hooks, `github.sh`); the file layer supports it already.
+- **Reviewers limit.** The cap on an environment's `reviewers` list (the
+  `list-too-long` check) must match what GitHub's required-reviewers setting
+  allows, which `github.sh` sets.
+- **The workflow is the first outside file**, so its collision, edit and
+  removal errors (DD-14's table) need per-file-type door messages (rule 11).
 
 ## New and changed diagnostics
 
