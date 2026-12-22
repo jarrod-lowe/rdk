@@ -146,6 +146,22 @@ func TestReservedNameRdk(t *testing.T) {
 	}
 }
 
+// Terraform's default workspace keeps its state at the bare key, outside the
+// bucket's per-project path guard, and the generated plan refuses it, so an
+// environment cannot be called default. A resource can: it is not a workspace.
+func TestReservedNameDefaultForEnvironments(t *testing.T) {
+	env := "kind: environment\nname: default\ndescription: d\ntype: stage\naccount: \"123456789012\"\nregion: ap-southeast-2\n"
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "e.yaml": env}), "rdk")
+	d := diagOf(t, err)
+	if d.Code != diag.CodeReservedName || d.Field != "name" || d.Hint == "" || !strings.Contains(d.Summary, "workspace") {
+		t.Errorf("diagnostic = %+v, want reserved-name on name, explaining the workspace", d)
+	}
+	res := "kind: s3-bucket\nname: default\ndescription: d\n"
+	if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "r.yaml": res}), "rdk"); err != nil {
+		t.Errorf("a resource named default: %v", err)
+	}
+}
+
 func TestListUniqueAndMaxItems(t *testing.T) {
 	f := []schema.Field{fakeFields[0], {Name: "tags", Type: schema.ListType, Description: "t", Example: "[a]",
 		Unique: true, MaxItems: 2,

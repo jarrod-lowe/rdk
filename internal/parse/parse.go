@@ -123,6 +123,19 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 					Hint:    "rename this definition",
 				})
 			}
+			// Terraform's default workspace stores its state at the bare key,
+			// outside the state bucket's per-project path guard, and the
+			// generated plan refuses it; an environment is a workspace, so it
+			// cannot take that name.
+			if def.Kind == "environment" && def.Name == "default" {
+				return nil, nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeReservedName,
+					File:    name,
+					Field:   "name",
+					Summary: `the environment name "default" is reserved: each environment is a Terraform workspace, and the default workspace keeps its state outside the state bucket's per-project paths`,
+					Hint:    "name the environment for what it is, such as dev or prod",
+				})
+			}
 			if prev, dup := seen[def.Name]; dup {
 				return nil, nil, diag.New(diag.Diagnostic{
 					Code:    diag.CodeDuplicateName,

@@ -57,11 +57,15 @@ directory holds the program's source files, and is generated too.
 ## Bootstrap
 
 Each account needs the shared Terraform state bucket and the deployment roles
-before anything can deploy to it. Someone with administrator access to the
-account runs its script once, from a reviewed branch; its README says what it
-creates:
+before anything can deploy to it. They are CloudFormation stacks, generated
+here and deployed by someone with administrator access to the account, once,
+from a reviewed branch. The pipeline never creates or updates them: it only
+reads them, and says when they are out of date. Each account's README gives the
+templates, the parameters and the order, and four ways to deploy them: its
+`bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and
+pipelines:
 
-- `rdk-managed/bootstrap/123456789012/bootstrap.sh`
+- `rdk-managed/bootstrap/123456789012/README.md`
 
 The limits it sets are guardrails against mistakes, not security boundaries:
 a role with administrator access can create another role they do not bind, and
@@ -76,8 +80,8 @@ Until the generated pipeline exists, deploy each environment yourself from
 credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap
-creates: run each account's script first (see Bootstrap above; its files are in
-`rdk-managed/bootstrap/<account>/`). Each environment's
+creates: deploy each account's stacks first (see Bootstrap above; its files are
+in `rdk-managed/bootstrap/<account>/`). Each environment's
 `environments/<environment>.s3.tfbackend` names the bucket, and state is stored
 at `<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object
 beside it. Each environment is a workspace named for it, and the plan fails in

@@ -76,8 +76,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 				if create {
 					name += "-oidc"
 				}
-				params := []parameter{{"CreateOIDCProvider", fmt.Sprint(create)}, {"StatePrefix", spec.StatePrefix}}
-				if err := set.JSON(file(name+".json"), params); err != nil {
+				if err := set.JSON(file(name+".json"), accountParameters(spec, create)); err != nil {
 					return err
 				}
 			}
@@ -142,6 +141,13 @@ func check(spec Spec) (profile, error) {
 type parameter struct {
 	ParameterKey   string
 	ParameterValue string
+}
+
+// accountParameters is the account stack's parameters, for the file with the
+// OIDC provider (create) or without. The README's tables are built from this
+// and rolesParameters too, so a file and its description cannot disagree.
+func accountParameters(spec Spec, create bool) []parameter {
+	return []parameter{{"CreateOIDCProvider", fmt.Sprint(create)}, {"StatePrefix", spec.StatePrefix}}
 }
 
 func rolesParameters(spec Spec, e Environment) []parameter {

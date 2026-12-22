@@ -679,3 +679,71 @@ func TestCfnLint(t *testing.T) {
 }
 
 var _ fs.FS
+
+// tableRows are the README table rows of a parameter, "| `Key` | cell |": one
+// for each stack that has the parameter.
+func tableRows(text, key string) []string {
+	var rows []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "| `"+key+"` |") {
+			rows = append(rows, line)
+		}
+	}
+	return rows
+}
+
+// The README's parameter tables and the parameter files come from the same
+// functions; this holds them to it, file by file, so a person deploying by
+// hand from the README gets what the script would.
+func TestReadmeTablesAgreeWithParameterFiles(t *testing.T) {
+	mem := render(t, sample())
+	text := file(t, mem, "111111111111/README.md")
+	for name, raw := range mem.Files() {
+		dir := "rdk-managed/bootstrap/111111111111/parameters/"
+		if !strings.HasPrefix(name, dir) {
+			continue
+		}
+		var params []parameter
+		if err := json.Unmarshal(raw, &params); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, p := range params {
+			rows := tableRows(text, p.ParameterKey)
+			if len(rows) == 0 {
+				t.Errorf("%s: README has no row for %s", name, p.ParameterKey)
+			}
+			if !slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "`"+p.ParameterValue+"`") }) {
+				t.Errorf("%s: no README row for %s has the value %q; rows: %q", name, p.ParameterKey, p.ParameterValue, rows)
+			}
+		}
+	}
+	// Every roles parameter appears once per roles stack, with its own value.
+	if got := strings.Count(text, "| `StateBucket` |"); got != 2 {
+		t.Errorf("StateBucket rows = %d, want one for each of the account's 2 roles stacks", got)
+	}
+}
+
+func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
+	text := file(t, render(t, sample()), "111111111111/README.md")
+	for _, want := range []string{
+		"## With the script", "## With the CloudFormation console", "## With the AWS CLI",
+		"## From your own stacks or pipelines", "## Before you deploy, whichever way",
+		"aws iam list-open-id-connect-providers",
+		"aws s3api get-bucket-tagging --region ap-southeast-2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an",
+		"--region ap-southeast-2 --stack-name rdk-terraform-state",
+		"aws cloudformation deploy \\\n",
+		"--parameter-overrides file://parameters/account-ap-southeast-2.json",
+		"--parameter-overrides file://parameters/account-ap-southeast-2-oidc.json",
+		"--capabilities CAPABILITY_IAM --no-fail-on-empty-changeset",
+		"--stack-name acme-dev-rdk-bootstrap", "--parameter-overrides file://parameters/roles-dev.json",
+		"--capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset",
+		"update-termination-protection \\\n  --region ap-southeast-2 --stack-name rdk-terraform-state",
+		"rdk:state-profile", "standard@1", "`rdk:project`", "`rdk:environment`",
+		"repo:Acme-Org/acme:pull_request", "repo:Acme-Org/acme:environment:<environment>",
+		"or updates these stacks, in this repository or any other", "Never deploy an older",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("README lacks %q", want)
+		}
+	}
+}
