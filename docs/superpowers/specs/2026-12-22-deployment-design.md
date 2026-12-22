@@ -88,6 +88,8 @@ rdk-managed/bootstrap/
 
 One stack per account and region, named by the prefix (`rdk-terraform-state`):
 it is shared by every repo, so no repo's naming policy may own its name.
+rdk cannot know every stack in the account, so the user chooses a prefix no other
+stack uses; a collision surfaces when the stack is deployed.
 
 - **State bucket:** `BucketNamespace: account-regional`, name
   `<prefix>-<account>-<region>-an`, built in the template from the prefix

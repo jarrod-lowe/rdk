@@ -181,6 +181,9 @@ Nested stacks, StackSets or a platform pipeline can deploy `account.yaml` and
 `roles.yaml` as they are, with the parameters above. What rdk relies on, and
 so what any other way of deploying must keep true:
 
+- **The account stack's name.** It is `StatePrefix` alone. rdk cannot know every
+  stack in the account, so choose a prefix no other stack uses; a collision
+  surfaces when the stack is deployed.
 - **The bucket.** One per region, named `<prefix>-<account>-<region>-an` (the
   template builds it from `StatePrefix`), carrying the tag `rdk:state-profile`
   with this directory's profile, `standard@1`, or a newer version of the same
