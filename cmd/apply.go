@@ -153,7 +153,7 @@ func (a *app) applyCmd() *cobra.Command {
 				brokenLock = info
 				brokeLock = true
 			}
-			res, err := apply.RunWithOrigin(store, version.Version, func() (string, bool) { return gitremote.OriginURL(wd) })
+			res, err := apply.RunWithOrigin(store, version.Current(), func() (string, bool) { return gitremote.OriginURL(wd) })
 			if err != nil {
 				if brokeLock {
 					// The lock is already gone by the time apply.Run can fail —

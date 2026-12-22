@@ -16,11 +16,11 @@
 
 ## Task 1: rdk's version from build info
 
-- [ ] **Step 1:** Read `internal/version`, `cmd/version.go`, where the manifest records `RdkVersion`, and the golden tests' handling of the version.
-- [ ] **Step 2:** `version.Version` becomes a function of build info (injected for tests: `version.From(info *debug.BuildInfo, ok bool) string`): the main module's version when it is a real version or pseudo-version (`go install …@v1.2.3`, `…@<commit>`); `dev` for `(devel)`, an empty version, or no build info (`go build`, `go run`, tests). Keep a single accessor the rest of the code calls.
-- [ ] **Step 3:** The manifest records it; `rdk version` prints it. Golden cases must not depend on the test binary's version (check how they pin it today and keep that).
-- [ ] **Step 4:** Tests: tag, pseudo-version, `(devel)`, empty, no build info.
-- [ ] **Step 5:** gates; commit `feat(version): rdk's version from Go's build info`.
+- [x] **Step 1:** Read `internal/version`, `cmd/version.go`, where the manifest records `RdkVersion`, and the golden tests' handling of the version.
+- [x] **Step 2:** `version.Version` becomes a function of build info (injected for tests: `version.From(info *debug.BuildInfo, ok bool) string`): the main module's version when it is a real version or pseudo-version (`go install …@v1.2.3`, `…@<commit>`); `dev` for `(devel)`, an empty version, or no build info (`go build`, `go run`, tests). Keep a single accessor the rest of the code calls.
+- [x] **Step 3:** The manifest records it; `rdk version` prints it. Golden cases must not depend on the test binary's version (check how they pin it today and keep that).
+- [x] **Step 4:** Tests: tag, pseudo-version, `(devel)`, empty, no build info.
+- [x] **Step 5:** gates; commit `feat(version): rdk's version from Go's build info`.
 
 ## Task 2: Outside files (DD-14)
 
