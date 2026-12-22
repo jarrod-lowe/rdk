@@ -1,6 +1,6 @@
 # Deployment: bootstrap and the generated pipeline
 
-**Status:** PR A implemented (branch `deployment`); PR B pending. DD-11 step 4,
+**Status:** PR A merged (#7); PR B decisions recorded 2026-12-22, in progress. DD-11 step 4,
 delivered in two PRs: **A** bootstrap and remote state, **B** the generated
 pipeline and its hooks.
 
@@ -274,28 +274,51 @@ workspace and apply with the variables file, using their own credentials.
 pull request
   check         install pinned rdk; rdk apply; fail if git shows changes
   build         go run ./rdk-managed/build → artifact
-  state/<acct>/<region>   read only: bootstrap stacks up to date? (see Who upgrades the stacks)
-  plan/<env>    every environment, plan role; plan summary on the PR
+  plan/<env>    every environment, plan role: bootstrap check, then plan;
+                plan summary on the PR
 
 merge to main
   check, build
-  state/<acct>/<region>   the same read-only check, before that account's applies
-  apply/<env>   development and stage in parallel, after their account's state job
+  apply/<env>   development and stage in parallel: bootstrap check, then apply
   apply/<env>   production after all the above; GitHub environment <env>,
                 so its required reviewers approve first
 ```
+
+**Decided 2026-12-22 (PR B):**
+
+- **The bootstrap check is a step, not a job.** It runs at the start of each
+  plan and apply job with that job's credentials. A separate per-account job
+  has no role to use on `main`: the plan role trusts only pull requests, and an
+  apply role needs the job to name its GitHub environment, which would put
+  production's reviewers in front of a read-only check.
+- **Stale stacks warn; broken ones fail.** The check fails when the bucket or a
+  roles stack is missing, the bucket's profile name differs, or a roles stack's
+  `Repository` is another repository's. A profile version behind this rdk's, or
+  a roles stack whose template or parameters differ from what this rdk
+  generates, is a warning annotation ("the bootstrap stacks are out of date;
+  update them"), and the job carries on.
+- **The first plan uses empty state.** When an environment's state object does
+  not exist, the plan job plans against a local, empty state (a
+  `backend_override.tf.json` in the job's working copy) instead of the S3
+  backend: the plan shows what the first apply will create, and nothing is
+  written to the bucket.
+- **rdk's version comes from Go's build info.** `go install …@v1.2.3` reports
+  `v1.2.3`; `go install …@<commit>` reports its pseudo-version; both are
+  recorded in the manifest and installed exactly by the check job. A build from
+  a checkout (`go build`, `go run`) reports `dev`; the check job then skips the
+  drift check with a notice and the rest of the pipeline runs, so rdk itself
+  can be developed against real repositories.
 
 - **Credentials:** `aws-actions/configure-aws-credentials` with the role ARN for
   the environment (from the roles stack's naming, known at generate time). A
   failure to assume a role is caught and reported as "environment `prod`
   (account 222222222222) is not bootstrapped: deploy its stacks (see
   `rdk-managed/bootstrap/222222222222/README.md`)", not a raw AWS error (DD-15).
-- **Missing state bucket** after bootstrap: the state job stops with an error
-  naming the account; it never creates one. **Out-of-date bootstrap stacks:**
-  the state job fails or warns and never updates them (Who upgrades the stacks).
-- **Pinned rdk:** the manifest records the rdk version of the last apply. A
-  release version is installed with `go install …@<version>`; a development
-  build cannot be, so the check job then skips with a notice saying so.
+- **Missing state bucket** after bootstrap: the bootstrap check stops with an
+  error naming the account; it never creates one. **Out-of-date bootstrap
+  stacks:** a warning, never an update (Who upgrades the stacks).
+- **Pinned rdk:** the manifest records the rdk version of the last apply,
+  from Go's build info (above); `dev` skips the drift check with a notice.
 - **Concurrency:** one workflow run per branch at a time, and applies to `main`
   never overlap.
 - **GitHub settings:** `rdk-managed/bootstrap/github.sh` creates each GitHub environment,
@@ -314,14 +337,9 @@ Hooks are trusted code: the README says so plainly.
 
 The open points noted above, collected:
 
-- **Plan before the first apply.** A `plan` before an environment's first
-  `apply` fails, because creating the workspace's empty state is a write the
-  plan role cannot make. Run the first apply before plans, or have the plan job
-  skip an environment with no state.
-- **The read-only state check.** One job per account and region comparing the
-  bucket's `rdk:state-profile` tag, and each roles stack's deployed template and
-  parameters, with what this rdk generates; fail or warn, never update (Who
-  upgrades the stacks).
+- **Plan before the first apply.** Decided: plan against empty state (above).
+- **The read-only bootstrap check.** Decided: a step in each plan and apply job
+  (above).
 - **Outside-file wiring.** `.github/workflows/rdk.yml` is the first outside
   file and the first user of DD-14's manifest. Wiring it needs the FileSet to
   separate content from seeds, so a file can be manifest-tracked outside the
