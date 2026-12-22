@@ -1,0 +1,12 @@
+{
+  "variable": {
+    "environment": {
+      "description": "The environment this stack is deployed to, from the file for it in environments/. The provider refuses any other account.",
+      "type": "object({name=string,type=string,account=string,region=string})"
+    },
+    "names": {
+      "description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up.",
+      "type": "map(map(string))"
+    }
+  }
+}

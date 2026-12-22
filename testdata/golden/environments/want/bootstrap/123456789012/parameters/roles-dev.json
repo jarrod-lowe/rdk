@@ -1,0 +1,26 @@
+[
+  {
+    "ParameterKey": "ApplyRoleName",
+    "ParameterValue": "demo-dev-rdk-apply"
+  },
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "dev"
+  },
+  {
+    "ParameterKey": "PlanRoleName",
+    "ParameterValue": "demo-dev-rdk-plan"
+  },
+  {
+    "ParameterKey": "Project",
+    "ParameterValue": "demo"
+  },
+  {
+    "ParameterKey": "Repository",
+    "ParameterValue": "acme-org/environments"
+  },
+  {
+    "ParameterKey": "StateBucket",
+    "ParameterValue": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+  }
+]

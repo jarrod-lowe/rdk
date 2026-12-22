@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -35,33 +36,54 @@ type tfRoot struct {
 
 // tfSettings is the `terraform` block.
 type tfSettings struct {
-	// RequiredVersion is 1.4 for `terraform workspace select -or-create`.
+	// RequiredVersion is 1.10 for the S3 backend's use_lockfile (Terraform and
+	// OpenTofu both added it in 1.10); it also covers 1.4's
+	// `terraform workspace select -or-create`.
 	RequiredVersion   string                         `json:"required_version"`
 	Backend           map[string]map[string]string   `json:"backend"`
 	RequiredProviders map[string]providerRequirement `json:"required_providers"`
 }
 
-// localBackend keeps hand-run state under .rdk/state, outside rdk-managed/
-// (which every apply replaces) and unseen by git (.rdk/ ignores itself).
-// Terraform resolves the paths against the directory it runs in,
-// rdk-managed/terraform, hence the two levels up; each workspace's state is
-// then .rdk/state/<workspace>/terraform.tfstate. The S3 backend written by
-// bootstrap replaces this (DD-15).
-func localBackend() map[string]map[string]string {
-	return map[string]map[string]string{"local": {
-		"path":          "../../.rdk/state/default.tfstate",
-		"workspace_dir": "../../.rdk/state",
-	}}
+// s3Backend is the root's backend block, deliberately empty: Terraform
+// requires the backend to be named in the configuration, but the bucket,
+// region and key layout differ per environment, so they arrive at init from
+// environments/<env>.s3.tfbackend (see backendFile). State is then in the
+// shared bucket bootstrap creates (DD-15), never in rdk-managed/, which every
+// apply replaces.
+func s3Backend() map[string]map[string]string {
+	return map[string]map[string]string{"s3": {}}
+}
+
+// backendFile is one environment's partial backend configuration, in HCL
+// because that is what -backend-config reads. The workspace is named for the
+// environment (workspaceGuard enforces it), and the S3 backend stores a
+// non-default workspace at <workspace_key_prefix>/<workspace>/<key>, so state
+// lands at <project>/<env>/terraform.tfstate and the native lock beside it at
+// <project>/<env>/terraform.tfstate.tflock: exactly the objects bootstrap's
+// bucket policy and roles allow. The default workspace would be stored at the
+// bare key, outside that layout, so workspaceGuard refuses it. Fixed order and alignment keep it
+// deterministic (DD-1).
+func backendFile(spec bootstrap.Spec, env naming.Environment) string {
+	return fmt.Sprintf(`bucket               = %q
+region               = %q
+key                  = "terraform.tfstate"
+workspace_key_prefix = %q
+use_lockfile         = true
+encrypt              = true
+`, bootstrap.StateBucketName(spec.StatePrefix, env.Account, env.Region), env.Region, spec.Project)
 }
 
 // workspaceGuard is a resource whose only job is its precondition: the
 // workspace must be named for the environment whose variables file is in use,
-// or state for one environment would be written under another's name. A
+// or state for one environment would be written under another's name. The
+// default workspace is refused even for an environment of that name: the S3
+// backend stores it at the bare key, outside the project/environment path
+// bootstrap's bucket policy allows. A
 // precondition fails the plan; a check block would only warn.
 func workspaceGuard() map[string]any {
 	return map[string]any{"terraform_data": map[string]any{"workspace_guard": map[string]any{
 		"lifecycle": map[string]any{"precondition": map[string]any{
-			"condition": "${terraform.workspace == var.environment.name}",
+			"condition": `${terraform.workspace == var.environment.name && terraform.workspace != "default"}`,
 			"error_message": "The Terraform workspace must be named for the environment: select it with " +
 				"`terraform workspace select -or-create <environment>` and pass the matching -var-file=environments/<environment>.tfvars.json.",
 		}},
@@ -154,8 +176,8 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 	}
 	return tfRoot{
 		Terraform: tfSettings{
-			RequiredVersion: ">= 1.4",
-			Backend:         localBackend(),
+			RequiredVersion: ">= 1.10",
+			Backend:         s3Backend(),
 			RequiredProviders: map[string]providerRequirement{
 				"aws": {Source: awsProviderSource, Version: awsProviderVersion},
 			},
@@ -274,6 +296,9 @@ func checkNames(defs []parse.Definition, env naming.Environment, names naming.Ta
 func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
 	byResource := map[string]any{}
 	for _, r := range names.Resources(env.Name) {
+		if r == bootstrap.Resource {
+			continue // rdk's roles and stack are CloudFormation's, not Terraform's
+		}
 		byInput := map[string]string{}
 		for _, it := range names.Names(env.Name, r) {
 			byInput[it.Input] = it.Name

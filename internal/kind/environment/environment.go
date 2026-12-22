@@ -16,6 +16,9 @@ import (
 // buckets), so the environment gets few; 8 fits prod, stage, dev, sandbox.
 const MaxNameLen = 8
 
+// MaxReviewers is GitHub's limit on required reviewers per environment.
+const MaxReviewers = 6
+
 // Kind is the environment kind.
 type Kind struct{}
 
@@ -32,7 +35,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "A deployment target: an AWS account and region, and the kind of use it is for. The same resources are deployed to every environment.",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: MaxNameLen,
-				Description: "Environment name, a resource name of at most 8 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. It becomes part of every physical name, and cannot be shared with a resource.",
+				Description: "Environment name, a resource name of at most 8 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. It becomes part of every physical name, and cannot be shared with a resource or be `default`, Terraform's own workspace.",
 				Example:     "stage"},
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this environment is for.",
@@ -51,6 +54,17 @@ func (Kind) Schema() schema.Kind {
 				PatternHint: "an AWS region code such as ap-southeast-2",
 				Description: "The AWS region code. Checked by shape rather than against a list, so new regions work without an rdk release.",
 				Example:     "ap-southeast-2"},
+			// The pattern is a GitHub user (alphanumerics with single hyphens,
+			// at most 39 characters in GitHub's own rules, not enforced here)
+			// or org/team-slug. A team slug is looser than a user name.
+			{Name: "reviewers", Type: schema.ListType, Unique: true, MaxItems: MaxReviewers,
+				Item: &schema.Field{Type: schema.StringType, Required: true, RejectNumber: true,
+					Pattern:     `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`,
+					PatternHint: "a GitHub user, or an organisation and team joined by a slash",
+					Description: "A GitHub user or org/team that must approve a deployment to this environment.",
+					Example:     "acme-org/platform"},
+				Description: "Who must approve a deployment to this environment: GitHub users, or teams written org/team. Takes effect only on production environments (it is accepted but unused elsewhere); at most 6, GitHub's limit; no repeats. A production environment with none is warned about, since only the branch rule then guards it.",
+				Example:     "[acme-org/platform]"},
 		},
 	}
 }
@@ -61,4 +75,11 @@ func (Kind) Schema() schema.Kind {
 func FromAttrs(attrs map[string]any) naming.Environment {
 	s := func(k string) string { v, _ := attrs[k].(string); return v }
 	return naming.Environment{Name: s("name"), Type: s("type"), Account: s("account"), Region: s("region")}
+}
+
+// Reviewers returns a validated environment definition's reviewers, none if
+// the field is absent.
+func Reviewers(attrs map[string]any) []string {
+	r, _ := attrs["reviewers"].([]string)
+	return r
 }

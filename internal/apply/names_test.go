@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -122,6 +123,11 @@ type fakePolicy struct {
 	name   func(naming.NameRequest) (string, error)
 	track  func(naming.NameRequest) naming.NameRequest // what to report to the tracker; nil: the request
 	silent bool                                        // never report clashes
+	// rdk sends rdk's own names (the roles and stack) through name as well.
+	// By default they get a distinct valid name and never fail: these tests
+	// are about the resources' names, and a policy that gives everything one
+	// name would otherwise also clash rdk's three with each other.
+	rdk bool
 }
 
 func (p fakePolicy) NewNamer() naming.Namer { return &fakeNamer{p: p} }
@@ -132,8 +138,11 @@ type fakeNamer struct {
 }
 
 func (n *fakeNamer) Name(req naming.NameRequest) (string, error) {
-	name, err := n.p.name(req)
-	if err != nil {
+	var name string
+	var err error
+	if req.Data.Resource == bootstrap.Resource && !n.p.rdk {
+		name = "fake-" + req.Data.Environment.Name + "-rdk-" + req.Data.Qualifier
+	} else if name, err = n.p.name(req); err != nil {
 		return "", err
 	}
 	tr := req

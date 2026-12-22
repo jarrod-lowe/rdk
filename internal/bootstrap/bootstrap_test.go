@@ -1,0 +1,776 @@
+package bootstrap
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/goccy/go-yaml"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+)
+
+// sample is two environments in one account and region, one in another
+// account and region: the shapes a README and a script must tell apart.
+func sample() Spec {
+	return Spec{
+		Project:     "acme",
+		Repository:  "Acme-Org/acme",
+		StatePrefix: "rdk-terraform-state",
+		Profile:     "standard",
+		Environments: []Environment{
+			{Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap"},
+			{Environment: naming.Environment{Name: "dev", Type: "development", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap"},
+			{Environment: naming.Environment{Name: "prod", Type: "production", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap"},
+		},
+	}
+}
+
+// render materialises the spec into a Mem store, so modes are visible too.
+func render(t *testing.T, spec Spec) *repofs.Mem {
+	t.Helper()
+	set := repofs.NewFileSet()
+	if err := Add(set, spec); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	mem := repofs.NewMem()
+	if err := mem.Materialize("rdk-managed", set); err != nil {
+		t.Fatal(err)
+	}
+	return mem
+}
+
+func file(t *testing.T, mem *repofs.Mem, name string) string {
+	t.Helper()
+	b, ok := mem.Files()["rdk-managed/bootstrap/"+name]
+	if !ok {
+		t.Fatalf("no file %s; have %v", name, slices.Sorted(fsKeys(mem)))
+	}
+	return string(b)
+}
+
+func fsKeys(mem *repofs.Mem) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for k := range mem.Files() {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+func TestNeedsAskForTheRolesAndTheStack(t *testing.T) {
+	env := naming.Environment{Name: "prod", Account: "222222222222", Region: "us-east-1"}
+	needs, err := Needs(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type want struct {
+		input, label, qualifier, namespace string
+		max                                int
+	}
+	wants := []want{
+		{InputPlanRole, "plan role", "plan", "aws/iam-role/222222222222", 64},
+		{InputApplyRole, "apply role", "apply", "aws/iam-role/222222222222", 64},
+		{InputStack, "bootstrap stack", "bootstrap", "aws/cloudformation-stack/222222222222/us-east-1", 128},
+	}
+	if len(needs) != len(wants) {
+		t.Fatalf("%d needs, want %d", len(needs), len(wants))
+	}
+	for i, w := range wants {
+		n := needs[i]
+		if n.Input != w.input || n.Label != w.label || n.Qualifier != w.qualifier || n.Namespace != w.namespace {
+			t.Errorf("need %d = %+v, want %+v", i, n, w)
+		}
+		if n.Shape.Style != naming.Flat || n.Shape.MinLength != 1 || n.Shape.MaxLength != w.max || n.Shape.Global {
+			t.Errorf("need %d shape = %+v", i, n.Shape)
+		}
+	}
+}
+
+func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
+	mem := render(t, sample())
+	var got []string
+	for p := range mem.Files() {
+		if rel, ok := strings.CutPrefix(p, "rdk-managed/bootstrap/"); ok {
+			got = append(got, rel)
+		}
+	}
+	slices.Sort(got)
+	want := []string{}
+	for _, acct := range []string{"111111111111", "222222222222"} {
+		for _, f := range []string{"README.md", "account.yaml", "bootstrap.sh", "roles.yaml"} {
+			want = append(want, acct+"/"+f)
+		}
+	}
+	want = append(want,
+		"111111111111/parameters/account-ap-southeast-2-oidc.json",
+		"111111111111/parameters/account-ap-southeast-2.json",
+		"111111111111/parameters/roles-dev.json",
+		"111111111111/parameters/roles-stage.json",
+		"222222222222/parameters/account-us-east-1-oidc.json",
+		"222222222222/parameters/account-us-east-1.json",
+		"222222222222/parameters/roles-prod.json")
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("files:\n got %v\nwant %v", got, want)
+	}
+	for _, acct := range []string{"111111111111", "222222222222"} {
+		mode, _ := mem.Mode("rdk-managed/bootstrap/" + acct + "/bootstrap.sh")
+		if mode&0o111 == 0 {
+			t.Errorf("bootstrap.sh for %s is not executable (%v)", acct, mode)
+		}
+		mode, _ = mem.Mode("rdk-managed/bootstrap/" + acct + "/account.yaml")
+		if mode&0o111 != 0 {
+			t.Errorf("account.yaml for %s is executable", acct)
+		}
+	}
+}
+
+func TestNoEnvironmentsWritesNothing(t *testing.T) {
+	spec := sample()
+	spec.Environments = nil
+	set := repofs.NewFileSet()
+	if err := Add(set, spec); err != nil {
+		t.Fatal(err)
+	}
+	if set.Len() != 0 {
+		t.Fatalf("%d files for no environments", set.Len())
+	}
+}
+
+func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
+	for name, edit := range map[string]func(*Spec){
+		"no repository":   func(s *Spec) { s.Repository = "" },
+		"unknown profile": func(s *Spec) { s.Profile = "paranoid" },
+		"no role name":    func(s *Spec) { s.Environments[0].PlanRole = "" },
+		"no stack name":   func(s *Spec) { s.Environments[0].Stack = "" },
+		"no project":      func(s *Spec) { s.Project = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := sample()
+			spec.Environments = slices.Clone(spec.Environments)
+			edit(&spec)
+			if err := Add(repofs.NewFileSet(), spec); err == nil {
+				t.Fatal("Add succeeded")
+			}
+		})
+	}
+}
+
+func TestOutputDoesNotDependOnEnvironmentOrder(t *testing.T) {
+	want := render(t, sample()).Files()
+	spec := sample()
+	slices.Reverse(spec.Environments)
+	got := render(t, spec).Files()
+	if len(got) != len(want) {
+		t.Fatalf("%d files, want %d", len(got), len(want))
+	}
+	for p, b := range want {
+		if string(got[p]) != string(b) {
+			t.Errorf("%s differs when the environments are reordered", p)
+		}
+	}
+}
+
+// pinned records, per profile version, a hash of the rendered fragment. A
+// A profile version is a promise about every bucket created with it, and the
+// account template is what keeps that promise: a repo whose rdk is older must
+// be able to tell by the version number alone what a bucket holds. So the hash
+// is of the whole rendered account.yaml, and any change to the template,
+// however small, fails here until the version is raised: add a profile entry
+// for the new version and pin its hash. Never edit a pinned entry. Only the
+// newest version of a profile is rendered, so only it can be checked; the
+// older entries stay as a record that those versions existed.
+var pinned = map[string]string{
+	"standard@1": "2f52b8f281d19983150238eb58df037bfadb9f35d796c7f499736f72ceeda442",
+}
+
+func TestProfilesArePinned(t *testing.T) {
+	newest := map[string]profile{}
+	for _, p := range profiles {
+		newest[p.Name] = p
+		if !strings.Contains(p.Properties, p.Name+"@"+p.Version) {
+			t.Errorf("profile %s@%s: the fragment does not carry its own tag value", p.Name, p.Version)
+		}
+	}
+	for _, p := range newest {
+		key := p.Name + "@" + p.Version
+		text, err := renderAccount(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(text))
+		got := hex.EncodeToString(sum[:])
+		want, ok := pinned[key]
+		if !ok {
+			t.Errorf("profile %s has no pinned hash; add %q", key, got)
+			continue
+		}
+		if got != want {
+			t.Errorf("the account template changed without a new profile version: bump the profile version (a new entry in profiles, and its hash here); %s renders to %s, pinned %s", key, got, want)
+		}
+	}
+	for key := range pinned {
+		found := false
+		for _, p := range profiles {
+			found = found || p.Name+"@"+p.Version == key
+		}
+		if !found {
+			t.Errorf("a hash is pinned for %s, which is no longer a profile; versions are kept for ever", key)
+		}
+	}
+}
+
+func parseYAML(t *testing.T, text string) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatalf("not YAML: %v\n%s", err, text)
+	}
+	return doc
+}
+
+// at walks nested maps and lists ("a.b.0.c") so a test reads as the policy
+// it checks. CloudFormation's short-form tags are dropped by the parser and
+// leave their text, which is what the assertions compare.
+func at(t *testing.T, doc any, p string) any {
+	t.Helper()
+	cur := doc
+	for _, part := range strings.Split(p, ".") {
+		switch v := cur.(type) {
+		case map[string]any:
+			cur = v[part]
+		case []any:
+			var i int
+			for _, c := range part {
+				i = i*10 + int(c-'0')
+			}
+			if i >= len(v) {
+				t.Fatalf("%s: index %d out of range", p, i)
+			}
+			cur = v[i]
+		default:
+			t.Fatalf("%s: cannot step into %T at %q", p, cur, part)
+		}
+	}
+	return cur
+}
+
+func TestAccountTemplate(t *testing.T) {
+	text := file(t, render(t, sample()), "111111111111/account.yaml")
+	doc := parseYAML(t, text)
+	b := func(p string) any { return at(t, doc, "Resources.StateBucket."+p) }
+
+	for p, want := range map[string]any{
+		"Type":                       "AWS::S3::Bucket",
+		"DeletionPolicy":             "Retain",
+		"UpdateReplacePolicy":        "Retain",
+		"Properties.BucketNamespace": "account-regional",
+		"Properties.BucketName":      "${StatePrefix}-${AWS::AccountId}-${AWS::Region}-an",
+		"Properties.VersioningConfiguration.Status": "Enabled",
+		"Properties.BucketEncryption.ServerSideEncryptionConfiguration.0.ServerSideEncryptionByDefault.SSEAlgorithm": "AES256",
+		"Properties.PublicAccessBlockConfiguration.BlockPublicAcls":                                                  true,
+		"Properties.PublicAccessBlockConfiguration.BlockPublicPolicy":                                                true,
+		"Properties.PublicAccessBlockConfiguration.IgnorePublicAcls":                                                 true,
+		"Properties.PublicAccessBlockConfiguration.RestrictPublicBuckets":                                            true,
+		"Properties.LifecycleConfiguration.Rules.0.NoncurrentVersionExpiration.NoncurrentDays":                       uint64(90),
+		"Properties.Tags.0.Key":   "rdk:state-profile",
+		"Properties.Tags.0.Value": "standard@1",
+	} {
+		if got := b(p); got != want {
+			t.Errorf("StateBucket.%s = %#v, want %#v", p, got, want)
+		}
+	}
+
+	prov := func(p string) any { return at(t, doc, "Resources.GitHubOIDCProvider."+p) }
+	for p, want := range map[string]any{
+		"Condition":                 "CreateOIDCProvider",
+		"DeletionPolicy":            "Retain",
+		"UpdateReplacePolicy":       "Retain",
+		"Properties.Url":            "https://token.actions.githubusercontent.com",
+		"Properties.ClientIdList.0": "sts.amazonaws.com",
+	} {
+		if got := prov(p); got != want {
+			t.Errorf("GitHubOIDCProvider.%s = %#v, want %#v", p, got, want)
+		}
+	}
+	if props := prov("Properties").(map[string]any); props["ThumbprintList"] != nil {
+		t.Error("the provider sets a thumbprint list; AWS verifies GitHub through its trusted CAs and the property is optional")
+	}
+
+	// TLS only, and no project's role may write another project's state.
+	if got := at(t, doc, "Resources.StateBucketPolicy.Properties.PolicyDocument.Statement.0.Condition.Bool.aws:SecureTransport"); got != "false" {
+		t.Errorf("TLS statement condition = %#v", got)
+	}
+	st := at(t, doc, "Resources.StateBucketPolicy.Properties.PolicyDocument.Statement.1").(map[string]any)
+	if st["Effect"] != "Deny" || st["Principal"] != "*" || st["Resource"] != nil {
+		t.Errorf("isolation statement = %#v", st)
+	}
+	if got := actions(st); !slices.Equal(got, []string{"s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject"}) {
+		t.Errorf("isolation statement denies %v", got)
+	}
+	if got, want := st["NotResource"], "arn:${AWS::Partition}:s3:::${StateBucket}/${!aws:PrincipalTag/rdk:project}/${!aws:PrincipalTag/rdk:environment}/*"; got != want {
+		t.Errorf("isolation statement allows %v, want %v", got, want)
+	}
+	// Applies to a principal with a project tag; one with a project but no
+	// environment tag matches no allowed path, so is denied everything.
+	null := at(t, st, "Condition.Null").(map[string]any)
+	if len(null) != 1 || null["aws:PrincipalTag/rdk:project"] != "false" {
+		t.Errorf("isolation statement condition = %v", null)
+	}
+
+	for _, out := range []string{"BucketName", "Profile", "ProfileVersion", "OIDCProviderArn"} {
+		if at(t, doc, "Outputs."+out+".Value") == nil {
+			t.Errorf("no output %s", out)
+		}
+	}
+	if at(t, doc, "Outputs.OIDCProviderArn.Condition") != "CreateOIDCProvider" {
+		t.Error("the provider ARN output is not conditional")
+	}
+}
+
+func rolesDoc(t *testing.T) map[string]any {
+	t.Helper()
+	return parseYAML(t, file(t, render(t, sample()), "111111111111/roles.yaml"))
+}
+
+// statements returns the named inline policy's statements of a role.
+func statements(t *testing.T, doc map[string]any, role, policy string) []map[string]any {
+	t.Helper()
+	policies := at(t, doc, "Resources."+role+".Properties.Policies").([]any)
+	for _, p := range policies {
+		m := p.(map[string]any)
+		if m["PolicyName"] == policy {
+			var out []map[string]any
+			for _, s := range at(t, m, "PolicyDocument.Statement").([]any) {
+				out = append(out, s.(map[string]any))
+			}
+			return out
+		}
+	}
+	t.Fatalf("role %s has no policy %s", role, policy)
+	return nil
+}
+
+func actions(s map[string]any) []string {
+	switch a := s["Action"].(type) {
+	case string:
+		return []string{a}
+	case []any:
+		var out []string
+		for _, x := range a {
+			out = append(out, x.(string))
+		}
+		slices.Sort(out)
+		return out
+	}
+	return nil
+}
+
+func TestRolesTrust(t *testing.T) {
+	doc := rolesDoc(t)
+	for role, sub := range map[string]string{
+		"PlanRole":  "repo:${Repository}:pull_request",
+		"ApplyRole": "repo:${Repository}:environment:${Environment}",
+	} {
+		base := "Resources." + role + ".Properties.AssumeRolePolicyDocument.Statement."
+		if got := at(t, doc, base+"0.Action"); got != "sts:AssumeRoleWithWebIdentity" {
+			t.Errorf("%s action = %v", role, got)
+		}
+		if got := at(t, doc, base+"0.Principal.Federated"); got != "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com" {
+			t.Errorf("%s principal = %v", role, got)
+		}
+		cond := at(t, doc, base+"0.Condition").(map[string]any)
+		if len(cond) != 1 {
+			t.Errorf("%s: trust conditions %v; only StringEquals is acceptable (a wildcard operator would widen the trust)", role, cond)
+		}
+		eq := cond["StringEquals"].(map[string]any)
+		if eq["token.actions.githubusercontent.com:aud"] != "sts.amazonaws.com" || eq["token.actions.githubusercontent.com:sub"] != sub || len(eq) != 2 {
+			t.Errorf("%s: StringEquals = %v, want aud and sub %q", role, eq, sub)
+		}
+		if n := len(at(t, doc, "Resources."+role+".Properties.AssumeRolePolicyDocument.Statement").([]any)); n != 1 {
+			t.Errorf("%s trusts %d statements, want 1", role, n)
+		}
+	}
+	if got := at(t, doc, "Resources.PlanRole.Properties.ManagedPolicyArns.0"); got != "arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess" {
+		t.Errorf("plan managed policy = %v", got)
+	}
+	if got := at(t, doc, "Resources.ApplyRole.Properties.ManagedPolicyArns.0"); got != "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess" {
+		t.Errorf("apply managed policy = %v", got)
+	}
+}
+
+func TestPlanRoleCanOnlyWriteItsLockFile(t *testing.T) {
+	const state = "arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate"
+	for _, s := range statements(t, rolesDoc(t), "PlanRole", "terraform-state") {
+		if s["Effect"] != "Allow" {
+			t.Errorf("non-allow statement %v", s)
+		}
+		acts := actions(s)
+		writes := slices.Contains(acts, "s3:PutObject") || slices.Contains(acts, "s3:DeleteObject")
+		switch {
+		case writes:
+			if !slices.Equal(acts, []string{"s3:DeleteObject", "s3:PutObject"}) || s["Resource"] != state+".tflock" {
+				t.Errorf("write statement = %v; writes are for the lock file alone", s)
+			}
+		case slices.Contains(acts, "s3:GetObject"):
+			res := s["Resource"].([]any)
+			if len(res) != 2 || res[0] != state || res[1] != state+".tflock" {
+				t.Errorf("read statement resources = %v", res)
+			}
+		case slices.Contains(acts, "s3:ListBucket"):
+			if s["Resource"] != "arn:${AWS::Partition}:s3:::${StateBucket}" {
+				t.Errorf("list resource = %v", s["Resource"])
+			}
+			prefixes := at(t, s, "Condition.StringLike.s3:prefix").([]any)
+			if len(prefixes) != 2 || prefixes[0] != "${Project}/" || prefixes[1] != "${Project}/${Environment}/*" {
+				t.Errorf("list prefixes = %v", prefixes)
+			}
+		default:
+			t.Errorf("unexpected statement %v", s)
+		}
+	}
+}
+
+func TestApplyRoleDenies(t *testing.T) {
+	var denies []map[string]any
+	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "guard-rdk") {
+		if s["Effect"] != "Deny" {
+			t.Errorf("the guard policy has a %v statement", s["Effect"])
+		}
+		denies = append(denies, s)
+	}
+	resources := func(act string) []string {
+		for _, s := range denies {
+			if slices.Contains(actions(s), act) {
+				switch r := s["Resource"].(type) {
+				case string:
+					return []string{r}
+				case []any:
+					var out []string
+					for _, x := range r {
+						out = append(out, x.(string))
+					}
+					return out
+				}
+			}
+		}
+		t.Errorf("nothing denies %s", act)
+		return nil
+	}
+	const iam = "arn:${AWS::Partition}:iam::${AWS::AccountId}:"
+	for _, act := range []string{"s3:DeleteBucket", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy"} {
+		if got := resources(act); !slices.Equal(got, []string{"arn:${AWS::Partition}:s3:::${StateBucket}"}) {
+			t.Errorf("%s denied on %v", act, got)
+		}
+	}
+	for _, act := range []string{
+		"iam:TagRole", "iam:UntagRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy",
+		"iam:DetachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteRole",
+		"iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
+	} {
+		if got := resources(act); !slices.Equal(got, []string{iam + "role/${PlanRoleName}", iam + "role/${ApplyRoleName}"}) {
+			t.Errorf("%s denied on %v", act, got)
+		}
+	}
+	for _, act := range []string{
+		"iam:DeleteOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider",
+		"iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider",
+	} {
+		if got := resources(act); !slices.Equal(got, []string{iam + "oidc-provider/token.actions.githubusercontent.com"}) {
+			t.Errorf("%s denied on %v", act, got)
+		}
+	}
+}
+
+// The parameters are values rdk writes, but a roles stack run by hand with
+// others must not be able to build a trust policy or a state path from them.
+func TestRolesParametersAreConstrained(t *testing.T) {
+	doc := rolesDoc(t)
+	for param, pattern := range map[string]string{
+		"Environment": `^[a-z]([a-z0-9-]{0,6}[a-z0-9])?$`,
+		"Project":     `^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`,
+	} {
+		if got := at(t, doc, "Parameters."+param+".AllowedPattern"); got != pattern {
+			t.Errorf("%s AllowedPattern = %v, want %s", param, got, pattern)
+		}
+	}
+}
+
+func TestRolesAreTaggedWithTheProject(t *testing.T) {
+	doc := rolesDoc(t)
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		tags := at(t, doc, "Resources."+role+".Properties.Tags").([]any)
+		found := false
+		for _, tag := range tags {
+			m := tag.(map[string]any)
+			if m["Key"] == "rdk:project" && m["Value"] == "Project" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s has no rdk:project tag naming the project: %v", role, tags)
+		}
+	}
+}
+
+func TestParameterFiles(t *testing.T) {
+	mem := render(t, sample())
+	params := func(name string) map[string]string {
+		var list []map[string]string
+		if err := json.Unmarshal([]byte(file(t, mem, name)), &list); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out := map[string]string{}
+		for _, p := range list {
+			if len(p) != 2 {
+				t.Errorf("%s: %v has keys other than ParameterKey and ParameterValue, which deploy rejects", name, p)
+			}
+			out[p["ParameterKey"]] = p["ParameterValue"]
+		}
+		return out
+	}
+	acct := params("111111111111/parameters/account-ap-southeast-2.json")
+	if len(acct) != 2 || acct["StatePrefix"] != "rdk-terraform-state" || acct["CreateOIDCProvider"] != "false" {
+		t.Errorf("account parameters = %v", acct)
+	}
+	if oidc := params("111111111111/parameters/account-ap-southeast-2-oidc.json"); oidc["CreateOIDCProvider"] != "true" || oidc["StatePrefix"] != acct["StatePrefix"] {
+		t.Errorf("account parameters with the provider = %v", oidc)
+	}
+	if got := StateBucketName("p", "1", "r"); got != "p-1-r-an" {
+		t.Errorf("StateBucketName = %q", got)
+	}
+	if !strings.Contains(file(t, mem, "111111111111/account.yaml"), "BucketName: !Sub ${StatePrefix}-${AWS::AccountId}-${AWS::Region}-an") {
+		t.Error("the template builds the bucket name differently from StateBucketName")
+	}
+	roles := params("222222222222/parameters/roles-prod.json")
+	want := map[string]string{
+		"Repository": "Acme-Org/acme", "Environment": "prod", "Project": "acme",
+		"StateBucket":  "rdk-terraform-state-222222222222-us-east-1-an",
+		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
+	}
+	if len(roles) != len(want) {
+		t.Errorf("roles parameters = %v", roles)
+	}
+	for k, v := range want {
+		if roles[k] != v {
+			t.Errorf("roles parameter %s = %q, want %q", k, roles[k], v)
+		}
+	}
+}
+
+func TestScriptShape(t *testing.T) {
+	text := file(t, render(t, sample()), "111111111111/bootstrap.sh")
+	for _, want := range []string{
+		"#!/usr/bin/env bash\n", "set -euo pipefail", "ACCOUNT=111111111111",
+		"account_stack ap-southeast-2", "roles_stack ap-southeast-2 dev acme-dev-rdk-bootstrap",
+		"roles_stack ap-southeast-2 stage acme-stage-rdk-bootstrap",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	if strings.Contains(text, "us-east-1") || strings.Contains(text, "222222222222") {
+		t.Error("the script for one account mentions another")
+	}
+	// The error telling a person to delete a failed stack is theirs to run.
+	var code []string
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "die ") {
+			code = append(code, line)
+		}
+	}
+	for _, banned := range []string{"delete-stack", "delete-bucket", "delete-open-id"} {
+		if strings.Contains(strings.Join(code, "\n"), banned) {
+			t.Errorf("the script contains %q; bootstrap never deletes", banned)
+		}
+	}
+	if regexp.MustCompile(`(^|\s)rm\s`).MatchString(text) {
+		t.Error("the script removes files")
+	}
+	if strings.Index(text, "roles_stack ap-southeast-2 dev") < strings.Index(text, "account_stack ap-southeast-2") {
+		t.Error("a roles stack is deployed before its region's account stack")
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"abc-1.2/x": "abc-1.2/x",
+		"":          "''",
+		"a b":       "'a b'",
+		"it's":      `'it'\''s'`,
+		"$(x)":      "'$(x)'",
+	} {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestReadmeNamesWhatItCovers(t *testing.T) {
+	text := file(t, render(t, sample()), "111111111111/README.md")
+	for _, want := range []string{
+		"111111111111", "ap-southeast-2", "`dev`", "`stage`", "Acme-Org/acme", "capitalisation",
+		"acme-dev-rdk-plan", "acme-stage-rdk-bootstrap", "bootstrap.sh", "rdk-terraform-state-111111111111-ap-southeast-2-an",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("README lacks %q", want)
+		}
+	}
+	if strings.Contains(text, "222222222222") || strings.Contains(text, "acme-prod") {
+		t.Error("a README mentions another account")
+	}
+}
+
+// writeAccount materialises one account's directory on disk for the linters.
+func writeAccount(t *testing.T, account string) string {
+	t.Helper()
+	dir := t.TempDir()
+	prefix := "rdk-managed/bootstrap/" + account + "/"
+	for p, b := range render(t, sample()).Files() {
+		if rel, ok := strings.CutPrefix(p, prefix); ok {
+			dst := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dst, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return dir
+}
+
+func TestShellcheck(t *testing.T) {
+	sc, err := exec.LookPath("shellcheck")
+	if err != nil {
+		t.Skip("shellcheck is not installed")
+	}
+	for _, acct := range []string{"111111111111", "222222222222"} {
+		dir := writeAccount(t, acct)
+		out, err := exec.Command(sc, "--shell=bash", "--severity=style", filepath.Join(dir, "bootstrap.sh")).CombinedOutput()
+		if err != nil {
+			t.Errorf("shellcheck %s: %v\n%s", acct, err, out)
+		}
+	}
+}
+
+func TestCfnLint(t *testing.T) {
+	lint, err := exec.LookPath("cfn-lint")
+	if err != nil {
+		t.Skip("cfn-lint is not installed")
+	}
+	dir := writeAccount(t, "111111111111")
+	for _, tmpl := range []string{"account.yaml", "roles.yaml"} {
+		out, err := exec.Command(lint, filepath.Join(dir, tmpl), "--include-checks", "I").CombinedOutput()
+		if err != nil {
+			t.Errorf("cfn-lint %s: %v\n%s", tmpl, err, out)
+		}
+	}
+}
+
+var _ fs.FS
+
+// tableRows are the README table rows of a parameter, "| `Key` | cell |": one
+// for each stack that has the parameter.
+func tableRows(text, key string) []string {
+	var rows []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "| `"+key+"` |") {
+			rows = append(rows, line)
+		}
+	}
+	return rows
+}
+
+// The README's parameter tables and the parameter files come from the same
+// functions; this holds them to it, file by file, so a person deploying by
+// hand from the README gets what the script would.
+func TestReadmeTablesAgreeWithParameterFiles(t *testing.T) {
+	mem := render(t, sample())
+	text := file(t, mem, "111111111111/README.md")
+	for name, raw := range mem.Files() {
+		dir := "rdk-managed/bootstrap/111111111111/parameters/"
+		if !strings.HasPrefix(name, dir) {
+			continue
+		}
+		var params []parameter
+		if err := json.Unmarshal(raw, &params); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, p := range params {
+			rows := tableRows(text, p.ParameterKey)
+			if len(rows) == 0 {
+				t.Errorf("%s: README has no row for %s", name, p.ParameterKey)
+			}
+			if !slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "`"+p.ParameterValue+"`") }) {
+				t.Errorf("%s: no README row for %s has the value %q; rows: %q", name, p.ParameterKey, p.ParameterValue, rows)
+			}
+		}
+	}
+	// Every roles parameter appears once per roles stack, with its own value.
+	if got := strings.Count(text, "| `StateBucket` |"); got != 2 {
+		t.Errorf("StateBucket rows = %d, want one for each of the account's 2 roles stacks", got)
+	}
+}
+
+func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
+	text := file(t, render(t, sample()), "111111111111/README.md")
+	for _, want := range []string{
+		"## With the script", "## With the CloudFormation console", "## With the AWS CLI",
+		"## From your own stacks or pipelines", "## Before you deploy, whichever way",
+		"aws iam list-open-id-connect-providers",
+		"aws s3api get-bucket-tagging --region ap-southeast-2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an",
+		"--region ap-southeast-2 --stack-name rdk-terraform-state",
+		"aws cloudformation deploy \\\n",
+		"--parameter-overrides file://parameters/account-ap-southeast-2.json",
+		"--parameter-overrides file://parameters/account-ap-southeast-2-oidc.json",
+		"--capabilities CAPABILITY_IAM --no-fail-on-empty-changeset",
+		"--stack-name acme-dev-rdk-bootstrap", "--parameter-overrides file://parameters/roles-dev.json",
+		"--capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset",
+		"update-termination-protection \\\n  --region ap-southeast-2 --stack-name rdk-terraform-state",
+		"rdk:state-profile", "standard@1", "`rdk:project`", "`rdk:environment`",
+		"repo:Acme-Org/acme:pull_request", "repo:Acme-Org/acme:environment:<environment>",
+		"or updates these stacks, in this repository or any other", "Never deploy an older",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("README lacks %q", want)
+		}
+	}
+}
+
+// TestStatePrefixPatternMatchesTheParser: CloudFormation checks the
+// StatePrefix parameter itself, so its pattern must accept every prefix
+// rdk accepts (state.prefix is a resource name, as short as one letter),
+// or a valid config generates an account stack that refuses its own
+// parameter file.
+func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
+	doc := parseYAML(t, file(t, render(t, sample()), "111111111111/account.yaml"))
+	pattern, ok := at(t, doc, "Parameters.StatePrefix.AllowedPattern").(string)
+	if !ok {
+		t.Fatal("StatePrefix has no AllowedPattern")
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("AllowedPattern %q: %v", pattern, err)
+	}
+	for _, ok := range []string{"a", "ab", "a1", "rdk-terraform-state", "a-b"} {
+		if !re.MatchString(ok) {
+			t.Errorf("AllowedPattern %q rejects %q, which rdk accepts", pattern, ok)
+		}
+	}
+	for _, bad := range []string{"", "-a", "a-", "1a", "A", "a_b"} {
+		if re.MatchString(bad) {
+			t.Errorf("AllowedPattern %q accepts %q, which rdk rejects", pattern, bad)
+		}
+	}
+}

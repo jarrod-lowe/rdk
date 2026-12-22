@@ -183,6 +183,39 @@ func namesSection(defs []parse.Definition, names naming.Table) string {
 	return b.String()
 }
 
+// bootstrapSection tells the reader that each account needs preparing before
+// anything deploys to it, and where the script is. Empty when there are no
+// environments, since no bootstrap is written then.
+func bootstrapSection(defs []parse.Definition) string {
+	envs := Environments(defs)
+	if len(envs) == 0 {
+		return ""
+	}
+	accounts := map[string]bool{}
+	for _, e := range envs {
+		accounts[e.Account] = true
+	}
+	var b strings.Builder
+	b.WriteString("\n## Bootstrap\n\n")
+	b.WriteString("Each account needs the shared Terraform state bucket and the deployment roles\n")
+	b.WriteString("before anything can deploy to it. They are CloudFormation stacks, generated\n")
+	b.WriteString("here and deployed by someone with administrator access to the account, once,\n")
+	b.WriteString("from a reviewed branch. The pipeline never creates or updates them: it only\n")
+	b.WriteString("reads them, and says when they are out of date. Each account's README gives the\n")
+	b.WriteString("templates, the parameters and the order, and four ways to deploy them: its\n")
+	b.WriteString("`bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and\n")
+	b.WriteString("pipelines:\n\n")
+	for _, a := range slices.Sorted(maps.Keys(accounts)) {
+		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/README.md`\n", a))
+	}
+	b.WriteString("\nThe limits it sets are guardrails against mistakes, not security boundaries:\n")
+	b.WriteString("a role with administrator access can create another role they do not bind, and\n")
+	b.WriteString("the plan role's `ReadOnlyAccess` can read every bucket in the account,\n")
+	b.WriteString("including other projects' state. Environments sharing an account are kept apart\n")
+	b.WriteString("in the state bucket by its policy.\n")
+	return b.String()
+}
+
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
@@ -196,16 +229,23 @@ func deploySection(defs []parse.Definition) string {
 	b.WriteString("Until the generated pipeline exists, deploy each environment yourself from\n")
 	b.WriteString("`rdk-managed/terraform`, after building any Lambdas as above. Use\n")
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
-	b.WriteString("Terraform keeps its state under `.rdk/state/` at the repository root, outside\n")
-	b.WriteString("`rdk-managed/` (so `rdk apply` never deletes it) and out of git. Each environment\n")
-	b.WriteString("is a workspace named for it, and the plan fails in any other. An S3 backend\n")
-	b.WriteString("replaces this once bootstrap exists.\n\n")
+	b.WriteString("Terraform keeps its state in the account's shared S3 bucket, which bootstrap\n")
+	b.WriteString("creates: deploy each account's stacks first (see Bootstrap above; its files are\n")
+	b.WriteString("in `rdk-managed/bootstrap/<account>/`). Each environment's\n")
+	b.WriteString("`environments/<environment>.s3.tfbackend` names the bucket, and state is stored\n")
+	b.WriteString("at `<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object\n")
+	b.WriteString("beside it. Each environment is a workspace named for it, and the plan fails in\n")
+	b.WriteString("any other, including `default`.\n\n")
 	b.WriteString("Run `terraform init` again after every `rdk apply`: it replaces\n")
 	b.WriteString("`rdk-managed/`, including Terraform's `.terraform` directory and the\n")
-	b.WriteString("workspace it had selected.\n\n")
-	b.WriteString("```sh\nterraform init\n")
-	for _, e := range envs {
-		b.WriteString(fmt.Sprintf("\n# %s\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name))
+	b.WriteString("workspace it had selected. Initialise with the environment's backend file, and\n")
+	b.WriteString("`-reconfigure` so switching environment does not try to migrate state.\n\n")
+	b.WriteString("```sh\n")
+	for i, e := range envs {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(fmt.Sprintf("# %s\nterraform init -backend-config=environments/%s.s3.tfbackend -reconfigure\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name, e.Name))
 	}
 	b.WriteString("```\n")
 	return b.String()

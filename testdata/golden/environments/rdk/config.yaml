@@ -1,2 +1,3 @@
 kind: config
 name: demo
+repository: acme-org/environments

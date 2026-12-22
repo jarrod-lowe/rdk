@@ -315,6 +315,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if f.Name == connectionsField {
 			bad("the name %q is reserved and would be silently stripped", connectionsField)
 		}
+		if f.Required && f.Type == schema.ObjectType && !hasRequired(f.Fields) {
+			bad("is a Required object whose nested fields are all optional, so an absent object is made present and Required can never fire")
+		}
 		if f.Required && f.Default != nil {
 			bad("is Required and has a Default, which can never apply")
 		}
@@ -336,6 +339,22 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		}
 		if f.RejectNumber && f.Type != schema.StringType {
 			bad("RejectNumber applies only to StringType, not %q", f.Type)
+		}
+		switch {
+		case f.Type == schema.ObjectType && len(f.Fields) == 0:
+			bad("is an object with no Fields")
+		case f.Type != schema.ObjectType && len(f.Fields) > 0:
+			bad("has Fields but type %q is not an object", f.Type)
+		case f.Type == schema.ObjectType:
+			out = append(out, fieldProblems(owner+": field "+f.Name, f.Fields)...)
+		}
+		switch {
+		case f.Type == schema.ListType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType)):
+			bad("is a list whose Item is missing or not a string type")
+		case f.Type != schema.ListType && f.Item != nil:
+			bad("has an Item but type %q is not a list", f.Type)
+		case f.Type == schema.ListType:
+			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		}
 		if f.Default != nil {
 			probe := f

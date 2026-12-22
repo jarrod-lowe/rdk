@@ -1,0 +1,63 @@
+// Package bootstrap renders the CloudFormation, parameters, script and README
+// that let a person with admin credentials prepare an AWS account for rdk's
+// pipeline: a shared Terraform state bucket, the GitHub OIDC provider, and a
+// plan role and an apply role for each environment. It does no I/O of its own:
+// it adds files to a repofs.FileSet, so its output is deterministic and
+// independent of the order the environments are given in (DD-1).
+package bootstrap
+
+import "github.com/jarrod-lowe/rdk/internal/naming"
+
+// Resource is the reserved pseudo-resource name under which rdk asks the
+// naming policy for its own names. parse refuses a definition of this name, so
+// the names asked for here share the namespace of resources without a user
+// being able to take it; one that merely collides ("rdk-plan") is reported as
+// a name clash like any other.
+const Resource = "rdk"
+
+// The module-input names the three names are recorded under in the names
+// table. Nothing consumes them as inputs (the roles take them as stack
+// parameters); they are the table's keys.
+const (
+	InputPlanRole  = "plan_role_name"
+	InputApplyRole = "apply_role_name"
+	InputStack     = "stack_name"
+)
+
+// Needs lists the names rdk itself needs in env: the plan role, the apply role
+// and the roles stack. It is a provider beside the kinds rather than a kind: it
+// has no definition, schema or module, and a kind registry entry would let a
+// definition of it be written. Roles are Flat names of at most 64 characters
+// (IAM's limit); a stack name may be 128. The roles live in IAM's account-wide
+// namespace, shared with every other kind's roles, so a clash with a Lambda's
+// execution role is found; the stack is in its account and region's own.
+func Needs(env naming.Environment) ([]naming.Need, error) {
+	role, err := naming.AWS("iam-role", env.Account)
+	if err != nil {
+		return nil, err
+	}
+	stack, err := naming.AWS("cloudformation-stack", env.Account, env.Region)
+	if err != nil {
+		return nil, err
+	}
+	roleShape := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}
+	return []naming.Need{
+		{Input: InputPlanRole, Label: "plan role", Namespace: role, Qualifier: "plan", Shape: roleShape},
+		{Input: InputApplyRole, Label: "apply role", Namespace: role, Qualifier: "apply", Shape: roleShape},
+		{Input: InputStack, Label: "bootstrap stack", Namespace: stack, Qualifier: "bootstrap",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
+	}, nil
+}
+
+// StateBucketName is the shared state bucket's name: <prefix>-<account>-
+// <region>-an, the "-an" marking S3's account regional namespace. The one
+// place the shape is written down; CloudFormation builds the same name from the
+// template's own pseudo-parameters, and a test keeps the two equal.
+func StateBucketName(prefix, account, region string) string {
+	return prefix + "-" + account + "-" + region + "-an"
+}
+
+// ReservedBucketPrefixes are the prefixes S3 does not allow a general purpose
+// bucket name to start with (the bucket naming rules). Its reserved suffixes
+// cannot apply: the state bucket's name always ends "-an".
+var ReservedBucketPrefixes = []string{"xn--", "sthree-", "amzn-s3-demo-"}

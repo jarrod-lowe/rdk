@@ -6,6 +6,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/version"
 	"github.com/spf13/cobra"
@@ -152,7 +153,7 @@ func (a *app) applyCmd() *cobra.Command {
 				brokenLock = info
 				brokeLock = true
 			}
-			res, err := apply.Run(store, version.Version)
+			res, err := apply.RunWithOrigin(store, version.Version, func() (string, bool) { return gitremote.OriginURL(wd) })
 			if err != nil {
 				if brokeLock {
 					// The lock is already gone by the time apply.Run can fail —

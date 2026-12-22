@@ -590,6 +590,12 @@ PRs, each independently valuable and de-risking the next. Proposed order:
    generated variables file per environment. **Step 3 is complete.**
 4. **Deployment:** generated GitHub Actions pipeline (DD-8) + bootstrap path +
    pipeline hooks (DD-10). Now stage→prod with gating works hands-off.
+   **In progress, in two PRs** (spec:
+   `docs/superpowers/specs/2026-12-22-deployment-design.md`). **PR A, bootstrap
+   and remote state, is done** (branch `deployment`): CloudFormation bootstrap
+   per account (DD-15 revised), S3 backend per environment, `repository`,
+   `state` and `reviewers` settings, executable files in the file layer. **PR B,
+   the pipeline and its hooks, is next.**
 5. **Breadth:** DynamoDB, then CloudFront (last — most complex connections:
    origins, behaviors, OAC to S3), each with its connection types.
 6. **Hardening/UX:** full policy precedence + `rdk explain` (DD-7), raw-Terraform
@@ -800,7 +806,14 @@ user's, and apply may not write to or delete it.
 | --- | --- | --- | --- |
 | `rdk/` | the user | yes | definitions; rdk reads them, and seeds `config.yaml` once (DD-3) |
 | `rdk-managed/` | rdk | yes | deleted and wholly regenerated every apply |
-| `.rdk/` | rdk | no | scratch for the materialize swap, and `state/`, where hand-run Terraform keeps its state until the S3 backend (DD-15) replaces it; carries its own `.gitignore` of `*`, so git never sees it |
+| `.rdk/` | rdk | no | scratch for the materialize swap; carries its own `.gitignore` of `*`, so git never sees it |
+
+**Revised 2026-12-22.** `.rdk/state/` is retired: Terraform state lives in S3,
+one state file per environment (DD-15), so `.rdk/` holds only the swap's
+scratch. DD-15's bootstrap files are inside the managed dir, so they are not
+outside files either. The manifest's outside-file machinery is still unwired:
+the first outside file is `.github/workflows/rdk.yml`, and PR B wires it
+(deployment spec).
 
 `.rdk/` earns its place by holding no state that is ever *read back*: `new/` is
 cleared at the start of every apply, and `old/` is cleared whenever a tree is
@@ -808,9 +821,9 @@ about to be renamed onto that name. Neither is ever inspected, parsed, or
 promoted — the contents of a previous run can only be deleted, never trusted.
 That is what lets rdk clear it without validating it first: it is rdk's working
 space, not rdk's memory, and the manifest above remains rdk's only cross-apply
-state. (`.rdk/state/` is the exception in kind, not in rule: it is Terraform's, not
-rdk's. rdk never reads, clears or writes it; apply only refuses to run while
-state sits in `rdk-managed/`, where it would be deleted.) (`old/` is deliberately *not* cleared when the managed dir is absent,
+state. (Terraform's state is not here: it is in the S3 backend from bootstrap
+(DD-15). Apply only refuses to run while state sits in `rdk-managed/`, where it
+would be deleted.) (`old/` is deliberately *not* cleared when the managed dir is absent,
 since the name is not needed then and clearing it would destroy the only local
 copy of the previous tree after a failed publish. Not reading it and not
 needlessly deleting it are different properties; only the first is load-bearing.) It has to be a directory
@@ -865,56 +878,96 @@ Resolves DD-8's chicken-and-egg residual: the state backend and deploy
 credentials must exist before the pipeline can run Terraform, and can't be
 created by that pipeline.
 
-**Decision — rdk generates bootstrap; humans run it.** For each environment,
-`rdk apply` generates a bootstrap Terraform config + README + runner script.
-A human with elevated credentials runs it once per environment. rdk itself
-never calls a cloud API — philosophy rule 2 holds *absolutely*, no scoping
-carve-out needed (the fact that no exception was required is evidence the
-DD-8 split was right).
+**Revised 2026-12-22**, when it was built (spec:
+`docs/superpowers/specs/2026-12-22-deployment-design.md`). Bootstrap is
+CloudFormation, not Terraform; it is per account and region, not per
+environment; and it lives inside the managed dir. What follows is the current
+decision. The original Terraform design is kept at the end of this entry,
+marked superseded.
 
-**Decision — bootstrap stack contents (per environment/account):**
+**Decision — rdk generates bootstrap; a person deploys it, by any means.**
+`rdk apply` generates CloudFormation templates, parameter files, a script and a
+README under `rdk-managed/bootstrap/<account>/`. A person with admin
+credentials for that account deploys them: with the generated `bootstrap.sh`,
+the CloudFormation console, the AWS CLI, or their own stacks and pipelines (the
+README documents each, and the contract rdk relies on). **The repo's pipeline
+never creates or updates a bootstrap stack**: the apply role is denied changing
+the state bucket's policy, and the account stack is shared by every repo in the
+account. rdk itself never calls a cloud API; philosophy rule 2 holds absolutely.
 
-- State bucket — versioned, encrypted, public-access-blocked, native S3
-  lockfile locking (modern Terraform/OpenTofu; no DynamoDB lock table).
-- GitHub OIDC identity provider (one per account).
-- **Two roles, not one**: a read-only **plan role** (assumed by PRs for
-  `terraform plan`) and a write **apply role** (assumed on merge), trust
-  policies scoped to repo + branch/environment OIDC claims. Matches DD-8's
-  plan-on-PR / apply-on-merge split and keeps PR-triggered code away from
-  write credentials.
+**Decision — two kinds of stack.**
 
-**Decision — self-hosting state.** The bootstrap stack's state lives in the
-bucket it creates: generated script runs the standard dance
-(`init -backend=false` → `apply` → `init -migrate-state`). After migration
-nothing persists locally; re-runs are plain `init && apply`, idempotent.
+- **Account stack**, one per account and region, shared by every repo there and
+  named by the prefix (`rdk-terraform-state`), so no repo's naming policy owns
+  it. It holds the **state bucket**, in S3's account regional namespace and
+  named `<prefix>-<account>-<region>-an` (only that account can create the
+  name), and the **GitHub OIDC provider**, created only when the account has
+  none (`CreateOIDCProvider`). Both are `DeletionPolicy: Retain`, and the stack
+  has termination protection. The bucket is versioned, encrypted,
+  public-access-blocked and TLS-only, with noncurrent versions expiring; locking
+  is the native S3 lockfile (no DynamoDB table).
+- **Roles stack**, one per environment, named by the naming policy (the
+  reserved resource name `rdk`, so no definition may take it). It holds a
+  read-only **plan role** (trusted for `pull_request`) and a write **apply
+  role** (trusted for the GitHub environment), each trusting the configured
+  repository only. This keeps PR-triggered code away from write credentials,
+  matching DD-8's plan-on-PR / apply-on-merge split.
+  rdk assumes a project name is unique within an account (two repos with the
+  same project and environment would share the stack and the state path).
+  `bootstrap.sh` refuses a roles stack deployed for another `Repository`, and
+  `rdk apply` warns when `repository` differs from `origin`.
 
-**Decision — location.** Bootstrap dirs live **outside the managed dir**
-(inside it, an intervening `rdk apply` would wipe transient local state
-mid-dance and orphan the bucket). They are DD-14 manifest-tracked; Terraform
-artifacts (`.terraform/`, state backups) are excluded via DD-14's
-per-directory `.gitignore` mechanism and are neither rdk-owned nor committed.
+**Decision — state profiles.** The bucket's configuration is a named, versioned
+profile recorded on the bucket as the tag `rdk:state-profile = <name>@<version>`
+(today `standard@1`). Versions only go up; an older rdk accepts a newer bucket
+and never downgrades it; a different profile name is an error. The whole
+account template is pinned per version (a test fails if the template changes
+without a version bump), because the tag is all an older rdk can read of what
+was deployed.
 
-**Decision — failure UX.** The generated pipeline detects the
-un-bootstrapped case (assume-role failure) and emits a rule-11 error naming
-the environment and pointing at that environment's bootstrap README — not a
-raw AWS error.
+**Decision — guardrails, not boundaries.** The apply role is broad
+(`AdministratorAccess`) minus a few denials: the state bucket and its policy,
+rdk's own two roles, and the OIDC provider. A bucket policy keyed on the
+principal's `rdk:project` and `rdk:environment` tags stops one project or
+environment writing another's state. These stop mistakes; they are not a
+boundary against a repo that can run arbitrary code as an administrator, and
+the READMEs say so.
+
+**Decision — location.** Inside the managed dir, regenerated like everything
+else. CloudFormation keeps its state in AWS, so nothing local needs protecting
+and no outside file is justified (rule 12).
+
+**Decision — failure UX.** Unchanged: the generated pipeline detects the
+un-bootstrapped case (assume-role failure) and emits a rule-11 error naming the
+environment and pointing at that account's bootstrap README, not a raw AWS
+error. PR B's read-only state job also reports bootstrap stacks that are out of
+date, and never updates them.
 
 **Residual risk / still open.**
 
 - **Deploy-role breadth.** v1: a broad deploy policy (documented as such).
-  Future: rdk *knows* the resource kinds in use and could generate a
-  narrower per-repo policy — but kind additions would then require
-  re-bootstrap; defer, note in generated README.
+  Narrowing per kind, and tag conditions, are in `backlog.md`.
 - **GitHub repo settings are not file-expressible.** Environment protection
   rules / required reviewers (DD-8's prod gate) live in repo settings, not
-  files. Same pattern applies — generate a `gh` CLI script or manual
-  checklist in the bootstrap README; rdk still never calls the API itself.
-  Needs a decision on script vs checklist.
-- **Bootstrap module evolution.** rdk upgrades that change the bootstrap
-  stack hit existing environments; `moved`-block discipline (DD-2) and the
-  idempotent re-run path must cover it; evolution golden tests apply.
+  files. Decided in the deployment spec: a generated `gh` script a person runs
+  (PR B); rdk still never calls the API itself.
+- **Bootstrap evolution.** Settled by state profiles (above): a newer rdk's
+  account template raises the profile version and a person redeploys; the
+  pipeline only reports it.
 - Multi-account provisioning tooling (Control Tower, org factories) is out
   of scope: rdk assumes the account exists and credentials reach it.
+
+**Superseded (original, 2026-08): per-environment Terraform bootstrap.**
+Kept for the history. For each environment, `rdk apply` would generate a
+bootstrap Terraform config, README and runner script, run once per environment
+by a human. It would create a state bucket (versioned, encrypted, native
+lockfile), one GitHub OIDC provider per account, and a read-only plan role and a
+write apply role. The bootstrap's own state would live in the bucket it created
+(`init -backend=false`, `apply`, `init -migrate-state`), and its directories
+would sit outside the managed dir (DD-14 manifest-tracked), because an
+intervening `rdk apply` would have wiped the transient local state mid-dance.
+CloudFormation made the dance, the outside files and the per-environment
+buckets unnecessary.
 
 ## DD-16 — External policy sets: vendored, semver-tagged, never fetched at apply
 

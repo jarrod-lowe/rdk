@@ -2,3 +2,4 @@
 # Docs: run 'rdk apply' after editing anything in this directory.
 kind: config
 name: my-project # project name: up to 20 lowercase letters, digits and dashes, starting with a letter
+# repository: owner/name # the GitHub repository that deploys this project; needed once you define an environment. rdk init fills it in when origin is a GitHub remote

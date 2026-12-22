@@ -20,6 +20,11 @@ import (
 type Mem struct {
 	files map[string][]byte // repo-relative path -> content
 
+	// executable records which files osStore would have written 0o755. Only
+	// files written by Materialize or Seed have an entry; anything planted
+	// directly in files reads as an ordinary 0o644 file.
+	executable map[string]bool
+
 	// lockHeld and lockID mirror osStore's: they record whether this Mem
 	// value itself acquired the transaction lock, so ReleaseLock never
 	// removes one it didn't grant. No mutex — Mem is single-goroutine test
@@ -48,10 +53,21 @@ type Mem struct {
 var _ Store = (*Mem)(nil)
 
 // NewMem returns an empty in-memory Store.
-func NewMem() *Mem { return &Mem{files: map[string][]byte{}} }
+func NewMem() *Mem { return &Mem{files: map[string][]byte{}, executable: map[string]bool{}} }
 
 // Files exposes the backing map for test assertions.
 func (m *Mem) Files() map[string][]byte { return m.files }
+
+// Mode reports the permission bits osStore would ask for (before the process
+// umask, which Mem does not model) for name, and
+// whether the file exists, for test assertions. Windows is not a target, so
+// only the two POSIX modes rdk writes are modelled (see modeFor).
+func (m *Mem) Mode(name string) (fs.FileMode, bool) {
+	if _, ok := m.files[name]; !ok {
+		return 0, false
+	}
+	return modeFor(m.executable[name]), true
+}
 
 func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	// Mem must reject exactly what osStore rejects, or a component test could
@@ -127,7 +143,7 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	// tree changes, so a failing seed leaves it untouched. See store.go for
 	// why it sits here.
 	for _, p := range set.sortedSeeds() {
-		if err := m.seedOne(p, set.seedBytes(p)); err != nil {
+		if err := m.seedOne(p, set.seedBytes(p), set.isSeedExecutable(AtRepoRoot(p))); err != nil {
 			return &seedPathError{path: p, err: err}
 		}
 	}
@@ -141,10 +157,13 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	for p := range m.files {
 		if strings.HasPrefix(p, prefix) {
 			delete(m.files, p)
+			delete(m.executable, p)
 		}
 	}
 	for _, p := range set.sortedPaths() {
-		m.files[path.Join(managedDir, p)] = append([]byte(nil), set.managedBytes(p)...)
+		full := path.Join(managedDir, p)
+		m.files[full] = append([]byte(nil), set.managedBytes(p)...)
+		m.executable[full] = set.isExecutable(Managed(p))
 	}
 	return nil
 }
@@ -370,7 +389,7 @@ func (m *Mem) BreakLock(id string) (LockInfo, error) {
 // return means it never runs, so there is no truncated state for Mem to
 // produce or guard against.
 func (m *Mem) Seed(name string, data []byte) error {
-	return m.seedOne(name, data)
+	return m.seedOne(name, data, false)
 }
 
 // seedOne mirrors osStore.seedOne: the one place Mem decides what creating a
@@ -380,7 +399,7 @@ func (m *Mem) Seed(name string, data []byte) error {
 // would have to be (ErrUnsafePath, as checkPathComponents reports it) and a
 // directory — a path that other files live under — at the target
 // (ErrSeedTarget).
-func (m *Mem) seedOne(name string, data []byte) error {
+func (m *Mem) seedOne(name string, data []byte, executable bool) error {
 	parts := strings.Split(name, "/")
 	for i := 1; i < len(parts); i++ {
 		parent := strings.Join(parts[:i], "/")
@@ -402,6 +421,7 @@ func (m *Mem) seedOne(name string, data []byte) error {
 		}
 	}
 	m.files[name] = append([]byte(nil), data...)
+	m.executable[name] = executable
 	return nil
 }
 

@@ -10,19 +10,14 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// StateDir is where the generated Terraform keeps its state until the S3
-// backend from bootstrap replaces it (DD-15). It is outside ManagedDir, which
-// every apply replaces, and under .rdk/, which git never sees.
-const StateDir = ".rdk/state"
-
 // terraformDir is the generated root, where Terraform is run by hand.
 var terraformDir = pathpkg.Join(ManagedDir, "terraform")
 
 // stateInManagedDir refuses an apply that would delete Terraform state. State
 // under rdk-managed/terraform/ (the default file, its backup or the workspace
-// directory) was made by a run that did not use the generated local backend;
+// directory) was made by a run that did not use the generated S3 backend;
 // replacing the managed dir would silently destroy it, so rdk stops and says
-// how to move it. It returns nil when there is none.
+// where state belongs. It returns nil when there is none.
 func stateInManagedDir(store repofs.Store) error {
 	entries, err := store.ReadDir(terraformDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -37,15 +32,10 @@ func stateInManagedDir(store repofs.Store) error {
 		})
 	}
 	var found []string
-	var moves []string
 	for _, e := range entries {
 		switch {
-		case e.Name == "terraform.tfstate" && !e.IsDir:
-			moves = append(moves, "mv "+terraformDir+"/terraform.tfstate "+StateDir+"/default.tfstate")
-		case e.Name == "terraform.tfstate.backup" && !e.IsDir:
-			moves = append(moves, "mv "+terraformDir+"/terraform.tfstate.backup "+StateDir+"/default.tfstate.backup")
+		case (e.Name == "terraform.tfstate" || e.Name == "terraform.tfstate.backup") && !e.IsDir:
 		case e.Name == "terraform.tfstate.d" && e.IsDir:
-			moves = append(moves, "mv "+terraformDir+"/terraform.tfstate.d/* "+StateDir+"/")
 		default:
 			continue
 		}
@@ -58,7 +48,7 @@ func stateInManagedDir(store repofs.Store) error {
 		Code:    diag.CodeStateInManagedDir,
 		File:    found[0],
 		Summary: "Terraform state is in " + ManagedDir + "/, which every apply replaces, so applying would delete it (found: " + strings.Join(found, ", ") + ")",
-		Hint: "move it out first, then re-run rdk apply and terraform init: mkdir -p " + StateDir + " && " + strings.Join(moves, " && ") +
-			"; the generated Terraform keeps its state in " + StateDir + "/",
+		Hint: "move it outside " + ManagedDir + "/ first (rdk never deletes state), then re-run rdk apply. " +
+			"The generated Terraform keeps its state in the S3 backend that bootstrap creates; see Deploying by hand in " + ManagedDir + "/README.md",
 	})
 }

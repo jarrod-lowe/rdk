@@ -106,6 +106,13 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		if _, present := attrs[f.Name]; !present && f.Default != nil {
 			attrs[f.Name] = f.Default
 		}
+		// An absent object is present with its nested defaults applied, so a
+		// kind reads state.prefix without caring whether the author wrote the
+		// block. Not when a nested field is required: there is nothing valid
+		// to invent, and an absent optional object is simply absent.
+		if _, present := attrs[f.Name]; !present && f.Type == schema.ObjectType && !hasRequired(f.Fields) {
+			attrs[f.Name] = map[string]any{}
+		}
 		// The qualified name is what diagnostics and the per-type checks
 		// print; f is a copy, so the schema is untouched.
 		orig := f.Name
@@ -145,6 +152,28 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 			if err := checkString(file, f, v); err != nil {
 				return nil, err
 			}
+		case schema.ObjectType:
+			m, ok := v.(map[string]any)
+			if !ok {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeFieldNotObject,
+					File:    file,
+					Field:   f.Name,
+					Summary: fmt.Sprintf("field %q must be a mapping, got %s", f.Name, yamlType(v)),
+					Hint:    "example: " + f.Example,
+				})
+			}
+			nested, err := checkFields(file, f.Name, fmt.Sprintf("field %q", f.Name), f.Fields, m, "")
+			if err != nil {
+				return nil, err
+			}
+			attrs[orig] = nested
+		case schema.ListType:
+			items, err := checkList(file, f, v)
+			if err != nil {
+				return nil, err
+			}
+			attrs[orig] = items
 		default:
 			return nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeInternal,
@@ -156,6 +185,79 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		}
 	}
 	return attrs, nil
+}
+
+// hasRequired reports whether any of fields must be given.
+func hasRequired(fields []schema.Field) bool {
+	for _, f := range fields {
+		if f.Required {
+			return true
+		}
+	}
+	return false
+}
+
+// checkList validates a ListType value: a sequence whose every item follows
+// the field's Item rules. Items are named by position (reviewers[1]) so the
+// diagnostic points at the one to fix. Only string-like items exist, so the
+// result is a []string; a kind that declares anything else (or no Item) has
+// made a mistake the author cannot fix, reported as internal.
+func checkList(file string, f schema.Field, v any) ([]string, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldNotList,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q must be a list, got %s", f.Name, yamlType(v)),
+			Hint:    "example: " + f.Example,
+		})
+	}
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType) {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("list field %q has no usable item description", f.Name),
+			Hint:    "this is an rdk bug: report it",
+		})
+	}
+	if f.MaxItems > 0 && len(list) > f.MaxItems {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeListTooLong,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q has %d items; the limit is %d", f.Name, len(list), f.MaxItems),
+			Hint:    "shorten it",
+		})
+	}
+	out := make([]string, 0, len(list))
+	seen := map[string]int{}
+	for i, item := range list {
+		it := *f.Item
+		it.Name = fmt.Sprintf("%s[%d]", f.Name, i)
+		if it.Example == "" {
+			it.Example = f.Example
+		}
+		if err := checkString(file, it, item); err != nil {
+			return nil, err
+		}
+		s := item.(string)
+		if f.Unique {
+			if first, dup := seen[s]; dup {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeListDuplicate,
+					File:    file,
+					Field:   it.Name,
+					Summary: fmt.Sprintf("field %q repeats %q, already given as %s[%d]", it.Name, s, f.Name, first),
+					Hint:    "remove the repeat",
+				})
+			}
+			seen[s] = i
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // checkString applies the string and identifier rules to a StringType or

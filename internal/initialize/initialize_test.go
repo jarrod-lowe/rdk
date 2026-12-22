@@ -1,6 +1,7 @@
 package initialize
 
 import (
+	"fmt"
 	"go/version"
 
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitremote"
+	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -609,7 +612,7 @@ func TestInitSeedsTheProjectNameFromTheDirectory(t *testing.T) {
 }
 
 func TestSeedConfigIsRenderedWithTheName(t *testing.T) {
-	got, err := renderSeedConfig(seedConfig, "my-repo")
+	got, err := renderSeedConfig(seedConfig, "my-repo", "")
 	if err != nil || !strings.Contains(got, "\nname: my-repo ") {
 		t.Fatalf("renderSeedConfig = %q, %v", got, err)
 	}
@@ -619,9 +622,132 @@ func TestSeedConfigIsRenderedWithTheName(t *testing.T) {
 }
 
 func TestSeedConfigWithoutThePlaceholderFailsLoudly(t *testing.T) {
-	_, err := renderSeedConfig("kind: config\nname: something-else\n", "my-repo")
+	_, err := renderSeedConfig("kind: config\nname: something-else\n", "my-repo", "")
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeInternal {
 		t.Fatalf("err = %v, want an internal diagnostic", err)
+	}
+}
+
+func TestRepositoryFromRemote(t *testing.T) {
+	cases := map[string]string{
+		"git@github.com:acme-org/acme.git":                     "acme-org/acme",
+		"git@github.com:acme-org/acme":                         "acme-org/acme",
+		"ssh://git@github.com/acme-org/acme.git":               "acme-org/acme",
+		"ssh://git@github.com:22/acme-org/acme":                "acme-org/acme",
+		"https://github.com/acme-org/acme.git":                 "acme-org/acme",
+		"https://github.com/acme-org/acme":                     "acme-org/acme",
+		"https://github.com/acme-org/acme/":                    "acme-org/acme",
+		"https://user:tok3n@github.com/acme-org/acme.git":      "acme-org/acme",
+		"https://tok3n@github.com/acme-org/acme":               "acme-org/acme",
+		"https://GitHub.com/Acme-Org/Acme.Repo.git":            "Acme-Org/Acme.Repo",
+		"https://github.com/acme-org/my.repo_1":                "acme-org/my.repo_1",
+		"https://github.com/o/.github":                         "o/.github",
+		"git@github.com:o/.github.git":                         "o/.github",
+		"ssh://git@github.com/o/.github.git":                   "o/.github",
+		"https://github.com:443/o/r.git/":                      "o/r",
+		"https://github.com/o/..x":                             "o/..x",
+		"https://github.com/o/.":                               "",
+		"https://github.com/o/..":                              "",
+		"https://github.com/o/.git":                            "",
+		"https://github.com/o//r":                              "",
+		"https://xgithub.com/o/r":                              "",
+		"https://github.com.evil.com/o/r":                      "",
+		"https://github.com@evil.com/o/r":                      "",
+		"https://u:p@evil.com/github.com/r":                    "",
+		"https://gitlab.com/acme-org/acme.git":                 "",
+		"git@gitlab.com:acme-org/acme.git":                     "",
+		"https://github.example.com/acme-org/acme":             "",
+		"https://github.com/acme-org":                          "",
+		"https://github.com/acme-org/acme/extra":               "",
+		"https://github.com/-bad-/acme":                        "",
+		"https://github.com/" + strings.Repeat("a", 40) + "/x": "",
+		"file:///tmp/github.com/a/b":                           "",
+		"/srv/git/acme.git":                                    "",
+		"":                                                     "",
+		"https://user:tok3n@github.com":                        "",
+	}
+	for raw, want := range cases {
+		got, ok := gitremote.Repository(raw)
+		if got != want || ok != (want != "") {
+			t.Errorf("gitremote.Repository(%q) = %q, %v, want %q", strings.ReplaceAll(raw, "tok3n", "<secret>"), got, ok, want)
+		}
+	}
+}
+
+func TestInitSeedsTheRepositoryFromAGitHubRemote(t *testing.T) {
+	dir := t.TempDir()
+	gitIn(t, dir, "init")
+	gitIn(t, dir, "remote", "add", "origin", "https://user:s3cret@github.com/acme-org/acme.git")
+	res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
+	if !strings.Contains(string(cfg), "\nrepository: acme-org/acme") {
+		t.Errorf("config.yaml = %q, want the repository set", cfg)
+	}
+	if res.Repository != "acme-org/acme" {
+		t.Errorf("Repository = %q", res.Repository)
+	}
+	if strings.Contains(string(cfg), "s3cret") || strings.Contains(fmt.Sprintf("%+v", res), "s3cret") {
+		t.Error("credentials leaked")
+	}
+	// What was seeded must be a config the real kind accepts.
+	checkSeededConfigParses(t, string(cfg))
+}
+
+func TestInitLeavesTheRepositoryCommentedOutWithoutAGitHubRemote(t *testing.T) {
+	for label, remote := range map[string]string{"no remote": "", "gitlab": "https://u:s3cret@gitlab.com/acme/acme.git", "local": "file:///tmp/x"} {
+		t.Run(label, func(t *testing.T) {
+			dir := t.TempDir()
+			gitIn(t, dir, "init")
+			if remote != "" {
+				gitIn(t, dir, "remote", "add", "origin", remote)
+			}
+			res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1"})
+			if err != nil {
+				t.Fatalf("a remote that is not GitHub must not fail init: %v", err)
+			}
+			cfg, _ := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
+			if strings.Contains(string(cfg), "\nrepository:") {
+				t.Errorf("repository set: %q", cfg)
+			}
+			if !strings.Contains(string(cfg), "# repository: ") {
+				t.Errorf("no commented-out example: %q", cfg)
+			}
+			if res.Repository != "" {
+				t.Errorf("Repository = %q", res.Repository)
+			}
+			if strings.Contains(string(cfg), "s3cret") || strings.Contains(fmt.Sprintf("%+v", res), "s3cret") {
+				t.Error("credentials leaked")
+			}
+			checkSeededConfigParses(t, string(cfg))
+		})
+	}
+}
+
+func TestRenderSeedConfigRepository(t *testing.T) {
+	got, err := renderSeedConfig(seedConfig, "p", "o/n")
+	if err != nil || !strings.Contains(got, "\nrepository: o/n") || strings.Contains(got, "# repository: owner/name\n") {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	// An existing config is never rewritten, but a template that lost its
+	// placeholder is an rdk bug whichever way it is rendered.
+	_, err = renderSeedConfig("kind: config\nname: my-project\n", "p", "o/n")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeInternal {
+		t.Fatalf("err = %v, want an internal diagnostic", err)
+	}
+}
+
+func checkSeededConfigParses(t *testing.T, cfg string) {
+	t.Helper()
+	m := repofs.NewMem()
+	if err := m.Seed("rdk/config.yaml", []byte(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parse.Dir(m, "rdk"); err != nil {
+		t.Errorf("seeded config does not parse: %v\n%s", err, cfg)
 	}
 }

@@ -51,6 +51,10 @@ func (a *app) initCmd() *cobra.Command {
 			if res.ProjectNameDiffers {
 				summary += fmt.Sprintf(" (project name %q, made from the directory name: names are lowercase letters, digits and dashes)", res.ProjectName)
 			}
+			// Only the validated owner/name, never the remote URL it came from.
+			if res.Repository != "" {
+				summary += fmt.Sprintf(" (repository %s, from origin)", res.Repository)
+			}
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeInitComplete,
 				Summary: summary,

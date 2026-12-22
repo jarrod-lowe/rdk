@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,40 @@ func readTree(t *testing.T, root string) map[string]string {
 	return tree
 }
 
+// executableFiles lists, sorted, the files under root with an executable bit
+// set. git records exactly this one bit (100755 versus 100644), so it is the
+// only mode a want/ tree can carry, and it is compared alongside the content:
+// a script that generates without its bit passes nothing and fails only when
+// someone runs it. A want/ file's bit is the expected output: -update writes
+// it from the generated tree (writeTree), and a plain checkout restores it
+// from git. Windows is not a target, so the permission bits are meaningful.
+func executableFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var exe []string
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		return nil // a case with no want-seeds promises no seeds
+	}
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o111 != 0 {
+			rel, _ := filepath.Rel(root, p)
+			exe = append(exe, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(exe)
+	return exe
+}
+
 func copyDir(t *testing.T, src, dst string) {
 	t.Helper()
 	for rel, content := range readTree(t, src) {
@@ -73,7 +109,9 @@ func seedTree(t *testing.T, work string) map[string]string {
 }
 
 // writeTree replaces dir with the given files; it removes dir when there are none.
-func writeTree(t *testing.T, dir string, tree map[string]string) {
+// Files named in executable are written 0o755, the rest 0o644, so that -update
+// records the executable bit that git will then track.
+func writeTree(t *testing.T, dir string, tree map[string]string, executable []string) {
 	t.Helper()
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
@@ -83,7 +121,15 @@ func writeTree(t *testing.T, dir string, tree map[string]string) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		mode := os.FileMode(0o644)
+		if slices.Contains(executable, rel) {
+			mode = 0o755
+		}
+		if err := os.WriteFile(p, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+		// WriteFile's mode is masked by the umask; the bit must be exact.
+		if err := os.Chmod(p, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,20 +171,25 @@ func TestGolden(t *testing.T) {
 				t.Fatalf("apply: %v", err)
 			}
 			got := readTree(t, filepath.Join(work, apply.ManagedDir))
+			gotExec := executableFiles(t, filepath.Join(work, apply.ManagedDir))
 
 			gotSeeds := seedTree(t, work)
+			gotSeedsExec := seedExecutables(t, work, gotSeeds)
 
 			wantDir := filepath.Join(caseDir, "want")
 			wantSeedsDir := filepath.Join(caseDir, "want-seeds")
 			if *update {
-				writeTree(t, wantDir, got)
-				writeTree(t, wantSeedsDir, gotSeeds)
+				writeTree(t, wantDir, got, gotExec)
+				writeTree(t, wantSeedsDir, gotSeeds, gotSeedsExec)
 				t.Logf("updated %s and %s", wantDir, wantSeedsDir)
 				return
 			}
 			want := readTree(t, wantDir)
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("generated tree differs from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
+			}
+			if diff := cmp.Diff(executableFiles(t, wantDir), gotExec); diff != "" {
+				t.Errorf("executable files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 			// No want-seeds directory means the case promises to seed nothing.
 			wantSeeds := map[string]string{}
@@ -147,6 +198,9 @@ func TestGolden(t *testing.T) {
 			}
 			if diff := cmp.Diff(wantSeeds, gotSeeds); diff != "" {
 				t.Errorf("seeded files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
+			}
+			if diff := cmp.Diff(executableFiles(t, wantSeedsDir), gotSeedsExec); diff != "" {
+				t.Errorf("executable seeds differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 
 			// Idempotence (DD-1): applying again must change nothing, seeds
@@ -157,6 +211,9 @@ func TestGolden(t *testing.T) {
 			again := readTree(t, filepath.Join(work, apply.ManagedDir))
 			if diff := cmp.Diff(got, again); diff != "" {
 				t.Errorf("apply is not idempotent (-first +second):\n%s", diff)
+			}
+			if diff := cmp.Diff(gotExec, executableFiles(t, filepath.Join(work, apply.ManagedDir))); diff != "" {
+				t.Errorf("a second apply changed the executable files (-first +second):\n%s", diff)
 			}
 			if diff := cmp.Diff(gotSeeds, seedTree(t, work)); diff != "" {
 				t.Errorf("a second apply changed the seeds (-first +second):\n%s", diff)
@@ -178,6 +235,67 @@ func TestGolden(t *testing.T) {
 				break // one is enough: every seed goes through the same create-once path
 			}
 		})
+	}
+}
+
+// seedExecutables is executableFiles for the seeded files only, which are
+// mixed into work with the definitions and rdk's own directories.
+func seedExecutables(t *testing.T, work string, seeds map[string]string) []string {
+	t.Helper()
+	var exe []string
+	for _, rel := range executableFiles(t, work) {
+		if _, ok := seeds[rel]; ok {
+			exe = append(exe, rel)
+		}
+	}
+	return exe
+}
+
+// TestGoldenComparesTheExecutableBit shows that the want/ comparison notices a
+// mode mismatch, and that -update's writer records the bit it reads back. No
+// golden case generates an executable yet, so the real Store writes one here
+// and a want tree is built by hand.
+func TestGoldenComparesTheExecutableBit(t *testing.T) {
+	work := t.TempDir()
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := repofs.NewFileSet()
+	if err := set.Executable(repofs.Managed("bootstrap/run.sh"), []byte("#!/bin/sh\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Bytes(repofs.Managed("README.md"), []byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Materialize(apply.ManagedDir, set); err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(work, apply.ManagedDir)
+	got := readTree(t, managed)
+	gotExec := executableFiles(t, managed)
+	if want := []string{"bootstrap/run.sh"}; !slices.Equal(gotExec, want) {
+		t.Fatalf("generated executables = %v, want %v", gotExec, want)
+	}
+
+	// What -update writes is what the comparison then accepts.
+	updated := filepath.Join(t.TempDir(), "want")
+	writeTree(t, updated, got, gotExec)
+	if diff := cmp.Diff(executableFiles(t, updated), gotExec); diff != "" {
+		t.Errorf("-update's tree does not carry the bit back (-want +got):\n%s", diff)
+	}
+
+	// A want tree whose bit differs (a script committed as 100644) is a
+	// failure, and so is the reverse.
+	stale := filepath.Join(t.TempDir(), "want")
+	writeTree(t, stale, got, nil)
+	if cmp.Diff(executableFiles(t, stale), gotExec) == "" {
+		t.Error("a want tree lacking the executable bit compared equal")
+	}
+	extra := filepath.Join(t.TempDir(), "want")
+	writeTree(t, extra, got, []string{"bootstrap/run.sh", "README.md"})
+	if cmp.Diff(executableFiles(t, extra), gotExec) == "" {
+		t.Error("a want tree with an extra executable bit compared equal")
 	}
 }
 
@@ -464,8 +582,8 @@ func TestGoldenNamesMatchVariablesFiles(t *testing.T) {
 			refs := map[string]bool{}
 			collectNameRefs(main, refs)
 			for p, content := range tree {
-				if !strings.HasPrefix(p, "environments/") {
-					continue
+				if !strings.HasPrefix(p, "environments/") || !strings.HasSuffix(p, ".tfvars.json") {
+					continue // the .s3.tfbackend files hold no names
 				}
 				checkedFiles++
 				var f struct {

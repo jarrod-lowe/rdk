@@ -120,6 +120,17 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 - stage
   - bucket: ` + "`demo-stage-photos-123456789012`" + `
 
+### rdk
+
+- dev
+  - plan role: ` + "`demo-dev-rdk-plan`" + `
+  - apply role: ` + "`demo-dev-rdk-apply`" + `
+  - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
+- stage
+  - plan role: ` + "`demo-stage-rdk-plan`" + `
+  - apply role: ` + "`demo-stage-rdk-apply`" + `
+  - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
+
 ### thumbnailer
 
 - dev
@@ -131,29 +142,52 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
   - execution role: ` + "`demo-stage-thumbnailer`" + `
   - log group: ` + "`/demo/stage/thumbnailer`" + `
 
+## Bootstrap
+
+Each account needs the shared Terraform state bucket and the deployment roles
+before anything can deploy to it. They are CloudFormation stacks, generated
+here and deployed by someone with administrator access to the account, once,
+from a reviewed branch. The pipeline never creates or updates them: it only
+reads them, and says when they are out of date. Each account's README gives the
+templates, the parameters and the order, and four ways to deploy them: its
+` + "`bootstrap.sh`" + `, the CloudFormation console, the AWS CLI, or your own stacks and
+pipelines:
+
+- ` + "`rdk-managed/bootstrap/123456789012/README.md`" + `
+
+The limits it sets are guardrails against mistakes, not security boundaries:
+a role with administrator access can create another role they do not bind, and
+the plan role's ` + "`ReadOnlyAccess`" + ` can read every bucket in the account,
+including other projects' state. Environments sharing an account are kept apart
+in the state bucket by its policy.
+
 ## Deploying by hand
 
 Until the generated pipeline exists, deploy each environment yourself from
 ` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
 credentials for that environment's account: the provider refuses any other.
 
-Terraform keeps its state under ` + "`.rdk/state/`" + ` at the repository root, outside
-` + "`rdk-managed/`" + ` (so ` + "`rdk apply`" + ` never deletes it) and out of git. Each environment
-is a workspace named for it, and the plan fails in any other. An S3 backend
-replaces this once bootstrap exists.
+Terraform keeps its state in the account's shared S3 bucket, which bootstrap
+creates: deploy each account's stacks first (see Bootstrap above; its files are
+in ` + "`rdk-managed/bootstrap/<account>/`" + `). Each environment's
+` + "`environments/<environment>.s3.tfbackend`" + ` names the bucket, and state is stored
+at ` + "`<project>/<environment>/terraform.tfstate`" + `, locked by a ` + "`.tflock`" + ` object
+beside it. Each environment is a workspace named for it, and the plan fails in
+any other, including ` + "`default`" + `.
 
 Run ` + "`terraform init`" + ` again after every ` + "`rdk apply`" + `: it replaces
 ` + "`rdk-managed/`" + `, including Terraform's ` + "`.terraform`" + ` directory and the
-workspace it had selected.
+workspace it had selected. Initialise with the environment's backend file, and
+` + "`-reconfigure`" + ` so switching environment does not try to migrate state.
 
 ` + "```sh" + `
-terraform init
-
 # dev
+terraform init -backend-config=environments/dev.s3.tfbackend -reconfigure
 terraform workspace select -or-create dev
 terraform apply -var-file=environments/dev.tfvars.json
 
 # stage
+terraform init -backend-config=environments/stage.s3.tfbackend -reconfigure
 terraform workspace select -or-create stage
 terraform apply -var-file=environments/stage.tfvars.json
 ` + "```" + `
@@ -171,11 +205,14 @@ terraform apply -var-file=environments/stage.tfvars.json
 // has a name.
 func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	defs := []parse.Definition{
-		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
 		envDef("dev", "development"),
 	}
-	got := readmeFor(t, defs, naming.Table{})
-	if !strings.Contains(got, "### dev\n") || strings.Contains(got, "## Physical names") {
+	var table naming.Table
+	rdkNames(&table, "dev")
+	got := readmeFor(t, defs, table)
+	// Only rdk's own names: no resource section but rdk's.
+	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
 		t.Errorf("README:\n%s", got)
 	}
 	if !strings.Contains(got, "terraform workspace select -or-create dev") || strings.Contains(got, "No environment is defined") {

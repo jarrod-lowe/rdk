@@ -62,6 +62,10 @@ func TestEnvironmentFieldRules(t *testing.T) {
 		// Contains 8 and 9, so YAML does not read it as a number and it
 		// arrives as the string it was meant to be.
 		{"account leading zero not octal", `account: "123456789012"`, "account: 012345678901", "", ""},
+		{"reviewer number", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [12345]", diag.CodeNumberNotString, "quotes"},
+		{"reviewer repeated", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [alice, bob, alice]", diag.CodeListDuplicate, "alice"},
+		{"too many reviewers", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [a, b, c, d, e, f, g]", diag.CodeListTooLong, "limit is 6"},
+		{"six reviewers", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [a, b, c, d, e, f]", "", ""},
 		{"missing description", "description: Pre-production\n", "", diag.CodeMissingField, "description"},
 		{"connections", "region:", "connections:\n  x: [{}]\nregion:", diag.CodeConnectionsNotAccepted, "does not accept connections"},
 	}

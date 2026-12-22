@@ -1,0 +1,6 @@
+bucket               = "rdk-terraform-state-123456789012-ap-southeast-2-an"
+region               = "ap-southeast-2"
+key                  = "terraform.tfstate"
+workspace_key_prefix = "demo"
+use_lockfile         = true
+encrypt              = true

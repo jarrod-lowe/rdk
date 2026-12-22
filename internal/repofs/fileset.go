@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"path"
 	"sort"
 	"strings"
@@ -92,11 +93,22 @@ type FileSet struct {
 	// would make "is this repo-root entry rdk's or the user's?" depend on
 	// which caller added it.
 	seeds map[Path][]byte
+
+	// executable and seedExecutable record which content entries and which
+	// seeds are written 0o755. They are separate maps because content and
+	// seeds are separate namespaces that may come to share a Path (a repo-root
+	// outside file and a seed at the same place): one flag per path would let
+	// one's bit leak onto, or be cleared from, the other, with nothing but
+	// checkNoOutsideEntries keeping them apart. Each is a flag per path, not a
+	// mode, so no caller can ask for an odd permission: rdk writes exactly two
+	// shapes of file, and the Store owns both.
+	executable     map[Path]bool
+	seedExecutable map[Path]bool
 }
 
 // NewFileSet returns an empty FileSet.
 func NewFileSet() *FileSet {
-	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}}
+	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{}}
 }
 
 // Bytes adds a file from raw bytes. The constructors that build p (Managed,
@@ -107,6 +119,21 @@ func (s *FileSet) Bytes(p Path, data []byte) error {
 		return err
 	}
 	s.content[p] = data
+	delete(s.executable, p)
+	return nil
+}
+
+// Executable adds a file like Bytes and marks it executable (0o755). It is a
+// separate method rather than a flag on Bytes so that the mode is a word
+// someone typed at the call site: a plain Bytes call can never become
+// executable by accident, and an executable one cannot lose the bit by an
+// argument being left at its default. Scripts need this because git records
+// the bit and a script that is not executable fails only when someone runs it.
+func (s *FileSet) Executable(p Path, data []byte) error {
+	if err := s.Bytes(p, data); err != nil {
+		return err
+	}
+	s.executable[p] = true
 	return nil
 }
 
@@ -125,6 +152,7 @@ func (s *FileSet) JSON(p Path, v any) error {
 		return err
 	}
 	s.content[p] = buf.Bytes()
+	delete(s.executable, p)
 	return nil
 }
 
@@ -151,7 +179,45 @@ func (s *FileSet) Seed(p Path, data []byte) error {
 		}
 	}
 	s.seeds[p] = data
+	delete(s.seedExecutable, p)
 	return nil
+}
+
+// SeedExecutable is Seed for a file that must be created executable (0o755),
+// such as a hook the user is expected to edit. Like Seed it is written once
+// and never touched again, mode included: if the user later clears the bit,
+// that is their decision, and rdk does not restore it (DD-3).
+func (s *FileSet) SeedExecutable(p Path, data []byte) error {
+	if err := s.Seed(p, data); err != nil {
+		return err
+	}
+	s.seedExecutable[p] = true
+	return nil
+}
+
+// isExecutable reports whether the content entry at p was added through
+// Executable; isSeedExecutable whether the seed at p was added through
+// SeedExecutable.
+func (s *FileSet) isExecutable(p Path) bool     { return s.executable[p] }
+func (s *FileSet) isSeedExecutable(p Path) bool { return s.seedExecutable[p] }
+
+// Permissions of the two shapes of file rdk writes. Windows is not a target
+// (the spec and the generated scripts assume a POSIX shell), so these are
+// plain POSIX bits and there is no attempt to model ACLs or the lack of an
+// executable bit there. They are the permissions asked for: the OS applies
+// the process umask, which rdk never overrides.
+const (
+	modeFile       fs.FileMode = 0o644
+	modeExecutable fs.FileMode = 0o755
+)
+
+// modeFor is the one place a flag becomes a permission, shared by both Store
+// implementations so they cannot disagree.
+func modeFor(executable bool) fs.FileMode {
+	if executable {
+		return modeExecutable
+	}
+	return modeFile
 }
 
 // sortedSeeds returns the seeds' repo-relative paths in deterministic order,

@@ -120,10 +120,10 @@ that cite field documentation. One source; the projections cannot drift.
 
 ### Bootstrap
 
-The state backend, OIDC provider, and plan/apply deploy roles must pre-exist
-the pipeline. rdk *generates* per-environment bootstrap Terraform plus a
-runner script; a human with elevated credentials runs it once (DD-15). rdk
-itself never calls a cloud API.
+The state bucket, OIDC provider, and plan/apply deploy roles must pre-exist
+the pipeline. rdk *generates* CloudFormation for them, per account, plus a
+script; a human with elevated credentials deploys it, by any means (DD-15).
+The pipeline never updates it. rdk itself never calls a cloud API.
 
 ### Improved defaults
 
