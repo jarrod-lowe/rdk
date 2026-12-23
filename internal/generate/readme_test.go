@@ -198,6 +198,35 @@ that owner, who may approve their own deployment (rdk leaves GitHub's
 reviewers only on its Enterprise plan: otherwise make the repository public,
 or remove ` + "`reviewers`" + ` from the production definition.
 
+## GitHub environments
+
+` + "`rdk-managed/bootstrap/github.sh`" + ` sets up the repository's GitHub
+environments: one for each environment here, with deployments to ` + "`main`" + ` only
+(a branch policy for ` + "`main`" + `), and for a production environment its required
+reviewers, users and ` + "`org/team`" + `s, resolved to GitHub's ids. It sets
+"prevent self-review" off, so a repository with a single owner can list that
+owner as its reviewer. rdk owns these settings: each run makes an environment
+match its definition, so a reviewer removed from the definition is removed
+from GitHub too. It never deletes an environment or a branch policy, and
+notes any other policies it finds. It changes nothing else, and is safe to
+run again.
+
+An administrator of the repository runs it, with the GitHub CLI (` + "`gh`" + `)
+signed in as themselves, from a clone of the repository: before the first
+merge to ` + "`main`" + `, and again after adding an environment or changing reviewers.
+It refuses to run in any other repository than the one in ` + "`rdk/config.yaml`" + `,
+and names any reviewer GitHub does not know.
+
+Without it, GitHub creates an unprotected environment the first time a job
+names one, and the pipeline's production check refuses to apply when the
+definition lists reviewers and GitHub's environment has none.
+
+On a private repository GitHub offers required reviewers only on its
+Enterprise plan (Free, Pro and Team: public repositories only). The script
+stops, and says so, if GitHub refuses them: make the repository public,
+upgrade, or remove ` + "`reviewers`" + ` from the production definition and accept
+rdk's warning that production then needs no one's approval.
+
 ## Hooks
 
 The pipeline calls five scripts in ` + "`hooks/`" + ` when they exist and are
@@ -362,5 +391,36 @@ func TestReadmeHooksSection(t *testing.T) {
 	}
 	if none := buildReadme(t, false); strings.Contains(none, "## Hooks") {
 		t.Error("a repository with no environment has a Hooks section")
+	}
+}
+
+func TestReadmeGitHubEnvironmentsSection(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
+		envDef("dev", "development"),
+	}
+	var table naming.Table
+	rdkNames(&table, "dev")
+	got := readmeFor(t, defs, table)
+	i := strings.Index(got, "\n## GitHub environments\n")
+	if i < 0 {
+		t.Fatalf("no GitHub environments section:\n%s", got)
+	}
+	sec := got[i+1:]
+	if j := strings.Index(sec[3:], "\n## "); j >= 0 {
+		sec = sec[:j+3]
+	}
+	for _, want := range []string{
+		"`rdk-managed/bootstrap/github.sh`", "administrator of the repository", "`gh`",
+		"merge to `main`", "adding an environment", "changing reviewers",
+		"deployments to `main`", "creates an unprotected environment", "refuses",
+		"self-review", "never deletes", "Enterprise",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("GitHub environments section lacks %q:\n%s", want, sec)
+		}
+	}
+	if none := buildReadme(t, false); strings.Contains(none, "## GitHub environments") {
+		t.Error("a repository with no environment has a GitHub environments section")
 	}
 }

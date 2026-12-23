@@ -74,11 +74,11 @@
 
 ## Task 6: `github.sh`
 
-- [ ] **Step 1:** Read the spec ("GitHub settings"), `environment.Reviewers`, `config.Repository`.
-- [ ] **Step 2:** `rdk-managed/bootstrap/github.sh` (executable, shellcheck-clean; needs `gh` authenticated as a repository admin): for each environment, create or update the GitHub environment (`gh api -X PUT repos/<repo>/environments/<env>`), deployment branches limited to `main` (custom branch policy), and for production its required reviewers (users and teams resolved to IDs via `gh api`; at most 6, confirmed against GitHub's API docs). Idempotent; never deletes environments; prints what it did. Refuses to run when `gh repo view` is not the configured repository.
-- [ ] **Step 3:** README: who runs it, when (after adding environments or reviewers), what it changes.
-- [ ] **Step 4:** Tests against a fake `gh`: create, re-run, reviewer resolution (user, team, unknown → clear error), wrong repository refused. shellcheck.
-- [ ] **Step 5:** gates; commit `feat(pipeline): GitHub environments script`.
+- [x] **Step 1:** Read the spec ("GitHub settings"), `environment.Reviewers`, `config.Repository`.
+- [x] **Step 2:** `rdk-managed/bootstrap/github.sh` (executable, shellcheck-clean; needs `gh` authenticated as a repository admin): for each environment, create or update the GitHub environment (`gh api -X PUT repos/<repo>/environments/<env>`), deployment branches limited to `main` (custom branch policy), and for production its required reviewers (users and teams resolved to IDs via `gh api`; at most 6, confirmed against GitHub's API docs). Idempotent; never deletes environments; prints what it did. Refuses to run when `gh repo view` is not the configured repository.
+- [x] **Step 3:** README: who runs it, when (after adding environments or reviewers), what it changes.
+- [x] **Step 4:** Tests against a fake `gh`: create, re-run, reviewer resolution (user, team, unknown → clear error), wrong repository refused. shellcheck.
+- [x] **Step 5:** gates; commit `feat(pipeline): GitHub environments script`.
 
 ## Task 7: Documentation
 

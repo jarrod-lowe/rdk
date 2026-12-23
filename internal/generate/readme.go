@@ -251,6 +251,40 @@ func deploySection(defs []parse.Definition) string {
 	return b.String()
 }
 
+// githubSection says who runs github.sh, when, and what it changes. Empty when
+// there are no environments, since no script is written then.
+func githubSection(defs []parse.Definition) string {
+	if len(Environments(defs)) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## GitHub environments\n\n")
+	b.WriteString("`rdk-managed/bootstrap/github.sh` sets up the repository's GitHub\n")
+	b.WriteString("environments: one for each environment here, with deployments to `main` only\n")
+	b.WriteString("(a branch policy for `main`), and for a production environment its required\n")
+	b.WriteString("reviewers, users and `org/team`s, resolved to GitHub's ids. It sets\n")
+	b.WriteString("\"prevent self-review\" off, so a repository with a single owner can list that\n")
+	b.WriteString("owner as its reviewer. rdk owns these settings: each run makes an environment\n")
+	b.WriteString("match its definition, so a reviewer removed from the definition is removed\n")
+	b.WriteString("from GitHub too. It never deletes an environment or a branch policy, and\n")
+	b.WriteString("notes any other policies it finds. It changes nothing else, and is safe to\n")
+	b.WriteString("run again.\n\n")
+	b.WriteString("An administrator of the repository runs it, with the GitHub CLI (`gh`)\n")
+	b.WriteString("signed in as themselves, from a clone of the repository: before the first\n")
+	b.WriteString("merge to `main`, and again after adding an environment or changing reviewers.\n")
+	b.WriteString("It refuses to run in any other repository than the one in `rdk/config.yaml`,\n")
+	b.WriteString("and names any reviewer GitHub does not know.\n\n")
+	b.WriteString("Without it, GitHub creates an unprotected environment the first time a job\n")
+	b.WriteString("names one, and the pipeline's production check refuses to apply when the\n")
+	b.WriteString("definition lists reviewers and GitHub's environment has none.\n\n")
+	b.WriteString("On a private repository GitHub offers required reviewers only on its\n")
+	b.WriteString("Enterprise plan (Free, Pro and Team: public repositories only). The script\n")
+	b.WriteString("stops, and says so, if GitHub refuses them: make the repository public,\n")
+	b.WriteString("upgrade, or remove `reviewers` from the production definition and accept\n")
+	b.WriteString("rdk's warning that production then needs no one's approval.\n")
+	return b.String()
+}
+
 // hooksSection documents the five seeded hooks (DD-10). Empty when there are
 // no environments, since nothing is seeded then.
 func hooksSection(defs []parse.Definition) string {

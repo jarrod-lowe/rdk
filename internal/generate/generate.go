@@ -41,7 +41,7 @@ type Context = emit.Context
 // goes for the names table: kinds never see another environment's names.
 func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+hooksSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+githubSection(defs)+hooksSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -164,8 +164,15 @@ func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec,
 			spec.Profile = config.StateProfile(d.Attrs)
 		}
 	}
+	reviewers, files := map[string][]string{}, map[string]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			reviewers[d.Name] = environment.Reviewers(d.Attrs)
+			files[d.Name] = path.Join("rdk", d.File)
+		}
+	}
 	for _, env := range Environments(defs) {
-		e := bootstrap.Environment{Environment: env}
+		e := bootstrap.Environment{Environment: env, Reviewers: reviewers[env.Name], File: files[env.Name]}
 		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &e.PlanRole, bootstrap.InputApplyRole: &e.ApplyRole, bootstrap.InputStack: &e.Stack} {
 			name, ok := names.Get(env.Name, bootstrap.Resource, input)
 			if !ok {

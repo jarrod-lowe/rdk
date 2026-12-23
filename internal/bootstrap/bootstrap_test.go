@@ -111,7 +111,7 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 			want = append(want, acct+"/"+f)
 		}
 	}
-	want = append(want,
+	want = append(want, "github.sh", // one per repository, not per account
 		"111111111111/parameters/account-ap-southeast-2-oidc.json",
 		"111111111111/parameters/account-ap-southeast-2.json",
 		"111111111111/parameters/roles-dev.json",
@@ -122,6 +122,9 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("files:\n got %v\nwant %v", got, want)
+	}
+	if mode, _ := mem.Mode("rdk-managed/bootstrap/github.sh"); mode&0o111 == 0 {
+		t.Errorf("github.sh is not executable (%v)", mode)
 	}
 	for _, acct := range []string{"111111111111", "222222222222"} {
 		mode, _ := mem.Mode("rdk-managed/bootstrap/" + acct + "/bootstrap.sh")

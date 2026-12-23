@@ -59,6 +59,10 @@ const Dir = "bootstrap"
 type Environment struct {
 	naming.Environment
 	PlanRole, ApplyRole, Stack string
+	// Reviewers is who must approve a production deployment (users and
+	// org/team), and File the definition that lists them, for github.sh.
+	Reviewers []string
+	File      string
 }
 
 // Spec is everything Add needs, as plain values, so the package depends on no
@@ -87,6 +91,9 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	}
 	accountYAML := []byte(accountText)
 
+	if err := set.Executable(repofs.Managed(path.Join(Dir, "github.sh")), []byte(githubScript(spec))); err != nil {
+		return err
+	}
 	for _, acct := range byAccount(spec.Environments) {
 		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.id, name)) }
 		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {
