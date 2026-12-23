@@ -1017,8 +1017,18 @@ account. rdk itself never calls a cloud API; philosophy rule 2 holds absolutely.
   matching DD-8's plan-on-PR / apply-on-merge split.
   rdk assumes a project name is unique within an account (two repos with the
   same project and environment would share the stack and the state path).
-  `bootstrap.sh` refuses a roles stack deployed for another `Repository`, and
+  `bootstrap.sh` refuses a roles stack deployed for another `RepositoryId`, and
   `rdk apply` warns when `repository` differs from `origin`.
+
+**Decision (2026-12-23) — the roles trust GitHub's immutable OIDC subjects
+only.** New repositories get `repo:<owner>@<owner id>/<name>@<repo id>:...`
+subjects by default (and older ones may opt in), so the trust policies name the
+repository by that form, from `repository_id` and `repository_owner_id` in the
+config (rdk init looks them up with `gh api` when it can). The older
+`repo:<owner>/<name>:...` form is not trusted: a repository still on it must opt
+in. A freed and reused name can no longer be trusted by accident; a rename needs
+the config updated and the roles stack deployed again, since the names remain in
+the subject.
 
 **Decision — state profiles.** The bucket's configuration is a named, versioned
 profile recorded on the bucket as the tag `rdk:state-profile = <name>@<version>`

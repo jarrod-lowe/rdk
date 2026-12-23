@@ -93,7 +93,7 @@ func eachStore(t *testing.T, f func(t *testing.T, r outsideRepo)) {
 
 func seedConfig(t *testing.T, r outsideRepo) {
 	t.Helper()
-	if err := r.store.Seed("rdk/config.yaml", []byte("kind: config\nname: demo\nrepository: acme-org/demo\n")); err != nil {
+	if err := r.store.Seed("rdk/config.yaml", []byte("kind: config\nname: demo\nrepository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n")); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -30,7 +30,7 @@ func namedDefs(envs ...parse.Definition) []parse.Definition {
 
 // demoConfig is a config with a repository, which environments require.
 func demoConfig() map[string]any {
-	return map[string]any{"name": "demo", "repository": "acme-org/demo"}
+	return map[string]any{"name": "demo", "repository": "acme-org/demo", "repository_id": "1508062318", "repository_owner_id": "41766555"}
 }
 
 // rdkNames fills the names rdk asks for itself in each environment.
@@ -306,6 +306,16 @@ func TestBuildRefusesBootstrapWithoutARepository(t *testing.T) {
 	defs[0].Attrs = map[string]any{"name": "demo"}
 	_, err := Build(defs, resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "repository") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Nor one that cannot name GitHub's immutable subject.
+func TestBuildRefusesBootstrapWithoutTheRepositoryIDs(t *testing.T) {
+	defs := namedDefs(envDef("dev", "development"))
+	defs[0].Attrs = map[string]any{"name": "demo", "repository": "acme-org/demo"}
+	_, err := Build(defs, resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
+	if err == nil || !strings.Contains(err.Error(), "repository id") {
 		t.Fatalf("err = %v", err)
 	}
 }

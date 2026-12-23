@@ -208,6 +208,12 @@ func bootstrapSection(defs []parse.Definition) string {
 	for _, a := range slices.Sorted(maps.Keys(accounts)) {
 		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/README.md`\n", a))
 	}
+	b.WriteString("\nThe roles trust GitHub's immutable OIDC subject claims only, which name the\n")
+	b.WriteString("repository and its owner by numeric id (`repository_id` and\n")
+	b.WriteString("`repository_owner_id` in `rdk/config.yaml`). GitHub gives them to repositories\n")
+	b.WriteString("created after 15 July 2026; an older repository must opt in, in its own or its\n")
+	b.WriteString("organisation's OIDC settings, or nothing can assume the roles. After a rename\n")
+	b.WriteString("or transfer, update the config and deploy the stacks again.\n")
 	b.WriteString("\nThe limits it sets are guardrails against mistakes, not security boundaries:\n")
 	b.WriteString("a role with administrator access can create another role they do not bind, and\n")
 	b.WriteString("the plan role's `ReadOnlyAccess` can read every bucket in the account,\n")

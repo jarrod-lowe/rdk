@@ -66,21 +66,23 @@ roles stacks that use its bucket.
    names must be unique within an account: two repositories with project `acme`
    and the same environment would share a roles stack (the second deploy would
    re-point its trust) and a state path, `acme/<environment>/terraform.tfstate`.
-   Its `Repository` parameter must be exactly `Acme-Org/acme`:
+   Its `RepositoryId` parameter must be exactly `1508062318`, GitHub's id of
+   `Acme-Org/acme`:
 
    ```sh
    aws cloudformation describe-stacks --region ap-southeast-2 \
      --stack-name acme-dev-rdk-bootstrap \
-     --query "Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue" \
+     --query "Stacks[0].Parameters[?ParameterKey=='RepositoryId'].ParameterValue" \
      --output text
    aws cloudformation describe-stacks --region ap-southeast-2 \
      --stack-name acme-stage-rdk-bootstrap \
-     --query "Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue" \
+     --query "Stacks[0].Parameters[?ParameterKey=='RepositoryId'].ParameterValue" \
      --output text
    ```
 
-   A stack for another repository is not yours to update. If this repository was
-   renamed, update the stack deliberately, below.
+   A stack for another repository is not yours to update. A stack with no
+   `RepositoryId` parameter was made before rdk trusted GitHub's immutable
+   subjects: if it is this repository's, update it deliberately, below.
 
    The script makes all four checks for you.
 
@@ -141,7 +143,10 @@ Roles stack `acme-dev-rdk-bootstrap`
 | `Environment` | `dev` |
 | `PlanRoleName` | `acme-dev-rdk-plan` |
 | `Project` | `acme` |
-| `Repository` | `Acme-Org/acme` |
+| `RepositoryId` | `1508062318` |
+| `RepositoryName` | `acme` |
+| `RepositoryOwner` | `Acme-Org` |
+| `RepositoryOwnerId` | `41766555` |
 | `StateBucket` | `rdk-terraform-state-111111111111-ap-southeast-2-an` |
 
 Roles stack `acme-stage-rdk-bootstrap`
@@ -154,7 +159,10 @@ Roles stack `acme-stage-rdk-bootstrap`
 | `Environment` | `stage` |
 | `PlanRoleName` | `acme-stage-rdk-plan` |
 | `Project` | `acme` |
-| `Repository` | `Acme-Org/acme` |
+| `RepositoryId` | `1508062318` |
+| `RepositoryName` | `acme` |
+| `RepositoryOwner` | `Acme-Org` |
+| `RepositoryOwnerId` | `41766555` |
 | `StateBucket` | `rdk-terraform-state-111111111111-ap-southeast-2-an` |
 
 ## With the AWS CLI
@@ -218,10 +226,14 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`acme`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **Their trust.** The plan role trusts the GitHub OIDC provider for the subject
-  `repo:Acme-Org/acme:pull_request`, and the apply role for
-  `repo:Acme-Org/acme:environment:<environment>`, both with the audience
-  `sts.amazonaws.com`.
+- **Their trust.** The plan role trusts the GitHub OIDC provider for the
+  immutable subject:
+  `repo:Acme-Org@41766555/acme@1508062318:pull_request`
+  and the apply role for:
+  `repo:Acme-Org@41766555/acme@1508062318:environment:<environment>`
+  both with the audience `sts.amazonaws.com`. Nothing else is trusted: not
+  the older `repo:<owner>/<name>:...` subject. See
+  [Immutable subjects](#immutable-subjects).
 - **One OIDC provider.** Exactly one GitHub OIDC provider exists in the
   account, whoever created it. Set `CreateOIDCProvider` to `true` only when
   there is none, and keep it `true` for the stack that created it: setting it
@@ -282,13 +294,32 @@ Equally, the plan role's `ReadOnlyAccess` can read every bucket in the
 account, including other projects' state. Environments that share an account
 are kept apart in the state bucket by the bucket policy, not by the account.
 
-## Repository capitalisation
+## Immutable subjects
 
-The trust policies name the repository exactly as configured:
-`Acme-Org/acme`.
-GitHub puts the repository's real capitalisation in the token it issues, and
-IAM compares it case-sensitively, so `repository` in `rdk/config.yaml` must
-match GitHub's capitalisation exactly or nothing can assume the roles.
+GitHub's immutable subject claims name a repository and its owner by their
+numeric ids as well as their names, so a deleted or renamed repository's
+name, reused by someone else, cannot become trusted. The trust policies
+require exactly this form, from the ids in `repository_id` and
+`repository_owner_id` in `rdk/config.yaml`:
+
+`repo:Acme-Org@41766555/acme@1508062318`
+
+GitHub puts the names' real capitalisation in the token and IAM compares it
+case-sensitively, so `repository` there must match GitHub's capitalisation
+exactly or nothing can assume the roles.
+
+The ids never change, but the names do: after the repository is renamed or
+transferred, update `repository` (and the owner id, after a transfer) in
+`rdk/config.yaml`, run `rdk apply` and deploy this directory again. The
+script then recognises the stack by `RepositoryId` and updates it.
+
+Repositories created after 15 July 2026 use immutable subject claims by
+default. An older repository is on the older `repo:<owner>/<name>:...` form
+until it opts in, and until it does GitHub's token will not match these
+roles. Opt in with the repository's OIDC settings, or an organisation's OIDC
+settings for all of its repositories; GitHub's OIDC reference, in its
+section on immutable subject claims, says how:
+<https://docs.github.com/en/actions/reference/security/oidc>.
 
 ## Shared and retained
 

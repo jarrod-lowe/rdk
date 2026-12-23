@@ -3,3 +3,5 @@
 kind: config
 name: my-project # project name: up to 20 lowercase letters, digits and dashes, starting with a letter
 # repository: owner/name # the GitHub repository that deploys this project; needed once you define an environment. rdk init fills it in when origin is a GitHub remote
+# repository_id: "123456789" # GitHub's numeric id of the repository, in quotes; needed once you define an environment (the deploy roles trust GitHub's immutable OIDC subjects, which name it). rdk init fills it in when gh is installed and signed in; otherwise: gh api repos/<owner>/<name> --jq '.id, .owner.id' prints it, then the owner's id
+# repository_owner_id: "12345" # GitHub's numeric id of the repository's owner, in quotes; the second value of the gh command above

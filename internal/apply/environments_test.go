@@ -82,7 +82,7 @@ func TestRunDoesNotWarnWithAnEnvironment(t *testing.T) {
 // bootstrap: it is not a module, and resources get no other file for it.
 func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	without := []parse.Definition{
-		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo", "repository": "acme-org/demo"}},
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo", "repository": "acme-org/demo", "repository_id": "1508062318", "repository_owner_id": "41766555"}},
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
 	}
 	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)

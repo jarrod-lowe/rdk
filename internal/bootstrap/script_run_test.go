@@ -30,7 +30,7 @@ func runScript(t *testing.T, rules ...rule) (code int, stderr, calls string) {
 	var fake strings.Builder
 	fake.WriteString("#!/bin/sh\necho \"$*\" >> \"$AWS_CALLS\"\ncase \"$*\" in\n")
 	rules = append(rules, rule{match: "sts get-caller-identity", out: "111111111111"},
-		rule{match: "Stacks[0].Parameters[?ParameterKey=='Repository']", out: "Acme-Org/acme"})
+		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"})
 	for _, r := range rules {
 		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
 		if r.out != "" {
@@ -178,10 +178,10 @@ func TestScriptCarriesOn(t *testing.T) {
 
 const (
 	rolesStatus = "stack-name acme-dev-rdk-bootstrap --query Stacks[0].StackStatus"
-	rolesRepo   = "stack-name acme-dev-rdk-bootstrap --query Stacks[0].Parameters[?ParameterKey=='Repository']"
+	rolesRepo   = "stack-name acme-dev-rdk-bootstrap --query Stacks[0].Parameters[?ParameterKey=='RepositoryId']"
 )
 
-// An existing roles stack is another repository's when its Repository
+// An existing roles stack is another repository's when its RepositoryId
 // parameter differs; the script must refuse before deploying it.
 func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 	ok := []rule{
@@ -191,7 +191,7 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 		{match: rolesStatus, out: "CREATE_COMPLETE"},
 	}
 	t.Run("same repository deploys", func(t *testing.T) {
-		code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: "Acme-Org/acme"}}, ok...)...)
+		code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: "1508062318"}}, ok...)...)
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
@@ -207,15 +207,15 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 			t.Errorf("exit %d:\n%s\n%s", code, stderr, calls)
 		}
 	})
-	for name, deployed := range map[string]string{"different repository": "Other-Org/acme", "capitalisation differs": "acme-org/acme", "no parameter": "None"} {
+	for name, deployed := range map[string]string{"different repository": "999", "no parameter": "None"} {
 		t.Run(name+" refuses", func(t *testing.T) {
 			code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: deployed}}, ok...)...)
 			if code == 0 {
 				t.Fatalf("the script succeeded:\n%s", calls)
 			}
-			want := "acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for " + deployed + ", not Acme-Org/acme: another repository with project acme may use this account (project names must be unique within an account; they share state paths), or this repository was renamed from " + deployed + " - if so, update the stack deliberately (see README: With the CloudFormation console / With the AWS CLI)"
+			want := "acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id " + deployed + ", not Acme-Org/acme (id 1508062318): another repository with project acme may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for Acme-Org/acme, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
 			if deployed == "None" {
-				want = "acme-dev-rdk-bootstrap in ap-southeast-2 has no Repository parameter"
+				want = "acme-dev-rdk-bootstrap in ap-southeast-2 has no RepositoryId parameter, so it is not known to be for Acme-Org/acme (id 1508062318)"
 			}
 			if !strings.Contains(stderr, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, stderr)
@@ -227,7 +227,7 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 	}
 	t.Run("lookup failure dies", func(t *testing.T) {
 		code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, err: "Throttling: rate exceeded", rc: 254}}, ok...)...)
-		if code == 0 || !strings.Contains(stderr, "cannot read the Repository parameter of stack acme-dev-rdk-bootstrap in ap-southeast-2") || strings.Contains(calls, "--template-file roles.yaml") {
+		if code == 0 || !strings.Contains(stderr, "cannot read the RepositoryId parameter of stack acme-dev-rdk-bootstrap in ap-southeast-2") || strings.Contains(calls, "--template-file roles.yaml") {
 			t.Errorf("exit %d:\n%s\n%s", code, stderr, calls)
 		}
 	})

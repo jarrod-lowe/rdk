@@ -86,6 +86,7 @@ const (
 	CodeFieldNotObject              = "field-not-object"
 	CodeFieldNotList                = "field-not-list"
 	CodeRepositoryMissing           = "repository-missing"
+	CodeRepositoryIDsMissing        = "repository-ids-missing"
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeStatePrefixReserved         = "state-prefix-reserved"
 	CodeRepositoryDiffersFromOrigin = "repository-differs-from-origin"
@@ -128,7 +129,7 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
-	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing,
+	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing, CodeRepositoryIDsMissing,
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeRepositoryDiffersFromOrigin, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,

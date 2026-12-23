@@ -18,6 +18,7 @@ bucket=$(env_get "$name" state_bucket)
 stack=$(env_get "$name" stack)
 want_hash=$(env_get "$name" roles_template_sha256)
 want_repository=$(jq -er '.repository' "$environments_json")
+want_repository_id=$(jq -er '.repository_id' "$environments_json")
 want_profile=$(jq -er '.state_profile' "$environments_json")
 
 readme="rdk-managed/bootstrap/$account/README.md"
@@ -86,12 +87,14 @@ case $status in
   *) die "the roles stack $stack is in the state $status: wait for it, or fix it, see $readme" ;;
 esac
 
-deployed_repository=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Parameters[]? | select(.ParameterKey == "Repository") | .ParameterValue][0] // ""') ||
+# GitHub's numeric repository id is what shows whose the stack is: it survives
+# a rename (which the parameters check below then reports as out of date).
+deployed_repository_id=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Parameters[]? | select(.ParameterKey == "RepositoryId") | .ParameterValue][0] // ""') ||
   die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
-[ -n "$deployed_repository" ] ||
-  die "the roles stack $stack in $region has no Repository parameter, so it is not known to be for $want_repository: see $readme"
-[ "$deployed_repository" = "$want_repository" ] ||
-  die "the roles stack $stack in $region is deployed for $deployed_repository, not $want_repository: another repository with project $(jq -er '.project' "$environments_json") may use this account, or this repository was renamed: see $readme"
+[ -n "$deployed_repository_id" ] ||
+  die "the roles stack $stack in $region has no RepositoryId parameter, so it is not known to be for $want_repository (id $want_repository_id): see $readme"
+[ "$deployed_repository_id" = "$want_repository_id" ] ||
+  die "the roles stack $stack in $region is deployed for the repository with id $deployed_repository_id, not $want_repository (id $want_repository_id): another repository with project $(jq -er '.project' "$environments_json") may use this account: see $readme"
 
 # The hash is the stack's own report of the template it was deployed from;
 # CloudFormation does not return a template as it was sent, so the text cannot

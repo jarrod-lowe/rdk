@@ -33,7 +33,7 @@ func sample() Spec {
 			Stack: "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash,
 		}
 	}
-	return Spec{Project: "acme", Repository: "Acme-Org/acme", Profile: "standard@1", Environments: []Environment{
+	return Spec{Project: "acme", Repository: "Acme-Org/acme", RepositoryID: "1508062318", Profile: "standard@1", Environments: []Environment{
 		env("stage", "stage", "111111111111", "ap-southeast-2"),
 		env("prod", "production", "222222222222", "us-east-1", "Acme-Org/platform"),
 		env("dev", "development", "111111111111", "ap-southeast-2"),

@@ -63,6 +63,23 @@ func checkDeployment(defs []parse.Definition) []diag.Diagnostic {
 			Hint:    "add repository: <owner>/<name>, for example repository: acme-org/acme",
 		})
 	}
+	var missingIDs []string
+	if config.RepositoryID(cfg.Attrs) == "" {
+		missingIDs = append(missingIDs, "repository_id")
+	}
+	if config.RepositoryOwnerID(cfg.Attrs) == "" {
+		missingIDs = append(missingIDs, "repository_owner_id")
+	}
+	if len(missingIDs) > 0 {
+		repo := cmp.Or(config.Repository(cfg.Attrs), "<owner>/<name>")
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodeRepositoryIDsMissing,
+			File:    cfg.File,
+			Field:   missingIDs[0],
+			Summary: fmt.Sprintf("an environment is defined, and GitHub's immutable OIDC subjects name the repository and its owner by numeric id, so the deployment roles need repository_id and repository_owner_id, but this config has no %s", strings.Join(missingIDs, " and ")),
+			Hint:    fmt.Sprintf("look them up with: gh api repos/%s --jq '.id, .owner.id' (the first is repository_id, the second repository_owner_id), and write both in quotes", repo),
+		})
+	}
 	prefix := config.StatePrefix(cfg.Attrs)
 	for _, r := range bootstrap.ReservedBucketPrefixes {
 		if strings.HasPrefix(prefix, r) {

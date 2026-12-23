@@ -70,6 +70,13 @@ pipelines:
 - `rdk-managed/bootstrap/111111111111/README.md`
 - `rdk-managed/bootstrap/222222222222/README.md`
 
+The roles trust GitHub's immutable OIDC subject claims only, which name the
+repository and its owner by numeric id (`repository_id` and
+`repository_owner_id` in `rdk/config.yaml`). GitHub gives them to repositories
+created after 15 July 2026; an older repository must opt in, in its own or its
+organisation's OIDC settings, or nothing can assume the roles. After a rename
+or transfer, update the config and deploy the stacks again.
+
 The limits it sets are guardrails against mistakes, not security boundaries:
 a role with administrator access can create another role they do not bind, and
 the plan role's `ReadOnlyAccess` can read every bucket in the account,

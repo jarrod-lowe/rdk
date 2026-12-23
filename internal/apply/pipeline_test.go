@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	pipelineConfig = "kind: config\nname: acme\nrepository: Acme-Org/acme\n"
+	pipelineConfig = "kind: config\nname: acme\nrepository: Acme-Org/acme\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
 	pipelineDev    = "kind: environment\nname: dev\ndescription: Development\ntype: development\naccount: \"111111111111\"\nregion: ap-southeast-2\n"
 )
 

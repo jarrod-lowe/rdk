@@ -33,6 +33,15 @@ const MaxOwnerLen = 39
 // with one dot and has more", and "starts with two dots and has more").
 const repositoryPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\.\.[A-Za-z0-9._-]{1,98})$`
 
+// idPattern is a GitHub numeric id: digits, no leading zero (YAML would have
+// dropped it, and GitHub's ids have none).
+const idPattern = `^[1-9][0-9]{0,19}$`
+
+var idRE = regexp.MustCompile(idPattern)
+
+// ValidID reports whether s is a GitHub numeric id the id fields accept.
+func ValidID(s string) bool { return idRE.MatchString(s) }
+
 // repositoryRE is compiled once at package initialisation, from a constant
 // that is tested to compile.
 var repositoryRE = regexp.MustCompile(repositoryPattern)
@@ -80,8 +89,18 @@ func (Kind) Schema() schema.Kind {
 			{Name: "repository", Type: schema.StringType, MaxLen: MaxOwnerLen + 1 + 100,
 				Pattern:     repositoryPattern,
 				PatternHint: "a GitHub owner and repository name joined by a slash, such as acme-org/acme",
-				Description: "The GitHub repository that deploys this project, as owner/name. The deployment roles' trust policies name it, so it is required once an environment exists. It must match GitHub's capitalisation exactly: GitHub puts the repository's real case in the token it presents, and the trust policy compares it case-sensitively. rdk init fills it in from the git remote when that is a GitHub URL.",
+				Description: "The GitHub repository that deploys this project, as owner/name. The deployment roles' trust policies name it, so it is required once an environment exists. It must match GitHub's capitalisation exactly: GitHub puts the repository's real case in the token it presents, and the trust policy compares it case-sensitively. rdk init fills it in from the git remote when that is a GitHub URL. The names are part of GitHub's immutable OIDC subject, so after the repository is renamed or transferred, update this and deploy the roles stacks again.",
 				Example:     "acme-org/acme"},
+			{Name: "repository_id", Type: schema.StringType, RejectNumber: true,
+				Pattern:     idPattern,
+				PatternHint: "GitHub's numeric repository id, written in quotes",
+				Description: "GitHub's numeric id of the repository, in quotes. GitHub's immutable OIDC subjects name the repository and its owner by id as well as by name, and the deployment roles trust exactly that form, so it is required once an environment exists. Look it up with: gh api repos/<owner>/<name> --jq .id. rdk init fills it in when it can.",
+				Example:     `"1508062318"`},
+			{Name: "repository_owner_id", Type: schema.StringType, RejectNumber: true,
+				Pattern:     idPattern,
+				PatternHint: "GitHub's numeric owner id, written in quotes",
+				Description: "GitHub's numeric id of the repository's owner (the user or organisation), in quotes, for the same immutable OIDC subjects as repository_id. Look it up with: gh api repos/<owner>/<name> --jq .owner.id. rdk init fills it in when it can.",
+				Example:     `"41766555"`},
 			{Name: "state", Type: schema.ObjectType,
 				Description: "Where Terraform state lives. Every setting has a default, so the block can be left out.",
 				Example:     "{ prefix: rdk-terraform-state, profile: standard }",
@@ -116,6 +135,20 @@ func validate(attrs map[string]any) *schema.FieldError {
 // (owner/name), or "" when none is set.
 func Repository(attrs map[string]any) string {
 	r, _ := attrs["repository"].(string)
+	return r
+}
+
+// RepositoryID returns the validated config attrs' GitHub repository id, or ""
+// when none is set.
+func RepositoryID(attrs map[string]any) string {
+	r, _ := attrs["repository_id"].(string)
+	return r
+}
+
+// RepositoryOwnerID returns the validated config attrs' GitHub owner id, or ""
+// when none is set.
+func RepositoryOwnerID(attrs map[string]any) string {
+	r, _ := attrs["repository_owner_id"].(string)
 	return r
 }
 

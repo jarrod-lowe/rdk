@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -26,13 +27,44 @@ func TestRepositoryIsRequiredOnceAnEnvironmentExists(t *testing.T) {
 		t.Fatalf("no environment: %v", err)
 	}
 	_, err := Run(repoOf(t, files(map[string]string{"rdk/dev.yaml": devYAML})), "v")
-	wantCodes(t, err, diag.CodeRepositoryMissing)
+	wantCodes(t, err, diag.CodeRepositoryMissing, diag.CodeRepositoryIDsMissing)
 	if !strings.Contains(err.Error(), "repository") {
 		t.Errorf("message = %v", err)
 	}
-	withRepo := cfg + "repository: acme-org/demo\n"
+	withRepo := cfg + "repository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
 	if _, err := Run(repoOf(t, files(map[string]string{"rdk/config.yaml": withRepo, "rdk/dev.yaml": devYAML})), "v"); err != nil {
 		t.Fatalf("with repository: %v", err)
+	}
+}
+
+func TestRepositoryIDsAreRequiredOnceAnEnvironmentExists(t *testing.T) {
+	base := "kind: config\nname: demo\nrepository: acme-org/demo\n"
+	ids := map[string]string{"both": "", "owner": "repository_id: \"1508062318\"\n", "repo": "repository_owner_id: \"41766555\"\n"}
+	for name, extra := range ids {
+		files := map[string]string{"rdk/config.yaml": base + extra, "rdk/dev.yaml": devYAML}
+		// No environment: nothing needs them.
+		if _, err := Run(repoOf(t, map[string]string{"rdk/config.yaml": base + extra}), "v"); err != nil {
+			t.Fatalf("%s, no environment: %v", name, err)
+		}
+		_, err := Run(repoOf(t, files), "v")
+		wantCodes(t, err, diag.CodeRepositoryIDsMissing)
+		var d *diag.Error
+		if !errors.As(err, &d) {
+			t.Fatalf("%s: no diagnostic in %v", name, err)
+		}
+		if !strings.Contains(d.Summary, "immutable") {
+			t.Errorf("%s: summary does not say why: %q", name, d.Summary)
+		}
+		if !strings.Contains(d.Hint, "gh api repos/acme-org/demo --jq '.id, .owner.id'") {
+			t.Errorf("%s: hint does not say how to look the ids up: %q", name, d.Hint)
+		}
+		if name == "both" && !strings.Contains(err.Error(), "repository_id and repository_owner_id") {
+			t.Errorf("both: message does not name both fields: %v", err)
+		}
+	}
+	both := base + "repository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
+	if _, err := Run(repoOf(t, map[string]string{"rdk/config.yaml": both, "rdk/dev.yaml": devYAML}), "v"); err != nil {
+		t.Fatalf("with ids: %v", err)
 	}
 }
 
@@ -40,7 +72,7 @@ func TestStatePrefixTooLongReportsTheRoom(t *testing.T) {
 	// <prefix>-<12 digits>-<region>-an: 17 + len(region) + len(prefix) <= 63.
 	// ap-southeast-2 is 14 characters, so 32 fit; us-east-1 is 9, so 37 fit.
 	cfg := func(prefix string) string {
-		return "kind: config\nname: demo\nrepository: acme-org/demo\nstate: { prefix: " + prefix + " }\n"
+		return "kind: config\nname: demo\nrepository: acme-org/demo\n" + ids + "state: { prefix: " + prefix + " }\n"
 	}
 	at := func(n int) string { return strings.Repeat("a", n) }
 	run := func(prefix string) error {
@@ -108,8 +140,8 @@ func TestDeploymentChecksDoNotDependOnDefinitionOrder(t *testing.T) {
 	}
 	defs := defsOf(t, files)
 	want := checkDeployment(defs)
-	if len(want) != 5 {
-		t.Fatalf("diagnostics = %+v, want repository-missing, two prefixes, two warnings", want)
+	if len(want) != 6 {
+		t.Fatalf("diagnostics = %+v, want repository-missing, repository-ids-missing, two prefixes, two warnings", want)
 	}
 	for i := 0; i < len(defs); i++ {
 		rot := append(slices.Clone(defs[i:]), defs[:i]...)
@@ -124,7 +156,7 @@ func TestDeploymentChecksDoNotDependOnDefinitionOrder(t *testing.T) {
 func TestStatePrefixWithAnS3ReservedPrefixIsRefused(t *testing.T) {
 	run := func(prefix string) error {
 		_, err := Run(repoOf(t, map[string]string{
-			"rdk/config.yaml": "kind: config\nname: demo\nrepository: acme-org/demo\nstate: { prefix: " + prefix + " }\n",
+			"rdk/config.yaml": "kind: config\nname: demo\nrepository: acme-org/demo\n" + ids + "state: { prefix: " + prefix + " }\n",
 			"rdk/dev.yaml":    devYAML,
 		}), "v")
 		return err

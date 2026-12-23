@@ -1,6 +1,7 @@
 {
   "project": "acme",
   "repository": "Acme-Org/acme",
+  "repository_id": "1508062318",
   "state_profile": "standard@1",
   "environments": [
     {
@@ -14,7 +15,7 @@
       "state_key": "acme/dev/terraform.tfstate",
       "reviewers": [],
       "stack": "acme-dev-rdk-bootstrap",
-      "roles_template_sha256": "eae4ccb9eda96865dc199b1bf14455d8e6ff4f527c034ff3ebf9f77dd542c681"
+      "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     },
     {
       "name": "prod",
@@ -29,7 +30,7 @@
         "Acme-Org/platform"
       ],
       "stack": "acme-prod-rdk-bootstrap",
-      "roles_template_sha256": "eae4ccb9eda96865dc199b1bf14455d8e6ff4f527c034ff3ebf9f77dd542c681"
+      "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     },
     {
       "name": "stage",
@@ -42,7 +43,7 @@
       "state_key": "acme/stage/terraform.tfstate",
       "reviewers": [],
       "stack": "acme-stage-rdk-bootstrap",
-      "roles_template_sha256": "eae4ccb9eda96865dc199b1bf14455d8e6ff4f527c034ff3ebf9f77dd542c681"
+      "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     }
   ],
   "all": [

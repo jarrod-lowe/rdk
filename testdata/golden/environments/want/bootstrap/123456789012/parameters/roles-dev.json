@@ -16,8 +16,20 @@
     "ParameterValue": "demo"
   },
   {
-    "ParameterKey": "Repository",
-    "ParameterValue": "acme-org/environments"
+    "ParameterKey": "RepositoryId",
+    "ParameterValue": "1508062318"
+  },
+  {
+    "ParameterKey": "RepositoryName",
+    "ParameterValue": "environments"
+  },
+  {
+    "ParameterKey": "RepositoryOwner",
+    "ParameterValue": "acme-org"
+  },
+  {
+    "ParameterKey": "RepositoryOwnerId",
+    "ParameterValue": "41766555"
   },
   {
     "ParameterKey": "StateBucket",

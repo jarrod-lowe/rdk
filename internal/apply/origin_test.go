@@ -10,7 +10,7 @@ import (
 
 func originFiles(repo string) map[string]string {
 	return map[string]string{
-		"rdk/config.yaml": "kind: config\nname: demo\nrepository: " + repo + "\n",
+		"rdk/config.yaml": "kind: config\nname: demo\nrepository: " + repo + "\n" + ids,
 		"rdk/dev.yaml":    devYAML,
 	}
 }
@@ -79,7 +79,7 @@ func TestOriginCheckIsSkippedWhenThereIsNothingToCompare(t *testing.T) {
 		"not github":   {originFiles("acme-org/demo"), "https://gitlab.com/other/demo.git", true},
 		"local remote": {originFiles("acme-org/demo"), "/srv/git/other.git", true},
 		"no environments": {map[string]string{
-			"rdk/config.yaml": "kind: config\nname: demo\nrepository: acme-org/demo\n",
+			"rdk/config.yaml": "kind: config\nname: demo\nrepository: acme-org/demo\n" + ids,
 		}, "git@github.com:other-org/demo.git", true},
 	}
 	for name, c := range cases {
@@ -110,3 +110,5 @@ func TestRunWithoutAnOriginDoesNotCheck(t *testing.T) {
 		t.Fatalf("%v %+v", err, res.Warnings)
 	}
 }
+
+const ids = "repository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"

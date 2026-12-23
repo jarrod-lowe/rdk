@@ -26,7 +26,7 @@ the pipeline cannot create for itself (DD-15).
 | Who changes the bucket after creation | **A person, never the pipeline.** The pipeline never creates or updates a bootstrap stack (account or roles). Its state job only reads: it compares the bucket's `rdk:state-profile` tag, and the roles stacks' deployed template and parameters, with what this rdk generates, and fails or warns that the bootstrap stacks are out of date (see Who upgrades the stacks). |
 | Who creates what is missing | Only a person deploying the bootstrap stacks, by any means. A state bucket missing after bootstrap is an error, never silently recreated. |
 | The OIDC provider | One per account, shared by every repo; the account stack creates it only if the account has none (`CreateOIDCProvider`), and never deletes it. |
-| Repo identity | `repository: owner/name` in `config.yaml`; `rdk init` seeds it from the git remote when there is one. |
+| Repo identity | `repository: owner/name`, `repository_id` and `repository_owner_id` (GitHub's numeric ids, in quotes) in `config.yaml`; `rdk init` seeds the name from the git remote when there is one, and the ids from `gh api` when `gh` is installed and signed in (otherwise they are commented out with the lookup command). The roles trust GitHub's immutable OIDC subjects only (see Roles). |
 | GitHub settings | A generated script using the `gh` CLI creates each GitHub environment and production's protection; a person runs it. rdk never calls an API. |
 | Apply order | development and stage environments in parallel, then production environments, each waiting for its reviewers. Plans for every environment on every pull request. |
 | Drift check | The pipeline installs the rdk version recorded in the manifest, runs `rdk apply`, and fails if the committed tree differs. |
@@ -39,6 +39,8 @@ the pipeline cannot create for itself (DD-15).
 kind: config
 name: acme
 repository: acme-org/acme          # GitHub owner/name; trust policies name it
+repository_id: "1508062318"        # GitHub's ids, in quotes; the immutable subject names them
+repository_owner_id: "41766555"    # gh api repos/<owner>/<name> --jq '.id, .owner.id'
 state:                             # optional; these are the defaults
   prefix: rdk-terraform-state
   profile: standard
@@ -56,7 +58,8 @@ reviewers: [acme-org/platform]     # new, optional: GitHub users or org/team
 ```
 
 - `repository` is required once any environment exists (the roles need it); an
-  owner and a name, each GitHub's own character rules.
+  owner and a name, each GitHub's own character rules. So are `repository_id`
+  and `repository_owner_id`, digits in quotes (`repository-ids-missing`).
 - `state.prefix` follows the resource-name rule, and is short enough that
   `<prefix>-<account>-<region>-an` fits in 63 characters for every environment's
   region (rdk computes the room and reports it).
@@ -131,15 +134,27 @@ stack (the second bootstrap silently re-points its trust to the second repo)
 and the state path `<project>/<env>/terraform.tfstate` (the second repo's plan
 would see the first's resources). rdk cannot see other repos, so two checks stand
 in for it: `bootstrap.sh` refuses to deploy a roles stack that exists with a
-different `Repository` parameter (exact comparison, as IAM compares), and
+different `RepositoryId` parameter (GitHub's numeric id, so a renamed repository still owns its stack), and
 `rdk apply` warns (`repository-differs-from-origin`) when the config's
 `repository` differs from the repo that `origin` names, case differences
 included, so a mistyped value is caught before it reaches a stack.
 
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
-| plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
-| apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy; tagging, untagging, deleting, or changing the policies, trust policy or permissions boundary of rdk's two roles; and changing the GitHub OIDC provider (deleting it, or changing its client IDs or thumbprint) |
+| plan, `acme-prod-rdk-plan` | `repo:<owner>@<owner id>/<name>@<repo id>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
+| apply, `acme-prod-rdk-apply` | `repo:<owner>@<owner id>/<name>@<repo id>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy; tagging, untagging, deleting, or changing the policies, trust policy or permissions boundary of rdk's two roles; and changing the GitHub OIDC provider (deleting it, or changing its client IDs or thumbprint) |
+
+**Immutable subjects only (2026-12-23).** GitHub's immutable OIDC subject
+claims (changelog 2026-04-23; the default for repositories created after
+15 July 2026) put the owner's and the repository's numeric ids in the subject,
+so a name that is freed and reused cannot be trusted by accident. rdk trusts
+that form only: the older `repo:<owner>/<name>:...` form is not accepted, and a
+repository still on it must opt in, in its own or its organisation's OIDC
+settings (the README says so). The ids come from `config.yaml`, which also
+means a rename or transfer needs the config updated and the roles stack
+deployed again (the names are in the subject); the stack's `RepositoryId`
+parameter, not its name, says whose it is. The pipeline's assume-failure
+message and the bootstrap check say which of these it may be.
 
 Both also require `aud = sts.amazonaws.com`, compared with `StringEquals`
 against the repository **exactly as configured**: GitHub puts the repository's
@@ -216,7 +231,7 @@ agreement):
 Whichever way, the README says to check first that the caller is in the right
 account, whether the account has a GitHub OIDC provider
 (`aws iam list-open-id-connect-providers`), the bucket's profile tag if it
-exists, and the `Repository` parameter of any roles stack that exists (with
+exists, and the `RepositoryId` parameter of any roles stack that exists (with
 the project-name rule); the script makes those checks itself.
 
 ### `bootstrap.sh`
@@ -237,7 +252,7 @@ account's environments use:
 3. Turn on termination protection.
 
 Then, for each environment in the account: if its roles stack exists, read its
-deployed `Repository` parameter and stop unless it is exactly this repo's (see
+deployed `RepositoryId` parameter and stop unless it is exactly this repo's (see
 the roles stack); then deploy it with
 `aws cloudformation deploy`. Every step is idempotent; a second run changes
 nothing. The script checks first that the caller's account is this directory's.
@@ -314,7 +329,7 @@ merge to main
   production's reviewers in front of a read-only check.
 - **Stale stacks warn; broken ones fail.** The check fails when the bucket or a
   roles stack is missing, the bucket's profile name differs, or a roles stack's
-  `Repository` is another repository's. A profile version behind this rdk's, or
+  `RepositoryId` is another repository's. A profile version behind this rdk's, or
   a roles stack whose template or parameters differ from what this rdk
   generates, is a warning annotation ("the bootstrap stacks are out of date;
   update them"), and the job carries on.
@@ -397,6 +412,7 @@ The open points noted above, collected:
 | Code | When |
 | --- | --- |
 | `repository-missing` | An environment exists but `config.yaml` has no `repository`. |
+| `repository-ids-missing` | An environment exists but `config.yaml` lacks `repository_id` or `repository_owner_id`. |
 | `state-prefix-too-long` | The prefix leaves no valid bucket name for some environment's region. |
 | `reserved-name` | A definition is named `rdk`. |
 | `production-unreviewed` (warning) | A production environment lists no reviewers. |

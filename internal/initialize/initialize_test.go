@@ -612,7 +612,7 @@ func TestInitSeedsTheProjectNameFromTheDirectory(t *testing.T) {
 }
 
 func TestSeedConfigIsRenderedWithTheName(t *testing.T) {
-	got, err := renderSeedConfig(seedConfig, "my-repo", "")
+	got, err := renderSeedConfig(seedConfig, "my-repo", "", "", "")
 	if err != nil || !strings.Contains(got, "\nname: my-repo ") {
 		t.Fatalf("renderSeedConfig = %q, %v", got, err)
 	}
@@ -622,7 +622,7 @@ func TestSeedConfigIsRenderedWithTheName(t *testing.T) {
 }
 
 func TestSeedConfigWithoutThePlaceholderFailsLoudly(t *testing.T) {
-	_, err := renderSeedConfig("kind: config\nname: something-else\n", "my-repo", "")
+	_, err := renderSeedConfig("kind: config\nname: something-else\n", "my-repo", "", "", "")
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeInternal {
 		t.Fatalf("err = %v, want an internal diagnostic", err)
@@ -727,14 +727,90 @@ func TestInitLeavesTheRepositoryCommentedOutWithoutAGitHubRemote(t *testing.T) {
 	}
 }
 
+func initWithOrigin(t *testing.T, remote string, lookup func(string) (string, string, error)) (Result, string) {
+	t.Helper()
+	dir := t.TempDir()
+	gitIn(t, dir, "init")
+	if remote != "" {
+		gitIn(t, dir, "remote", "add", "origin", remote)
+	}
+	res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1", LookupIDs: lookup})
+	if err != nil {
+		t.Fatalf("init must succeed whatever the lookup does: %v", err)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
+	checkSeededConfigParses(t, string(cfg))
+	return res, string(cfg)
+}
+
+func TestInitSeedsTheIDsWhenGHKnowsThem(t *testing.T) {
+	var asked []string
+	res, cfg := initWithOrigin(t, "https://user:s3cret@github.com/acme-org/acme.git", func(repo string) (string, string, error) {
+		asked = append(asked, repo)
+		return "1508062318", "41766555", nil
+	})
+	if len(asked) != 1 || asked[0] != "acme-org/acme" {
+		t.Errorf("lookups = %v", asked)
+	}
+	for _, want := range []string{"\nrepository: acme-org/acme", "\nrepository_id: \"1508062318\"", "\nrepository_owner_id: \"41766555\""} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("config lacks %q:\n%s", want, cfg)
+		}
+	}
+	if !strings.Contains(cfg, "\nrepository_id: \"1508062318\" # GitHub's numeric id of the repository") {
+		t.Errorf("the seeded id line is not tidy:\n%s", cfg)
+	}
+	if !res.IDsSeeded || res.IDsMissing {
+		t.Errorf("result = %+v", res)
+	}
+	if strings.Contains(cfg, "s3cret") || strings.Contains(fmt.Sprintf("%+v", res), "s3cret") {
+		t.Error("credentials leaked")
+	}
+}
+
+func TestInitLeavesTheIDsCommentedOutWhenTheLookupFails(t *testing.T) {
+	for name, lookup := range map[string]func(string) (string, string, error){
+		"gh fails":    func(string) (string, string, error) { return "", "", errors.New("no gh") },
+		"no lookup":   nil,
+		"bad answers": func(string) (string, string, error) { return "x", "y", nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, cfg := initWithOrigin(t, "https://github.com/acme-org/acme.git", lookup)
+			if strings.Contains(cfg, "\nrepository_id:") || strings.Contains(cfg, "\nrepository_owner_id:") {
+				t.Errorf("ids set:\n%s", cfg)
+			}
+			for _, want := range []string{"\nrepository: acme-org/acme", "# repository_id: ", "# repository_owner_id: ", "gh api repos/<owner>/<name> --jq '.id, .owner.id'"} {
+				if !strings.Contains(cfg, want) {
+					t.Errorf("config lacks %q:\n%s", want, cfg)
+				}
+			}
+			if res.IDsSeeded || !res.IDsMissing || res.Repository != "acme-org/acme" {
+				t.Errorf("result = %+v", res)
+			}
+		})
+	}
+}
+
+func TestInitDoesNotLookUpWithoutAGitHubRemote(t *testing.T) {
+	for _, remote := range []string{"", "https://gitlab.com/acme/acme.git"} {
+		res, cfg := initWithOrigin(t, remote, func(string) (string, string, error) {
+			t.Error("the lookup ran with no GitHub repository")
+			return "1", "2", nil
+		})
+		if strings.Contains(cfg, "\nrepository_id:") || res.IDsSeeded || res.IDsMissing {
+			t.Errorf("remote %q: result %+v\n%s", remote, res, cfg)
+		}
+	}
+}
+
 func TestRenderSeedConfigRepository(t *testing.T) {
-	got, err := renderSeedConfig(seedConfig, "p", "o/n")
+	got, err := renderSeedConfig(seedConfig, "p", "o/n", "", "")
 	if err != nil || !strings.Contains(got, "\nrepository: o/n") || strings.Contains(got, "# repository: owner/name\n") {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	// An existing config is never rewritten, but a template that lost its
 	// placeholder is an rdk bug whichever way it is rendered.
-	_, err = renderSeedConfig("kind: config\nname: my-project\n", "p", "o/n")
+	_, err = renderSeedConfig("kind: config\nname: my-project\n", "p", "o/n", "", "")
 	var d *diag.Error
 	if !errors.As(err, &d) || d.Code != diag.CodeInternal {
 		t.Fatalf("err = %v, want an internal diagnostic", err)

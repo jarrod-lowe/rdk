@@ -60,6 +60,7 @@ type Environment struct {
 type Spec struct {
 	Project      string
 	Repository   string // owner/name, as the roles' trust policies have it
+	RepositoryID string // GitHub's numeric id of it, which a roles stack records to show whose it is
 	Profile      string // the state profile's tag value, name@version
 	Environments []Environment
 }
@@ -110,6 +111,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 type document struct {
 	Project      string            `json:"project"`
 	Repository   string            `json:"repository"`
+	RepositoryID string            `json:"repository_id"`
 	StateProfile string            `json:"state_profile"`
 	Environments []environmentJSON `json:"environments"`
 	All          []string          `json:"all"`
@@ -139,7 +141,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Repository: spec.Repository, StateProfile: spec.Profile, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}}
+	doc := document{Project: spec.Project, Repository: spec.Repository, RepositoryID: spec.RepositoryID, StateProfile: spec.Profile, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}}
 	for _, e := range envs {
 		switch e.Type {
 		case "development", "stage":

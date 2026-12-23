@@ -68,11 +68,14 @@ type Environment struct {
 // Spec is everything Add needs, as plain values, so the package depends on no
 // definition type.
 type Spec struct {
-	Project      string
-	Repository   string // owner/name, in GitHub's capitalisation
-	StatePrefix  string
-	Profile      string // the state profile's name
-	Environments []Environment
+	Project    string
+	Repository string // owner/name, in GitHub's capitalisation
+	// RepositoryID and RepositoryOwnerID are GitHub's numeric ids, which its
+	// immutable OIDC subjects carry (repo:<owner>@<owner id>/<name>@<id>:...).
+	RepositoryID, RepositoryOwnerID string
+	StatePrefix                     string
+	Profile                         string // the state profile's name
+	Environments                    []Environment
 }
 
 // Add writes the bootstrap files for every account the environments name into
@@ -156,6 +159,8 @@ func check(spec Spec) (profile, error) {
 		return profile{}, errors.New("bootstrap: no project name")
 	case spec.Repository == "":
 		return profile{}, errors.New("bootstrap: no repository, so the roles' trust policies cannot name one")
+	case spec.RepositoryID == "" || spec.RepositoryOwnerID == "":
+		return profile{}, errors.New("bootstrap: no repository id or owner id, so the roles' trust policies cannot name GitHub's immutable subject")
 	case spec.StatePrefix == "":
 		return profile{}, errors.New("bootstrap: no state prefix")
 	}
@@ -187,13 +192,17 @@ func accountParameters(spec Spec, create bool) []parameter {
 }
 
 func rolesParameters(spec Spec, e Environment) []parameter {
+	owner, name, _ := strings.Cut(spec.Repository, "/")
 	// Sorted by key, so the file does not depend on how it was assembled.
 	return []parameter{
 		{"ApplyRoleName", e.ApplyRole},
 		{"Environment", e.Name},
 		{"PlanRoleName", e.PlanRole},
 		{"Project", spec.Project},
-		{"Repository", spec.Repository},
+		{"RepositoryId", spec.RepositoryID},
+		{"RepositoryName", name},
+		{"RepositoryOwner", owner},
+		{"RepositoryOwnerId", spec.RepositoryOwnerID},
 		{"StateBucket", StateBucketName(spec.StatePrefix, e.Account, e.Region)},
 	}
 }

@@ -160,6 +160,8 @@ func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec,
 		if d.Kind == "config" {
 			spec.Project, _ = d.Attrs["name"].(string)
 			spec.Repository = config.Repository(d.Attrs)
+			spec.RepositoryID = config.RepositoryID(d.Attrs)
+			spec.RepositoryOwnerID = config.RepositoryOwnerID(d.Attrs)
 			spec.StatePrefix = config.StatePrefix(d.Attrs)
 			spec.Profile = config.StateProfile(d.Attrs)
 		}
@@ -195,7 +197,7 @@ func pipelineSpec(defs []parse.Definition, b bootstrap.Spec) pipeline.Spec {
 		}
 	}
 	profile, _ := bootstrap.ProfileTag(b.Profile) // checked when bootstrap rendered
-	spec := pipeline.Spec{Project: b.Project, Repository: b.Repository, Profile: profile}
+	spec := pipeline.Spec{Project: b.Project, Repository: b.Repository, RepositoryID: b.RepositoryID, Profile: profile}
 	for _, e := range b.Environments {
 		spec.Environments = append(spec.Environments, pipeline.Environment{
 			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,

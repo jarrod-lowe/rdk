@@ -30,7 +30,7 @@ func repoOf(t *testing.T, files map[string]string) *repofs.Mem {
 	// A repository, so environments are allowed; a test of the missing one
 	// supplies its own config.
 	if _, ok := files["rdk/config.yaml"]; !ok {
-		files["rdk/config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\n"
+		files["rdk/config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
 	}
 	for name, body := range files {
 		if err := m.Seed(name, []byte(body)); err != nil {

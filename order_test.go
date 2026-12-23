@@ -242,7 +242,7 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	files["reporter.yaml"] = lambdaYAML("reporter", "  archive: [{ profile: read-only }]\n  uploads: [{ profile: read-only }]\n")
 	files["uploads.yaml"] = bucketYAML("uploads")
 	// Environments need a repository: the roles' trust policies name it.
-	files["config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\n"
+	files["config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
 	files["dev.yaml"] = envYAML("dev", "development", "123456789012")
 	files["stage.yaml"] = envYAML("stage", "stage", "123456789012")
 	// A third environment in another account and region, so bootstrap has

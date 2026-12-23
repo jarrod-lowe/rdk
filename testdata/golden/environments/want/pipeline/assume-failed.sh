@@ -10,4 +10,4 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 name=${1:?usage: assume-failed.sh <environment>}
 require_environment "$name"
 account=$(env_get "$name" account)
-die "environment \`$name\` (account $account) is not bootstrapped, or its roles trust another repository: see rdk-managed/bootstrap/$account/README.md"
+die "environment \`$name\` (account $account) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/$account/README.md"
