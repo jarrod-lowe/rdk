@@ -1,11 +1,10 @@
 # Deployment data: separating per-deployment values from shared definitions
 
-**Status:** Designed. Decisions agreed 2026-12-24, including the deployment
-file's path and schema, migration, selection and the per-deployment JSON
-(which revises "Generated output", below); the points under Still open are
-for the plan to confirm. Plan:
-`docs/superpowers/plans/2026-12-24-deployment-data.md`. Not implemented. Builds
-on DD-11 step 4 (`2026-12-22-deployment-design.md`).
+**Status:** Designed. All decisions agreed 2026-12-24, including the deployment
+file's path and schema, migration, selection, the per-deployment JSON (which
+revises "Generated output", below) and the points that were open (see "Settled
+points"). Plan: `docs/superpowers/plans/2026-12-24-deployment-data.md`. Not
+implemented. Builds on DD-11 step 4 (`2026-12-22-deployment-design.md`).
 
 ## Problem
 
@@ -86,8 +85,8 @@ The options considered:
   GitLab, where the same owner and name can mean different repositories;
 - it is cheap now and costly later: adding a level once files exist moves
   every file in every copy;
-- both places that choose a file know the host: CI has `GITHUB_SERVER_URL`,
-  and the `origin` remote has it;
+- everything that chooses a file can know the host: CI has `GITHUB_SERVER_URL`,
+  and `gh` reports the repository;
 - GitLab's nested groups only make the path deeper
   (`gitlab.com/group/subgroup/app.yaml`); on GitHub the owner is exactly one
   level;
@@ -174,8 +173,17 @@ the definitions and generates output for each.
 **Things that act choose one:**
 
 - the pipeline, by the host of `GITHUB_SERVER_URL` and `GITHUB_REPOSITORY`;
-- `bootstrap.sh` and `github.sh`, by the `origin` remote by default, with an
-  argument naming another (`<host>/<owner>/<repo>`).
+- `bootstrap.sh`, by the deployment files that mention its account name: it
+  uses the only one, and when more than one does it requires an argument naming
+  one (`bootstrap.sh github.com/acme/app`), failing with a clear error that
+  lists them;
+- `github.sh`, by `gh repo view --json nameWithOwner` (it needs `gh` anyway), on
+  host github.com; it fails if no deployment file matches.
+
+**Scripts do not parse `origin`** (2026-12-24). Parsing the remote's forms
+(scp-like, `ssh://`, `https://`, with credentials that must never be printed) in
+bash would duplicate `gitremote` and invite mistakes. `rdk init` and `rdk apply`
+still read `origin`, in Go.
 
 ### No deployment file for the running repository
 
@@ -250,60 +258,41 @@ maintainers decide in review.
   role's account-wide read access.
 - **Option D** (values referencing GitHub variables).
 
-## Still open
+## Settled points (2026-12-24)
 
-Found while reading the code; for the plan to confirm with the user, not
-decided here.
+These were open while the plan was written. The user agreed each proposal, with
+one change: the scripts do not parse `origin` (see Selection).
 
-- **`state.profile`.** Migration moves `state` out of `config.yaml`, but the
-  schema has only `aws.state_prefix`. The profile could sit beside it as
-  `aws.state_profile` (the bucket is per account, so arguably data), stay in
-  `config.yaml` as a definition, or go until a second profile exists (`standard`
-  is the only choice).
-- **Two account names, one number.** Bootstrap directories are keyed by account
-  name, but the account stack (the state bucket and the OIDC provider) is per
-  account number and region. Running both directories' `bootstrap.sh` deploys
-  the same account stack twice: harmless (idempotent, and the second run finds
-  the provider the first stack made), but confusing. And name clash checks keyed
-  by account name cannot see that two names share IAM's account-wide namespace.
-- **Global names.** The default naming policy appends the account number to
-  globally unique names (S3 buckets). They could take it from the Terraform
-  variable the deployment's JSON fills, or from `aws_caller_identity` (one source
-  of truth, but a name then exists only at plan time). The backlog's account
-  regional namespace for S3 makes AWS require the suffix anyway. The names
-  table and README would show a placeholder.
-- **Checks that need data.** A global name's length can be checked with a
-  12-digit placeholder, but the state prefix's room, the role ARNs' partition
-  and region-scoped namespaces (stacks) depend on regions. They could move to
-  per-deployment-file checks in `rdk apply`, which would also catch a clash
-  between two account names that share a number.
-- **The per-account bootstrap README without numbers:** account names, commands
-  with placeholders, and a pointer to each deployment's JSON? A table of every
-  deployment's values would put data back into a data-free file.
-- **Stack parameter files.** The roles parameters hold the repository's
-  identity and the state bucket's name; the account parameters hold the prefix.
-  They could move into the JSON, with `bootstrap.sh` writing temporary files
-  (the CLI reads a parameters file only as the sole `--parameter-overrides`
-  value), and the bootstrap check comparing with the JSON. The roles template
-  could build the bucket name from its own pseudo-parameters, as the account
-  template does, at the cost of a roles template change that every roles stack
-  must be redeployed for.
-- **Hosts other than github.com.** A GitHub Enterprise Server's OIDC issuer is
-  not `token.actions.githubusercontent.com`, which the account stack's provider
-  is for; `gitremote` recognises only github.com; `gh` needs the host. Until
-  that is built, should a file under another host be refused as not supported?
-- **Reading `origin` in a script.** `bootstrap.sh` and `github.sh` default to
-  `origin`, so they must parse the remote's forms (scp-like, `ssh://`,
-  `https://`, with credentials that must never be printed) the way `gitremote`
-  does, or require `gh`.
-- **Capitalisation.** The path must be in GitHub's capitalisation, and a
-  case-insensitive file system cannot hold two paths that differ only by case:
-  `rdk apply` should refuse such pairs. `origin` may differ in case from GitHub;
-  a local match that ignores case, with a warning, would keep what
-  `repository-differs-from-origin` does today.
-- **What `rdk apply` says about `origin`:** warn when `origin` has no deployment
-  file, or say nothing, since apply does not choose?
-- **Deploying by hand.** The README's commands need the bucket, region and
-  account from the JSON.
-- **Hooks' environment.** `RDK_ACCOUNT` stays the number, from the JSON; add
-  `RDK_ACCOUNT_NAME`?
+- **`state.profile`** moves to `aws.state_profile` in the deployment file:
+  optional, default `standard`, which is the only choice for now.
+- **Global names** take the account from a Terraform variable filled from the
+  deployment's JSON. Names hold the placeholder `{account}`, which the root
+  replaces; the names table and README show the placeholder. The length check
+  uses 12 digits.
+- **Checks that need data** (the state prefix's room, the role ARNs' partition,
+  clashes keyed by real account numbers and regions) run per deployment file in
+  `rdk apply`.
+- **Two account names, one number** is allowed. Per-deployment name checks use
+  the numbers, so a clash between two names that share a number is caught.
+  `bootstrap.sh` notes when another account name in the deployment shares its
+  number (the account stack is per number and region, so running both
+  directories' scripts deploys it twice, harmlessly).
+- **Stack parameter files** move into the deployment's JSON. `bootstrap.sh`
+  writes them to a temporary directory, and the bootstrap check compares the
+  deployed parameters with the JSON. `roles.yaml` and `account.yaml` are
+  unchanged.
+- **The per-account bootstrap README** shows account names, commands with
+  placeholders and a pointer to `rdk-managed/deployments/`; it holds no numbers.
+- **Hosts other than github.com** are refused by `rdk apply` with
+  `deployment-host-unsupported` until supported (a GitHub Enterprise Server's
+  OIDC issuer differs from the account stack's provider, `gitremote` recognises
+  only github.com and `gh` needs the host).
+- **Capitalisation:** the path is in the platform's exact capitalisation.
+  `rdk apply` refuses paths that differ only by case (a case-insensitive file
+  system cannot hold both). An `origin` that matches a file only by case warns.
+- **`origin` in `rdk apply`:** warning `deployment-missing-for-origin` when
+  `origin` is a recognised repository with no deployment file.
+- **Deploying by hand:** the README's commands take the bucket, region and
+  account from the deployment's JSON, with `jq`.
+- **Hooks' environment:** `RDK_ACCOUNT_NAME` is added; `RDK_ACCOUNT` stays the
+  number, from the JSON.

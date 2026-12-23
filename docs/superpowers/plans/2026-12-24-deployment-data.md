@@ -31,7 +31,7 @@ Terraform 1.17 with the S3 backend, CloudFormation, the AWS CLI and the `gh` CLI
 in the generated scripts.
 
 **Design spec:** `docs/superpowers/specs/2026-12-24-deployment-data-design.md`
-(all of its Decisions, and its Still open list). **Decisions:** DD-1, DD-14,
+(all of its Decisions and Settled points). **Decisions:** DD-1, DD-14,
 DD-15, DD-11 step 4; `docs/superpowers/specs/2026-12-22-deployment-design.md`
 for what exists today.
 
@@ -72,12 +72,11 @@ closed.
 
 ---
 
-## Before Task 1: confirm the open points
+## Before Task 1: the open points (settled 2026-12-24)
 
-The spec's Still open list must be answered with the user before the tasks that
-depend on it. The proposals below are what the tasks assume; record each answer
-in the spec (moving it from Still open into Decisions) and adjust the tasks if
-an answer differs.
+The user agreed every proposal below, with one change: scripts do not parse
+`origin` (see "Selection" in the spec). The answers are recorded in the spec's
+"Settled points". This section is kept as a record of what the tasks assume.
 
 - **`state.profile`** (Tasks 1, 9): `aws.state_profile` in the deployment file,
   optional, default `standard`.
@@ -96,8 +95,12 @@ an answer differs.
   and a pointer to `rdk-managed/deployments/`.
 - **Hosts other than github.com** (Task 1): refused by `rdk apply` with
   `deployment-host-unsupported` until supported.
-- **Reading `origin` in scripts** (Tasks 7, 8): a generated bash function
-  mirroring `gitremote`'s forms, tested against the same cases.
+- **Selecting in scripts** (Tasks 7, 8), changed from the proposal: scripts do
+  not parse `origin`. `bootstrap.sh` uses the only deployment file that mentions
+  its account name, and requires an argument (`bootstrap.sh github.com/acme/app`)
+  when more than one does, with an error listing them; `github.sh` selects by
+  `gh repo view --json nameWithOwner` on host github.com and fails if no
+  deployment file matches.
 - **Capitalisation** (Tasks 1, 9): `rdk apply` refuses paths that differ only by
   case; a case-only match with `origin` warns.
 - **`origin` in `rdk apply`** (Task 9): warning `deployment-missing-for-origin`
@@ -328,18 +331,21 @@ Golden changes: `*.tfvars.json` names (`acme-prod-photos-{account}`),
       `TemplateSha256`, do not move). The `parameters/` files go: their content
       is in the JSON (Task 3).
 - [ ] **Step 3:** `bootstrap.sh [<host>/<owner>/<repo>]` selects a deployment
-      (the argument, else `origin`, parsed by a generated bash function that
-      mirrors `gitremote` and never prints the URL); fails without its JSON;
-      reads the account number, regions, environments, prefix and repository id
-      from it; writes each stack's parameters into a temporary directory removed
-      on exit, and deploys with `file://` as today. It still refuses another
-      account's credentials and a roles stack with another `RepositoryId`. When
-      another account name in the deployment has the same number, it says so.
+      from `rdk-managed/deployments/` with `jq`: the only JSON whose `accounts`
+      holds this directory's account name. When more than one does, it requires
+      the argument and otherwise fails, listing them; an argument that names none
+      of them fails. It never reads or parses `origin`. It reads the account
+      number, regions, environments, prefix and repository id from the JSON;
+      writes each stack's parameters into a temporary directory removed on exit,
+      and deploys with `file://` as today. It still refuses another account's
+      credentials and a roles stack with another `RepositoryId`. When another
+      account name in the deployment has the same number, it says so.
 - [ ] **Step 4:** `check-bootstrap.sh` compares the deployed parameters with the
       JSON's `stack_parameters`. The per-account README uses account names and
       placeholders, and points to the deployment JSON for values.
-- [ ] **Step 5:** Tests against fake `aws` and `git`: selection by argument and
-      by every `origin` form; no JSON; wrong account; another repository's
+- [ ] **Step 5:** Tests against fake `aws`: the only matching file; several
+      matching and no argument (error lists them); an argument choosing one; an
+      argument matching none; no JSON; wrong account; another repository's
       stack; the temporary parameters equal the old files' content for the same
       inputs; parameters drift warns. cfn-lint and shellcheck.
 - [ ] **Step 6:** gates; commit
@@ -355,13 +361,15 @@ adapter's account names are the numbers.
 
 - [ ] **Step 1:** Read `internal/bootstrap/github.go`, `github_test.go` and its
       fake `gh`.
-- [ ] **Step 2:** `github.sh [<host>/<owner>/<repo>]`: the same selection as
-      `bootstrap.sh` (shared generated function); the repository, its ids and
-      the reviewers come from the JSON; environment names and types stay in the
-      script. It refuses when `gh repo view` is not the deployment's repository,
-      or when `gh api repos/<owner>/<name>` gives other ids.
-- [ ] **Step 3:** Tests against fake `gh` and `git`: selection, id mismatch,
-      reviewers from the JSON, wrong repository refused. shellcheck.
+- [ ] **Step 2:** `github.sh` selects by `gh repo view --json nameWithOwner`
+      (host github.com): the file
+      `rdk-managed/deployments/github.com/<owner>/<name>.json` for exactly that
+      name; it fails, naming the path expected, if none exists.
+      It never reads `origin`. The repository, its ids and the reviewers come
+      from the JSON; environment names and types stay in the script. It refuses
+      when `gh api repos/<owner>/<name>` gives other ids.
+- [ ] **Step 3:** Tests against fake `gh`: selection; no matching file; id
+      mismatch; reviewers from the JSON. shellcheck.
 - [ ] **Step 4:** gates; commit
       `feat(bootstrap): github.sh reads the deployment`.
 
@@ -464,7 +472,7 @@ Outward-facing: agree each of these with the user before doing it.
 - [ ] **Step 2:** `rdk init` there from this branch's binary installed by commit
       (so the drift check runs); confirm the seeded deployment file and ids; add
       account names and environments; `rdk apply`; `bootstrap.sh` with no
-      argument (by `origin`); `github.sh`.
+      argument (one file mentions its account name); `github.sh` (by `gh`).
 - [ ] **Step 3:** A pull request: setup selects the repository's JSON, check,
       build, plans per environment; merge: applies in waves. Confirm no account
       number or region appears in any committed generated file except the
@@ -472,8 +480,10 @@ Outward-facing: agree each of these with the user before doing it.
 - [ ] **Step 4:** A fork-style second deployment file in the same repository
       (`rdk/deployments/github.com/<another owner>/<name>.yaml`, placeholder
       numbers): the PR's check job prints its notice, the drift check passes,
-      plans and applies are unchanged, and no job reads it. `bootstrap.sh` and
-      `github.sh` given its path refuse (wrong account; wrong repository).
+      plans and applies are unchanged, and no job reads it.
+      `bootstrap.sh` given its path refuses (wrong account); `github.sh`
+      ignores it, since `gh` names another repository; and `bootstrap.sh` with
+      both files present and no argument fails, listing both.
 - [ ] **Step 5:** A missing deployment fails: a PR that renames the repository's
       own file fails the setup job with the expected path; and, if agreed, the
       same tree pushed to a second repository with no file of its own fails
