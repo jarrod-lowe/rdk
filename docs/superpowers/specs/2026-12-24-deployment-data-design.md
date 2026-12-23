@@ -1,8 +1,11 @@
 # Deployment data: separating per-deployment values from shared definitions
 
-**Status:** Design started; decisions below agreed 2026-12-24;
-implementation not planned yet (after PR B, #8). Builds on DD-11 step 4
-(`2026-12-22-deployment-design.md`).
+**Status:** Designed. Decisions agreed 2026-12-24, including the deployment
+file's path and schema, migration, selection and the per-deployment JSON
+(which revises "Generated output", below); the points under Still open are
+for the plan to confirm. Plan:
+`docs/superpowers/plans/2026-12-24-deployment-data.md`. Not implemented. Builds
+on DD-11 step 4 (`2026-12-22-deployment-design.md`).
 
 ## Problem
 
@@ -35,7 +38,7 @@ shared and say what exists; data says where one deployment of them runs.
 | --- | --- |
 | Account number, per account name | Account names |
 | Region, per environment | Environment names and types |
-| Repository, with its two ids | Resources |
+| Repository: its path (host, owner, name), two ids | Resources |
 | Reviewers (GitHub logins) | |
 | State prefix (with a default) | |
 
@@ -52,8 +55,9 @@ shared and say what exists; data says where one deployment of them runs.
 ### Where the data lives
 
 **Option A: a committed file per repository**,
-`rdk/deployments/<owner>/<repo>.yaml`, selected by the repository rdk runs in
-(`GITHUB_REPOSITORY` in CI; the `origin` remote locally).
+`rdk/deployments/<host>/<owner>/<repo>.yaml`, for example
+`rdk/deployments/github.com/acme/app.yaml`. Whatever acts on a deployment
+chooses the file for the repository it runs in (see Selection).
 
 - It is reviewed in pull requests, validated by `rdk apply`, works offline, and
   is platform-neutral: later platforms add sections.
@@ -74,6 +78,111 @@ The options considered:
   everyone's data.
 - **F, the status quo: rejected.** It is the problem above.
 
+### The path includes the host (2026-12-24)
+
+`rdk/deployments/<host>/<owner>/<repo>.yaml`, not `<owner>/<repo>.yaml`:
+
+- it is unambiguous across github.com, GitHub Enterprise Server hosts and
+  GitLab, where the same owner and name can mean different repositories;
+- it is cheap now and costly later: adding a level once files exist moves
+  every file in every copy;
+- both places that choose a file know the host: CI has `GITHUB_SERVER_URL`,
+  and the `origin` remote has it;
+- GitLab's nested groups only make the path deeper
+  (`gitlab.com/group/subgroup/app.yaml`); on GitHub the owner is exactly one
+  level;
+- it matches Go's module path convention (`github.com/acme/app`), which rdk's
+  users already read.
+
+The host decides the source-control platform. The file's `github:` section
+holds that platform's settings, for github.com and for GitHub Enterprise
+Server hosts alike.
+
+### The deployment file (2026-12-24)
+
+```yaml
+# rdk/deployments/github.com/acme/app.yaml
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  state_prefix: rdk-terraform-state   # optional
+  accounts:
+    workloads-dev:  "111111111111"
+    workloads-prod: "111111111112"
+environments:
+  dev:  {region: ap-southeast-2}
+  prod: {region: ap-southeast-2, reviewers: [alice]}
+```
+
+```yaml
+# rdk/prod.yaml (a definition)
+kind: environment
+name: prod
+description: Production
+type: production
+account: workloads-prod
+```
+
+- **The path is the key.** The file does not repeat the repository's host,
+  owner or name; they come from its path, in the platform's exact
+  capitalisation (the trust policies compare the names case-sensitively, and
+  the pipeline selects by `GITHUB_REPOSITORY`, which is exact).
+- **Ids are checked.** `rdk apply` checks that `repository_id` and `owner_id`
+  are well-formed (digits, in quotes). Where it can, rdk also checks that they
+  match: `rdk init` looks them up with `gh`, the pipeline compares them with
+  `GITHUB_REPOSITORY_ID` and `GITHUB_REPOSITORY_OWNER_ID`, and `github.sh`
+  asks `gh`.
+- **Account names are definitions.** Environment definitions say
+  `account: <name>`; the deployment file maps each name to a 12-digit number,
+  in quotes. Two names may map to one number: one copy may separate what
+  another puts in a single account.
+- **Each file is complete and exact.** It must give a number for every account
+  name an environment uses and a region for every environment. A missing entry
+  is an error, and so is an unused one (an account name no environment uses,
+  or an environment that does not exist). Each file is checked on its own, and
+  an error names the file.
+- `aws.state_prefix` is optional, defaults to `rdk-terraform-state`, and must
+  leave a valid bucket name in every region the file uses.
+- `reviewers` apply to production environments, at most 6, as before; a
+  production environment with none is warned about, per file.
+
+### Migration (2026-12-24)
+
+**No compatibility shim:** rdk has no users beyond its own testing. The old
+fields are removed, and each gives a "moved to `rdk/deployments/…`" error that
+names its new home:
+
+| Old field | New home |
+| --- | --- |
+| `config.yaml` `repository` | the deployment file's path |
+| `config.yaml` `repository_id` | `github.repository_id` |
+| `config.yaml` `repository_owner_id` | `github.owner_id` |
+| `config.yaml` `state.prefix` | `aws.state_prefix` |
+| environment `account`, a number | `aws.accounts.<name>` (`account` names it) |
+| environment `region` | `environments.<env>.region` |
+| environment `reviewers` | `environments.<env>.reviewers` |
+
+`rdk init` writes the deployment file for the `origin` repository, with the
+ids from `gh` as now, and the seeded `config.yaml` loses its repository lines.
+
+### Selection (2026-12-24)
+
+**`rdk apply` does not choose.** It validates every deployment file against
+the definitions and generates output for each.
+
+**Things that act choose one:**
+
+- the pipeline, by the host of `GITHUB_SERVER_URL` and `GITHUB_REPOSITORY`;
+- `bootstrap.sh` and `github.sh`, by the `origin` remote by default, with an
+  argument naming another (`<host>/<owner>/<repo>`).
+
+### No deployment file for the running repository
+
+**Fail**, not skip, with a clear message naming the path expected. A forked
+repository has Actions workflows disabled until its owner enables them, so a
+fork nobody has set up is not noisy by default.
+
 ### Account numbers in public repositories
 
 They are **not hidden.** AWS's position is that account IDs are not secret,
@@ -86,35 +195,48 @@ pull request and environment scoping), the fork and Dependabot skips, and the
 state bucket policy. The generated README says that account IDs are visible in
 a public repository and its logs, and why that is acceptable.
 
-### Consequence: generated output holds no deployment data
+### Generated output: one JSON file per deployment
 
-Committed generated output must contain no deployment data. That keeps DD-1's
-determinism, and the drift check, working in every copy: the same definitions
-generate the same tree whoever runs them.
+**Revised 2026-12-24.** The first version of this decision said generated
+output holds no deployment data at all, with every value resolved at run time.
+Instead, rdk generates **one JSON file per deployment**,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`, from each committed
+deployment file. It holds that deployment's resolved data: the repository's
+identity and ids, and for each environment its account number, region, role
+ARNs, state bucket and reviewers. The pipeline's setup job and the scripts read
+it with `jq`.
 
-Deployment data is therefore resolved at run time:
+**Everything else generated stays data-free:** no account numbers, regions or
+repository identity in `environments.json`, the backend files, the bootstrap
+directories (named by account name), the provider's account guard, or names.
 
-- the setup job loads the running repository's deployment file and passes
-  accounts and regions to the jobs that need them;
-- `terraform init -backend-config` replaces the generated `.s3.tfbackend`;
-- a Terraform variable replaces the provider's account guard and the account in
-  global names;
-- bootstrap directories are named by account name, not number;
-- `bootstrap.sh` and `github.sh` read the numbers from the deployment file.
+This keeps what the first version was for:
 
-### No deployment file for the running repository
+- **DD-1 holds:** the output is a function of the committed files, deployment
+  files included.
+- **No conflicts:** a copy's output differs from upstream's only by its own
+  JSON file, at its own path, generated from its own deployment file.
+- **The drift check passes in every copy:** each copy's committed tree is what
+  its definitions and deployment files generate.
 
-**Fail**, not skip, with a clear message. A forked repository has Actions
-workflows disabled until its owner enables them, so a fork nobody has set up
-is not noisy by default.
+At run time, the deployment's JSON supplies what the data-free files leave
+out:
+
+- the setup job finds the running repository's JSON and fails without one;
+- `terraform init` gets the state bucket and region as `-backend-config`
+  values;
+- a Terraform variable carries the account and region to the provider's guard
+  and to global names;
+- `bootstrap.sh` and `github.sh` read the numbers, ids and reviewers from it.
 
 ### Other repositories' deployment files in a pull request
 
 **Accepted.** rdk only ever reads the running repository's file, so the others
-are inert. Refusing them would hit nearly every contributor who runs their own
-copy: their file sits on their main branch, so it is in every pull request
-branch. Instead the check job prints a notice, "this PR adds/changes a
-deployment for `<owner>/<repo>`", so maintainers decide in review.
+are inert, and so is the JSON generated from each. Refusing them would hit
+nearly every contributor who runs their own copy: their file sits on their
+main branch, so it is in every pull request branch. Instead the check job
+prints a notice, "this PR adds/changes a deployment for `<owner>/<repo>`", so
+maintainers decide in review.
 
 ### Deferred
 
@@ -126,12 +248,62 @@ deployment for `<owner>/<repo>`", so maintainers decide in review.
   the repository. The README documents this.
 - **`pull_request_target`:** rejected. It would run fork code with the plan
   role's account-wide read access.
+- **Option D** (values referencing GitHub variables).
 
-## Open
+## Still open
 
-- The exact deployment file schema.
-- Migrating the existing `rdk/config.yaml` fields (repository ids and so on) to
-  the deployment file. rdk has no users beyond its own testing, so no
-  compatibility shim is planned; confirm in the design.
-- How local commands pick the deployment: `origin`, with an override flag?
-- Per-platform sections.
+Found while reading the code; for the plan to confirm with the user, not
+decided here.
+
+- **`state.profile`.** Migration moves `state` out of `config.yaml`, but the
+  schema has only `aws.state_prefix`. The profile could sit beside it as
+  `aws.state_profile` (the bucket is per account, so arguably data), stay in
+  `config.yaml` as a definition, or go until a second profile exists (`standard`
+  is the only choice).
+- **Two account names, one number.** Bootstrap directories are keyed by account
+  name, but the account stack (the state bucket and the OIDC provider) is per
+  account number and region. Running both directories' `bootstrap.sh` deploys
+  the same account stack twice: harmless (idempotent, and the second run finds
+  the provider the first stack made), but confusing. And name clash checks keyed
+  by account name cannot see that two names share IAM's account-wide namespace.
+- **Global names.** The default naming policy appends the account number to
+  globally unique names (S3 buckets). They could take it from the Terraform
+  variable the deployment's JSON fills, or from `aws_caller_identity` (one source
+  of truth, but a name then exists only at plan time). The backlog's account
+  regional namespace for S3 makes AWS require the suffix anyway. The names
+  table and README would show a placeholder.
+- **Checks that need data.** A global name's length can be checked with a
+  12-digit placeholder, but the state prefix's room, the role ARNs' partition
+  and region-scoped namespaces (stacks) depend on regions. They could move to
+  per-deployment-file checks in `rdk apply`, which would also catch a clash
+  between two account names that share a number.
+- **The per-account bootstrap README without numbers:** account names, commands
+  with placeholders, and a pointer to each deployment's JSON? A table of every
+  deployment's values would put data back into a data-free file.
+- **Stack parameter files.** The roles parameters hold the repository's
+  identity and the state bucket's name; the account parameters hold the prefix.
+  They could move into the JSON, with `bootstrap.sh` writing temporary files
+  (the CLI reads a parameters file only as the sole `--parameter-overrides`
+  value), and the bootstrap check comparing with the JSON. The roles template
+  could build the bucket name from its own pseudo-parameters, as the account
+  template does, at the cost of a roles template change that every roles stack
+  must be redeployed for.
+- **Hosts other than github.com.** A GitHub Enterprise Server's OIDC issuer is
+  not `token.actions.githubusercontent.com`, which the account stack's provider
+  is for; `gitremote` recognises only github.com; `gh` needs the host. Until
+  that is built, should a file under another host be refused as not supported?
+- **Reading `origin` in a script.** `bootstrap.sh` and `github.sh` default to
+  `origin`, so they must parse the remote's forms (scp-like, `ssh://`,
+  `https://`, with credentials that must never be printed) the way `gitremote`
+  does, or require `gh`.
+- **Capitalisation.** The path must be in GitHub's capitalisation, and a
+  case-insensitive file system cannot hold two paths that differ only by case:
+  `rdk apply` should refuse such pairs. `origin` may differ in case from GitHub;
+  a local match that ignores case, with a warning, would keep what
+  `repository-differs-from-origin` does today.
+- **What `rdk apply` says about `origin`:** warn when `origin` has no deployment
+  file, or say nothing, since apply does not choose?
+- **Deploying by hand.** The README's commands need the bucket, region and
+  account from the JSON.
+- **Hooks' environment.** `RDK_ACCOUNT` stays the number, from the JSON; add
+  `RDK_ACCOUNT_NAME`?
