@@ -9,8 +9,10 @@ import (
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -75,4 +77,37 @@ func ModulePath(store repofs.Store) (string, error) {
 		})
 	}
 	return p, nil
+}
+
+// Unmet returns the requirements go.mod does not satisfy: absent, or required
+// below the version given. An indirect requirement counts, since it selects
+// the version all the same. Replace directives are ignored (the build's own
+// check reads the selected version). Like ModulePath it reads and never writes.
+func Unmet(store repofs.Store, want []emit.GoRequire) ([]emit.GoRequire, error) {
+	b, err := store.ReadFile(file)
+	if err != nil {
+		return nil, diag.Wrap(err, diag.Diagnostic{
+			Code:    diag.CodeReadFile,
+			File:    file,
+			Summary: "cannot read go.mod",
+			Hint:    "check go.mod is a readable file inside the repository, then re-run",
+		})
+	}
+	f, err := modfile.ParseLax(file, b, nil)
+	if err != nil {
+		return nil, diag.Wrap(err, diag.Diagnostic{
+			Code: diag.CodeGoModInvalid, File: file, Summary: "go.mod does not parse", Hint: hint,
+		})
+	}
+	have := map[string]string{}
+	for _, r := range f.Require {
+		have[r.Mod.Path] = r.Mod.Version
+	}
+	var unmet []emit.GoRequire
+	for _, w := range want {
+		if v, ok := have[w.Path]; !ok || semver.Compare(v, w.Version) < 0 {
+			unmet = append(unmet, w)
+		}
+	}
+	return unmet, nil
 }

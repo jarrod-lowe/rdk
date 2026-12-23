@@ -60,6 +60,7 @@ const (
 	CodeModuleIgnored      = "module-ignored"
 	CodeGoModMissing       = "go-mod-missing"
 	CodeGoModInvalid       = "go-mod-invalid"
+	CodeGoModIncomplete    = "go-mod-incomplete"
 	CodeStringTooLong      = "string-too-long"
 	CodeBadLambdaName      = "bad-lambda-name"
 	CodeOrphanedHandler    = "orphaned-handler"
@@ -121,7 +122,7 @@ var all = []string{
 	CodeVersion, CodeInternal, CodeInvalidFlag,
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
-	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
+	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable,
 	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
@@ -140,7 +141,7 @@ var all = []string{
 // apply. It must match the Warnings section of docs/errors.md (a test checks).
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
-	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
+	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
 	CodeProductionUnreviewed: true, CodeRepositoryDiffersFromOrigin: true,
 }

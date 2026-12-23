@@ -1777,3 +1777,47 @@ func TestInitSaysWhenTheProjectNameDiffersFromTheDirectory(t *testing.T) {
 		t.Errorf("a clean directory name must not be commented on: %v %s", err, out)
 	}
 }
+
+// init then a Lambda then apply must leave a project whose go.mod the user can
+// complete from what rdk says: rdk never edits go.mod, so the command it
+// prints has to be exactly right. With the module cache available offline, run
+// it and prove the project builds and go.mod is tidy.
+func TestInitLambdaApplyThenTheSuggestedCommandsBuild(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, "init", "--module", "example.com/demo"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"), []byte("kind: config\nname: demo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"),
+		[]byte("kind: lambda\nname: thumbnailer\ndescription: Makes thumbnails\ninput: { type: ResizeRequest }\noutput: { type: ResizeResult }\n"), 0o644)
+	_, errOut, err := runSplit(t, dir, "apply")
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(errOut, "go get ") || !strings.Contains(errOut, "go mod tidy") {
+		t.Fatalf("apply did not say how to complete go.mod:\n%s", errOut)
+	}
+	var cmds [][]string
+	for _, l := range strings.Split(errOut, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "go get ") || l == "go mod tidy" {
+			cmds = append(cmds, strings.Fields(l)[1:])
+		}
+	}
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+	for _, c := range cmds {
+		cmd := exec.Command("go", c...)
+		cmd.Dir, cmd.Env = dir, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("module cache not usable offline (go %v): %v\n%s", c, err, out)
+		}
+	}
+	for _, c := range [][]string{{"build", "./..."}, {"mod", "tidy", "-diff"}, {"run", "./rdk-managed/build"}} {
+		cmd := exec.Command("go", c...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("go %v: %v\n%s", c, err, out)
+		}
+	}
+}

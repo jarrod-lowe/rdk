@@ -405,6 +405,9 @@ func TestRunWithoutEnvironmentsWarnsOnceNotAboutSizes(t *testing.T) {
 	}
 	var codes []string
 	for _, w := range res.Warnings {
+		if w.Code == diag.CodeGoModIncomplete { // goModText is only a module line; not what this test is about
+			continue
+		}
 		codes = append(codes, w.Code)
 	}
 	if !slices.Equal(codes, []string{diag.CodeNoEnvironments}) {

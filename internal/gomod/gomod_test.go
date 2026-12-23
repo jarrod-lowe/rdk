@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -129,5 +130,26 @@ func TestModulePathDirectoryIsAReadFileProblemWithAnAccurateHint(t *testing.T) {
 	d := wantDiag(t, err, diag.CodeReadFile)
 	if !strings.Contains(d.Hint, "not a directory") || !strings.Contains(d.Hint, "inside the repository") {
 		t.Errorf("hint = %q", d.Hint)
+	}
+}
+
+func TestUnmetListsMissingAndTooLowRequires(t *testing.T) {
+	m := repofs.NewMem()
+	body := "module example.com/x\n\ngo 1.24\n\nrequire (\n\texample.com/a v1.2.0\n\texample.com/b v1.0.0 // indirect\n\texample.com/c v1.9.0\n)\n"
+	if err := m.Seed("go.mod", []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	want := []emit.GoRequire{
+		{Path: "example.com/a", Version: "v1.2.0"},  // met exactly
+		{Path: "example.com/b", Version: "v1.0.0"},  // met (indirect still selects it)
+		{Path: "example.com/c", Version: "v1.10.0"}, // too low
+		{Path: "example.com/d", Version: "v0.1.0"},  // missing
+	}
+	got, err := Unmet(m, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Path != "example.com/c" || got[1].Path != "example.com/d" {
+		t.Errorf("Unmet = %v", got)
 	}
 }

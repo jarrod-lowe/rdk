@@ -43,6 +43,14 @@ type CodeGen interface {
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
 }
 
+// GoRequirer is an optional capability of a CodeGen kind: the modules its
+// generated code imports directly. Apply tells the user when go.mod lacks any
+// (it never edits go.mod).
+type GoRequirer interface {
+	CodeGen
+	GoRequires() []emit.GoRequire
+}
+
 // Named is an optional capability of a Resource: the physical names it needs.
 // A kind never builds a name; it states what each must satisfy and the naming
 // policy answers. The spine fills in the project, environment and resource, so

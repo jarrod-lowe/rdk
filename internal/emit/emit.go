@@ -36,3 +36,7 @@ type Emitter interface {
 	// an error.
 	SeedExecutable(path string, data []byte) error
 }
+
+// GoRequire is a module the generated Go code imports, and the lowest version
+// of it that code is tested against.
+type GoRequire struct{ Path, Version string }

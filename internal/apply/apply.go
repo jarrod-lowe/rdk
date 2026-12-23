@@ -13,6 +13,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -189,6 +190,13 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	gctx, err := generateContext(store, gen)
 	if err != nil {
 		return Result{}, err
+	}
+	if gen != nil {
+		w, err := goModGaps(store, defs)
+		if err != nil {
+			return Result{}, err
+		}
+		warnings = append(warnings, w...)
 	}
 
 	set, err := generate.Build(defs, graph, names, gctx)
@@ -657,4 +665,46 @@ func (r Result) Diagnostic() diag.Diagnostic {
 		Summary: fmt.Sprintf("rdk apply: wrote %d files to %s/", r.FilesWritten, ManagedDir),
 		Attrs:   []diag.Attr{diag.Int("files", r.FilesWritten), diag.Str("dir", ManagedDir)},
 	}
+}
+
+// goModGaps warns when go.mod lacks modules the generated code imports. go.mod
+// is the user's and go.sum needs the network, so apply cannot complete them
+// (it is offline, and never edits go.mod); it says exactly what to run. The
+// build program checks the same list and prints the same commands.
+func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, error) {
+	var want []emit.GoRequire
+	seen := map[string]bool{}
+	for _, d := range defs {
+		k, ok := kind.Lookup(d.Kind)
+		if !ok {
+			continue
+		}
+		if gr, ok := k.(kind.GoRequirer); ok {
+			for _, r := range gr.GoRequires() {
+				if !seen[r.Path] {
+					seen[r.Path] = true
+					want = append(want, r)
+				}
+			}
+		}
+	}
+	unmet, err := gomod.Unmet(store, want)
+	if err != nil {
+		return nil, err
+	}
+	if len(unmet) == 0 {
+		return nil, nil
+	}
+	get := "go get"
+	var names []string
+	for _, r := range unmet {
+		get += " " + r.Path + "@" + r.Version
+		names = append(names, r.Path)
+	}
+	return []diag.Diagnostic{{
+		Code:    diag.CodeGoModIncomplete,
+		File:    "go.mod",
+		Summary: "go.mod does not require everything the generated code imports, so `go build ./...` will fail: " + strings.Join(names, ", "),
+		Hint:    "run, in the repository root:\n  " + get + "\n  go mod tidy",
+	}}, nil
 }
