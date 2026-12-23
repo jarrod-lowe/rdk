@@ -207,6 +207,26 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 	}
 }
 
+// AccountParametersMap is accountParameters as a map from parameter key to
+// value, for the deployment's JSON file.
+func AccountParametersMap(spec Spec, create bool) map[string]string {
+	return parametersMap(accountParameters(spec, create))
+}
+
+// RolesParametersMap is rolesParameters as a map from parameter key to value,
+// for the deployment's JSON file.
+func RolesParametersMap(spec Spec, e Environment) map[string]string {
+	return parametersMap(rolesParameters(spec, e))
+}
+
+func parametersMap(ps []parameter) map[string]string {
+	m := make(map[string]string, len(ps))
+	for _, p := range ps {
+		m[p.ParameterKey] = p.ParameterValue
+	}
+	return m
+}
+
 // account is one AWS account's environments, grouped by region.
 type account struct {
 	id      string

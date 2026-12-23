@@ -1,0 +1,66 @@
+{
+  "account_stacks": {
+    "123456789012": {
+      "ap-southeast-2": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "rdk-terraform-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "rdk-terraform-state"
+        }
+      }
+    }
+  },
+  "accounts": {
+    "123456789012": "123456789012"
+  },
+  "environments": {
+    "dev": {
+      "account": "123456789012",
+      "account_name": "123456789012",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "ApplyRoleName": "demo-dev-rdk-apply",
+        "Environment": "dev",
+        "PlanRoleName": "demo-dev-rdk-plan",
+        "Project": "demo",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "environments",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+      },
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+    },
+    "stage": {
+      "account": "123456789012",
+      "account_name": "123456789012",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "ApplyRoleName": "demo-stage-rdk-apply",
+        "Environment": "stage",
+        "PlanRoleName": "demo-stage-rdk-plan",
+        "Project": "demo",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "environments",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+      },
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+    }
+  },
+  "owner_id": "41766555",
+  "repository": "acme-org/environments",
+  "repository_id": "1508062318",
+  "state_prefix": "rdk-terraform-state",
+  "state_profile": "standard@1"
+}

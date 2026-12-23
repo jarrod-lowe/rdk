@@ -137,6 +137,15 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 			delete(fb, p)
 		}
 	}
+	// ...and the deployment's JSON, which lists its environments (empty maps
+	// without any).
+	for _, m := range []map[string]string{fa, fb} {
+		for p := range m {
+			if strings.HasPrefix(p, ManagedDir+"/deployments/") {
+				delete(m, p)
+			}
+		}
+	}
 	// The README describes environments, so it differs too.
 	delete(fa, ManagedDir+"/README.md")
 	delete(fb, ManagedDir+"/README.md")

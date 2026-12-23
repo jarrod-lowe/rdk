@@ -92,6 +92,21 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, err
 		}
 	}
+	// One JSON file per deployment, at its own path, holding its resolved data.
+	// A deployment with no repository path (a config that has none yet) has
+	// nowhere to go and gets none.
+	for _, dep := range deps {
+		if dep.Path.Repository() == "" {
+			continue
+		}
+		out, err := dep.Output(spec.Project, names)
+		if err != nil {
+			return nil, err
+		}
+		if err := set.JSON(repofs.Managed(dep.ManagedPath()), out); err != nil {
+			return nil, err
+		}
+	}
 	if err := bootstrap.Add(set, spec); err != nil {
 		return nil, err
 	}

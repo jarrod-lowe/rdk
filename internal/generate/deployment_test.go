@@ -167,3 +167,37 @@ func TestBuildRefusesWhatItCannotYetServe(t *testing.T) {
 }
 
 var _ = naming.Table{}
+
+// Each deployment gets its own JSON file under the managed directory, at its
+// own path, holding its resolved data; and the data-free outputs do not.
+func TestBuildWritesOneJSONFilePerDeployment(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+		dataFreeEnv("dev", "development"),
+	}
+	dep := demoDeployment(map[string]deployment.DeployedEnvironment{
+		"dev": {AccountName: "main", Account: "210987654321", Region: "eu-west-1", Reviewers: []string{}, File: "rdk/deployments/github.com/Fork-Org/demo-fork.yaml"},
+	})
+	files := buildFilesFor(t, defs, []deployment.Deployment{dep}, tableFor("dev"))
+	got, ok := files["rdk-managed/deployments/github.com/Fork-Org/demo-fork.json"]
+	if !ok {
+		t.Fatalf("no deployment JSON in %v", slices.Sorted(mapKeys(files)))
+	}
+	for _, want := range []string{`"repository": "Fork-Org/demo-fork"`, `"state_bucket": "fork-state-210987654321-eu-west-1-an"`, `"plan_role_arn": "arn:aws:iam::210987654321:role/demo-dev-rdk-plan"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("JSON lacks %s:\n%s", want, got)
+		}
+	}
+}
+
+// A deployment with no repository path (a config that has none yet) has no
+// file: there is nowhere to put it.
+func TestBuildWritesNoDeploymentJSONWithoutARepository(t *testing.T) {
+	defs := []parse.Definition{{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}}}
+	files := buildFiles(t, defs, tableFor())
+	for p := range files {
+		if strings.HasPrefix(p, "rdk-managed/deployments/") {
+			t.Errorf("unexpected %s", p)
+		}
+	}
+}

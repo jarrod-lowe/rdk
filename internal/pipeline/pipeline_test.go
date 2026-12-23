@@ -203,7 +203,7 @@ func TestRoleARNPartition(t *testing.T) {
 	for region, want := range map[string]string{
 		"ap-southeast-2": "arn:aws:iam::1:role/r", "us-gov-west-1": "arn:aws-us-gov:iam::1:role/r", "cn-north-1": "arn:aws-cn:iam::1:role/r",
 	} {
-		if got := roleARN(region, "1", "r"); got != want {
+		if got := RoleARN(region, "1", "r"); got != want {
 			t.Errorf("%s: %s, want %s", region, got, want)
 		}
 	}

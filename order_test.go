@@ -317,6 +317,15 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 			t.Errorf("no bootstrap file %s", f)
 		}
 	}
+	// The deployment's JSON is generated from the shuffled definitions too (the
+	// comparison above covers its bytes): check it is there, with all three
+	// environments and both accounts.
+	dj := want.files["rdk-managed/deployments/github.com/acme-org/demo.json"]
+	for _, w := range []string{`"dev": {`, `"stage": {`, `"prod": {`, `"123456789012": "123456789012"`, `"210987654321": "210987654321"`, `"us-east-1": {`} {
+		if !strings.Contains(dj, w) {
+			t.Errorf("the deployment JSON lacks %s:\n%s", w, dj)
+		}
+	}
 	if !strings.Contains(want.files["rdk-managed/bootstrap/123456789012/bootstrap.sh"], "roles_stack ap-southeast-2 dev demo-dev-rdk-bootstrap\nroles_stack ap-southeast-2 stage demo-stage-rdk-bootstrap\n") {
 		t.Error("the script does not deploy dev then stage")
 	}

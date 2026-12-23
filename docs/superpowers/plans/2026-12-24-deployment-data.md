@@ -235,14 +235,23 @@ the repository-relative `rdk/config.yaml` the step supposed) and leaves
 `order_test.go` carry a test-only copy of the adapter, since they cannot import
 `apply`.
 
+Points for later tasks: diagnostic file names are trimmed of `rdk/` by
+`diagFile`, so Task 9 can drop the trim once every file is a deployment file.
+`repository-missing` and `repository-ids-missing` still read the config
+(Task 9 retires them). `generate.Environments(defs)` still feeds apply's naming
+run (Task 6 removes it). The test-only adapter copies in
+`internal/generate/deployment_test.go` and `order_test.go` are deleted in Task
+9. The static README text still says the ids are in `rdk/config.yaml` (fix in
+Task 9 or 12).
+
 Golden changes: none.
 
 ## Task 3: One JSON file per deployment
 
-- [ ] **Step 1:** Read the spec's "Generated output", `pipeline.environmentsDoc`
+- [x] **Step 1:** Read the spec's "Generated output", `pipeline.environmentsDoc`
       and `roleARN`, `bootstrap.rolesParameters` and `accountParameters`,
       `StateBucketName`.
-- [ ] **Step 2:** `rdk-managed/deployments/<host>/<owner>/<repo>.json` per
+- [x] **Step 2:** `rdk-managed/deployments/<host>/<owner>/<repo>.json` per
       deployment, built in `internal/deployment` from the deployment and the
       names table: `repository` (owner/name), `repository_id`, `owner_id`,
       `state_prefix`, `state_profile` (the tag, name@version); `accounts`
@@ -251,10 +260,24 @@ Golden changes: none.
       (sorted, never null), and `stack_parameters` for its roles stack; per
       account and region the account stack's parameters, with and without the
       OIDC provider. Keys sorted; arrays never null. Nothing reads it yet.
-- [ ] **Step 3:** Tests: content for two accounts and three environments; a
+- [x] **Step 3:** Tests: content for two accounts and three environments; a
       deployment with no environments gives a file with empty maps; order
       independence (extend `order_test.go`).
-- [ ] **Step 4:** gates; commit `feat(generate): one JSON file per deployment`.
+- [x] **Step 4:** gates; commit `feat(generate): one JSON file per deployment`.
+
+Done notes: `Deployment.Output(project, names)` and `Deployment.ManagedPath()`
+in `internal/deployment/output.go` (it imports `bootstrap` for the parameters
+and bucket name, and `pipeline.RoleARN`, now exported). The document's keys are
+sorted: `account_stacks` (account name, then region, to `with_oidc_provider` and
+`without_oidc_provider`, each a map of the account stack's parameters),
+`accounts`, `environments` (name to `account`, `account_name`, `apply_role_arn`,
+`plan_role_arn`, `region`, `reviewers`, `stack_parameters` as a map of the roles
+stack's CloudFormation parameters, `state_bucket`), `owner_id`, `repository`,
+`repository_id`, `state_prefix`, `state_profile` (`standard@1`). Parameters are
+maps keyed by name (jq: `.stack_parameters.RepositoryId`), not the CLI's
+key/value list. `Build` writes a file only for a deployment whose path has an
+owner and name (a config with no repository has none, so the cases without one
+gain nothing). It is not in `environments.json` and nothing reads it yet.
 
 Golden changes: a new `want/deployments/github.com/Acme-Org/acme.json` (and the
 equivalent) in `bootstrap`, `environments` and `pipeline`; none elsewhere.

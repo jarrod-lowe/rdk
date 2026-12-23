@@ -159,8 +159,8 @@ func environmentsDoc(spec Spec) (document, error) {
 		}
 		doc.Environments = append(doc.Environments, environmentJSON{
 			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,
-			PlanRoleARN:  roleARN(e.Region, e.Account, e.PlanRole),
-			ApplyRoleARN: roleARN(e.Region, e.Account, e.ApplyRole),
+			PlanRoleARN:  RoleARN(e.Region, e.Account, e.PlanRole),
+			ApplyRoleARN: RoleARN(e.Region, e.Account, e.ApplyRole),
 			StateBucket:  e.StateBucket, StateKey: e.StateKey, Reviewers: reviewers,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256,
 		})
@@ -168,9 +168,9 @@ func environmentsDoc(spec Spec) (document, error) {
 	return doc, nil
 }
 
-// roleARN is the ARN of a role in the account, in the partition the region is
+// RoleARN is the ARN of a role in the account, in the partition the region is
 // in, as the roles stack builds it (${AWS::Partition}).
-func roleARN(region, account, name string) string {
+func RoleARN(region, account, name string) string {
 	partition := "aws"
 	switch {
 	case strings.HasPrefix(region, "us-gov-"):
