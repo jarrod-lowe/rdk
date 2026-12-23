@@ -244,7 +244,11 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 		}
 		s := item.(string)
 		if f.Unique {
-			if first, dup := seen[s]; dup {
+			key := s
+			if f.UniqueFold {
+				key = strings.ToLower(s)
+			}
+			if first, dup := seen[key]; dup {
 				return nil, diag.New(diag.Diagnostic{
 					Code:    diag.CodeListDuplicate,
 					File:    file,
@@ -253,7 +257,7 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 					Hint:    "remove the repeat",
 				})
 			}
-			seen[s] = i
+			seen[key] = i
 		}
 		out = append(out, s)
 	}

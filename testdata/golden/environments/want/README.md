@@ -113,15 +113,17 @@ or remove `reviewers` from the production definition.
 ## GitHub environments
 
 `rdk-managed/bootstrap/github.sh` sets up the repository's GitHub
-environments: one for each environment here, with deployments to `main` only
-(a branch policy for `main`), and for a production environment its required
-reviewers, users and `org/team`s, resolved to GitHub's ids. It sets
+environments: one for each environment here, each with a branch policy for
+`main`, and for a production environment its required reviewers, users and
+`org/team`s, resolved to GitHub's ids. It sets
 "prevent self-review" off, so a repository with a single owner can list that
 owner as its reviewer. rdk owns these settings: each run makes an environment
 match its definition, so a reviewer removed from the definition is removed
-from GitHub too. It never deletes an environment or a branch policy, and
-notes any other policies it finds. It changes nothing else, and is safe to
-run again.
+from GitHub too. It never deletes an environment or a branch policy: any other
+policies it finds are listed as a note when it runs and left alone, and they
+also allow deployments, so "only from `main`" holds only while there are none.
+It does not set a wait timer (whether GitHub keeps one set by hand is not
+confirmed yet), and changes nothing else. It is safe to run again.
 
 An administrator of the repository runs it, with the GitHub CLI (`gh`)
 signed in as themselves, from a clone of the repository: before the first
@@ -134,19 +136,25 @@ names one, and the pipeline's production check refuses to apply when the
 definition lists reviewers and GitHub's environment has none.
 
 On a private repository GitHub offers required reviewers only on its
-Enterprise plan (Free, Pro and Team: public repositories only). The script
-stops, and says so, if GitHub refuses them: make the repository public,
-upgrade, or remove `reviewers` from the production definition and accept
-rdk's warning that production then needs no one's approval.
+Enterprise plan (Free, Pro and Team: public repositories only), and private
+repositories on GitHub Free have no environments or deployment branch
+policies at all. The script stops, and says what it probably is, if GitHub
+refuses: make the repository public, upgrade, or remove `reviewers` from the
+production definition and accept rdk's warning that production then needs
+no one's approval.
 
 ## Hooks
 
-The pipeline calls five scripts in `hooks/` when they exist and are
-executable. `rdk apply` creates each one, doing nothing, the first time and
-then leaves it alone, its mode included: they are yours to edit. Like any
-seeded file, one that is missing is created again by the next `rdk apply`, so
-to turn a hook off, leave it empty rather than delete it. Each runs from the
-repository root, and a non-zero exit fails the job.
+The pipeline calls five scripts in `hooks/` when they exist. `rdk apply`
+creates each one, doing nothing, the first time and then leaves it alone, its
+mode included: they are yours to edit. A file that already exists at
+`hooks/<name>` (from another tool, say) is used as that hook; rdk seeds only
+the missing ones. Like any seeded file, one that is missing is created again
+by the next `rdk apply`, so to turn a hook off, make it just `exit 0`, or
+empty (an empty hook is skipped), rather than delete it. A hook that is not
+executable fails the job: `chmod +x` it and commit it, with
+`git update-index --chmod=+x hooks/<name>`. Each runs from the repository
+root, and a non-zero exit fails the job.
 
 - `hooks/pre-build`: in the build job, before the Lambdas are built.
 - `hooks/post-build`: in the build job, after they are built.

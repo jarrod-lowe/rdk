@@ -92,6 +92,6 @@ Outward-facing: agree each of these with the user before doing it.
 - [ ] **Step 1:** Agree with the user: which GitHub repository (new, private, under which owner), that the sandbox account's roles will trust it, and that its Actions runs deploy to the sandbox.
 - [ ] **Step 2:** Generate a project there from this branch's binary installed by commit (so the drift check runs, not skips); bootstrap the sandbox; run `github.sh`.
 - [ ] **Step 3:** A pull request: check, build, a plan per environment against empty state (first plan), plan comments. Merge: dev and stage apply in parallel; production waits for a reviewer. A second PR shows plans against real state and no changes.
-- [ ] **Step 4:** Negative paths: an edited workflow is refused by `rdk apply`; an out-of-date roles stack warns; a hook runs with its environment.
+- [ ] **Step 4:** Negative paths: an edited workflow is refused by `rdk apply`; an out-of-date roles stack warns; a hook runs with its environment; a hook without `+x` fails the job; whether GitHub keeps a hand-set `wait_timer` when `github.sh` PUTs an environment (rdk does not set it).
 - [ ] **Step 5:** Clean up: destroy every environment, delete stacks, the retained bucket (all versions), the OIDC provider if created; the GitHub repository and its environments as agreed with the user; scratchpad emptied.
 - [ ] **Step 6:** Record results here; push; open the PR; CI; a Codex review naming the head commit.

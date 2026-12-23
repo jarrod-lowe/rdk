@@ -107,6 +107,11 @@ type Field struct {
 	// Unique, on a ListType field, rejects a value that appears twice.
 	Unique bool
 
+	// UniqueFold makes Unique ignore case (Alice and alice are one value),
+	// for values that are case-insensitive where they are used. It has no
+	// effect without Unique.
+	UniqueFold bool
+
 	// MaxItems bounds a ListType field's length; 0 means unbounded.
 	MaxItems int
 }

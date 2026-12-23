@@ -238,21 +238,58 @@ func TestGitHubRefusesAnotherRepository(t *testing.T) {
 	}
 }
 
-func TestGitHubPlanWithoutRequiredReviewers(t *testing.T) {
-	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR_REVIEWERS=gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)")
+func TestGitHubPlanLimitHints(t *testing.T) {
+	const raw = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+	// Production with reviewers: the raw error, then the reviewers hint,
+	// whichever of the two statuses GitHub answers with.
+	for _, env := range []string{
+		"GH_PUT_ERR_REVIEWERS=" + raw,
+		"GH_PUT_ERR_REVIEWERS=gh: Validation Failed (HTTP 422)",
+		"GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)",
+	} {
+		code, stderr, _, _ := runGitHub(t, ghSpec(), env)
+		if code == 0 {
+			t.Fatalf("%s: succeeded", env)
+		}
+		raw := strings.TrimPrefix(env, "GH_PUT_ERR_REVIEWERS=")
+		for _, want := range []string{raw, "probably", "Enterprise", "public", "remove the reviewers of prod from rdk/prod.yaml", "no environments or deployment branch policies"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%s: stderr lacks %q: %s", env, want, stderr)
+			}
+		}
+	}
+	// A status alone is enough: no text matching needed (and none present).
+	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: something unexpected (HTTP 422)")
+	if code == 0 || !strings.Contains(stderr, "something unexpected (HTTP 422)") || !strings.Contains(stderr, "private repositories on GitHub Free have no environments") {
+		t.Errorf("422 on any environment: code %d, stderr %s", code, stderr)
+	}
+}
+
+func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
+	spec := ghSpec()
+	code, stderr, _, _ := runGitHub(t, spec, "GH_PUT_ERR=gh: Forbidden (HTTP 403)")
 	if code == 0 {
 		t.Fatal("succeeded")
 	}
-	for _, want := range []string{"Upgrade to GitHub Pro", "public", "Enterprise", "remove", "rdk/prod.yaml"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr lacks %q: %s", want, stderr)
+	// The first environment in name order has no reviewers.
+	if strings.Contains(stderr, "required reviewers on private repositories") || strings.Contains(stderr, "remove the reviewers") {
+		t.Errorf("reviewer advice for an environment with none: %s", stderr)
+	}
+	mustHave(t, stderr, "private repositories on GitHub Free have no environments or deployment branch policies at all")
+}
+
+func mustHave(t *testing.T, got string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Errorf("lacks %q: %s", w, got)
 		}
 	}
 }
 
 func TestGitHubOtherPutFailureIsReportedAsIs(t *testing.T) {
 	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: Resource not accessible (HTTP 500)")
-	if code == 0 || !strings.Contains(stderr, "HTTP 500") || strings.Contains(stderr, "Enterprise") {
+	if code == 0 || !strings.Contains(stderr, "HTTP 500") || strings.Contains(stderr, "Enterprise") || strings.Contains(stderr, "probably") {
 		t.Errorf("code %d, stderr %s", code, stderr)
 	}
 }

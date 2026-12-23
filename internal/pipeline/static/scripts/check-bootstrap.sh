@@ -81,6 +81,7 @@ status=$(printf '%s' "$stack_json" | jq -er '.Stacks[0].StackStatus') ||
   die "cannot read the status of the roles stack $stack in $region: unexpected output from the AWS CLI"
 case $status in
   CREATE_COMPLETE | UPDATE_COMPLETE | UPDATE_COMPLETE_CLEANUP_IN_PROGRESS | UPDATE_ROLLBACK_COMPLETE | IMPORT_COMPLETE | IMPORT_ROLLBACK_COMPLETE) ;;
+  REVIEW_IN_PROGRESS) die "the roles stack $stack in $region was never deployed (a change set is pending): deploy it, see $readme" ;;
   ROLLBACK_COMPLETE) die "the roles stack $stack is in the state $status: it failed to create, see $readme" ;;
   *) die "the roles stack $stack is in the state $status: wait for it, or fix it, see $readme" ;;
 esac

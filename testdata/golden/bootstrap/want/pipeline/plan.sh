@@ -22,11 +22,12 @@ region=$(env_get "$name" region)
 tmp=${RUNNER_TEMP:?RUNNER_TEMP is not set}
 tf="$repo_root/rdk-managed/terraform"
 
-# HeadObject carries no s3:prefix, which the plan role's ListBucket permission
-# is conditioned on, so a missing key could come back as 403 (and a missing
-# bucket as a plain 404). Listing by the key as a prefix is what the role may
-# do: the state exists only if the exact key is listed. A near miss (the lock
-# file, a backup) is not the state, and any error fails the job.
+# The plan role also has ReadOnlyAccess (s3:List* and s3:Get*, not conditioned
+# on a prefix), so a HeadObject on a missing key would likely answer 404. The
+# listing is used because it gives an exact-key answer (the state exists only
+# if the exact key is listed; a near miss such as the lock file or a backup is
+# not the state), and because it fails clearly on a missing bucket. Any error
+# fails the job.
 first_plan=false
 err=$(mktemp)
 if ! listing=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "$key" --max-keys 1 \

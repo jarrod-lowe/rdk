@@ -342,14 +342,15 @@ merge to main
 - **Concurrency:** one workflow run per branch at a time, and applies to `main`
   never overlap.
 - **GitHub settings:** `rdk-managed/bootstrap/github.sh` creates each GitHub environment,
-  limits deployments to `main`, and sets production's required reviewers from
+  adds a branch policy for `main` (other policies are left, and also allow deployments), and sets production's required reviewers from
   `reviewers`. Run once by a repo admin, and again when environments change.
 
 ### Hooks (DD-10)
 
 Seeded once into `hooks/` (DD-3: never touched again), each an executable that
 does nothing until edited: `pre-build`, `post-build`, `pre-plan`, `pre-apply`,
-`post-apply`. The pipeline runs a hook if it exists, with the environment's
+`post-apply`. The pipeline runs a hook if it exists (an empty one is skipped, and
+one that is not executable fails the job), with the environment's
 name, type, account and region in its environment, and the job's credentials.
 Hooks are trusted code: the README says so plainly.
 
@@ -377,8 +378,10 @@ The open points noted above, collected:
   them with the next roles change (backlog).
 - **First-plan detection** lists the bucket by the state key as a prefix
   (`list-objects-v2`, allowed by the role's `<project>/<env>/*` condition) and
-  looks for the exact key: HeadObject carries no `s3:prefix`, so a missing key
-  could be a 403.
+  looks for the exact key. The plan role also has ReadOnlyAccess (unconditioned
+  `s3:List*`/`s3:Get*`), so HeadObject would likely answer 404 for a missing
+  key; the listing is used because it gives an exact-key answer and fails
+  clearly on a missing bucket.
 - **Fork and Dependabot pull requests** get no AWS credentials, so their plans
   are skipped with a notice. GitHub's docs say Dependabot-triggered runs get a
   read-only token and no Actions secrets, and treat them as fork runs; they do

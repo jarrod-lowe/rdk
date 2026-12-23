@@ -6,8 +6,9 @@ import (
 )
 
 // Hook is one of the user-owned extension points (DD-10): a script the
-// pipeline runs when it exists and is executable. rdk seeds each once and
-// never touches it again (DD-3).
+// pipeline runs when it exists (an empty one is skipped; one that is not
+// executable fails the job). rdk seeds each once and never touches it again
+// (DD-3).
 type Hook struct {
 	Name    string
 	Content []byte
@@ -53,8 +54,9 @@ func (s hookSpec) script() string {
 	w("#!/usr/bin/env bash\n")
 	w("# hooks/%s: runs %s.\n", s.name, s.when)
 	w("#\n")
-	w("# Created once by rdk and yours to edit: rdk never rewrites it, and the\n")
-	w("# pipeline runs it only while it is executable (chmod +x).\n")
+	w("# Created once by rdk and yours to edit: rdk never rewrites it. It must stay\n")
+	w("# executable (chmod +x; the pipeline fails the job if it is not). To turn it\n")
+	w("# off, leave it as just `exit 0`, or empty: an empty file is skipped.\n")
 	w("#\n")
 	w("# Job: %s.\n", s.job)
 	w("# Working directory: the repository root.\n")

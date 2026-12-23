@@ -232,8 +232,8 @@ func TestHooks(t *testing.T) {
 	}
 	hook := s.write("hooks/pre-plan", "#!/bin/sh\necho \"hook ran for $RDK_ENVIRONMENT in $(basename \"$PWD\")\"\n")
 	code, out := s.run("run-hook.sh", "pre-plan")
-	if code != 0 || !strings.Contains(out, "::warning::hooks/pre-plan exists but is not executable") || strings.Contains(out, "hook ran") {
-		t.Errorf("non-executable hook: %d\n%s", code, out)
+	if code == 0 || !strings.Contains(out, "::error::hooks/pre-plan exists but is not executable: run chmod +x hooks/pre-plan and commit it (git update-index --chmod=+x hooks/pre-plan)") || strings.Contains(out, "hook ran") {
+		t.Errorf("non-executable hook must fail the job: %d\n%s", code, out)
 	}
 	if err := os.Chmod(hook, 0o755); err != nil {
 		t.Fatal(err)
@@ -241,6 +241,17 @@ func TestHooks(t *testing.T) {
 	code, out = s.run("run-hook.sh", "pre-plan")
 	if code != 0 || !strings.Contains(out, "hook ran for dev in "+filepath.Base(s.repo)) {
 		t.Errorf("executable hook (it runs at the repository root): %d\n%s", code, out)
+	}
+	s.write("hooks/post-apply", "")
+	if err := os.Chmod(filepath.Join(s.repo, "hooks", "post-apply"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := s.run("run-hook.sh", "post-apply"); code != 0 || !strings.Contains(out, "hooks/post-apply is empty, so it was skipped") || strings.Contains(out, "rror") {
+		t.Errorf("empty hook: %d\n%s", code, out)
+	}
+	s.write("hooks/post-build", "")
+	if code, out := s.run("run-hook.sh", "post-build"); code != 0 || !strings.Contains(out, "is empty, so it was skipped") {
+		t.Errorf("empty hook without +x: %d\n%s", code, out)
 	}
 	s.write("hooks/pre-apply", "#!/bin/sh\nexit 7\n")
 	if err := os.Chmod(filepath.Join(s.repo, "hooks", "pre-apply"), 0o755); err != nil {
@@ -706,6 +717,12 @@ func TestBootstrapCheck(t *testing.T) {
 		{name: "no repository parameter", setup: stackFor("UPDATE_COMPLETE", "", testRolesHash, nil), code: 1, want: []string{"has no Repository parameter"}},
 		{name: "profile behind", mutate: func(sp *Spec) { sp.Profile = "standard@2" }, want: []string{
 			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@1, behind this rdk's standard@2: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
+		{name: "profile behind, multi-digit", mutate: func(sp *Spec) { sp.Profile = "standard@10" }, setup: env("FAKE_PROFILE=standard@9"), want: []string{
+			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@9, behind this rdk's standard@10"}, not: []string{"::error::", "::notice::"}},
+		{name: "profile newer, multi-digit", mutate: func(sp *Spec) { sp.Profile = "standard@9" }, setup: env("FAKE_PROFILE=standard@10"), want: []string{
+			"::notice::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@10, newer than this rdk's standard@9"}, not: []string{"::warning::", "::error::"}},
+		{name: "stack never deployed", setup: stackFor("REVIEW_IN_PROGRESS", "Acme-Org/acme", testRolesHash, nil), code: 1, want: []string{
+			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 was never deployed (a change set is pending): deploy it, see " + readme}},
 		{name: "profile newer", setup: env("FAKE_PROFILE=standard@2"), want: []string{
 			"::notice::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@2, newer than this rdk's standard@1"}, not: []string{"::warning::", "::error::"}},
 		{name: "template differs", setup: stackFor("UPDATE_COMPLETE", "Acme-Org/acme", "deadbeef", nil), want: []string{
