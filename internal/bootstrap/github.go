@@ -40,9 +40,10 @@ const githubHead = `#!/usr/bin/env bash
 # Sets up this repository's GitHub environments for the pipeline: each
 # environment is created or updated, given a deployment branch policy for the
 # main branch, and a production environment gets the required reviewers its
-# definition lists. rdk owns the reviewers: each run makes an environment match
-# its definition exactly (an environment with no reviewers has none
-# afterwards). It never deletes an environment or a branch policy, so any other
+# definition lists. It only ever sets reviewers: an environment with none in its
+# definition is sent none, because a plan without required reviewers refuses any
+# request that mentions them (even null), so reviewers removed from a definition
+# must be removed in GitHub by hand. It never deletes an environment or a branch policy, so any other
 # policy already there (listed as a note when it runs) also allows deployments.
 # It does not set a wait timer.
 #
@@ -116,35 +117,39 @@ reviewers_json() {
 # GitHub's own error, with what the plan limits that probably caused it.
 plan_limit_hint() {
   local msg="cannot set up environment $1: $4
-  This is probably a limit of the repository's GitHub plan:"
+  This is probably a limit of the repository's GitHub plan."
   if [ -n "$3" ]; then
+    msg="$msg Required reviewers on private repositories need GitHub Enterprise (on Free, Pro and Team they are for public repositories only).
+  Either make the repository public or upgrade its plan. Or remove the reviewers of $1 from $2, run rdk apply, and run this again, accepting rdk's warning that production has no reviewers (the pipeline then applies production without anyone's approval)."
+  else
     msg="$msg
-    - required reviewers on private repositories need GitHub Enterprise (on Free, Pro and Team they are for public repositories only);"
-  fi
-  msg="$msg
-    - private repositories on GitHub Free have no environments or deployment branch policies at all.
   Either make the repository public or upgrade its plan."
-  if [ -n "$3" ]; then
-    msg="$msg Or remove the reviewers of $1 from $2, run rdk apply, and run this again, accepting rdk's warning that production has no reviewers (the pipeline then applies production without anyone's approval)."
   fi
   die "$msg"
 }
 
 # put_environment NAME DEFINITION REVIEWERS_JSON: creates or updates the
-# environment. prevent_self_review is false on purpose: a repository with a
-# single owner lists that owner, who has to be able to approve their own
-# deployment. Deployments are limited to the branches with a policy, and the
+# environment. With reviewers, prevent_self_review is false on purpose: a
+# repository with a single owner lists that owner, who has to be able to
+# approve their own deployment. Without, neither is sent: a plan without
+# required reviewers refuses any request that mentions them, even an empty
+# list or null. Deployments are limited to the branches with a policy, and the
 # policy for main follows.
 put_environment() {
   local name=$1 definition=$2 body out
   body=$(mktemp) || die "cannot create a temporary file"
-  printf '{"prevent_self_review":false,"reviewers":[%s],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' "$3" >"$body"
+  if [ -n "$3" ]; then
+    printf '{"prevent_self_review":false,"reviewers":[%s],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' "$3" >"$body"
+  else
+    printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' >"$body"
+  fi
   if ! out=$(gh api -X PUT "repos/$REPOSITORY/environments/$name" --input "$body" 2>&1); then
     rm -f "$body"
-    # GitHub answers 403 or 422 when the plan lacks a feature; the status is
+    # GitHub answers 422 (or 403) when the plan lacks a feature, with "Please
+    # ensure the billing plan supports the ... protection rule"; the status is
     # the signal, and the wording (which GitHub may change) an extra one.
     case $out in
-      *"(HTTP 403)"* | *"(HTTP 422)"* | *[Uu]pgrade* | *[Ee]nterprise* | *"not available"*)
+      *"(HTTP 403)"* | *"(HTTP 422)"* | *"billing plan supports"* | *[Uu]pgrade* | *[Ee]nterprise* | *"not available"*)
         plan_limit_hint "$name" "$definition" "$3" "$out" ;;
     esac
     die "cannot set up environment $name: $out"
@@ -180,9 +185,9 @@ main_policy() {
 }
 
 # environment NAME TYPE DEFINITION [REVIEWER...]: one environment. Only a
-# production environment is given reviewers, and an environment without any
-# is sent an empty list, so a reviewer removed from the definition is removed
-# from GitHub too.
+# production environment is given reviewers. An environment without any is sent
+# none at all (see put_environment), so a reviewer removed from a definition
+# stays in GitHub until someone removes it there.
 environment() {
   local name=$1 definition=$3
   shift 3

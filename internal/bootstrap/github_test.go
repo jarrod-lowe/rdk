@@ -194,11 +194,19 @@ func TestGitHubResolvesUsersAndTeams(t *testing.T) {
 	}
 }
 
+// A plan without required reviewers refuses a request that mentions them at
+// all (a probe showed even "reviewers": null is a 422 there), so an
+// environment with none is sent neither reviewers nor prevent_self_review.
 func TestGitHubNonProductionGetsNoReviewers(t *testing.T) {
 	_, _, _, calls := runGitHub(t, ghSpec())
-	want := `body {"prevent_self_review":false,"reviewers":[],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
+	want := `body {"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
 	if n := strings.Count(calls, want); n != 2 {
 		t.Errorf("%d bodies without reviewers, want 2 (dev, stage):\n%s", n, calls)
+	}
+	for _, b := range lines(calls, "body ") {
+		if !strings.Contains(b, `"Team"`) && (strings.Contains(b, "reviewers") || strings.Contains(b, "prevent_self_review")) {
+			t.Errorf("a body with no reviewers mentions them: %s", b)
+		}
 	}
 	if strings.Contains(calls, "mallory") {
 		t.Errorf("a non-production reviewer was looked up:\n%s", calls)
@@ -240,27 +248,34 @@ func TestGitHubRefusesAnotherRepository(t *testing.T) {
 
 func TestGitHubPlanLimitHints(t *testing.T) {
 	const raw = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+	// GitHub's actual answer on a plan without required reviewers.
+	const billing = "gh: Failed to create the environment protection rule. Please ensure the billing plan supports the required reviewers protection rule. (HTTP 422)"
 	// Production with reviewers: the raw error, then the reviewers hint,
 	// whichever of the two statuses GitHub answers with.
 	for _, env := range []string{
 		"GH_PUT_ERR_REVIEWERS=" + raw,
 		"GH_PUT_ERR_REVIEWERS=gh: Validation Failed (HTTP 422)",
 		"GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)",
+		"GH_PUT_ERR_REVIEWERS=" + billing,
+		"GH_PUT_ERR_REVIEWERS=gh: Failed to create the environment protection rule. Please ensure the billing plan supports the required reviewers protection rule.",
 	} {
 		code, stderr, _, _ := runGitHub(t, ghSpec(), env)
 		if code == 0 {
 			t.Fatalf("%s: succeeded", env)
 		}
 		raw := strings.TrimPrefix(env, "GH_PUT_ERR_REVIEWERS=")
-		for _, want := range []string{raw, "probably", "Enterprise", "public", "remove the reviewers of prod from rdk/prod.yaml", "no environments or deployment branch policies"} {
+		for _, want := range []string{raw, "probably", "Enterprise", "public", "remove the reviewers of prod from rdk/prod.yaml", "Free, Pro and Team"} {
 			if !strings.Contains(stderr, want) {
 				t.Errorf("%s: stderr lacks %q: %s", env, want, stderr)
 			}
 		}
+		if strings.Contains(stderr, "no environments") {
+			t.Errorf("%s: claims private Free repositories have no environments, which they do: %s", env, stderr)
+		}
 	}
 	// A status alone is enough: no text matching needed (and none present).
 	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: something unexpected (HTTP 422)")
-	if code == 0 || !strings.Contains(stderr, "something unexpected (HTTP 422)") || !strings.Contains(stderr, "private repositories on GitHub Free have no environments") {
+	if code == 0 || !strings.Contains(stderr, "something unexpected (HTTP 422)") || !strings.Contains(stderr, "probably a limit of the repository's GitHub plan") || strings.Contains(stderr, "no environments") {
 		t.Errorf("422 on any environment: code %d, stderr %s", code, stderr)
 	}
 }
@@ -275,7 +290,18 @@ func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
 	if strings.Contains(stderr, "required reviewers on private repositories") || strings.Contains(stderr, "remove the reviewers") {
 		t.Errorf("reviewer advice for an environment with none: %s", stderr)
 	}
-	mustHave(t, stderr, "private repositories on GitHub Free have no environments or deployment branch policies at all")
+	mustHave(t, stderr, "probably a limit of the repository's GitHub plan", "make the repository public or upgrade its plan")
+	if strings.Contains(stderr, "no environments") {
+		t.Errorf("claims private Free repositories have no environments, which they do: %s", stderr)
+	}
+}
+
+// The text GitHub gives for a plan without wait timers is also a plan limit.
+func TestGitHubWaitTimerPlanLimitIsRecognised(t *testing.T) {
+	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: Failed to create the environment protection rule. Please ensure the billing plan supports the wait timer protection rule.")
+	if code == 0 || !strings.Contains(stderr, "probably a limit of the repository's GitHub plan") {
+		t.Errorf("code %d, stderr %s", code, stderr)
+	}
 }
 
 func mustHave(t *testing.T, got string, wants ...string) {

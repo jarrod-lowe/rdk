@@ -124,11 +124,13 @@ environments: one for each environment here, each with a branch policy for
 `main`, and for a production environment its required reviewers, users and
 `org/team`s, resolved to GitHub's ids. It sets
 "prevent self-review" off, so a repository with a single owner can list that
-owner as its reviewer. rdk owns these settings: each run makes an environment
-match its definition, so a reviewer removed from the definition is removed
-from GitHub too. It never deletes an environment or a branch policy: any other
-policies it finds are listed as a note when it runs and left alone, and they
-also allow deployments, so "only from `main`" holds only while there are none.
+owner as its reviewer. It only ever sets reviewers: an environment with none in
+its definition is sent none, because on a plan without required reviewers GitHub
+refuses any request that mentions them, so a reviewer removed from a definition
+must be removed in GitHub by hand. It never deletes an environment or a branch
+policy: any other policies it finds are listed as a note when it runs and left
+alone, and they also allow deployments, so "only from `main`" holds only
+while there are none.
 It does not set a wait timer (whether GitHub keeps one set by hand is not
 confirmed yet), and changes nothing else. It is safe to run again.
 
@@ -143,12 +145,10 @@ names one, and the pipeline's production check refuses to apply when the
 definition lists reviewers and GitHub's environment has none.
 
 On a private repository GitHub offers required reviewers only on its
-Enterprise plan (Free, Pro and Team: public repositories only), and private
-repositories on GitHub Free have no environments or deployment branch
-policies at all. The script stops, and says what it probably is, if GitHub
-refuses: make the repository public, upgrade, or remove `reviewers` from the
-production definition and accept rdk's warning that production then needs
-no one's approval.
+Enterprise plan (Free, Pro and Team: public repositories only). The script
+stops, and says what it probably is, if GitHub refuses: make the repository
+public, upgrade, or remove `reviewers` from the production definition and
+accept rdk's warning that production then needs no one's approval.
 
 ## Hooks
 
