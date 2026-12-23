@@ -436,6 +436,26 @@ func TestPlanFailureCommentIsBestEffort(t *testing.T) {
 	mustContain(t, "output", out, "::warning::")
 }
 
+// A GITHUB_REPOSITORY that is not an owner/name is refused before any gh
+// call: the comment API path is built from it.
+func TestPlanCommentChecksTheRepositoryBeforeAnyCall(t *testing.T) {
+	for _, repo := range []string{"../../orgs/x", "Acme-Org/acme/extra", "acme", "Acme-Org/..", "Acme Org/acme", "Acme-Org/acme?x=1"} {
+		s := newSandbox(t, sample())
+		if err := os.WriteFile(filepath.Join(s.tmp, "rdk-plan-dev.md"), []byte("body"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s.set("GH_TOKEN=x", "GITHUB_REPOSITORY="+repo, "PR_NUMBER=12")
+		code, out := s.run("plan-comment.sh", "dev")
+		if code == 0 {
+			t.Errorf("%q: plan-comment.sh succeeded\n%s", repo, out)
+		}
+		mustContain(t, repo, out, "GITHUB_REPOSITORY is not an owner/name")
+		if log := s.log(); strings.Contains(log, "gh") || strings.Contains(log, "repos/") {
+			t.Errorf("%q: gh was called:\n%s", repo, log)
+		}
+	}
+}
+
 func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	s := newSandbox(t, sample())
 	body := "<!-- rdk-plan:dev -->\n### Plan for `dev`\n"

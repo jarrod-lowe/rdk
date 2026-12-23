@@ -33,6 +33,25 @@ die() {
 warn() { printf '::warning::%s\n' "$(annotation_escape "$*")"; }
 notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 
+# require_repository checks that GITHUB_REPOSITORY is an owner/name that can
+# stand in a path (a deployment's file, or a GitHub API URL) and sets
+# repo_owner and repo_name. Call it directly, not in a command substitution.
+# The value is never printed.
+repo_owner=
+repo_name=
+require_repository() {
+  local repo=${GITHUB_REPOSITORY-}
+  [ -n "$repo" ] || die "GITHUB_REPOSITORY is not set"
+  if ! [[ $repo =~ ^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)$ ]]; then
+    die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
+  fi
+  repo_owner=${BASH_REMATCH[1]}
+  repo_name=${BASH_REMATCH[2]}
+  if [ "$repo_name" = . ] || [ "$repo_name" = .. ]; then
+    die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
+  fi
+}
+
 # require_deployment selects the running repository's deployment and checks it
 # is the one this run is for. It sets deployment_json and deployment_name, so
 # it must be called directly by the script (never in a command substitution,
@@ -68,14 +87,9 @@ require_deployment() {
   if ! [[ $host =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]]; then
     die "GITHUB_SERVER_URL is not just a host name (no port, path or credentials)"
   fi
-  if ! [[ $repo =~ ^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)$ ]]; then
-    die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
-  fi
-  owner=${BASH_REMATCH[1]}
-  name=${BASH_REMATCH[2]}
-  if [ "$name" = . ] || [ "$name" = .. ]; then
-    die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
-  fi
+  require_repository
+  owner=$repo_owner
+  name=$repo_name
   deployment_name="$host/$owner/$name"
   want="$deployment_name.json"
   root="$pipeline_dir/../deployments"
