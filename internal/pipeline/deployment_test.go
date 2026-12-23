@@ -3,6 +3,7 @@ package pipeline
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -461,4 +462,182 @@ func TestHooksDocumentAccountName(t *testing.T) {
 			t.Errorf("%s does not document RDK_ACCOUNT_NAME", h.Name)
 		}
 	}
+}
+
+// A deployment at the right path with the right ids that names another
+// repository is refused (the ids alone are public, so the name is checked too).
+func TestDeploymentNamingAnotherRepositoryFails(t *testing.T) {
+	for _, argv := range deploymentScripts {
+		t.Run(argv[0], func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.changeDeployment(func(d *depDoc) { d.Repository = "Other/x" })
+			code, out := s.run(argv[0], argv[1:]...)
+			if code == 0 {
+				t.Fatalf("succeeded:\n%s", out)
+			}
+			mustContain(t, "message", out, "::error::the deployment github.com/Acme-Org/acme says it is for another repository")
+			if got := s.outputs(); got != "" {
+				t.Errorf("published before failing: %q", got)
+			}
+		})
+	}
+}
+
+// The paths are fixed: no environment variable points the scripts at other
+// files.
+func TestNoEnvironmentVariableOverridesThePaths(t *testing.T) {
+	s := newSandbox(t, sample())
+	other := sampleDeployment()
+	other.Repository, other.RepositoryID, other.OwnerID = "Evil-Org/evil", "666", "667"
+	e := other.Environments["dev"]
+	e.Region = "sa-east-1"
+	other.Environments["dev"] = e
+	b, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := s.write("evil.json", string(b))
+	envs := s.write("evil-environments.json", `{"project": "evil", "environments": []}`)
+	s.set("RDK_DEPLOYMENT_JSON="+evil, "RDK_ENVIRONMENTS_JSON="+envs)
+
+	// With the repository's own file present, the override is ignored.
+	if code, out := s.run("environment.sh", "dev"); code != 0 {
+		t.Fatalf("environment.sh: %d\n%s", code, out)
+	}
+	mustContain(t, "outputs", s.outputs(), "region=ap-southeast-2")
+	mustNotContain(t, "outputs", s.outputs(), "sa-east-1")
+
+	// With none, it does not stand in for it.
+	s.set("GITHUB_REPOSITORY=Evil-Org/evil", "GITHUB_REPOSITORY_ID=666", "GITHUB_REPOSITORY_OWNER_ID=667")
+	code, out := s.run("environment.sh", "dev")
+	if code == 0 {
+		t.Fatalf("an override file was used:\n%s", out)
+	}
+	mustContain(t, "message", out, "::error::no deployment for github.com/Evil-Org/evil")
+}
+
+// Every string in the deployment is free of control characters, and the state
+// profile has the shape the tag check expects.
+func TestWholeDeploymentIsCheckedForControlCharacters(t *testing.T) {
+	cases := map[string]string{
+		"state_profile newline":  `"state_profile": "standard@1\nx"`,
+		"state_profile version":  `"state_profile": "standard@one"`,
+		"state_profile trailing": `"state_profile": "standard@1\n"`,
+		"state_profile empty":    `"state_profile": ""`,
+		"state_profile missing":  `"x": "y"`,
+		"unread string":          `"state_profile": "standard@1", "unused": "a\u0007b"`,
+		"reviewer":               `"state_profile": "standard@1", "z": ["a\nb"]`,
+		"key":                    `"state_profile": "standard@1", "k\nx": "v"`,
+		"delete":                 `"state_profile": "standard@1", "unused": "a\u007fb"`,
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/deployments/github.com/Acme-Org/acme.json",
+				`{"repository": "Acme-Org/acme", "repository_id": "1508062318", "owner_id": "41766555", `+extra+`, "environments": {}}`)
+			code, out := s.run("matrices.sh")
+			if code == 0 {
+				t.Fatalf("succeeded:\n%s", out)
+			}
+			mustContain(t, "message", out, "::error::")
+			if strings.Count(strings.TrimRight(out, "\n"), "\n") != 0 {
+				t.Errorf("more than one line of output:\n%s", out)
+			}
+			if got := s.outputs(); got != "" {
+				t.Errorf("published before failing: %q", got)
+			}
+		})
+	}
+}
+
+// jq's $ also matches before a trailing newline, so the shape checks end with
+// \z. The shape check is tested alone, with the control-character check not in
+// play, so it cannot be what refuses the value.
+func TestShapeChecksRefuseATrailingNewline(t *testing.T) {
+	cases := map[string]func(*depDoc){
+		"region":         func(d *depDoc) { e := d.Environments["dev"]; e.Region += "\n"; d.Environments["dev"] = e },
+		"account":        func(d *depDoc) { e := d.Environments["dev"]; e.Account += "\n"; d.Environments["dev"] = e },
+		"account_name":   func(d *depDoc) { e := d.Environments["dev"]; e.AccountName += "\n"; d.Environments["dev"] = e },
+		"state_bucket":   func(d *depDoc) { e := d.Environments["dev"]; e.StateBucket += "\n"; d.Environments["dev"] = e },
+		"plan_role_arn":  func(d *depDoc) { e := d.Environments["dev"]; e.PlanRoleARN += "\n"; d.Environments["dev"] = e },
+		"apply_role_arn": func(d *depDoc) { e := d.Environments["dev"]; e.ApplyRoleARN += "\n"; d.Environments["dev"] = e },
+		"state_profile":  func(d *depDoc) { d.StateProfile += "\n" },
+	}
+	for field, mutate := range cases {
+		t.Run(field, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.changeDeployment(mutate)
+			// The shape check alone.
+			cmd := exec.Command("bash", "-c", `. "$1"; deployment_json=$2; deployment_shape_bad dev`,
+				"bash", filepath.Join(s.repo, "rdk-managed", "pipeline", "lib.sh"),
+				filepath.Join(s.repo, "rdk-managed", "deployments", "github.com", "Acme-Org", "acme.json"))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); got != field {
+				t.Errorf("the shape check reported %q, want %q", got, field)
+			}
+			// And through the script.
+			if code, out := s.run("environment.sh", "dev"); code == 0 {
+				t.Fatalf("succeeded:\n%s", out)
+			}
+		})
+	}
+}
+
+// Annotations carry a value on one line: %, CR and LF are encoded the way
+// GitHub's workflow commands expect.
+func TestAnnotationsEncodeNewlines(t *testing.T) {
+	s := newSandbox(t, sample())
+	code, out := s.run("environment.sh", "dev\r\nprod%x")
+	if code == 0 {
+		t.Fatalf("succeeded:\n%s", out)
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "::error::environment dev%0D%0Aprod%25x is not in") {
+		t.Errorf("want exactly one encoded annotation, got %q", out)
+	}
+	// The other annotations too.
+	cmd := exec.Command("bash", "-c", `. "$1"; warn $'a\nb'; notice $'c\rd%'`,
+		"bash", filepath.Join(s.repo, "rdk-managed", "pipeline", "lib.sh"))
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if got, want := string(b), "::warning::a%0Ab\n::notice::c%0Dd%25\n"; got != want {
+		t.Errorf("warn and notice printed %q, want %q", got, want)
+	}
+	// plan-failed.sh with such a name still prints only annotations.
+	s.set("GH_TOKEN=x", "PR_NUMBER=12", "GITHUB_RUN_ID=1", "FAKE_COMMENTS="+s.write("c.json", `[]`))
+	_, out = s.run("plan-failed.sh", "dev\nprod")
+	for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if !strings.HasPrefix(l, "::") {
+			t.Errorf("a line that is not an annotation: %q in\n%s", l, out)
+		}
+	}
+}
+
+// A plan that fails because the deployment is missing still marks the pull
+// request's earlier plan comment as failed: the comment needs only the
+// definition.
+func TestPlanCommentNeedsNoDeployment(t *testing.T) {
+	s := newSandbox(t, sample())
+	s.set("GITHUB_REPOSITORY=Other-Org/app", "GITHUB_REPOSITORY_ID=999", "GITHUB_REPOSITORY_OWNER_ID=998",
+		"GH_TOKEN=x", "PR_NUMBER=12", "GITHUB_RUN_ID=777",
+		"FAKE_COMMENTS="+s.write("comments.json", `[{"id": 33, "user": {"login": "github-actions[bot]"}, "body": "<!-- rdk-plan:dev -->\nold"}]`))
+	code, out := s.run("plan-failed.sh", "dev")
+	if code != 0 {
+		t.Fatalf("plan-failed.sh: %d\n%s", code, out)
+	}
+	mustNotContain(t, "output", out, "::warning::", "::error::")
+	mustContain(t, "calls", s.log(), "-X PATCH repos/Other-Org/app/issues/comments/33")
+	mustContain(t, "comment", s.file(s.calls+".body"), "plan failed")
+
+	// It still refuses an environment the definitions do not list.
+	code, out = s.run("plan-comment.sh", "nope", s.write("b.md", "x"))
+	if code == 0 {
+		t.Fatalf("succeeded:\n%s", out)
+	}
+	mustContain(t, "message", out, "::error::environment nope is not in rdk-managed/pipeline/environments.json")
 }

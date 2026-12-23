@@ -11,8 +11,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: plan-comment.sh <environment>}
-require_deployment
-require_environment "$name"
+# The comment needs only the definition: a plan that failed for want of a
+# deployment must still be able to mark its earlier comment as failed.
+require_definition "$name"
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 pr=${PR_NUMBER:?PR_NUMBER is not set}
 body=${2:-"${RUNNER_TEMP:?RUNNER_TEMP is not set}/rdk-plan-$name.md"}

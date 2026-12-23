@@ -26,9 +26,6 @@ readme="rdk-managed/bootstrap/$account/README.md"
 params_file="$here/../bootstrap/$account/parameters/roles-$name.json"
 params_rel="rdk-managed/bootstrap/$account/parameters/roles-$name.json"
 
-warn() { printf '::warning::%s\n' "$*"; }
-notice() { printf '::notice::%s\n' "$*"; }
-
 # Every aws call is made in an if-negation that captures its output, so a
 # failure is handled here with its message and never read as "nothing found"
 # (errexit is off inside a command substitution used in a condition).

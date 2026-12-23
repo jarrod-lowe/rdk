@@ -7,16 +7,18 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
 name=${1:-}
 if [ -z "$name" ] || ! body=$(mktemp); then
-  echo "::warning::could not update the plan comment: usage: plan-failed.sh <environment>"
+  warn "could not update the plan comment: usage: plan-failed.sh <environment>"
   exit 0
 fi
 # shellcheck disable=SC2016 # the backticks are markdown
 printf '<!-- rdk-plan:%s -->\n### Plan for `%s`\n\nThe plan failed: see %s/%s/actions/runs/%s\n' \
   "$name" "$name" "${GITHUB_SERVER_URL:-https://github.com}" "${GITHUB_REPOSITORY:-}" "${GITHUB_RUN_ID:-}" >"$body"
 if ! "$here/plan-comment.sh" "$name" "$body"; then
-  echo "::warning::could not update the plan comment for $name"
+  warn "could not update the plan comment for $name"
 fi
 rm -f "$body"
 exit 0

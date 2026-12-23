@@ -289,8 +289,8 @@ equivalent) in `bootstrap`, `environments` and `pipeline`; none elsewhere.
       `check-reviewers.sh`, `scripts_test.go`'s fakes) and the workflow's setup
       job.
 - [x] **Step 2:** `lib.sh` finds the deployment's JSON from
-      `GITHUB_SERVER_URL`'s host and `GITHUB_REPOSITORY` (exact case), with
-      `RDK_DEPLOYMENT_JSON` as the test override, as `RDK_ENVIRONMENTS_JSON` is.
+      `GITHUB_SERVER_URL`'s host and `GITHUB_REPOSITORY` (exact case); the
+      paths are fixed (no override variable: see "Review fixes").
       A missing file fails with the path expected and, when a path differing
       only by case exists, says so. `deploy_get <environment> <field>` reads
       from it.
@@ -312,7 +312,7 @@ equivalent) in `bootstrap`, `environments` and `pipeline`; none elsewhere.
       `environments.json`. actionlint and shellcheck.
 - [x] **Step 6:** gates; commit
       `feat(pipeline): select the running repository's deployment`.
-- [ ] **Step 7:** Opus review (security).
+- [x] **Step 7:** Opus review (security); its findings are fixed (see "Review fixes" below).
 
 Done notes: `lib.sh`'s `require_deployment` (called directly by each script,
 never in a command substitution, before anything else is read) selects
@@ -330,13 +330,31 @@ pipeline calls it, and `matrices.sh` (the setup action) calls it before it
 publishes. `require_environment` also checks each value of the environment in
 both files (no control character; account 12 digits; region, bucket and role
 ARN shapes), so nothing multi-line reaches `$GITHUB_OUTPUT` or `$GITHUB_ENV`.
-All jq programs are constants with `--arg`. `RDK_DEPLOYMENT_JSON` overrides the
-path (the ids are still checked). `environments.json` now holds `project`, the
+All jq programs are constants with `--arg`. `environments.json` now holds `project`, the
 wave lists and per environment `name`, `type`, `account_name`, `state_key`,
 `stack`, `roles_template_sha256`; `pipeline.Spec` and `pipeline.Environment`
 lost every data field. Hooks get `RDK_ACCOUNT_NAME`; the README and the seeded
 hooks say so. The workflow skeleton is unchanged (`plan-skipped` needs nothing
 from the deployment, and a test says so).
+
+Review fixes (Opus security review of the commit): the `repository` check is
+now tested (a mutation removing it had survived). The `RDK_DEPLOYMENT_JSON` and
+`RDK_ENVIRONMENTS_JSON` overrides are gone (the tests never used either, and a
+variable that moves the path is a way to read another file); a test sets both
+and shows they have no effect. `require_deployment` refuses a control character
+in any string or key of the deployment's JSON, read or not, and checks
+`state_profile` against `^[a-z0-9-]+@[0-9]+\z`. `plan-comment.sh` calls only
+`require_definition` (the environment's name and definition), so a plan that
+failed for want of a deployment still marks its earlier comment as failed;
+`require_environment` is that plus the deployment's data
+(`deployment_shape_bad` is the shape check on its own). Every jq shape pattern
+ends in `\z` (jq's `$` matches before a trailing newline: `"ap-southeast-2\n"`
+passes `^[a-z0-9-]+$`); a test runs the shape check alone on a value with only a
+trailing newline. `die`, `warn` and `notice` (now all in `lib.sh`, and used by
+`plan-failed.sh` and `check-reviewers.sh`) encode `%`, CR and LF as `%25`,
+`%0D`, `%0A`, so an environment name with a newline gives one annotation line.
+The repository ids are public, so Task 12 documents what the id check does and
+does not prove.
 
 Points for later tasks: `account_name` in `environments.json` is still the
 number until Task 9 (the adapter stands the number in as the name).
@@ -541,7 +559,13 @@ Golden changes: none (init has its own tests).
       (note deployment data); the deployment spec's Configuration section points
       here; the spec's status; `docs/backlog.md` entry done; generated README's
       "Deployment data" section (the files, adding a copy, account IDs visible
-      and why that is acceptable); `docs/errors.md` complete.
+      and why that is acceptable); `docs/errors.md` complete. The README and
+      the spec must also say: the repository and owner ids are public, so the
+      id check stops a copy of another repository's file, and reuse after a
+      rename or transfer, but does not prove who wrote a file; protect
+      `rdk/deployments/` and `rdk-managed/deployments/` with review (for
+      example a CODEOWNERS entry for both). (Task 4's review fix; no README
+      section about deployments exists yet.)
 - [ ] **Step 2:** lint; commit `docs: deployment data`.
 
 ## Final verification (real GitHub repository and sandbox)

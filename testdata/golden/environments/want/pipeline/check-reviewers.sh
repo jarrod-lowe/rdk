@@ -28,7 +28,7 @@ if [ "$type" != production ]; then
 fi
 wanted=$(deploy_reviewers_count "$name")
 if [ "$wanted" = 0 ]; then
-  echo "::notice::production environment $name lists no reviewers, so no approval is required"
+  notice "production environment $name lists no reviewers, so no approval is required"
   exit 0
 fi
 

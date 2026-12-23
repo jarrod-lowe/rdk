@@ -5,20 +5,33 @@
 pipeline_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC2034 # used by the scripts that source this file
 repo_root=$(cd "$pipeline_dir/../.." && pwd)
-# RDK_ENVIRONMENTS_JSON and RDK_DEPLOYMENT_JSON exist so a test can point the
-# scripts elsewhere. environments.json holds definitions only; everything that
-# is one deployment's own (accounts, regions, role ARNs, the state bucket,
-# reviewers) is in the deployment's JSON, which require_deployment selects.
-environments_json=${RDK_ENVIRONMENTS_JSON:-$pipeline_dir/environments.json}
+# environments.json holds definitions only; everything that is one
+# deployment's own (accounts, regions, role ARNs, the state bucket, reviewers)
+# is in the deployment's JSON, which require_deployment selects. Both paths are
+# fixed: no environment variable moves them.
+environments_json=$pipeline_dir/environments.json
 deployment_json=
 deployment_name=
 
+# annotation_escape prints its argument as the data of a workflow command:
+# GitHub's rules encode %, CR and LF, so a value holding a newline cannot start
+# a second command.
+annotation_escape() {
+  local s=$*
+  s=${s//"%"/%25}
+  s=${s//$'\r'/%0D}
+  s=${s//$'\n'/%0A}
+  printf '%s' "$s"
+}
+
 # die prints a GitHub error annotation on stdout (where the runner reads it)
-# and stops the script.
+# and stops the script. warn and notice print the other two kinds.
 die() {
-  printf '::error::%s\n' "$*"
+  printf '::error::%s\n' "$(annotation_escape "$*")"
   exit 1
 }
+warn() { printf '::warning::%s\n' "$(annotation_escape "$*")"; }
+notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 
 # require_deployment selects the running repository's deployment and checks it
 # is the one this run is for. It sets deployment_json and deployment_name, so
@@ -45,57 +58,56 @@ require_deployment() {
   [ -n "$url" ] || die "GITHUB_SERVER_URL is not set"
   [ -n "$repo" ] || die "GITHUB_REPOSITORY is not set"
 
-  if [ -n "${RDK_DEPLOYMENT_JSON:-}" ]; then
-    deployment_json=$RDK_DEPLOYMENT_JSON
-    deployment_name=$RDK_DEPLOYMENT_JSON
-  else
-    case $url in
-      https://*) host=${url#https://} ;;
-      http://*) host=${url#http://} ;;
-      *) die "GITHUB_SERVER_URL is not an http(s) URL" ;;
-    esac
-    host=${host%/}
-    host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-    if ! [[ $host =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]]; then
-      die "GITHUB_SERVER_URL is not just a host name (no port, path or credentials)"
-    fi
-    if ! [[ $repo =~ ^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)$ ]]; then
-      die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
-    fi
-    owner=${BASH_REMATCH[1]}
-    name=${BASH_REMATCH[2]}
-    if [ "$name" = . ] || [ "$name" = .. ]; then
-      die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
-    fi
-    deployment_name="$host/$owner/$name"
-    want="$deployment_name.json"
-    root="$pipeline_dir/../deployments"
-
-    # An exact comparison of the listed paths: a case-insensitive file system
-    # would otherwise open the file under another capitalisation.
-    found=false
-    fold=
-    if [ -d "$root" ]; then
-      while IFS= read -r -d '' rel; do
-        rel=${rel#"$root"/}
-        if [ "$rel" = "$want" ]; then
-          found=true
-        elif [ "$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')" ]; then
-          fold="$fold $rel"
-        fi
-      done < <(find "$root" -mindepth 3 -maxdepth 3 -type f -name '*.json' -print0)
-    fi
-    if [ "$found" != true ]; then
-      if [ -n "$fold" ]; then
-        die "the deployment for $deployment_name is committed as${fold/ / rdk-managed/deployments/}, which differs only by case: GitHub's capitalisation of the repository is exact, so rename its file under rdk/deployments/ to match rdk/deployments/$deployment_name.yaml and run rdk apply"
-      fi
-      die "no deployment for $deployment_name: expected rdk/deployments/$deployment_name.yaml (rdk apply generates rdk-managed/deployments/$want from it): add the deployment file, run rdk apply and commit the result"
-    fi
-    deployment_json="$root/$want"
+  case $url in
+    https://*) host=${url#https://} ;;
+    http://*) host=${url#http://} ;;
+    *) die "GITHUB_SERVER_URL is not an http(s) URL" ;;
+  esac
+  host=${host%/}
+  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+  if ! [[ $host =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]]; then
+    die "GITHUB_SERVER_URL is not just a host name (no port, path or credentials)"
   fi
+  if ! [[ $repo =~ ^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)$ ]]; then
+    die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
+  fi
+  owner=${BASH_REMATCH[1]}
+  name=${BASH_REMATCH[2]}
+  if [ "$name" = . ] || [ "$name" = .. ]; then
+    die "GITHUB_REPOSITORY is not an owner/name that can be a deployment's path"
+  fi
+  deployment_name="$host/$owner/$name"
+  want="$deployment_name.json"
+  root="$pipeline_dir/../deployments"
 
+  # An exact comparison of the listed paths: a case-insensitive file system
+  # would otherwise open the file under another capitalisation.
+  found=false
+  fold=
+  if [ -d "$root" ]; then
+    while IFS= read -r -d '' rel; do
+      rel=${rel#"$root"/}
+      if [ "$rel" = "$want" ]; then
+        found=true
+      elif [ "$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')" ]; then
+        fold="$fold $rel"
+      fi
+    done < <(find "$root" -mindepth 3 -maxdepth 3 -type f -name '*.json' -print0)
+  fi
+  if [ "$found" != true ]; then
+    if [ -n "$fold" ]; then
+      die "the deployment for $deployment_name is committed as${fold/ / rdk-managed/deployments/}, which differs only by case: GitHub's capitalisation of the repository is exact, so rename its file under rdk/deployments/ to match rdk/deployments/$deployment_name.yaml and run rdk apply"
+    fi
+    die "no deployment for $deployment_name: expected rdk/deployments/$deployment_name.yaml (rdk apply generates rdk-managed/deployments/$want from it): add the deployment file, run rdk apply and commit the result"
+  fi
+  deployment_json="$root/$want"
   jq -e 'type == "object"' "$deployment_json" >/dev/null 2>&1 ||
     die "the deployment $deployment_name is not a JSON object: run rdk apply and commit the result"
+  # No string of the file, and no key, holds a control character: whatever is
+  # read later cannot become a second line of an output, an environment file or
+  # an annotation. Every value is checked here, read or not.
+  [ "$(jq -r '[.. | (strings, (objects | keys[])) | select(test("[\u0000-\u001f\u007f]"))] | length' "$deployment_json")" = 0 ] ||
+    die "the deployment $deployment_name has a control character in a string: run rdk apply and commit the result"
   for field in repository_id owner_id; do
     have=$(jq -r --arg k "$field" '.[$k] | if type == "string" then . else "" end' "$deployment_json")
     [[ $have =~ ^[0-9]+$ ]] ||
@@ -109,11 +121,11 @@ require_deployment() {
       die "the deployment $deployment_name is for ${field%_id} id $have, but this run is for ${field%_id} id $run_id ($want_id): its file is not for this repository, so it is not used"
     fi
   done
-  if [ -z "${RDK_DEPLOYMENT_JSON:-}" ]; then
-    have=$(jq -r '.repository | if type == "string" then . else "" end' "$deployment_json")
-    [ "$have" = "$owner/$name" ] ||
-      die "the deployment $deployment_name says it is for another repository: run rdk apply and commit the result"
-  fi
+  have=$(jq -r '.repository | if type == "string" then . else "" end' "$deployment_json")
+  [ "$have" = "$owner/$name" ] ||
+    die "the deployment $deployment_name says it is for another repository: run rdk apply and commit the result"
+  [ "$(jq -r '.state_profile | if type == "string" and test("^[a-z0-9-]+@[0-9]+\\z") then "ok" else "bad" end' "$deployment_json")" = ok ] ||
+    die "the deployment $deployment_name has a missing or malformed state_profile: run rdk apply and commit the result"
 }
 
 # deployment_str <key> prints a top-level string of the deployment's JSON.
@@ -145,21 +157,21 @@ deploy_reviewers_count() {
   jq -er --arg e "$1" '.environments[$e].reviewers | length' "$deployment_json"
 }
 
-# require_environment <environment> fails with a clear message when
-# environments.json does not list it or the selected deployment has no data for
-# it, or when a value is malformed (a control character would let a value
-# become a second line in $GITHUB_OUTPUT or $GITHUB_ENV, or a second
-# annotation). require_deployment must have been called first.
-require_environment() {
+# require_definition <environment> fails with a clear message when
+# environments.json does not list it or the definition is malformed (a control
+# character would let a value become a second line in $GITHUB_OUTPUT or
+# $GITHUB_ENV, or a second annotation). It needs no deployment, so a script
+# that has none (plan-comment.sh, when the plan failed for want of one) can
+# still call it.
+require_definition() {
   local found bad
-  [ -n "$deployment_json" ] || die "internal error: no deployment was selected before environment $1 was read"
   found=$(jq -r --arg e "$1" '[.environments[] | select(.name == $e)] | length' "$environments_json")
   if [ "$found" != 1 ]; then
     die "environment $1 is not in rdk-managed/pipeline/environments.json: run rdk apply and commit the result"
   fi
   bad=$(jq -r --arg e "$1" '
     [.environments[] | select(.name == $e)][0] as $x
-    | if [$x | .. | strings | select(test("[\u0001-\u001f\u007f]"))] | length > 0 then "control"
+    | if [$x | .. | strings | select(test("[\u0000-\u001f\u007f]"))] | length > 0 then "control"
       elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256] | all(type == "string")) | not then "type"
       else "" end' "$environments_json")
   case $bad in
@@ -167,24 +179,40 @@ require_environment() {
     type) die "environment $1 in rdk-managed/pipeline/environments.json is malformed: run rdk apply and commit the result" ;;
     *) ;;
   esac
+}
+
+# deployment_shape_bad <environment> prints the first field of the selected
+# deployment (the state profile, or one of the environment's) that is missing
+# or does not have the shape it must, and nothing when all do. Every pattern
+# ends in \z: jq's $ would also match before a trailing newline. The control
+# characters are checked on their own, in require_deployment, so this is the
+# only thing that stops a value that merely ends in a newline.
+deployment_shape_bad() {
+  jq -r --arg e "$1" '
+    .environments[$e] as $x
+    | def bad($v; $re): ($v | type != "string" or (test($re) | not));
+      if bad(.state_profile; "^[a-z0-9-]+@[0-9]+\\z") then "state_profile"
+      elif bad($x.account; "^[0-9]{12}\\z") then "account"
+      elif bad($x.account_name; "^.+\\z") then "account_name"
+      elif bad($x.region; "^[a-z0-9-]+\\z") then "region"
+      elif bad($x.state_bucket; "^[a-z0-9][a-z0-9.-]*\\z") then "state_bucket"
+      elif bad($x.plan_role_arn; "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+\\z") then "plan_role_arn"
+      elif bad($x.apply_role_arn; "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+\\z") then "apply_role_arn"
+      elif ($x.reviewers | type == "array" and all(type == "string")) | not then "reviewers"
+      else "" end' "$deployment_json"
+}
+
+# require_environment <environment> is require_definition, and then also fails
+# when the selected deployment has no data for the environment or a value is
+# malformed. require_deployment must have been called first.
+require_environment() {
+  local found bad
+  [ -n "$deployment_json" ] || die "internal error: no deployment was selected before environment $1 was read"
+  require_definition "$1"
   found=$(jq -r --arg e "$1" '.environments | if type == "object" and (.[$e] | type) == "object" then "yes" else "no" end' "$deployment_json")
   [ "$found" = yes ] ||
     die "environment $1 is not in the deployment $deployment_name: add it to the deployment file, run rdk apply and commit the result"
-  bad=$(jq -r --arg e "$1" '
-    .environments[$e] as $x
-    | def bad($f; $re): ($x[$f] | type != "string" or (test($re) | not));
-      if [$x | .. | strings | select(test("[\u0001-\u001f\u007f]"))] | length > 0 then "control"
-      elif bad("account"; "^[0-9]{12}$") then "account"
-      elif bad("account_name"; "^.+$") then "account_name"
-      elif bad("region"; "^[a-z0-9-]+$") then "region"
-      elif bad("state_bucket"; "^[a-z0-9][a-z0-9.-]*$") then "state_bucket"
-      elif bad("plan_role_arn"; "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$") then "plan_role_arn"
-      elif bad("apply_role_arn"; "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$") then "apply_role_arn"
-      elif ($x.reviewers | type == "array" and all(type == "string")) | not then "reviewers"
-      else "" end' "$deployment_json")
-  case $bad in
-    "") ;;
-    control) die "environment $1 in the deployment $deployment_name has a control character in a value: run rdk apply and commit the result" ;;
-    *) die "environment $1 in the deployment $deployment_name has a missing or malformed $bad: run rdk apply and commit the result" ;;
-  esac
+  bad=$(deployment_shape_bad "$1")
+  [ -z "$bad" ] ||
+    die "environment $1 in the deployment $deployment_name has a missing or malformed $bad: run rdk apply and commit the result"
 }
