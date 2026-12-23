@@ -82,3 +82,13 @@ repo's and this environment's tags (`aws:RequestTag`, `aws:ResourceTag`,
 `default_tags`; services or actions that do not support tag conditions, which
 need explicit, documented exceptions. Agreed as a separate PR after the
 deployment step (bootstrap and pipeline).
+
+## Drop the plan role's lock-file permissions
+
+**Why.** Plans run with `-lock=false` so that a pull request's plan never waits
+on, or blocks, an apply. The plan role's permissions to write and delete the
+state's lock file are therefore unused.
+
+**What it touches.** The roles stack's template. Drop the permissions at the
+next roles-template change: narrowing them alone would make every account
+re-bootstrap.

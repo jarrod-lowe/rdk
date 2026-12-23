@@ -434,6 +434,21 @@ init/plan/apply` per environment, and it owns every stateful concern:
   set everywhere; env-specific resources would make the pipeline matrix
   non-uniform. Revisit with #2.
 
+**Realised 2026-12-23** (PR B, branch `pipeline`; spec
+`docs/superpowers/specs/2026-12-22-deployment-design.md`, verification
+pending). The generated pipeline is a static skeleton,
+`.github/workflows/rdk.yml`, byte-identical for every repository: it holds the
+triggers, per-job permissions, job graph and concurrency, and calls composite
+actions. Everything else is in `rdk-managed/pipeline/` (actions, scripts and
+`environments.json`), so adding an environment changes only the managed dir.
+Pull requests check, build and plan every environment (a first plan runs
+against empty local state, and a plan is advisory, `-lock=false`); a merge
+applies the first wave (development and stage) in parallel, then production
+after the required reviewers of its GitHub environment approve (`github.sh`
+sets them from `reviewers`). Each plan and apply job begins with a read-only
+bootstrap check that fails on a missing or foreign bootstrap and only warns
+when it is out of date.
+
 ## DD-9 — Strict uniformity: identical resource graph everywhere; variation is values-only
 
 **Decision.** GOAL.md's rule stands *by choice*: every environment gets the
@@ -528,6 +543,16 @@ pipeline.
 - The set of extension points is an API surface to get right early; too few and
   users are stuck, too many and the generated pipeline is a maze.
 
+**Realised 2026-12-23** (PR B). Five hooks are seeded once into `hooks/`
+(DD-3): `pre-build` and `post-build` (the build job: no environment variables,
+no AWS credentials), `pre-plan`, `pre-apply` and `post-apply` (per environment:
+`RDK_ENVIRONMENT`, `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and `RDK_REGION`, and
+the job's role). Each seed is a bash script whose comments state that contract
+and which says the hook is trusted code. A missing or empty hook is skipped, so
+an empty file turns one off; one that exists but is not executable fails the
+job, since a silently skipped step is worse than a loud one. An existing file at
+the path is used as the hook; rdk seeds only missing ones.
+
 ## DD-11 — v1 = the "compelling minimum," delivered as a sequenced set of PRs
 
 **Decision.** Resolves the scope cluster (#1, #10, #11). v1 — the first point rdk
@@ -595,7 +620,11 @@ PRs, each independently valuable and de-risking the next. Proposed order:
    and remote state, is done** (branch `deployment`): CloudFormation bootstrap
    per account (DD-15 revised), S3 backend per environment, `repository`,
    `state` and `reviewers` settings, executable files in the file layer. **PR B,
-   the pipeline and its hooks, is next.**
+   the pipeline and its hooks, is implemented** (branch `pipeline`): the
+   workflow, composite actions and scripts, the hooks, `github.sh`, and the
+   outside-file mechanism of DD-14. **Step 4 is complete, pending verification**
+   against a real GitHub repository and the sandbox account (the plan's final
+   verification).
 5. **Breadth:** DynamoDB, then CloudFront (last — most complex connections:
    origins, behaviors, OAC to S3), each with its connection types.
 6. **Hardening/UX:** full policy precedence + `rdk explain` (DD-7), raw-Terraform
@@ -848,7 +877,8 @@ worse than failing (rule 6). Note the contrast with *user-owned* seeded files
 split is pure ownership: ours → freely overwritten/removed; theirs → never
 touched.
 
-**Revised 2026-12-23** (outside files built; the workflow is still to come).
+**Revised 2026-12-23** (outside files built and wired; the workflow is the
+first).
 Three things the table above does not say.
 
 *Order, and what a crash leaves.* Apply reads the previous manifest first, then
@@ -914,6 +944,12 @@ its sanctioned door); anything else is an internal error. Content and seeds
 stay separate namespaces: one path cannot be both. An unreadable or malformed
 manifest is a user error naming the file (`manifest-unreadable`), since
 guessing would either forget files rdk owns or claim ones it does not.
+
+*Wired in PR B.* The workflow, `.github/workflows/rdk.yml`, is the first
+outside file. Its collision, edit and stale-edit errors name the hooks as the
+place to put customisation, and the pipeline's `check` job runs `rdk apply` with
+the pinned rdk and fails if git then shows changes, so a hand-edited workflow
+is caught on a pull request as well as by `rdk apply`.
 
 **Decision — apply is loud about outside files.** Every apply summarizes
 outside-file writes and removals (removing a CI workflow changes deploy

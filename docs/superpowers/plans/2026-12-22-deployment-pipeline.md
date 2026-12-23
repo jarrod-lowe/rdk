@@ -82,8 +82,8 @@
 
 ## Task 7: Documentation
 
-- [ ] **Step 1:** DD-8, DD-10 realised; DD-14 (outside files wired; the workflow is the first); DD-11 step 4 complete; `docs/errors.md`; spec status; generated README's "Deploying" section describes the pipeline first and "by hand" second.
-- [ ] **Step 2:** lint; commit `docs: the generated pipeline (DD-8, DD-10, DD-14, DD-11 step 4)`.
+- [x] **Step 1:** DD-8, DD-10 realised; DD-14 (outside files wired; the workflow is the first); DD-11 step 4 complete; `docs/errors.md`; spec status; generated README's "Deploying" section describes the pipeline first and "by hand" second.
+- [x] **Step 2:** lint; commit `docs: the generated pipeline (DD-8, DD-10, DD-14, DD-11 step 4)`.
 
 ## Final verification (real GitHub repository and sandbox)
 

@@ -1,6 +1,7 @@
 # Deployment: bootstrap and the generated pipeline
 
-**Status:** PR A merged (#7); PR B decisions recorded 2026-12-22, in progress. DD-11 step 4,
+**Status:** PR A merged (#7); PR B implemented (branch `pipeline`);
+verification pending. DD-11 step 4,
 delivered in two PRs: **A** bootstrap and remote state, **B** the generated
 pipeline and its hooks.
 
@@ -342,7 +343,8 @@ merge to main
 - **Concurrency:** one workflow run per branch at a time, and applies to `main`
   never overlap.
 - **GitHub settings:** `rdk-managed/bootstrap/github.sh` creates each GitHub environment,
-  adds a branch policy for `main` (other policies are left, and also allow deployments), and sets production's required reviewers from
+  adds a branch policy for `main` (other policies are left alone, and also
+  allow deployments), and sets production's required reviewers from
   `reviewers`. Run once by a repo admin, and again when environments change.
 
 ### Hooks (DD-10)
@@ -410,7 +412,7 @@ The open points noted above, collected:
   `hooks/` are seeds. `.rdk/state/` is retired.
 - **DD-15:** bootstrap's location moves into the managed dir, since
   CloudFormation leaves no local state to protect.
-- **DD-8, DD-10:** realised as described.
+- **DD-8, DD-10:** realised as described (see each decision's note).
 - **Backlog:** account-local buckets for the `s3-bucket` kind need provider
   6.37 (`bucket_namespace`); roles narrowed per repo; tag conditions on the
   apply role (a separate PR after this step).
