@@ -68,6 +68,18 @@ func TestEmitterRefusesConflicts(t *testing.T) {
 			_ = e.Seed("handlers/x/handler.go", []byte("one"))
 			return e.Seed("handlers/x/handler.go", []byte("one"))
 		},
+		"executable seed twice": func(e *emitter) error {
+			_ = e.SeedExecutable("hooks/x", []byte("one"))
+			return e.SeedExecutable("hooks/x", []byte("one"))
+		},
+		"executable seed over seed": func(e *emitter) error {
+			_ = e.Seed("hooks/x", []byte("one"))
+			return e.SeedExecutable("hooks/x", []byte("one"))
+		},
+		"seed over executable seed": func(e *emitter) error {
+			_ = e.SeedExecutable("hooks/x", []byte("one"))
+			return e.Seed("hooks/x", []byte("one"))
+		},
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {

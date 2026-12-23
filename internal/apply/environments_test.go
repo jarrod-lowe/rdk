@@ -131,6 +131,12 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 			delete(fb, p)
 		}
 	}
+	// ...and its seeded hooks (DD-10).
+	for p := range fb {
+		if strings.HasPrefix(p, "hooks/") {
+			delete(fb, p)
+		}
+	}
 	// The README describes environments, so it differs too.
 	delete(fa, ManagedDir+"/README.md")
 	delete(fb, ManagedDir+"/README.md")

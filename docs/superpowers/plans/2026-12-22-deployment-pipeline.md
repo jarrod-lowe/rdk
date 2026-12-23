@@ -66,11 +66,11 @@
 
 ## Task 5: Hooks
 
-- [ ] **Step 1:** Read DD-10, `internal/generate/emitter.go` (no executable option yet), how handlers are seeded.
-- [ ] **Step 2:** The emitter gains an executable seed option (the file layer has it since PR A). `hooks/pre-build`, `post-build`, `pre-plan`, `pre-apply`, `post-apply` seeded once, executable, each a commented bash script that exits 0 and documents its environment variables and credentials. Seeded only when an environment exists.
-- [ ] **Step 3:** The composite actions run the hooks. README (generated): the hooks, when each runs, its environment, and that hooks are trusted code running with the deploy role's credentials.
-- [ ] **Step 4:** Tests: seeded once and never rewritten (mode included); not seeded without environments; golden.
-- [ ] **Step 5:** gates; commit `feat(pipeline): seeded hooks`.
+- [x] **Step 1:** Read DD-10, `internal/generate/emitter.go` (no executable option yet), how handlers are seeded.
+- [x] **Step 2:** The emitter gains an executable seed option (the file layer has it since PR A). `hooks/pre-build`, `post-build`, `pre-plan`, `pre-apply`, `post-apply` seeded once, executable, each a commented bash script that exits 0 and documents its environment variables and credentials. Seeded only when an environment exists.
+- [x] **Step 3:** The composite actions run the hooks. README (generated): the hooks, when each runs, its environment, and that hooks are trusted code running with the deploy role's credentials.
+- [x] **Step 4:** Tests: seeded once and never rewritten (mode included); not seeded without environments; golden.
+- [x] **Step 5:** gates; commit `feat(pipeline): seeded hooks`.
 
 ## Task 6: `github.sh`
 

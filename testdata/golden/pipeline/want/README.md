@@ -113,6 +113,32 @@ that owner, who may approve their own deployment (rdk leaves GitHub's
 reviewers only on its Enterprise plan: otherwise make the repository public,
 or remove `reviewers` from the production definition.
 
+## Hooks
+
+The pipeline calls five scripts in `hooks/` when they exist and are
+executable. `rdk apply` creates each one, doing nothing, the first time and
+then leaves it alone, its mode included: they are yours to edit. Like any
+seeded file, one that is missing is created again by the next `rdk apply`, so
+to turn a hook off, leave it empty rather than delete it. Each runs from the
+repository root, and a non-zero exit fails the job.
+
+- `hooks/pre-build`: in the build job, before the Lambdas are built.
+- `hooks/post-build`: in the build job, after they are built.
+- `hooks/pre-plan`: in each environment's plan job, before terraform plans.
+- `hooks/pre-apply`: in each environment's apply job, before terraform applies.
+- `hooks/post-apply`: in each environment's apply job, after a successful apply.
+
+The build hooks run once for all environments, so they have no environment
+variables and no AWS credentials. The plan and apply hooks see
+`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and
+`RDK_REGION`, and the job's AWS credentials are active: the plan role's, which
+is read-only, in `pre-plan`; the apply role's, which is administrator, in
+`pre-apply` and `post-apply`.
+
+Hooks are trusted code that runs with the deploy role's credentials: anyone who
+can change a hook can do whatever that role can do. Review changes to
+`hooks/` like changes to the pipeline.
+
 ## Deploying by hand
 
 The pipeline above is the way to deploy. To deploy an environment yourself

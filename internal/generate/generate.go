@@ -41,7 +41,7 @@ type Context = emit.Context
 // goes for the names table: kinds never see another environment's names.
 func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+hooksSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -110,6 +110,16 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	// the result does not depend on it: the emitter rejects any path two
 	// definitions would fill differently.
 	out := newEmitter(set)
+	// The hooks (DD-10) are seeds like a handler's, through the same emitter
+	// so a kind cannot seed the same path. Only with an environment: with
+	// none there is no pipeline to call them.
+	if len(Environments(defs)) > 0 {
+		for _, h := range pipeline.Hooks() {
+			if err := out.SeedExecutable(h.Path(), h.Content); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {

@@ -27,7 +27,11 @@ func newRecorder() *recorder {
 
 func (r *recorder) Managed(p string, b []byte) error { r.managed[p] = string(b); return nil }
 func (r *recorder) Shared(p string, b []byte) error  { r.shared[p] = string(b); return nil }
-func (r *recorder) Seed(p string, b []byte) error    { r.seeds[p] = string(b); return nil }
+func (r *recorder) SeedExecutable(p string, b []byte) error {
+	r.seeds[p] = string(b)
+	return nil
+}
+func (r *recorder) Seed(p string, b []byte) error { r.seeds[p] = string(b); return nil }
 
 func keys(m map[string]string) []string {
 	var ks []string

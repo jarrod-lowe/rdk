@@ -251,6 +251,37 @@ func deploySection(defs []parse.Definition) string {
 	return b.String()
 }
 
+// hooksSection documents the five seeded hooks (DD-10). Empty when there are
+// no environments, since nothing is seeded then.
+func hooksSection(defs []parse.Definition) string {
+	if len(Environments(defs)) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Hooks\n\n")
+	b.WriteString("The pipeline calls five scripts in `hooks/` when they exist and are\n")
+	b.WriteString("executable. `rdk apply` creates each one, doing nothing, the first time and\n")
+	b.WriteString("then leaves it alone, its mode included: they are yours to edit. Like any\n")
+	b.WriteString("seeded file, one that is missing is created again by the next `rdk apply`, so\n")
+	b.WriteString("to turn a hook off, leave it empty rather than delete it. Each runs from the\n")
+	b.WriteString("repository root, and a non-zero exit fails the job.\n\n")
+	b.WriteString("- `hooks/pre-build`: in the build job, before the Lambdas are built.\n")
+	b.WriteString("- `hooks/post-build`: in the build job, after they are built.\n")
+	b.WriteString("- `hooks/pre-plan`: in each environment's plan job, before terraform plans.\n")
+	b.WriteString("- `hooks/pre-apply`: in each environment's apply job, before terraform applies.\n")
+	b.WriteString("- `hooks/post-apply`: in each environment's apply job, after a successful apply.\n\n")
+	b.WriteString("The build hooks run once for all environments, so they have no environment\n")
+	b.WriteString("variables and no AWS credentials. The plan and apply hooks see\n")
+	b.WriteString("`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and\n")
+	b.WriteString("`RDK_REGION`, and the job's AWS credentials are active: the plan role's, which\n")
+	b.WriteString("is read-only, in `pre-plan`; the apply role's, which is administrator, in\n")
+	b.WriteString("`pre-apply` and `post-apply`.\n\n")
+	b.WriteString("Hooks are trusted code that runs with the deploy role's credentials: anyone who\n")
+	b.WriteString("can change a hook can do whatever that role can do. Review changes to\n")
+	b.WriteString("`hooks/` like changes to the pipeline.\n")
+	return b.String()
+}
+
 // pipelineSection points at the generated pipeline. Empty when there are no
 // environments, since no workflow is written then.
 func pipelineSection(defs []parse.Definition) string {
