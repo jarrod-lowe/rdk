@@ -11,15 +11,16 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: check-bootstrap.sh <environment>}
+require_deployment
 require_environment "$name"
-account=$(env_get "$name" account)
-region=$(env_get "$name" region)
-bucket=$(env_get "$name" state_bucket)
+account=$(deploy_get "$name" account)
+region=$(deploy_get "$name" region)
+bucket=$(deploy_get "$name" state_bucket)
 stack=$(env_get "$name" stack)
 want_hash=$(env_get "$name" roles_template_sha256)
-want_repository=$(jq -er '.repository' "$environments_json")
-want_repository_id=$(jq -er '.repository_id' "$environments_json")
-want_profile=$(jq -er '.state_profile' "$environments_json")
+want_repository=$(deployment_str repository)
+want_repository_id=$(deployment_str repository_id)
+want_profile=$(deployment_str state_profile)
 
 readme="rdk-managed/bootstrap/$account/README.md"
 params_file="$here/../bootstrap/$account/parameters/roles-$name.json"

@@ -284,35 +284,70 @@ equivalent) in `bootstrap`, `environments` and `pipeline`; none elsewhere.
 
 ## Task 4: The pipeline selects its deployment (security)
 
-- [ ] **Step 1:** Read `internal/pipeline` (scripts, actions, `lib.sh`,
+- [x] **Step 1:** Read `internal/pipeline` (scripts, actions, `lib.sh`,
       `environment.sh`, `check-bootstrap.sh`, `assume-failed.sh`,
       `check-reviewers.sh`, `scripts_test.go`'s fakes) and the workflow's setup
       job.
-- [ ] **Step 2:** `lib.sh` finds the deployment's JSON from
+- [x] **Step 2:** `lib.sh` finds the deployment's JSON from
       `GITHUB_SERVER_URL`'s host and `GITHUB_REPOSITORY` (exact case), with
       `RDK_DEPLOYMENT_JSON` as the test override, as `RDK_ENVIRONMENTS_JSON` is.
       A missing file fails with the path expected and, when a path differing
       only by case exists, says so. `deploy_get <environment> <field>` reads
       from it.
-- [ ] **Step 3:** The setup action fails, before any matrix is published, when
+- [x] **Step 3:** The setup action fails, before any matrix is published, when
       the deployment is missing or its `repository_id` or `owner_id` differ from
       `GITHUB_REPOSITORY_ID` or `GITHUB_REPOSITORY_OWNER_ID` (both set on every
       run). Every later job selects the same file in the same way.
-- [ ] **Step 4:** `environments.json` keeps only definitions: `project`, the
+- [x] **Step 4:** `environments.json` keeps only definitions: `project`, the
       wave lists, and per environment `name`, `type`, `account_name`, `stack`,
       `state_key`, `roles_template_sha256`. Account, region, role ARNs, state
       bucket, reviewers, the state profile's tag, `repository` and
       `repository_id` come from the deployment's JSON in `environment.sh`,
       `check-bootstrap.sh`, `assume-failed.sh` and `check-reviewers.sh`. Hooks
       get `RDK_ACCOUNT_NAME` as well.
-- [ ] **Step 5:** Tests with fakes: the right file is chosen; missing file;
+- [x] **Step 5:** Tests with fakes: the right file is chosen; missing file;
       case-only mismatch; id mismatch fails setup; a second deployment file for
       another repository is never read (its values never appear in any output);
       every script reads data from the JSON and nothing data-shaped from
       `environments.json`. actionlint and shellcheck.
-- [ ] **Step 6:** gates; commit
+- [x] **Step 6:** gates; commit
       `feat(pipeline): select the running repository's deployment`.
 - [ ] **Step 7:** Opus review (security).
+
+Done notes: `lib.sh`'s `require_deployment` (called directly by each script,
+never in a command substitution, before anything else is read) selects
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`. The host is
+`GITHUB_SERVER_URL`'s, lowercased and checked to be a bare host name (no port,
+path or credentials); the repository is `GITHUB_REPOSITORY`, checked against an
+owner/name pattern (so no `.`/`..` or glob reaches the path); neither is ever
+printed. The match is exact and made on a `find` listing compared in bash, not
+by opening the path, so a case-insensitive file system cannot serve another
+capitalisation; a path that differs only by case fails with "differs only by
+case". It then requires the JSON's `repository_id` and `owner_id` to equal
+`GITHUB_REPOSITORY_ID` and `GITHUB_REPOSITORY_OWNER_ID` (unset also fails) and
+its `repository` to equal `GITHUB_REPOSITORY`. Every script that reads the
+pipeline calls it, and `matrices.sh` (the setup action) calls it before it
+publishes. `require_environment` also checks each value of the environment in
+both files (no control character; account 12 digits; region, bucket and role
+ARN shapes), so nothing multi-line reaches `$GITHUB_OUTPUT` or `$GITHUB_ENV`.
+All jq programs are constants with `--arg`. `RDK_DEPLOYMENT_JSON` overrides the
+path (the ids are still checked). `environments.json` now holds `project`, the
+wave lists and per environment `name`, `type`, `account_name`, `state_key`,
+`stack`, `roles_template_sha256`; `pipeline.Spec` and `pipeline.Environment`
+lost every data field. Hooks get `RDK_ACCOUNT_NAME`; the README and the seeded
+hooks say so. The workflow skeleton is unchanged (`plan-skipped` needs nothing
+from the deployment, and a test says so).
+
+Points for later tasks: `account_name` in `environments.json` is still the
+number until Task 9 (the adapter stands the number in as the name).
+`check-bootstrap.sh` still reads the stack parameters and README at
+`rdk-managed/bootstrap/<account>/` with the account from the JSON (Task 7 moves
+them). `plan.sh` and `apply.sh` still use `environments/<env>.s3.tfbackend` and
+`.tfvars.json` (Task 5). The pipeline package cannot import `deployment`, so its
+tests carry a hand-built deployment JSON (`sampleDeployment` in
+`internal/pipeline/deployment_test.go`). The runner's `GITHUB_REPOSITORY_ID`
+and `GITHUB_REPOSITORY_OWNER_ID` are default variables, so no workflow change was
+needed. The "this PR adds a deployment" notice is Task 10.
 
 Golden changes: `environments.json` loses its data fields; the changed scripts
 and actions; the workflow skeleton only if the setup job needs it (then

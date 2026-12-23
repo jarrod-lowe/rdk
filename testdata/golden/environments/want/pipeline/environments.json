@@ -1,32 +1,19 @@
 {
   "project": "demo",
-  "repository": "acme-org/environments",
-  "repository_id": "1508062318",
-  "state_profile": "standard@1",
   "environments": [
     {
       "name": "dev",
       "type": "development",
-      "account": "123456789012",
-      "region": "ap-southeast-2",
-      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
-      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
-      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+      "account_name": "123456789012",
       "state_key": "demo/dev/terraform.tfstate",
-      "reviewers": [],
       "stack": "demo-dev-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     },
     {
       "name": "stage",
       "type": "stage",
-      "account": "123456789012",
-      "region": "ap-southeast-2",
-      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-plan",
-      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-apply",
-      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+      "account_name": "123456789012",
       "state_key": "demo/stage/terraform.tfstate",
-      "reviewers": [],
       "stack": "demo-stage-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     }

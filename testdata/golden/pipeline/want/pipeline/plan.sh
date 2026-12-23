@@ -15,10 +15,11 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: plan.sh <environment>}
+require_deployment
 require_environment "$name"
-bucket=$(env_get "$name" state_bucket)
+bucket=$(deploy_get "$name" state_bucket)
 key=$(env_get "$name" state_key)
-region=$(env_get "$name" region)
+region=$(deploy_get "$name" region)
 tmp=${RUNNER_TEMP:?RUNNER_TEMP is not set}
 tf="$repo_root/rdk-managed/terraform"
 

@@ -127,7 +127,11 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 		"CALLS=" + s.calls, "RUNNER_TEMP=" + s.tmp,
 		"GITHUB_OUTPUT=" + filepath.Join(s.tmp, "output"), "GITHUB_ENV=" + filepath.Join(s.tmp, "env"),
 		"FAKE_GOPATH=" + filepath.Join(s.tmp, "gopath"),
+		// What a runner sets, for the repository the sample deployment is for.
+		"GITHUB_SERVER_URL=https://github.com", "GITHUB_REPOSITORY=Acme-Org/acme",
+		"GITHUB_REPOSITORY_ID=1508062318", "GITHUB_REPOSITORY_OWNER_ID=41766555",
 	}
+	s.setDeployment("github.com/Acme-Org/acme", sampleDeployment())
 	return s
 }
 
@@ -497,7 +501,7 @@ func TestReviewerCheck(t *testing.T) {
 	const selfReviewOn = `{"name": "prod", "protection_rules": [{"type": "required_reviewers", "prevent_self_review": true}]}`
 	cases := []struct {
 		name, env, response, err string
-		spec                     func(Spec) Spec
+		spec                     func(*depDoc)
 		ok                       bool
 		want                     []string
 		ghCalled                 bool
@@ -514,16 +518,15 @@ func TestReviewerCheck(t *testing.T) {
 			want: []string{"could not read production environment prod from GitHub", "Resource not accessible"}},
 		{name: "not production", env: "dev", response: noRules, ok: true},
 		{name: "no reviewers listed never fails", env: "prod", response: noRules, ok: true,
-			spec: func(s Spec) Spec { s.Environments[1].Reviewers = nil; return s },
+			spec: func(d *depDoc) { e := d.Environments["prod"]; e.Reviewers = []string{}; d.Environments["prod"] = e },
 			want: []string{"lists no reviewers"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			spec := sample()
+			s := newSandbox(t, sample())
 			if c.spec != nil {
-				spec = c.spec(spec)
+				s.changeDeployment(c.spec)
 			}
-			s := newSandbox(t, spec)
 			s.set("GITHUB_REPOSITORY=Acme-Org/acme", "FAKE_ENV_ERR="+c.err, "FAKE_ENV_RESPONSE="+s.write("env.json", c.response))
 			code, out := s.run("check-reviewers.sh", c.env)
 			if (code == 0) != c.ok {
@@ -629,13 +632,12 @@ func TestBuildScript(t *testing.T) {
 
 // checkBootstrap sets up dev for check-bootstrap.sh: a good bootstrapped
 // account, which each test then spoils in one way.
-func checkBootstrap(t *testing.T, mutate func(*Spec)) *sandbox {
+func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 	t.Helper()
-	spec := sample()
+	s := newSandbox(t, sample())
 	if mutate != nil {
-		mutate(&spec)
+		s.changeDeployment(mutate)
 	}
-	s := newSandbox(t, spec)
 	s.write("rdk-managed/bootstrap/111111111111/parameters/roles-dev.json", expectedParams)
 	s.setStack(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil))
 	return s
@@ -690,7 +692,7 @@ func TestBootstrapCheck(t *testing.T) {
 	const readme = "rdk-managed/bootstrap/111111111111/README.md"
 	cases := []struct {
 		name   string
-		mutate func(*Spec)
+		mutate func(*depDoc)
 		setup  func(*sandbox)
 		code   int
 		want   []string // in the output
@@ -719,11 +721,11 @@ func TestBootstrapCheck(t *testing.T) {
 			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id 999, not Acme-Org/acme (id 1508062318): another repository with project acme may use this account: see " + readme}},
 		{name: "no repository parameter", setup: stackFor("UPDATE_COMPLETE", "", testRolesHash, nil), code: 1, want: []string{"has no RepositoryId parameter, so it is not known to be for Acme-Org/acme (id 1508062318)"}},
 		{name: "renamed repository warns about parameters", setup: stackFor("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"RepositoryName": "old-name"}), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters"}, not: []string{"::error::"}},
-		{name: "profile behind", mutate: func(sp *Spec) { sp.Profile = "standard@2" }, want: []string{
+		{name: "profile behind", mutate: func(sp *depDoc) { sp.StateProfile = "standard@2" }, want: []string{
 			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@1, behind this rdk's standard@2: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
-		{name: "profile behind, multi-digit", mutate: func(sp *Spec) { sp.Profile = "standard@10" }, setup: env("FAKE_PROFILE=standard@9"), want: []string{
+		{name: "profile behind, multi-digit", mutate: func(sp *depDoc) { sp.StateProfile = "standard@10" }, setup: env("FAKE_PROFILE=standard@9"), want: []string{
 			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@9, behind this rdk's standard@10"}, not: []string{"::error::", "::notice::"}},
-		{name: "profile newer, multi-digit", mutate: func(sp *Spec) { sp.Profile = "standard@9" }, setup: env("FAKE_PROFILE=standard@10"), want: []string{
+		{name: "profile newer, multi-digit", mutate: func(sp *depDoc) { sp.StateProfile = "standard@9" }, setup: env("FAKE_PROFILE=standard@10"), want: []string{
 			"::notice::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@10, newer than this rdk's standard@9"}, not: []string{"::warning::", "::error::"}},
 		{name: "stack never deployed", setup: stackFor("REVIEW_IN_PROGRESS", "1508062318", testRolesHash, nil), code: 1, want: []string{
 			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 was never deployed (a change set is pending): deploy it, see " + readme}},
@@ -754,7 +756,7 @@ func TestBootstrapCheck(t *testing.T) {
 }
 
 func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
-	s := checkBootstrap(t, func(sp *Spec) { sp.Profile = "standard@2" })
+	s := checkBootstrap(t, func(sp *depDoc) { sp.StateProfile = "standard@2" })
 	s.setStack(stackDoc("UPDATE_COMPLETE", "1508062318", "deadbeef", map[string]string{"PlanRoleName": "old"}))
 	code, out := s.run("check-bootstrap.sh", "dev")
 	if code != 0 {
@@ -777,9 +779,6 @@ func TestBootstrapCheckUnknownEnvironment(t *testing.T) {
 func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
 	r := render(t, sample())
 	var doc struct {
-		Repository   string `json:"repository"`
-		RepositoryID string `json:"repository_id"`
-		StateProfile string `json:"state_profile"`
 		Environments []struct {
 			Name, Stack string
 			Hash        string `json:"roles_template_sha256"`
@@ -788,11 +787,8 @@ func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
 	if err := json.Unmarshal(r.managed["pipeline/environments.json"], &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.RepositoryID != "1508062318" {
-		t.Errorf("repository_id %q", doc.RepositoryID)
-	}
-	if doc.Repository != "Acme-Org/acme" || doc.StateProfile != "standard@1" {
-		t.Errorf("repository %q, profile %q", doc.Repository, doc.StateProfile)
+	if len(doc.Environments) != 3 {
+		t.Fatalf("%d environments", len(doc.Environments))
 	}
 	for _, e := range doc.Environments {
 		if e.Stack != "acme-"+e.Name+"-rdk-bootstrap" || e.Hash != testRolesHash {

@@ -245,20 +245,16 @@ func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs [
 	return spec, nil
 }
 
-// pipelineSpec is what the pipeline needs, from the bootstrap spec (which has
-// the roles' names and the environments) and the deployment (the reviewers).
+// pipelineSpec is what the pipeline needs from the definitions: no deployment
+// data (the pipeline reads that from the deployment's JSON at run time).
 func pipelineSpec(deps []deployment.Deployment, b bootstrap.Spec) pipeline.Spec {
-	profile, _ := bootstrap.ProfileTag(b.Profile) // checked when bootstrap rendered
-	spec := pipeline.Spec{Project: b.Project, Repository: b.Repository, RepositoryID: b.RepositoryID, Profile: profile}
+	spec := pipeline.Spec{Project: b.Project}
 	for _, e := range b.Environments {
 		data, _ := deployed(deps, e.Name)
 		spec.Environments = append(spec.Environments, pipeline.Environment{
-			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,
-			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
-			StateBucket: bootstrap.StateBucketName(b.StatePrefix, e.Account, e.Region),
-			StateKey:    path.Join(b.Project, e.Name, "terraform.tfstate"),
-			Reviewers:   data.Reviewers,
-			Stack:       e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(),
+			Name: e.Name, Type: e.Type, AccountName: data.AccountName,
+			StateKey: path.Join(b.Project, e.Name, "terraform.tfstate"),
+			Stack:    e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(),
 		})
 	}
 	return spec

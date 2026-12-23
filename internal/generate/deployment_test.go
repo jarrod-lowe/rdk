@@ -99,10 +99,18 @@ func TestBuildReadsDeploymentDataNotDefinitions(t *testing.T) {
 	if got := files["rdk-managed/terraform/environments/prod.s3.tfbackend"]; !strings.Contains(got, "fork-state-210987654321-us-east-1-an") || !strings.Contains(got, `region               = "us-east-1"`) {
 		t.Errorf("backend file:\n%s", got)
 	}
+	// The pipeline's definitions hold none of the deployment's data; its JSON
+	// file has all of it.
 	pipe := files["rdk-managed/pipeline/environments.json"]
+	for _, not := range []string{"Fork-Org", "777", "210987654321", "eu-west-1", "us-east-1", "fork-org/platform"} {
+		if strings.Contains(pipe, not) {
+			t.Errorf("environments.json holds %s:\n%s", not, pipe)
+		}
+	}
+	dj := files["rdk-managed/deployments/github.com/Fork-Org/demo-fork.json"]
 	for _, want := range []string{`"repository": "Fork-Org/demo-fork"`, `"repository_id": "777"`, `"account": "210987654321"`, `"region": "eu-west-1"`, `fork-org/platform`} {
-		if !strings.Contains(pipe, want) {
-			t.Errorf("environments.json lacks %s:\n%s", want, pipe)
+		if !strings.Contains(dj, want) {
+			t.Errorf("the deployment's JSON lacks %s:\n%s", want, dj)
 		}
 	}
 	for _, p := range []string{"rdk-managed/bootstrap/210987654321/README.md", "rdk-managed/bootstrap/github.sh"} {

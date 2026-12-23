@@ -21,22 +21,20 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// sample is three environments across two accounts, one production with a
-// reviewer.
+// sample is the definitions of three environments, one of them production
+// (sampleDeployment, in deployment_test.go, is where they run).
 func sample() Spec {
-	env := func(name, typ, acct, region string, reviewers ...string) Environment {
+	env := func(name, typ, account string) Environment {
 		return Environment{
-			Name: name, Type: typ, Account: acct, Region: region,
-			PlanRole: "acme-" + name + "-rdk-plan", ApplyRole: "acme-" + name + "-rdk-apply",
-			StateBucket: "rdk-terraform-state-" + acct + "-" + region + "-an",
-			StateKey:    "acme/" + name + "/terraform.tfstate", Reviewers: reviewers,
-			Stack: "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash,
+			Name: name, Type: typ, AccountName: account,
+			StateKey: "acme/" + name + "/terraform.tfstate",
+			Stack:    "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash,
 		}
 	}
-	return Spec{Project: "acme", Repository: "Acme-Org/acme", RepositoryID: "1508062318", Profile: "standard@1", Environments: []Environment{
-		env("stage", "stage", "111111111111", "ap-southeast-2"),
-		env("prod", "production", "222222222222", "us-east-1", "Acme-Org/platform"),
-		env("dev", "development", "111111111111", "ap-southeast-2"),
+	return Spec{Project: "acme", Environments: []Environment{
+		env("stage", "stage", "workloads-dev"),
+		env("prod", "production", "workloads-prod"),
+		env("dev", "development", "workloads-dev"),
 	}}
 }
 
@@ -140,9 +138,8 @@ func TestAddingAnEnvironmentChangesOnlyTheManagedDirectory(t *testing.T) {
 	before := sample()
 	after := sample()
 	after.Environments = append(after.Environments, Environment{
-		Name: "sandbox", Type: "development", Account: "333333333333", Region: "eu-west-1",
-		PlanRole: "acme-sandbox-rdk-plan", ApplyRole: "acme-sandbox-rdk-apply",
-		StateBucket: "b", StateKey: "acme/sandbox/terraform.tfstate",
+		Name: "sandbox", Type: "development", AccountName: "workloads-dev",
+		StateKey: "acme/sandbox/terraform.tfstate",
 	})
 	a, b := render(t, before), render(t, after)
 	if diff := cmp.Diff(a.outside, b.outside); diff != "" {
@@ -179,18 +176,13 @@ func TestEnvironmentsJSON(t *testing.T) {
 	}
 	prod := doc["environments"].([]any)[1].(map[string]any)
 	for k, want := range map[string]any{
-		"name": "prod", "type": "production", "account": "222222222222", "region": "us-east-1",
-		"plan_role_arn":  "arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
-		"apply_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
-		"state_bucket":   "rdk-terraform-state-222222222222-us-east-1-an",
-		"state_key":      "acme/prod/terraform.tfstate",
+		"name": "prod", "type": "production", "account_name": "workloads-prod",
+		"state_key": "acme/prod/terraform.tfstate", "stack": "acme-prod-rdk-bootstrap",
+		"roles_template_sha256": testRolesHash,
 	} {
 		if prod[k] != want {
 			t.Errorf("prod %s = %v, want %v", k, prod[k], want)
 		}
-	}
-	if got := prod["reviewers"].([]any); len(got) != 1 || got[0] != "Acme-Org/platform" {
-		t.Errorf("prod reviewers = %v", got)
 	}
 	// No environment of a kind: the list is still an array, never null.
 	only := render(t, Spec{Project: "a", Environments: sample().Environments[:1]})

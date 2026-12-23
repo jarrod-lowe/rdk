@@ -8,6 +8,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: apply.sh <environment>}
+require_deployment
 require_environment "$name"
 tf="$repo_root/rdk-managed/terraform"
 

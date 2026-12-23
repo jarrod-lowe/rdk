@@ -20,12 +20,13 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: check-reviewers.sh <environment>}
+require_deployment
 require_environment "$name"
 type=$(env_get "$name" type)
 if [ "$type" != production ]; then
   exit 0
 fi
-wanted=$(jq -r --arg e "$name" '.environments[] | select(.name == $e) | .reviewers | length' "$environments_json")
+wanted=$(deploy_reviewers_count "$name")
 if [ "$wanted" = 0 ]; then
   echo "::notice::production environment $name lists no reviewers, so no approval is required"
   exit 0

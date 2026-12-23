@@ -259,10 +259,10 @@ root, and a non-zero exit fails the job.
 
 The build hooks run once for all environments, so they have no environment
 variables and no AWS credentials. The plan and apply hooks see
-` + "`RDK_ENVIRONMENT`" + ` (the name), ` + "`RDK_ENVIRONMENT_TYPE`" + `, ` + "`RDK_ACCOUNT`" + ` and
-` + "`RDK_REGION`" + `, and the job's AWS credentials are active: the plan role's, which
-is read-only, in ` + "`pre-plan`" + `; the apply role's, which is administrator, in
-` + "`pre-apply`" + ` and ` + "`post-apply`" + `.
+` + "`RDK_ENVIRONMENT`" + ` (the name), ` + "`RDK_ENVIRONMENT_TYPE`" + `, ` + "`RDK_ACCOUNT`" + ` (the
+number), ` + "`RDK_ACCOUNT_NAME`" + ` and ` + "`RDK_REGION`" + `, and the job's AWS credentials
+are active: the plan role's, which is read-only, in ` + "`pre-plan`" + `; the apply
+role's, which is administrator, in ` + "`pre-apply`" + ` and ` + "`post-apply`" + `.
 
 Hooks are trusted code that runs with the deploy role's credentials: anyone who
 can change a hook can do whatever that role can do. Review changes to
@@ -396,7 +396,7 @@ func TestReadmeHooksSection(t *testing.T) {
 	}
 	for _, want := range []string{
 		"`hooks/pre-build`", "`hooks/post-build`", "`hooks/pre-plan`", "`hooks/pre-apply`", "`hooks/post-apply`",
-		"`RDK_ENVIRONMENT`", "`RDK_ENVIRONMENT_TYPE`", "`RDK_ACCOUNT`", "`RDK_REGION`",
+		"`RDK_ENVIRONMENT`", "`RDK_ENVIRONMENT_TYPE`", "`RDK_ACCOUNT`", "`RDK_ACCOUNT_NAME`", "`RDK_REGION`",
 		"trusted code", "deploy role's credentials", "like changes to the pipeline",
 		"then leaves it alone", "created again",
 		"empty hook is skipped", "`chmod +x`", "`git update-index --chmod=+x hooks/<name>`", "(from another tool, say)",

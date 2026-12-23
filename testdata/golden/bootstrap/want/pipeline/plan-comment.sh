@@ -11,6 +11,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: plan-comment.sh <environment>}
+require_deployment
 require_environment "$name"
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 pr=${PR_NUMBER:?PR_NUMBER is not set}
