@@ -109,6 +109,7 @@ const (
 	CodeDeploymentHostUnsupported    = "deployment-host-unsupported"
 	CodeDeploymentAccountMissing     = "deployment-account-missing"
 	CodeDeploymentAccountUnused      = "deployment-account-unused"
+	CodeDeploymentAccountShared      = "deployment-account-shared"
 	CodeDeploymentEnvironmentMissing = "deployment-environment-missing"
 	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
 )
@@ -144,7 +145,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
-	CodeDeploymentAccountMissing, CodeDeploymentAccountUnused,
+	CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
 }
 

@@ -195,6 +195,26 @@ and account names.
 
 Golden changes: none.
 
+## Task 1b: An account number belongs to one deployment
+
+- [x] **Step 1:** Spec: the decision (2026-12-24) and a note under the deferred
+      instance name.
+- [x] **Step 2:** `deployment.CheckAcross([]File) []diag.Diagnostic`: the same
+      number in two different files is `deployment-account-shared` on each
+      later file (by path), once per number, naming the first file and both
+      account names. Several names with one number in one file stay allowed.
+      Sorted by file, independent of input order. Code in `codes.go` and
+      `docs/errors.md`.
+- [x] **Step 3:** Tests first: the clash, one report per file and number, three
+      files, order independence, one file with shared numbers is fine.
+
+Done notes: not wired into `rdk apply` yet, because apply still uses the
+temporary adapter, which yields one deployment, so no clash can exist. Task 9
+(step 2) calls it with the loaded files wherever the per-file checks run; until
+then it is tested directly.
+
+Golden changes: none.
+
 ## Task 2: Generation takes deployments
 
 - [x] **Step 1:** Read `generate.Build`, `bootstrapSpec`, `pipelineSpec`,
@@ -483,7 +503,8 @@ Golden changes: `bootstrap/github.sh`.
       `gitremote.Repository`, the init seed and `renderSeedConfig`, and every
       golden case's `rdk/`.
 - [ ] **Step 2:** `parse.Dir` skips `rdk/deployments/` (only that name);
-      `rdk apply` loads and checks every deployment file (Task 1) and builds the
+      `rdk apply` loads and checks every deployment file (Task 1), runs
+      `deployment.CheckAcross` over all of them (Task 1b), and builds the
       deployments from them; the adapter is deleted.
 - [ ] **Step 3:** `config` loses `repository`, `repository_id`,
       `repository_owner_id` and `state`; `environment` loses `region` and

@@ -246,11 +246,28 @@ main branch, so it is in every pull request branch. Instead the check job
 prints a notice, "this PR adds/changes a deployment for `<owner>/<repo>`", so
 maintainers decide in review.
 
+### An account number belongs to one deployment (2026-12-24)
+
+**Decided.** The same AWS account number in two different deployment files is
+an error, `deployment-account-shared`, reported on the later file (by path) and
+naming the first. Within one file, several account names may still share a
+number (dev and stage in one account).
+
+Why: with the instance name deferred, two deployments in one account collide on
+role names (`<project>-<env>-rdk-plan` and `-apply`) and on state keys
+(`<project>/<env>/terraform.tfstate`). The check also catches someone copying
+upstream's file and leaving the numbers unchanged. It does not catch a file at
+your own path that points somewhere else; review and CODEOWNERS cover that. It
+runs over all loaded deployment files, since it is the only check that needs
+more than one.
+
 ### Deferred
 
 - **An instance name** (a suffix for roles and state keys) for two copies
   sharing one account. Unlikely, since different people do not share accounts;
-  revisit if needed.
+  revisit if needed. Until it exists, `deployment-account-shared` (see
+  "An account number belongs to one deployment") refuses the case; the
+  instance name is what would lift that check.
 - **Fork pull requests against upstream:** plans stay skipped (no credentials).
   A maintainer who wants a plan reviews the change, then pushes the branch into
   the repository. The README documents this.
