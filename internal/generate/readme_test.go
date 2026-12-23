@@ -155,16 +155,123 @@ pipelines:
 
 - ` + "`rdk-managed/bootstrap/123456789012/README.md`" + `
 
+The roles trust GitHub's immutable OIDC subject claims only, which name the
+repository and its owner by numeric id (` + "`repository_id`" + ` and
+` + "`repository_owner_id`" + ` in ` + "`rdk/config.yaml`" + `). GitHub gives them to repositories
+created after 15 July 2026; an older repository must opt in, in its own or its
+organisation's OIDC settings, or nothing can assume the roles. After a rename
+or transfer, update the config and deploy the stacks again.
+
 The limits it sets are guardrails against mistakes, not security boundaries:
 a role with administrator access can create another role they do not bind, and
 the plan role's ` + "`ReadOnlyAccess`" + ` can read every bucket in the account,
 including other projects' state. Environments sharing an account are kept apart
 in the state bucket by its policy.
 
+## Pipeline
+
+` + "`.github/workflows/rdk.yml`" + ` plans every environment on a pull request to
+` + "`main`" + `, and applies them when it merges: development and stage first, then
+production, after its required reviewers approve. It is the same file in every
+repository, and rdk owns it (editing it makes ` + "`rdk apply`" + ` fail). What it runs is
+in ` + "`rdk-managed/pipeline/`" + `: ` + "`environments.json`" + ` lists the environments, and
+the composite actions and scripts do the work, so adding an environment
+changes only ` + "`rdk-managed/`" + `.
+
+Every plan and apply job begins with a read-only bootstrap check, with the job's
+own credentials: it fails when the account's state bucket or the
+environment's roles stack is missing, broken, or for another repository, and
+only warns (an annotation on the run) when they are out of date: an older
+state profile, or a roles stack deployed from another template or other
+parameters than this repository holds. The pipeline never upgrades them;
+someone with administrator access updates them, by any of the ways in the
+account's README.
+
+A pull request's run uses the actions on the pull request's own branch, so a
+pull request can change what its own plan job runs. The plan role is
+read-only and trusts only pull requests, which bounds that; it is no different
+from any repository's workflows.
+
+Plans are advisory: they run with ` + "`-lock=false`" + `, so a plan never waits for, or
+blocks, an apply, and an apply waits up to ten minutes for the lock. Pull
+requests from forks, and Dependabot's, get no AWS credentials, so their plans
+are skipped with a notice.
+
+A production environment's reviewers are set in GitHub, not in the workflow, so
+the apply fails before taking any credentials if GitHub's environment lacks the
+required reviewers its definition lists. A repository with one owner lists
+that owner, who may approve their own deployment (rdk leaves GitHub's
+"prevent self-review" off). On private repositories GitHub offers required
+reviewers only on its Enterprise plan: otherwise make the repository public,
+or remove ` + "`reviewers`" + ` from the production definition.
+
+## GitHub environments
+
+` + "`rdk-managed/bootstrap/github.sh`" + ` sets up the repository's GitHub
+environments: one for each environment here, each with a branch policy for
+` + "`main`" + `, and for a production environment its required reviewers, users and
+` + "`org/team`" + `s, resolved to GitHub's ids. It sets
+"prevent self-review" off, so a repository with a single owner can list that
+owner as its reviewer. It only ever sets reviewers: an environment with none in
+its definition is sent none, because on a plan without required reviewers GitHub
+refuses any request that mentions them, so a reviewer removed from a definition
+must be removed in GitHub by hand. It never deletes an environment or a branch
+policy: any other policies it finds are listed as a note when it runs and left
+alone, and they also allow deployments, so "only from ` + "`main`" + `" holds only
+while there are none.
+It does not set a wait timer, and one set by hand is kept
+(it changes nothing else). It is safe to run again.
+
+An administrator of the repository runs it, with the GitHub CLI (` + "`gh`" + `)
+signed in as themselves, from a clone of the repository: before the first
+merge to ` + "`main`" + `, and again after adding an environment or changing reviewers.
+It refuses to run in any other repository than the one in ` + "`rdk/config.yaml`" + `,
+and names any reviewer GitHub does not know.
+
+Without it, GitHub creates an unprotected environment the first time a job
+names one, and the pipeline's production check refuses to apply when the
+definition lists reviewers and GitHub's environment has none.
+
+On a private repository GitHub offers required reviewers only on its
+Enterprise plan (Free, Pro and Team: public repositories only). The script
+stops, and says what it probably is, if GitHub refuses: make the repository
+public, upgrade, or remove ` + "`reviewers`" + ` from the production definition and
+accept rdk's warning that production then needs no one's approval.
+
+## Hooks
+
+The pipeline calls five scripts in ` + "`hooks/`" + ` when they exist. ` + "`rdk apply`" + `
+creates each one, doing nothing, the first time and then leaves it alone, its
+mode included: they are yours to edit. A file that already exists at
+` + "`hooks/<name>`" + ` (from another tool, say) is used as that hook; rdk seeds only
+the missing ones. Like any seeded file, one that is missing is created again
+by the next ` + "`rdk apply`" + `, so to turn a hook off, make it just ` + "`exit 0`" + `, or
+empty (an empty hook is skipped), rather than delete it. A hook that is not
+executable fails the job: ` + "`chmod +x`" + ` it and commit it, with
+` + "`git update-index --chmod=+x hooks/<name>`" + `. Each runs from the repository
+root, and a non-zero exit fails the job.
+
+- ` + "`hooks/pre-build`" + `: in the build job, before the Lambdas are built.
+- ` + "`hooks/post-build`" + `: in the build job, after they are built.
+- ` + "`hooks/pre-plan`" + `: in each environment's plan job, before terraform plans.
+- ` + "`hooks/pre-apply`" + `: in each environment's apply job, before terraform applies.
+- ` + "`hooks/post-apply`" + `: in each environment's apply job, after a successful apply.
+
+The build hooks run once for all environments, so they have no environment
+variables and no AWS credentials. The plan and apply hooks see
+` + "`RDK_ENVIRONMENT`" + ` (the name), ` + "`RDK_ENVIRONMENT_TYPE`" + `, ` + "`RDK_ACCOUNT`" + ` and
+` + "`RDK_REGION`" + `, and the job's AWS credentials are active: the plan role's, which
+is read-only, in ` + "`pre-plan`" + `; the apply role's, which is administrator, in
+` + "`pre-apply`" + ` and ` + "`post-apply`" + `.
+
+Hooks are trusted code that runs with the deploy role's credentials: anyone who
+can change a hook can do whatever that role can do. Review changes to
+` + "`hooks/`" + ` like changes to the pipeline.
+
 ## Deploying by hand
 
-Until the generated pipeline exists, deploy each environment yourself from
-` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
+The pipeline above is the way to deploy. To deploy an environment yourself
+instead, work from ` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
 credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap
@@ -268,5 +375,72 @@ func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
 	want := "- Description: Uses \\*bold\\*, \\`code\\`, \\<b\\> and \\[a\\](b) with\\_underscores\\\\\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("README lacks %q:\n%s", want, got)
+	}
+}
+
+func TestReadmeHooksSection(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
+		envDef("dev", "development"),
+	}
+	var table naming.Table
+	rdkNames(&table, "dev")
+	got := readmeFor(t, defs, table)
+	i := strings.Index(got, "\n## Hooks\n")
+	if i < 0 {
+		t.Fatalf("no Hooks section:\n%s", got)
+	}
+	sec := got[i+1:]
+	if j := strings.Index(sec[3:], "\n## "); j >= 0 {
+		sec = sec[:j+3]
+	}
+	for _, want := range []string{
+		"`hooks/pre-build`", "`hooks/post-build`", "`hooks/pre-plan`", "`hooks/pre-apply`", "`hooks/post-apply`",
+		"`RDK_ENVIRONMENT`", "`RDK_ENVIRONMENT_TYPE`", "`RDK_ACCOUNT`", "`RDK_REGION`",
+		"trusted code", "deploy role's credentials", "like changes to the pipeline",
+		"then leaves it alone", "created again",
+		"empty hook is skipped", "`chmod +x`", "`git update-index --chmod=+x hooks/<name>`", "(from another tool, say)",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("Hooks section lacks %q:\n%s", want, sec)
+		}
+	}
+	if none := buildReadme(t, false); strings.Contains(none, "## Hooks") {
+		t.Error("a repository with no environment has a Hooks section")
+	}
+}
+
+func TestReadmeGitHubEnvironmentsSection(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
+		envDef("dev", "development"),
+	}
+	var table naming.Table
+	rdkNames(&table, "dev")
+	got := readmeFor(t, defs, table)
+	i := strings.Index(got, "\n## GitHub environments\n")
+	if i < 0 {
+		t.Fatalf("no GitHub environments section:\n%s", got)
+	}
+	sec := got[i+1:]
+	if j := strings.Index(sec[3:], "\n## "); j >= 0 {
+		sec = sec[:j+3]
+	}
+	for _, want := range []string{
+		"`rdk-managed/bootstrap/github.sh`", "administrator of the repository", "`gh`",
+		"merge to `main`", "adding an environment", "changing reviewers",
+		"each with a branch policy for", "alone, and they also allow deployments", "wait timer", "does not set",
+		"creates an unprotected environment", "refuses",
+		"self-review", "never deletes", "Enterprise", "removed in GitHub by hand", "only ever sets reviewers",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("GitHub environments section lacks %q:\n%s", want, sec)
+		}
+	}
+	if strings.Contains(sec, "no environments") {
+		t.Error("the section claims private Free repositories have no environments, which they do")
+	}
+	if none := buildReadme(t, false); strings.Contains(none, "## GitHub environments") {
+		t.Error("a repository with no environment has a GitHub environments section")
 	}
 }

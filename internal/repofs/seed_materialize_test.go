@@ -271,12 +271,12 @@ func TestFileSetSeedRejectsPathsItMayNotOccupy(t *testing.T) {
 	}
 }
 
-// Seeds are not outside files: Materialize must still reject those, and a seed
-// must not trip that rejection.
+// Seeds are not outside files: Materialize rejects an outside file that is not
+// on the allow-list, and a seed must not trip that rejection.
 func TestSeedsAreNotOutsideEntries(t *testing.T) {
 	set := NewFileSet()
 	addSeed(t, set, "handlers/x/handler.go", "x")
-	if err := set.checkNoOutsideEntries(); err != nil {
+	if err := set.checkOutside(); err != nil {
 		t.Errorf("a seed counted as an outside entry: %v", err)
 	}
 	if set.Len() != 0 {
@@ -285,8 +285,12 @@ func TestSeedsAreNotOutsideEntries(t *testing.T) {
 	if err := set.Bytes(AtRepoRoot("ci.yml"), []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if err := set.checkNoOutsideEntries(); err == nil {
-		t.Error("an outside file was no longer rejected")
+	if err := set.checkOutside(); err == nil {
+		t.Error("an outside file off the allow-list was accepted")
+	}
+	set.AllowOutside("ci.yml")
+	if err := set.checkOutside(); err != nil {
+		t.Errorf("an allowed outside file was rejected: %v", err)
 	}
 }
 

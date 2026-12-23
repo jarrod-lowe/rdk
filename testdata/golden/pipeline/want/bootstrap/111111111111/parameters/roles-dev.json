@@ -1,0 +1,38 @@
+[
+  {
+    "ParameterKey": "ApplyRoleName",
+    "ParameterValue": "acme-dev-rdk-apply"
+  },
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "dev"
+  },
+  {
+    "ParameterKey": "PlanRoleName",
+    "ParameterValue": "acme-dev-rdk-plan"
+  },
+  {
+    "ParameterKey": "Project",
+    "ParameterValue": "acme"
+  },
+  {
+    "ParameterKey": "RepositoryId",
+    "ParameterValue": "1508062318"
+  },
+  {
+    "ParameterKey": "RepositoryName",
+    "ParameterValue": "acme"
+  },
+  {
+    "ParameterKey": "RepositoryOwner",
+    "ParameterValue": "Acme-Org"
+  },
+  {
+    "ParameterKey": "RepositoryOwnerId",
+    "ParameterValue": "41766555"
+  },
+  {
+    "ParameterKey": "StateBucket",
+    "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"
+  }
+]

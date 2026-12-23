@@ -174,6 +174,15 @@ func TestListUniqueAndMaxItems(t *testing.T) {
 	if d.Code != diag.CodeListDuplicate || d.Field != "tags[1]" || !strings.Contains(d.Summary, `"a"`) {
 		t.Errorf("duplicate: %+v", d)
 	}
+	if _, err := validateFake(t, f, "tags: [a, A]\n"); err != nil {
+		t.Errorf("Unique alone is case-sensitive: %v", err)
+	}
+	f[1].UniqueFold = true
+	_, err = validateFake(t, f, "tags: [a, A]\n")
+	if d := diagOf(t, err); d.Code != diag.CodeListDuplicate || d.Field != "tags[1]" {
+		t.Errorf("fold duplicate: %+v", d)
+	}
+	f[1].UniqueFold = false
 	_, err = validateFake(t, f, "tags: [a, b, c]\n")
 	if d := diagOf(t, err); d.Code != diag.CodeListTooLong || d.Field != "tags" {
 		t.Errorf("too long: %+v", d)

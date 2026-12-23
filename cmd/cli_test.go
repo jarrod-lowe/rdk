@@ -1710,15 +1710,48 @@ func TestInitSaysWhenItSeededTheRepository(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
+	// A gh that knows the ids: the tests never reach the real GitHub.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '1508062318\\n41766555\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := run(t, dir, "init")
 	if err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if !strings.Contains(out, "(repository acme-org/acme, from origin)") {
-		t.Errorf("init output does not say the repository was filled in: %s", out)
+	if !strings.Contains(out, "(repository acme-org/acme, from origin)") || !strings.Contains(out, "(repository_id and repository_owner_id, from gh)") {
+		t.Errorf("init output does not say the repository and ids were filled in: %s", out)
 	}
 	if strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
 		t.Errorf("init output leaks the remote's credentials: %s", out)
+	}
+}
+
+// Without a usable gh, init still succeeds and says how to find the ids.
+func TestInitSaysHowToFindTheIDsWithoutGH(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my-repo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://github.com/acme-org/acme.git"}} {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := run(t, dir, "init")
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if !strings.Contains(out, "gh api repos/acme-org/acme --jq '.id, .owner.id'") {
+		t.Errorf("init output does not say how to look the ids up: %s", out)
 	}
 }
 
@@ -1742,5 +1775,49 @@ func TestInitSaysWhenTheProjectNameDiffersFromTheDirectory(t *testing.T) {
 	}
 	if out, err := run(t, clean, "init"); err != nil || strings.Contains(out, "project name") {
 		t.Errorf("a clean directory name must not be commented on: %v %s", err, out)
+	}
+}
+
+// init then a Lambda then apply must leave a project whose go.mod the user can
+// complete from what rdk says: rdk never edits go.mod, so the command it
+// prints has to be exactly right. With the module cache available offline, run
+// it and prove the project builds and go.mod is tidy.
+func TestInitLambdaApplyThenTheSuggestedCommandsBuild(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, "init", "--module", "example.com/demo"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"), []byte("kind: config\nname: demo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "rdk", "thumbnailer.yaml"),
+		[]byte("kind: lambda\nname: thumbnailer\ndescription: Makes thumbnails\ninput: { type: ResizeRequest }\noutput: { type: ResizeResult }\n"), 0o644)
+	_, errOut, err := runSplit(t, dir, "apply")
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(errOut, "go get ") || !strings.Contains(errOut, "go mod tidy") {
+		t.Fatalf("apply did not say how to complete go.mod:\n%s", errOut)
+	}
+	var cmds [][]string
+	for _, l := range strings.Split(errOut, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "go get ") || l == "go mod tidy" {
+			cmds = append(cmds, strings.Fields(l)[1:])
+		}
+	}
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+	for _, c := range cmds {
+		cmd := exec.Command("go", c...)
+		cmd.Dir, cmd.Env = dir, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("module cache not usable offline (go %v): %v\n%s", c, err, out)
+		}
+	}
+	for _, c := range [][]string{{"build", "./..."}, {"mod", "tidy", "-diff"}, {"run", "./rdk-managed/build"}} {
+		cmd := exec.Command("go", c...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("go %v: %v\n%s", c, err, out)
+		}
 	}
 }

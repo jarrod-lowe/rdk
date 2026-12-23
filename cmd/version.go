@@ -17,8 +17,8 @@ func (a *app) versionCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeVersion,
-				Summary: "rdk version " + version.Version,
-				Attrs:   []diag.Attr{diag.Str("version", version.Version)},
+				Summary: "rdk version " + version.Current(),
+				Attrs:   []diag.Attr{diag.Str("version", version.Current())},
 			})
 			return nil
 		},

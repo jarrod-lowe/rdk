@@ -29,4 +29,14 @@ type Emitter interface {
 	// It is created once and never overwritten. Emitting the same path twice
 	// is an error.
 	Seed(path string, data []byte) error
+	// SeedExecutable is Seed for a file created executable (0o755), such as a
+	// script the user is meant to edit. The mode is set once, at creation: if
+	// the user later clears the bit, rdk does not restore it. Seed and
+	// SeedExecutable share one namespace, so the same path through either is
+	// an error.
+	SeedExecutable(path string, data []byte) error
 }
+
+// GoRequire is a module the generated Go code imports, and the lowest version
+// of it that code is tested against.
+type GoRequire struct{ Path, Version string }

@@ -730,7 +730,7 @@ func TestMaterializeRefusesASymlinkedManagedDirParent(t *testing.T) {
 
 // The store owns security: a set that somehow carries a bad entry must not be
 // written, whatever the FileSet already checked.
-func TestMaterializeRejectsAnOutsideEntry(t *testing.T) {
+func TestMaterializeRejectsAnOutsideEntryOffTheAllowList(t *testing.T) {
 	s, root := newTestStore(t)
 	set := NewFileSet()
 	add(t, set, Managed("f.txt"), []byte("x"))

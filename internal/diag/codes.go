@@ -60,6 +60,7 @@ const (
 	CodeModuleIgnored      = "module-ignored"
 	CodeGoModMissing       = "go-mod-missing"
 	CodeGoModInvalid       = "go-mod-invalid"
+	CodeGoModIncomplete    = "go-mod-incomplete"
 	CodeStringTooLong      = "string-too-long"
 	CodeBadLambdaName      = "bad-lambda-name"
 	CodeOrphanedHandler    = "orphaned-handler"
@@ -86,6 +87,7 @@ const (
 	CodeFieldNotObject              = "field-not-object"
 	CodeFieldNotList                = "field-not-list"
 	CodeRepositoryMissing           = "repository-missing"
+	CodeRepositoryIDsMissing        = "repository-ids-missing"
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeStatePrefixReserved         = "state-prefix-reserved"
 	CodeRepositoryDiffersFromOrigin = "repository-differs-from-origin"
@@ -93,6 +95,14 @@ const (
 	CodeProductionUnreviewed        = "production-unreviewed"
 	CodeListDuplicate               = "list-duplicate"
 	CodeListTooLong                 = "list-too-long"
+	CodeOutsideFileCollision        = "outside-file-collision"
+	CodeOutsideFileEdited           = "outside-file-edited"
+	CodeOutsideFileStaleEdited      = "outside-file-stale-edited"
+	CodeOutsideFileFailed           = "outside-file-failed"
+	CodeOutsideFileWritten          = "outside-file-written"
+	CodeOutsideFileRemoved          = "outside-file-removed"
+	CodeManifestUnreadable          = "manifest-unreadable"
+	CodeManagedDirChanged           = "managed-dir-changed"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -112,7 +122,7 @@ var all = []string{
 	CodeVersion, CodeInternal, CodeInvalidFlag,
 	CodeApplyLocked, CodeLockMismatch, CodeLockTarget, CodeLockLost, CodeLockNotReleased, CodeLockNotDurable, CodeLockHeld, CodeUnlocked,
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
-	CodeGoModMissing, CodeGoModInvalid, CodeStringTooLong, CodeBadLambdaName,
+	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable,
 	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
@@ -120,16 +130,18 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
-	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing,
+	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing, CodeRepositoryIDsMissing,
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeRepositoryDiffersFromOrigin, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
+	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
+	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
 // apply. It must match the Warnings section of docs/errors.md (a test checks).
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
-	CodeModulePathUnknown: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
+	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
 	CodeProductionUnreviewed: true, CodeRepositoryDiffersFromOrigin: true,
 }

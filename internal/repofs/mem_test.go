@@ -39,7 +39,7 @@ func TestMemMaterializeAndReplace(t *testing.T) {
 
 // The fake must reject what the real store rejects, or every test using it
 // misrepresents production.
-func TestMemMaterializeRejectsAnOutsideEntry(t *testing.T) {
+func TestMemMaterializeRejectsAnOutsideEntryOffTheAllowList(t *testing.T) {
 	m := NewMem()
 	set := NewFileSet()
 	add(t, set, Managed("f.txt"), []byte("x"))

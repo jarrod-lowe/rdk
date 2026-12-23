@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -164,5 +165,44 @@ func TestRunPutsTheGoModModulePathInMainGo(t *testing.T) {
 	}
 	if _, err := m.ReadFile("handlers/thumbnailer/handler.go"); err != nil {
 		t.Errorf("handler not seeded: %v", err)
+	}
+}
+
+// A seeded go.mod has the module line and nothing else, so the generated code
+// does not build until the runtime's dependencies are required. Apply may not
+// edit go.mod, so it says so, with the exact command.
+func TestApplyWarnsWhenGoModLacksTheRuntimesDependencies(t *testing.T) {
+	res, err := Run(lambdaRepo(t, lambdaYAML, "module example.com/svc\n\ngo 1.24\n"), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *diag.Diagnostic
+	for i, w := range res.Warnings {
+		if w.Code == diag.CodeGoModIncomplete {
+			got = &res.Warnings[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("no go-mod-incomplete warning in %+v", res.Warnings)
+	}
+	if !strings.Contains(got.Hint, "go get github.com/aws/aws-lambda-go@v") || !strings.Contains(got.Hint, "go mod tidy") {
+		t.Errorf("hint = %q", got.Hint)
+	}
+}
+
+func TestApplyDoesNotWarnWhenGoModHasTheRuntimesDependencies(t *testing.T) {
+	gm := "module example.com/svc\n\ngo 1.24\n\nrequire (\n"
+	for _, r := range (lambda.Kind{}).GoRequires() {
+		gm += "\t" + r.Path + " " + r.Version + "\n"
+	}
+	gm += ")\n"
+	res, err := Run(lambdaRepo(t, lambdaYAML, gm), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range res.Warnings {
+		if w.Code == diag.CodeGoModIncomplete {
+			t.Errorf("unexpected warning %+v", w)
+		}
 	}
 }

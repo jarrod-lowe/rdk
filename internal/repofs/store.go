@@ -73,6 +73,16 @@ func (e *scratchTargetError) Error() string        { return e.err.Error() }
 func (e *scratchTargetError) Unwrap() error        { return e.err }
 func (e *scratchTargetError) Is(target error) bool { return target == ErrScratchTarget }
 
+// ErrManifestChanged reports that the managed dir's manifest is not the one the
+// caller planned against (FileSet.ExpectManifest): another apply published
+// between this one's planning and its lock. Nothing was written.
+var ErrManifestChanged = errors.New("manifest changed since it was read")
+
+// ErrPublishNotDurable reports that the new tree was published but flushing the
+// directory entries that make the renames survive a power loss failed. The
+// tree is correct now; a re-run settles it.
+var ErrPublishNotDurable = errors.New("published tree not flushed to disk")
+
 // ErrSweep reports that the tree was published but the displaced copy could
 // not be removed. It is separated from every other Materialize failure because
 // the caller has to lead with the fact that the apply succeeded — anything
@@ -681,7 +691,7 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// Checked before any work: the store owns security, so it re-checks what
 	// FileSet already checked on add rather than trusting the caller passed a
 	// set that was never tampered with in between.
-	if err := set.checkNoOutsideEntries(); err != nil {
+	if err := set.checkOutside(); err != nil {
 		return err
 	}
 
@@ -961,6 +971,12 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		return err
 	}
 
+	// The plan was made before this lock; if another apply has published since,
+	// what to write and delete was worked out against a stale manifest.
+	if err := s.checkManifestUnchanged(managedDir, set); err != nil {
+		return err
+	}
+
 	// Seeds are created here and not earlier or later. Not earlier: a seed is
 	// a write to the user's tree, and `rdk lock` promises that nothing writes
 	// while the repository is held, so it must come after the held-lock
@@ -992,6 +1008,21 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		}
 	}
 
+	// Outside files (DD-14) are written before the managed tree is
+	// published, so the manifest inside that tree (which names their hashes)
+	// is never visible while the files are not on disk. A crash between a
+	// write and the publish leaves a file the previous manifest does not
+	// describe; the next apply recognises it by its content (see
+	// manifest.Reconcile). Each write is atomic.
+	if err := s.writeOutsideFiles(set); err != nil {
+		return err
+	}
+	if len(set.outsideEntries()) > 0 {
+		if err := s.checkStillLockedBeforePublish(); err != nil {
+			return err
+		}
+	}
+
 	// Displace by rename, not RemoveAll: a rename is all-or-nothing, so there
 	// is no half-deleted tree to be mistaken for a healthy one on the next run.
 	// It also works on Windows, where renaming onto an existing directory does
@@ -1009,6 +1040,13 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		return &publishError{err: err}
 	}
 
+	// The renames are not durable until the directories holding the entries
+	// are flushed: after a power loss the published tree could be lost while
+	// the outside files, written before it, name content only it describes.
+	if err := s.syncPublish(managedDir); err != nil {
+		return &notDurableError{err: err}
+	}
+
 	if afterPublish != nil {
 		afterPublish()
 	}
@@ -1020,6 +1058,12 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// the tree on disk is correct, so the caller must say so even while
 	// reporting a failure.
 	if err := s.checkStillLockedAfterPublish(); err != nil {
+		return err
+	}
+	// Stale outside files go only now that the manifest which no longer
+	// claims them is published; then the final manifest replaces the interim
+	// one that still named them.
+	if err := s.removeOutsideFiles(managedDir, set); err != nil {
 		return err
 	}
 	if err := s.root.RemoveAll(scratchOld); err != nil {

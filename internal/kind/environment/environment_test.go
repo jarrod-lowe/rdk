@@ -65,7 +65,7 @@ func TestFromAttrs(t *testing.T) {
 
 func TestReviewersLimitsAndNumbers(t *testing.T) {
 	f, _ := New().Schema().Field("reviewers")
-	if !f.Unique || f.MaxItems != 6 || !f.Item.RejectNumber {
+	if !f.Unique || !f.UniqueFold || f.MaxItems != 6 || !f.Item.RejectNumber {
 		t.Errorf("reviewers = unique %v, max %d, rejectNumber %v; want true, 6, true", f.Unique, f.MaxItems, f.Item.RejectNumber)
 	}
 	if !strings.Contains(f.Description, "only on production") {

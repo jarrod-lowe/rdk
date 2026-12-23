@@ -22,8 +22,10 @@ import (
 // account and region: the shapes a README and a script must tell apart.
 func sample() Spec {
 	return Spec{
-		Project:     "acme",
-		Repository:  "Acme-Org/acme",
+		Project:    "acme",
+		Repository: "Acme-Org/acme",
+		// Distinct from each other, so a swap shows.
+		RepositoryID: "1508062318", RepositoryOwnerID: "41766555",
 		StatePrefix: "rdk-terraform-state",
 		Profile:     "standard",
 		Environments: []Environment{
@@ -111,7 +113,7 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 			want = append(want, acct+"/"+f)
 		}
 	}
-	want = append(want,
+	want = append(want, "github.sh", // one per repository, not per account
 		"111111111111/parameters/account-ap-southeast-2-oidc.json",
 		"111111111111/parameters/account-ap-southeast-2.json",
 		"111111111111/parameters/roles-dev.json",
@@ -122,6 +124,9 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("files:\n got %v\nwant %v", got, want)
+	}
+	if mode, _ := mem.Mode("rdk-managed/bootstrap/github.sh"); mode&0o111 == 0 {
+		t.Errorf("github.sh is not executable (%v)", mode)
 	}
 	for _, acct := range []string{"111111111111", "222222222222"} {
 		mode, _ := mem.Mode("rdk-managed/bootstrap/" + acct + "/bootstrap.sh")
@@ -149,11 +154,13 @@ func TestNoEnvironmentsWritesNothing(t *testing.T) {
 
 func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 	for name, edit := range map[string]func(*Spec){
-		"no repository":   func(s *Spec) { s.Repository = "" },
-		"unknown profile": func(s *Spec) { s.Profile = "paranoid" },
-		"no role name":    func(s *Spec) { s.Environments[0].PlanRole = "" },
-		"no stack name":   func(s *Spec) { s.Environments[0].Stack = "" },
-		"no project":      func(s *Spec) { s.Project = "" },
+		"no repository":    func(s *Spec) { s.Repository = "" },
+		"no repository id": func(s *Spec) { s.RepositoryID = "" },
+		"no owner id":      func(s *Spec) { s.RepositoryOwnerID = "" },
+		"unknown profile":  func(s *Spec) { s.Profile = "paranoid" },
+		"no role name":     func(s *Spec) { s.Environments[0].PlanRole = "" },
+		"no stack name":    func(s *Spec) { s.Environments[0].Stack = "" },
+		"no project":       func(s *Spec) { s.Project = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec := sample()
@@ -379,8 +386,8 @@ func actions(s map[string]any) []string {
 func TestRolesTrust(t *testing.T) {
 	doc := rolesDoc(t)
 	for role, sub := range map[string]string{
-		"PlanRole":  "repo:${Repository}:pull_request",
-		"ApplyRole": "repo:${Repository}:environment:${Environment}",
+		"PlanRole":  "repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:pull_request",
+		"ApplyRole": "repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}",
 	} {
 		base := "Resources." + role + ".Properties.AssumeRolePolicyDocument.Statement."
 		if got := at(t, doc, base+"0.Action"); got != "sts:AssumeRoleWithWebIdentity" {
@@ -554,7 +561,8 @@ func TestParameterFiles(t *testing.T) {
 	}
 	roles := params("222222222222/parameters/roles-prod.json")
 	want := map[string]string{
-		"Repository": "Acme-Org/acme", "Environment": "prod", "Project": "acme",
+		"RepositoryOwner": "Acme-Org", "RepositoryName": "acme", "RepositoryOwnerId": "41766555", "RepositoryId": "1508062318",
+		"Environment": "prod", "Project": "acme",
 		"StateBucket":  "rdk-terraform-state-222222222222-us-east-1-an",
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
 	}
@@ -619,7 +627,7 @@ func TestShellQuote(t *testing.T) {
 func TestReadmeNamesWhatItCovers(t *testing.T) {
 	text := file(t, render(t, sample()), "111111111111/README.md")
 	for _, want := range []string{
-		"111111111111", "ap-southeast-2", "`dev`", "`stage`", "Acme-Org/acme", "capitalisation",
+		"111111111111", "ap-southeast-2", "`dev`", "`stage`", "Acme-Org/acme", "capitalisation", "renamed",
 		"acme-dev-rdk-plan", "acme-stage-rdk-bootstrap", "bootstrap.sh", "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	} {
 		if !strings.Contains(text, want) {
@@ -739,7 +747,8 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 		"--capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset",
 		"update-termination-protection \\\n  --region ap-southeast-2 --stack-name rdk-terraform-state",
 		"rdk:state-profile", "standard@1", "`rdk:project`", "`rdk:environment`",
-		"repo:Acme-Org/acme:pull_request", "repo:Acme-Org/acme:environment:<environment>",
+		"repo:Acme-Org@41766555/acme@1508062318:pull_request", "repo:Acme-Org@41766555/acme@1508062318:environment:<environment>",
+		"## Immutable subjects", "immutable subject claims", "OIDC settings", "ParameterKey=='RepositoryId'", "1508062318",
 		"or updates these stacks, in this repository or any other", "Never deploy an older",
 	} {
 		if !strings.Contains(text, want) {
@@ -771,6 +780,93 @@ func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
 	for _, bad := range []string{"", "-a", "a-", "1a", "A", "a_b"} {
 		if re.MatchString(bad) {
 			t.Errorf("AllowedPattern %q accepts %q, which rdk rejects", pattern, bad)
+		}
+	}
+}
+
+// The pipeline's bootstrap check compares a hash the deployed roles stack
+// carries with the one it was generated with, since CloudFormation does not
+// hand a template back byte for byte. The hash is of the template source, with
+// its placeholder where the hash goes.
+func TestRolesTemplateCarriesItsHash(t *testing.T) {
+	got := file(t, render(t, sample()), "111111111111/roles.yaml")
+	hash := RolesTemplateSHA256()
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
+		t.Fatalf("hash %q is not a SHA-256", hash)
+	}
+	if !strings.Contains(got, "TemplateSha256:") || !strings.Contains(got, `Value: "`+hash+`"`) {
+		t.Errorf("roles.yaml does not carry its hash %s as the TemplateSha256 output", hash)
+	}
+	if strings.Contains(got, templateHashPlaceholder) {
+		t.Error("the placeholder is still in the generated roles.yaml")
+	}
+	// Putting the placeholder back gives the source the hash is of.
+	back := strings.Replace(got, hash, templateHashPlaceholder, 1)
+	sum := sha256.Sum256([]byte(back))
+	if hex.EncodeToString(sum[:]) != hash {
+		t.Error("the hash is not that of the generated template with the placeholder restored")
+	}
+}
+
+func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
+	was := hashOf(rolesTemplate)
+	changed := append(slices.Clone(rolesTemplate), []byte("# changed\n")...)
+	if hashOf(changed) == was {
+		t.Error("changing the template did not change its hash")
+	}
+	if RolesTemplateSHA256() != was {
+		t.Error("RolesTemplateSHA256 is not the hash of the embedded template")
+	}
+}
+
+func TestProfileTag(t *testing.T) {
+	if tag, ok := ProfileTag("standard"); !ok || tag != "standard@1" {
+		t.Errorf("ProfileTag(standard) = %q, %v", tag, ok)
+	}
+	if _, ok := ProfileTag("nope"); ok {
+		t.Error("an unknown profile has a tag")
+	}
+}
+
+// The trust is GitHub's immutable subject form only: the old owner/name form
+// would let a recycled name be trusted. Every parameter the subject uses must
+// exist and be digits-only where it is an id, or the subject could be bent.
+func TestRolesTrustOnlyTheImmutableSubject(t *testing.T) {
+	doc := rolesDoc(t)
+	params := at(t, doc, "Parameters").(map[string]any)
+	for _, name := range []string{"RepositoryOwnerId", "RepositoryId"} {
+		p, ok := params[name].(map[string]any)
+		if !ok {
+			t.Fatalf("no %s parameter", name)
+		}
+		re := regexp.MustCompile(p["AllowedPattern"].(string))
+		for _, ok := range []string{"1", "1508062318"} {
+			if !re.MatchString(ok) {
+				t.Errorf("%s pattern rejects %q", name, ok)
+			}
+		}
+		for _, bad := range []string{"", "0", "01", "12a", "1 2", "1*", "*", "1\n2", "-1"} {
+			if re.MatchString(bad) {
+				t.Errorf("%s pattern accepts %q", name, bad)
+			}
+		}
+	}
+	for _, name := range []string{"RepositoryOwner", "RepositoryName"} {
+		re := regexp.MustCompile(params[name].(map[string]any)["AllowedPattern"].(string))
+		for _, bad := range []string{"", "a@b", "a/b", "a:b", "*", "a*", "a b"} {
+			if re.MatchString(bad) {
+				t.Errorf("%s pattern accepts %q, which could change the subject's shape", name, bad)
+			}
+		}
+	}
+	if _, ok := params["Repository"]; ok {
+		t.Error("the old Repository parameter is still there; the old subject form must not be trusted")
+	}
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		eq := at(t, doc, "Resources."+role+".Properties.AssumeRolePolicyDocument.Statement.0.Condition.StringEquals").(map[string]any)
+		sub, _ := eq["token.actions.githubusercontent.com:sub"].(string)
+		if !regexp.MustCompile(`^repo:\$\{RepositoryOwner\}@\$\{RepositoryOwnerId\}/\$\{RepositoryName\}@\$\{RepositoryId\}:`).MatchString(sub) {
+			t.Errorf("%s subject %q is not the immutable form", role, sub)
 		}
 	}
 }

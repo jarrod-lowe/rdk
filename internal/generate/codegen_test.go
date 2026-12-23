@@ -16,6 +16,8 @@ import (
 func materialize(t *testing.T, set *repofs.FileSet) *repofs.Mem {
 	t.Helper()
 	m := repofs.NewMem()
+	// Build adds the pipeline's workflow, an outside file apply allow-lists.
+	set.AllowOutside(".github/workflows/rdk.yml")
 	if err := m.Materialize("rdk-managed", set); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}
@@ -65,6 +67,18 @@ func TestEmitterRefusesConflicts(t *testing.T) {
 		"seed twice": func(e *emitter) error {
 			_ = e.Seed("handlers/x/handler.go", []byte("one"))
 			return e.Seed("handlers/x/handler.go", []byte("one"))
+		},
+		"executable seed twice": func(e *emitter) error {
+			_ = e.SeedExecutable("hooks/x", []byte("one"))
+			return e.SeedExecutable("hooks/x", []byte("one"))
+		},
+		"executable seed over seed": func(e *emitter) error {
+			_ = e.Seed("hooks/x", []byte("one"))
+			return e.SeedExecutable("hooks/x", []byte("one"))
+		},
+		"seed over executable seed": func(e *emitter) error {
+			_ = e.SeedExecutable("hooks/x", []byte("one"))
+			return e.Seed("hooks/x", []byte("one"))
 		},
 	}
 	for name, run := range cases {

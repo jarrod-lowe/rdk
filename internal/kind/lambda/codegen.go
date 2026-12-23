@@ -60,6 +60,21 @@ type codeData struct {
 	Imports []string
 }
 
+// GoRequires lists the modules the generated code imports, at the versions the
+// runtime was tested with. It is buildtool/versions.go's list; a test keeps the
+// two equal, since buildtool is copied into the user's repo and cannot import
+// this package. It implements kind.GoRequirer.
+func (Kind) GoRequires() []emit.GoRequire {
+	return []emit.GoRequire{
+		{Path: "github.com/aws/aws-lambda-go", Version: "v1.55.1"},
+		{Path: "go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda", Version: "v0.73.0"},
+		{Path: "go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig", Version: "v0.73.0"},
+		{Path: "go.opentelemetry.io/contrib/propagators/aws", Version: "v1.48.0"},
+		{Path: "go.opentelemetry.io/otel", Version: "v1.48.0"},
+		{Path: "go.opentelemetry.io/otel/trace", Version: "v1.48.0"},
+	}
+}
+
 // Generate emits the Lambda's entrypoint, the shared runtime package and the
 // seeds for the user's handler and types. It implements kind.CodeGen.
 func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error {

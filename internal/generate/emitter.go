@@ -65,10 +65,24 @@ func (e *emitter) add(path string, data []byte, shared bool) error {
 
 // Seed adds a user-owned file, created once by Materialize.
 func (e *emitter) Seed(path string, data []byte) error {
+	return e.seed(path, data, false)
+}
+
+// SeedExecutable is Seed for a file created executable. It shares Seed's
+// collision check, so one path cannot be seeded both ways.
+func (e *emitter) SeedExecutable(path string, data []byte) error {
+	return e.seed(path, data, true)
+}
+
+func (e *emitter) seed(path string, data []byte, executable bool) error {
 	if e.seeds[path] {
 		return fmt.Errorf("seed file %s is produced twice", path)
 	}
-	if err := e.set.Seed(repofs.AtRepoRoot(path), data); err != nil {
+	add := e.set.Seed
+	if executable {
+		add = e.set.SeedExecutable
+	}
+	if err := add(repofs.AtRepoRoot(path), data); err != nil {
 		return err
 	}
 	e.seeds[path] = true

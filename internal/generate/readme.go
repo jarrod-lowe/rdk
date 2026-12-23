@@ -208,6 +208,12 @@ func bootstrapSection(defs []parse.Definition) string {
 	for _, a := range slices.Sorted(maps.Keys(accounts)) {
 		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/README.md`\n", a))
 	}
+	b.WriteString("\nThe roles trust GitHub's immutable OIDC subject claims only, which name the\n")
+	b.WriteString("repository and its owner by numeric id (`repository_id` and\n")
+	b.WriteString("`repository_owner_id` in `rdk/config.yaml`). GitHub gives them to repositories\n")
+	b.WriteString("created after 15 July 2026; an older repository must opt in, in its own or its\n")
+	b.WriteString("organisation's OIDC settings, or nothing can assume the roles. After a rename\n")
+	b.WriteString("or transfer, update the config and deploy the stacks again.\n")
 	b.WriteString("\nThe limits it sets are guardrails against mistakes, not security boundaries:\n")
 	b.WriteString("a role with administrator access can create another role they do not bind, and\n")
 	b.WriteString("the plan role's `ReadOnlyAccess` can read every bucket in the account,\n")
@@ -226,8 +232,8 @@ func deploySection(defs []parse.Definition) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n## Deploying by hand\n\n")
-	b.WriteString("Until the generated pipeline exists, deploy each environment yourself from\n")
-	b.WriteString("`rdk-managed/terraform`, after building any Lambdas as above. Use\n")
+	b.WriteString("The pipeline above is the way to deploy. To deploy an environment yourself\n")
+	b.WriteString("instead, work from `rdk-managed/terraform`, after building any Lambdas as above. Use\n")
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
 	b.WriteString("Terraform keeps its state in the account's shared S3 bucket, which bootstrap\n")
 	b.WriteString("creates: deploy each account's stacks first (see Bootstrap above; its files are\n")
@@ -248,5 +254,119 @@ func deploySection(defs []parse.Definition) string {
 		b.WriteString(fmt.Sprintf("# %s\nterraform init -backend-config=environments/%s.s3.tfbackend -reconfigure\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name, e.Name))
 	}
 	b.WriteString("```\n")
+	return b.String()
+}
+
+// githubSection says who runs github.sh, when, and what it changes. Empty when
+// there are no environments, since no script is written then.
+func githubSection(defs []parse.Definition) string {
+	if len(Environments(defs)) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## GitHub environments\n\n")
+	b.WriteString("`rdk-managed/bootstrap/github.sh` sets up the repository's GitHub\n")
+	b.WriteString("environments: one for each environment here, each with a branch policy for\n")
+	b.WriteString("`main`, and for a production environment its required reviewers, users and\n")
+	b.WriteString("`org/team`s, resolved to GitHub's ids. It sets\n")
+	b.WriteString("\"prevent self-review\" off, so a repository with a single owner can list that\n")
+	b.WriteString("owner as its reviewer. It only ever sets reviewers: an environment with none in\n")
+	b.WriteString("its definition is sent none, because on a plan without required reviewers GitHub\n")
+	b.WriteString("refuses any request that mentions them, so a reviewer removed from a definition\n")
+	b.WriteString("must be removed in GitHub by hand. It never deletes an environment or a branch\n")
+	b.WriteString("policy: any other policies it finds are listed as a note when it runs and left\n")
+	b.WriteString("alone, and they also allow deployments, so \"only from `main`\" holds only\n")
+	b.WriteString("while there are none.\n")
+	b.WriteString("It does not set a wait timer, and one set by hand is kept\n")
+	b.WriteString("(it changes nothing else). It is safe to run again.\n\n")
+	b.WriteString("An administrator of the repository runs it, with the GitHub CLI (`gh`)\n")
+	b.WriteString("signed in as themselves, from a clone of the repository: before the first\n")
+	b.WriteString("merge to `main`, and again after adding an environment or changing reviewers.\n")
+	b.WriteString("It refuses to run in any other repository than the one in `rdk/config.yaml`,\n")
+	b.WriteString("and names any reviewer GitHub does not know.\n\n")
+	b.WriteString("Without it, GitHub creates an unprotected environment the first time a job\n")
+	b.WriteString("names one, and the pipeline's production check refuses to apply when the\n")
+	b.WriteString("definition lists reviewers and GitHub's environment has none.\n\n")
+	b.WriteString("On a private repository GitHub offers required reviewers only on its\n")
+	b.WriteString("Enterprise plan (Free, Pro and Team: public repositories only). The script\n")
+	b.WriteString("stops, and says what it probably is, if GitHub refuses: make the repository\n")
+	b.WriteString("public, upgrade, or remove `reviewers` from the production definition and\n")
+	b.WriteString("accept rdk's warning that production then needs no one's approval.\n")
+	return b.String()
+}
+
+// hooksSection documents the five seeded hooks (DD-10). Empty when there are
+// no environments, since nothing is seeded then.
+func hooksSection(defs []parse.Definition) string {
+	if len(Environments(defs)) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Hooks\n\n")
+	b.WriteString("The pipeline calls five scripts in `hooks/` when they exist. `rdk apply`\n")
+	b.WriteString("creates each one, doing nothing, the first time and then leaves it alone, its\n")
+	b.WriteString("mode included: they are yours to edit. A file that already exists at\n")
+	b.WriteString("`hooks/<name>` (from another tool, say) is used as that hook; rdk seeds only\n")
+	b.WriteString("the missing ones. Like any seeded file, one that is missing is created again\n")
+	b.WriteString("by the next `rdk apply`, so to turn a hook off, make it just `exit 0`, or\n")
+	b.WriteString("empty (an empty hook is skipped), rather than delete it. A hook that is not\n")
+	b.WriteString("executable fails the job: `chmod +x` it and commit it, with\n")
+	b.WriteString("`git update-index --chmod=+x hooks/<name>`. Each runs from the repository\n")
+	b.WriteString("root, and a non-zero exit fails the job.\n\n")
+	b.WriteString("- `hooks/pre-build`: in the build job, before the Lambdas are built.\n")
+	b.WriteString("- `hooks/post-build`: in the build job, after they are built.\n")
+	b.WriteString("- `hooks/pre-plan`: in each environment's plan job, before terraform plans.\n")
+	b.WriteString("- `hooks/pre-apply`: in each environment's apply job, before terraform applies.\n")
+	b.WriteString("- `hooks/post-apply`: in each environment's apply job, after a successful apply.\n\n")
+	b.WriteString("The build hooks run once for all environments, so they have no environment\n")
+	b.WriteString("variables and no AWS credentials. The plan and apply hooks see\n")
+	b.WriteString("`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and\n")
+	b.WriteString("`RDK_REGION`, and the job's AWS credentials are active: the plan role's, which\n")
+	b.WriteString("is read-only, in `pre-plan`; the apply role's, which is administrator, in\n")
+	b.WriteString("`pre-apply` and `post-apply`.\n\n")
+	b.WriteString("Hooks are trusted code that runs with the deploy role's credentials: anyone who\n")
+	b.WriteString("can change a hook can do whatever that role can do. Review changes to\n")
+	b.WriteString("`hooks/` like changes to the pipeline.\n")
+	return b.String()
+}
+
+// pipelineSection points at the generated pipeline. Empty when there are no
+// environments, since no workflow is written then.
+func pipelineSection(defs []parse.Definition) string {
+	if len(Environments(defs)) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Pipeline\n\n")
+	b.WriteString("`.github/workflows/rdk.yml` plans every environment on a pull request to\n")
+	b.WriteString("`main`, and applies them when it merges: development and stage first, then\n")
+	b.WriteString("production, after its required reviewers approve. It is the same file in every\n")
+	b.WriteString("repository, and rdk owns it (editing it makes `rdk apply` fail). What it runs is\n")
+	b.WriteString("in `rdk-managed/pipeline/`: `environments.json` lists the environments, and\n")
+	b.WriteString("the composite actions and scripts do the work, so adding an environment\n")
+	b.WriteString("changes only `rdk-managed/`.\n\n")
+	b.WriteString("Every plan and apply job begins with a read-only bootstrap check, with the job's\n")
+	b.WriteString("own credentials: it fails when the account's state bucket or the\n")
+	b.WriteString("environment's roles stack is missing, broken, or for another repository, and\n")
+	b.WriteString("only warns (an annotation on the run) when they are out of date: an older\n")
+	b.WriteString("state profile, or a roles stack deployed from another template or other\n")
+	b.WriteString("parameters than this repository holds. The pipeline never upgrades them;\n")
+	b.WriteString("someone with administrator access updates them, by any of the ways in the\n")
+	b.WriteString("account's README.\n\n")
+	b.WriteString("A pull request's run uses the actions on the pull request's own branch, so a\n")
+	b.WriteString("pull request can change what its own plan job runs. The plan role is\n")
+	b.WriteString("read-only and trusts only pull requests, which bounds that; it is no different\n")
+	b.WriteString("from any repository's workflows.\n\n")
+	b.WriteString("Plans are advisory: they run with `-lock=false`, so a plan never waits for, or\n")
+	b.WriteString("blocks, an apply, and an apply waits up to ten minutes for the lock. Pull\n")
+	b.WriteString("requests from forks, and Dependabot's, get no AWS credentials, so their plans\n")
+	b.WriteString("are skipped with a notice.\n\n")
+	b.WriteString("A production environment's reviewers are set in GitHub, not in the workflow, so\n")
+	b.WriteString("the apply fails before taking any credentials if GitHub's environment lacks the\n")
+	b.WriteString("required reviewers its definition lists. A repository with one owner lists\n")
+	b.WriteString("that owner, who may approve their own deployment (rdk leaves GitHub's\n")
+	b.WriteString("\"prevent self-review\" off). On private repositories GitHub offers required\n")
+	b.WriteString("reviewers only on its Enterprise plan: otherwise make the repository public,\n")
+	b.WriteString("or remove `reviewers` from the production definition.\n")
 	return b.String()
 }

@@ -1,0 +1,6 @@
+kind: environment
+name: dev
+description: Development
+type: development
+account: "111111111111"
+region: ap-southeast-2

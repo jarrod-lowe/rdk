@@ -1,6 +1,7 @@
 # Deployment: bootstrap and the generated pipeline
 
-**Status:** PR A implemented (branch `deployment`); PR B pending. DD-11 step 4,
+**Status:** PR A merged (#7); PR B implemented (branch `pipeline`);
+verification pending. DD-11 step 4,
 delivered in two PRs: **A** bootstrap and remote state, **B** the generated
 pipeline and its hooks.
 
@@ -25,7 +26,7 @@ the pipeline cannot create for itself (DD-15).
 | Who changes the bucket after creation | **A person, never the pipeline.** The pipeline never creates or updates a bootstrap stack (account or roles). Its state job only reads: it compares the bucket's `rdk:state-profile` tag, and the roles stacks' deployed template and parameters, with what this rdk generates, and fails or warns that the bootstrap stacks are out of date (see Who upgrades the stacks). |
 | Who creates what is missing | Only a person deploying the bootstrap stacks, by any means. A state bucket missing after bootstrap is an error, never silently recreated. |
 | The OIDC provider | One per account, shared by every repo; the account stack creates it only if the account has none (`CreateOIDCProvider`), and never deletes it. |
-| Repo identity | `repository: owner/name` in `config.yaml`; `rdk init` seeds it from the git remote when there is one. |
+| Repo identity | `repository: owner/name`, `repository_id` and `repository_owner_id` (GitHub's numeric ids, in quotes) in `config.yaml`; `rdk init` seeds the name from the git remote when there is one, and the ids from `gh api` when `gh` is installed and signed in (otherwise they are commented out with the lookup command). The roles trust GitHub's immutable OIDC subjects only (see Roles). |
 | GitHub settings | A generated script using the `gh` CLI creates each GitHub environment and production's protection; a person runs it. rdk never calls an API. |
 | Apply order | development and stage environments in parallel, then production environments, each waiting for its reviewers. Plans for every environment on every pull request. |
 | Drift check | The pipeline installs the rdk version recorded in the manifest, runs `rdk apply`, and fails if the committed tree differs. |
@@ -38,6 +39,8 @@ the pipeline cannot create for itself (DD-15).
 kind: config
 name: acme
 repository: acme-org/acme          # GitHub owner/name; trust policies name it
+repository_id: "1508062318"        # GitHub's ids, in quotes; the immutable subject names them
+repository_owner_id: "41766555"    # gh api repos/<owner>/<name> --jq '.id, .owner.id'
 state:                             # optional; these are the defaults
   prefix: rdk-terraform-state
   profile: standard
@@ -55,7 +58,8 @@ reviewers: [acme-org/platform]     # new, optional: GitHub users or org/team
 ```
 
 - `repository` is required once any environment exists (the roles need it); an
-  owner and a name, each GitHub's own character rules.
+  owner and a name, each GitHub's own character rules. So are `repository_id`
+  and `repository_owner_id`, digits in quotes (`repository-ids-missing`).
 - `state.prefix` follows the resource-name rule, and is short enough that
   `<prefix>-<account>-<region>-an` fits in 63 characters for every environment's
   region (rdk computes the room and reports it).
@@ -130,15 +134,27 @@ stack (the second bootstrap silently re-points its trust to the second repo)
 and the state path `<project>/<env>/terraform.tfstate` (the second repo's plan
 would see the first's resources). rdk cannot see other repos, so two checks stand
 in for it: `bootstrap.sh` refuses to deploy a roles stack that exists with a
-different `Repository` parameter (exact comparison, as IAM compares), and
+different `RepositoryId` parameter (GitHub's numeric id, so a renamed repository still owns its stack), and
 `rdk apply` warns (`repository-differs-from-origin`) when the config's
 `repository` differs from the repo that `origin` names, case differences
 included, so a mistyped value is caught before it reaches a stack.
 
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
-| plan, `acme-prod-rdk-plan` | `repo:<owner>/<name>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
-| apply, `acme-prod-rdk-apply` | `repo:<owner>/<name>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy; tagging, untagging, deleting, or changing the policies, trust policy or permissions boundary of rdk's two roles; and changing the GitHub OIDC provider (deleting it, or changing its client IDs or thumbprint) |
+| plan, `acme-prod-rdk-plan` | `repo:<owner>@<owner id>/<name>@<repo id>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
+| apply, `acme-prod-rdk-apply` | `repo:<owner>@<owner id>/<name>@<repo id>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy; tagging, untagging, deleting, or changing the policies, trust policy or permissions boundary of rdk's two roles; and changing the GitHub OIDC provider (deleting it, or changing its client IDs or thumbprint) |
+
+**Immutable subjects only (2026-12-23).** GitHub's immutable OIDC subject
+claims (changelog 2026-04-23; the default for repositories created after
+15 July 2026) put the owner's and the repository's numeric ids in the subject,
+so a name that is freed and reused cannot be trusted by accident. rdk trusts
+that form only: the older `repo:<owner>/<name>:...` form is not accepted, and a
+repository still on it must opt in, in its own or its organisation's OIDC
+settings (the README says so). The ids come from `config.yaml`, which also
+means a rename or transfer needs the config updated and the roles stack
+deployed again (the names are in the subject); the stack's `RepositoryId`
+parameter, not its name, says whose it is. The pipeline's assume-failure
+message and the bootstrap check say which of these it may be.
 
 Both also require `aud = sts.amazonaws.com`, compared with `StringEquals`
 against the repository **exactly as configured**: GitHub puts the repository's
@@ -215,7 +231,7 @@ agreement):
 Whichever way, the README says to check first that the caller is in the right
 account, whether the account has a GitHub OIDC provider
 (`aws iam list-open-id-connect-providers`), the bucket's profile tag if it
-exists, and the `Repository` parameter of any roles stack that exists (with
+exists, and the `RepositoryId` parameter of any roles stack that exists (with
 the project-name rule); the script makes those checks itself.
 
 ### `bootstrap.sh`
@@ -236,7 +252,7 @@ account's environments use:
 3. Turn on termination protection.
 
 Then, for each environment in the account: if its roles stack exists, read its
-deployed `Repository` parameter and stop unless it is exactly this repo's (see
+deployed `RepositoryId` parameter and stop unless it is exactly this repo's (see
 the roles stack); then deploy it with
 `aws cloudformation deploy`. Every step is idempotent; a second run changes
 nothing. The script checks first that the caller's account is this directory's.
@@ -269,44 +285,89 @@ workspace and apply with the variables file, using their own credentials.
 ## The pipeline (PR B)
 
 `.github/workflows/rdk.yml`, an rdk-owned file outside the managed dir (DD-14).
+It is a static skeleton, byte-identical for every repository: triggers, per-job
+permissions, the job graph, concurrency, and `environment: ${{ matrix.env }}`
+on the apply jobs. A `setup` job reads `rdk-managed/pipeline/environments.json`
+and outputs the matrices; every working step is a composite action in
+`rdk-managed/pipeline/actions/<name>/`, used as
+`uses: ./rdk-managed/pipeline/actions/<name>`.
 
 ```text
 pull request
+  setup         read environments.json → matrices (all; dev+stage; production)
   check         install pinned rdk; rdk apply; fail if git shows changes
   build         go run ./rdk-managed/build → artifact
-  state/<acct>/<region>   read only: bootstrap stacks up to date? (see Who upgrades the stacks)
-  plan/<env>    every environment, plan role; plan summary on the PR
+  plan/<env>    every environment, plan role: bootstrap check, then plan;
+                plan summary on the PR
 
 merge to main
   check, build
-  state/<acct>/<region>   the same read-only check, before that account's applies
-  apply/<env>   development and stage in parallel, after their account's state job
+  apply/<env>   development and stage in parallel: bootstrap check, then apply
   apply/<env>   production after all the above; GitHub environment <env>,
                 so its required reviewers approve first
 ```
+
+**Decided 2026-12-22 (PR B):**
+
+- **A static workflow; the pipeline lives in `rdk-managed/`.** A test showed
+  GitHub does not run a symlinked workflow file (run 51161796731 failed with
+  "workflow file issue" and no jobs), and reusable workflows called with
+  `uses: ./…` must also live in `.github/workflows`; so the workflow is a real
+  file, written once and identical everywhere. The environments, roles and
+  state buckets are in the generated `environments.json`; the actions and
+  helper scripts are in `rdk-managed/pipeline/`. Jobs whose matrix is empty
+  are skipped with `if:`, as GitHub fails a job with an empty matrix. Adding or
+  changing an environment changes only `rdk-managed/`; the workflow changes
+  only when rdk changes the skeleton. A pull request's run uses the PR
+  branch's actions, so a PR can change what its own plan job runs; the plan
+  role is read-only and trusts only pull requests, which bounds it, and this
+  adds no risk beyond any repository's.
+- **The bootstrap check is a step, not a job.** It runs at the start of each
+  plan and apply job with that job's credentials. A separate per-account job
+  has no role to use on `main`: the plan role trusts only pull requests, and an
+  apply role needs the job to name its GitHub environment, which would put
+  production's reviewers in front of a read-only check.
+- **Stale stacks warn; broken ones fail.** The check fails when the bucket or a
+  roles stack is missing, the bucket's profile name differs, or a roles stack's
+  `RepositoryId` is another repository's. A profile version behind this rdk's, or
+  a roles stack whose template or parameters differ from what this rdk
+  generates, is a warning annotation ("the bootstrap stacks are out of date;
+  update them"), and the job carries on.
+- **The first plan uses empty state.** When an environment's state object does
+  not exist, the plan job plans against a local, empty state (a
+  `backend_override.tf.json` in the job's working copy) instead of the S3
+  backend: the plan shows what the first apply will create, and nothing is
+  written to the bucket.
+- **rdk's version comes from Go's build info.** `go install …@v1.2.3` reports
+  `v1.2.3`; `go install …@<commit>` reports its pseudo-version; both are
+  recorded in the manifest and installed exactly by the check job. A build from
+  a checkout (`go build`, `go run`) reports `dev`; the check job then skips the
+  drift check with a notice and the rest of the pipeline runs, so rdk itself
+  can be developed against real repositories.
 
 - **Credentials:** `aws-actions/configure-aws-credentials` with the role ARN for
   the environment (from the roles stack's naming, known at generate time). A
   failure to assume a role is caught and reported as "environment `prod`
   (account 222222222222) is not bootstrapped: deploy its stacks (see
   `rdk-managed/bootstrap/222222222222/README.md`)", not a raw AWS error (DD-15).
-- **Missing state bucket** after bootstrap: the state job stops with an error
-  naming the account; it never creates one. **Out-of-date bootstrap stacks:**
-  the state job fails or warns and never updates them (Who upgrades the stacks).
-- **Pinned rdk:** the manifest records the rdk version of the last apply. A
-  release version is installed with `go install …@<version>`; a development
-  build cannot be, so the check job then skips with a notice saying so.
+- **Missing state bucket** after bootstrap: the bootstrap check stops with an
+  error naming the account; it never creates one. **Out-of-date bootstrap
+  stacks:** a warning, never an update (Who upgrades the stacks).
+- **Pinned rdk:** the manifest records the rdk version of the last apply,
+  from Go's build info (above); `dev` skips the drift check with a notice.
 - **Concurrency:** one workflow run per branch at a time, and applies to `main`
   never overlap.
 - **GitHub settings:** `rdk-managed/bootstrap/github.sh` creates each GitHub environment,
-  limits deployments to `main`, and sets production's required reviewers from
+  adds a branch policy for `main` (other policies are left alone, and also
+  allow deployments), and sets production's required reviewers from
   `reviewers`. Run once by a repo admin, and again when environments change.
 
 ### Hooks (DD-10)
 
 Seeded once into `hooks/` (DD-3: never touched again), each an executable that
 does nothing until edited: `pre-build`, `post-build`, `pre-plan`, `pre-apply`,
-`post-apply`. The pipeline runs a hook if it exists, with the environment's
+`post-apply`. The pipeline runs a hook if it exists (an empty one is skipped, and
+one that is not executable fails the job), with the environment's
 name, type, account and region in its environment, and the job's credentials.
 Hooks are trusted code: the README says so plainly.
 
@@ -314,14 +375,9 @@ Hooks are trusted code: the README says so plainly.
 
 The open points noted above, collected:
 
-- **Plan before the first apply.** A `plan` before an environment's first
-  `apply` fails, because creating the workspace's empty state is a write the
-  plan role cannot make. Run the first apply before plans, or have the plan job
-  skip an environment with no state.
-- **The read-only state check.** One job per account and region comparing the
-  bucket's `rdk:state-profile` tag, and each roles stack's deployed template and
-  parameters, with what this rdk generates; fail or warn, never update (Who
-  upgrades the stacks).
+- **Plan before the first apply.** Decided: plan against empty state (above).
+- **The read-only bootstrap check.** Decided: a step in each plan and apply job
+  (above).
 - **Outside-file wiring.** `.github/workflows/rdk.yml` is the first outside
   file and the first user of DD-14's manifest. Wiring it needs the FileSet to
   separate content from seeds, so a file can be manifest-tracked outside the
@@ -332,6 +388,22 @@ The open points noted above, collected:
   (`environment.MaxReviewers`, the `list-too-long` check), GitHub's limit on
   required reviewers per environment; `github.sh` sets them, so confirm the
   limit against GitHub's API when PR B is built.
+- **Plan role's lock-file permissions are unused.** Plans run with
+  `-lock=false` (they are advisory, and must not contend with an apply on
+  main), so the plan role's write and delete of its lock file are no longer
+  needed. They stay, because narrowing them would force a re-bootstrap; remove
+  them with the next roles change (backlog).
+- **First-plan detection** lists the bucket by the state key as a prefix
+  (`list-objects-v2`, allowed by the role's `<project>/<env>/*` condition) and
+  looks for the exact key. The plan role also has ReadOnlyAccess (unconditioned
+  `s3:List*`/`s3:Get*`), so HeadObject would likely answer 404 for a missing
+  key; the listing is used because it gives an exact-key answer and fails
+  clearly on a missing bucket.
+- **Fork and Dependabot pull requests** get no AWS credentials, so their plans
+  are skipped with a notice. GitHub's docs say Dependabot-triggered runs get a
+  read-only token and no Actions secrets, and treat them as fork runs; they do
+  not say whether `id-token: write` is honoured, so Dependabot is skipped to be
+  safe. Confirm in PR B's real run.
 - **The workflow is the first outside file**, so its collision, edit and
   removal errors (DD-14's table) need per-file-type door messages (rule 11).
 
@@ -340,6 +412,7 @@ The open points noted above, collected:
 | Code | When |
 | --- | --- |
 | `repository-missing` | An environment exists but `config.yaml` has no `repository`. |
+| `repository-ids-missing` | An environment exists but `config.yaml` lacks `repository_id` or `repository_owner_id`. |
 | `state-prefix-too-long` | The prefix leaves no valid bucket name for some environment's region. |
 | `reserved-name` | A definition is named `rdk`. |
 | `production-unreviewed` (warning) | A production environment lists no reviewers. |
@@ -355,7 +428,7 @@ The open points noted above, collected:
   `hooks/` are seeds. `.rdk/state/` is retired.
 - **DD-15:** bootstrap's location moves into the managed dir, since
   CloudFormation leaves no local state to protect.
-- **DD-8, DD-10:** realised as described.
+- **DD-8, DD-10:** realised as described (see each decision's note).
 - **Backlog:** account-local buckets for the `s3-bucket` kind need provider
   6.37 (`bucket_namespace`); roles narrowed per repo; tag conditions on the
   apply role (a separate PR after this step).

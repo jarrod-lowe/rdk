@@ -13,6 +13,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -36,6 +37,10 @@ type Result struct {
 	// ignored file is a resource that does not get generated, so the CLI
 	// reports these even though the apply succeeded.
 	Warnings []diag.Diagnostic
+	// Outside lists the files written and removed outside ManagedDir (DD-14:
+	// apply is loud about them, because removing a CI workflow changes deploy
+	// behaviour). Written files come first, then removed ones, each sorted.
+	Outside []diag.Diagnostic
 }
 
 // needsGoModule returns the first definition whose kind generates Go code,
@@ -81,7 +86,7 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
 func Run(store repofs.Store, version string) (Result, error) {
-	return run(store, version, connect.Resolve, naming.Default{}, nil)
+	return run(store, version, connect.Resolve, naming.Default{}, nil, defaultOutside())
 }
 
 // RunWithOrigin is Run that also compares config's repository with the origin
@@ -89,14 +94,14 @@ func Run(store repofs.Store, version string) (Result, error) {
 // injected so a test needs no git. The URL may hold credentials and is never
 // printed.
 func RunWithOrigin(store repofs.Store, version string, origin func() (string, bool)) (Result, error) {
-	return run(store, version, connect.Resolve, naming.Default{}, origin)
+	return run(store, version, connect.Resolve, naming.Default{}, origin, defaultOutside())
 }
 
 // resolver is connect.Resolve, passed in so a test can supply warnings no
 // registered kind produces yet.
 type resolver func([]parse.Definition, connect.Names) (connect.Graph, []diag.Diagnostic)
 
-func run(store repofs.Store, version string, resolve resolver, policy naming.Policy, origin func() (string, bool)) (res Result, err error) {
+func run(store repofs.Store, version string, resolve resolver, policy naming.Policy, origin func() (string, bool), outside outsideSpec) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -187,6 +192,13 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	if err != nil {
 		return Result{}, err
 	}
+	if gen != nil {
+		w, err := goModGaps(store, defs)
+		if err != nil {
+			return Result{}, err
+		}
+		warnings = append(warnings, w...)
+	}
 
 	set, err := generate.Build(defs, graph, names, gctx)
 	if err != nil {
@@ -199,15 +211,47 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		return Result{}, err
 	}
 
-	// Fresh manifest: PR-1 has no outside files, so outside_files is always the
-	// empty (non-nil) map, serializing as {}. No prev read / reconcile needed
-	// until outside files land (DD-14 machinery kept in manifest, unwired).
-	m := manifest.Manifest{RdkVersion: version, OutsideFiles: map[string]string{}}
-	if err := set.JSON(repofs.Managed("manifest.json"), m); err != nil {
+	outsidePlan, err := planOutside(store, set, outside, version)
+	if err != nil {
 		return Result{}, err
 	}
 
 	if err := store.Materialize(ManagedDir, set); err != nil {
+		if errors.Is(err, repofs.ErrPublishNotDurable) {
+			return Result{}, diag.Wrap(err, diag.Diagnostic{
+				Code:    diag.CodeWriteManagedDir,
+				Summary: fmt.Sprintf("wrote %s/, but could not flush it to disk", ManagedDir),
+				Hint:    "the generated tree is in place; fix the cause above, then re-run, which finishes the apply",
+			})
+		}
+		if errors.Is(err, repofs.ErrManifestChanged) {
+			return Result{}, diag.Wrap(err, diag.Diagnostic{
+				Code:    diag.CodeManagedDirChanged,
+				File:    manifestPath,
+				Summary: "another rdk apply changed " + ManagedDir + "/ while this one was planning; re-run",
+				Hint:    "nothing was written; this apply planned against a manifest that is no longer the current one. Re-run rdk apply",
+			})
+		}
+		if p, _, ok := repofs.OutsideFilePath(err); ok {
+			// Changed after reconcile: the same conflicts, found later, under
+			// the lock, and before the managed tree was touched.
+			kind := manifest.Kind(-1)
+			switch {
+			case errors.Is(err, repofs.ErrOutsideEdited):
+				kind = manifest.Edited
+			case errors.Is(err, repofs.ErrOutsideCollision):
+				kind = manifest.Collision
+			}
+			if kind >= 0 {
+				var errs []error
+				for _, d := range outsideDiagnostics([]manifest.Conflict{{Path: p, Kind: kind}}, outside) {
+					d.Hint += "; it changed while this apply was running, so nothing further was written and " + ManagedDir + "/ was not changed"
+					errs = append(errs, diag.New(d))
+				}
+				return Result{}, errors.Join(errs...)
+			}
+			return Result{}, outsideFileFailure(err)
+		}
 		if seedPath, ok := repofs.SeedPath(err); ok {
 			// Checked first: a seed failure can wrap ErrUnsafePath, which the
 			// branch below would name as ManagedDir's problem. Seeds are
@@ -273,7 +317,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 			return Result{}, diag.Wrap(err, diag.Diagnostic{
 				Code: diag.CodeScratchNotRemoved,
 				Summary: fmt.Sprintf("rdk apply: wrote %d files to %s/, but could not remove the displaced copy",
-					set.Len(), ManagedDir),
+					set.ManagedLen(), ManagedDir),
 				Hint: "the generated tree is correct; clear " + repofs.ScratchDir + "/old, then re-run",
 			})
 		}
@@ -295,7 +339,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 			return Result{}, diag.Wrap(err, diag.Diagnostic{
 				Code: diag.CodeLockNotReleased,
 				Summary: fmt.Sprintf("rdk apply: wrote %d files to %s/, but could not release its lock",
-					set.Len(), ManagedDir),
+					set.ManagedLen(), ManagedDir),
 				Hint: "the generated tree is correct; this apply has already finished — read the cause above for what's blocking " + repofs.ScratchDir + "/apply.lock, clear it, then re-run",
 			})
 		}
@@ -373,7 +417,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// the lock already exist by now, so a new lambda's directory is never
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
-	return Result{FilesWritten: set.Len(), Warnings: warnings}, nil
+	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices()}, nil
 }
 
 // HandlersDir holds user-owned handler code, one directory per lambda.
@@ -639,4 +683,46 @@ func (r Result) Diagnostic() diag.Diagnostic {
 		Summary: fmt.Sprintf("rdk apply: wrote %d files to %s/", r.FilesWritten, ManagedDir),
 		Attrs:   []diag.Attr{diag.Int("files", r.FilesWritten), diag.Str("dir", ManagedDir)},
 	}
+}
+
+// goModGaps warns when go.mod lacks modules the generated code imports. go.mod
+// is the user's and go.sum needs the network, so apply cannot complete them
+// (it is offline, and never edits go.mod); it says exactly what to run. The
+// build program checks the same list and prints the same commands.
+func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, error) {
+	var want []emit.GoRequire
+	seen := map[string]bool{}
+	for _, d := range defs {
+		k, ok := kind.Lookup(d.Kind)
+		if !ok {
+			continue
+		}
+		if gr, ok := k.(kind.GoRequirer); ok {
+			for _, r := range gr.GoRequires() {
+				if !seen[r.Path] {
+					seen[r.Path] = true
+					want = append(want, r)
+				}
+			}
+		}
+	}
+	unmet, err := gomod.Unmet(store, want)
+	if err != nil {
+		return nil, err
+	}
+	if len(unmet) == 0 {
+		return nil, nil
+	}
+	get := "go get"
+	var names []string
+	for _, r := range unmet {
+		get += " " + r.Path + "@" + r.Version
+		names = append(names, r.Path)
+	}
+	return []diag.Diagnostic{{
+		Code:    diag.CodeGoModIncomplete,
+		File:    "go.mod",
+		Summary: "go.mod does not require everything the generated code imports, so `go build ./...` will fail: " + strings.Join(names, ", "),
+		Hint:    "run, in the repository root:\n  " + get + "\n  go mod tidy",
+	}}, nil
 }

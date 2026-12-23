@@ -82,7 +82,7 @@ func TestRunDoesNotWarnWithAnEnvironment(t *testing.T) {
 // bootstrap: it is not a module, and resources get no other file for it.
 func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	without := []parse.Definition{
-		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo", "repository": "acme-org/demo"}},
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo", "repository": "acme-org/demo", "repository_id": "1508062318", "repository_owner_id": "41766555"}},
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
 	}
 	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)
@@ -100,6 +100,7 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	}
 	files := func(set *repofs.FileSet) map[string]string {
 		m := repofs.NewMem()
+		set.AllowOutside(".github/workflows/rdk.yml") // the pipeline's workflow
 		if err := m.Materialize(ManagedDir, set); err != nil {
 			t.Fatal(err)
 		}
@@ -121,6 +122,18 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	// ...and the account's bootstrap, which an environment is what asks for.
 	for p := range fb {
 		if strings.HasPrefix(p, ManagedDir+"/bootstrap/") {
+			delete(fb, p)
+		}
+	}
+	// ...and the pipeline: its workflow, and what the workflow runs.
+	for p := range fb {
+		if strings.HasPrefix(p, ManagedDir+"/pipeline/") || p == ".github/workflows/rdk.yml" {
+			delete(fb, p)
+		}
+	}
+	// ...and its seeded hooks (DD-10).
+	for p := range fb {
+		if strings.HasPrefix(p, "hooks/") {
 			delete(fb, p)
 		}
 	}

@@ -153,7 +153,7 @@ func (a *app) applyCmd() *cobra.Command {
 				brokenLock = info
 				brokeLock = true
 			}
-			res, err := apply.RunWithOrigin(store, version.Version, func() (string, bool) { return gitremote.OriginURL(wd) })
+			res, err := apply.RunWithOrigin(store, version.Current(), func() (string, bool) { return gitremote.OriginURL(wd) })
 			if err != nil {
 				if brokeLock {
 					// The lock is already gone by the time apply.Run can fail —
@@ -178,6 +178,10 @@ func (a *app) applyCmd() *cobra.Command {
 			// on stderr so stdout stays the answer a script reads.
 			for _, w := range res.Warnings {
 				a.log.Warn(w)
+			}
+			// Outside files are reported on every apply (DD-14: loud).
+			for _, o := range res.Outside {
+				a.log.Result(o)
 			}
 			d := res.Diagnostic()
 			if brokeLock {

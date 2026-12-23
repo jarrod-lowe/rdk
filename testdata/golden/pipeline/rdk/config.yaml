@@ -1,0 +1,5 @@
+kind: config
+name: acme
+repository: Acme-Org/acme
+repository_id: "1508062318"
+repository_owner_id: "41766555"

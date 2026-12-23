@@ -31,10 +31,19 @@ jobs:
       - name: Install cfn-lint
         run: pipx install cfn-lint==1.64.0
 
+      # The generated pipeline's workflow and composite actions are linted by
+      # TestActionlintAndShellcheck, which skips when actionlint is missing.
+      - name: Install actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
       - name: Check the linters are present
         run: |
           shellcheck --version
           cfn-lint --version
+          actionlint -version
+          jq --version
 
       - name: gofmt
         run: |

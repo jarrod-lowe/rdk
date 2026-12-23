@@ -30,7 +30,7 @@ func repoOf(t *testing.T, files map[string]string) *repofs.Mem {
 	// A repository, so environments are allowed; a test of the missing one
 	// supplies its own config.
 	if _, ok := files["rdk/config.yaml"]; !ok {
-		files["rdk/config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\n"
+		files["rdk/config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
 	}
 	for name, body := range files {
 		if err := m.Seed(name, []byte(body)); err != nil {
@@ -214,7 +214,7 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 	res, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, warn)
-	}, naming.Default{}, nil)
+	}, naming.Default{}, nil, defaultOutside())
 	if err != nil {
 		t.Fatalf("a warning must not fail the apply: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
 	_, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, Summary: "w"})
-	}, naming.Default{}, nil)
+	}, naming.Default{}, nil, defaultOutside())
 	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }
 

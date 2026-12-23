@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -40,7 +41,7 @@ type Context = emit.Context
 // goes for the names table: kinds never see another environment's names.
 func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+githubSection(defs)+hooksSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -81,6 +82,9 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	if err := bootstrap.Add(set, spec); err != nil {
 		return nil, err
 	}
+	if err := pipeline.Add(set, pipelineSpec(defs, spec)); err != nil {
+		return nil, err
+	}
 
 	// Vendor each distinct resource kind's module once. Non-resource kinds
 	// (config) have no module and are skipped structurally.
@@ -106,6 +110,16 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	// the result does not depend on it: the emitter rejects any path two
 	// definitions would fill differently.
 	out := newEmitter(set)
+	// The hooks (DD-10) are seeds like a handler's, through the same emitter
+	// so a kind cannot seed the same path. Only with an environment: with
+	// none there is no pipeline to call them.
+	if len(Environments(defs)) > 0 {
+		for _, h := range pipeline.Hooks() {
+			if err := out.SeedExecutable(h.Path(), h.Content); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -146,12 +160,21 @@ func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec,
 		if d.Kind == "config" {
 			spec.Project, _ = d.Attrs["name"].(string)
 			spec.Repository = config.Repository(d.Attrs)
+			spec.RepositoryID = config.RepositoryID(d.Attrs)
+			spec.RepositoryOwnerID = config.RepositoryOwnerID(d.Attrs)
 			spec.StatePrefix = config.StatePrefix(d.Attrs)
 			spec.Profile = config.StateProfile(d.Attrs)
 		}
 	}
+	reviewers, files := map[string][]string{}, map[string]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			reviewers[d.Name] = environment.Reviewers(d.Attrs)
+			files[d.Name] = path.Join("rdk", d.File)
+		}
+	}
 	for _, env := range Environments(defs) {
-		e := bootstrap.Environment{Environment: env}
+		e := bootstrap.Environment{Environment: env, Reviewers: reviewers[env.Name], File: files[env.Name]}
 		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &e.PlanRole, bootstrap.InputApplyRole: &e.ApplyRole, bootstrap.InputStack: &e.Stack} {
 			name, ok := names.Get(env.Name, bootstrap.Resource, input)
 			if !ok {
@@ -162,6 +185,30 @@ func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec,
 		spec.Environments = append(spec.Environments, e)
 	}
 	return spec, nil
+}
+
+// pipelineSpec is what the pipeline needs, from the bootstrap spec (which has
+// the roles' names and the environments) and the definitions (the reviewers).
+func pipelineSpec(defs []parse.Definition, b bootstrap.Spec) pipeline.Spec {
+	reviewers := map[string][]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			reviewers[d.Name] = environment.Reviewers(d.Attrs)
+		}
+	}
+	profile, _ := bootstrap.ProfileTag(b.Profile) // checked when bootstrap rendered
+	spec := pipeline.Spec{Project: b.Project, Repository: b.Repository, RepositoryID: b.RepositoryID, Profile: profile}
+	for _, e := range b.Environments {
+		spec.Environments = append(spec.Environments, pipeline.Environment{
+			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
+			StateBucket: bootstrap.StateBucketName(b.StatePrefix, e.Account, e.Region),
+			StateKey:    path.Join(b.Project, e.Name, "terraform.tfstate"),
+			Reviewers:   reviewers[e.Name],
+			Stack:       e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(),
+		})
+	}
+	return spec
 }
 
 // resource resolves d to its Resource kind. ok is false for a non-resource kind

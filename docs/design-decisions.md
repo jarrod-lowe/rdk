@@ -434,6 +434,21 @@ init/plan/apply` per environment, and it owns every stateful concern:
   set everywhere; env-specific resources would make the pipeline matrix
   non-uniform. Revisit with #2.
 
+**Realised 2026-12-23** (PR B, branch `pipeline`; spec
+`docs/superpowers/specs/2026-12-22-deployment-design.md`, verification
+pending). The generated pipeline is a static skeleton,
+`.github/workflows/rdk.yml`, byte-identical for every repository: it holds the
+triggers, per-job permissions, job graph and concurrency, and calls composite
+actions. Everything else is in `rdk-managed/pipeline/` (actions, scripts and
+`environments.json`), so adding an environment changes only the managed dir.
+Pull requests check, build and plan every environment (a first plan runs
+against empty local state, and a plan is advisory, `-lock=false`); a merge
+applies the first wave (development and stage) in parallel, then production
+after the required reviewers of its GitHub environment approve (`github.sh`
+sets them from `reviewers`). Each plan and apply job begins with a read-only
+bootstrap check that fails on a missing or foreign bootstrap and only warns
+when it is out of date.
+
 ## DD-9 — Strict uniformity: identical resource graph everywhere; variation is values-only
 
 **Decision.** GOAL.md's rule stands *by choice*: every environment gets the
@@ -528,6 +543,16 @@ pipeline.
 - The set of extension points is an API surface to get right early; too few and
   users are stuck, too many and the generated pipeline is a maze.
 
+**Realised 2026-12-23** (PR B). Five hooks are seeded once into `hooks/`
+(DD-3): `pre-build` and `post-build` (the build job: no environment variables,
+no AWS credentials), `pre-plan`, `pre-apply` and `post-apply` (per environment:
+`RDK_ENVIRONMENT`, `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and `RDK_REGION`, and
+the job's role). Each seed is a bash script whose comments state that contract
+and which says the hook is trusted code. A missing or empty hook is skipped, so
+an empty file turns one off; one that exists but is not executable fails the
+job, since a silently skipped step is worse than a loud one. An existing file at
+the path is used as the hook; rdk seeds only missing ones.
+
 ## DD-11 — v1 = the "compelling minimum," delivered as a sequenced set of PRs
 
 **Decision.** Resolves the scope cluster (#1, #10, #11). v1 — the first point rdk
@@ -595,7 +620,11 @@ PRs, each independently valuable and de-risking the next. Proposed order:
    and remote state, is done** (branch `deployment`): CloudFormation bootstrap
    per account (DD-15 revised), S3 backend per environment, `repository`,
    `state` and `reviewers` settings, executable files in the file layer. **PR B,
-   the pipeline and its hooks, is next.**
+   the pipeline and its hooks, is implemented** (branch `pipeline`): the
+   workflow, composite actions and scripts, the hooks, `github.sh`, and the
+   outside-file mechanism of DD-14. **Step 4 is complete, pending verification**
+   against a real GitHub repository and the sandbox account (the plan's final
+   verification).
 5. **Breadth:** DynamoDB, then CloudFront (last — most complex connections:
    origins, behaviors, OAC to S3), each with its connection types.
 6. **Hardening/UX:** full policy precedence + `rdk explain` (DD-7), raw-Terraform
@@ -848,6 +877,86 @@ worse than failing (rule 6). Note the contrast with *user-owned* seeded files
 split is pure ownership: ours → freely overwritten/removed; theirs → never
 touched.
 
+**Revised 2026-12-23** (outside files built and wired; the workflow is the
+first).
+Three things the table above does not say.
+
+*Order, and what a crash leaves.* Apply reads the previous manifest first, then
+reconciles every outside file (all conflicts reported together, nothing written
+if any). Then, under the apply lock: (1) each outside file is written
+atomically (a temporary file beside the target, created with its final mode,
+then renamed over it); (2) the managed tree is published, its manifest
+recording a hash for every outside file; (3) stale outside files are deleted,
+and a final manifest replaces the one published in step 2. The manifest
+therefore never claims a hash for content that is not on disk (given the directory flushes described below). A crash leaves
+one of three states, and the next apply recovers from each: before step 2, the
+disk holds new outside content that the old manifest does not describe (see
+the next paragraph); between 2 and 3, the published manifest still lists the
+files being deleted under `stale_outside_files`, so the next apply finishes the
+deletion (an edited one is refused as usual) rather than orphaning a file rdk
+owns; after 3, nothing is pending. A deletion whose file no longer has the
+content rdk wrote is refused by the Store under the lock, so an edit made
+after reconcile is never destroyed.
+The writes are guarded the same way: reconcile records each file's state
+(absent, or the hash it had), and under the lock, before any file is written
+and again immediately before each one, the Store re-reads it. A file edited
+since (`outside-file-edited`) or created since (`outside-file-collision`) is
+refused, before the managed tree is touched; a file now holding exactly the
+content to be written, or one that has vanished, is not a conflict.
+
+*What the manifest is trusted for.* The manifest is a file in the working tree,
+so it is input, not authority: a hand edit, a merge or a malicious pull request
+can put any path in it. Apply therefore validates every key of `outside_files`
+and `stale_outside_files` before using it: a clean repo-relative path, not under
+`rdk-managed/`, `.rdk/` or `.git/`, and one of the paths rdk has ever generated
+outside the managed dir (a list kept beside the allow-list, append-only: a path
+that leaves the allow-list stays on it so the release that stops generating it
+can still delete it). Anything else is `manifest-unreadable` naming the key, and
+nothing is written or deleted. So the worst a forged manifest can do is make rdk
+delete a file it already generates, and only while its content equals the hash
+the manifest gives.
+
+*Durability, and the race it closes.* Each outside-file rename is followed by an
+fsync of its directory (and the ancestors, which may have just been created), and
+the managed publish by an fsync of the repo root and `.rdk/`, so that after a
+power loss a published manifest cannot name content whose rename was lost; the
+final manifest and each stale deletion are flushed the same way. Where the
+filesystem or OS cannot flush a directory (Windows, or storage that lies about
+fsync) this is best effort, as for the lock files. Planning (reading the
+manifest, reconciling) happens before the lock, so under the lock Materialize
+re-reads the manifest and refuses (`managed-dir-changed`, nothing written) if it
+is not the one planned against. A temporary file left beside an outside target by
+a crashed write (rdk's own naming only) is removed under the lock the next time
+that target is written or removed.
+
+*Content identical to rdk's output is not a conflict.* The table says a
+present file with no manifest entry is a collision and that rdk never adopts.
+That rule exists so apply never clobbers something the user owns. A file whose
+bytes equal what rdk is about to write cannot be clobbered: overwriting it
+changes nothing but its mode, which rdk sets. So a file equal to the new
+content is written without a conflict, whatever the manifest says. This is
+what step 1 followed by a crash looks like (no entry for a new file, a stale
+hash for a rewritten one), and without the rule the recovery would be a false
+"collision" or "edited" naming a file the user never touched. The residue: if
+the generated content changes between the crash and the re-run, the
+half-written file equals neither the old hash nor the new content, so it is
+reported as an edit; the message gives the way out (revert it with git, or
+delete it). Recording the intent in the old manifest instead would need a
+second write to the managed dir before any outside file, which this avoids.
+
+*The allow-list.* A repo-root content entry is accepted only if apply has
+allowed its path (today `.github/workflows/rdk.yml`, with the hooks (DD-10) as
+its sanctioned door); anything else is an internal error. Content and seeds
+stay separate namespaces: one path cannot be both. An unreadable or malformed
+manifest is a user error naming the file (`manifest-unreadable`), since
+guessing would either forget files rdk owns or claim ones it does not.
+
+*Wired in PR B.* The workflow, `.github/workflows/rdk.yml`, is the first
+outside file. Its collision, edit and stale-edit errors name the hooks as the
+place to put customisation, and the pipeline's `check` job runs `rdk apply` with
+the pinned rdk and fails if git then shows changes, so a hand-edited workflow
+is caught on a pull request as well as by `rdk apply`.
+
 **Decision — apply is loud about outside files.** Every apply summarizes
 outside-file writes and removals (removing a CI workflow changes deploy
 behavior; it must be visible in output, not just in `git diff`).
@@ -914,8 +1023,18 @@ account. rdk itself never calls a cloud API; philosophy rule 2 holds absolutely.
   matching DD-8's plan-on-PR / apply-on-merge split.
   rdk assumes a project name is unique within an account (two repos with the
   same project and environment would share the stack and the state path).
-  `bootstrap.sh` refuses a roles stack deployed for another `Repository`, and
+  `bootstrap.sh` refuses a roles stack deployed for another `RepositoryId`, and
   `rdk apply` warns when `repository` differs from `origin`.
+
+**Decision (2026-12-23) — the roles trust GitHub's immutable OIDC subjects
+only.** New repositories get `repo:<owner>@<owner id>/<name>@<repo id>:...`
+subjects by default (and older ones may opt in), so the trust policies name the
+repository by that form, from `repository_id` and `repository_owner_id` in the
+config (rdk init looks them up with `gh api` when it can). The older
+`repo:<owner>/<name>:...` form is not trusted: a repository still on it must opt
+in. A freed and reused name can no longer be trusted by accident; a rename needs
+the config updated and the roles stack deployed again, since the names remain in
+the subject.
 
 **Decision — state profiles.** The bucket's configuration is a named, versioned
 profile recorded on the bucket as the tag `rdk:state-profile = <name>@<version>`

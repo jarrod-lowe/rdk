@@ -26,6 +26,11 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("access to account `%s` deploys them, once, and again whenever this\n", acct.id)
 	w("directory changes. Review the changes first: the stacks create IAM roles that\n")
 	w("can deploy to the account.\n\n")
+	w("Every plan and apply job checks the stacks first, read-only. It fails when the\n")
+	w("state bucket or an environment's roles stack is missing, broken, or for another\n")
+	w("repository. It only warns (an annotation on the run) when they are out of\n")
+	w("date: the pipeline does not upgrade them, so when you see that warning, review\n")
+	w("this directory and deploy it again.\n\n")
 	w("`bootstrap.sh` is one way to do that, not the only one. Deploy the stacks\n")
 	w("whichever way suits you, so long as you end up with the same stacks:\n\n")
 	w("- [With the script](#with-the-script)\n")
@@ -65,19 +70,21 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("   names must be unique within an account: two repositories with project `%s`\n", spec.Project)
 	w("   and the same environment would share a roles stack (the second deploy would\n")
 	w("   re-point its trust) and a state path, `%s/<environment>/terraform.tfstate`.\n", spec.Project)
-	w("   Its `Repository` parameter must be exactly `%s`:\n\n", spec.Repository)
+	w("   Its `RepositoryId` parameter must be exactly `%s`, GitHub's id of\n", spec.RepositoryID)
+	w("   `%s`:\n\n", spec.Repository)
 	w("   ```sh\n")
 	for _, r := range acct.regions {
 		for _, e := range r.envs {
 			w("   aws cloudformation describe-stacks --region %s \\\n", r.name)
 			w("     --stack-name %s \\\n", e.Stack)
-			w("     --query \"Stacks[0].Parameters[?ParameterKey=='Repository'].ParameterValue\" \\\n")
+			w("     --query \"Stacks[0].Parameters[?ParameterKey=='RepositoryId'].ParameterValue\" \\\n")
 			w("     --output text\n")
 		}
 	}
 	w("   ```\n\n")
-	w("   A stack for another repository is not yours to update. If this repository was\n")
-	w("   renamed, update the stack deliberately, below.\n\n")
+	w("   A stack for another repository is not yours to update. A stack with no\n")
+	w("   `RepositoryId` parameter was made before rdk trusted GitHub's immutable\n")
+	w("   subjects: if it is this repository's, update it deliberately, below.\n\n")
 	w("   The script makes all four checks for you.\n")
 
 	w("\n## With the script\n\n")
@@ -160,10 +167,14 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("- **The roles.** Named as the tables say, and tagged `rdk:project` with the\n")
 	w("  project name (`%s`) and `rdk:environment` with the environment's name: the\n", spec.Project)
 	w("  bucket's policy uses the tags to keep each environment to its own state.\n")
-	w("- **Their trust.** The plan role trusts the GitHub OIDC provider for the subject\n")
-	w("  `repo:%s:pull_request`, and the apply role for\n", spec.Repository)
-	w("  `repo:%s:environment:<environment>`, both with the audience\n", spec.Repository)
-	w("  `sts.amazonaws.com`.\n")
+	w("- **Their trust.** The plan role trusts the GitHub OIDC provider for the\n")
+	w("  immutable subject:\n")
+	w("  `%s:pull_request`\n", subject(spec))
+	w("  and the apply role for:\n")
+	w("  `%s:environment:<environment>`\n", subject(spec))
+	w("  both with the audience `sts.amazonaws.com`. Nothing else is trusted: not\n")
+	w("  the older `repo:<owner>/<name>:...` subject. See\n")
+	w("  [Immutable subjects](#immutable-subjects).\n")
 	w("- **One OIDC provider.** Exactly one GitHub OIDC provider exists in the\n")
 	w("  account, whoever created it. Set `CreateOIDCProvider` to `true` only when\n")
 	w("  there is none, and keep it `true` for the stack that created it: setting it\n")
@@ -212,11 +223,27 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("account, including other projects' state. Environments that share an account\n")
 	w("are kept apart in the state bucket by the bucket policy, not by the account.\n")
 
-	w("\n## Repository capitalisation\n\n")
-	w("The trust policies name the repository exactly as configured:\n`%s`.\n", spec.Repository)
-	w("GitHub puts the repository's real capitalisation in the token it issues, and\n")
-	w("IAM compares it case-sensitively, so `repository` in `rdk/config.yaml` must\n")
-	w("match GitHub's capitalisation exactly or nothing can assume the roles.\n")
+	w("\n## Immutable subjects\n\n")
+	w("GitHub's immutable subject claims name a repository and its owner by their\n")
+	w("numeric ids as well as their names, so a deleted or renamed repository's\n")
+	w("name, reused by someone else, cannot become trusted. The trust policies\n")
+	w("require exactly this form, from the ids in `repository_id` and\n")
+	w("`repository_owner_id` in `rdk/config.yaml`:\n\n")
+	w("`%s`\n\n", subject(spec))
+	w("GitHub puts the names' real capitalisation in the token and IAM compares it\n")
+	w("case-sensitively, so `repository` there must match GitHub's capitalisation\n")
+	w("exactly or nothing can assume the roles.\n\n")
+	w("The ids never change, but the names do: after the repository is renamed or\n")
+	w("transferred, update `repository` (and the owner id, after a transfer) in\n")
+	w("`rdk/config.yaml`, run `rdk apply` and deploy this directory again. The\n")
+	w("script then recognises the stack by `RepositoryId` and updates it.\n\n")
+	w("Repositories created after 15 July 2026 use immutable subject claims by\n")
+	w("default. An older repository is on the older `repo:<owner>/<name>:...` form\n")
+	w("until it opts in, and until it does GitHub's token will not match these\n")
+	w("roles. Opt in with the repository's OIDC settings, or an organisation's OIDC\n")
+	w("settings for all of its repositories; GitHub's OIDC reference, in its\n")
+	w("section on immutable subject claims, says how:\n")
+	w("<https://docs.github.com/en/actions/reference/security/oidc>.\n")
 
 	w("\n## Shared and retained\n\n")
 	w("The state bucket and the OIDC provider are shared by other repositories and\n")
@@ -234,6 +261,14 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("```\n\n")
 	w("Its state stays in the bucket, under `%s/`, until you remove it.\n", spec.Project)
 	return b.String()
+}
+
+// subject is the start of GitHub's immutable OIDC subject for the repository:
+// repo:<owner>@<owner id>/<name>@<repository id>, ready for ":pull_request" or
+// ":environment:<name>". It is the roles template's !Sub, filled in.
+func subject(spec Spec) string {
+	owner, name, _ := strings.Cut(spec.Repository, "/")
+	return fmt.Sprintf("repo:%s@%s/%s@%s", owner, spec.RepositoryOwnerID, name, spec.RepositoryID)
 }
 
 // parameterTable is a Markdown table of parameters. A value in override

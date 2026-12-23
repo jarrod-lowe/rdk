@@ -125,3 +125,55 @@ func TestRepositoryDescriptionWarnsAboutCapitalisation(t *testing.T) {
 	}
 	t.Fatal("no repository field")
 }
+
+func TestRepositoryIDs(t *testing.T) {
+	for _, field := range []string{"repository_id", "repository_owner_id"} {
+		for _, good := range []string{"1", "41766555", "1508062318"} {
+			if _, err := validate(t, map[string]any{"name": "p", field: good}); err != nil {
+				t.Errorf("%s %q rejected: %v", field, good, err)
+			}
+		}
+		for doc, bad := range map[string]any{"empty": "", "letters": "abc", "negative": "-1", "spaced": "1 2", "leading zero": "012", "zero": "0", "bare number": 41766555} {
+			_, err := validate(t, map[string]any{"name": "p", field: bad})
+			var d *diag.Error
+			if !errors.As(err, &d) || d.Field != field {
+				t.Errorf("%s %s (%v): err = %v, want an error on the field", field, doc, bad, err)
+			}
+		}
+	}
+	// A number YAML read without quotes is reported as a number, with the
+	// quoting advice, like an account id.
+	_, err := validate(t, map[string]any{"name": "p", "repository_id": 41766555})
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeNumberNotString {
+		t.Errorf("unquoted id: err = %v, want %s", err, diag.CodeNumberNotString)
+	}
+}
+
+func TestRepositoryIDAccessors(t *testing.T) {
+	attrs := map[string]any{"repository_id": "1508062318", "repository_owner_id": "41766555"}
+	if got := config.RepositoryID(attrs); got != "1508062318" {
+		t.Errorf("RepositoryID = %q", got)
+	}
+	if got := config.RepositoryOwnerID(attrs); got != "41766555" {
+		t.Errorf("RepositoryOwnerID = %q", got)
+	}
+	if config.RepositoryID(map[string]any{}) != "" || config.RepositoryOwnerID(map[string]any{}) != "" {
+		t.Error("absent ids are not empty")
+	}
+}
+
+func TestRepositoryIDDescriptionsExplainImmutableSubjects(t *testing.T) {
+	for _, name := range []string{"repository_id", "repository_owner_id"} {
+		f, ok := config.New().Schema().Field(name)
+		if !ok {
+			t.Fatalf("no %s field", name)
+		}
+		if !strings.Contains(f.Description, "immutable") || !strings.Contains(f.Description, "gh api") {
+			t.Errorf("%s description does not explain immutable subjects and how to look it up: %q", name, f.Description)
+		}
+		if !f.RejectNumber {
+			t.Errorf("%s does not reject unquoted numbers", name)
+		}
+	}
+}

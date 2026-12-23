@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/initialize"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/spf13/cobra"
@@ -30,6 +31,7 @@ func (a *app) initCmd() *cobra.Command {
 				// Changed, not != "": --module "" was given, and is a mistake
 				// to report rather than a request for the default.
 				ModuleGiven: cmd.Flags().Changed("module"),
+				LookupIDs:   gitremote.GitHubIDs,
 			})
 			if err != nil {
 				return err
@@ -54,6 +56,12 @@ func (a *app) initCmd() *cobra.Command {
 			// Only the validated owner/name, never the remote URL it came from.
 			if res.Repository != "" {
 				summary += fmt.Sprintf(" (repository %s, from origin)", res.Repository)
+			}
+			switch {
+			case res.IDsSeeded:
+				summary += " (repository_id and repository_owner_id, from gh)"
+			case res.IDsMissing:
+				summary += fmt.Sprintf(" (gh could not look up GitHub's ids: fill in repository_id and repository_owner_id before you define an environment, from: gh api repos/%s --jq '.id, .owner.id')", res.Repository)
 			}
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeInitComplete,
