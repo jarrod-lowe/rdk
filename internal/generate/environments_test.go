@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -94,8 +95,15 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 		files := buildFiles(t, namedDefs(envs...), table)
 		vars := parseJSON(t, files["rdk-managed/terraform/variables.tf.json"])["variable"].(map[string]any)
 		env := vars["environment"].(map[string]any)
-		if env["type"] != "object({name=string,type=string,account=string,region=string})" || env["description"] == "" {
+		if env["type"] != "object({name=string,type=string})" || env["description"] == "" {
 			t.Errorf("environment variable = %v", env)
+		}
+		dep := vars["deployment"].(map[string]any)
+		if dep["type"] != "object({account=string,region=string})" || dep["description"] == "" {
+			t.Errorf("deployment variable = %v", dep)
+		}
+		if _, hasDefault := dep["default"]; hasDefault {
+			t.Errorf("the deployment variable has a default, so a missing value would not fail: %v", dep)
 		}
 		names := vars["names"].(map[string]any)
 		if names["type"] != "map(map(string))" || names["description"] == "" {
@@ -104,14 +112,39 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 	}
 }
 
+// The guard fails closed: the variable has no default, and refuses an account
+// that is not twelve digits and a region that is not a region's shape, so an
+// empty or missing value never becomes an allowed_account_ids that allows
+// nothing, or anything, by accident.
+func TestDeploymentVariableRefusesMalformedValues(t *testing.T) {
+	files := buildFiles(t, namedDefs(), naming.Table{})
+	dep := parseJSON(t, files["rdk-managed/terraform/variables.tf.json"])["variable"].(map[string]any)["deployment"].(map[string]any)
+	val, _ := dep["validation"].([]any)
+	var conds []string
+	for _, v := range val {
+		m := v.(map[string]any)
+		if m["error_message"] == "" {
+			t.Errorf("a validation has no message: %v", m)
+		}
+		conds = append(conds, m["condition"].(string))
+	}
+	want := []string{
+		`${can(regex("^[0-9]{12}$", var.deployment.account))}`,
+		`${can(regex("^[a-z0-9-]+$", var.deployment.region))}`,
+	}
+	if diff := cmp.Diff(want, conds); diff != "" {
+		t.Errorf("validation conditions (-want +got):\n%s", diff)
+	}
+}
+
 func TestRootConfiguresTheProviderFromTheEnvironment(t *testing.T) {
 	files := buildFiles(t, namedDefs(), naming.Table{})
 	aws := parseJSON(t, files["rdk-managed/terraform/providers.tf.json"])["provider"].(map[string]any)["aws"].(map[string]any)
-	if aws["region"] != "${var.environment.region}" {
+	if aws["region"] != "${var.deployment.region}" {
 		t.Errorf("region = %v", aws["region"])
 	}
 	ids, _ := aws["allowed_account_ids"].([]any)
-	if len(ids) != 1 || ids[0] != "${var.environment.account}" {
+	if len(ids) != 1 || ids[0] != "${var.deployment.account}" {
 		t.Errorf("allowed_account_ids = %v", aws["allowed_account_ids"])
 	}
 }
@@ -148,8 +181,8 @@ func TestOneVariablesFilePerEnvironment(t *testing.T) {
 	}
 	dev := parseJSON(t, files["rdk-managed/terraform/environments/dev.tfvars.json"])
 	env := dev["environment"].(map[string]any)
-	if env["name"] != "dev" || env["type"] != "development" || env["account"] != "123456789012" || env["region"] != "ap-southeast-2" {
-		t.Errorf("environment = %v", env)
+	if len(env) != 2 || env["name"] != "dev" || env["type"] != "development" {
+		t.Errorf("environment = %v, want only name and type (account and region are the deployment's)", env)
 	}
 	names := dev["names"].(map[string]any)
 	if names["photos"].(map[string]any)["name"] != "demo-dev-photos-123456789012" ||
@@ -212,8 +245,8 @@ func rootOf(t *testing.T) map[string]any {
 
 // State lives in the shared S3 bucket that bootstrap creates (DD-15). The
 // root's backend block is empty on purpose: the bucket, region and key layout
-// differ per environment, so they come from environments/<env>.s3.tfbackend at
-// init. use_lockfile needs Terraform or OpenTofu 1.10, so required_version is
+// differ per deployment, so they come from the deployment's JSON at init
+// (-backend-config), beside the data-free backend.s3.tfbackend. use_lockfile needs Terraform or OpenTofu 1.10, so required_version is
 // raised to match; an older binary would ignore the setting and not lock.
 func TestRootUsesAnEmptyS3Backend(t *testing.T) {
 	tf := rootOf(t)["terraform"].(map[string]any)
@@ -227,21 +260,23 @@ func TestRootUsesAnEmptyS3Backend(t *testing.T) {
 	}
 }
 
-// Each environment gets a backend file whose settings put its state at the
-// object keys bootstrap's bucket policy and roles allow: <project>/<env>/
-// terraform.tfstate and its .tflock.
-func TestEachEnvironmentGetsABackendFile(t *testing.T) {
+// One data-free backend file serves every environment and deployment: it holds
+// the settings that put state at the object keys bootstrap's bucket policy and
+// roles allow (<project>/<env>/terraform.tfstate and its .tflock); the bucket
+// and region arrive from the deployment at init.
+func TestOneDataFreeBackendFile(t *testing.T) {
 	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("stage", "stage")), tableFor("dev", "stage"))
-	want := `bucket               = "rdk-terraform-state-123456789012-ap-southeast-2-an"
-region               = "ap-southeast-2"
-key                  = "terraform.tfstate"
+	want := `key                  = "terraform.tfstate"
 workspace_key_prefix = "demo"
 use_lockfile         = true
 encrypt              = true
 `
-	for _, env := range []string{"dev", "stage"} {
-		if got := files["rdk-managed/terraform/environments/"+env+".s3.tfbackend"]; got != want {
-			t.Errorf("%s backend file:\n got: %q\nwant: %q", env, got, want)
+	if got := files["rdk-managed/terraform/backend.s3.tfbackend"]; got != want {
+		t.Errorf("backend file:\n got: %q\nwant: %q", got, want)
+	}
+	for p := range files {
+		if strings.HasSuffix(p, ".s3.tfbackend") && p != "rdk-managed/terraform/backend.s3.tfbackend" {
+			t.Errorf("unexpected backend file %s", p)
 		}
 	}
 }

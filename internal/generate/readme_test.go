@@ -276,27 +276,35 @@ credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap
 creates: deploy each account's stacks first (see Bootstrap above; its files are
-in ` + "`rdk-managed/bootstrap/<account>/`" + `). Each environment's
-` + "`environments/<environment>.s3.tfbackend`" + ` names the bucket, and state is stored
-at ` + "`<project>/<environment>/terraform.tfstate`" + `, locked by a ` + "`.tflock`" + ` object
-beside it. Each environment is a workspace named for it, and the plan fails in
-any other, including ` + "`default`" + `.
+in ` + "`rdk-managed/bootstrap/<account>/`" + `). ` + "`backend.s3.tfbackend`" + ` holds what is the
+same for every deployment, and state is stored at
+` + "`<project>/<environment>/terraform.tfstate`" + `, locked by a ` + "`.tflock`" + ` object beside
+it. The bucket, region and account are your deployment's own, so they are not in
+this directory: they are in the deployment's JSON,
+` + "`rdk-managed/deployments/<host>/<owner>/<repo>.json`" + `, and the commands below
+read them from it. The provider refuses any account but the deployment's, and a
+plan without the ` + "`deployment`" + ` variable fails. Each environment is a workspace
+named for it, and the plan fails in any other, including ` + "`default`" + `.
 
 Run ` + "`terraform init`" + ` again after every ` + "`rdk apply`" + `: it replaces
 ` + "`rdk-managed/`" + `, including Terraform's ` + "`.terraform`" + ` directory and the
-workspace it had selected. Initialise with the environment's backend file, and
-` + "`-reconfigure`" + ` so switching environment does not try to migrate state.
+workspace it had selected. Initialise with ` + "`-reconfigure`" + ` so switching
+environment does not try to migrate state.
+
+Set ` + "`deployment`" + ` to the path of your deployment's JSON and ` + "`env`" + ` to one of:
+` + "`dev`, `stage`" + `.
 
 ` + "```sh" + `
-# dev
-terraform init -backend-config=environments/dev.s3.tfbackend -reconfigure
-terraform workspace select -or-create dev
-terraform apply -var-file=environments/dev.tfvars.json
+deployment=../deployments/<host>/<owner>/<repo>.json
+env=<environment>
 
-# stage
-terraform init -backend-config=environments/stage.s3.tfbackend -reconfigure
-terraform workspace select -or-create stage
-terraform apply -var-file=environments/stage.tfvars.json
+vars=$(mktemp)
+jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
+terraform init -reconfigure -backend-config=backend.s3.tfbackend \
+  "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
+  "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
+terraform workspace select -or-create "$env"
+terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ` + "```" + `
 `
 	if rest := strings.TrimPrefix(got, readme); rest != want {
@@ -322,7 +330,7 @@ func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
 		t.Errorf("README:\n%s", got)
 	}
-	if !strings.Contains(got, "terraform workspace select -or-create dev") || strings.Contains(got, "No environment is defined") {
+	if !strings.Contains(got, "terraform workspace select -or-create \"$env\"") || strings.Contains(got, "No environment is defined") {
 		t.Errorf("README:\n%s", got)
 	}
 }

@@ -393,27 +393,51 @@ identical across cases, as before).
 
 ## Task 5: Data-free Terraform backend and provider (security)
 
-- [ ] **Step 1:** Read `tfjson.go` (`s3Backend`, `backendFile`, `variablesDoc`,
+- [x] **Step 1:** Read `tfjson.go` (`s3Backend`, `backendFile`, `variablesDoc`,
       `providersDoc`, `tfvarsDoc`, `workspaceGuard`), `plan.sh`, `apply.sh`, and
       the generated README's "by hand" section.
-- [ ] **Step 2:** One data-free `terraform/backend.s3.tfbackend` (key,
+- [x] **Step 2:** One data-free `terraform/backend.s3.tfbackend` (key,
       `workspace_key_prefix`, `use_lockfile`, `encrypt`) replaces the
       per-environment files; `plan.sh` and `apply.sh` add
       `-backend-config=bucket=…` and `-backend-config=region=…` from the JSON.
-- [ ] **Step 3:** The `environment` variable loses `account` and `region`; a new
+- [x] **Step 3:** The `environment` variable loses `account` and `region`; a new
       `deployment` variable (`object({account=string, region=string})`) carries
       them. The provider's `region` and `allowed_account_ids` read it, so the
       guard still refuses another account. The scripts write the deployment's
       variables file into `$RUNNER_TEMP` with `jq` and pass it after the
       environment's.
-- [ ] **Step 4:** README: deploying by hand takes the bucket, region and account
+- [x] **Step 4:** README: deploying by hand takes the bucket, region and account
       from the JSON (show the `jq` commands).
-- [ ] **Step 5:** Tests: `TestTerraformValidate` passes; the scripts pass the
+- [x] **Step 5:** Tests: `TestTerraformValidate` passes; the scripts pass the
       right backend values and variables file (fake `terraform` records
       arguments); a variables file for the wrong account is refused by the
       provider (validated by the guard's shape, not live).
-- [ ] **Step 6:** gates; commit
+- [x] **Step 6:** gates; commit
       `feat(generate): data-free backend and provider guard`.
+
+Done notes: `terraform/backend.s3.tfbackend` (key, `workspace_key_prefix`,
+`use_lockfile`, `encrypt`; written when there is an environment) replaces the
+per-environment files; the state key layout is unchanged
+(`<project>/<env>/terraform.tfstate`). `plan.sh` and `apply.sh` pass
+`-backend-config=backend.s3.tfbackend`, `-backend-config=bucket=$bucket` and
+`-backend-config=region=$region` as separate quoted arguments (bucket and region
+read by `deploy_get`, shape-checked by `require_environment`), and
+`write_deployment_vars` (lib.sh) writes
+`$RUNNER_TEMP/rdk-deployment-<env>.tfvars.json` (`{"deployment": {account,
+region}}`) with `jq`, passed after the environment's `-var-file`. The variable
+`deployment` has no default and two validations (account `^[0-9]{12}$`, region
+`^[a-z0-9-]+$`); the provider's `region` and `allowed_account_ids` read it.
+`environment` is now `{name, type}` and the tfvars lose account and region (their
+`names` still hold the account number until Task 6). Finding: terraform 1.17
+reports a failed variable validation but still walks the plan, so the failure is
+the run's exit status, not an early stop; with an empty or malformed account the
+provider's `allowed_account_ids` cannot match a real account either, so the guard
+fails closed twice over. A missing variable stops before any plan. Tested with
+the real terraform in `TestTerraformRefusesAMissingOrMalformedDeployment` (also
+proves the first plan's `backend_override.tf.json` still initialises). For Task
+12: deploying by hand needs the deployment's JSON path, `jq` for the bucket
+(`.environments[$e].state_bucket`), region and the `deployment` variables file;
+the README shows these with `<host>/<owner>/<repo>` placeholders.
 
 Golden changes: `environments/*.s3.tfbackend` replaced by
 `backend.s3.tfbackend`; `variables.tf.json`, `providers.tf.json`,

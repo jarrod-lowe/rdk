@@ -1,6 +1,0 @@
-bucket               = "rdk-terraform-state-222222222222-us-east-1-an"
-region               = "us-east-1"
-key                  = "terraform.tfstate"
-workspace_key_prefix = "acme"
-use_lockfile         = true
-encrypt              = true

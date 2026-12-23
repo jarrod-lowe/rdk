@@ -10,12 +10,23 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 name=${1:?usage: apply.sh <environment>}
 require_deployment
 require_environment "$name"
+bucket=$(deploy_get "$name" state_bucket)
+region=$(deploy_get "$name" region)
+tmp=${RUNNER_TEMP:?RUNNER_TEMP is not set}
 tf="$repo_root/rdk-managed/terraform"
+# The account and region the provider's guard allows come from the deployment's
+# JSON, in a variables file passed after the environment's.
+deployment_vars="$tmp/rdk-deployment-$name.tfvars.json"
+write_deployment_vars "$name" "$deployment_vars"
 
+# The bucket and region are the deployment's own: each is one argument, never
+# joined into a string that is split or evaluated.
 terraform -chdir="$tf" init -input=false -no-color -reconfigure \
-  "-backend-config=environments/$name.s3.tfbackend"
+  "-backend-config=backend.s3.tfbackend" \
+  "-backend-config=bucket=$bucket" \
+  "-backend-config=region=$region"
 terraform -chdir="$tf" workspace select -or-create "$name"
 # -lock-timeout: a pull request's plan does not lock (it is advisory), but a
 # second apply, or a manual run, may hold the lock; wait for it rather than fail.
 terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-timeout=10m \
-  "-var-file=environments/$name.tfvars.json"
+  "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars"

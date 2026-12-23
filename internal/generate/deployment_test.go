@@ -87,17 +87,31 @@ func TestBuildReadsDeploymentDataNotDefinitions(t *testing.T) {
 	})
 	files := buildFilesFor(t, defs, []deployment.Deployment{dep}, tableFor("dev", "prod"))
 
-	var vars struct {
-		Environment map[string]string `json:"environment"`
+	// Nothing the deployment owns is in the Terraform directory: the backend
+	// and guard values are read from its JSON at run time.
+	for p, content := range files {
+		if !strings.HasPrefix(p, "rdk-managed/terraform/") {
+			continue
+		}
+		if strings.HasSuffix(p, ".tfvars.json") {
+			// The names still hold the account number until they are data-free
+			// (their own task); the environment's own fields never do.
+			var doc struct {
+				Environment json.RawMessage `json:"environment"`
+			}
+			if err := json.Unmarshal([]byte(content), &doc); err != nil {
+				t.Fatal(err)
+			}
+			content = string(doc.Environment)
+		}
+		for _, not := range []string{"210987654321", "eu-west-1", "us-east-1", "fork-state"} {
+			if strings.Contains(content, not) {
+				t.Errorf("%s holds %s:\n%s", p, not, content)
+			}
+		}
 	}
-	if err := json.Unmarshal([]byte(files["rdk-managed/terraform/environments/dev.tfvars.json"]), &vars); err != nil {
-		t.Fatal(err)
-	}
-	if vars.Environment["account"] != "210987654321" || vars.Environment["region"] != "eu-west-1" {
-		t.Errorf("tfvars environment = %v", vars.Environment)
-	}
-	if got := files["rdk-managed/terraform/environments/prod.s3.tfbackend"]; !strings.Contains(got, "fork-state-210987654321-us-east-1-an") || !strings.Contains(got, `region               = "us-east-1"`) {
-		t.Errorf("backend file:\n%s", got)
+	if !strings.Contains(files["rdk-managed/deployments/github.com/Fork-Org/demo-fork.json"], "fork-state-210987654321-us-east-1-an") {
+		t.Error("the deployment's JSON lacks the state bucket the pipeline passes to terraform")
 	}
 	// The pipeline's definitions hold none of the deployment's data; its JSON
 	// file has all of it.

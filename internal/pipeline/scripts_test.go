@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,13 @@ const fakeTerraform = `#!/bin/sh
 chdir=${1#-chdir=}
 shift
 echo "terraform $*" >> "$CALLS"
+# One argument per line, so a test can tell separate arguments from one
+# argument that holds a space; and the files named by -var-file, as they were
+# when terraform was called.
+{ echo "--- terraform"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "$CALLS.argv"
+for a in "$@"; do
+  case "$a" in -var-file=/*) { echo "--- ${a#-var-file=}"; cat "${a#-var-file=}"; } >> "$CALLS.vars" ;; esac
+done
 case "$1" in
 init)
   if [ -e "$chdir/backend_override.tf.json" ]; then echo "(init saw the backend override)" >> "$CALLS"; fi ;;
@@ -292,7 +300,8 @@ func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
 	mustContain(t, "calls", log,
 		"aws s3api list-objects-v2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an --prefix acme/dev/terraform.tfstate --max-keys 1 --region ap-southeast-2",
 		"terraform plan -input=false -no-color -lock=false",
-		"(init saw the backend override)", "workspace select -or-create dev", "-var-file=environments/dev.tfvars.json")
+		"(init saw the backend override)", "workspace select -or-create dev",
+		"-var-file=environments/dev.tfvars.json -var-file="+s.tmp+"/rdk-deployment-dev.tfvars.json")
 	mustNotContain(t, "calls", log, "-backend-config")
 	override := s.file(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json"))
 	mustContain(t, "override", override, `"local"`)
@@ -308,7 +317,7 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 		t.Fatalf("plan.sh: %d\n%s", code, out)
 	}
 	log := s.log()
-	mustContain(t, "calls", log, "init -input=false -no-color -reconfigure -backend-config=environments/prod.s3.tfbackend",
+	mustContain(t, "calls", log, "init -input=false -no-color -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-222222222222-us-east-1-an -backend-config=region=us-east-1",
 		"--bucket rdk-terraform-state-222222222222-us-east-1-an --prefix acme/prod/terraform.tfstate --max-keys 1 --region us-east-1",
 		"-lock=false")
 	mustNotContain(t, "calls", log, "(init saw the backend override)")
@@ -495,6 +504,90 @@ func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	mustContain(t, "calls", s.log(), "-X POST repos/Acme-Org/acme/issues/12/comments")
 }
 
+// Backend and guard values reach terraform as separate arguments (never one
+// string that is split, or evaluated) and come from the selected deployment's
+// JSON; the variables file that feeds the provider's account guard is written
+// from the same environment of the same deployment.
+func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testing.T) {
+	for _, script := range []string{"plan.sh", "apply.sh"} {
+		t.Run(script, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.changeDeployment(func(d *depDoc) {
+				e := d.Environments["prod"]
+				e.Account, e.Region, e.StateBucket = "333333333333", "eu-west-1", "bucket-from-deployment"
+				d.Environments["prod"] = e
+			})
+			s.write("plan.json", planJSON)
+			s.set("FAKE_PLAN_JSON=" + filepath.Join(s.repo, "plan.json"))
+			if code, out := s.run(script, "prod"); code != 0 {
+				t.Fatalf("%s: %d\n%s", script, code, out)
+			}
+			argv := strings.Split(s.file(s.calls+".argv"), "\n")
+			for _, want := range []string{"-backend-config=backend.s3.tfbackend", "-backend-config=bucket=bucket-from-deployment", "-backend-config=region=eu-west-1",
+				"-var-file=environments/prod.tfvars.json", "-var-file=" + s.tmp + "/rdk-deployment-prod.tfvars.json"} {
+				if !slices.Contains(argv, want) {
+					t.Errorf("no argument %q in:\n%s", want, strings.Join(argv, "\n"))
+				}
+			}
+			// The deployment's variables come after the environment's, so
+			// nothing in the environment's file can override the account.
+			if slices.Index(argv, "-var-file=environments/prod.tfvars.json") > slices.Index(argv, "-var-file="+s.tmp+"/rdk-deployment-prod.tfvars.json") {
+				t.Errorf("the deployment's variables file comes before the environment's:\n%s", strings.Join(argv, "\n"))
+			}
+			vars := s.file(s.calls + ".vars")
+			mustContain(t, "variables file", vars, `"account": "333333333333"`, `"region": "eu-west-1"`)
+			mustNotContain(t, "variables file", vars, "222222222222", "us-east-1", "bucket-from-deployment")
+			var doc map[string]map[string]string
+			if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-prod.tfvars.json"))), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if len(doc) != 1 || len(doc["deployment"]) != 2 || doc["deployment"]["account"] != "333333333333" || doc["deployment"]["region"] != "eu-west-1" {
+				t.Errorf("variables file = %v, want only deployment{account, region}", doc)
+			}
+		})
+	}
+}
+
+// An account or region that is missing or malformed never reaches terraform:
+// the script stops first, so there is no variables file for the guard to read.
+func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
+	for _, script := range []string{"plan.sh", "apply.sh"} {
+		for name, mutate := range map[string]func(*depEnv){
+			"empty account":   func(e *depEnv) { e.Account = "" },
+			"short account":   func(e *depEnv) { e.Account = "12345" },
+			"newline account": func(e *depEnv) { e.Account = "111111111111\n" },
+			"empty region":    func(e *depEnv) { e.Region = "" },
+		} {
+			t.Run(script+" "+name, func(t *testing.T) {
+				s := newSandbox(t, sample())
+				s.changeDeployment(func(d *depDoc) {
+					e := d.Environments["dev"]
+					mutate(&e)
+					d.Environments["dev"] = e
+				})
+				code, out := s.run(script, "dev")
+				if code == 0 {
+					t.Fatalf("%s succeeded:\n%s", script, out)
+				}
+				mustContain(t, "message", out, "::error::")
+				mustNotContain(t, "calls", s.log(), "terraform")
+			})
+		}
+	}
+}
+
+// A first plan has no backend (an empty local state), but the guard still
+// applies: the deployment's variables are passed.
+func TestFirstPlanStillPassesTheGuardVariables(t *testing.T) {
+	s := newSandbox(t, sample())
+	s.write("plan.json", planJSON)
+	s.set("FAKE_LIST=none", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
+	if code, out := s.run("plan.sh", "dev"); code != 0 {
+		t.Fatalf("plan.sh: %d\n%s", code, out)
+	}
+	mustContain(t, "variables file", s.file(s.calls+".vars"), `"account": "111111111111"`, `"region": "ap-southeast-2"`)
+}
+
 func TestApplyScript(t *testing.T) {
 	s := newSandbox(t, sample())
 	if code, out := s.run("apply.sh", "stage"); code != 0 {
@@ -502,9 +595,9 @@ func TestApplyScript(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(s.log()), "\n")
 	want := []string{
-		"terraform init -input=false -no-color -reconfigure -backend-config=environments/stage.s3.tfbackend",
+		"terraform init -input=false -no-color -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
-		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json",
+		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))

@@ -164,6 +164,20 @@ deploy_get() {
   jq -er --arg e "$1" --arg f "$2" '.environments[$e][$f] | select(type == "string")' "$deployment_json"
 }
 
+# write_deployment_vars <environment> <file> writes the variables file that
+# fills terraform's `deployment` variable (the account and region the provider's
+# guard allows) from the selected deployment's JSON, and from nothing else. It
+# is passed after the environment's own variables file. require_environment has
+# already checked the account is twelve digits and the region a region name; the
+# variable's own validation refuses anything else again, in terraform.
+write_deployment_vars() {
+  [ -n "$deployment_json" ] || return 1
+  jq -e --arg e "$1" \
+    '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \
+    "$deployment_json" >"$2" ||
+    die "could not write the deployment variables for environment $1 from the deployment $deployment_name"
+}
+
 # deploy_reviewers_count <environment> prints how many reviewers the
 # deployment lists for the environment.
 deploy_reviewers_count() {

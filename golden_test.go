@@ -442,6 +442,107 @@ func TestTerraformValidate(t *testing.T) {
 	}
 }
 
+// TestTerraformRefusesAMissingOrMalformedDeployment proves the account guard
+// fails closed with the real terraform: a plan with no `deployment` variable, or
+// with an empty, short or non-numeric account, or a malformed region, stops at
+// the variable, before the provider is configured, so no credentials are used
+// and nothing can run against an account other than the deployment's. (The
+// valid case is checked with `terraform console`, which evaluates the same
+// variable validation without a provider.) Like TestTerraformValidate it fails,
+// not skips, without terraform. It also proves the first plan's empty-state
+// override (plan.sh's backend_override.tf.json) still initialises against the
+// data-free backend block.
+func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
+	tf, err := exec.LookPath("tofu")
+	if err != nil {
+		tf, err = exec.LookPath("terraform")
+	}
+	if err != nil {
+		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
+	}
+	work := t.TempDir()
+	os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
+	copyDir(t, filepath.Join("testdata", "golden", "environments", "rdk"), filepath.Join(work, "rdk"))
+	if mod, err := os.ReadFile(filepath.Join("testdata", "golden", "environments", "go.mod")); err == nil {
+		os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644)
+	}
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatal(err)
+	}
+	tfDir := filepath.Join(work, apply.ManagedDir, "terraform")
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(tf, args...)
+		cmd.Dir = tfDir
+		// Nothing here may reach AWS: no credentials, no instance metadata.
+		cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	// The first plan's override, exactly as plan.sh writes it: a local backend
+	// replaces the (empty) s3 block, so nothing reaches the state bucket.
+	if err := os.WriteFile(filepath.Join(tfDir, "backend_override.tf.json"), []byte(`{"terraform":{"backend":{"local":{}}}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-input=false", "-no-color"}, {"workspace", "select", "-or-create", "dev"}} {
+		if out, err := run(args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	deployment := func(account, region string) string {
+		p := filepath.Join(t.TempDir(), "deployment.tfvars.json")
+		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region}})
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	planArgs := func(extra ...string) []string {
+		return append([]string{"plan", "-input=false", "-refresh=false", "-lock=false", "-no-color", "-var-file=environments/dev.tfvars.json"}, extra...)
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no deployment variable", planArgs(), "No value for required variable"},
+		{"empty account", planArgs("-var-file=" + deployment("", "ap-southeast-2")), "twelve digits"},
+		{"short account", planArgs("-var-file=" + deployment("12345", "ap-southeast-2")), "twelve digits"},
+		{"account with a newline", planArgs("-var-file=" + deployment("123456789012\n", "ap-southeast-2")), "twelve digits"},
+		{"non-numeric account", planArgs("-var-file=" + deployment("12345678901a", "ap-southeast-2")), "twelve digits"},
+		{"empty region", planArgs("-var-file=" + deployment("123456789012", "")), "region"},
+		{"region with a space", planArgs("-var-file=" + deployment("123456789012", "eu west-1")), "region"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := run(c.args...)
+			if err == nil {
+				t.Fatalf("plan succeeded:\n%s", out)
+			}
+			if !strings.Contains(out, c.want) {
+				t.Errorf("output lacks %q:\n%s", c.want, out)
+			}
+			// It stopped at the variable: the provider was never configured.
+			for _, not := range []string{"credentials", "ExpiredToken", "InvalidClientTokenId", "forbidden account"} {
+				if strings.Contains(out, not) {
+					t.Errorf("the plan got as far as the provider (%q):\n%s", not, out)
+				}
+			}
+		})
+	}
+	t.Run("a valid deployment passes the variable", func(t *testing.T) {
+		cmd := exec.Command(tf, "console", "-no-color", "-var-file=environments/dev.tfvars.json", "-var-file="+deployment("123456789012", "ap-southeast-2"))
+		cmd.Dir = tfDir
+		cmd.Stdin = strings.NewReader("var.deployment.account\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), `"123456789012"`) {
+			t.Errorf("a valid deployment was refused: %v\n%s", err, out)
+		}
+	})
+}
+
 // goTool runs the same go that is running this test, in dir, with a
 // controlled environment: the developer's own (GOENV, GOPROXY and GOPRIVATE
 // must keep working for module downloads) but with GOFLAGS emptied and

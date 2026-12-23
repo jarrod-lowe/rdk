@@ -115,10 +115,10 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 		t.Fatalf("no variables file for dev in %d files", len(fb))
 	}
 	delete(fb, ManagedDir+"/terraform/environments/dev.tfvars.json")
-	if _, ok := fb[ManagedDir+"/terraform/environments/dev.s3.tfbackend"]; !ok {
-		t.Fatalf("no backend file for dev in %d files", len(fb))
+	if _, ok := fb[ManagedDir+"/terraform/backend.s3.tfbackend"]; !ok {
+		t.Fatalf("no backend file in %d files", len(fb))
 	}
-	delete(fb, ManagedDir+"/terraform/environments/dev.s3.tfbackend")
+	delete(fb, ManagedDir+"/terraform/backend.s3.tfbackend")
 	// ...and the account's bootstrap, which an environment is what asks for.
 	for p := range fb {
 		if strings.HasPrefix(p, ManagedDir+"/bootstrap/") {

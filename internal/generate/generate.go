@@ -73,7 +73,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 	// One variables file per environment definition (not per environment that
-	// has a name: one with no named resource still needs its account and region).
+	// has a name: one with no named resource still needs its name and type).
 	for _, env := range envs {
 		if err := checkNames(defs, env, names); err != nil {
 			return nil, err
@@ -87,8 +87,8 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range spec.Environments {
-		if err := set.Bytes(repofs.Managed(path.Join("terraform/environments", e.Name+".s3.tfbackend")), []byte(backendFile(spec, e.Environment))); err != nil {
+	if len(spec.Environments) > 0 {
+		if err := set.Bytes(repofs.Managed("terraform/backend.s3.tfbackend"), []byte(backendFile(spec))); err != nil {
 			return nil, err
 		}
 	}
