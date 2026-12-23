@@ -134,8 +134,8 @@ must be removed in GitHub by hand. It never deletes an environment or a branch
 policy: any other policies it finds are listed as a note when it runs and left
 alone, and they also allow deployments, so "only from `main`" holds only
 while there are none.
-It does not set a wait timer (whether GitHub keeps one set by hand is not
-confirmed yet), and changes nothing else. It is safe to run again.
+It does not set a wait timer, and one set by hand is kept
+(it changes nothing else). It is safe to run again.
 
 An administrator of the repository runs it, with the GitHub CLI (`gh`)
 signed in as themselves, from a clone of the repository: before the first

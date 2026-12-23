@@ -92,7 +92,7 @@ Outward-facing: agree each of these with the user before doing it.
 - [x] **Step 1:** Agree with the user: which GitHub repository (new, private, under which owner), that the sandbox account's roles will trust it, and that its Actions runs deploy to the sandbox.
 - [x] **Step 2:** Generate a project there from this branch's binary installed by commit (so the drift check runs, not skips); bootstrap the sandbox; run `github.sh`.
 - [x] **Step 3:** A pull request: check, build, a plan per environment against empty state (first plan), plan comments. Merge: dev and stage apply in parallel; production waits for a reviewer. A second PR shows plans against real state and no changes.
-- [x] **Step 4:** Negative paths: an edited workflow is refused by `rdk apply`; an out-of-date roles stack warns; a hook runs with its environment; a hook without `+x` fails the job; whether GitHub keeps a hand-set `wait_timer` when `github.sh` PUTs an environment (rdk does not set it).
+- [x] **Step 4:** Negative paths: an edited workflow is refused by `rdk apply`; an out-of-date roles stack warns; a hook runs with its environment; a hook without `+x` fails the job; a hand-set `wait_timer` is kept when `github.sh` PUTs an environment (rdk does not set it; confirmed on the public repository).
 - [x] **Step 5:** Clean up: destroy every environment, delete stacks, the retained bucket (all versions), the OIDC provider if created; the GitHub repository and its environments as agreed with the user; scratchpad emptied.
 - [ ] **Step 6:** Record results here; push; open the PR; CI; a Codex review naming the head commit.
 
@@ -122,4 +122,17 @@ Findings:
 - The create-from-scratch path of the fixed `github.sh` was not exercised: a patched copy had already created the environments, so the unpatched script only updated them.
 - My first hook line was added after the seeded `exit 0` and never ran; moved before it, it did.
 
-Not covered: the production reviewer gate and `actions: read` for the environments API (reviewers need Enterprise on a private repository); whether GitHub keeps a hand-set `wait_timer` (this plan refuses to set one); Dependabot and fork pull-request skips; a signature check of the test repository's commits (no allowed-signers file here).
+Not covered here: see the public-repository results below.
+
+#### Public repository (no AWS)
+
+Repository jarrod-lowe/rdk-pipeline-test-public (public, so required reviewers work), placeholder account 123456789012, rdk at 9da8281.
+
+- `rdk init` seeded `repository` and both ids (`repository_id`, `repository_owner_id`) through `gh`.
+- `github.sh`, fresh create: environment `prod` created with reviewer jarrod-lowe, `prevent_self_review` false, and a `main` branch policy only. A `wait_timer` set by hand (1) SURVIVED a re-run of `github.sh`: rdk does not set it, and one set by hand is kept.
+- PR #1 (run 51420951349): setup, check and build passed; plan failed at the assume step (expected, no AWS) with the `assume-failed.sh` text (environment not bootstrapped, or roles trust another repository, or the OIDC subject is not the immutable form) and a "plan failed" comment on the PR.
+- Merge (run 51421485246): the empty first wave was skipped; apply-production waited for approval; after the user approved, `check-reviewers.sh` printed "production environment prod has required reviewers" using the job token (the workflow grants `actions: read`), then assume failed (expected).
+- Dependabot PR #3 (run 51423002555): plan-skipped ran and printed its notice; plan and apply were skipped.
+- Added in 19a2e4f: a go-mod-incomplete warning. Its title overstates: it warns with the commands rather than removing the `go mod tidy` step.
+
+Not covered: fork pull requests (they need a second account); a signature check of the test repository's commits (no allowed-signers file here).

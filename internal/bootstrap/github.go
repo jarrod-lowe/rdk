@@ -45,7 +45,7 @@ const githubHead = `#!/usr/bin/env bash
 # request that mentions them (even null), so reviewers removed from a definition
 # must be removed in GitHub by hand. It never deletes an environment or a branch policy, so any other
 # policy already there (listed as a note when it runs) also allows deployments.
-# It does not set a wait timer.
+# It does not set a wait timer, and one set by hand is kept.
 #
 # Run it with the GitHub CLI (gh) signed in as an administrator of the
 # repository, from a branch whose changes you have reviewed. It is safe to run
