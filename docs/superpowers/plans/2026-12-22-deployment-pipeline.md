@@ -95,3 +95,31 @@ Outward-facing: agree each of these with the user before doing it.
 - [ ] **Step 4:** Negative paths: an edited workflow is refused by `rdk apply`; an out-of-date roles stack warns; a hook runs with its environment; a hook without `+x` fails the job; whether GitHub keeps a hand-set `wait_timer` when `github.sh` PUTs an environment (rdk does not set it).
 - [ ] **Step 5:** Clean up: destroy every environment, delete stacks, the retained bucket (all versions), the OIDC provider if created; the GitHub repository and its environments as agreed with the user; scratchpad emptied.
 - [ ] **Step 6:** Record results here; push; open the PR; CI; a Codex review naming the head commit.
+
+### Results (private repository jarrod-lowe/rdk-pipeline-test, sandbox account 385898312997, ap-southeast-2)
+
+Verified by installing rdk by commit (first 4741bb7, then 4bdf044, `v0.0.0-20261223041212-4bdf044bacb2`), on a private repository with project `pv` and environments dev, stage and prod. Steps 1 to 5 above are done; step 6 (open the PR, CI, Codex review) is still to do.
+
+What worked:
+
+- `rdk init` seeded the repository from origin. The first build needed `go mod tidy` after init (the seeded `go.mod` lacks the OpenTelemetry and aws-lambda-go requirements).
+- `bootstrap.sh` created the account stack (termination protection on) and the three roles stacks. A stack from before the immutable-subject change is refused, verbatim: "pv-dev-rdk-bootstrap in ap-southeast-2 has no RepositoryId parameter, so it is not known to be for jarrod-lowe/rdk-pipeline-test (id 1508062318); ...". The account stack reported no changes on re-run.
+- `github.sh` (unpatched, final version) created and updated dev, stage and prod with a `main` branch policy and no reviewers.
+- PR #1 (run 51244891281 after a rerun): check ran the drift check (not skipped) and passed, build passed, plan for dev, stage and prod each passed against empty state ("no state yet ... planning against empty local state"), one summary comment per environment ("Plan: 9 to add"), bootstrap check passed, plan-skipped was skipped.
+- Merge (run 51245869679): apply dev and stage in parallel, then apply-production, which noticed "production environment prod lists no reviewers, so no approval is required" and ran. Each applied 9 resources. State objects: `pv/dev/terraform.tfstate`, `pv/stage/terraform.tfstate`, `pv/prod/terraform.tfstate`.
+- Second PR (run 51246922935): each environment planned one in-place change to the photos bucket, the edited description, as expected.
+- `rdk apply` refuses a hand-edited workflow: "was edited since rdk last wrote it; rdk owns this file and regenerates it on every apply".
+- A `hooks/pre-plan` line printed "hook ran for dev development 385898312997 ap-southeast-2" (and for stage and prod) in the plan logs (run 51247559402). Committed without `+x` the plan jobs failed with "hooks/pre-plan exists but is not executable: run chmod +x hooks/pre-plan and commit it" (run 51247876236).
+- A roles stack deployed with TemplateSha256 "stale" made the dev plan warn "the roles stack pv-dev-rdk-bootstrap was deployed from a different roles template than this rdk generates ..." and continue (run 51248280221). After `bootstrap.sh` redeployed the generated template the warning was gone (run 51418682400).
+- A definition changed without `rdk apply` failed the check job: "generates different files from the ones committed: run rdk apply and commit the result" (run 51417816407).
+- Teardown: `terraform destroy` per environment through the S3 backend (9 each), the roles stacks, the account stack, the state bucket (all versions) and the OIDC provider (it did not exist beforehand) were deleted, and read-only checks found no pv roles, stacks, buckets or provider left. The GitHub repository is left for the user to delete.
+
+Findings:
+
+- The first `github.sh` sent `"reviewers":[]` and `prevent_self_review` even with no reviewers, which GitHub rejects on a private repository without Enterprise (422), so it failed on dev. Fixed in rdk (4bdf044).
+- A new repository's OIDC subject is the immutable form (`repo:<owner>@<owner id>/<name>@<repository id>:...`), so roles trusting the name form could not be assumed. Fixed in rdk (4bdf044); `repository_id` and `repository_owner_id` are now set in the config.
+- The first PR run raced the recreation of the roles stacks (CREATE_IN_PROGRESS); a rerun passed.
+- The create-from-scratch path of the fixed `github.sh` was not exercised: a patched copy had already created the environments, so the unpatched script only updated them.
+- My first hook line was added after the seeded `exit 0` and never ran; moved before it, it did.
+
+Not covered: the production reviewer gate and `actions: read` for the environments API (reviewers need Enterprise on a private repository); whether GitHub keeps a hand-set `wait_timer` (this plan refuses to set one); Dependabot and fork pull-request skips; a signature check of the test repository's commits (no allowed-signers file here).
