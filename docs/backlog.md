@@ -92,3 +92,8 @@ state's lock file are therefore unused.
 **What it touches.** The roles stack's template. Drop the permissions at the
 next roles-template change: narrowing them alone would make every account
 re-bootstrap.
+
+## Deployment data
+
+Separate per-deployment data from shared definitions so copies can run their own
+instance. See `docs/superpowers/specs/2026-12-24-deployment-data-design.md`.
