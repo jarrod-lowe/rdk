@@ -214,3 +214,9 @@ var onDirSync func(dir string) error
 // it fires once Mem has replaced the managed tree, before the lock re-check and
 // the stale-file removals that follow it.
 var memAfterPublish func(m *Mem)
+
+// beforeOutsideWrite is a test seam, nil in production: it fires for each
+// outside file after the up-front expectation check and before the recheck
+// immediately preceding that file's write, so a test can change the file in
+// that gap on demand rather than by racing goroutines.
+var beforeOutsideWrite func(name string)

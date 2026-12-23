@@ -221,13 +221,17 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 	}
 	// Planned against this manifest; Materialize re-reads it under the lock.
 	set.ExpectManifest(path.Base(manifestPath), rawPrev, hadPrev)
+	seen := map[string][]byte{}
+	seenPresent := map[string]bool{}
 	readDisk := func(p string) ([]byte, bool, error) {
 		b, err := store.ReadFile(p)
 		// A file where a parent directory should be means nothing is at p;
 		// writing it then fails, naming the obstruction.
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			seen[p], seenPresent[p] = nil, false
 			return nil, false, nil
 		}
+		seen[p], seenPresent[p] = b, err == nil
 		return b, err == nil, err
 	}
 	plan, conflicts, err := manifest.Reconcile(prev, planned, readDisk)
@@ -244,6 +248,12 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 			errs = append(errs, diag.New(d))
 		}
 		return outsideChanges{}, errors.Join(errs...)
+	}
+
+	// Reconcile approved each write against the state it just read; Materialize
+	// holds the lock and refuses if that state has since changed.
+	for p := range planned {
+		set.ExpectOutside(p, seenPresent[p], manifest.Hash(seen[p]))
 	}
 
 	final := manifest.Manifest{RdkVersion: version, OutsideFiles: map[string]string{}}

@@ -73,6 +73,15 @@ var sentinelHandlers = map[string]sentinelDecision{
 		// apply.Run's plan (FileSet.ExpectManifest) asks for.
 		Consumers: []string{"internal/apply/apply.go"},
 	},
+	"ErrOutsideEdited": {
+		// Produced by Materialize's under-the-lock recheck of an outside file
+		// apply.Run's plan (FileSet.ExpectOutside) reconciled.
+		Consumers: []string{"internal/apply/apply.go"},
+	},
+	"ErrOutsideCollision": {
+		// As ErrOutsideEdited, for a file that appeared after reconcile.
+		Consumers: []string{"internal/apply/apply.go"},
+	},
 	"ErrPublishNotDurable": {
 		// Produced by Materialize's directory flush after the publish rename;
 		// HoldLock flushes its own directory and reports ErrLockNotDurable.

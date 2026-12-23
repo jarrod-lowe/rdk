@@ -160,6 +160,17 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 		}
 	}
 	for _, p := range set.outsideEntries() {
+		if err := m.recheckOutside(set, p); err != nil {
+			return &outsideFileError{path: p, err: err}
+		}
+	}
+	for _, p := range set.outsideEntries() {
+		if beforeOutsideWrite != nil {
+			beforeOutsideWrite(p)
+		}
+		if err := m.recheckOutside(set, p); err != nil {
+			return &outsideFileError{path: p, err: err}
+		}
 		if err := m.writeOutside(p, set.content[AtRepoRoot(p)], set.isExecutable(AtRepoRoot(p))); err != nil {
 			return &outsideFileError{path: p, err: err}
 		}

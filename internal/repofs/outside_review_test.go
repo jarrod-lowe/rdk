@@ -242,3 +242,51 @@ func TestMemRechecksTheLockAfterPublishingBeforeRemovals(t *testing.T) {
 		t.Error("a stale file was removed by a run that lost its lock")
 	}
 }
+
+// The file is rechecked immediately before its own write as well as up front:
+// a change in that gap (the seam) is refused, the user's bytes survive, and no
+// later file is written.
+func TestOutsideFileChangedJustBeforeItsWriteIsRefused(t *testing.T) {
+	const other = ".github/workflows/z.yml"
+	for name, tc := range map[string]struct {
+		expectPresent bool
+		hash          string
+		race          string
+		want          error
+	}{
+		"edited":  {true, manifest.Hash([]byte("old")), "mine", ErrOutsideEdited},
+		"created": {false, "", "mine", ErrOutsideCollision},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T, e outsideEnv) {
+				if tc.expectPresent {
+					e.put(wf, "old")
+				}
+				set := outsideSetOf(t, map[string]string{wf: "new", other: "z"}, wf, other)
+				set.ExpectOutside(wf, tc.expectPresent, tc.hash)
+				beforeOutsideWrite = func(n string) {
+					if n == wf {
+						e.put(wf, tc.race)
+					}
+				}
+				t.Cleanup(func() { beforeOutsideWrite = nil })
+				err := e.store.Materialize("rdk-managed", set)
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("err = %v, want %v", err, tc.want)
+				}
+				if p, _, ok := OutsideFilePath(err); !ok || p != wf {
+					t.Errorf("OutsideFilePath = %q, %v", p, ok)
+				}
+				if got, _ := e.read(wf); got != tc.race {
+					t.Errorf("user's bytes lost: %q", got)
+				}
+				if _, ok := e.read(other); ok {
+					t.Error("a later file was written")
+				}
+				if _, ok := e.read("rdk-managed/x"); ok {
+					t.Error("managed tree published")
+				}
+			})
+		})
+	}
+}

@@ -175,3 +175,48 @@ func TestOutsideConflictsAreSortedByPathAcrossKinds(t *testing.T) {
 		wantCodes(t, err, diag.CodeOutsideFileStaleEdited, diag.CodeOutsideFileEdited)
 	})
 }
+
+// A user's edit made between reconcile and the write must survive: the
+// manifest is unchanged by it, so only a recheck of the file itself, under
+// the lock, can see it.
+func TestOutsideFileChangedBetweenReconcileAndWriteIsRefused(t *testing.T) {
+	cases := map[string]struct {
+		first string // applied beforehand, if non-empty
+		race  string // the user's bytes, appearing as Materialize begins
+		code  string
+	}{
+		"edited":  {first: "name: a\n", race: "mine: edited\n", code: diag.CodeOutsideFileEdited},
+		"created": {race: "mine: created\n", code: diag.CodeOutsideFileCollision},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T, r outsideRepo) {
+				if tc.first != "" {
+					if _, err := applyWith(r, outsideSet{files: map[string]string{wfPath: tc.first}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				beforeManifest, hadManifest := r.read(manifestPath)
+				racy := r
+				racy.store = editingStore{Store: r.store, edit: func() { r.put(wfPath, tc.race) }}
+				_, err := applyWith(racy, outsideSet{files: map[string]string{wfPath: "name: b\n", otherPath: "x\n"}})
+				wantCodes(t, err, tc.code)
+				if got := diag.ExitCode(err); got != 1 {
+					t.Errorf("exit code = %d, want 1", got)
+				}
+				if !strings.Contains(textOf(err), wfPath) {
+					t.Errorf("diagnostic does not name %s: %v", wfPath, textOf(err))
+				}
+				if got, _ := r.read(wfPath); got != tc.race {
+					t.Errorf("the user's bytes were destroyed: %q", got)
+				}
+				if _, ok := r.read(otherPath); ok {
+					t.Error("another outside file was written beside the refusal")
+				}
+				if got, ok := r.read(manifestPath); got != beforeManifest || ok != hadManifest {
+					t.Error("the managed tree was published beside the refusal")
+				}
+			})
+		})
+	}
+}

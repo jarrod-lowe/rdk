@@ -121,7 +121,10 @@ type FileSet struct {
 	// published: repo-relative path to the sha256 the file must still have.
 	// afterRemovals, if set, replaces a managed file once they have all been
 	// done (see SettleAfterRemovals).
-	removals      map[string]string
+	removals map[string]string
+	// outsideExpect is, per outside file to be written, the on-disk state the
+	// plan was made against (see ExpectOutside).
+	outsideExpect map[string]outsideState
 	settleName    string
 	settleContent []byte
 
@@ -149,7 +152,7 @@ func (s *FileSet) ExpectManifest(name string, content []byte, present bool) {
 // NewFileSet returns an empty FileSet.
 func NewFileSet() *FileSet {
 	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{},
-		outsideAllowed: map[string]bool{}, removals: map[string]string{}}
+		outsideAllowed: map[string]bool{}, removals: map[string]string{}, outsideExpect: map[string]outsideState{}}
 }
 
 // Bytes adds a file from raw bytes. The constructors that build p (Managed,
@@ -414,4 +417,23 @@ func (s *FileSet) checkOutside() error {
 		}
 	}
 	return nil
+}
+
+// outsideState is what an outside file was when apply reconciled it: absent,
+// or present with this sha256 (hex).
+type outsideState struct {
+	present bool
+	hash    string
+}
+
+// ExpectOutside records the state p, an outside file to be written, had when
+// the caller reconciled it: absent (present false), or present with content
+// hashing to hash. Materialize re-reads it under the lock, before anything is
+// written, and again just before writing it, and refuses with ErrOutsideEdited
+// or ErrOutsideCollision if it changed, so an edit made after reconcile is
+// never overwritten. Content already identical to what is to be written is
+// accepted (overwriting it destroys nothing), as is a file that has vanished.
+// A path with no expectation is written without the check.
+func (s *FileSet) ExpectOutside(p string, present bool, hash string) {
+	s.outsideExpect[p] = outsideState{present: present, hash: hash}
 }

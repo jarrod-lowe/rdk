@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 )
@@ -74,6 +75,13 @@ func OutsideFileSettle(err error) bool {
 	var e *outsideFileError
 	return errors.As(err, &e) && e.settling
 }
+
+// ErrOutsideEdited and ErrOutsideCollision are why a write is refused under the
+// lock: the file was edited, or appeared, after apply reconciled it.
+var (
+	ErrOutsideEdited    = errors.New("outside file edited since it was checked")
+	ErrOutsideCollision = errors.New("outside file appeared since it was checked")
+)
 
 // errOutsideEdited is why a removal is refused: the file no longer has the
 // content rdk wrote, so it is the user's work now.
@@ -285,13 +293,81 @@ func (s *osStore) settleManifest(managedDir, name string, data []byte) error {
 // Materialize. Writes come first, before the managed tree is published;
 // removals after. See DD-14's note on ordering.
 func (s *osStore) writeOutsideFiles(set *FileSet) error {
+	// Every expectation is checked before the first write, so a file changed
+	// since reconcile aborts the apply before it has touched any other.
 	for _, p := range set.outsideEntries() {
+		if err := s.recheckOutside(set, p); err != nil {
+			return &outsideFileError{path: p, err: err}
+		}
+	}
+	for _, p := range set.outsideEntries() {
+		if beforeOutsideWrite != nil {
+			beforeOutsideWrite(p)
+		}
+		// Again, immediately before the write, narrowing the window to the
+		// read and the rename.
+		if err := s.recheckOutside(set, p); err != nil {
+			return &outsideFileError{path: p, err: err}
+		}
 		mode := modeFor(set.isExecutable(AtRepoRoot(p)))
 		if err := s.writeOutside(p, set.content[AtRepoRoot(p)], mode); err != nil {
 			return &outsideFileError{path: p, err: err}
 		}
 	}
 	return nil
+}
+
+// recheckOutside refuses to overwrite p if it is not in the state the plan
+// expected. Not a regular file is left for writeOutside to refuse.
+func (s *osStore) recheckOutside(set *FileSet, p string) error {
+	want, ok := set.outsideExpect[p]
+	if !ok {
+		return nil
+	}
+	if dir := path.Dir(p); dir != "." {
+		if err := s.checkPathComponents(dir); err != nil {
+			return err
+		}
+	}
+	info, err := s.root.Lstat(p)
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+		return checkOutsideState(p, want, nil, false, set.content[AtRepoRoot(p)])
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	b, err := s.root.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	return checkOutsideState(p, want, b, true, set.content[AtRepoRoot(p)])
+}
+
+// checkOutsideState compares what is on disk with what the plan expected.
+func checkOutsideState(p string, want outsideState, b []byte, present bool, planned []byte) error {
+	if !present || bytes.Equal(b, planned) {
+		return nil
+	}
+	if !want.present {
+		return fmt.Errorf("%w: %s appeared after rdk checked it", ErrOutsideCollision, p)
+	}
+	if manifest.Hash(b) != want.hash {
+		return fmt.Errorf("%w: %s changed after rdk checked it", ErrOutsideEdited, p)
+	}
+	return nil
+}
+
+// mem version of recheckOutside.
+func (m *Mem) recheckOutside(set *FileSet, p string) error {
+	want, ok := set.outsideExpect[p]
+	if !ok {
+		return nil
+	}
+	b, present := m.files[p]
+	return checkOutsideState(p, want, b, present, set.content[AtRepoRoot(p)])
 }
 
 func (s *osStore) removeOutsideFiles(managedDir string, set *FileSet) error {

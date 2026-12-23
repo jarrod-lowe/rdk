@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -231,7 +232,24 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 				Hint:    "nothing was written; this apply planned against a manifest that is no longer the current one. Re-run rdk apply",
 			})
 		}
-		if _, _, ok := repofs.OutsideFilePath(err); ok {
+		if p, _, ok := repofs.OutsideFilePath(err); ok {
+			// Changed after reconcile: the same conflicts, found later, under
+			// the lock, and before the managed tree was touched.
+			kind := manifest.Kind(-1)
+			switch {
+			case errors.Is(err, repofs.ErrOutsideEdited):
+				kind = manifest.Edited
+			case errors.Is(err, repofs.ErrOutsideCollision):
+				kind = manifest.Collision
+			}
+			if kind >= 0 {
+				var errs []error
+				for _, d := range outsideDiagnostics([]manifest.Conflict{{Path: p, Kind: kind}}, outside) {
+					d.Hint += "; it changed while this apply was running, so nothing further was written and " + ManagedDir + "/ was not changed"
+					errs = append(errs, diag.New(d))
+				}
+				return Result{}, errors.Join(errs...)
+			}
 			return Result{}, outsideFileFailure(err)
 		}
 		if seedPath, ok := repofs.SeedPath(err); ok {

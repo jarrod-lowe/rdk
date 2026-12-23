@@ -897,6 +897,12 @@ deletion (an edited one is refused as usual) rather than orphaning a file rdk
 owns; after 3, nothing is pending. A deletion whose file no longer has the
 content rdk wrote is refused by the Store under the lock, so an edit made
 after reconcile is never destroyed.
+The writes are guarded the same way: reconcile records each file's state
+(absent, or the hash it had), and under the lock, before any file is written
+and again immediately before each one, the Store re-reads it. A file edited
+since (`outside-file-edited`) or created since (`outside-file-collision`) is
+refused, before the managed tree is touched; a file now holding exactly the
+content to be written, or one that has vanished, is not a conflict.
 
 *What the manifest is trusted for.* The manifest is a file in the working tree,
 so it is input, not authority: a hand edit, a merge or a malicious pull request
