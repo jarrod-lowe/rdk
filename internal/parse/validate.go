@@ -59,6 +59,15 @@ func ValidateSettings(file, prefix string, fields []schema.Field, doc map[string
 	return checkFields(file, prefix, "this connection", fields, doc, "")
 }
 
+// ValidateDocument checks a decoded document that is not a definition (a
+// deployment file) against fields, with exactly the rules kind fields get, and
+// returns it normalised with defaults applied. subject names what owns the
+// fields in messages ("a deployment file"). The input is not modified. The
+// returned error is a *diag.Error.
+func ValidateDocument(file, subject string, fields []schema.Field, doc map[string]any) (map[string]any, error) {
+	return checkFields(file, "", subject, fields, doc, "")
+}
+
 // checkFields is the per-field validation shared by definitions and
 // connection settings. subject names what owns the fields in messages; skip
 // is a key to ignore (a definition's "kind", which is not a schema field).
@@ -174,6 +183,12 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				return nil, err
 			}
 			attrs[orig] = items
+		case schema.MapType:
+			entries, err := checkMap(file, f, v)
+			if err != nil {
+				return nil, err
+			}
+			attrs[orig] = entries
 		default:
 			return nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeInternal,
@@ -260,6 +275,79 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 			seen[key] = i
 		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// checkMap validates a MapType value: a mapping whose keys follow the
+// resource-name rule and whose every value follows the field's Item rules (a
+// string, or an object checked field by field). Entries are named by their
+// dotted path (environments.dev.region). Keys are visited in sorted order, so
+// identical input always reports the same first problem. A map that declares
+// no usable Item is the kind's mistake, reported as internal.
+func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldNotObject,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q must be a mapping, got %s", f.Name, yamlType(v)),
+			Hint:    "example: " + f.Example,
+		})
+	}
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.ObjectType) {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("map field %q has no usable item description", f.Name),
+			Hint:    "this is an rdk bug: report it",
+		})
+	}
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(map[string]any, len(m))
+	for _, key := range keys {
+		it := *f.Item
+		it.Name = f.Name + "." + key
+		if it.Example == "" {
+			it.Example = f.Example
+		}
+		if !identifierPattern.MatchString(key) {
+			return nil, diag.New(diag.Diagnostic{
+				Code:    diag.CodeFieldNotIdentifier,
+				File:    file,
+				Field:   it.Name,
+				Summary: fmt.Sprintf("the name %q in field %q must be a resource name", key, f.Name),
+				Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. " + nameExample(key, 0),
+			})
+		}
+		if it.Type == schema.ObjectType {
+			obj, ok := m[key].(map[string]any)
+			if !ok {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeFieldNotObject,
+					File:    file,
+					Field:   it.Name,
+					Summary: fmt.Sprintf("field %q must be a mapping, got %s", it.Name, yamlType(m[key])),
+					Hint:    "example: " + it.Example,
+				})
+			}
+			nested, err := checkFields(file, it.Name, fmt.Sprintf("field %q", it.Name), it.Fields, obj, "")
+			if err != nil {
+				return nil, err
+			}
+			out[key] = nested
+			continue
+		}
+		if err := checkString(file, it, m[key]); err != nil {
+			return nil, err
+		}
+		out[key] = m[key]
 	}
 	return out, nil
 }

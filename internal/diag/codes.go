@@ -103,6 +103,14 @@ const (
 	CodeOutsideFileRemoved          = "outside-file-removed"
 	CodeManifestUnreadable          = "manifest-unreadable"
 	CodeManagedDirChanged           = "managed-dir-changed"
+
+	CodeDeploymentPathBad            = "deployment-path-bad"
+	CodeDeploymentPathCase           = "deployment-path-case"
+	CodeDeploymentHostUnsupported    = "deployment-host-unsupported"
+	CodeDeploymentAccountMissing     = "deployment-account-missing"
+	CodeDeploymentAccountUnused      = "deployment-account-unused"
+	CodeDeploymentEnvironmentMissing = "deployment-environment-missing"
+	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -135,6 +143,9 @@ var all = []string{
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
+	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
+	CodeDeploymentAccountMissing, CodeDeploymentAccountUnused,
+	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

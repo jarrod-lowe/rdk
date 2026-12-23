@@ -1,0 +1,86 @@
+package deployment
+
+import (
+	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+// idPattern is a GitHub numeric id: digits, no leading zero (YAML would have
+// dropped it, and GitHub's ids have none).
+const idPattern = `^[1-9][0-9]{0,19}$`
+
+// The region and reviewer rules are today's, from the environment kind. Task 9
+// of the plan removes the environment kind's copies.
+const (
+	regionPattern   = `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`
+	reviewerPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
+)
+
+// Schema returns the deployment file's field metadata. Like a kind's, it is
+// described (DD-13) so an authoring aid can project it.
+func Schema() schema.Kind {
+	return schema.Kind{
+		Name:        "deployment",
+		Description: "Where one deployment of the shared definitions runs: the repository's ids, the AWS account numbers, each environment's region and reviewers, and the state bucket's prefix. One file per repository, at rdk/deployments/<host>/<owner>/<repo>.yaml; the path says which repository, so the file does not repeat it.",
+		Fields: []schema.Field{
+			{Name: "github", Type: schema.ObjectType, Required: true,
+				Description: "The repository's GitHub ids, which its immutable OIDC subjects name. rdk init fills them in when it can.",
+				Example:     `{ repository_id: "1508062318", owner_id: "41766555" }`,
+				Fields: []schema.Field{
+					{Name: "repository_id", Type: schema.StringType, Required: true, RejectNumber: true,
+						Pattern:     idPattern,
+						PatternHint: "GitHub's numeric repository id, written in quotes",
+						Description: "GitHub's numeric id of the repository, in quotes. GitHub's immutable OIDC subjects name the repository and its owner by id as well as by name, and the deployment roles trust exactly that form. Look it up with: gh api repos/<owner>/<name> --jq .id.",
+						Example:     `"1508062318"`},
+					{Name: "owner_id", Type: schema.StringType, Required: true, RejectNumber: true,
+						Pattern:     idPattern,
+						PatternHint: "GitHub's numeric owner id, written in quotes",
+						Description: "GitHub's numeric id of the repository's owner (the user or organisation), in quotes, for the same immutable OIDC subjects. Look it up with: gh api repos/<owner>/<name> --jq .owner.id.",
+						Example:     `"41766555"`},
+				}},
+			{Name: "aws", Type: schema.ObjectType,
+				Description: "This deployment's AWS settings. Every setting has a default or may be empty, so the block can be left out.",
+				Example:     `{ state_prefix: rdk-terraform-state, accounts: { workloads-dev: "111111111111" } }`,
+				Fields: []schema.Field{
+					{Name: "state_prefix", Type: schema.IdentifierType, Default: config.DefaultStatePrefix,
+						Description: "The start of the state bucket's name, a resource name. The bucket is <prefix>-<account>-<region>-an, which must fit in 63 characters, so a longer prefix may not fit in every region.",
+						Example:     "rdk-terraform-state"},
+					{Name: "state_profile", Type: schema.StringType, Choices: []string{config.DefaultStateProfile}, Default: config.DefaultStateProfile,
+						Description: "How the state bucket is configured. standard is versioned and encrypted with public access blocked, and expires old versions after 90 days; it is the only choice so far.",
+						Example:     "standard"},
+					{Name: "accounts", Type: schema.MapType,
+						Description: "The 12-digit AWS account number of each account name that an environment definition uses (its account field). The file must give a number for every account name in use, and no others. Two names may share a number.",
+						Example:     `{ workloads-dev: "111111111111", workloads-prod: "111111111112" }`,
+						Item: &schema.Field{Type: schema.StringType, Required: true, RejectNumber: true,
+							Pattern:     `^[0-9]{12}$`,
+							PatternHint: "exactly 12 digits, written in quotes",
+							Description: "An AWS account number, in quotes so YAML keeps leading zeros. The provider refuses to apply an environment to any other account.",
+							Example:     `"123456789012"`}},
+				}},
+			{Name: "environments", Type: schema.MapType,
+				Description: "The data of each environment, by environment name. The file must have an entry for every environment defined, and no others.",
+				Example:     "{ dev: { region: ap-southeast-2 }, prod: { region: ap-southeast-2, reviewers: [alice] } }",
+				Item: &schema.Field{Type: schema.ObjectType,
+					Description: "One environment's region and reviewers.",
+					Example:     "{ region: ap-southeast-2, reviewers: [alice] }",
+					Fields: []schema.Field{
+						{Name: "region", Type: schema.StringType, Required: true,
+							Pattern:     regionPattern,
+							PatternHint: "an AWS region code such as ap-southeast-2",
+							Description: "The AWS region code this environment deploys to. Checked by shape rather than against a list, so new regions work without an rdk release. Each deployment chooses its own.",
+							Example:     "ap-southeast-2"},
+						// The pattern is a GitHub user (alphanumerics with
+						// single hyphens) or org/team-slug.
+						{Name: "reviewers", Type: schema.ListType, Unique: true, UniqueFold: true, MaxItems: environment.MaxReviewers,
+							Item: &schema.Field{Type: schema.StringType, Required: true, RejectNumber: true,
+								Pattern:     reviewerPattern,
+								PatternHint: "a GitHub user, or an organisation and team joined by a slash",
+								Description: "A GitHub user or org/team that must approve a deployment to this environment.",
+								Example:     "acme-org/platform"},
+							Description: "Who must approve a deployment to this environment: GitHub users, or teams written org/team. Takes effect only on production environments; at most 6, GitHub's limit; no repeats (case is ignored, as GitHub's names are).",
+							Example:     "[acme-org/platform]"},
+					}}},
+		},
+	}
+}

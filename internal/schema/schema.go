@@ -44,6 +44,16 @@ const (
 	// The parsed value is a []string. Diagnostics name an item as
 	// reviewers[1].
 	ListType FieldType = "list"
+
+	// MapType is a mapping from names to values that all follow Field.Item's
+	// rules: a value that is a string (StringType, IdentifierType) or an
+	// object (ObjectType, described by Item.Fields). The keys are free, so they
+	// are not fields; each must follow the resource-name rule. It exists for
+	// data keyed by a name the author chooses, such as the accounts of a
+	// deployment file. The parsed value is a map[string]any holding strings or
+	// map[string]any. Diagnostics name an entry by its dotted path
+	// (environments.dev.region). An absent map stays absent.
+	MapType FieldType = "map"
 )
 
 // TypeRef is the parsed form of a TypeRefType field. Exactly one member is
@@ -100,8 +110,10 @@ type Field struct {
 	// types, and a registry test rejects it on them.
 	Fields []Field
 
-	// Item describes each element of a ListType field (its Type, Pattern,
-	// Choices and so on; its Name is ignored). Nil on a list is a kind bug.
+	// Item describes each element of a ListType field, and each value of a
+	// MapType field (its Type, Pattern, Choices and so on; its Name is
+	// ignored; an ObjectType item's Fields describe the value's settings). Nil
+	// on a list or a map is a kind bug.
 	Item *Field
 
 	// Unique, on a ListType field, rejects a value that appears twice.

@@ -1,0 +1,204 @@
+package deployment
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+)
+
+const goodFile = `github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  state_prefix: my-state
+  accounts:
+    workloads-dev: "111111111111"
+    workloads-prod: "111111111112"
+environments:
+  dev: {region: ap-southeast-2}
+  prod: {region: us-east-1, reviewers: [alice, acme-org/platform]}
+`
+
+const minimalFile = `github:
+  repository_id: "1"
+  owner_id: "2"
+`
+
+func memWith(t *testing.T, files map[string]string) repofs.Store {
+	t.Helper()
+	m := repofs.NewMem()
+	for name, body := range files {
+		if err := m.Seed("rdk/deployments/"+name, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
+}
+
+const dir = "rdk/deployments"
+
+func TestLoadParsesAFile(t *testing.T) {
+	files, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": goodFile}), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []File{{
+		Path:         Path{"github.com", "acme", "app"},
+		File:         "rdk/deployments/github.com/acme/app.yaml",
+		RepositoryID: "1508062318",
+		OwnerID:      "41766555",
+		StatePrefix:  "my-state",
+		StateProfile: "standard",
+		Accounts:     map[string]string{"workloads-dev": "111111111111", "workloads-prod": "111111111112"},
+		Environments: map[string]Environment{
+			"dev":  {Region: "ap-southeast-2", Reviewers: []string{}},
+			"prod": {Region: "us-east-1", Reviewers: []string{"alice", "acme-org/platform"}},
+		},
+	}}
+	if !reflect.DeepEqual(files, want) {
+		t.Errorf("files = %#v\nwant    %#v", files, want)
+	}
+}
+
+func TestLoadAppliesDefaultsAndAllowsEmptyMaps(t *testing.T) {
+	files, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": minimalFile}), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("files = %v, want one", files)
+	}
+	f := files[0]
+	if f.StatePrefix != "rdk-terraform-state" || f.StateProfile != "standard" {
+		t.Errorf("defaults = %q / %q", f.StatePrefix, f.StateProfile)
+	}
+	if f.Accounts == nil || len(f.Accounts) != 0 || f.Environments == nil || len(f.Environments) != 0 {
+		t.Errorf("maps must be empty and non-nil: %#v / %#v", f.Accounts, f.Environments)
+	}
+}
+
+func TestLoadWithNoDirectoryOrNoFilesIsEmpty(t *testing.T) {
+	for name, store := range map[string]repofs.Store{
+		"no directory": repofs.NewMem(),
+		"other files":  memWith(t, nil),
+	} {
+		files, err := Load(store, dir)
+		if err != nil || len(files) != 0 {
+			t.Errorf("%s: files = %v, err = %v", name, files, err)
+		}
+	}
+}
+
+func TestLoadRejectsBadPathsNamingTheFile(t *testing.T) {
+	cases := map[string]string{
+		"github.com/acme/app.yml":      diag.CodeDeploymentPathBad,
+		"stray.yaml":                   diag.CodeDeploymentPathBad,
+		"github.com/acme/sub/app.yaml": diag.CodeDeploymentPathBad,
+		"gitlab.com/acme/app.yaml":     diag.CodeDeploymentHostUnsupported,
+	}
+	for rel, code := range cases {
+		_, err := Load(memWith(t, map[string]string{rel: minimalFile}), dir)
+		if err == nil {
+			t.Errorf("%s accepted", rel)
+			continue
+		}
+		d := diagOf(t, err)
+		if d.Code != code || d.File != dir+"/"+rel {
+			t.Errorf("%s: code/file = %q/%q, want %q/%q", rel, d.Code, d.File, code, dir+"/"+rel)
+		}
+	}
+}
+
+func TestLoadFieldRules(t *testing.T) {
+	cases := []struct{ name, body, code, field string }{
+		{"missing github", "aws: {}\n", diag.CodeMissingField, "github"},
+		{"missing repository_id", "github: {owner_id: \"2\"}\n", diag.CodeMissingField, "github.repository_id"},
+		{"missing owner_id", "github: {repository_id: \"2\"}\n", diag.CodeMissingField, "github.owner_id"},
+		{"unquoted id", "github: {repository_id: 15, owner_id: \"2\"}\n", diag.CodeNumberNotString, "github.repository_id"},
+		{"leading zero id", "github: {repository_id: \"015\", owner_id: \"2\"}\n", diag.CodeFieldBadFormat, "github.repository_id"},
+		{"non-digit id", "github: {repository_id: \"1\", owner_id: \"x\"}\n", diag.CodeFieldBadFormat, "github.owner_id"},
+		{"unknown top-level key", minimalFile + "gihub: {}\n", diag.CodeUnknownField, "gihub"},
+		{"unknown github key", "github: {repository_id: \"1\", owner_id: \"2\", repo: x}\n", diag.CodeUnknownField, "github.repo"},
+		{"bad state prefix", minimalFile + "aws: {state_prefix: Bad_Prefix}\n", diag.CodeFieldNotIdentifier, "aws.state_prefix"},
+		{"bad state profile", minimalFile + "aws: {state_profile: premium}\n", diag.CodeFieldNotInChoices, "aws.state_profile"},
+		{"unquoted account", minimalFile + "aws: {accounts: {dev: 111111111111}}\n", diag.CodeNumberNotString, "aws.accounts.dev"},
+		{"short account", minimalFile + "aws: {accounts: {dev: \"1111\"}}\n", diag.CodeFieldBadFormat, "aws.accounts.dev"},
+		{"bad account name", minimalFile + "aws: {accounts: {Dev: \"111111111111\"}}\n", diag.CodeFieldNotIdentifier, "aws.accounts.Dev"},
+		{"missing region", minimalFile + "environments: {dev: {}}\n", diag.CodeMissingField, "environments.dev.region"},
+		{"bad region", minimalFile + "environments: {dev: {region: Sydney}}\n", diag.CodeFieldBadFormat, "environments.dev.region"},
+		{"bad environment name", minimalFile + "environments: {Dev: {region: ap-southeast-2}}\n", diag.CodeFieldNotIdentifier, "environments.Dev"},
+		{"unknown environment key", minimalFile + "environments: {dev: {region: ap-southeast-2, account: x}}\n", diag.CodeUnknownField, "environments.dev.account"},
+		{"bad reviewer", minimalFile + "environments: {dev: {region: ap-southeast-2, reviewers: [\"bad name\"]}}\n", diag.CodeFieldBadFormat, "environments.dev.reviewers[0]"},
+		{"repeated reviewer", minimalFile + "environments: {dev: {region: ap-southeast-2, reviewers: [a, A]}}\n", diag.CodeListDuplicate, "environments.dev.reviewers[1]"},
+		{"too many reviewers", minimalFile + "environments: {dev: {region: ap-southeast-2, reviewers: [a, b, c, d, e, f, g]}}\n", diag.CodeListTooLong, "environments.dev.reviewers"},
+		{"empty file", "", diag.CodeEmptyFile, ""},
+		{"two documents", minimalFile + "---\n" + minimalFile, diag.CodeMultiDocument, ""},
+		{"invalid yaml", "github: [\n", diag.CodeInvalidYAML, ""},
+	}
+	const rel = "github.com/acme/app.yaml"
+	for _, c := range cases {
+		_, err := Load(memWith(t, map[string]string{rel: c.body}), dir)
+		if err == nil {
+			t.Errorf("%s: accepted", c.name)
+			continue
+		}
+		d := diagOf(t, err)
+		if d.Code != c.code || d.Field != c.field || d.File != dir+"/"+rel {
+			t.Errorf("%s: code/field/file = %q/%q/%q, want %q/%q/%q (%s)", c.name, d.Code, d.Field, d.File, c.code, c.field, dir+"/"+rel, d.Summary)
+		}
+	}
+}
+
+func TestLoadSortsByPathAndIgnoresMapOrder(t *testing.T) {
+	files, err := Load(memWith(t, map[string]string{
+		"github.com/zed/z.yaml":  minimalFile,
+		"github.com/acme/b.yaml": minimalFile,
+		"github.com/acme/a.yaml": minimalFile,
+		"github.com/Zeta/q.yaml": minimalFile,
+	}), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Path.String())
+	}
+	want := []string{"github.com/Zeta/q", "github.com/acme/a", "github.com/acme/b", "github.com/zed/z"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
+	}
+}
+
+// A case-insensitive file system cannot hold both, and only one can match
+// GitHub's capitalisation; the file named is the later one in path order.
+func TestLoadRefusesPathsThatDifferOnlyByCase(t *testing.T) {
+	_, err := Load(memWith(t, map[string]string{
+		"github.com/Acme/App.yaml": minimalFile,
+		"github.com/acme/app.yaml": minimalFile,
+	}), dir)
+	d := diagOf(t, err)
+	if d.Code != diag.CodeDeploymentPathCase {
+		t.Fatalf("code = %q", d.Code)
+	}
+	if d.File != dir+"/github.com/acme/app.yaml" || !strings.Contains(d.Summary, dir+"/github.com/Acme/App.yaml") {
+		t.Errorf("file/summary = %q / %q: want the later path named, and the earlier in the summary", d.File, d.Summary)
+	}
+}
+
+func TestLoadIsIndependentOfInsertionOrder(t *testing.T) {
+	a := map[string]string{"github.com/b/x.yaml": goodFile, "github.com/a/x.yaml": minimalFile}
+	one, err1 := Load(memWith(t, a), dir)
+	m := repofs.NewMem()
+	for _, rel := range []string{"github.com/a/x.yaml", "github.com/b/x.yaml"} {
+		if err := m.Seed(dir+"/"+rel, []byte(a[rel])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	two, err2 := Load(m, dir)
+	if err1 != nil || err2 != nil || !reflect.DeepEqual(one, two) {
+		t.Errorf("order dependent: %v %v", err1, err2)
+	}
+}

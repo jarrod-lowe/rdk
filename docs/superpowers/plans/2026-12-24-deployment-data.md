@@ -143,13 +143,13 @@ The user agreed every proposal below, with one change: scripts do not parse
 
 ## Task 1: The deployment file
 
-- [ ] **Step 1:** Read the spec's "The path includes the host", "The deployment
+- [x] **Step 1:** Read the spec's "The path includes the host", "The deployment
       file" and "Migration"; `internal/schema` (fields, `RejectNumber`,
       patterns, nested objects, maps if any); `internal/parse/validate.go` (how
       a document is checked against fields, and what is exported);
       `config.ValidID`, `config.ValidRepository`, `environment.MaxReviewers` and
       the reviewers pattern.
-- [ ] **Step 2:** `internal/deployment`: `ParsePath(rel string) (Path, error)`
+- [x] **Step 2:** `internal/deployment`: `ParsePath(rel string) (Path, error)`
       for a path under `rdk/deployments/`: `<host>/<owner>/<repo>.yaml`,
       lowercase host of DNS labels (no port, no scheme), owner and name by
       GitHub's rules (reuse the config's rule, moved here in Task 9 or shared
@@ -157,7 +157,7 @@ The user agreed every proposal below, with one change: scripts do not parse
       `github.com` is `deployment-host-unsupported` (see Before Task 1).
       Anything else under `rdk/deployments/` (a stray file, the wrong depth, a
       `.yml`) is `deployment-path-bad`, naming the expected shape.
-- [ ] **Step 3:** The file's schema, through `internal/schema` so it is
+- [x] **Step 3:** The file's schema, through `internal/schema` so it is
       described and projectable like a kind's (DD-13): `github.repository_id`,
       `github.owner_id` (required, digits in quotes); `aws.state_prefix`
       (optional, default `rdk-terraform-state`, resource-name rule),
@@ -168,22 +168,30 @@ The user agreed every proposal below, with one change: scripts do not parse
       If `internal/schema` has no map-of-objects field, add the smallest generic
       support, tested. Unknown keys are `unknown-field` with suggestions, as for
       definitions.
-- [ ] **Step 4:** `Load(store, dir) ([]File, error)` reads every file under
+- [x] **Step 4:** `Load(store, dir) ([]File, error)` reads every file under
       `rdk/deployments/`, sorted by path; two paths equal when case is ignored
       are `deployment-path-case` (a case-insensitive file system cannot hold
       both, and only one can match GitHub's capitalisation).
-- [ ] **Step 5:** `Check(file, view) []diag.Diagnostic` against a definitions
+- [x] **Step 5:** `Check(file, view) []diag.Diagnostic` against a definitions
       view (environment names, types, and the account name each uses):
       `deployment-account-missing`, `deployment-account-unused`,
       `deployment-environment-missing`, `deployment-environment-unknown`, each
       naming the file and the key. Not wired into apply yet.
-- [ ] **Step 6:** Tests: every path shape (good, wrong depth, port, uppercase
+- [x] **Step 6:** Tests: every path shape (good, wrong depth, port, uppercase
       host, `.yml`, another host, owner and name edge cases from `config`'s
       tests); every field's rules; missing and unused entries; case-fold
       duplicates; order independence of `Load`. New codes in `codes.go` and
       `docs/errors.md`.
-- [ ] **Step 7:** gates; commit
+- [x] **Step 7:** gates; commit
       `feat(deployment): the deployment file's path, schema and checks`.
+
+Done notes: `internal/schema` had no map field, so Task 1 added `MapType`
+(string or object values, resource-name keys; `Item` describes the values) and
+`parse.ValidateDocument`, tested in `internal/parse/map_test.go`. The region
+and reviewer rules are copied into `internal/deployment` for now (Task 9
+removes the environment kind's copies); the repository rule and the state
+defaults are shared with `config`. `Check` takes a `View` of environment names
+and account names.
 
 Golden changes: none.
 
