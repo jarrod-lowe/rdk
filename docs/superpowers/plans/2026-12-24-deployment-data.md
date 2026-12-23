@@ -1,0 +1,488 @@
+# Deployment Data Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Per-deployment data (repository identity and ids, account numbers,
+regions, reviewers, state prefix) moves out of the definitions into committed
+deployment files, `rdk/deployments/<host>/<owner>/<repo>.yaml`. `rdk apply`
+validates every one and generates one JSON file per deployment,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`; everything else it
+generates is data-free. The pipeline, `bootstrap.sh` and `github.sh` choose the
+deployment for the repository they run in, and fail without one. Someone running
+their own copy from their own GitHub account adds their own file, merges from
+upstream without conflicts, and passes the drift check.
+
+**Architecture:** A new `internal/deployment` package owns the file's path
+rules, schema, parsing and its checks against the definitions, and produces a
+resolved `deployment.Deployment` per file. Generation takes the data-free
+definitions plus a list of deployments. To keep every commit building, the
+consumers are moved onto that model first, fed by a temporary adapter that
+builds one deployment from today's `config.yaml` and environment fields (Task
+2); each consumer then becomes data-free and reads the JSON (Tasks 3 to 8); Task
+9 replaces the adapter with the real files, removes the old fields and adds the
+"moved" errors. The adapter never ships: it is deleted in the same PR it is
+added in.
+
+**Tech Stack:** Go 1.26, bash (shellcheck-clean) with `jq`, GitHub Actions YAML,
+Terraform 1.17 with the S3 backend, CloudFormation, the AWS CLI and the `gh` CLI
+in the generated scripts.
+
+**Design spec:** `docs/superpowers/specs/2026-12-24-deployment-data-design.md`
+(all of its Decisions, and its Still open list). **Decisions:** DD-1, DD-14,
+DD-15, DD-11 step 4; `docs/superpowers/specs/2026-12-22-deployment-design.md`
+for what exists today.
+
+**Standing rules for implementers:** test first, showing each behavioural
+failure; no panics (failures are bubbled errors or diagnostics with controlled
+exit codes); no mutable package-level test seams; every new diagnostic code in
+`internal/diag/codes.go` (`all`, `IsWarning` where a warning) and
+`docs/errors.md`, and every retired code removed from both; every new field has
+a description and an example; output deterministic and independent of definition
+and deployment file order (extend `order_test.go`); golden files are updated
+only after reading the diff, and each task lists the golden changes it expects
+(anything else is a bug to explain before committing); generated scripts are
+bash with `set -euo pipefail`, shellcheck-clean, with no construct that hides a
+failed command from `set -e`, and are tested against fake `aws`, `gh`, `git` and
+`terraform`; IAM policies in CloudFormation are policy documents in the
+template, and in Terraform `aws_iam_policy_document`, never assembled strings or
+`jsonencode`; third-party actions pinned to a full commit SHA with the version
+in a comment; workflow permissions least-privilege per job; a remote URL is
+never printed (it may hold credentials); no secrets or credentials in generated
+files or output; British English; do not touch files you did not change; stage
+only your own files, by name; each commit ends with the session's
+`Co-Authored-By` and `Claude-Session` trailers; if `git commit` fails on
+signing, stop and report with the files staged.
+
+**Gates (every task):** `gofmt -l .` empty, `go vet ./...`, `go build ./...`,
+`go test -race ./...` with shellcheck, actionlint (v1.7.12), cfn-lint (1.64.0),
+jq and OpenTofu or Terraform installed so their tests run rather than skip;
+`npx --yes markdownlint-cli2` and `npx --yes cspell@10 lint --no-progress` on
+changed Markdown.
+
+**Reviews:** an Opus review of the task's diff after Tasks 4, 7 and 9 (and of
+the whole branch before the PR), against the spec and these rules; fix what it
+finds before the next task. Tasks marked **security** change what decides which
+role is assumed, a trust policy's inputs, or the bucket policy's inputs: their
+review also checks, line by line, that no repository other than the deployment's
+own can reach the roles, and that a missing or malformed deployment fails
+closed.
+
+---
+
+## Before Task 1: confirm the open points
+
+The spec's Still open list must be answered with the user before the tasks that
+depend on it. The proposals below are what the tasks assume; record each answer
+in the spec (moving it from Still open into Decisions) and adjust the tasks if
+an answer differs.
+
+- **`state.profile`** (Tasks 1, 9): `aws.state_profile` in the deployment file,
+  optional, default `standard`.
+- **Global names** (Task 6): the account comes from a Terraform variable filled
+  from the JSON; names hold the placeholder `{account}`, which the root
+  replaces.
+- **Checks that need data** (Tasks 2, 6): state prefix room, ARN partition, and
+  clashes keyed by real numbers run per deployment file in `rdk apply`.
+- **Two account names, one number** (Tasks 6, 7): allowed; per-deployment name
+  checks use the numbers; `bootstrap.sh` notes when another account name shares
+  its number.
+- **Stack parameter files** (Task 7): move into the JSON; `bootstrap.sh` writes
+  them to a temporary directory; the bootstrap check compares with the JSON;
+  `roles.yaml` and `account.yaml` unchanged.
+- **Per-account README** (Task 7): account names, commands with placeholders,
+  and a pointer to `rdk-managed/deployments/`.
+- **Hosts other than github.com** (Task 1): refused by `rdk apply` with
+  `deployment-host-unsupported` until supported.
+- **Reading `origin` in scripts** (Tasks 7, 8): a generated bash function
+  mirroring `gitremote`'s forms, tested against the same cases.
+- **Capitalisation** (Tasks 1, 9): `rdk apply` refuses paths that differ only by
+  case; a case-only match with `origin` warns.
+- **`origin` in `rdk apply`** (Task 9): warning `deployment-missing-for-origin`
+  when `origin` is a recognised repository with no file.
+- **Hooks' environment** (Task 4): add `RDK_ACCOUNT_NAME`; `RDK_ACCOUNT` stays
+  the number.
+
+## File map
+
+- `internal/deployment/` (new): path rules, schema, parse, checks, `Deployment`
+  model, JSON document.
+- `internal/parse/parse.go`: `rdk/deployments/` is not a definitions
+  subdirectory (Task 9).
+- `internal/kind/config/config.go`: loses `repository`, the ids and `state`;
+  moved errors (Task 9).
+- `internal/kind/environment/environment.go`: `account` becomes an account name;
+  loses `region`, `reviewers`; moved errors (Task 9).
+- `internal/naming/`: namespaces keyed by account name; global names use the
+  `{account}` placeholder (Task 6).
+- `internal/apply/environments.go`, `apply.go`, `names.go`: load and check
+  deployment files; per-deployment checks; origin warning (Tasks 2, 6, 9).
+- `internal/generate/generate.go`, `tfjson.go`, `readme.go`: take deployments;
+  per-deployment JSON; data-free backend, variables, provider, README (Tasks 2,
+  3, 5, 6).
+- `internal/pipeline/pipeline.go`, `static/`: `environments.json` data-free;
+  scripts read the selected JSON; check job's notice (Tasks 4, 5, 10).
+- `internal/bootstrap/`: directories by account name; parameters from the JSON;
+  `bootstrap.sh` and `github.sh` select a deployment (Tasks 7, 8).
+- `internal/gitremote/`: returns the host with owner and name (Task 9).
+- `internal/initialize/`: seed config without repository lines; writes the
+  deployment file (Tasks 9, 11).
+- `internal/diag/codes.go`, `docs/errors.md`: new and retired codes, per task.
+- `testdata/golden/{bootstrap,environments,pipeline}/`: deployment files and
+  generated JSON.
+- `order_test.go`, `golden_test.go`, `pipeline_golden_test.go`: deployment order
+  independence; a fork-style second file.
+- `docs/design-decisions.md`, specs, `docs/backlog.md`: Task 12 updates them.
+
+---
+
+## Task 1: The deployment file
+
+- [ ] **Step 1:** Read the spec's "The path includes the host", "The deployment
+      file" and "Migration"; `internal/schema` (fields, `RejectNumber`,
+      patterns, nested objects, maps if any); `internal/parse/validate.go` (how
+      a document is checked against fields, and what is exported);
+      `config.ValidID`, `config.ValidRepository`, `environment.MaxReviewers` and
+      the reviewers pattern.
+- [ ] **Step 2:** `internal/deployment`: `ParsePath(rel string) (Path, error)`
+      for a path under `rdk/deployments/`: `<host>/<owner>/<repo>.yaml`,
+      lowercase host of DNS labels (no port, no scheme), owner and name by
+      GitHub's rules (reuse the config's rule, moved here in Task 9 or shared
+      now), exactly one owner level for a GitHub host. A host other than
+      `github.com` is `deployment-host-unsupported` (see Before Task 1).
+      Anything else under `rdk/deployments/` (a stray file, the wrong depth, a
+      `.yml`) is `deployment-path-bad`, naming the expected shape.
+- [ ] **Step 3:** The file's schema, through `internal/schema` so it is
+      described and projectable like a kind's (DD-13): `github.repository_id`,
+      `github.owner_id` (required, digits in quotes); `aws.state_prefix`
+      (optional, default `rdk-terraform-state`, resource-name rule),
+      `aws.state_profile` (optional, choices `standard`); `aws.accounts` (map of
+      account name, a resource name, to a 12-digit number in quotes);
+      `environments` (map of environment name to `{region, reviewers}`, `region`
+      required with today's pattern, `reviewers` today's item rule and limit).
+      If `internal/schema` has no map-of-objects field, add the smallest generic
+      support, tested. Unknown keys are `unknown-field` with suggestions, as for
+      definitions.
+- [ ] **Step 4:** `Load(store, dir) ([]File, error)` reads every file under
+      `rdk/deployments/`, sorted by path; two paths equal when case is ignored
+      are `deployment-path-case` (a case-insensitive file system cannot hold
+      both, and only one can match GitHub's capitalisation).
+- [ ] **Step 5:** `Check(file, view) []diag.Diagnostic` against a definitions
+      view (environment names, types, and the account name each uses):
+      `deployment-account-missing`, `deployment-account-unused`,
+      `deployment-environment-missing`, `deployment-environment-unknown`, each
+      naming the file and the key. Not wired into apply yet.
+- [ ] **Step 6:** Tests: every path shape (good, wrong depth, port, uppercase
+      host, `.yml`, another host, owner and name edge cases from `config`'s
+      tests); every field's rules; missing and unused entries; case-fold
+      duplicates; order independence of `Load`. New codes in `codes.go` and
+      `docs/errors.md`.
+- [ ] **Step 7:** gates; commit
+      `feat(deployment): the deployment file's path, schema and checks`.
+
+Golden changes: none.
+
+## Task 2: Generation takes deployments
+
+- [ ] **Step 1:** Read `generate.Build`, `bootstrapSpec`, `pipelineSpec`,
+      `apply.checkDeployment`, and every reader of `environment.FromAttrs`'s
+      `Account` and `Region`.
+- [ ] **Step 2:** `deployment.Deployment`: the path (host, owner, name), ids,
+      state prefix and profile, accounts by name, and per environment its
+      account name, number, region and reviewers. `generate.Build` and the
+      bootstrap and pipeline specs take `[]deployment.Deployment` and read data
+      only from it.
+- [ ] **Step 3:** Temporary adapter in `internal/apply`
+      (`deploymentFromDefinitions`, with a comment that Task 9 deletes it): one
+      deployment at `github.com/<repository>` from today's config and
+      environment fields, each account number standing as its own account name.
+      `checkDeployment`'s state-prefix and production-unreviewed checks run per
+      deployment, naming its file (the adapter names `rdk/config.yaml` and the
+      environment's file, so messages are unchanged).
+- [ ] **Step 4:** Tests: existing tests pass unchanged; a test that `Build`
+      reads nothing data-shaped from the definitions (an environment definition
+      without account or region builds when the deployment supplies them).
+- [ ] **Step 5:** gates; commit
+      `refactor(generate): read deployment data from a deployment model`.
+
+Golden changes: none.
+
+## Task 3: One JSON file per deployment
+
+- [ ] **Step 1:** Read the spec's "Generated output", `pipeline.environmentsDoc`
+      and `roleARN`, `bootstrap.rolesParameters` and `accountParameters`,
+      `StateBucketName`.
+- [ ] **Step 2:** `rdk-managed/deployments/<host>/<owner>/<repo>.json` per
+      deployment, built in `internal/deployment` from the deployment and the
+      names table: `repository` (owner/name), `repository_id`, `owner_id`,
+      `state_prefix`, `state_profile` (the tag, name@version); `accounts`
+      (name to number); per environment `account_name`, `account`, `region`, `plan_role_arn`,
+      `apply_role_arn` (partition from the region), `state_bucket`, `reviewers`
+      (sorted, never null), and `stack_parameters` for its roles stack; per
+      account and region the account stack's parameters, with and without the
+      OIDC provider. Keys sorted; arrays never null. Nothing reads it yet.
+- [ ] **Step 3:** Tests: content for two accounts and three environments; a
+      deployment with no environments gives a file with empty maps; order
+      independence (extend `order_test.go`).
+- [ ] **Step 4:** gates; commit `feat(generate): one JSON file per deployment`.
+
+Golden changes: a new `want/deployments/github.com/Acme-Org/acme.json` (and the
+equivalent) in `bootstrap`, `environments` and `pipeline`; none elsewhere.
+
+## Task 4: The pipeline selects its deployment (security)
+
+- [ ] **Step 1:** Read `internal/pipeline` (scripts, actions, `lib.sh`,
+      `environment.sh`, `check-bootstrap.sh`, `assume-failed.sh`,
+      `check-reviewers.sh`, `scripts_test.go`'s fakes) and the workflow's setup
+      job.
+- [ ] **Step 2:** `lib.sh` finds the deployment's JSON from
+      `GITHUB_SERVER_URL`'s host and `GITHUB_REPOSITORY` (exact case), with
+      `RDK_DEPLOYMENT_JSON` as the test override, as `RDK_ENVIRONMENTS_JSON` is.
+      A missing file fails with the path expected and, when a path differing
+      only by case exists, says so. `deploy_get <environment> <field>` reads
+      from it.
+- [ ] **Step 3:** The setup action fails, before any matrix is published, when
+      the deployment is missing or its `repository_id` or `owner_id` differ from
+      `GITHUB_REPOSITORY_ID` or `GITHUB_REPOSITORY_OWNER_ID` (both set on every
+      run). Every later job selects the same file in the same way.
+- [ ] **Step 4:** `environments.json` keeps only definitions: `project`, the
+      wave lists, and per environment `name`, `type`, `account_name`, `stack`,
+      `state_key`, `roles_template_sha256`. Account, region, role ARNs, state
+      bucket, reviewers, the state profile's tag, `repository` and
+      `repository_id` come from the deployment's JSON in `environment.sh`,
+      `check-bootstrap.sh`, `assume-failed.sh` and `check-reviewers.sh`. Hooks
+      get `RDK_ACCOUNT_NAME` as well.
+- [ ] **Step 5:** Tests with fakes: the right file is chosen; missing file;
+      case-only mismatch; id mismatch fails setup; a second deployment file for
+      another repository is never read (its values never appear in any output);
+      every script reads data from the JSON and nothing data-shaped from
+      `environments.json`. actionlint and shellcheck.
+- [ ] **Step 6:** gates; commit
+      `feat(pipeline): select the running repository's deployment`.
+- [ ] **Step 7:** Opus review (security).
+
+Golden changes: `environments.json` loses its data fields; the changed scripts
+and actions; the workflow skeleton only if the setup job needs it (then
+identical across cases, as before).
+
+## Task 5: Data-free Terraform backend and provider (security)
+
+- [ ] **Step 1:** Read `tfjson.go` (`s3Backend`, `backendFile`, `variablesDoc`,
+      `providersDoc`, `tfvarsDoc`, `workspaceGuard`), `plan.sh`, `apply.sh`, and
+      the generated README's "by hand" section.
+- [ ] **Step 2:** One data-free `terraform/backend.s3.tfbackend` (key,
+      `workspace_key_prefix`, `use_lockfile`, `encrypt`) replaces the
+      per-environment files; `plan.sh` and `apply.sh` add
+      `-backend-config=bucket=…` and `-backend-config=region=…` from the JSON.
+- [ ] **Step 3:** The `environment` variable loses `account` and `region`; a new
+      `deployment` variable (`object({account=string, region=string})`) carries
+      them. The provider's `region` and `allowed_account_ids` read it, so the
+      guard still refuses another account. The scripts write the deployment's
+      variables file into `$RUNNER_TEMP` with `jq` and pass it after the
+      environment's.
+- [ ] **Step 4:** README: deploying by hand takes the bucket, region and account
+      from the JSON (show the `jq` commands).
+- [ ] **Step 5:** Tests: `TestTerraformValidate` passes; the scripts pass the
+      right backend values and variables file (fake `terraform` records
+      arguments); a variables file for the wrong account is refused by the
+      provider (validated by the guard's shape, not live).
+- [ ] **Step 6:** gates; commit
+      `feat(generate): data-free backend and provider guard`.
+
+Golden changes: `environments/*.s3.tfbackend` replaced by
+`backend.s3.tfbackend`; `variables.tf.json`, `providers.tf.json`,
+`*.tfvars.json` (no account or region), `plan.sh`, `apply.sh`, README.
+
+## Task 6: Data-free names
+
+- [ ] **Step 1:** Read `internal/naming` (`Default.Name`, `Global`, `checkPart`,
+      namespaces, clash detection), `bootstrap.Needs`, `apply/names.go`, the S3
+      kind's name request, and the README's names section.
+- [ ] **Step 2:** Namespaces are keyed by account name. A global name holds the
+      placeholder `{account}`, checked for length as 12 digits (so every check
+      holds for any number); the root's module inputs replace it with
+      `var.deployment.account`. The names table, the variables files and the
+      README show the placeholder.
+- [ ] **Step 3:** `rdk apply` repeats the clash check per deployment with real
+      account numbers and regions, so a clash that only two account names
+      sharing a number, or one region, would cause is found and reported
+      against the deployment file.
+- [ ] **Step 4:** Tests: a global name with the placeholder; its length check;
+      the replaced name in a plan's inputs (validate); a clash only visible with
+      numbers is reported per deployment file; order independence.
+- [ ] **Step 5:** gates; commit `feat(naming): names hold no account number`.
+
+Golden changes: `*.tfvars.json` names (`acme-prod-photos-{account}`),
+`main.tf.json` module inputs, README names section.
+
+## Task 7: Data-free bootstrap (security)
+
+- [ ] **Step 1:** Read `internal/bootstrap` (`Add`, `byAccount`, `script.go`,
+      `readme.go`, the parameter functions, `script_run_test.go`) and
+      `check-bootstrap.sh`'s parameters comparison.
+- [ ] **Step 2:** Directories are named by account name:
+      `rdk-managed/bootstrap/<account-name>/`. `account.yaml` and `roles.yaml`
+      are unchanged (confirm their hashes, and so the profile pin and
+      `TemplateSha256`, do not move). The `parameters/` files go: their content
+      is in the JSON (Task 3).
+- [ ] **Step 3:** `bootstrap.sh [<host>/<owner>/<repo>]` selects a deployment
+      (the argument, else `origin`, parsed by a generated bash function that
+      mirrors `gitremote` and never prints the URL); fails without its JSON;
+      reads the account number, regions, environments, prefix and repository id
+      from it; writes each stack's parameters into a temporary directory removed
+      on exit, and deploys with `file://` as today. It still refuses another
+      account's credentials and a roles stack with another `RepositoryId`. When
+      another account name in the deployment has the same number, it says so.
+- [ ] **Step 4:** `check-bootstrap.sh` compares the deployed parameters with the
+      JSON's `stack_parameters`. The per-account README uses account names and
+      placeholders, and points to the deployment JSON for values.
+- [ ] **Step 5:** Tests against fake `aws` and `git`: selection by argument and
+      by every `origin` form; no JSON; wrong account; another repository's
+      stack; the temporary parameters equal the old files' content for the same
+      inputs; parameters drift warns. cfn-lint and shellcheck.
+- [ ] **Step 6:** gates; commit
+      `feat(bootstrap): directories by account name, data from the deployment`.
+- [ ] **Step 7:** Opus review (security: the values reaching the trust policies
+      and the bucket policy).
+
+Golden changes: `parameters/` removed; `bootstrap.sh`, README,
+`check-bootstrap.sh`. Directory names stay numbers until Task 9, because the
+adapter's account names are the numbers.
+
+## Task 8: `github.sh` selects its deployment
+
+- [ ] **Step 1:** Read `internal/bootstrap/github.go`, `github_test.go` and its
+      fake `gh`.
+- [ ] **Step 2:** `github.sh [<host>/<owner>/<repo>]`: the same selection as
+      `bootstrap.sh` (shared generated function); the repository, its ids and
+      the reviewers come from the JSON; environment names and types stay in the
+      script. It refuses when `gh repo view` is not the deployment's repository,
+      or when `gh api repos/<owner>/<name>` gives other ids.
+- [ ] **Step 3:** Tests against fake `gh` and `git`: selection, id mismatch,
+      reviewers from the JSON, wrong repository refused. shellcheck.
+- [ ] **Step 4:** gates; commit
+      `feat(bootstrap): github.sh reads the deployment`.
+
+Golden changes: `bootstrap/github.sh`.
+
+## Task 9: Deployment files replace the old fields (security)
+
+- [ ] **Step 1:** Read `parse.parseDir` (`dir-in-defs`), `config` and
+      `environment` schemas, `apply.checkDeployment` and `originWarning`,
+      `gitremote.Repository`, the init seed and `renderSeedConfig`, and every
+      golden case's `rdk/`.
+- [ ] **Step 2:** `parse.Dir` skips `rdk/deployments/` (only that name);
+      `rdk apply` loads and checks every deployment file (Task 1) and builds the
+      deployments from them; the adapter is deleted.
+- [ ] **Step 3:** `config` loses `repository`, `repository_id`,
+      `repository_owner_id` and `state`; `environment` loses `region` and
+      `reviewers`, and `account` becomes an account name (resource-name rule).
+      Each old field, and an `account` that is 12 digits, gives `field-moved`,
+      naming its new home in `rdk/deployments/<host>/<owner>/<repo>.yaml`.
+      `repository-missing`, `repository-ids-missing` and
+      `repository-differs-from-origin` are retired.
+- [ ] **Step 4:** `gitremote` returns host, owner and name. `rdk apply` warns
+      `deployment-missing-for-origin` when `origin` is a recognised repository
+      with no file, and says when a file matches only by case.
+- [ ] **Step 5:** The init seed loses its repository lines (writing the
+      deployment file is Task 11).
+- [ ] **Step 6:** Golden files: each case with environments gets
+      `rdk/deployments/github.com/Acme-Org/acme.yaml` and account names
+      (`workloads-dev`, `workloads-prod`). `pipeline` also gets a fork-style
+      second file, `rdk/deployments/github.com/someone/acme.yaml`, with other
+      numbers, regions and reviewers. A test asserts that the second file
+      changes nothing outside
+      `rdk-managed/deployments/github.com/someone/acme.json`, and that no
+      generated file except that one holds any of its values.
+- [ ] **Step 7:** Tests: each moved field's error; a 12-digit `account`; a
+      definitions subdirectory other than `deployments` still fails; no
+      deployment files at all generates (data-free) with no error; order
+      independence over files; the origin warning cases.
+- [ ] **Step 8:** gates; commit
+      `feat(apply)!: deployment data moves to rdk/deployments`.
+- [ ] **Step 9:** Opus review (security: the trust policy inputs now come only
+      from the deployment file and its path).
+
+Golden changes: every case with environments (`rdk/` inputs, account-name
+directories, the JSON's account names); `basic`, `lambda`, `connections` and
+`consumer-first` unchanged.
+
+## Task 10: The check job's notice for other deployments
+
+- [ ] **Step 1:** Read the workflow's check job, `check.sh`, and how the job
+      checks out (fetch depth).
+- [ ] **Step 2:** On a pull request, the check job lists changed files under
+      `rdk/deployments/` (choose: `gh pr diff --name-only` with the job token,
+      which needs `pull-requests: read`, or a fetch of the base; prefer the one
+      needing no new permission) and prints a `::notice::` per file not the
+      running repository's: "this PR adds/changes a deployment for
+      `<host>/<owner>/<repo>`". It never fails on them.
+- [ ] **Step 3:** Tests with fakes: added, changed, removed, own file (no
+      notice). actionlint; YAML assertions on permissions if they change.
+- [ ] **Step 4:** gates; commit
+      `feat(pipeline): notice for other repositories' deployments`.
+
+Golden changes: `check.sh` or the check action; the workflow only if permissions
+change.
+
+## Task 11: `rdk init` writes the deployment file
+
+- [ ] **Step 1:** Read `internal/initialize` (`Run`, `LookupIDs`, results and
+      their messages) and its tests.
+- [ ] **Step 2:** With a recognised `origin`, init seeds
+      `rdk/deployments/<host>/<owner>/<repo>.yaml` with the ids from `gh` (as
+      now), empty `aws.accounts` and `environments`, and comments showing how to
+      fill them. Without ids, they are commented out with the lookup command;
+      without `origin`, no file and a message saying how to add one.
+- [ ] **Step 3:** Tests: seeded with ids; without ids; without origin; an
+      existing file is never overwritten (DD-3).
+- [ ] **Step 4:** gates; commit
+      `feat(init): seed the origin repository's deployment file`.
+
+Golden changes: none (init has its own tests).
+
+## Task 12: Documentation
+
+- [ ] **Step 1:** DD-15 (bootstrap by account name; parameters from the
+      deployment), DD-14 if the drift check's wording changes, DD-11 step 4
+      (note deployment data); the deployment spec's Configuration section points
+      here; the spec's status; `docs/backlog.md` entry done; generated README's
+      "Deployment data" section (the files, adding a copy, account IDs visible
+      and why that is acceptable); `docs/errors.md` complete.
+- [ ] **Step 2:** lint; commit `docs: deployment data`.
+
+## Final verification (real GitHub repository and sandbox)
+
+Outward-facing: agree each of these with the user before doing it.
+
+- [ ] **Step 1:** Agree with the user: which private GitHub repository (new,
+      under which owner), that the sandbox account's roles will trust it, that
+      its Actions runs deploy to the sandbox, and whether a second repository is
+      created for the missing-deployment check.
+- [ ] **Step 2:** `rdk init` there from this branch's binary installed by commit
+      (so the drift check runs); confirm the seeded deployment file and ids; add
+      account names and environments; `rdk apply`; `bootstrap.sh` with no
+      argument (by `origin`); `github.sh`.
+- [ ] **Step 3:** A pull request: setup selects the repository's JSON, check,
+      build, plans per environment; merge: applies in waves. Confirm no account
+      number or region appears in any committed generated file except the
+      deployment's JSON (`git grep`).
+- [ ] **Step 4:** A fork-style second deployment file in the same repository
+      (`rdk/deployments/github.com/<another owner>/<name>.yaml`, placeholder
+      numbers): the PR's check job prints its notice, the drift check passes,
+      plans and applies are unchanged, and no job reads it. `bootstrap.sh` and
+      `github.sh` given its path refuse (wrong account; wrong repository).
+- [ ] **Step 5:** A missing deployment fails: a PR that renames the repository's
+      own file fails the setup job with the expected path; and, if agreed, the
+      same tree pushed to a second repository with no file of its own fails
+      setup the same way. An id mismatch fails setup.
+- [ ] **Step 6:** Clean up: destroy every environment, delete the roles stacks,
+      the account stack, the retained bucket (all versions), the OIDC provider
+      if this run created it; the GitHub repositories and their environments as
+      agreed with the user; scratchpad emptied. Read-only checks that nothing is
+      left.
+- [ ] **Step 7:** Record results here; push; open the PR; CI; a Codex review
+      naming the head commit (wait for its receipt comment, or ask again with
+      `@codex review`).
