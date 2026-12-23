@@ -35,7 +35,7 @@ func resolved(t *testing.T, defs []parse.Definition) connect.Graph {
 
 func mainTF(t *testing.T, defs []parse.Definition) map[string]any {
 	t.Helper()
-	set, err := Build(defs, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, deploymentsOf(defs), resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestMergeInputsRefusesToOverwrite(t *testing.T) {
 func TestBuildRefusesAConsumerWhoseConnectionsAreMissingFromTheGraph(t *testing.T) {
 	// Connections declared but an empty graph: dropping them silently would
 	// generate a Lambda with no IAM, so it is an internal error.
-	_, err := Build(connectedDefs(), connect.Graph{}, naming.Table{}, Context{ModulePath: "example.com/m"})
+	_, err := Build(connectedDefs(), deploymentsOf(connectedDefs()), connect.Graph{}, naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "thumbnailer") || !strings.Contains(err.Error(), "internal error") {
 		t.Fatalf("err = %v, want an internal error naming the definition", err)
 	}

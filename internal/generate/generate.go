@@ -12,9 +12,9 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
-	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -39,9 +39,22 @@ type Context = emit.Context
 // which kind packages import, and connect imports kind, so a graph in Context
 // would make a cycle. It also keeps Context to what kinds receive. The same
 // goes for the names table: kinds never see another environment's names.
-func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
+//
+// The definitions say what exists; deps say where it runs. Everything
+// per-deployment (repository and ids, state prefix, account numbers, regions,
+// reviewers) is read from deps and never from the definitions. One deployment
+// is all the outputs can carry until they become per-deployment (a later step
+// of the deployment-data plan), so more than one is refused.
+func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
+	if len(deps) > 1 {
+		return nil, fmt.Errorf("internal error: more than one deployment (%d) is not yet supported by generation", len(deps))
+	}
+	envs, err := environmentsOf(defs, deps)
+	if err != nil {
+		return nil, err
+	}
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs)+namesSection(defs, names)+bootstrapSection(defs)+pipelineSection(defs)+githubSection(defs)+hooksSection(defs)+deploySection(defs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+namesSection(envs, names)+bootstrapSection(envs)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -61,7 +74,7 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	}
 	// One variables file per environment definition (not per environment that
 	// has a name: one with no named resource still needs its account and region).
-	for _, env := range Environments(defs) {
+	for _, env := range envs {
 		if err := checkNames(defs, env, names); err != nil {
 			return nil, err
 		}
@@ -70,7 +83,7 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 		}
 	}
 
-	spec, err := bootstrapSpec(defs, names)
+	spec, err := bootstrapSpec(defs, deps, envs, names)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +95,7 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	if err := bootstrap.Add(set, spec); err != nil {
 		return nil, err
 	}
-	if err := pipeline.Add(set, pipelineSpec(defs, spec)); err != nil {
+	if err := pipeline.Add(set, pipelineSpec(deps, spec)); err != nil {
 		return nil, err
 	}
 
@@ -113,7 +126,7 @@ func Build(defs []parse.Definition, graph connect.Graph, names naming.Table, ctx
 	// The hooks (DD-10) are seeds like a handler's, through the same emitter
 	// so a kind cannot seed the same path. Only with an environment: with
 	// none there is no pipeline to call them.
-	if len(Environments(defs)) > 0 {
+	if len(envs) > 0 {
 		for _, h := range pipeline.Hooks() {
 			if err := out.SeedExecutable(h.Path(), h.Content); err != nil {
 				return nil, err
@@ -150,31 +163,61 @@ func Environments(defs []parse.Definition) []naming.Environment {
 	return out
 }
 
-// bootstrapSpec gathers what bootstrap needs from the definitions and the names
-// table. With no environments the spec has none, and bootstrap writes nothing.
-// The names must be there: the naming run asks for them with every other name,
-// so a missing one is an rdk bug and not the author's.
-func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec, error) {
+// environmentsOf is the declared environments sorted by name, each with its
+// name and type from the definition and its account number and region from the
+// deployment. An environment the deployment has no entry for is an error: apply
+// checks the two against each other first, so reaching here is an rdk bug or a
+// caller that skipped the check.
+func environmentsOf(defs []parse.Definition, deps []deployment.Deployment) ([]naming.Environment, error) {
+	var out []naming.Environment
+	for _, d := range defs {
+		if d.Kind != "environment" {
+			continue
+		}
+		e, _ := d.Attrs["name"].(string)
+		typ, _ := d.Attrs["type"].(string)
+		data, ok := deployed(deps, e)
+		if !ok {
+			return nil, fmt.Errorf("%s: environment %q has no entry in the deployment, so it has no account or region", d.File, e)
+		}
+		out = append(out, naming.Environment{Name: e, Type: typ, Account: data.Account, Region: data.Region})
+	}
+	slices.SortFunc(out, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// deployed finds an environment's data in the (at most one) deployment.
+func deployed(deps []deployment.Deployment, env string) (deployment.DeployedEnvironment, bool) {
+	for _, d := range deps {
+		if e, ok := d.Environments[env]; ok {
+			return e, true
+		}
+	}
+	return deployment.DeployedEnvironment{}, false
+}
+
+// bootstrapSpec gathers what bootstrap needs from the deployment, the
+// definitions (the project's name) and the names table. With no environments
+// the spec has none, and bootstrap writes nothing. The names must be there: the
+// naming run asks for them with every other name, so a missing one is an rdk
+// bug and not the author's.
+func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs []naming.Environment, names naming.Table) (bootstrap.Spec, error) {
 	var spec bootstrap.Spec
 	for _, d := range defs {
 		if d.Kind == "config" {
 			spec.Project, _ = d.Attrs["name"].(string)
-			spec.Repository = config.Repository(d.Attrs)
-			spec.RepositoryID = config.RepositoryID(d.Attrs)
-			spec.RepositoryOwnerID = config.RepositoryOwnerID(d.Attrs)
-			spec.StatePrefix = config.StatePrefix(d.Attrs)
-			spec.Profile = config.StateProfile(d.Attrs)
 		}
 	}
-	reviewers, files := map[string][]string{}, map[string]string{}
-	for _, d := range defs {
-		if d.Kind == "environment" {
-			reviewers[d.Name] = environment.Reviewers(d.Attrs)
-			files[d.Name] = path.Join("rdk", d.File)
-		}
+	for _, dep := range deps {
+		spec.Repository = dep.Path.Repository()
+		spec.RepositoryID = dep.RepositoryID
+		spec.RepositoryOwnerID = dep.OwnerID
+		spec.StatePrefix = dep.StatePrefix
+		spec.Profile = dep.StateProfile
 	}
-	for _, env := range Environments(defs) {
-		e := bootstrap.Environment{Environment: env, Reviewers: reviewers[env.Name], File: files[env.Name]}
+	for _, env := range envs {
+		data, _ := deployed(deps, env.Name) // environmentsOf found it
+		e := bootstrap.Environment{Environment: env, Reviewers: data.Reviewers, File: data.File}
 		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &e.PlanRole, bootstrap.InputApplyRole: &e.ApplyRole, bootstrap.InputStack: &e.Stack} {
 			name, ok := names.Get(env.Name, bootstrap.Resource, input)
 			if !ok {
@@ -188,23 +231,18 @@ func bootstrapSpec(defs []parse.Definition, names naming.Table) (bootstrap.Spec,
 }
 
 // pipelineSpec is what the pipeline needs, from the bootstrap spec (which has
-// the roles' names and the environments) and the definitions (the reviewers).
-func pipelineSpec(defs []parse.Definition, b bootstrap.Spec) pipeline.Spec {
-	reviewers := map[string][]string{}
-	for _, d := range defs {
-		if d.Kind == "environment" {
-			reviewers[d.Name] = environment.Reviewers(d.Attrs)
-		}
-	}
+// the roles' names and the environments) and the deployment (the reviewers).
+func pipelineSpec(deps []deployment.Deployment, b bootstrap.Spec) pipeline.Spec {
 	profile, _ := bootstrap.ProfileTag(b.Profile) // checked when bootstrap rendered
 	spec := pipeline.Spec{Project: b.Project, Repository: b.Repository, RepositoryID: b.RepositoryID, Profile: profile}
 	for _, e := range b.Environments {
+		data, _ := deployed(deps, e.Name)
 		spec.Environments = append(spec.Environments, pipeline.Environment{
 			Name: e.Name, Type: e.Type, Account: e.Account, Region: e.Region,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
 			StateBucket: bootstrap.StateBucketName(b.StatePrefix, e.Account, e.Region),
 			StateKey:    path.Join(b.Project, e.Name, "terraform.tfstate"),
-			Reviewers:   reviewers[e.Name],
+			Reviewers:   data.Reviewers,
 			Stack:       e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(),
 		})
 	}

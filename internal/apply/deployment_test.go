@@ -139,13 +139,13 @@ func TestDeploymentChecksDoNotDependOnDefinitionOrder(t *testing.T) {
 		"rdk/b.yaml":      envIn("b", "production", "us-east-1", ""),
 	}
 	defs := defsOf(t, files)
-	want := checkDeployment(defs)
+	want := checkDeployment(defs, deploymentFromDefinitions(defs))
 	if len(want) != 6 {
 		t.Fatalf("diagnostics = %+v, want repository-missing, repository-ids-missing, two prefixes, two warnings", want)
 	}
 	for i := 0; i < len(defs); i++ {
 		rot := append(slices.Clone(defs[i:]), defs[:i]...)
-		if got := checkDeployment(rot); !slices.EqualFunc(got, want, func(a, b diag.Diagnostic) bool {
+		if got := checkDeployment(rot, deploymentFromDefinitions(rot)); !slices.EqualFunc(got, want, func(a, b diag.Diagnostic) bool {
 			return a.Code == b.Code && a.File == b.File && a.Field == b.Field && a.Summary == b.Summary
 		}) {
 			t.Errorf("rotation %d differs:\n%+v\nwant\n%+v", i, got, want)

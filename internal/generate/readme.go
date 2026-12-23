@@ -129,8 +129,7 @@ func codeSpan(s string) string {
 // environment, sorted by name, with what it deploys to. With none, one line
 // says so and shows how to add one. Account ids are identifiers, not secrets,
 // and are already in the committed variables files.
-func environmentsSection(defs []parse.Definition) string {
-	envs := Environments(defs)
+func environmentsSection(defs []parse.Definition, envs []naming.Environment) string {
 	var b strings.Builder
 	b.WriteString("\n## Environments\n")
 	if len(envs) == 0 {
@@ -154,8 +153,7 @@ func environmentsSection(defs []parse.Definition) string {
 // namesSection lists each resource's physical names per environment, with the
 // label the kind gave each name. The names are literals known at generate
 // time, so they may appear here. Empty when no resource has a name.
-func namesSection(defs []parse.Definition, names naming.Table) string {
-	envs := Environments(defs)
+func namesSection(envs []naming.Environment, names naming.Table) string {
 	resources := map[string]bool{}
 	for _, e := range envs {
 		for _, r := range names.Resources(e.Name) {
@@ -186,8 +184,7 @@ func namesSection(defs []parse.Definition, names naming.Table) string {
 // bootstrapSection tells the reader that each account needs preparing before
 // anything deploys to it, and where the script is. Empty when there are no
 // environments, since no bootstrap is written then.
-func bootstrapSection(defs []parse.Definition) string {
-	envs := Environments(defs)
+func bootstrapSection(envs []naming.Environment) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -225,8 +222,7 @@ func bootstrapSection(defs []parse.Definition) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(defs []parse.Definition) string {
-	envs := Environments(defs)
+func deploySection(envs []naming.Environment) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -259,8 +255,8 @@ func deploySection(defs []parse.Definition) string {
 
 // githubSection says who runs github.sh, when, and what it changes. Empty when
 // there are no environments, since no script is written then.
-func githubSection(defs []parse.Definition) string {
-	if len(Environments(defs)) == 0 {
+func githubSection(envs []naming.Environment) string {
+	if len(envs) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -297,8 +293,8 @@ func githubSection(defs []parse.Definition) string {
 
 // hooksSection documents the five seeded hooks (DD-10). Empty when there are
 // no environments, since nothing is seeded then.
-func hooksSection(defs []parse.Definition) string {
-	if len(Environments(defs)) == 0 {
+func hooksSection(envs []naming.Environment) string {
+	if len(envs) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -332,8 +328,8 @@ func hooksSection(defs []parse.Definition) string {
 
 // pipelineSection points at the generated pipeline. Empty when there are no
 // environments, since no workflow is written then.
-func pipelineSection(defs []parse.Definition) string {
-	if len(Environments(defs)) == 0 {
+func pipelineSection(envs []naming.Environment) string {
+	if len(envs) == 0 {
 		return ""
 	}
 	var b strings.Builder

@@ -197,26 +197,43 @@ Golden changes: none.
 
 ## Task 2: Generation takes deployments
 
-- [ ] **Step 1:** Read `generate.Build`, `bootstrapSpec`, `pipelineSpec`,
+- [x] **Step 1:** Read `generate.Build`, `bootstrapSpec`, `pipelineSpec`,
       `apply.checkDeployment`, and every reader of `environment.FromAttrs`'s
       `Account` and `Region`.
-- [ ] **Step 2:** `deployment.Deployment`: the path (host, owner, name), ids,
+- [x] **Step 2:** `deployment.Deployment`: the path (host, owner, name), ids,
       state prefix and profile, accounts by name, and per environment its
       account name, number, region and reviewers. `generate.Build` and the
       bootstrap and pipeline specs take `[]deployment.Deployment` and read data
       only from it.
-- [ ] **Step 3:** Temporary adapter in `internal/apply`
+- [x] **Step 3:** Temporary adapter in `internal/apply`
       (`deploymentFromDefinitions`, with a comment that Task 9 deletes it): one
       deployment at `github.com/<repository>` from today's config and
       environment fields, each account number standing as its own account name.
       `checkDeployment`'s state-prefix and production-unreviewed checks run per
       deployment, naming its file (the adapter names `rdk/config.yaml` and the
       environment's file, so messages are unchanged).
-- [ ] **Step 4:** Tests: existing tests pass unchanged; a test that `Build`
+- [x] **Step 4:** Tests: existing tests pass unchanged; a test that `Build`
       reads nothing data-shaped from the definitions (an environment definition
       without account or region builds when the deployment supplies them).
-- [ ] **Step 5:** gates; commit
+- [x] **Step 5:** gates; commit
       `refactor(generate): read deployment data from a deployment model`.
+
+Done notes: `deployment.Deployment` (path, `File`, ids, `StatePrefix`,
+`StateProfile`, `Accounts` name to number, `Environments` name to
+`DeployedEnvironment{AccountName, Account, Region, Reviewers, File}`) and
+`Path.Repository()`. `generate.Build(defs, deps, graph, names, ctx)` refuses
+more than one deployment (the outputs are not per-deployment until Tasks 3 to
+8) and an environment definition with no entry in the deployment.
+`generate.Environments(defs)` still reads account and region from the
+definitions, for apply's naming run only (Task 6 removes it). Config's own
+`repository-missing` and `repository-ids-missing` checks stay on the config
+(they check the old fields, Task 9 retires them); only the state-prefix and
+production-unreviewed checks run per deployment. Diagnostics keep today's file
+names: `diagFile` trims `rdk/` from definition files (parse's convention, not
+the repository-relative `rdk/config.yaml` the step supposed) and leaves
+`rdk/deployments/...` paths whole. `internal/generate` and the root
+`order_test.go` carry a test-only copy of the adapter, since they cannot import
+`apply`.
 
 Golden changes: none.
 

@@ -14,7 +14,7 @@ func buildReadme(t *testing.T, withConnections bool) string {
 	if !withConnections {
 		defs = defs[:3] // config and the two buckets: no consumer
 	}
-	set, err := Build(defs, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, deploymentsOf(defs), resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ Connects to:
 
 func readmeFor(t *testing.T, defs []parse.Definition, table naming.Table) string {
 	t.Helper()
-	set, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, deploymentsOf(defs), resolved(t, defs), table, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}

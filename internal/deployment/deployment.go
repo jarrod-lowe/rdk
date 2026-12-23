@@ -41,3 +41,39 @@ type File struct {
 	Accounts     map[string]string      // account name to 12-digit number; never nil
 	Environments map[string]Environment // environment name to its data; never nil
 }
+
+// Repository is the repository as owner/name in GitHub's capitalisation, or
+// empty when the path has neither.
+func (p Path) Repository() string {
+	if p.Owner == "" && p.Name == "" {
+		return ""
+	}
+	return p.Owner + "/" + p.Name
+}
+
+// DeployedEnvironment is one environment's data in a deployment: the account
+// it deploys to (the name the deployment gives it and its number), its region
+// and who must approve a production deployment.
+type DeployedEnvironment struct {
+	AccountName string
+	Account     string // 12-digit number
+	Region      string
+	Reviewers   []string // never nil
+	File        string   // repo-relative file that holds this data, for messages
+}
+
+// Deployment is where one deployment of the shared definitions runs, resolved
+// and ready for generation: the repository's identity and ids, the state
+// bucket's prefix and profile, the accounts by name, and each environment's
+// data by environment name. Generation reads this and nothing per-deployment
+// from the definitions.
+type Deployment struct {
+	Path         Path
+	File         string // repo-relative file that holds the deployment's own settings, for messages
+	RepositoryID string
+	OwnerID      string
+	StatePrefix  string
+	StateProfile string            // the state profile's name
+	Accounts     map[string]string // account name to 12-digit number
+	Environments map[string]DeployedEnvironment
+}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -58,7 +59,12 @@ func tableFor(envs ...string) naming.Table {
 
 func buildFiles(t *testing.T, defs []parse.Definition, table naming.Table) map[string]string {
 	t.Helper()
-	set, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	return buildFilesFor(t, defs, deploymentsOf(defs), table)
+}
+
+func buildFilesFor(t *testing.T, defs []parse.Definition, deps []deployment.Deployment, table naming.Table) map[string]string {
+	t.Helper()
+	set, err := Build(defs, deps, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +269,7 @@ func TestBuildRefusesAMissingName(t *testing.T) {
 	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-123456789012"})
 	table.Set("dev", "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-dev-thumbnailer"})
 	// role_name and log_group_name are missing; the first in input order is reported
-	_, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), table, Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "internal error") || !strings.Contains(err.Error(), `"log_group_name"`) ||
 		!strings.Contains(err.Error(), `"thumbnailer"`) || !strings.Contains(err.Error(), `"dev"`) {
 		t.Fatalf("err = %v", err)
@@ -304,7 +310,7 @@ func TestBootstrapIsWrittenOnlyForEnvironments(t *testing.T) {
 func TestBuildRefusesBootstrapWithoutARepository(t *testing.T) {
 	defs := namedDefs(envDef("dev", "development"))
 	defs[0].Attrs = map[string]any{"name": "demo"}
-	_, err := Build(defs, resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
+	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "repository") {
 		t.Fatalf("err = %v", err)
 	}
@@ -314,7 +320,7 @@ func TestBuildRefusesBootstrapWithoutARepository(t *testing.T) {
 func TestBuildRefusesBootstrapWithoutTheRepositoryIDs(t *testing.T) {
 	defs := namedDefs(envDef("dev", "development"))
 	defs[0].Attrs = map[string]any{"name": "demo", "repository": "acme-org/demo"}
-	_, err := Build(defs, resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
+	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "repository id") {
 		t.Fatalf("err = %v", err)
 	}

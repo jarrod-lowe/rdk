@@ -155,7 +155,8 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// Naming first, then the resolver's own order (sorted by file and field);
 	// a stable sort by file and field merges them, so the result does not
 	// depend on definition order.
-	dds := checkDeployment(defs)
+	deps := deploymentFromDefinitions(defs)
+	dds := checkDeployment(defs, deps)
 	all := append(append(slices.Clone(nds), cds...), dds...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
@@ -200,7 +201,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		warnings = append(warnings, w...)
 	}
 
-	set, err := generate.Build(defs, graph, names, gctx)
+	set, err := generate.Build(defs, deps, graph, names, gctx)
 	if err != nil {
 		return Result{}, err
 	}

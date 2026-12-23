@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -120,6 +122,45 @@ func render(d diag.Diagnostic) string {
 	return fmt.Sprintf("code=%s file=%s field=%s summary=%q hint=%q attrs=%v", d.Code, d.File, d.Field, d.Summary, d.Hint, d.Attrs)
 }
 
+// deploymentsOf is the one deployment today's config and environment fields
+// describe, as apply's temporary adapter builds it (which this package cannot
+// call): each account number stands as its own account name. Task 9 of the
+// deployment-data plan replaces it with real deployment files.
+func deploymentsOf(defs []parse.Definition) []deployment.Deployment {
+	str := func(m map[string]any, k string) string { v, _ := m[k].(string); return v }
+	var dep *deployment.Deployment
+	for _, d := range defs {
+		if d.Kind != "config" {
+			continue
+		}
+		owner, name, _ := strings.Cut(str(d.Attrs, "repository"), "/")
+		prefix, profile := "rdk-terraform-state", "standard"
+		if st, ok := d.Attrs["state"].(map[string]any); ok {
+			prefix = cmp.Or(str(st, "prefix"), prefix)
+			profile = cmp.Or(str(st, "profile"), profile)
+		}
+		dep = &deployment.Deployment{
+			Path: deployment.Path{Host: "github.com", Owner: owner, Name: name}, File: "rdk/" + d.File,
+			RepositoryID: str(d.Attrs, "repository_id"), OwnerID: str(d.Attrs, "repository_owner_id"),
+			StatePrefix: prefix, StateProfile: profile,
+			Accounts: map[string]string{}, Environments: map[string]deployment.DeployedEnvironment{},
+		}
+	}
+	if dep == nil {
+		return nil
+	}
+	for _, d := range defs {
+		if d.Kind != "environment" {
+			continue
+		}
+		acct := str(d.Attrs, "account")
+		reviewers, _ := d.Attrs["reviewers"].([]string)
+		dep.Accounts[acct] = acct
+		dep.Environments[d.Name] = deployment.DeployedEnvironment{AccountName: acct, Account: acct, Region: str(d.Attrs, "region"), Reviewers: reviewers, File: "rdk/" + d.File}
+	}
+	return []deployment.Deployment{*dep}
+}
+
 func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 	t.Helper()
 	var o outcome
@@ -145,7 +186,7 @@ func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 	if !build {
 		return o
 	}
-	set, err := generate.Build(defs, graph, table, generate.Context{ModulePath: "example.com/golden"})
+	set, err := generate.Build(defs, deploymentsOf(defs), graph, table, generate.Context{ModulePath: "example.com/golden"})
 	if err != nil {
 		o.buildErr = err.Error()
 		return o

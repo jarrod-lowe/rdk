@@ -86,7 +86,7 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
 	}
 	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)
-	a, err := generate.Build(without, connect.Graph{}, naming.Table{}, generate.Context{})
+	a, err := generate.Build(without, deploymentFromDefinitions(without), connect.Graph{}, naming.Table{}, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	if len(ds) != 0 {
 		t.Fatal(ds)
 	}
-	b, err := generate.Build(with, connect.Graph{}, table, generate.Context{})
+	b, err := generate.Build(with, deploymentFromDefinitions(with), connect.Graph{}, table, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}

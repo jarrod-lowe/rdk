@@ -18,7 +18,7 @@ func demoDefs() []parse.Definition {
 }
 
 func TestBuildFileSet(t *testing.T) {
-	set, err := Build(demoDefs(), connect.Graph{}, naming.Table{}, Context{})
+	set, err := Build(demoDefs(), deploymentsOf(demoDefs()), connect.Graph{}, naming.Table{}, Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
