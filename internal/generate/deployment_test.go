@@ -132,8 +132,13 @@ func TestBuildReadsDeploymentDataNotDefinitions(t *testing.T) {
 			t.Errorf("no %s in %v", p, slices.Sorted(mapKeys(files)))
 		}
 	}
-	if got := files["rdk-managed/bootstrap/github.sh"]; !strings.Contains(got, "Fork-Org/demo-fork") {
-		t.Errorf("github.sh does not name the deployment's repository")
+	// github.sh reads the repository, ids and reviewers from the deployment's
+	// JSON when it runs, so holds none of them.
+	got := files["rdk-managed/bootstrap/github.sh"]
+	for _, not := range []string{"Fork-Org", "demo-fork", "777", "fork-org/platform"} {
+		if strings.Contains(got, not) {
+			t.Errorf("github.sh holds %s", not)
+		}
 	}
 }
 

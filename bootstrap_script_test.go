@@ -98,9 +98,10 @@ exit 0
 // no deployment data, the only trace of an account's number left in them is
 // the account's name, which is the number only while the temporary adapter
 // stands it in as the name (Task 9 ends that). No region, repository, id or
-// state prefix is in any file under rdk-managed/bootstrap/ (github.sh excepted:
-// it is Task 8's, and names the repository), and no file holds a number that
-// is not the name of its own directory.
+// state prefix is in any file under rdk-managed/bootstrap/, github.sh included
+// (it reads the repository, its ids and the reviewers from the deployment), and
+// no file holds a number that is not the name of its own directory (github.sh,
+// in none, holds none).
 func TestBootstrapTreeHoldsOnlyAccountNames(t *testing.T) {
 	for _, name := range []string{"pipeline", "bootstrap", "environments"} {
 		t.Run(name, func(t *testing.T) {
@@ -109,9 +110,9 @@ func TestBootstrapTreeHoldsOnlyAccountNames(t *testing.T) {
 			want := readTree(t, filepath.Join(caseDir, "want", "bootstrap"))
 			checked := 0
 			for rel, content := range want {
-				dir, _, ok := strings.Cut(rel, "/")
-				if !ok {
-					continue // github.sh
+				dir, _, _ := strings.Cut(rel, "/")
+				if rel == "github.sh" {
+					dir = "" // in no account's directory: it holds no number at all
 				}
 				checked++
 				for _, region := range regions {
@@ -134,5 +135,62 @@ func TestBootstrapTreeHoldsOnlyAccountNames(t *testing.T) {
 				t.Fatalf("only %d files checked", checked)
 			}
 		})
+	}
+}
+
+// TestGitHubScriptReadsTheGeneratedDeployment joins the real generator to the
+// real github.sh: with a fake gh that reports the case's repository and ids,
+// the script sets up every environment, and production gets the reviewers of
+// the deployment file.
+func TestGitHubScriptReadsTheGeneratedDeployment(t *testing.T) {
+	caseDir := filepath.Join("testdata", "golden", "bootstrap")
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+	if mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod")); err == nil {
+		if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	bin := t.TempDir()
+	fake := `#!/bin/sh
+echo "$*" >> "$GH_CALLS"
+case "$*" in
+  "repo view"*) echo Acme-Org/acme ;;
+  "api repos/Acme-Org/acme --jq"*) printf '1508062318\n41766555\n' ;;
+  *"api orgs/Acme-Org/teams/platform"*) echo 2002 ;;
+  *"deployment-branch-policies"*"-f name=main"*) ;;
+  *"--paginate"*) ;;
+  *) ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls")
+	cmd := exec.Command("bash", filepath.Join(work, apply.ManagedDir, "bootstrap", "github.sh"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_CALLS="+calls)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("github.sh: %v\n%s", err, out.String())
+	}
+	got, _ := os.ReadFile(calls)
+	for _, want := range []string{"api -X PUT repos/Acme-Org/acme/environments/dev ", "api -X PUT repos/Acme-Org/acme/environments/prod ", "api orgs/Acme-Org/teams/platform --jq .id"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("no call %q in:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(out.String(), "Configuring the GitHub environments of Acme-Org/acme (repository id 1508062318, owner id 41766555)") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

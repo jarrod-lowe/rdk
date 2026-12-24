@@ -638,19 +638,51 @@ adapter's account names are the numbers.
 
 ## Task 8: `github.sh` selects its deployment
 
-- [ ] **Step 1:** Read `internal/bootstrap/github.go`, `github_test.go` and its
+- [x] **Step 1:** Read `internal/bootstrap/github.go`, `github_test.go` and its
       fake `gh`.
-- [ ] **Step 2:** `github.sh` selects by `gh repo view --json nameWithOwner`
+- [x] **Step 2:** `github.sh` selects by `gh repo view --json nameWithOwner`
       (host github.com): the file
       `rdk-managed/deployments/github.com/<owner>/<name>.json` for exactly that
       name; it fails, naming the path expected, if none exists.
       It never reads `origin`. The repository, its ids and the reviewers come
       from the JSON; environment names and types stay in the script. It refuses
       when `gh api repos/<owner>/<name>` gives other ids.
-- [ ] **Step 3:** Tests against fake `gh`: selection; no matching file; id
+- [x] **Step 3:** Tests against fake `gh`: selection; no matching file; id
       mismatch; reviewers from the JSON. shellcheck.
-- [ ] **Step 4:** gates; commit
+- [x] **Step 4:** gates; commit
       `feat(bootstrap): github.sh reads the deployment`.
+
+Done notes: `github.sh` holds only `ENVIRONMENTS=( 'dev development' ... )` (names
+and types, name order) and no repository, id, reviewer or definition path
+(`TestGitHubScriptHoldsNoDeploymentData`; `bootstrap.Environment` lost
+`Reviewers` and `File`). It runs `gh` with `GH_HOST=github.com`, from wherever
+it is called (it does not `cd`; the deployments are at `../deployments` from the
+script), and takes the repository from `gh repo view --json nameWithOwner`,
+which must have the shape of `owner/name` or "gh gave a repository name that is
+not owner/name" (the value is not printed). The listing is
+`rdk-managed/deployments/github.com/*/*.json` (an odd file name there fails as in
+`bootstrap.sh`); the match is `github.com/<name>` exactly, else "no deployment
+for the repository X: expected rdk-managed/deployments/github.com/X.json (the
+deployments that exist are A, B | there are no deployments; the name must match
+exactly, including case): add rdk/deployments/github.com/X.yaml, run rdk apply
+and commit the result". The file is then checked like `bootstrap.sh`'s: an
+object, no control character anywhere, then one constant jq program with `\z`
+anchors (repository shape and equal to its path, `repository_id` and `owner_id`
+digit strings, and for every environment the script sets up: it exists,
+`reviewers` is a list of at most 6 of the schema's reviewer shape). Then
+`gh api repos/<owner>/<name> --jq '.id, .owner.id'` must give two numbers equal
+to the file's, both, or "GitHub gives the repository X the repository id A and
+owner id B, but the deployment's JSON has repository_id C and owner_id D: this
+deployment is not for this repository ...". Only then it prints "Configuring the
+GitHub environments of X (repository id N, owner id M) from the deployment's
+JSON" and writes. Reviewers (production only) are
+read from the file; hints name `rdk/deployments/<path>.yaml` as the place to
+remove reviewers. `dataStillInTree` is unchanged: the `rdk-managed/bootstrap/`
+entry still covers the per-account directories (account name = number until
+Task 9); `TestBootstrapTreeHoldsOnlyAccountNames` now includes `github.sh`, and
+`TestGitHubScriptReadsTheGeneratedDeployment` runs it against the real
+generated JSON. `gh` env `GH_REPO`, if set, still changes what `gh repo view`
+says, but the ids check and the exact file match still apply.
 
 Golden changes: `bootstrap/github.sh`.
 

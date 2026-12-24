@@ -65,10 +65,6 @@ type Environment struct {
 	// bootstrap directory.
 	AccountName                string
 	PlanRole, ApplyRole, Stack string
-	// Reviewers is who must approve a production deployment (users and
-	// org/team), and File the definition that lists them, for github.sh.
-	Reviewers []string
-	File      string
 }
 
 // Spec is everything Add needs, as plain values, so the package depends on no
