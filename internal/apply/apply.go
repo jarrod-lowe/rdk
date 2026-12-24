@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/generate"
@@ -89,7 +90,7 @@ func Run(store repofs.Store, version string) (Result, error) {
 	return run(store, version, connect.Resolve, naming.Default{}, nil, defaultOutside())
 }
 
-// RunWithOrigin is Run that also compares config's repository with the origin
+// RunWithOrigin is Run that also compares the deployment files with the origin
 // remote. origin returns the remote's URL and whether there is one; it is
 // injected so a test needs no git. The URL may hold credentials and is never
 // printed.
@@ -138,6 +139,15 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	if err != nil {
 		return Result{}, err
 	}
+	// The deployment files say where the definitions run. Each is validated
+	// as it is read; how they fit the definitions, and one another, is
+	// checked below with every other error, so one run shows them all.
+	files, loadWarnings, err := deployment.Load(store, deployment.DefaultDir)
+	if err != nil {
+		return Result{}, err
+	}
+
+	warnings = append(warnings, loadWarnings...)
 
 	// Every error in one run: naming and connection errors are gathered
 	// together and reported as one set, so fixing one never uncovers another
@@ -155,8 +165,11 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// Naming first, then the resolver's own order (sorted by file and field);
 	// a stable sort by file and field merges them, so the result does not
 	// depend on definition order.
-	dds := checkDeployment(defs)
+	deps, dds := resolveDeployments(defs, files)
+	dds = append(dds, checkDeployment(defs, deps)...)
 	all := append(append(slices.Clone(nds), cds...), dds...)
+	// Clashes that only a deployment's real account numbers and regions show.
+	all = append(all, NameClashes(defs, deps, policy)...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
 	})
@@ -179,7 +192,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	if len(envNames) == 0 {
 		warnings = append(warnings, noEnvironments())
 	}
-	warnings = append(warnings, originWarning(defs, origin)...)
+	warnings = append(warnings, originWarning(files, len(envNames), origin)...)
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
@@ -200,7 +213,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		warnings = append(warnings, w...)
 	}
 
-	set, err := generate.Build(defs, graph, names, gctx)
+	set, err := generate.Build(defs, deps, graph, names, gctx)
 	if err != nil {
 		return Result{}, err
 	}

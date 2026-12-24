@@ -24,8 +24,12 @@ type Side struct {
 
 type entry struct {
 	namespace, name string
-	data            NameData
-	tag             string
+	// key is the name with the account placeholder replaced by the request's
+	// account: what two names must have in common to clash. name keeps the
+	// placeholder, which is the form the caller reports.
+	key  string
+	data NameData
+	tag  string
 }
 
 // Tracker records every name handed out and finds clashes. The zero value is
@@ -37,7 +41,7 @@ type Tracker struct {
 
 // Add records that the request was given name.
 func (t *Tracker) Add(req NameRequest, name string) {
-	t.entries = append(t.entries, entry{req.Namespace, name, req.Data, req.Tag})
+	t.entries = append(t.entries, entry{req.Namespace, name, ExpandAccount(name, req.Data.Environment.Account), req.Data, req.Tag})
 }
 
 // Clashes returns every pair of equal names in one namespace. The result does
@@ -50,6 +54,7 @@ func (t *Tracker) Clashes() []Clash {
 	slices.SortFunc(es, func(a, b entry) int {
 		return cmp.Or(
 			cmp.Compare(a.namespace, b.namespace),
+			cmp.Compare(a.key, b.key),
 			cmp.Compare(a.name, b.name),
 			compareData(a.data, b.data),
 			cmp.Compare(a.tag, b.tag),
@@ -58,7 +63,7 @@ func (t *Tracker) Clashes() []Clash {
 	var out []Clash
 	for i := 0; i < len(es); {
 		j := i + 1
-		for j < len(es) && es[j].namespace == es[i].namespace && es[j].name == es[i].name {
+		for j < len(es) && es[j].namespace == es[i].namespace && es[j].key == es[i].key {
 			out = append(out, Clash{Namespace: es[i].namespace, Name: es[i].name, A: Side{es[i].data, es[i].tag}, B: Side{es[j].data, es[j].tag}})
 			j++
 		}

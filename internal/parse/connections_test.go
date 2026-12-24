@@ -351,8 +351,12 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		switch {
 		case f.Type == schema.ListType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType)):
 			bad("is a list whose Item is missing or not a string type")
-		case f.Type != schema.ListType && f.Item != nil:
-			bad("has an Item but type %q is not a list", f.Type)
+		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.ObjectType)):
+			bad("is a map whose Item is missing or not a string or object type")
+		case f.Type != schema.ListType && f.Type != schema.MapType && f.Item != nil:
+			bad("has an Item but type %q is neither a list nor a map", f.Type)
+		case f.Type == schema.MapType:
+			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		case f.Type == schema.ListType:
 			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		}

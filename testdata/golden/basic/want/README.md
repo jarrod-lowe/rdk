@@ -16,6 +16,109 @@ kind: environment
 name: dev
 description: Development
 type: development
-account: "123456789012"
-region: ap-southeast-2
+account: workloads-dev
 ```
+
+Then say which AWS account `workloads-dev` is, and the environment's region, in a deployment file,
+`rdk/deployments/<host>/<owner>/<repo>.yaml`:
+
+```yaml
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "123456789012"
+environments:
+  dev: {region: ap-southeast-2}
+```
+
+## Deployments
+
+The definitions in `rdk/` say what exists. Where one copy of them runs is a
+deployment's own data, kept in its own file,
+`rdk/deployments/<host>/<owner>/<repo>.yaml`, for example
+`rdk/deployments/github.com/acme/app.yaml`. The path is the repository's identity
+(only `github.com` so far), in GitHub's exact capitalisation, and the file does
+not repeat it. It holds GitHub's two ids for the repository, the AWS account
+number of each account name, each environment's region and reviewers, and
+optionally the state bucket's prefix. `rdk apply` checks every file against the
+definitions (each must be complete and exact) and against one another (an account
+number belongs to one deployment), and writes one JSON file for each,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`. That JSON is the only
+generated file that holds the data; everything else is the same for any
+deployment, so a copy's generated tree differs from upstream's only by its own
+JSON. The pipeline and the scripts read only the JSON of the repository they run
+in, and fail, naming the path they expected, when there is none.
+
+`rdk init` seeds the file for `origin`, with the ids from `gh` when it can find
+them, empty accounts and environments, and examples to edit. It never changes a
+file that exists, so running it again is safe. Without the ids the `github` block
+is commented out, with the commands to find them; `rdk apply` accepts that only
+while the file lists no account and no environment.
+
+### Running your own copy
+
+Someone who runs a copy of this repository from their own GitHub account, in
+their own AWS accounts, changes no definition:
+
+1. Add a deployment file for your repository (`rdk init` writes the start of it)
+   with your ids, your account numbers, and your regions and reviewers. Upstream's
+   file stays as it is, so merging from upstream does not conflict, and the drift
+   check passes, since upstream's definitions and your file generate exactly your
+   committed tree. An account number cannot be in two deployment files:
+   `rdk apply` refuses it (`deployment-account-shared`), which also catches a file
+   copied with the numbers unchanged.
+2. Run `rdk apply` and commit the result.
+3. Have someone with administrator access run each account's `bootstrap.sh` (see
+   Bootstrap). With several deployment files naming the same account name, give it
+   yours: `./bootstrap.sh github.com/<owner>/<repo>`.
+4. An administrator of your repository runs `rdk-managed/bootstrap/github.sh` (see
+   GitHub environments). It selects your deployment by asking `gh` which
+   repository it is in.
+
+A pull request that changes this repository's own deployment file gets a notice
+in the check job asking for care. One that adds or changes another repository's
+deployment file gets a notice too, and is otherwise inert: nothing reads a file that is
+not the running repository's. Pull requests from forks get no AWS credentials, so
+their plans are skipped; a maintainer who wants one reviews the change and pushes
+the branch into the repository.
+
+### What the ids prove
+
+The deployment roles trust GitHub's immutable OIDC subjects, which name the
+repository and its owner by numeric id as well as by name. The ids are public:
+anyone can look them up. So comparing them with GitHub's, which the pipeline's
+setup job and `github.sh` do, stops a copy of another repository's file
+from being used (its ids are not this repository's), and reuse of a name after a
+rename, transfer or deletion (the new repository has new ids). `bootstrap.sh`
+never asks GitHub: it checks only that the ids are well formed and equal the
+ones in the account stacks' parameters. The comparison does not
+prove who wrote a file: someone who can change `rdk/deployments/` in this
+repository can write this repository's own ids, with account numbers of their
+choosing, and so point its pipeline at other accounts (the roles there still
+trust only the repository their stacks were deployed for). Treat these files
+as security-relevant.
+
+### Protecting the deployment files
+
+Require review of changes to both directories, which together decide which
+accounts this repository deploys to. For example, a `CODEOWNERS` entry for each:
+
+```text
+/rdk/deployments/ @<owner>/<reviewers>
+/rdk-managed/deployments/ @<owner>/<reviewers>
+```
+
+with branch protection that requires code owners' review.
+
+### Account numbers are visible
+
+Account numbers are not hidden: they are committed, in the deployment files and
+their JSON. In a public repository, anyone can read them, and they appear in
+plan logs and ARNs in any case. AWS's position is that account IDs are not
+secret, sensitive or confidential, so hiding them in the repository would be
+effort without a benefit. What keeps an account safe is elsewhere: the roles'
+trust conditions (the immutable OIDC subject, pull request and environment
+scoping), the skipped plans for forks and Dependabot, and the state bucket's
+policy.

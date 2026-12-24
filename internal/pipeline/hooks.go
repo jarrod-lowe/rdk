@@ -70,6 +70,7 @@ func (s hookSpec) script() string {
 		w("#   RDK_ENVIRONMENT       the environment's name\n")
 		w("#   RDK_ENVIRONMENT_TYPE  development, stage or production\n")
 		w("#   RDK_ACCOUNT           the AWS account id\n")
+		w("#   RDK_ACCOUNT_NAME      the account's name, as the environment's definition has it\n")
 		w("#   RDK_REGION            the AWS region\n")
 		w("#\n")
 		w("# AWS credentials: the job's own are active, for %s.\n", s.credentials)

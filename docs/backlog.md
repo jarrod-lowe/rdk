@@ -22,7 +22,7 @@ could squat on first.
   appends the suffix. The suffix counts towards the 63 characters.
 - **The S3 module:** the AWS provider supports it from version 6.37 with
   `bucket_namespace = "account-regional"` on `aws_s3_bucket` (the pin is
-  `~> 6.0` today, so the minimum rises). Bootstrap's state bucket already uses
+  exactly `6.75.0` today, so it already qualifies). Bootstrap's state bucket already uses
   the namespace, through CloudFormation's `BucketNamespace`.
 - **Availability:** not every region offers it (AWS's pages disagree on which);
   decide what happens in an environment whose region does not, likely falling
@@ -92,3 +92,46 @@ state's lock file are therefore unused.
 **What it touches.** The roles stack's template. Drop the permissions at the
 next roles-template change: narrowing them alone would make every account
 re-bootstrap.
+
+## Deployment data: what is left
+
+Separating per-deployment data from the shared definitions is done (DD-19; spec:
+`docs/superpowers/specs/2026-12-24-deployment-data-design.md`). Deferred from it:
+
+- **An instance name**, a suffix for role names and state keys, so two copies can
+  share one AWS account. Until then `deployment-account-shared` refuses it.
+- **Option D**, deployment values that reference GitHub variables, for anyone who
+  wants account numbers out of git. It would sit on top of the deployment file.
+- **A region override** in the definitions, for a kind that needs a fixed region
+  (a CloudFront certificate in `us-east-1` is the kind's own requirement, not the
+  environment's); it is not needed until such a kind exists.
+- **Hosts other than github.com.** GitHub Enterprise Server's OIDC issuer differs
+  from the account stack's provider, `gitremote` recognises only github.com and
+  `gh` needs the host; `rdk apply` refuses such a file with
+  `deployment-host-unsupported`.
+
+## Role names are hard-coded in the scripts
+
+`deployment_roles_bad` in the pipeline's `lib.sh` and the VALIDATE step of
+`bootstrap.sh` hard-code the role names `<project>-<env>-rdk-plan` and
+`-apply`, while the Go side takes them from the naming policy. A replaceable
+naming policy would need the names passed in to the scripts (for example in
+`environments.json`) instead.
+
+## A checked provider lock file
+
+The AWS provider is pinned to an exact version, but nothing pins its bytes:
+`rdk apply` replaces `rdk-managed/`, so no `.terraform.lock.hcl` survives, and
+every `terraform init` takes the registry's word for what 6.75.0 is. After
+HashiCorp's CI compromise (HCSEC-2026-64, with release-signing keys and a
+registry token reported stolen), a re-signed or substituted release would be
+accepted.
+
+**What it touches.** rdk generates `rdk-managed/terraform/.terraform.lock.hcl`
+with the known `h1:`/`zh:` hashes of the pinned version for the platforms that
+run it (at least linux_amd64 for the pipeline, darwin_arm64 and linux_arm64 for
+people), held in Go beside `awsProviderVersion` and raised with it; the
+pipeline's `terraform init` gains `-lockfile=readonly`, so a hash mismatch
+fails the run. Terraform itself is pinned by version in `setup-terraform`,
+which does not check a hash; consider verifying the download against
+HashiCorp's signed SHA256SUMS too.

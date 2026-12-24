@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # check-reviewers.sh <environment>: before a production environment's apply
 # takes any credentials, checks that GitHub's environment of that name has
-# the required reviewers the definition lists. GitHub creates an unknown
+# the required reviewers the deployment file lists. GitHub creates an unknown
 # environment, unprotected, the first time a job names it, so without this a
 # missing environment would apply production with no one's approval.
 #
-# It fails only when the definition lists reviewers and GitHub shows no
-# required-reviewer rule. A definition with none is not failed (rdk warns about
-# it when it generates), and prevent_self_review is not looked at: a
+# It fails only when the deployment file lists reviewers for the environment and
+# GitHub shows no required-reviewer rule. One with none is not failed (rdk warns
+# about it when it generates), and prevent_self_review is not looked at: a
 # repository with a single owner lists that owner, who must be able to approve
 # their own deployment, so rdk-managed/bootstrap/github.sh leaves it off.
 #
@@ -20,19 +20,20 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: check-reviewers.sh <environment>}
+require_deployment
 require_environment "$name"
 type=$(env_get "$name" type)
 if [ "$type" != production ]; then
   exit 0
 fi
-wanted=$(jq -r --arg e "$name" '.environments[] | select(.name == $e) | .reviewers | length' "$environments_json")
+wanted=$(deploy_reviewers_count "$name")
 if [ "$wanted" = 0 ]; then
-  echo "::notice::production environment $name lists no reviewers, so no approval is required"
+  notice "production environment $name lists no reviewers, so no approval is required"
   exit 0
 fi
 
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
-fix="run rdk-managed/bootstrap/github.sh before merging. If the repository is private, GitHub offers required reviewers only on the Enterprise plan; otherwise make the repository public or upgrade, or remove \`reviewers\` from the definition of $name (accepting rdk's production-unreviewed warning)"
+fix="run rdk-managed/bootstrap/github.sh before merging. If the repository is private, GitHub offers required reviewers only on the Enterprise plan; otherwise make the repository public or upgrade, or remove \`reviewers\` from environments.$name in rdk/deployments/$deployment_name.yaml (accepting rdk's production-unreviewed warning)"
 if ! response=$(gh api "repos/$repo/environments/$name" 2>&1); then
   case $response in
     *"HTTP 404"* | *"Not Found"*)

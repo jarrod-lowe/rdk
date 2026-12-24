@@ -1,8 +1,6 @@
 package config_test
 
 import (
-	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -11,169 +9,59 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
-func validate(t *testing.T, doc map[string]any) (map[string]any, error) {
-	t.Helper()
+func TestTheConfigHoldsOnlyTheProjectName(t *testing.T) {
 	k := config.New().Schema()
-	attrs, err := parse.ValidateSettings("config.yaml", "", k.Fields, doc)
-	if err != nil {
-		return nil, err
+	if len(k.Fields) != 1 || k.Fields[0].Name != "name" || !k.Fields[0].Required {
+		t.Fatalf("fields = %+v, want name only", k.Fields)
 	}
-	if k.Validate != nil {
-		if fe := k.Validate(attrs); fe != nil {
-			return nil, diag.New(diag.Diagnostic{Code: fe.Code, File: "config.yaml", Field: fe.Field, Summary: fe.Summary, Hint: fe.Hint})
-		}
-	}
-	return attrs, nil
-}
-
-func TestRepositoryRules(t *testing.T) {
-	long := strings.Repeat("a", 39)
-	good := []string{"acme/acme", "Acme-Org/my.repo_1", "a/b", long + "/x", "o/" + strings.Repeat("n", 100), "o/.github", "o/...", "o/-x", "a-b-c/n"}
-	bad := []string{"", "acme", "/x", "x/", "a/b/c", "-a/b", "a-/b", "a--b/n", "a_b/n", "o/.", "o/..", "o/has space", "o/" + strings.Repeat("n", 101), long + "a/x", "o/n@x", "https://github.com/a/b"}
-	for _, r := range good {
-		if _, err := validate(t, map[string]any{"name": "p", "repository": r}); err != nil {
-			t.Errorf("repository %q rejected: %v", r, err)
-		}
-	}
-	for _, r := range bad {
-		_, err := validate(t, map[string]any{"name": "p", "repository": r})
-		var d *diag.Error
-		if !errors.As(err, &d) {
-			t.Errorf("repository %q accepted", r)
-			continue
-		}
-		if d.Field != "repository" {
-			t.Errorf("repository %q: field = %q", r, d.Field)
-		}
-	}
-}
-
-func TestRepositoryIsOptionalAndStateDefaults(t *testing.T) {
-	attrs, err := validate(t, map[string]any{"name": "p"})
-	if err != nil {
+	if _, err := parse.ValidateSettings("config.yaml", "", k.Fields, map[string]any{"name": "p"}); err != nil {
 		t.Fatal(err)
-	}
-	if _, ok := attrs["repository"]; ok {
-		t.Error("repository was invented")
-	}
-	want := map[string]any{"prefix": "rdk-terraform-state", "profile": "standard"}
-	if !reflect.DeepEqual(attrs["state"], want) {
-		t.Errorf("state = %#v, want %#v", attrs["state"], want)
-	}
-	if got := config.StatePrefix(attrs); got != "rdk-terraform-state" {
-		t.Errorf("StatePrefix = %q", got)
-	}
-}
-
-func TestStateSettings(t *testing.T) {
-	attrs, err := validate(t, map[string]any{"name": "p", "state": map[string]any{"prefix": "my-state"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := config.StatePrefix(attrs); got != "my-state" {
-		t.Errorf("StatePrefix = %q", got)
-	}
-	for doc, field := range map[string]string{"profile": "state.profile", "prefix": "state.prefix", "extra": "state.extra"} {
-		state := map[string]any{doc: "Not Valid"}
-		_, err := validate(t, map[string]any{"name": "p", "state": state})
-		var d *diag.Error
-		if !errors.As(err, &d) || d.Field != field {
-			t.Errorf("state.%s: err = %v, want field %s", doc, err, field)
-		}
-	}
-}
-
-func TestRepositoryAccessor(t *testing.T) {
-	if got := config.Repository(map[string]any{"repository": "o/n"}); got != "o/n" {
-		t.Errorf("Repository = %q", got)
-	}
-	if got := config.Repository(map[string]any{}); got != "" {
-		t.Errorf("Repository = %q, want empty", got)
 	}
 }
 
 func TestSchemaIsDocumented(t *testing.T) {
-	for _, f := range config.New().Schema().Fields {
+	k := config.New().Schema()
+	if k.Description == "" || !strings.Contains(k.Description, "rdk/deployments/") {
+		t.Errorf("description = %q, want it to say where deployment data is", k.Description)
+	}
+	for _, f := range k.Fields {
 		if f.Description == "" || f.Example == "" {
 			t.Errorf("field %q lacks a description or example", f.Name)
 		}
-		for _, n := range f.Fields {
-			if n.Description == "" || n.Example == "" {
-				t.Errorf("field %q.%q lacks a description or example", f.Name, n.Name)
-			}
-		}
 	}
 }
 
-func TestStateProfileDefaultsAndReadsTheSetting(t *testing.T) {
-	if got := config.StateProfile(map[string]any{}); got != "standard" {
-		t.Errorf("default = %q", got)
+// The fields that moved are reported together, in order, each saying where it
+// went. Nothing else is told as moved.
+func TestMovedFieldsAreReportedInOrderWithTheirNewHome(t *testing.T) {
+	moved := config.New().Schema().Moved
+	if moved == nil {
+		t.Fatal("no Moved hook")
 	}
-	if got := config.StateProfile(map[string]any{"state": map[string]any{"profile": "standard"}}); got != "standard" {
-		t.Errorf("set = %q", got)
+	if got := moved(map[string]any{"name": "p"}); len(got) != 0 {
+		t.Fatalf("a config with nothing old reports %+v", got)
 	}
-}
-
-func TestRepositoryDescriptionWarnsAboutCapitalisation(t *testing.T) {
-	for _, f := range config.New().Schema().Fields {
-		if f.Name == "repository" {
-			if !strings.Contains(f.Description, "capitalisation") {
-				t.Errorf("description = %q", f.Description)
-			}
-			return
+	got := moved(map[string]any{"name": "p", "state": map[string]any{}, "repository_owner_id": "2", "repository_id": "1", "repository": "Acme-Org/acme", "bogus": 1})
+	var fields []string
+	for _, fe := range got {
+		fields = append(fields, fe.Field)
+		if fe.Code != diag.CodeFieldMoved || !strings.Contains(fe.Summary, "rdk/deployments/") || fe.Hint == "" {
+			t.Errorf("%s: %+v", fe.Field, fe)
 		}
 	}
-	t.Fatal("no repository field")
-}
-
-func TestRepositoryIDs(t *testing.T) {
-	for _, field := range []string{"repository_id", "repository_owner_id"} {
-		for _, good := range []string{"1", "41766555", "1508062318"} {
-			if _, err := validate(t, map[string]any{"name": "p", field: good}); err != nil {
-				t.Errorf("%s %q rejected: %v", field, good, err)
-			}
-		}
-		for doc, bad := range map[string]any{"empty": "", "letters": "abc", "negative": "-1", "spaced": "1 2", "leading zero": "012", "zero": "0", "bare number": 41766555} {
-			_, err := validate(t, map[string]any{"name": "p", field: bad})
-			var d *diag.Error
-			if !errors.As(err, &d) || d.Field != field {
-				t.Errorf("%s %s (%v): err = %v, want an error on the field", field, doc, bad, err)
-			}
-		}
+	if strings.Join(fields, ",") != "repository,repository_id,repository_owner_id,state" {
+		t.Errorf("fields = %v", fields)
 	}
-	// A number YAML read without quotes is reported as a number, with the
-	// quoting advice, like an account id.
-	_, err := validate(t, map[string]any{"name": "p", "repository_id": 41766555})
-	var d *diag.Error
-	if !errors.As(err, &d) || d.Code != diag.CodeNumberNotString {
-		t.Errorf("unquoted id: err = %v, want %s", err, diag.CodeNumberNotString)
+	// A repository that is a valid owner/name says the exact file to create; any
+	// other value is not echoed.
+	if !strings.Contains(got[0].Summary, "rdk/deployments/github.com/Acme-Org/acme.yaml") {
+		t.Errorf("summary = %q", got[0].Summary)
 	}
-}
-
-func TestRepositoryIDAccessors(t *testing.T) {
-	attrs := map[string]any{"repository_id": "1508062318", "repository_owner_id": "41766555"}
-	if got := config.RepositoryID(attrs); got != "1508062318" {
-		t.Errorf("RepositoryID = %q", got)
+	bad := moved(map[string]any{"repository": "not a repo\nwith a newline"})
+	if len(bad) != 1 || strings.Contains(bad[0].Summary+bad[0].Hint, "newline") || !strings.Contains(bad[0].Summary, "<host>/<owner>/<repo>.yaml") {
+		t.Errorf("bad repository: %+v", bad)
 	}
-	if got := config.RepositoryOwnerID(attrs); got != "41766555" {
-		t.Errorf("RepositoryOwnerID = %q", got)
-	}
-	if config.RepositoryID(map[string]any{}) != "" || config.RepositoryOwnerID(map[string]any{}) != "" {
-		t.Error("absent ids are not empty")
-	}
-}
-
-func TestRepositoryIDDescriptionsExplainImmutableSubjects(t *testing.T) {
-	for _, name := range []string{"repository_id", "repository_owner_id"} {
-		f, ok := config.New().Schema().Field(name)
-		if !ok {
-			t.Fatalf("no %s field", name)
-		}
-		if !strings.Contains(f.Description, "immutable") || !strings.Contains(f.Description, "gh api") {
-			t.Errorf("%s description does not explain immutable subjects and how to look it up: %q", name, f.Description)
-		}
-		if !f.RejectNumber {
-			t.Errorf("%s does not reject unquoted numbers", name)
-		}
+	if odd := moved(map[string]any{"repository": 12345}); len(odd) != 1 {
+		t.Errorf("a number as the repository: %+v", odd)
 	}
 }

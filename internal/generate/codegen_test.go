@@ -110,7 +110,7 @@ func lambdaDef(name, in, out string) parse.Definition {
 }
 
 func TestBuildGeneratesLambdaCode(t *testing.T) {
-	set, err := Build([]parse.Definition{lambdaDef("thumbnailer", "ResizeRequest", "ResizeResult")}, connect.Graph{}, naming.Table{}, Context{ModulePath: "example.com/m"})
+	set, err := Build([]parse.Definition{lambdaDef("thumbnailer", "ResizeRequest", "ResizeResult")}, nil, connect.Graph{}, naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestBuildTwoLambdasShareTheRuntimeAndAreOrderIndependent(t *testing.T) {
 	ctx := Context{ModulePath: "example.com/m"}
 	var trees []map[string]string
 	for _, defs := range [][]parse.Definition{{a, b}, {b, a}} {
-		set, err := Build(defs, connect.Graph{}, naming.Table{}, ctx)
+		set, err := Build(defs, nil, connect.Graph{}, naming.Table{}, ctx)
 		if err != nil {
 			t.Fatalf("build: %v", err)
 		}
@@ -158,7 +158,7 @@ func TestBuildTwoLambdasShareTheRuntimeAndAreOrderIndependent(t *testing.T) {
 }
 
 func TestBuildWithoutModulePathFailsForCodeGeneratingKind(t *testing.T) {
-	_, err := Build([]parse.Definition{lambdaDef("x", "In", "Out")}, connect.Graph{}, naming.Table{}, Context{})
+	_, err := Build([]parse.Definition{lambdaDef("x", "In", "Out")}, nil, connect.Graph{}, naming.Table{}, Context{})
 	if err == nil {
 		t.Fatal("want an error: a lambda cannot be generated without a module path")
 	}

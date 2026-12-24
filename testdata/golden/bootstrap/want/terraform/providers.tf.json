@@ -2,9 +2,9 @@
   "provider": {
     "aws": {
       "allowed_account_ids": [
-        "${var.environment.account}"
+        "${var.deployment.account}"
       ],
-      "region": "${var.environment.region}"
+      "region": "${var.deployment.region}"
     }
   }
 }

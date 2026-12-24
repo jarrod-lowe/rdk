@@ -4,10 +4,18 @@ package repofs
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
 )
+
+// limitedSeedRoot names, in the environment of a child process, the store root
+// the child seeds under a file-size limit. The limit is lowered only in that
+// child: lowered in the test binary itself it would also cap everything else
+// the binary writes, such as go test's own log, whichever goroutine writes
+// while it is low.
+const limitedSeedRoot = "RDK_TEST_LIMITED_SEED_ROOT"
 
 // TestSeedLeavesNothingBehindWhenTheWriteFails is the test the bug this PR
 // fixes demanded: a write that fails partway must not leave a half-written
@@ -24,32 +32,21 @@ import (
 // signal defaults to ignored — so the write simply returns a short count and
 // an error, exactly like any other write failure Seed has to handle.
 //
+// The limited write runs in a child process (this test binary, running only
+// this test) so the limit cannot affect anything but the write under test.
+//
 // This is Unix-only because RLIMIT_FSIZE has no Windows equivalent; there is
 // no other test in this package that depends on the platform.
 func TestSeedLeavesNothingBehindWhenTheWriteFails(t *testing.T) {
-	s, root := newTestStore(t)
-
-	var old syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
-		t.Fatalf("Getrlimit: %v", err)
+	if root := os.Getenv(limitedSeedRoot); root != "" {
+		seedUnderLimit(t, root)
+		return
 	}
-	// 8 bytes clears the gitignore's "*\n" but not the 64-byte seed payload
-	// below, so the write that overruns it is the seed's, not the
-	// gitignore's.
-	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
-		t.Fatalf("Setrlimit: %v", err)
-	}
-	data := []byte("this seed payload is well over the eight byte rlimit cap")
-	err := s.Seed("rdk/config.yaml", data)
-	// Restored before any assertion below: t.Fatalf after this point would
-	// otherwise leave the low limit in effect for whatever the test binary
-	// runs next.
-	if resetErr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); resetErr != nil {
-		t.Fatalf("restoring RLIMIT_FSIZE: %v", resetErr)
-	}
-
-	if err == nil {
-		t.Fatal("Seed reported success despite the write failing")
+	_, root := newTestStore(t)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSeedLeavesNothingBehindWhenTheWriteFails$", "-test.v")
+	cmd.Env = append(os.Environ(), limitedSeedRoot+"="+root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the limited seed failed: %v\n%s", err, out)
 	}
 
 	if _, statErr := os.Lstat(filepath.Join(root, "rdk", "config.yaml")); !os.IsNotExist(statErr) {
@@ -66,5 +63,32 @@ func TestSeedLeavesNothingBehindWhenTheWriteFails(t *testing.T) {
 		if e.Name() != ".gitignore" {
 			t.Errorf("%s still contains %s after a failed seed", ScratchDir, e.Name())
 		}
+	}
+}
+
+// seedUnderLimit is the child's half: it seeds a store at root with the file
+// size limit at 8 bytes, which clears the gitignore's "*\n" but not the 64-byte
+// seed payload, so the write that overruns it is the seed's, not the
+// gitignore's. It fails unless Seed reports the failed write.
+func seedUnderLimit(t *testing.T, root string) {
+	t.Helper()
+	s, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatalf("Getrlimit: %v", err)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
+		t.Fatalf("Setrlimit: %v", err)
+	}
+	data := []byte("this seed payload is well over the eight byte rlimit cap")
+	seedErr := s.Seed("rdk/config.yaml", data)
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatalf("restoring RLIMIT_FSIZE: %v", err)
+	}
+	if seedErr == nil {
+		t.Fatal("Seed reported success despite the write failing")
 	}
 }

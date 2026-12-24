@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,13 @@ const fakeTerraform = `#!/bin/sh
 chdir=${1#-chdir=}
 shift
 echo "terraform $*" >> "$CALLS"
+# One argument per line, so a test can tell separate arguments from one
+# argument that holds a space; and the files named by -var-file, as they were
+# when terraform was called.
+{ echo "--- terraform"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "$CALLS.argv"
+for a in "$@"; do
+  case "$a" in -var-file=/*) { echo "--- ${a#-var-file=}"; cat "${a#-var-file=}"; } >> "$CALLS.vars" ;; esac
+done
 case "$1" in
 init)
   if [ -e "$chdir/backend_override.tf.json" ]; then echo "(init saw the backend override)" >> "$CALLS"; fi ;;
@@ -127,7 +135,11 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 		"CALLS=" + s.calls, "RUNNER_TEMP=" + s.tmp,
 		"GITHUB_OUTPUT=" + filepath.Join(s.tmp, "output"), "GITHUB_ENV=" + filepath.Join(s.tmp, "env"),
 		"FAKE_GOPATH=" + filepath.Join(s.tmp, "gopath"),
+		// What a runner sets, for the repository the sample deployment is for.
+		"GITHUB_SERVER_URL=https://github.com", "GITHUB_REPOSITORY=Acme-Org/acme",
+		"GITHUB_REPOSITORY_ID=1508062318", "GITHUB_REPOSITORY_OWNER_ID=41766555",
 	}
+	s.setDeployment("github.com/Acme-Org/acme", sampleDeployment())
 	return s
 }
 
@@ -221,7 +233,7 @@ func TestAssumeFailureMessage(t *testing.T) {
 	if code == 0 {
 		t.Error("assume-failed.sh succeeded")
 	}
-	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/222222222222/README.md")
+	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/workloads-prod/README.md")
 }
 
 func TestHooks(t *testing.T) {
@@ -288,7 +300,8 @@ func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
 	mustContain(t, "calls", log,
 		"aws s3api list-objects-v2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an --prefix acme/dev/terraform.tfstate --max-keys 1 --region ap-southeast-2",
 		"terraform plan -input=false -no-color -lock=false",
-		"(init saw the backend override)", "workspace select -or-create dev", "-var-file=environments/dev.tfvars.json")
+		"(init saw the backend override)", "workspace select -or-create dev",
+		"-var-file=environments/dev.tfvars.json -var-file="+s.tmp+"/rdk-deployment-dev.tfvars.json")
 	mustNotContain(t, "calls", log, "-backend-config")
 	override := s.file(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json"))
 	mustContain(t, "override", override, `"local"`)
@@ -304,7 +317,7 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 		t.Fatalf("plan.sh: %d\n%s", code, out)
 	}
 	log := s.log()
-	mustContain(t, "calls", log, "init -input=false -no-color -reconfigure -backend-config=environments/prod.s3.tfbackend",
+	mustContain(t, "calls", log, "init -input=false -no-color -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-222222222222-us-east-1-an -backend-config=region=us-east-1",
 		"--bucket rdk-terraform-state-222222222222-us-east-1-an --prefix acme/prod/terraform.tfstate --max-keys 1 --region us-east-1",
 		"-lock=false")
 	mustNotContain(t, "calls", log, "(init saw the backend override)")
@@ -432,6 +445,26 @@ func TestPlanFailureCommentIsBestEffort(t *testing.T) {
 	mustContain(t, "output", out, "::warning::")
 }
 
+// A GITHUB_REPOSITORY that is not an owner/name is refused before any gh
+// call: the comment API path is built from it.
+func TestPlanCommentChecksTheRepositoryBeforeAnyCall(t *testing.T) {
+	for _, repo := range []string{"../../orgs/x", "Acme-Org/acme/extra", "acme", "Acme-Org/..", "Acme Org/acme", "Acme-Org/acme?x=1"} {
+		s := newSandbox(t, sample())
+		if err := os.WriteFile(filepath.Join(s.tmp, "rdk-plan-dev.md"), []byte("body"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s.set("GH_TOKEN=x", "GITHUB_REPOSITORY="+repo, "PR_NUMBER=12")
+		code, out := s.run("plan-comment.sh", "dev")
+		if code == 0 {
+			t.Errorf("%q: plan-comment.sh succeeded\n%s", repo, out)
+		}
+		mustContain(t, repo, out, "GITHUB_REPOSITORY is not an owner/name")
+		if log := s.log(); strings.Contains(log, "gh") || strings.Contains(log, "repos/") {
+			t.Errorf("%q: gh was called:\n%s", repo, log)
+		}
+	}
+}
+
 func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	s := newSandbox(t, sample())
 	body := "<!-- rdk-plan:dev -->\n### Plan for `dev`\n"
@@ -471,6 +504,91 @@ func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 	mustContain(t, "calls", s.log(), "-X POST repos/Acme-Org/acme/issues/12/comments")
 }
 
+// Backend and guard values reach terraform as separate arguments (never one
+// string that is split, or evaluated) and come from the selected deployment's
+// JSON; the variables file that feeds the provider's account guard is written
+// from the same environment of the same deployment.
+func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testing.T) {
+	for _, script := range []string{"plan.sh", "apply.sh"} {
+		t.Run(script, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.changeDeployment(func(d *depDoc) {
+				e := d.Environments["prod"]
+				e.Account, e.Region, e.StateBucket = "333333333333", "eu-west-1", "bucket-from-deployment"
+				e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "arn:aws:iam::333333333333:role/acme-prod-rdk-apply"
+				d.Environments["prod"] = e
+			})
+			s.write("plan.json", planJSON)
+			s.set("FAKE_PLAN_JSON=" + filepath.Join(s.repo, "plan.json"))
+			if code, out := s.run(script, "prod"); code != 0 {
+				t.Fatalf("%s: %d\n%s", script, code, out)
+			}
+			argv := strings.Split(s.file(s.calls+".argv"), "\n")
+			for _, want := range []string{"-backend-config=backend.s3.tfbackend", "-backend-config=bucket=bucket-from-deployment", "-backend-config=region=eu-west-1",
+				"-var-file=environments/prod.tfvars.json", "-var-file=" + s.tmp + "/rdk-deployment-prod.tfvars.json"} {
+				if !slices.Contains(argv, want) {
+					t.Errorf("no argument %q in:\n%s", want, strings.Join(argv, "\n"))
+				}
+			}
+			// The deployment's variables come after the environment's, so
+			// nothing in the environment's file can override the account.
+			if slices.Index(argv, "-var-file=environments/prod.tfvars.json") > slices.Index(argv, "-var-file="+s.tmp+"/rdk-deployment-prod.tfvars.json") {
+				t.Errorf("the deployment's variables file comes before the environment's:\n%s", strings.Join(argv, "\n"))
+			}
+			vars := s.file(s.calls + ".vars")
+			mustContain(t, "variables file", vars, `"account": "333333333333"`, `"region": "eu-west-1"`)
+			mustNotContain(t, "variables file", vars, "222222222222", "us-east-1", "bucket-from-deployment")
+			var doc map[string]map[string]string
+			if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-prod.tfvars.json"))), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if len(doc) != 1 || len(doc["deployment"]) != 2 || doc["deployment"]["account"] != "333333333333" || doc["deployment"]["region"] != "eu-west-1" {
+				t.Errorf("variables file = %v, want only deployment{account, region}", doc)
+			}
+		})
+	}
+}
+
+// An account or region that is missing or malformed never reaches terraform:
+// the script stops first, so there is no variables file for the guard to read.
+func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
+	for _, script := range []string{"plan.sh", "apply.sh"} {
+		for name, mutate := range map[string]func(*depEnv){
+			"empty account":   func(e *depEnv) { e.Account = "" },
+			"short account":   func(e *depEnv) { e.Account = "12345" },
+			"newline account": func(e *depEnv) { e.Account = "111111111111\n" },
+			"empty region":    func(e *depEnv) { e.Region = "" },
+		} {
+			t.Run(script+" "+name, func(t *testing.T) {
+				s := newSandbox(t, sample())
+				s.changeDeployment(func(d *depDoc) {
+					e := d.Environments["dev"]
+					mutate(&e)
+					d.Environments["dev"] = e
+				})
+				code, out := s.run(script, "dev")
+				if code == 0 {
+					t.Fatalf("%s succeeded:\n%s", script, out)
+				}
+				mustContain(t, "message", out, "::error::")
+				mustNotContain(t, "calls", s.log(), "terraform")
+			})
+		}
+	}
+}
+
+// A first plan has no backend (an empty local state), but the guard still
+// applies: the deployment's variables are passed.
+func TestFirstPlanStillPassesTheGuardVariables(t *testing.T) {
+	s := newSandbox(t, sample())
+	s.write("plan.json", planJSON)
+	s.set("FAKE_LIST=none", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
+	if code, out := s.run("plan.sh", "dev"); code != 0 {
+		t.Fatalf("plan.sh: %d\n%s", code, out)
+	}
+	mustContain(t, "variables file", s.file(s.calls+".vars"), `"account": "111111111111"`, `"region": "ap-southeast-2"`)
+}
+
 func TestApplyScript(t *testing.T) {
 	s := newSandbox(t, sample())
 	if code, out := s.run("apply.sh", "stage"); code != 0 {
@@ -478,9 +596,9 @@ func TestApplyScript(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(s.log()), "\n")
 	want := []string{
-		"terraform init -input=false -no-color -reconfigure -backend-config=environments/stage.s3.tfbackend",
+		"terraform init -input=false -no-color -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
-		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json",
+		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
@@ -497,7 +615,7 @@ func TestReviewerCheck(t *testing.T) {
 	const selfReviewOn = `{"name": "prod", "protection_rules": [{"type": "required_reviewers", "prevent_self_review": true}]}`
 	cases := []struct {
 		name, env, response, err string
-		spec                     func(Spec) Spec
+		spec                     func(*depDoc)
 		ok                       bool
 		want                     []string
 		ghCalled                 bool
@@ -507,23 +625,22 @@ func TestReviewerCheck(t *testing.T) {
 		{name: "self-review prevention is not our business", env: "prod", response: selfReviewOn, ok: true, ghCalled: true},
 		{name: "none in GitHub", env: "prod", response: noRules, ghCalled: true,
 			want: []string{"production environment prod has no required reviewers in GitHub", "rdk-managed/bootstrap/github.sh",
-				"Enterprise", "make the repository public", "remove `reviewers` from the definition of prod"}},
+				"Enterprise", "make the repository public", "remove `reviewers` from environments.prod in rdk/deployments/github.com/"}},
 		{name: "environment missing", env: "prod", err: "gh: Not Found (HTTP 404)", ghCalled: true,
 			want: []string{"production environment prod does not exist in GitHub", "rdk-managed/bootstrap/github.sh"}},
 		{name: "API failure", env: "prod", err: "gh: Resource not accessible by integration (HTTP 403)", ghCalled: true,
 			want: []string{"could not read production environment prod from GitHub", "Resource not accessible"}},
 		{name: "not production", env: "dev", response: noRules, ok: true},
 		{name: "no reviewers listed never fails", env: "prod", response: noRules, ok: true,
-			spec: func(s Spec) Spec { s.Environments[1].Reviewers = nil; return s },
+			spec: func(d *depDoc) { e := d.Environments["prod"]; e.Reviewers = []string{}; d.Environments["prod"] = e },
 			want: []string{"lists no reviewers"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			spec := sample()
+			s := newSandbox(t, sample())
 			if c.spec != nil {
-				spec = c.spec(spec)
+				s.changeDeployment(c.spec)
 			}
-			s := newSandbox(t, spec)
 			s.set("GITHUB_REPOSITORY=Acme-Org/acme", "FAKE_ENV_ERR="+c.err, "FAKE_ENV_RESPONSE="+s.write("env.json", c.response))
 			code, out := s.run("check-reviewers.sh", c.env)
 			if (code == 0) != c.ok {
@@ -629,29 +746,15 @@ func TestBuildScript(t *testing.T) {
 
 // checkBootstrap sets up dev for check-bootstrap.sh: a good bootstrapped
 // account, which each test then spoils in one way.
-func checkBootstrap(t *testing.T, mutate func(*Spec)) *sandbox {
+func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 	t.Helper()
-	spec := sample()
+	s := newSandbox(t, sample())
 	if mutate != nil {
-		mutate(&spec)
+		s.changeDeployment(mutate)
 	}
-	s := newSandbox(t, spec)
-	s.write("rdk-managed/bootstrap/111111111111/parameters/roles-dev.json", expectedParams)
 	s.setStack(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil))
 	return s
 }
-
-const expectedParams = `[
-  {"ParameterKey": "ApplyRoleName", "ParameterValue": "acme-dev-rdk-apply"},
-  {"ParameterKey": "Environment", "ParameterValue": "dev"},
-  {"ParameterKey": "PlanRoleName", "ParameterValue": "acme-dev-rdk-plan"},
-  {"ParameterKey": "Project", "ParameterValue": "acme"},
-  {"ParameterKey": "RepositoryId", "ParameterValue": "1508062318"},
-  {"ParameterKey": "RepositoryName", "ParameterValue": "acme"},
-  {"ParameterKey": "RepositoryOwner", "ParameterValue": "Acme-Org"},
-  {"ParameterKey": "RepositoryOwnerId", "ParameterValue": "41766555"},
-  {"ParameterKey": "StateBucket", "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"}
-]`
 
 // stackDoc is describe-stacks output; params, when set, replaces the
 // parameters wholesale (as key=value pairs).
@@ -687,10 +790,10 @@ func TestBootstrapCheck(t *testing.T) {
 		return func(s *sandbox) { s.setStack(stackDoc(status, repo, hash, params)) }
 	}
 	env := func(kv ...string) func(*sandbox) { return func(s *sandbox) { s.set(kv...) } }
-	const readme = "rdk-managed/bootstrap/111111111111/README.md"
+	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
 	cases := []struct {
 		name   string
-		mutate func(*Spec)
+		mutate func(*depDoc)
 		setup  func(*sandbox)
 		code   int
 		want   []string // in the output
@@ -719,11 +822,11 @@ func TestBootstrapCheck(t *testing.T) {
 			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id 999, not Acme-Org/acme (id 1508062318): another repository with project acme may use this account: see " + readme}},
 		{name: "no repository parameter", setup: stackFor("UPDATE_COMPLETE", "", testRolesHash, nil), code: 1, want: []string{"has no RepositoryId parameter, so it is not known to be for Acme-Org/acme (id 1508062318)"}},
 		{name: "renamed repository warns about parameters", setup: stackFor("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"RepositoryName": "old-name"}), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters"}, not: []string{"::error::"}},
-		{name: "profile behind", mutate: func(sp *Spec) { sp.Profile = "standard@2" }, want: []string{
+		{name: "profile behind", mutate: func(sp *depDoc) { sp.StateProfile = "standard@2" }, want: []string{
 			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@1, behind this rdk's standard@2: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
-		{name: "profile behind, multi-digit", mutate: func(sp *Spec) { sp.Profile = "standard@10" }, setup: env("FAKE_PROFILE=standard@9"), want: []string{
+		{name: "profile behind, multi-digit", mutate: func(sp *depDoc) { sp.StateProfile = "standard@10" }, setup: env("FAKE_PROFILE=standard@9"), want: []string{
 			"::warning::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@9, behind this rdk's standard@10"}, not: []string{"::error::", "::notice::"}},
-		{name: "profile newer, multi-digit", mutate: func(sp *Spec) { sp.Profile = "standard@9" }, setup: env("FAKE_PROFILE=standard@10"), want: []string{
+		{name: "profile newer, multi-digit", mutate: func(sp *depDoc) { sp.StateProfile = "standard@9" }, setup: env("FAKE_PROFILE=standard@10"), want: []string{
 			"::notice::the state bucket rdk-terraform-state-111111111111-ap-southeast-2-an has the profile standard@10, newer than this rdk's standard@9"}, not: []string{"::warning::", "::error::"}},
 		{name: "stack never deployed", setup: stackFor("REVIEW_IN_PROGRESS", "1508062318", testRolesHash, nil), code: 1, want: []string{
 			"::error::the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 was never deployed (a change set is pending): deploy it, see " + readme}},
@@ -733,7 +836,19 @@ func TestBootstrapCheck(t *testing.T) {
 			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
 		{name: "template from before the hash", setup: stackFor("UPDATE_COMPLETE", "1508062318", "", nil), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}},
 		{name: "parameters differ", setup: stackFor("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"PlanRoleName": "old-plan"}), want: []string{
-			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than rdk-managed/bootstrap/111111111111/parameters/roles-dev.json: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
+			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than environments.dev.stack_parameters in rdk-managed/deployments/github.com/Acme-Org/acme.json: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
+		{name: "the deployment has no parameters to compare", mutate: func(sp *depDoc) {
+			e := sp.Environments["dev"]
+			e.StackParameters = nil
+			sp.Environments["dev"] = e
+		}, code: 1, want: []string{"::error::the deployment github.com/Acme-Org/acme has no stack_parameters for environment dev: run rdk apply and commit the result"}},
+		{name: "the deployment's parameters are not all strings", mutate: func(sp *depDoc) {
+			e := sp.Environments["dev"]
+			e.StackParameters = map[string]string{}
+			sp.Environments["dev"] = e
+		}, setup: func(s *sandbox) {
+			s.write("rdk-managed/deployments/github.com/Acme-Org/acme.json", strings.Replace(s.file(filepath.Join(s.repo, "rdk-managed/deployments/github.com/Acme-Org/acme.json")), `"stack_parameters": {}`, `"stack_parameters": {"Project": 1}`, 1))
+		}, code: 1, want: []string{"::error::the deployment github.com/Acme-Org/acme has no stack_parameters for environment dev"}},
 		{name: "extra parameter differs", setup: stackFor("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"Extra": "1"}), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters"}},
 	}
 	for _, c := range cases {
@@ -754,7 +869,7 @@ func TestBootstrapCheck(t *testing.T) {
 }
 
 func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
-	s := checkBootstrap(t, func(sp *Spec) { sp.Profile = "standard@2" })
+	s := checkBootstrap(t, func(sp *depDoc) { sp.StateProfile = "standard@2" })
 	s.setStack(stackDoc("UPDATE_COMPLETE", "1508062318", "deadbeef", map[string]string{"PlanRoleName": "old"}))
 	code, out := s.run("check-bootstrap.sh", "dev")
 	if code != 0 {
@@ -777,9 +892,6 @@ func TestBootstrapCheckUnknownEnvironment(t *testing.T) {
 func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
 	r := render(t, sample())
 	var doc struct {
-		Repository   string `json:"repository"`
-		RepositoryID string `json:"repository_id"`
-		StateProfile string `json:"state_profile"`
 		Environments []struct {
 			Name, Stack string
 			Hash        string `json:"roles_template_sha256"`
@@ -788,15 +900,173 @@ func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
 	if err := json.Unmarshal(r.managed["pipeline/environments.json"], &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.RepositoryID != "1508062318" {
-		t.Errorf("repository_id %q", doc.RepositoryID)
-	}
-	if doc.Repository != "Acme-Org/acme" || doc.StateProfile != "standard@1" {
-		t.Errorf("repository %q, profile %q", doc.Repository, doc.StateProfile)
+	if len(doc.Environments) != 3 {
+		t.Fatalf("%d environments", len(doc.Environments))
 	}
 	for _, e := range doc.Environments {
 		if e.Stack != "acme-"+e.Name+"-rdk-bootstrap" || e.Hash != testRolesHash {
 			t.Errorf("%s: stack %q, hash %q", e.Name, e.Stack, e.Hash)
 		}
 	}
+}
+
+// --- the notice for other repositories' deployments ---
+
+// noticeSandbox is a checkout of a pull request's merge commit, as the runner
+// makes one: a base commit that holds this repository's own deployment file, a
+// pull request branch that makes the changes ("" deletes a file), and the merge
+// of the two, with history to compare.
+func noticeSandbox(t *testing.T, changes map[string]string) *sandbox {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	s := newSandbox(t, sample())
+	s.write("rdk/deployments/github.com/Acme-Org/acme.yaml", "github: {}\n")
+	s.write("rdk/deployments/github.com/someone/old.yaml", "github: {}\n")
+	gitIn(t, s.repo, "init", "-q", "-b", "main")
+	gitIn(t, s.repo, "add", "-A")
+	gitIn(t, s.repo, "commit", "-q", "-m", "base")
+	gitIn(t, s.repo, "checkout", "-q", "-b", "pr")
+	for rel, body := range changes {
+		if body == "" {
+			if err := os.Remove(filepath.Join(s.repo, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		s.write(rel, body)
+	}
+	gitIn(t, s.repo, "add", "-A")
+	gitIn(t, s.repo, "commit", "-q", "-m", "change")
+	gitIn(t, s.repo, "checkout", "-q", "main")
+	s.write("unrelated.txt", "main moved on\n")
+	gitIn(t, s.repo, "add", "-A")
+	gitIn(t, s.repo, "commit", "-q", "-m", "main")
+	gitIn(t, s.repo, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+	s.set("GITHUB_EVENT_NAME=pull_request")
+	return s
+}
+
+func TestDeploymentNotice(t *testing.T) {
+	const other = "rdk/deployments/github.com/someone/acme.yaml"
+	t.Run("another repository's file added", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if strings.Count(out, "::notice::") != 1 {
+			t.Errorf("want one notice:\n%s", out)
+		}
+		mustContain(t, "output", out, "::notice::this pull request adds a deployment for github.com/someone/acme")
+	})
+	t.Run("another repository's file changed", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/someone/old.yaml": "github: {a: b}\n"})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "this pull request changes a deployment for github.com/someone/old")
+	})
+	t.Run("another repository's file removed", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/someone/old.yaml": ""})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "this pull request removes a deployment for github.com/someone/old")
+	})
+	t.Run("a rename is a removal and an addition", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{
+			"rdk/deployments/github.com/someone/old.yaml": "",
+			"rdk/deployments/github.com/someone/new.yaml": "github: {}\n",
+		})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out,
+			"removes a deployment for github.com/someone/old", "adds a deployment for github.com/someone/new")
+	})
+	t.Run("this repository's own file gets its own notice", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/Acme-Org/acme.yaml": "github: {a: b}\n"})
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if strings.Count(out, "::notice::") != 1 {
+			t.Errorf("want one notice:\n%s", out)
+		}
+		mustContain(t, "output", out, "this pull request changes this repository's own deployment file rdk/deployments/github.com/Acme-Org/acme.yaml; review account numbers, regions and reviewers carefully")
+		mustNotContain(t, "output", out, "which is not this repository's own")
+	})
+	t.Run("this repository's own file is noticed even past the cap", func(t *testing.T) {
+		ch := map[string]string{"rdk/deployments/github.com/Acme-Org/acme.yaml": "github: {a: b}\n"}
+		for i := 0; i < 25; i++ {
+			ch[fmt.Sprintf("rdk/deployments/github.com/someone/r%02d.yaml", i)] = "github: {}\n"
+		}
+		s := noticeSandbox(t, ch)
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "this repository's own deployment file", "5 more")
+	})
+	t.Run("another repository of the same owner is another repository", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/Acme-Org/acme2.yaml": "github: {}\n"})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "adds a deployment for github.com/Acme-Org/acme2")
+	})
+	t.Run("files that are not deployments, and other paths, are not mentioned", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{
+			"rdk/deployments/.DS_Store":                  "x",
+			"rdk/deployments/github.com/someone/x.yaml~": "x",
+			"rdk/deployments/github.com/a b/x.yaml":      "x",
+			"rdk/dev.yaml":                               "x",
+			"deployments/github.com/someone/acme.yaml":   "x",
+		})
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 || strings.Contains(out, "::notice::") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+	t.Run("many files are capped", func(t *testing.T) {
+		ch := map[string]string{}
+		for i := 0; i < 27; i++ {
+			ch[fmt.Sprintf("rdk/deployments/github.com/someone/r%02d.yaml", i)] = "github: {}\n"
+		}
+		s := noticeSandbox(t, ch)
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if n := strings.Count(out, "::notice::"); n != 21 {
+			t.Errorf("%d notices, want 20 and one for the rest:\n%s", n, out)
+		}
+		mustContain(t, "output", out, "7 more", "r00", "r19")
+		mustNotContain(t, "output", out, "r20", "r26")
+	})
+	t.Run("a push, or any other event, prints nothing", func(t *testing.T) {
+		for _, ev := range []string{"push", "workflow_dispatch", ""} {
+			s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+			s.set("GITHUB_EVENT_NAME=" + ev)
+			code, out := s.run("deployment-notice.sh")
+			if code != 0 || out != "" {
+				t.Errorf("event %q: exit %d\n%s", ev, code, out)
+			}
+		}
+	})
+	t.Run("a checkout with no history says so and does not fail", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+		shallow := t.TempDir()
+		cmd := exec.Command("git", "clone", "-q", "--depth", "1", "file://"+s.repo, shallow)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("clone: %v\n%s", err, out)
+		}
+		// The pipeline's files are in the clone; run its own copy.
+		s.repo = shallow
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		mustContain(t, "output", out, "::notice::", "no history", "fetch-depth")
+	})
+	t.Run("a repository name that cannot be a path fails closed", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+		s.set("GITHUB_REPOSITORY=acme/../x")
+		code, out := s.run("deployment-notice.sh")
+		if code == 0 {
+			t.Fatal("accepted")
+		}
+		mustContain(t, "output", out, "::error::GITHUB_REPOSITORY is not an owner/name")
+	})
 }

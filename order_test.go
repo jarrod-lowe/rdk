@@ -13,6 +13,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -53,9 +54,12 @@ func shuffleSeed(t *testing.T) uint64 {
 // connectNames is what apply gives the resolver.
 func connectNames(defs []parse.Definition, table naming.Table) connect.Names {
 	var envs []string
-	for _, e := range generate.Environments(defs) {
-		envs = append(envs, e.Name)
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			envs = append(envs, d.Name)
+		}
 	}
+	slices.Sort(envs)
 	return connect.Names{Table: table, Environments: envs}
 }
 
@@ -120,7 +124,54 @@ func render(d diag.Diagnostic) string {
 	return fmt.Sprintf("code=%s file=%s field=%s summary=%q hint=%q attrs=%v", d.Code, d.File, d.Field, d.Summary, d.Hint, d.Attrs)
 }
 
+// deploymentsFor is two deployments of the definitions, as two deployment files
+// would give: the repository's own (acme-org/demo) and another owner's copy of
+// it, each with numbers, regions and reviewers of its own. The environments and
+// the account names are the definitions'.
+func deploymentsFor(defs []parse.Definition) []deployment.Deployment {
+	str := func(m map[string]any, k string) string { v, _ := m[k].(string); return v }
+	mk := func(owner, name, prefix string, first int, regions [2]string, reviewer string) deployment.Deployment {
+		dep := deployment.Deployment{
+			Path: deployment.Path{Host: "github.com", Owner: owner, Name: name}, File: "rdk/deployments/github.com/" + owner + "/" + name + ".yaml",
+			RepositoryID: strconv.Itoa(first * 1000), OwnerID: strconv.Itoa(first * 10), StatePrefix: prefix, StateProfile: "standard",
+			Accounts: map[string]string{}, Environments: map[string]deployment.DeployedEnvironment{},
+		}
+		var accounts []string
+		for _, d := range defs {
+			if d.Kind == "environment" && !slices.Contains(accounts, str(d.Attrs, "account")) {
+				accounts = append(accounts, str(d.Attrs, "account"))
+			}
+		}
+		slices.Sort(accounts)
+		for i, a := range accounts {
+			dep.Accounts[a] = strings.Repeat(strconv.Itoa(first+i), 12)
+		}
+		for _, d := range defs {
+			if d.Kind != "environment" {
+				continue
+			}
+			region, reviewers := regions[0], []string{}
+			if str(d.Attrs, "type") == "production" {
+				region, reviewers = regions[1], []string{reviewer}
+			}
+			dep.Environments[d.Name] = deployment.DeployedEnvironment{
+				AccountName: str(d.Attrs, "account"), Account: dep.Accounts[str(d.Attrs, "account")], Region: region, Reviewers: reviewers, File: dep.File,
+			}
+		}
+		return dep
+	}
+	return []deployment.Deployment{
+		mk("acme-org", "demo", "rdk-terraform-state", 1, [2]string{"ap-southeast-2", "us-east-1"}, "acme-org/platform"),
+		mk("someone", "demo", "someone-state", 3, [2]string{"eu-west-1", "eu-west-2"}, "someone-else"),
+	}
+}
+
 func run(t *testing.T, defs []parse.Definition, build bool) outcome {
+	t.Helper()
+	return runWith(t, defs, deploymentsFor(defs), build)
+}
+
+func runWith(t *testing.T, defs []parse.Definition, deps []deployment.Deployment, build bool) outcome {
 	t.Helper()
 	var o outcome
 	table, nds := apply.NameTable(defs, naming.Default{})
@@ -145,7 +196,7 @@ func run(t *testing.T, defs []parse.Definition, build bool) outcome {
 	if !build {
 		return o
 	}
-	set, err := generate.Build(defs, graph, table, generate.Context{ModulePath: "example.com/golden"})
+	set, err := generate.Build(defs, deps, graph, table, generate.Context{ModulePath: "example.com/golden"})
 	if err != nil {
 		o.buildErr = err.Error()
 		return o
@@ -214,7 +265,8 @@ func mapKeys(a, b map[string]string) func(yield func(string) bool) {
 func assertOrderIndependent(t *testing.T, defs []parse.Definition, build bool) outcome {
 	t.Helper()
 	seed := shuffleSeed(t)
-	want := run(t, defs, build)
+	baseDeps := deploymentsFor(defs)
+	want := runWith(t, defs, baseDeps, build)
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	for i := 0; i <= shuffleIterations; i++ {
 		shuffled := slices.Clone(defs)
@@ -223,11 +275,18 @@ func assertOrderIndependent(t *testing.T, defs []parse.Definition, build bool) o
 		} else {
 			rng.Shuffle(len(shuffled), func(a, b int) { shuffled[a], shuffled[b] = shuffled[b], shuffled[a] })
 		}
+		// The deployments too: their order must not matter either.
+		deps := slices.Clone(baseDeps)
+		if i == 0 {
+			slices.Reverse(deps)
+		} else {
+			rng.Shuffle(len(deps), func(a, b int) { deps[a], deps[b] = deps[b], deps[a] })
+		}
 		order := make([]string, len(shuffled))
 		for j, d := range shuffled {
 			order[j] = d.File
 		}
-		if diff := firstDifference(want, run(t, shuffled, build)); diff != "" {
+		if diff := firstDifference(want, runWith(t, shuffled, deps, build)); diff != "" {
 			t.Fatalf("result depends on definition order (seed %d, iteration %d, order %v):\n%s", seed, i, order, diff)
 		}
 	}
@@ -241,13 +300,12 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	files["ingest.yaml"] = lambdaYAML("ingest", "  photos: [{ profile: write-only }]\n  uploads: [{}]\n")
 	files["reporter.yaml"] = lambdaYAML("reporter", "  archive: [{ profile: read-only }]\n  uploads: [{ profile: read-only }]\n")
 	files["uploads.yaml"] = bucketYAML("uploads")
-	// Environments need a repository: the roles' trust policies name it.
-	files["config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
-	files["dev.yaml"] = envYAML("dev", "development", "123456789012")
-	files["stage.yaml"] = envYAML("stage", "stage", "123456789012")
-	// A third environment in another account and region, so bootstrap has
-	// two directories, and two regions' parameters, to keep in order.
-	files["prod.yaml"] = "kind: environment\nname: prod\ndescription: prod\ntype: production\naccount: \"210987654321\"\nregion: us-east-1\nreviewers: [acme-org/platform]\n"
+	files["config.yaml"] = "kind: config\nname: demo\n"
+	files["dev.yaml"] = envYAML("dev", "development", "workloads-dev")
+	files["stage.yaml"] = envYAML("stage", "stage", "workloads-dev")
+	// A third environment in another account, so bootstrap has two
+	// directories, and each deployment two regions, to keep in order.
+	files["prod.yaml"] = envYAML("prod", "production", "workloads-prod")
 	defs := parseSet(t, files)
 
 	want := assertOrderIndependent(t, defs, true)
@@ -268,16 +326,35 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	// Bootstrap is built from the same shuffled definitions; the comparison
 	// above covers every file, so check that it is really there.
 	for _, f := range []string{
-		"123456789012/account.yaml", "123456789012/roles.yaml", "123456789012/bootstrap.sh", "123456789012/README.md",
-		"123456789012/parameters/account-ap-southeast-2.json", "123456789012/parameters/roles-dev.json", "123456789012/parameters/roles-stage.json",
-		"210987654321/bootstrap.sh", "210987654321/parameters/roles-prod.json", "210987654321/parameters/account-us-east-1-oidc.json",
+		"workloads-dev/account.yaml", "workloads-dev/roles.yaml", "workloads-dev/bootstrap.sh", "workloads-dev/README.md",
+		"workloads-prod/bootstrap.sh", "workloads-prod/README.md",
 	} {
 		if _, ok := want.files["rdk-managed/bootstrap/"+f]; !ok {
 			t.Errorf("no bootstrap file %s", f)
 		}
 	}
-	if !strings.Contains(want.files["rdk-managed/bootstrap/123456789012/bootstrap.sh"], "roles_stack ap-southeast-2 dev demo-dev-rdk-bootstrap\nroles_stack ap-southeast-2 stage demo-stage-rdk-bootstrap\n") {
-		t.Error("the script does not deploy dev then stage")
+	// Each deployment's JSON is generated from the shuffled definitions too
+	// (the comparison above covers its bytes): check both are there, with all
+	// three environments and both accounts, each with its own numbers and
+	// regions.
+	for path, ws := range map[string][]string{
+		"rdk-managed/deployments/github.com/acme-org/demo.json": {`"dev": {`, `"stage": {`, `"prod": {`, `"workloads-dev": "111111111111"`, `"workloads-prod": "222222222222"`, `"us-east-1": {`, `"acme-org/platform"`},
+		"rdk-managed/deployments/github.com/someone/demo.json":  {`"dev": {`, `"stage": {`, `"prod": {`, `"workloads-dev": "333333333333"`, `"workloads-prod": "444444444444"`, `"eu-west-2": {`, `"someone-else"`, `someone-state`},
+	} {
+		dj := want.files[path]
+		for _, w := range ws {
+			if !strings.Contains(dj, w) {
+				t.Errorf("%s lacks %s:\n%s", path, w, dj)
+			}
+		}
+	}
+	if !strings.Contains(want.files["rdk-managed/bootstrap/workloads-dev/bootstrap.sh"], "ROLES=(\n  'dev demo-dev-rdk-bootstrap'\n  'stage demo-stage-rdk-bootstrap'\n)\n") {
+		t.Error("the script does not list dev then stage")
+	}
+	for p := range want.files {
+		if strings.Contains(p, "/bootstrap/") && strings.Contains(p, "/parameters/") {
+			t.Errorf("a parameters file, %s: the parameters are in the deployment's JSON", p)
+		}
 	}
 
 	// The set must really exercise what it claims to: if these stop holding
@@ -327,15 +404,15 @@ func TestConnectionErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 }
 
 func envYAML(name, typ, account string) string {
-	return fmt.Sprintf("kind: environment\nname: %s\ndescription: %s\ntype: %s\naccount: \"%s\"\nregion: ap-southeast-2\n", name, name, typ, account)
+	return fmt.Sprintf("kind: environment\nname: %s\ndescription: %s\ntype: %s\naccount: %s\n", name, name, typ, account)
 }
 
 func TestNamingErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 	files := map[string]string{
 		"config.yaml":  "kind: config\nname: demo\n",
-		"dev.yaml":     envYAML("dev", "development", "123456789012"),
-		"dev-eu.yaml":  envYAML("dev-eu", "development", "123456789012"),
-		"sandbox.yaml": envYAML("sandbox", "development", "123456789012"),
+		"dev.yaml":     envYAML("dev", "development", "workloads-dev"),
+		"dev-eu.yaml":  envYAML("dev-eu", "development", "workloads-dev"),
+		"sandbox.yaml": envYAML("sandbox", "development", "workloads-dev"),
 		// dev + eu-photos and dev-eu + photos are both demo-dev-eu-photos-<account>.
 		"eu-photos.yaml": bucketYAML("eu-photos"),
 		"photos.yaml":    bucketYAML("photos"),

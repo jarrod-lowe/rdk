@@ -2,6 +2,4 @@ kind: environment
 name: prod
 description: Production
 type: production
-account: "222222222222"
-region: us-east-1
-reviewers: [Acme-Org/platform]
+account: workloads-prod

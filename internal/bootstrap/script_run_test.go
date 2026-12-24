@@ -2,10 +2,12 @@ package bootstrap
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,19 +20,171 @@ type rule struct {
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// runScript runs account 111111111111's bootstrap.sh with a fake aws first on
-// PATH. The first rule that matches a call answers it; with none, the call
-// succeeds and prints nothing. It returns the exit status, stderr, and every
-// call aws received, one per line.
+// fakeDeployment is a deployment JSON file to put under
+// rdk-managed/deployments/<rel>.json.
+type fakeDeployment struct{ rel, json string }
+
+// docFor is the deployment JSON that internal/deployment generates for spec,
+// as a generic document a test can spoil one value of (that package imports
+// this one, so it cannot be used here; the root package's test runs the
+// script against the real generated file).
+func docFor(spec Spec) map[string]any {
+	envs := map[string]any{}
+	accounts := map[string]any{}
+	stacks := map[string]any{}
+	for _, e := range spec.Environments {
+		accounts[e.AccountName] = e.Account
+		envs[e.Name] = map[string]any{
+			"account": e.Account, "account_name": e.AccountName, "region": e.Region,
+			"plan_role_arn":    "arn:aws:iam::" + e.Account + ":role/" + e.PlanRole,
+			"apply_role_arn":   "arn:aws:iam::" + e.Account + ":role/" + e.ApplyRole,
+			"stack_parameters": stringMap(RolesParametersMap(spec, e)),
+			"state_bucket":     StateBucketName(spec.StatePrefix, e.Account, e.Region),
+			"reviewers":        []any{},
+		}
+		byName, _ := stacks[e.AccountName].(map[string]any)
+		if byName == nil {
+			byName = map[string]any{}
+			stacks[e.AccountName] = byName
+		}
+		byName[e.Region] = map[string]any{
+			"with_oidc_provider":    stringMap(AccountParametersMap(spec, true)),
+			"without_oidc_provider": stringMap(AccountParametersMap(spec, false)),
+		}
+	}
+	return map[string]any{
+		"account_stacks": stacks, "accounts": accounts, "environments": envs,
+		"owner_id": spec.RepositoryOwnerID, "repository": spec.Repository, "repository_id": spec.RepositoryID,
+		"state_prefix": spec.StatePrefix, "state_profile": "standard@1",
+	}
+}
+
+func stringMap(m map[string]string) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// sub digs into a generic document: sub(doc, "environments", "dev").
+func sub(doc map[string]any, path ...string) map[string]any {
+	for _, k := range path {
+		doc = doc[k].(map[string]any)
+	}
+	return doc
+}
+
+func jsonOf(t *testing.T, doc map[string]any) string {
+	t.Helper()
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// theDeployment is the sample's own deployment, committed where the script
+// looks.
+func theDeployment(t *testing.T, mutate func(map[string]any)) fakeDeployment {
+	t.Helper()
+	doc := docFor(sample())
+	if mutate != nil {
+		mutate(doc)
+	}
+	return fakeDeployment{"github.com/Acme-Org/acme", jsonOf(t, doc)}
+}
+
+// aCopy is a second repository's deployment of the same definitions, as
+// someone running their own copy would have: other ids, owner and numbers for
+// the same account names.
+func aCopy(t *testing.T) fakeDeployment {
+	t.Helper()
+	spec := sample()
+	spec.Repository, spec.RepositoryID, spec.RepositoryOwnerID = "someone/acme", "777", "888"
+	spec.Environments = slices.Clone(spec.Environments)
+	for i := range spec.Environments {
+		spec.Environments[i].Region = "eu-west-1"
+		if spec.Environments[i].AccountName == "workloads-dev" {
+			spec.Environments[i].Account = "333333333333"
+		} else {
+			spec.Environments[i].Account = "444444444444"
+		}
+	}
+	return fakeDeployment{"github.com/someone/acme", jsonOf(t, docFor(spec))}
+}
+
+// result is what running bootstrap.sh did.
+type result struct {
+	code           int
+	stdout, stderr string
+	calls          string            // every aws call, one per line
+	params         map[string]string // each parameters file aws was given, by base name
+	modes          string            // ls -l of each, and of the directory they were in
+	paramDirs      []string
+}
+
+type options struct {
+	account     string // the directory to run, default workloads-dev
+	args        []string
+	deployments []fakeDeployment // default: the sample's own
+	noDeploys   bool
+	caller      string // what sts returns, default the account's number
+}
+
+// runScript runs account workloads-dev's bootstrap.sh with a fake aws first on
+// PATH, against the sample's own deployment. The first rule that matches a
+// call answers it; with none, the call succeeds and prints nothing. It returns
+// the exit status, stderr, and every call aws received, one per line.
 func runScript(t *testing.T, rules ...rule) (code int, stderr, calls string) {
 	t.Helper()
-	dir := writeAccount(t, "111111111111")
+	r := runWith(t, options{}, rules...)
+	return r.code, r.stderr, r.calls
+}
+
+func runWith(t *testing.T, o options, rules ...rule) result {
+	t.Helper()
+	if o.account == "" {
+		o.account = "workloads-dev"
+	}
+	if o.caller == "" {
+		o.caller = map[string]string{"workloads-dev": "111111111111", "workloads-prod": "222222222222"}[o.account]
+	}
+	if o.deployments == nil && !o.noDeploys {
+		o.deployments = []fakeDeployment{theDeployment(t, nil)}
+	}
+	dir := writeAccount(t, o.account, o.deployments...)
 	bin := t.TempDir()
-	log := filepath.Join(t.TempDir(), "calls")
+	work := t.TempDir()
+	log := filepath.Join(work, "calls")
+	modes := filepath.Join(work, "modes")
+	dirs := filepath.Join(work, "dirs")
+	kept := filepath.Join(work, "params")
+	if err := os.Mkdir(kept, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	var fake strings.Builder
-	fake.WriteString("#!/bin/sh\necho \"$*\" >> \"$AWS_CALLS\"\ncase \"$*\" in\n")
-	rules = append(rules, rule{match: "sts get-caller-identity", out: "111111111111"},
-		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"})
+	// A parameters file is read while aws runs, as the real CLI does: the
+	// fake keeps a copy, and its mode and its directory's, for the test.
+	fake.WriteString(`#!/bin/sh
+echo "$*" >> "$AWS_CALLS"
+for a in "$@"; do
+  case $a in
+    file://*)
+      f=${a#file://}
+      dirname "$f" >> "$AWS_DIRS"
+      ls -ld "$(dirname "$f")" >> "$AWS_MODES"
+      ls -l "$f" >> "$AWS_MODES"
+      cp "$f" "$AWS_KEPT/$(basename "$f")"
+      ;;
+  esac
+done
+case "$*" in
+`)
+	rules = append(rules, rule{match: "sts get-caller-identity", out: o.caller},
+		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
+		// Unless a test says otherwise, no stack exists yet.
+		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})
 	for _, r := range rules {
 		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
 		if r.out != "" {
@@ -45,18 +199,31 @@ func runScript(t *testing.T, rules ...rule) (code int, stderr, calls string) {
 	if err := os.WriteFile(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("bash", filepath.Join(dir, "bootstrap.sh"))
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "AWS_CALLS="+log)
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
+	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "bootstrap.sh")}, o.args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept)
+	var stderrBuf, stdoutBuf bytes.Buffer
+	cmd.Stderr, cmd.Stdout = &stderrBuf, &stdoutBuf
+	res := result{params: map[string]string{}}
 	err := cmd.Run()
 	if ee, ok := err.(*exec.ExitError); ok {
-		code = ee.ExitCode()
+		res.code = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
 	}
+	res.stdout, res.stderr = stdoutBuf.String(), stderrBuf.String()
 	b, _ := os.ReadFile(log)
-	return code, stderrBuf.String(), string(b)
+	res.calls = string(b)
+	b, _ = os.ReadFile(modes)
+	res.modes = string(b)
+	b, _ = os.ReadFile(dirs)
+	res.paramDirs = strings.Fields(string(b))
+	entries, _ := os.ReadDir(kept)
+	for _, e := range entries {
+		b, _ := os.ReadFile(filepath.Join(kept, e.Name()))
+		res.params[e.Name()] = string(b)
+	}
+	return res
 }
 
 const (
@@ -161,13 +328,17 @@ func TestScriptCarriesOn(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, stderr, calls := runScript(t, tc.rules...)
+			r := runWith(t, options{}, tc.rules...)
+			code, stderr, calls := r.code, r.stderr, r.calls
 			if code != 0 {
 				t.Fatalf("exit %d:\n%s", code, stderr)
 			}
 			deployed := strings.Contains(calls, "--template-file account.yaml")
-			if deployed != (tc.wantParams != "") || (deployed && !strings.Contains(calls, "file://parameters/"+tc.wantParams+".json")) {
+			if deployed != (tc.wantParams != "") || (deployed && !strings.Contains(calls, "/"+tc.wantParams+".json")) {
 				t.Errorf("want account parameters %q; calls:\n%s", tc.wantParams, calls)
+			}
+			if _, ok := r.params[tc.wantParams+".json"]; deployed && !ok {
+				t.Errorf("the parameters file %s.json was not there when aws read it: %v", tc.wantParams, r.params)
 			}
 			if !strings.Contains(calls, "--template-file roles.yaml") {
 				t.Errorf("roles stacks not deployed:\n%s", calls)

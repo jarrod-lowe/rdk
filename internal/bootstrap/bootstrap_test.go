@@ -3,8 +3,8 @@ package bootstrap
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,9 +29,9 @@ func sample() Spec {
 		StatePrefix: "rdk-terraform-state",
 		Profile:     "standard",
 		Environments: []Environment{
-			{Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap"},
-			{Environment: naming.Environment{Name: "dev", Type: "development", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap"},
-			{Environment: naming.Environment{Name: "prod", Type: "production", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "development", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap"},
+			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "production", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap"},
 		},
 	}
 }
@@ -98,7 +98,7 @@ func TestNeedsAskForTheRolesAndTheStack(t *testing.T) {
 	}
 }
 
-func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
+func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
 	mem := render(t, sample())
 	var got []string
 	for p := range mem.Files() {
@@ -107,20 +107,14 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := []string{}
-	for _, acct := range []string{"111111111111", "222222222222"} {
+	// Named by account name, with no parameter files: their content is in the
+	// deployment's JSON, and bootstrap.sh writes what it deploys with.
+	want := []string{"github.sh"} // one per repository, not per account
+	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
 		for _, f := range []string{"README.md", "account.yaml", "bootstrap.sh", "roles.yaml"} {
 			want = append(want, acct+"/"+f)
 		}
 	}
-	want = append(want, "github.sh", // one per repository, not per account
-		"111111111111/parameters/account-ap-southeast-2-oidc.json",
-		"111111111111/parameters/account-ap-southeast-2.json",
-		"111111111111/parameters/roles-dev.json",
-		"111111111111/parameters/roles-stage.json",
-		"222222222222/parameters/account-us-east-1-oidc.json",
-		"222222222222/parameters/account-us-east-1.json",
-		"222222222222/parameters/roles-prod.json")
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("files:\n got %v\nwant %v", got, want)
@@ -128,7 +122,7 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 	if mode, _ := mem.Mode("rdk-managed/bootstrap/github.sh"); mode&0o111 == 0 {
 		t.Errorf("github.sh is not executable (%v)", mode)
 	}
-	for _, acct := range []string{"111111111111", "222222222222"} {
+	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
 		mode, _ := mem.Mode("rdk-managed/bootstrap/" + acct + "/bootstrap.sh")
 		if mode&0o111 == 0 {
 			t.Errorf("bootstrap.sh for %s is not executable (%v)", acct, mode)
@@ -137,6 +131,18 @@ func TestAddWritesOneDirectoryPerAccount(t *testing.T) {
 		if mode&0o111 != 0 {
 			t.Errorf("account.yaml for %s is executable", acct)
 		}
+	}
+}
+
+// Two account names that share a number get a directory each: the directory is
+// the name's, and what the number is belongs to the deployment.
+func TestAccountNamesSharingANumberGetOwnDirectories(t *testing.T) {
+	spec := sample()
+	spec.Environments[2].Account = "111111111111"
+	spec.Environments[2].Region = "ap-southeast-2"
+	mem := render(t, spec)
+	for _, f := range []string{"workloads-dev/bootstrap.sh", "workloads-prod/bootstrap.sh"} {
+		file(t, mem, f)
 	}
 }
 
@@ -154,13 +160,11 @@ func TestNoEnvironmentsWritesNothing(t *testing.T) {
 
 func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 	for name, edit := range map[string]func(*Spec){
-		"no repository":    func(s *Spec) { s.Repository = "" },
-		"no repository id": func(s *Spec) { s.RepositoryID = "" },
-		"no owner id":      func(s *Spec) { s.RepositoryOwnerID = "" },
-		"unknown profile":  func(s *Spec) { s.Profile = "paranoid" },
-		"no role name":     func(s *Spec) { s.Environments[0].PlanRole = "" },
-		"no stack name":    func(s *Spec) { s.Environments[0].Stack = "" },
-		"no project":       func(s *Spec) { s.Project = "" },
+		"unknown profile": func(s *Spec) { s.Profile = "paranoid" },
+		"no role name":    func(s *Spec) { s.Environments[0].PlanRole = "" },
+		"no stack name":   func(s *Spec) { s.Environments[0].Stack = "" },
+		"no project":      func(s *Spec) { s.Project = "" },
+		"no account name": func(s *Spec) { s.Environments[0].AccountName = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec := sample()
@@ -170,6 +174,41 @@ func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 				t.Fatal("Add succeeded")
 			}
 		})
+	}
+}
+
+// The files Add writes hold nothing of a deployment, so they are written for
+// a spec that has none; what a deployment's parameters need is checked apart.
+func TestAddWritesTheSameFilesWhateverTheDeploymentIs(t *testing.T) {
+	want := render(t, sample()).Files()
+	spec := sample()
+	spec.Repository, spec.RepositoryID, spec.RepositoryOwnerID, spec.StatePrefix = "", "", "", ""
+	got := render(t, spec).Files()
+	if len(got) != len(want) {
+		t.Fatalf("%d files, want %d", len(got), len(want))
+	}
+	for p, b := range want {
+		if string(got[p]) != string(b) {
+			t.Errorf("%s depends on the deployment", p)
+		}
+	}
+}
+
+func TestCheckDeploymentRefusesWhatCannotNameTheTrust(t *testing.T) {
+	if err := CheckDeployment(sample()); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(*Spec){
+		"no repository":    func(s *Spec) { s.Repository = "" },
+		"no repository id": func(s *Spec) { s.RepositoryID = "" },
+		"no owner id":      func(s *Spec) { s.RepositoryOwnerID = "" },
+		"no state prefix":  func(s *Spec) { s.StatePrefix = "" },
+	} {
+		spec := sample()
+		edit(&spec)
+		if err := CheckDeployment(spec); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 
@@ -273,7 +312,7 @@ func at(t *testing.T, doc any, p string) any {
 }
 
 func TestAccountTemplate(t *testing.T) {
-	text := file(t, render(t, sample()), "111111111111/account.yaml")
+	text := file(t, render(t, sample()), "workloads-dev/account.yaml")
 	doc := parseYAML(t, text)
 	b := func(p string) any { return at(t, doc, "Resources.StateBucket."+p) }
 
@@ -347,7 +386,7 @@ func TestAccountTemplate(t *testing.T) {
 
 func rolesDoc(t *testing.T) map[string]any {
 	t.Helper()
-	return parseYAML(t, file(t, render(t, sample()), "111111111111/roles.yaml"))
+	return parseYAML(t, file(t, render(t, sample()), "workloads-dev/roles.yaml"))
 }
 
 // statements returns the named inline policy's statements of a role.
@@ -530,36 +569,12 @@ func TestRolesAreTaggedWithTheProject(t *testing.T) {
 	}
 }
 
-func TestParameterFiles(t *testing.T) {
-	mem := render(t, sample())
-	params := func(name string) map[string]string {
-		var list []map[string]string
-		if err := json.Unmarshal([]byte(file(t, mem, name)), &list); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		out := map[string]string{}
-		for _, p := range list {
-			if len(p) != 2 {
-				t.Errorf("%s: %v has keys other than ParameterKey and ParameterValue, which deploy rejects", name, p)
-			}
-			out[p["ParameterKey"]] = p["ParameterValue"]
-		}
-		return out
-	}
-	acct := params("111111111111/parameters/account-ap-southeast-2.json")
-	if len(acct) != 2 || acct["StatePrefix"] != "rdk-terraform-state" || acct["CreateOIDCProvider"] != "false" {
-		t.Errorf("account parameters = %v", acct)
-	}
-	if oidc := params("111111111111/parameters/account-ap-southeast-2-oidc.json"); oidc["CreateOIDCProvider"] != "true" || oidc["StatePrefix"] != acct["StatePrefix"] {
-		t.Errorf("account parameters with the provider = %v", oidc)
-	}
-	if got := StateBucketName("p", "1", "r"); got != "p-1-r-an" {
-		t.Errorf("StateBucketName = %q", got)
-	}
-	if !strings.Contains(file(t, mem, "111111111111/account.yaml"), "BucketName: !Sub ${StatePrefix}-${AWS::AccountId}-${AWS::Region}-an") {
-		t.Error("the template builds the bucket name differently from StateBucketName")
-	}
-	roles := params("222222222222/parameters/roles-prod.json")
+// The parameters are not files any more (the deployment's JSON holds them),
+// but the functions that give them still say what the roles template and the
+// account template are deployed with.
+func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
+	spec := sample()
+	roles := parametersMap(rolesParameters(spec, spec.Environments[2]))
 	want := map[string]string{
 		"RepositoryOwner": "Acme-Org", "RepositoryName": "acme", "RepositoryOwnerId": "41766555", "RepositoryId": "1508062318",
 		"Environment": "prod", "Project": "acme",
@@ -574,20 +589,58 @@ func TestParameterFiles(t *testing.T) {
 			t.Errorf("roles parameter %s = %q, want %q", k, roles[k], v)
 		}
 	}
+	acct := AccountParametersMap(spec, false)
+	if len(acct) != 2 || acct["StatePrefix"] != "rdk-terraform-state" || acct["CreateOIDCProvider"] != "false" {
+		t.Errorf("account parameters = %v", acct)
+	}
+	if oidc := AccountParametersMap(spec, true); oidc["CreateOIDCProvider"] != "true" || oidc["StatePrefix"] != acct["StatePrefix"] {
+		t.Errorf("account parameters with the provider = %v", oidc)
+	}
+	if got := StateBucketName("p", "1", "r"); got != "p-1-r-an" {
+		t.Errorf("StateBucketName = %q", got)
+	}
+	if !strings.Contains(file(t, render(t, spec), "workloads-dev/account.yaml"), "BucketName: !Sub ${StatePrefix}-${AWS::AccountId}-${AWS::Region}-an") {
+		t.Error("the template builds the bucket name differently from StateBucketName")
+	}
+}
+
+// The two templates are unchanged by moving the data out of the directory: a
+// stack deployed from an older rdk's copy is the same stack. The roles
+// template's hash is the TemplateSha256 the pipeline's check compares, so a
+// change to the source moves it, and this pin fails until a person has decided
+// that is what they want.
+func TestTemplatesAreUnchanged(t *testing.T) {
+	if got, want := RolesTemplateSHA256(), "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"; got != want {
+		t.Errorf("the roles template's hash is %s, want %s", got, want)
+	}
+	prof, _ := latest("standard")
+	text, err := renderAccount(prof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := hashOf([]byte(text)), pinned["standard@1"]; got != want {
+		t.Errorf("the account template's hash is %s, want %s", got, want)
+	}
 }
 
 func TestScriptShape(t *testing.T) {
-	text := file(t, render(t, sample()), "111111111111/bootstrap.sh")
+	text := file(t, render(t, sample()), "workloads-dev/bootstrap.sh")
 	for _, want := range []string{
-		"#!/usr/bin/env bash\n", "set -euo pipefail", "ACCOUNT=111111111111",
-		"account_stack ap-southeast-2", "roles_stack ap-southeast-2 dev acme-dev-rdk-bootstrap",
-		"roles_stack ap-southeast-2 stage acme-stage-rdk-bootstrap",
+		"#!/usr/bin/env bash\n", "set -euo pipefail", "ACCOUNT_NAME=workloads-dev", "PROJECT=acme",
+		"'dev acme-dev-rdk-bootstrap'", "'stage acme-stage-rdk-bootstrap'",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("script lacks %q", want)
 		}
 	}
-	if strings.Contains(text, "us-east-1") || strings.Contains(text, "222222222222") {
+	// No data at all: the account's number, regions and the repository come
+	// from the deployment's JSON when the script runs.
+	for _, data := range []string{"111111111111", "222222222222", "ap-southeast-2", "us-east-1", "Acme-Org", "1508062318", "41766555", "rdk-terraform-state"} {
+		if strings.Contains(text, data) {
+			t.Errorf("the script holds %q, which is deployment data", data)
+		}
+	}
+	if strings.Contains(text, "prod") || strings.Contains(text, "workloads-prod") {
 		t.Error("the script for one account mentions another")
 	}
 	// The error telling a person to delete a failed stack is theirs to run.
@@ -597,16 +650,19 @@ func TestScriptShape(t *testing.T) {
 			code = append(code, line)
 		}
 	}
-	for _, banned := range []string{"delete-stack", "delete-bucket", "delete-open-id"} {
+	for _, banned := range []string{"delete-stack", "delete-bucket", "delete-open-id", "eval ", "origin"} {
 		if strings.Contains(strings.Join(code, "\n"), banned) {
-			t.Errorf("the script contains %q; bootstrap never deletes", banned)
+			t.Errorf("the script contains %q", banned)
 		}
 	}
-	if regexp.MustCompile(`(^|\s)rm\s`).MatchString(text) {
-		t.Error("the script removes files")
+	// The only thing it removes is the directory it made for the parameters.
+	for _, m := range regexp.MustCompile(`(^|\s)rm\s.*`).FindAllString(text, -1) {
+		if strings.TrimSpace(m) != `rm -rf -- "$PARAMS_DIR"` {
+			t.Errorf("the script removes something other than its own temporary directory: %q", m)
+		}
 	}
-	if strings.Index(text, "roles_stack ap-southeast-2 dev") < strings.Index(text, "account_stack ap-southeast-2") {
-		t.Error("a roles stack is deployed before its region's account stack")
+	if !strings.Contains(text, `trap cleanup EXIT`) {
+		t.Error("the temporary directory is not removed on exit")
 	}
 }
 
@@ -625,24 +681,46 @@ func TestShellQuote(t *testing.T) {
 }
 
 func TestReadmeNamesWhatItCovers(t *testing.T) {
-	text := file(t, render(t, sample()), "111111111111/README.md")
+	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
-		"111111111111", "ap-southeast-2", "`dev`", "`stage`", "Acme-Org/acme", "capitalisation", "renamed",
-		"acme-dev-rdk-plan", "acme-stage-rdk-bootstrap", "bootstrap.sh", "rdk-terraform-state-111111111111-ap-southeast-2-an",
+		"workloads-dev", "`dev`", "`stage`", "capitalisation", "renamed",
+		"acme-dev-rdk-plan", "acme-stage-rdk-bootstrap", "bootstrap.sh",
+		"rdk-managed/deployments/", "<host>/<owner>/<repo>",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README lacks %q", want)
 		}
 	}
-	if strings.Contains(text, "222222222222") || strings.Contains(text, "acme-prod") {
+	if strings.Contains(text, "workloads-prod") || strings.Contains(text, "acme-prod") {
 		t.Error("a README mentions another account")
 	}
 }
 
-// writeAccount materialises one account's directory on disk for the linters.
-func writeAccount(t *testing.T, account string) string {
+// The README is for the account name: every number, region, id, owner and the
+// state prefix is a placeholder, read from the deployment's JSON, so the
+// committed README is the same for every copy of the repository.
+func TestReadmeHoldsNoDeploymentData(t *testing.T) {
+	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
+		text := file(t, render(t, sample()), acct+"/README.md")
+		for _, data := range []string{"111111111111", "222222222222", "ap-southeast-2", "us-east-1", "Acme-Org", "1508062318", "41766555", "rdk-terraform-state"} {
+			if strings.Contains(text, data) {
+				t.Errorf("%s README holds %q", acct, data)
+			}
+		}
+		if strings.Contains(text, "rdk/config.yaml") {
+			t.Errorf("%s README sends the reader to rdk/config.yaml, which no longer holds this data", acct)
+		}
+	}
+}
+
+// writeAccount materialises one account name's directory on disk for the
+// linters and the script tests, in a tree shaped like the repository's managed
+// directory (so ../../deployments is where the script looks), and returns the
+// directory. deployments are written under rdk-managed/deployments/<rel>.json.
+func writeAccount(t *testing.T, account string, deployments ...fakeDeployment) string {
 	t.Helper()
-	dir := t.TempDir()
+	root := t.TempDir()
+	dir := filepath.Join(root, "rdk-managed", "bootstrap", account)
 	prefix := "rdk-managed/bootstrap/" + account + "/"
 	for p, b := range render(t, sample()).Files() {
 		if rel, ok := strings.CutPrefix(p, prefix); ok {
@@ -655,6 +733,15 @@ func writeAccount(t *testing.T, account string) string {
 			}
 		}
 	}
+	for _, d := range deployments {
+		dst := filepath.Join(root, "rdk-managed", "deployments", filepath.FromSlash(d.rel)+".json")
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(d.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return dir
 }
 
@@ -663,7 +750,7 @@ func TestShellcheck(t *testing.T) {
 	if err != nil {
 		t.Skip("shellcheck is not installed")
 	}
-	for _, acct := range []string{"111111111111", "222222222222"} {
+	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
 		dir := writeAccount(t, acct)
 		out, err := exec.Command(sc, "--shell=bash", "--severity=style", filepath.Join(dir, "bootstrap.sh")).CombinedOutput()
 		if err != nil {
@@ -677,7 +764,7 @@ func TestCfnLint(t *testing.T) {
 	if err != nil {
 		t.Skip("cfn-lint is not installed")
 	}
-	dir := writeAccount(t, "111111111111")
+	dir := writeAccount(t, "workloads-dev")
 	for _, tmpl := range []string{"account.yaml", "roles.yaml"} {
 		out, err := exec.Command(lint, filepath.Join(dir, tmpl), "--include-checks", "I").CombinedOutput()
 		if err != nil {
@@ -700,56 +787,59 @@ func tableRows(text, key string) []string {
 	return rows
 }
 
-// The README's parameter tables and the parameter files come from the same
-// functions; this holds them to it, file by file, so a person deploying by
-// hand from the README gets what the script would.
-func TestReadmeTablesAgreeWithParameterFiles(t *testing.T) {
-	mem := render(t, sample())
-	text := file(t, mem, "111111111111/README.md")
-	for name, raw := range mem.Files() {
-		dir := "rdk-managed/bootstrap/111111111111/parameters/"
-		if !strings.HasPrefix(name, dir) {
-			continue
+// The README's parameter tables come from the same functions as the
+// deployment's JSON: every parameter of a stack of the account has a row, and
+// a parameter that is deployment data says where it is read from instead of
+// showing a value, so the table cannot show a value the JSON does not hold.
+func TestReadmeTablesListEveryParameter(t *testing.T) {
+	spec := sample()
+	text := file(t, render(t, spec), "workloads-dev/README.md")
+	data := map[string]bool{"RepositoryId": true, "RepositoryName": true, "RepositoryOwner": true, "RepositoryOwnerId": true, "StateBucket": true, "StatePrefix": true}
+	for _, p := range append(rolesParameters(spec, spec.Environments[1]), accountParameters(spec, false)...) {
+		rows := tableRows(text, p.ParameterKey)
+		if len(rows) == 0 {
+			t.Errorf("README has no row for %s", p.ParameterKey)
 		}
-		var params []parameter
-		if err := json.Unmarshal(raw, &params); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		for _, p := range params {
-			rows := tableRows(text, p.ParameterKey)
-			if len(rows) == 0 {
-				t.Errorf("%s: README has no row for %s", name, p.ParameterKey)
+		switch {
+		case data[p.ParameterKey]:
+			for _, row := range rows {
+				if strings.Contains(row, "`"+p.ParameterValue+"`") || !strings.Contains(row, "the deployment") {
+					t.Errorf("the row for %s should point at the deployment, not hold its value: %q", p.ParameterKey, row)
+				}
 			}
+		case p.ParameterKey != "CreateOIDCProvider":
 			if !slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "`"+p.ParameterValue+"`") }) {
-				t.Errorf("%s: no README row for %s has the value %q; rows: %q", name, p.ParameterKey, p.ParameterValue, rows)
+				t.Errorf("no row for %s has the value %q: %q", p.ParameterKey, p.ParameterValue, rows)
 			}
 		}
 	}
-	// Every roles parameter appears once per roles stack, with its own value.
+	// A roles table for each of the account's two environments.
 	if got := strings.Count(text, "| `StateBucket` |"); got != 2 {
 		t.Errorf("StateBucket rows = %d, want one for each of the account's 2 roles stacks", got)
 	}
 }
 
 func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
-	text := file(t, render(t, sample()), "111111111111/README.md")
+	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"## With the script", "## With the CloudFormation console", "## With the AWS CLI",
 		"## From your own stacks or pipelines", "## Before you deploy, whichever way",
 		"aws iam list-open-id-connect-providers",
-		"aws s3api get-bucket-tagging --region ap-southeast-2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an",
-		"--region ap-southeast-2 --stack-name rdk-terraform-state",
+		"aws s3api get-bucket-tagging --region \"$region\" --bucket \"$prefix-$account-$region-an\"",
+		"--region \"$region\" --stack-name \"$prefix\"",
 		"aws cloudformation deploy \\\n",
-		"--parameter-overrides file://parameters/account-ap-southeast-2.json",
-		"--parameter-overrides file://parameters/account-ap-southeast-2-oidc.json",
+		"--parameter-overrides file://\"$params/account-$region.json\"",
+		"--parameter-overrides file://\"$params/account-$region-oidc.json\"",
 		"--capabilities CAPABILITY_IAM --no-fail-on-empty-changeset",
-		"--stack-name acme-dev-rdk-bootstrap", "--parameter-overrides file://parameters/roles-dev.json",
+		"--stack-name acme-dev-rdk-bootstrap", "--parameter-overrides file://\"$params/roles-dev.json\"",
 		"--capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset",
-		"update-termination-protection \\\n  --region ap-southeast-2 --stack-name rdk-terraform-state",
+		"update-termination-protection \\\n  --region \"$region\" --stack-name \"$prefix\"",
 		"rdk:state-profile", "standard@1", "`rdk:project`", "`rdk:environment`",
-		"repo:Acme-Org@41766555/acme@1508062318:pull_request", "repo:Acme-Org@41766555/acme@1508062318:environment:<environment>",
-		"## Immutable subjects", "immutable subject claims", "OIDC settings", "ParameterKey=='RepositoryId'", "1508062318",
+		"repo:<owner>@<owner id>/<name>@<repository id>:pull_request", "repo:<owner>@<owner id>/<name>@<repository id>:environment:<environment>",
+		"## Immutable subjects", "immutable subject claims", "OIDC settings", "ParameterKey=='RepositoryId'",
 		"or updates these stacks, in this repository or any other", "Never deploy an older",
+		"jq -r --arg a workloads-dev '.accounts[$a]'",
+		"./bootstrap.sh <host>/<owner>/<repo>",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README lacks %q", want)
@@ -763,7 +853,7 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 // or a valid config generates an account stack that refuses its own
 // parameter file.
 func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
-	doc := parseYAML(t, file(t, render(t, sample()), "111111111111/account.yaml"))
+	doc := parseYAML(t, file(t, render(t, sample()), "workloads-dev/account.yaml"))
 	pattern, ok := at(t, doc, "Parameters.StatePrefix.AllowedPattern").(string)
 	if !ok {
 		t.Fatal("StatePrefix has no AllowedPattern")
@@ -789,7 +879,7 @@ func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
 // hand a template back byte for byte. The hash is of the template source, with
 // its placeholder where the hash goes.
 func TestRolesTemplateCarriesItsHash(t *testing.T) {
-	got := file(t, render(t, sample()), "111111111111/roles.yaml")
+	got := file(t, render(t, sample()), "workloads-dev/roles.yaml")
 	hash := RolesTemplateSHA256()
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
 		t.Fatalf("hash %q is not a SHA-256", hash)
@@ -868,5 +958,32 @@ func TestRolesTrustOnlyTheImmutableSubject(t *testing.T) {
 		if !regexp.MustCompile(`^repo:\$\{RepositoryOwner\}@\$\{RepositoryOwnerId\}/\$\{RepositoryName\}@\$\{RepositoryId\}:`).MatchString(sub) {
 			t.Errorf("%s subject %q is not the immutable form", role, sub)
 		}
+	}
+}
+
+// The script accepts only the parameters its templates take, so its list is
+// the templates' own.
+func TestTemplatesTakeTheParametersTheScriptAllows(t *testing.T) {
+	names := func(file string) []string {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		_, rest, _ := strings.Cut(text, "\nParameters:\n")
+		block, _, _ := strings.Cut(rest, "\n\n")
+		var out []string
+		for _, m := range regexp.MustCompile(`(?m)^  ([A-Za-z0-9]+):$`).FindAllStringSubmatch(block, -1) {
+			out = append(out, m[1])
+		}
+		slices.Sort(out)
+		return out
+	}
+	spec := sample()
+	if got, want := names("static/roles.yaml"), slices.Sorted(maps.Keys(RolesParametersMap(spec, spec.Environments[0]))); !slices.Equal(got, want) {
+		t.Errorf("roles.yaml takes %v, the deployment gives %v", got, want)
+	}
+	if got, want := names("static/account.yaml.tmpl"), slices.Sorted(maps.Keys(AccountParametersMap(spec, true))); !slices.Equal(got, want) {
+		t.Errorf("account.yaml takes %v, the deployment gives %v", got, want)
 	}
 }

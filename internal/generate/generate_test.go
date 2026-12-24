@@ -18,7 +18,7 @@ func demoDefs() []parse.Definition {
 }
 
 func TestBuildFileSet(t *testing.T) {
-	set, err := Build(demoDefs(), connect.Graph{}, naming.Table{}, Context{})
+	set, err := Build(demoDefs(), nil, connect.Graph{}, naming.Table{}, Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +36,12 @@ func TestTFDocPinsProviderAndModules(t *testing.T) {
 	var round map[string]any
 	json.Unmarshal(b, &round)
 	tf := round["terraform"].(map[string]any)["required_providers"].(map[string]any)["aws"].(map[string]any)
-	if tf["source"] != "hashicorp/aws" || tf["version"] != "~> 6.0" {
+	if tf["source"] != "hashicorp/aws" || tf["version"] != "6.75.0" {
 		t.Errorf("provider pin = %v", tf)
 	}
 	mods := round["module"].(map[string]any)
 	assets := mods["assets"].(map[string]any)
-	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${var.names["assets"]["name"]}` {
+	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${replace(var.names["assets"]["name"], "{account}", var.deployment.account)}` {
 		t.Errorf("module call = %v", assets)
 	}
 	if len(mods) != 1 {

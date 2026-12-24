@@ -9,13 +9,19 @@ import (
 // layer will make it replaceable.
 //
 //	Flat:         <project>-<env>-<resource>
-//	Flat, global: <project>-<env>-<resource>-<account>
+//	Flat, global: <project>-<env>-<resource>-{account}
 //	Path:         /<project>/<env>/<resource>
-//	Path, global: /<project>/<env>/<resource>/<account>
+//	Path, global: /<project>/<env>/<resource>/{account}
 //
 // A qualifier is appended after all of those (-<qualifier> or /<qualifier>),
 // so the account always sits next to the resource and the qualifier is last.
 // The namespace, environment type and region play no part in the name.
+//
+// {account} is AccountPlaceholder: the name holds no account number, because
+// the number is per-deployment data; the Terraform root fills it in from
+// var.deployment.account. Length and characters are checked with a 12-digit
+// number there, and the tracker tells two global names apart by the account of
+// the request, so the same name in two accounts is no clash.
 //
 // The account makes a global name implausible to collide with a stranger's:
 // the other parts are only unique within this repo, while no one else can own
@@ -53,7 +59,7 @@ func (n *defaultNamer) Name(req NameRequest) (string, error) {
 		if err := checkPart("account", d.Environment.Account); err != nil {
 			return "", fmt.Errorf("a global name needs the environment's account: %w", err)
 		}
-		parts = append(parts, d.Environment.Account)
+		parts = append(parts, AccountPlaceholder)
 	}
 	if d.Qualifier != "" {
 		if err := checkPart("qualifier", d.Qualifier); err != nil {

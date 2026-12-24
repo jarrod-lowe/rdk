@@ -14,7 +14,7 @@ func buildReadme(t *testing.T, withConnections bool) string {
 	if !withConnections {
 		defs = defs[:3] // config and the two buckets: no consumer
 	}
-	set, err := Build(defs, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, nil, resolved(t, defs), naming.Table{}, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,13 +32,57 @@ kind: environment
 name: dev
 description: Development
 type: development
-account: "123456789012"
-region: ap-southeast-2
+account: workloads-dev
+` + "```" + `
+
+Then say which AWS account ` + "`workloads-dev`" + ` is, and the environment's region, in a deployment file,
+` + "`rdk/deployments/<host>/<owner>/<repo>.yaml`" + `:
+
+` + "```yaml" + `
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "123456789012"
+environments:
+  dev: {region: ap-southeast-2}
 ` + "```" + `
 `
 
+// withoutDeployments takes the Deployments section out of a README, which
+// every README has, so the tests of the other sections stay about them.
+// TestReadmeDeploymentsSection is about that section.
+func withoutDeployments(t *testing.T, got string) string {
+	t.Helper()
+	if strings.Count(got, deploymentsSection()) != 1 {
+		t.Fatalf("the README does not hold the Deployments section exactly once:\n%s", got)
+	}
+	return strings.Replace(got, deploymentsSection(), "", 1)
+}
+
+func TestReadmeDeploymentsSection(t *testing.T) {
+	got := deploymentsSection()
+	for _, want := range []string{
+		"## Deployments", "rdk/deployments/<host>/<owner>/<repo>.yaml", "rdk-managed/deployments/<host>/<owner>/<repo>.json",
+		"### Running your own copy", "rdk init", "deployment-account-shared", "bootstrap.sh", "github.sh",
+		"### What the ids prove", "stops a copy of another repository's file", "does not\nprove who wrote a file",
+		"### Protecting the deployment files", "CODEOWNERS", "/rdk/deployments/ @<owner>/<reviewers>", "/rdk-managed/deployments/ @<owner>/<reviewers>",
+		"### Account numbers are visible", "not\nsecret, sensitive or confidential",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the Deployments section lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"123456789012", "1508062318"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the Deployments section holds the data-like value %q", not)
+		}
+	}
+}
+
 func TestReadmeWithoutConnectionsOrEnvironments(t *testing.T) {
-	if got, want := buildReadme(t, false), readme+noEnvironmentsText; got != want {
+	if got, want := withoutDeployments(t, buildReadme(t, false)), readme+noEnvironmentsText; got != want {
 		t.Errorf("README:\n got: %q\nwant: %q", got, want)
 	}
 }
@@ -76,14 +120,14 @@ Connects to:
   - Settings: ` + "`profile: read-only`" + `
   - Receives: ` + "`PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`" + `
 `
-	if rest := strings.TrimPrefix(got, readme+noEnvironmentsText); rest != want {
+	if rest := strings.TrimPrefix(withoutDeployments(t, got), readme+noEnvironmentsText); rest != want {
 		t.Errorf("connections section:\n got: %q\nwant: %q", rest, want)
 	}
 }
 
 func readmeFor(t *testing.T, defs []parse.Definition, table naming.Table) string {
 	t.Helper()
-	set, err := Build(defs, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	set, err := Build(defs, nil, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,28 +141,32 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 	want := `
 ## Environments
 
+Each deployment of these definitions says which AWS account every account name is,
+and each environment's region and reviewers, in its own file under
+` + "`rdk/deployments/`" + `; they are not listed here.
+
 ### dev
 
 - Type: development
-- Account: ` + "`123456789012`" + `
-- Region: ` + "`ap-southeast-2`" + `
+- Account name: ` + "`workloads-dev`" + `
 - Description: dev
 
 ### stage
 
 - Type: stage
-- Account: ` + "`123456789012`" + `
-- Region: ` + "`ap-southeast-2`" + `
+- Account name: ` + "`workloads-dev`" + `
 - Description: Pre-production
 
 ## Physical names
 
+A name that must be unique across every AWS account ends with ` + "`{account}`" + `, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.
+
 ### photos
 
 - dev
-  - bucket: ` + "`demo-dev-photos-123456789012`" + `
+  - bucket: ` + "`demo-dev-photos-{account}`" + `
 - stage
-  - bucket: ` + "`demo-stage-photos-123456789012`" + `
+  - bucket: ` + "`demo-stage-photos-{account}`" + `
 
 ### rdk
 
@@ -148,19 +196,33 @@ Each account needs the shared Terraform state bucket and the deployment roles
 before anything can deploy to it. They are CloudFormation stacks, generated
 here and deployed by someone with administrator access to the account, once,
 from a reviewed branch. The pipeline never creates or updates them: it only
-reads them, and says when they are out of date. Each account's README gives the
-templates, the parameters and the order, and four ways to deploy them: its
+reads them, and says when they are out of date. Each account name's README gives
+the templates, the order, and four ways to deploy them: its
 ` + "`bootstrap.sh`" + `, the CloudFormation console, the AWS CLI, or your own stacks and
 pipelines:
 
-- ` + "`rdk-managed/bootstrap/123456789012/README.md`" + `
+- ` + "`rdk-managed/bootstrap/workloads-dev/README.md`" + `
+
+The directories are named by account name and hold no deployment data. What the
+stacks are deployed with (the account's number, its regions, the repository and
+every stack parameter) is in the deployment's JSON,
+` + "`rdk-managed/deployments/<host>/<owner>/<repo>.json`" + `, which ` + "`bootstrap.sh`" + `
+uses: the only deployment that has the account name, or the one named as its
+argument when several do. It refuses a deployment file whose ids or names do
+not check out, credentials for another account, a roles stack deployed for
+another repository, and an account number that another deployment also
+uses; it says when another account name in the deployment has the same
+number, and writes the stacks' parameters to a private temporary directory
+that it removes when it exits.
 
 The roles trust GitHub's immutable OIDC subject claims only, which name the
-repository and its owner by numeric id (` + "`repository_id`" + ` and
-` + "`repository_owner_id`" + ` in ` + "`rdk/config.yaml`" + `). GitHub gives them to repositories
+repository and its owner by numeric id (` + "`github.repository_id`" + ` and
+` + "`github.owner_id`" + ` in the deployment file,
+` + "`rdk/deployments/<host>/<owner>/<repo>.yaml`" + `). GitHub gives them to repositories
 created after 15 July 2026; an older repository must opt in, in its own or its
 organisation's OIDC settings, or nothing can assume the roles. After a rename
-or transfer, update the config and deploy the stacks again.
+or transfer, rename the deployment file, update the ids, and deploy the stacks
+again.
 
 The limits it sets are guardrails against mistakes, not security boundaries:
 a role with administrator access can create another role they do not bind, and
@@ -199,11 +261,12 @@ are skipped with a notice.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
-required reviewers its definition lists. A repository with one owner lists
+required reviewers its deployment file lists. A repository with one owner lists
 that owner, who may approve their own deployment (rdk leaves GitHub's
 "prevent self-review" off). On private repositories GitHub offers required
 reviewers only on its Enterprise plan: otherwise make the repository public,
-or remove ` + "`reviewers`" + ` from the production definition.
+or remove ` + "`reviewers`" + ` from the production environment in your deployment
+file.
 
 ## GitHub environments
 
@@ -213,10 +276,11 @@ environments: one for each environment here, each with a branch policy for
 ` + "`org/team`" + `s, resolved to GitHub's ids. It sets
 "prevent self-review" off, so a repository with a single owner can list that
 owner as its reviewer. It only ever sets reviewers: an environment with none in
-its definition is sent none, because on a plan without required reviewers GitHub
-refuses any request that mentions them, so a reviewer removed from a definition
-must be removed in GitHub by hand. It never deletes an environment or a branch
-policy: any other policies it finds are listed as a note when it runs and left
+its deployment file is sent none, because on a plan without required
+reviewers GitHub refuses any request that mentions them, so a reviewer removed
+from a deployment file must be removed in GitHub by hand. It never deletes an
+environment or a branch policy: any other policies it finds are listed as a
+note when it runs and left
 alone, and they also allow deployments, so "only from ` + "`main`" + `" holds only
 while there are none.
 It does not set a wait timer, and one set by hand is kept
@@ -225,18 +289,20 @@ It does not set a wait timer, and one set by hand is kept
 An administrator of the repository runs it, with the GitHub CLI (` + "`gh`" + `)
 signed in as themselves, from a clone of the repository: before the first
 merge to ` + "`main`" + `, and again after adding an environment or changing reviewers.
-It refuses to run in any other repository than the one in ` + "`rdk/config.yaml`" + `,
-and names any reviewer GitHub does not know.
+It uses the deployment file of the repository ` + "`gh`" + ` says it is in (the
+reviewers come from its JSON), refuses a repository that has none or whose ids GitHub
+contradicts, and names any reviewer GitHub does not know.
 
 Without it, GitHub creates an unprotected environment the first time a job
 names one, and the pipeline's production check refuses to apply when the
-definition lists reviewers and GitHub's environment has none.
+deployment file lists reviewers and GitHub's environment has none.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script
 stops, and says what it probably is, if GitHub refuses: make the repository
-public, upgrade, or remove ` + "`reviewers`" + ` from the production definition and
-accept rdk's warning that production then needs no one's approval.
+public, upgrade, or remove ` + "`reviewers`" + ` from the production environment in
+your deployment file and accept rdk's warning that production then needs no
+one's approval.
 
 ## Hooks
 
@@ -259,10 +325,10 @@ root, and a non-zero exit fails the job.
 
 The build hooks run once for all environments, so they have no environment
 variables and no AWS credentials. The plan and apply hooks see
-` + "`RDK_ENVIRONMENT`" + ` (the name), ` + "`RDK_ENVIRONMENT_TYPE`" + `, ` + "`RDK_ACCOUNT`" + ` and
-` + "`RDK_REGION`" + `, and the job's AWS credentials are active: the plan role's, which
-is read-only, in ` + "`pre-plan`" + `; the apply role's, which is administrator, in
-` + "`pre-apply`" + ` and ` + "`post-apply`" + `.
+` + "`RDK_ENVIRONMENT`" + ` (the name), ` + "`RDK_ENVIRONMENT_TYPE`" + `, ` + "`RDK_ACCOUNT`" + ` (the
+number), ` + "`RDK_ACCOUNT_NAME`" + ` and ` + "`RDK_REGION`" + `, and the job's AWS credentials
+are active: the plan role's, which is read-only, in ` + "`pre-plan`" + `; the apply
+role's, which is administrator, in ` + "`pre-apply`" + ` and ` + "`post-apply`" + `.
 
 Hooks are trusted code that runs with the deploy role's credentials: anyone who
 can change a hook can do whatever that role can do. Review changes to
@@ -276,30 +342,38 @@ credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap
 creates: deploy each account's stacks first (see Bootstrap above; its files are
-in ` + "`rdk-managed/bootstrap/<account>/`" + `). Each environment's
-` + "`environments/<environment>.s3.tfbackend`" + ` names the bucket, and state is stored
-at ` + "`<project>/<environment>/terraform.tfstate`" + `, locked by a ` + "`.tflock`" + ` object
-beside it. Each environment is a workspace named for it, and the plan fails in
-any other, including ` + "`default`" + `.
+in ` + "`rdk-managed/bootstrap/<account name>/`" + `). ` + "`backend.s3.tfbackend`" + ` holds what is the
+same for every deployment, and state is stored at
+` + "`<project>/<environment>/terraform.tfstate`" + `, locked by a ` + "`.tflock`" + ` object beside
+it. The bucket, region and account are your deployment's own, so they are not in
+this directory: they are in the deployment's JSON,
+` + "`rdk-managed/deployments/<host>/<owner>/<repo>.json`" + `, and the commands below
+read them from it. The provider refuses any account but the deployment's, and a
+plan without the ` + "`deployment`" + ` variable fails. Each environment is a workspace
+named for it, and the plan fails in any other, including ` + "`default`" + `.
 
 Run ` + "`terraform init`" + ` again after every ` + "`rdk apply`" + `: it replaces
 ` + "`rdk-managed/`" + `, including Terraform's ` + "`.terraform`" + ` directory and the
-workspace it had selected. Initialise with the environment's backend file, and
-` + "`-reconfigure`" + ` so switching environment does not try to migrate state.
+workspace it had selected. Initialise with ` + "`-reconfigure`" + ` so switching
+environment does not try to migrate state.
+
+Set ` + "`deployment`" + ` to the path of your deployment's JSON and ` + "`env`" + ` to one of:
+` + "`dev`, `stage`" + `.
 
 ` + "```sh" + `
-# dev
-terraform init -backend-config=environments/dev.s3.tfbackend -reconfigure
-terraform workspace select -or-create dev
-terraform apply -var-file=environments/dev.tfvars.json
+deployment=../deployments/<host>/<owner>/<repo>.json
+env=<environment>
 
-# stage
-terraform init -backend-config=environments/stage.s3.tfbackend -reconfigure
-terraform workspace select -or-create stage
-terraform apply -var-file=environments/stage.tfvars.json
+vars=$(mktemp -d)/deployment.tfvars.json
+jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
+terraform init -reconfigure -backend-config=backend.s3.tfbackend \
+  "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
+  "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
+terraform workspace select -or-create "$env"
+terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ` + "```" + `
 `
-	if rest := strings.TrimPrefix(got, readme); rest != want {
+	if rest := strings.TrimPrefix(withoutDeployments(t, got), readme); rest != want {
 		t.Errorf("README:\n got: %q\nwant: %q", rest, want)
 	}
 }
@@ -317,12 +391,12 @@ func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
-	got := readmeFor(t, defs, table)
+	got := withoutDeployments(t, readmeFor(t, defs, table))
 	// Only rdk's own names: no resource section but rdk's.
 	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
 		t.Errorf("README:\n%s", got)
 	}
-	if !strings.Contains(got, "terraform workspace select -or-create dev") || strings.Contains(got, "No environment is defined") {
+	if !strings.Contains(got, "terraform workspace select -or-create \"$env\"") || strings.Contains(got, "No environment is defined") {
 		t.Errorf("README:\n%s", got)
 	}
 }
@@ -396,7 +470,7 @@ func TestReadmeHooksSection(t *testing.T) {
 	}
 	for _, want := range []string{
 		"`hooks/pre-build`", "`hooks/post-build`", "`hooks/pre-plan`", "`hooks/pre-apply`", "`hooks/post-apply`",
-		"`RDK_ENVIRONMENT`", "`RDK_ENVIRONMENT_TYPE`", "`RDK_ACCOUNT`", "`RDK_REGION`",
+		"`RDK_ENVIRONMENT`", "`RDK_ENVIRONMENT_TYPE`", "`RDK_ACCOUNT`", "`RDK_ACCOUNT_NAME`", "`RDK_REGION`",
 		"trusted code", "deploy role's credentials", "like changes to the pipeline",
 		"then leaves it alone", "created again",
 		"empty hook is skipped", "`chmod +x`", "`git update-index --chmod=+x hooks/<name>`", "(from another tool, say)",

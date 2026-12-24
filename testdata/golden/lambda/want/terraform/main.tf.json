@@ -7,7 +7,7 @@
     "required_providers": {
       "aws": {
         "source": "hashicorp/aws",
-        "version": "~\u003e 6.0"
+        "version": "6.75.0"
       }
     }
   },
@@ -26,10 +26,10 @@
   "module": {
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images",
-      "log_group_name": "${var.names[\"thumbnailer\"][\"log_group_name\"]}",
+      "log_group_name": "${replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account)}",
       "memory_mb": 256,
-      "name": "${var.names[\"thumbnailer\"][\"name\"]}",
-      "role_name": "${var.names[\"thumbnailer\"][\"role_name\"]}",
+      "name": "${replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "role_name": "${replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/lambda",
       "timeout_seconds": 30,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

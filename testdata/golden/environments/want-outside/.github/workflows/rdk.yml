@@ -42,9 +42,13 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Two commits of history, so that a pull request's merge commit can be
+      # compared with its base (the notice for other deployments). No token is
+      # kept, and no permission is added.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./rdk-managed/pipeline/actions/check
 
   build:

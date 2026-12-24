@@ -12,8 +12,7 @@ const goodEnv = `kind: environment
 name: stage
 description: Pre-production
 type: stage
-account: "123456789012"
-region: ap-southeast-2
+account: workloads-dev
 `
 
 func envWith(t *testing.T, mutate func(string) string) error {
@@ -29,7 +28,7 @@ func TestEnvironmentParses(t *testing.T) {
 	}
 	for _, d := range defs {
 		if d.Kind == "environment" {
-			if d.Name != "stage" || d.Attrs["account"] != "123456789012" || d.Attrs["type"] != "stage" || d.Attrs["region"] != "ap-southeast-2" {
+			if d.Name != "stage" || d.Attrs["account"] != "workloads-dev" || d.Attrs["type"] != "stage" {
 				t.Fatalf("attrs = %+v", d)
 			}
 			return
@@ -49,27 +48,14 @@ func TestEnvironmentFieldRules(t *testing.T) {
 		{"type unknown", "type: stage", "type: staging", diag.CodeFieldNotInChoices, "development, stage, production"},
 		{"name too long", "name: stage", "name: abcdefghi", diag.CodeStringTooLong, "limit is 8"},
 		{"name not identifier", "name: stage", "name: Stage", diag.CodeFieldNotIdentifier, "Stage"},
-		{"account wrong length", `account: "123456789012"`, `account: "12345"`, diag.CodeFieldBadFormat, "12 digits"},
-		{"account letters", `account: "123456789012"`, `account: "12345678901a"`, diag.CodeFieldBadFormat, "12 digits"},
-		{"region bad", "region: ap-southeast-2", "region: Sydney", diag.CodeFieldBadFormat, "region"},
-		{"region without number", "region: ap-southeast-2", "region: ap-southeast", diag.CodeFieldBadFormat, "region"},
-		{"region gov ok", "region: ap-southeast-2", "region: us-gov-west-1", "", ""},
-		{"account number", `account: "123456789012"`, "account: 210987654321", diag.CodeNumberNotString, `account: "210987654321"`},
-		{"account number short", `account: "123456789012"`, "account: 12345", diag.CodeNumberNotString, "leading zeros"},
-		// Octal digits only: YAML reads this as an octal number, so the
-		// leading zero is already lost by the time rdk sees it.
-		{"account octal looking", `account: "123456789012"`, "account: 012345670123", diag.CodeNumberNotString, "leading zeros"},
-		// Contains 8 and 9, so YAML does not read it as a number and it
-		// arrives as the string it was meant to be.
-		{"account leading zero not octal", `account: "123456789012"`, "account: 012345678901", "", ""},
-		{"reviewer number", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [12345]", diag.CodeNumberNotString, "quotes"},
-		{"reviewer repeated", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [alice, bob, alice]", diag.CodeListDuplicate, "alice"},
-		{"reviewer repeated in another case", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [Alice, bob, alice]", diag.CodeListDuplicate, "already given as reviewers[0]"},
-		{"team repeated in another case", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [Acme/Platform, acme/platform]", diag.CodeListDuplicate, "acme/platform"},
-		{"too many reviewers", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [a, b, c, d, e, f, g]", diag.CodeListTooLong, "limit is 6"},
-		{"six reviewers", `region: ap-southeast-2`, "region: ap-southeast-2\nreviewers: [a, b, c, d, e, f]", "", ""},
+		{"account upper case", "account: workloads-dev", "account: Workloads", diag.CodeFieldNotIdentifier, "Workloads"},
+		{"account underscore", "account: workloads-dev", "account: workloads_dev", diag.CodeFieldNotIdentifier, "workloads_dev"},
+		{"account ends in a dash", "account: workloads-dev", "account: workloads-", diag.CodeFieldNotIdentifier, "workloads-"},
+		{"account digits only", "account: workloads-dev", `account: "12345"`, diag.CodeFieldNotIdentifier, "12345"},
+		{"account a name of digits and letters", "account: workloads-dev", "account: w123456789012", "", ""},
+		{"account blank", "account: workloads-dev", `account: ""`, diag.CodeFieldNotIdentifier, "account"},
 		{"missing description", "description: Pre-production\n", "", diag.CodeMissingField, "description"},
-		{"connections", "region:", "connections:\n  x: [{}]\nregion:", diag.CodeConnectionsNotAccepted, "does not accept connections"},
+		{"connections", "account:", "connections:\n  x: [{}]\naccount:", diag.CodeConnectionsNotAccepted, "does not accept connections"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

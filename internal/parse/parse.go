@@ -57,6 +57,11 @@ type Connection struct {
 	Line     int // line of the target key in the file; 0 when unknown
 }
 
+// DeploymentsDir is the one directory of rdk/ that holds no definitions: the
+// deployment files (rdk/deployments/<host>/<owner>/<repo>.yaml), which
+// internal/deployment loads.
+const DeploymentsDir = "deployments"
+
 // Dir loads every *.yaml in dir (read through the store, sorted), validates each
 // against its kind schema, and enforces cross-file rules (unique names, exactly
 // one config). Entries rdk cannot process are errors, not clutter to step
@@ -83,8 +88,15 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 	var warnings []diag.Diagnostic
 	seen := map[string]string{} // resource name -> file
 	configs := 0
+	var moved []error // field-moved errors, one per file, in file order
 	for _, e := range entries {
 		name := e.Name
+		// The deployment files are not definitions: they say where the
+		// definitions run, and deployment.Load reads them. Only this
+		// directory, by this name, is set apart; any other is still an error.
+		if e.IsDir && name == DeploymentsDir {
+			continue
+		}
 		if e.IsDir {
 			return nil, nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeDirInDefs,
@@ -93,7 +105,7 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 				Hint:    fmt.Sprintf("move the definitions in %s/ up into %s/", name, dir),
 			})
 		}
-		if !strings.HasSuffix(name, ".yaml") {
+		if !strings.HasSuffix(name, ".yaml") || isEmacsLock(name) {
 			w, err := classify(name)
 			if err != nil {
 				return nil, nil, err
@@ -103,6 +115,14 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 		}
 		def, err := parseFile(store, dir, name, lookup)
 		if err != nil {
+			// A moved field is the one error every file can have at once while
+			// migrating, and each is told where it went, so all of them are
+			// collected and reported together; the file is left out of
+			// everything below. Any other error stops at the first file.
+			if onlyMoved(err) {
+				moved = append(moved, err)
+				continue
+			}
 			return nil, nil, err
 		}
 		// The "exactly one config" cardinality rule is config-specific and not
@@ -148,6 +168,12 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 			seen[def.Name] = name
 		}
 		defs = append(defs, def)
+	}
+	if len(moved) == 1 {
+		return nil, nil, moved[0]
+	}
+	if len(moved) > 1 {
+		return nil, nil, errors.Join(moved...)
 	}
 	if configs != 1 {
 		return nil, nil, diag.New(diag.Diagnostic{
@@ -279,4 +305,19 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 		}
 	}
 	return def, nil
+}
+
+// onlyMoved reports whether err is made up of field-moved diagnostics alone
+// (one, or several joined).
+func onlyMoved(err error) bool {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range j.Unwrap() {
+			if !onlyMoved(e) {
+				return false
+			}
+		}
+		return len(j.Unwrap()) > 0
+	}
+	var d *diag.Error
+	return errors.As(err, &d) && d.Code == diag.CodeFieldMoved
 }

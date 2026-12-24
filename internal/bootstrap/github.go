@@ -13,24 +13,22 @@ import (
 // same for every repository and the end lists the environments as calls. The
 // environments are in name order, so the script does not depend on the order
 // of the definitions.
+//
+// The script holds only what the definitions say, the environments' names and
+// types. Which repository it configures, its ids and the reviewers are read,
+// when it runs, from the deployment file for the repository gh says it is in.
 func githubScript(spec Spec) string {
 	var b strings.Builder
 	b.WriteString(githubHead)
-	b.WriteString(fmt.Sprintf("REPOSITORY=%s\n", shellQuote(spec.Repository)))
-	b.WriteString(githubFunctions)
-	b.WriteString("\ncheck_repository\n")
+	b.WriteString("ENVIRONMENTS=(\n")
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
 	for _, e := range envs {
-		b.WriteString(fmt.Sprintf("environment %s %s %s", shellQuote(e.Name), shellQuote(e.Type), shellQuote(e.File)))
-		if e.Type == "production" {
-			for _, r := range e.Reviewers {
-				b.WriteString(" " + shellQuote(r))
-			}
-		}
-		b.WriteString("\n")
+		b.WriteString(fmt.Sprintf("  %s\n", shellQuote(e.Name+" "+e.Type)))
 	}
-	b.WriteString("\nlog \"GitHub environments for $REPOSITORY are set up.\"\n")
+	b.WriteString(")\n")
+	b.WriteString(githubFunctions)
+	b.WriteString(githubMain)
 	return b.String()
 }
 
@@ -40,17 +38,29 @@ const githubHead = `#!/usr/bin/env bash
 # Sets up this repository's GitHub environments for the pipeline: each
 # environment is created or updated, given a deployment branch policy for the
 # main branch, and a production environment gets the required reviewers its
-# definition lists. It only ever sets reviewers: an environment with none in its
-# definition is sent none, because a plan without required reviewers refuses any
-# request that mentions them (even null), so reviewers removed from a definition
-# must be removed in GitHub by hand. It never deletes an environment or a branch policy, so any other
-# policy already there (listed as a note when it runs) also allows deployments.
+# deployment file lists. It only ever sets reviewers: an environment with none
+# in the deployment file is sent none, because a plan without required
+# reviewers refuses any request that mentions them (even null), so reviewers
+# removed from a deployment file must be removed in GitHub by hand. It never
+# deletes an environment or a branch policy, so any other policy already there
+# (listed as a note when it runs) also allows deployments.
 # It does not set a wait timer, and one set by hand is kept.
 #
+# Which repository, its ids and the reviewers come from the deployment file for
+# the repository gh says this directory is in (gh repo view, on github.com),
+# which is ../deployments/github.com/<owner>/<repo>.json. The script never
+# looks at where the repository was cloned from, and refuses when GitHub gives
+# the repository other ids than the file holds.
+#
 # Run it with the GitHub CLI (gh) signed in as an administrator of the
-# repository, from a branch whose changes you have reviewed. It is safe to run
-# again.
+# repository, from a branch whose changes you have reviewed, inside a clone of
+# that repository. It is safe to run again.
+#
+# The single-quoted programs below are jq's, and the $ in them is jq's too.
+# shellcheck disable=SC2016
 set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || { printf 'error: cannot find the script directory\n' >&2; exit 1; }
 
 `
 
@@ -59,20 +69,154 @@ log() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+
+# Only github.com has deployments here, so gh is pinned to it for every call
+# (a GH_HOST for another host would otherwise name a repository there).
+export GH_HOST=github.com
+
+DEPLOYMENTS=$HERE/../deployments
+# <host>/<owner>/<repo>: what a deployment's file is called.
+DEPLOYMENT_SHAPE='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
+REPOSITORY_SHAPE='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
+REPOSITORY=
+DEPLOYMENT=
+DEPLOYMENT_JSON=
+DEFINITION=
 
 # Every gh call whose failure matters is run on its own line, with its result
 # kept in a variable and an explicit || die: errexit is off inside a command
 # substitution used as a condition, and a failure there would read as
 # "nothing found".
 
-# Refuse to run in any other repository: the roles trust exactly this one, and
-# the comparison is exact (case matters, as it does in the trust policy).
-check_repository() {
+# Selecting the deployment. Nothing read from the repository's files or from
+# gh is printed or used as a path until it has the shape of an owner and name,
+# and the deployment is only ever chosen from the listing of the directory.
+
+# which_repository: sets REPOSITORY to what gh says the repository is, as
+# owner/name. The comparison with the deployments' names is exact (case
+# matters, as it does in the trust policy).
+which_repository() {
   local actual
   actual=$(gh repo view --json nameWithOwner --jq .nameWithOwner) ||
-    die "cannot tell which repository this is; run gh auth login, and run this inside a clone of $REPOSITORY"
-  [ "$actual" = "$REPOSITORY" ] ||
-    die "this directory is the repository $actual, but the definitions are for $REPOSITORY (the comparison is exact, including case)"
+    die "cannot tell which repository this is; run gh auth login for github.com, and run this inside a clone of the repository"
+  [[ $actual =~ $REPOSITORY_SHAPE ]] && [ "${actual##*/}" != . ] && [ "${actual##*/}" != .. ] ||
+    die "gh gave a repository name that is not owner/name"
+  REPOSITORY=$actual
+}
+
+# list_deployments: sets DEPLOYMENT_LIST to every github.com deployment
+# (host/owner/repo) in rdk-managed/deployments, one a line, sorted.
+list_deployments() {
+  local rel list=''
+  DEPLOYMENT_LIST=
+  if [ -d "$DEPLOYMENTS/github.com" ]; then
+    while IFS= read -r -d '' rel; do
+      rel=${rel#"$DEPLOYMENTS"/}
+      rel=${rel%.json}
+      [[ $rel =~ $DEPLOYMENT_SHAPE ]] && [ "${rel##*/}" != . ] && [ "${rel##*/}" != .. ] ||
+        die "rdk-managed/deployments holds a file whose name is not <host>/<owner>/<repo>.json: run rdk apply and commit the result"
+      list="$list$rel"$'\n'
+    done < <(find "$DEPLOYMENTS/github.com" -mindepth 2 -maxdepth 2 -type f -name '*.json' -print0)
+  fi
+  DEPLOYMENT_LIST=$(printf '%s' "$list" | LC_ALL=C sort) || die "cannot list rdk-managed/deployments"
+}
+
+# select_deployment: sets DEPLOYMENT, DEPLOYMENT_JSON and DEFINITION to the
+# deployment whose name is exactly github.com/ and the repository.
+select_deployment() {
+  local rel have=
+  list_deployments
+  while IFS= read -r rel <&3; do
+    [ -z "$rel" ] || have="${have:+$have, }$rel"
+    if [ "$rel" = "github.com/$REPOSITORY" ]; then
+      DEPLOYMENT=$rel
+    fi
+  done 3<<<"$DEPLOYMENT_LIST"
+  if [ -z "$DEPLOYMENT" ]; then
+    if [ -n "$have" ]; then
+      have="the deployments that exist are $have"
+    else
+      have="there are no deployments"
+    fi
+    die "no deployment for the repository $REPOSITORY: expected rdk-managed/deployments/github.com/$REPOSITORY.json ($have; the name must match exactly, including case): add rdk/deployments/github.com/$REPOSITORY.yaml, run rdk apply and commit the result"
+  fi
+  DEPLOYMENT_JSON=$DEPLOYMENTS/$DEPLOYMENT.json
+  DEFINITION=rdk/deployments/$DEPLOYMENT.yaml
+}
+
+# What the selected deployment must be before anything it says reaches GitHub
+# or the screen: no control character anywhere in it, and the repository, its
+# ids and the reviewers of every environment this script sets up in their
+# shapes. The first problem found is printed, and nothing when there is none.
+# Every pattern ends in \z, because $ would also match before a trailing newline.
+read -r -d '' VALIDATE <<'JQ' || true
+def bad($v; $re): ($v | type != "string" or (test($re) | not));
+def reviewer: "^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?\\z";
+. as $d
+| ($envs | split(" ")) as $names
+| first(
+    (select(bad($d.repository; "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+\\z")) | "has a missing or malformed repository"),
+    (select($d.repository != $repo) | "has a repository that is not the one its path names"),
+    (select(bad($d.repository_id; "^[0-9]+\\z")) | "has a missing or malformed repository_id"),
+    (select(bad($d.owner_id; "^[0-9]+\\z")) | "has a missing or malformed owner_id"),
+    (select(($d.environments | type) != "object") | "has no environments"),
+    ($names[] as $e
+      | ($d.environments[$e]) as $x
+      | (select(($x | type) != "object") | "has no environment " + $e),
+        (select(($x.reviewers | type) != "array") | "has reviewers for the environment " + $e + " that are not a list"),
+        (select(($x.reviewers | length) > 6) | "has more than 6 reviewers for the environment " + $e),
+        (select([$x.reviewers[] | bad(.; reviewer)] | any) | "has a reviewer for the environment " + $e + " that is not well formed")),
+    empty
+  ) // ""
+JQ
+
+# deployment_value PROGRAM [ARGS...]: sets VALUE to what the jq program prints
+# for the selected deployment; the program is always a constant.
+deployment_value() {
+  VALUE=$(jq -er "$@" "$DEPLOYMENT_JSON") ||
+    die "cannot read the deployment $DEPLOYMENT: run rdk apply and commit the result"
+}
+
+# load_deployment: checks the selected deployment and reads its ids into
+# REPOSITORY_ID and OWNER_ID.
+load_deployment() {
+  local entry env type envs='' problem
+  jq -e 'type == "object"' "$DEPLOYMENT_JSON" >/dev/null 2>&1 ||
+    die "cannot read rdk-managed/deployments/$DEPLOYMENT.json: it is not valid JSON, or not an object"
+  jq -e '[.. | (strings, (objects | keys[])) | select(test("[\u0000-\u001f\u007f]"))] | length == 0' "$DEPLOYMENT_JSON" >/dev/null 2>&1 ||
+    die "the deployment $DEPLOYMENT has a control character in a string or key: run rdk apply and commit the result"
+  for entry in "${ENVIRONMENTS[@]}"; do
+    read -r env type <<<"$entry"
+    envs="${envs:+$envs }$env"
+  done
+  problem=$(jq -r --arg repo "$REPOSITORY" --arg envs "$envs" "$VALIDATE" "$DEPLOYMENT_JSON") ||
+    die "the deployment $DEPLOYMENT cannot be checked: run rdk apply and commit the result"
+  [ -z "$problem" ] || die "the deployment $DEPLOYMENT $problem: run rdk apply and commit the result"
+  deployment_value '.repository_id'
+  REPOSITORY_ID=$VALUE
+  deployment_value '.owner_id'
+  OWNER_ID=$VALUE
+}
+
+# check_ids: refuses unless GitHub's ids for the repository are the deployment's
+# repository_id and owner_id, both. The roles trust these ids, so a file for a
+# repository that was deleted and recreated, or copied from another, must not
+# be used to set up this one.
+check_ids() {
+  local ids repo_id owner_id
+  ids=$(gh api "repos/$REPOSITORY" --jq '.id, .owner.id') ||
+    die "cannot look up the repository $REPOSITORY on GitHub"
+  case $ids in
+    "" | $'\n'* | *$'\n' | *$'\n'*$'\n'* | *[!0-9$'\n']*) die "GitHub gave no numeric ids for the repository $REPOSITORY" ;;
+    *$'\n'*) ;;
+    *) die "GitHub gave no numeric ids for the repository $REPOSITORY" ;;
+  esac
+  repo_id=${ids%%$'\n'*}
+  owner_id=${ids#*$'\n'}
+  if [ "$repo_id" != "$REPOSITORY_ID" ] || [ "$owner_id" != "$OWNER_ID" ]; then
+    die "GitHub gives the repository $REPOSITORY the repository id $repo_id and owner id $owner_id, but rdk-managed/deployments/$DEPLOYMENT.json has repository_id $REPOSITORY_ID and owner_id $OWNER_ID: this deployment is not for this repository (it may have been deleted and recreated, or another repository's file copied); correct $DEFINITION, run rdk apply and commit the result"
+  fi
 }
 
 # resolve_id URL WHO DEFINITION: sets RESOLVED_ID to the numeric id of the user
@@ -184,16 +328,24 @@ main_policy() {
   fi
 }
 
-# environment NAME TYPE DEFINITION [REVIEWER...]: one environment. Only a
-# production environment is given reviewers. An environment without any is sent
-# none at all (see put_environment), so a reviewer removed from a definition
-# stays in GitHub until someone removes it there.
+# environment NAME TYPE: one environment. Only a production environment is
+# given reviewers, those the deployment lists; an environment without any is
+# sent none at all (see put_environment), so a reviewer removed from the
+# deployment stays in GitHub until someone removes it there.
 environment() {
-  local name=$1 definition=$3
-  shift 3
+  local name=$1 type=$2 who
+  set --
+  if [ "$type" = production ]; then
+    deployment_value --arg e "$name" '[.environments[$e].reviewers[]] | join("\n")'
+    while IFS= read -r who; do
+      if [ -n "$who" ]; then
+        set -- "$@" "$who"
+      fi
+    done <<<"$VALUE"
+  fi
   log "== $name =="
-  reviewers_json "$definition" "$@"
-  put_environment "$name" "$definition" "$REVIEWERS_JSON"
+  reviewers_json "$DEFINITION" "$@"
+  put_environment "$name" "$DEFINITION" "$REVIEWERS_JSON"
   log "  environment: created or updated"
   if [ "$#" -gt 0 ]; then
     log "  required reviewers: $*"
@@ -202,4 +354,20 @@ environment() {
   fi
   main_policy "$name"
 }
+`
+
+const githubMain = `
+[ "$#" -eq 0 ] || die "usage: ./github.sh (it takes no arguments: the repository is the one gh reports)"
+which_repository
+select_deployment
+load_deployment
+check_ids
+log "Configuring the GitHub environments of $REPOSITORY (repository id $REPOSITORY_ID, owner id $OWNER_ID) from rdk-managed/deployments/$DEPLOYMENT.json"
+
+for entry in "${ENVIRONMENTS[@]}"; do
+  read -r env type <<<"$entry"
+  environment "$env" "$type"
+done
+
+log "GitHub environments for $REPOSITORY are set up."
 `

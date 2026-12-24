@@ -15,9 +15,14 @@ import (
 
 // The AWS provider pin applied to every generated stack. Held here so the
 // version rdk generates against is one edit, not a literal buried in a map.
+// It is an exact version, like pipeline.TerraformVersion: rdk-managed/ holds
+// no lock file, so a range would let every terraform init, the pipeline's
+// included, take whatever release is newest. 6.75.0 (3 December 2026) is the
+// last release before HashiCorp's CI compromise (HCSEC-2026-64, from 5
+// December); raise it deliberately, with the rdk release that does.
 const (
 	awsProviderSource  = "hashicorp/aws"
-	awsProviderVersion = "~> 6.0"
+	awsProviderVersion = "6.75.0"
 )
 
 // sourceKey is Terraform's reserved argument naming a module's source. A kind
@@ -45,32 +50,32 @@ type tfSettings struct {
 }
 
 // s3Backend is the root's backend block, deliberately empty: Terraform
-// requires the backend to be named in the configuration, but the bucket,
-// region and key layout differ per environment, so they arrive at init from
-// environments/<env>.s3.tfbackend (see backendFile). State is then in the
-// shared bucket bootstrap creates (DD-15), never in rdk-managed/, which every
-// apply replaces.
+// requires the backend to be named in the configuration, but the bucket and
+// region are the deployment's own, so they arrive at init as -backend-config
+// arguments from the deployment's JSON, beside backend.s3.tfbackend (see
+// backendFile). State is then in the shared bucket bootstrap creates (DD-15),
+// never in rdk-managed/, which every apply replaces.
 func s3Backend() map[string]map[string]string {
 	return map[string]map[string]string{"s3": {}}
 }
 
-// backendFile is one environment's partial backend configuration, in HCL
-// because that is what -backend-config reads. The workspace is named for the
-// environment (workspaceGuard enforces it), and the S3 backend stores a
+// backendFile is the partial backend configuration every deployment and
+// environment shares, in HCL because that is what -backend-config reads. It
+// holds no data of any deployment: the bucket and region are passed beside it
+// from the deployment's JSON (pipeline scripts, README). The workspace is named
+// for the environment (workspaceGuard enforces it), and the S3 backend stores a
 // non-default workspace at <workspace_key_prefix>/<workspace>/<key>, so state
 // lands at <project>/<env>/terraform.tfstate and the native lock beside it at
 // <project>/<env>/terraform.tfstate.tflock: exactly the objects bootstrap's
 // bucket policy and roles allow. The default workspace would be stored at the
-// bare key, outside that layout, so workspaceGuard refuses it. Fixed order and alignment keep it
-// deterministic (DD-1).
-func backendFile(spec bootstrap.Spec, env naming.Environment) string {
-	return fmt.Sprintf(`bucket               = %q
-region               = %q
-key                  = "terraform.tfstate"
+// bare key, outside that layout, so workspaceGuard refuses it. Fixed order and
+// alignment keep it deterministic (DD-1).
+func backendFile(spec bootstrap.Spec) string {
+	return fmt.Sprintf(`key                  = "terraform.tfstate"
 workspace_key_prefix = %q
 use_lockfile         = true
 encrypt              = true
-`, bootstrap.StateBucketName(spec.StatePrefix, env.Account, env.Region), env.Region, spec.Project)
+`, spec.Project)
 }
 
 // workspaceGuard is a resource whose only job is its precondition: the
@@ -226,14 +231,18 @@ func mergeInputs(file, name string, base, extra map[string]any) (map[string]any,
 }
 
 // withNameInputs adds, for each name input of a Named kind, a reference to the
-// names variable: ${var.names["<resource>"]["<input>"]}. The reference is the
-// same in every environment; only the variables file differs. A key the kind's
+// names variable, with the account placeholder replaced by the deployment's
+// account: ${replace(var.names["<resource>"]["<input>"], "{account}",
+// var.deployment.account)}. A global name holds the placeholder because its
+// account number is the deployment's data, not the definitions'; a name without
+// one is unchanged. The reference is the same in every environment; only the
+// variables file differs. A key the kind's
 // ModuleCall already sets is an rdk bug, so it is an error and not an
 // overwrite either way. base is not modified.
 func withNameInputs(file, name string, base map[string]any, inputs []string) (map[string]any, error) {
 	extra := make(map[string]any, len(inputs))
 	for _, in := range inputs {
-		extra[in] = fmt.Sprintf("${var.names[%q][%q]}", name, in)
+		extra[in] = fmt.Sprintf("${replace(var.names[%q][%q], %q, var.deployment.account)}", name, in, naming.AccountPlaceholder)
 	}
 	out := make(map[string]any, len(base)+len(extra))
 	maps.Copy(out, base)
@@ -246,30 +255,53 @@ func withNameInputs(file, name string, base map[string]any, inputs []string) (ma
 	return out, nil
 }
 
-// variablesDoc is variables.tf.json: the two variables every environment's
-// variables file fills. The environment's fields are typed so a hand-edited
-// file with a missing field fails at plan time, not mid-apply.
+// variablesDoc is variables.tf.json: the variables every environment's
+// variables files fill. The environment's own fields (name, type) are in
+// environments/<env>.tfvars.json; the deployment's (account, region) come from
+// the deployment's JSON, which the scripts and the README write into a variables
+// file passed after it. All are typed so a hand-edited file with a missing field
+// fails at plan time, not mid-apply.
+//
+// The deployment variable has no default and validates its fields, so the
+// provider's account guard fails closed: a missing, empty or malformed account
+// or region stops the plan at the variable, and never becomes an
+// allowed_account_ids that allows the wrong account (or, if it were empty, any).
+// The patterns are RE2, where $ matches only at the end of the text.
 func variablesDoc() map[string]any {
 	return map[string]any{"variable": map[string]any{
 		"environment": map[string]any{
-			"type":        "object({name=string,type=string,account=string,region=string})",
-			"description": "The environment this stack is deployed to, from the file for it in environments/. The provider refuses any other account.",
+			"type":        "object({name=string,type=string})",
+			"description": "The environment this stack is deployed to, from the file for it in environments/.",
+		},
+		"deployment": map[string]any{
+			"type":        "object({account=string,region=string})",
+			"description": "Where this deployment runs the environment, from the deployment's JSON (rdk-managed/deployments/). The provider refuses any other account.",
+			"validation": []any{
+				map[string]any{
+					"condition":     `${can(regex("^[0-9]{12}$", var.deployment.account))}`,
+					"error_message": "The deployment's account must be twelve digits: pass the variables file written from the deployment's JSON (see the README).",
+				},
+				map[string]any{
+					"condition":     `${can(regex("^[a-z0-9-]+$", var.deployment.region))}`,
+					"error_message": "The deployment's region must be an AWS region name: pass the variables file written from the deployment's JSON (see the README).",
+				},
+			},
 		},
 		"names": map[string]any{
 			"type":        "map(map(string))",
-			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up.",
+			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" in a name with the deployment's account number.",
 		},
 	}}
 }
 
 // providersDoc is providers.tf.json. Region and allowed account come from the
-// environment, so applying one environment's file with another account's
-// credentials fails before any change.
+// deployment variable, so applying with another account's credentials fails
+// before any change.
 func providersDoc() map[string]any {
 	return map[string]any{"provider": map[string]any{
 		"aws": map[string]any{
-			"region":              "${var.environment.region}",
-			"allowed_account_ids": []string{"${var.environment.account}"},
+			"region":              "${var.deployment.region}",
+			"allowed_account_ids": []string{"${var.deployment.account}"},
 		},
 	}}
 }
@@ -292,7 +324,8 @@ func checkNames(defs []parse.Definition, env naming.Environment, names naming.Ta
 	return nil
 }
 
-// tfvarsDoc is one environment's variables file.
+// tfvarsDoc is one environment's variables file. It holds no account or region:
+// they are the deployment's, passed in a second variables file.
 func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
 	byResource := map[string]any{}
 	for _, r := range names.Resources(env.Name) {
@@ -306,7 +339,7 @@ func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
 		byResource[r] = byInput
 	}
 	return map[string]any{
-		"environment": map[string]string{"name": env.Name, "type": env.Type, "account": env.Account, "region": env.Region},
+		"environment": map[string]string{"name": env.Name, "type": env.Type},
 		"names":       byResource,
 	}
 }

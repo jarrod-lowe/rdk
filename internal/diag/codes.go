@@ -86,11 +86,8 @@ const (
 	CodeNameClash                   = "name-clash"
 	CodeFieldNotObject              = "field-not-object"
 	CodeFieldNotList                = "field-not-list"
-	CodeRepositoryMissing           = "repository-missing"
-	CodeRepositoryIDsMissing        = "repository-ids-missing"
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeStatePrefixReserved         = "state-prefix-reserved"
-	CodeRepositoryDiffersFromOrigin = "repository-differs-from-origin"
 	CodeReservedName                = "reserved-name"
 	CodeProductionUnreviewed        = "production-unreviewed"
 	CodeListDuplicate               = "list-duplicate"
@@ -103,6 +100,18 @@ const (
 	CodeOutsideFileRemoved          = "outside-file-removed"
 	CodeManifestUnreadable          = "manifest-unreadable"
 	CodeManagedDirChanged           = "managed-dir-changed"
+
+	CodeDeploymentPathBad            = "deployment-path-bad"
+	CodeDeploymentPathCase           = "deployment-path-case"
+	CodeDeploymentHostUnsupported    = "deployment-host-unsupported"
+	CodeDeploymentAccountMissing     = "deployment-account-missing"
+	CodeDeploymentAccountUnused      = "deployment-account-unused"
+	CodeDeploymentAccountShared      = "deployment-account-shared"
+	CodeDeploymentEnvironmentMissing = "deployment-environment-missing"
+	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
+	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
+	CodeDeploymentIDsMissing         = "deployment-ids-missing"
+	CodeFieldMoved                   = "field-moved"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -130,11 +139,15 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
-	CodeFieldNotObject, CodeFieldNotList, CodeRepositoryMissing, CodeRepositoryIDsMissing,
-	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeRepositoryDiffersFromOrigin, CodeReservedName, CodeProductionUnreviewed,
+	CodeFieldNotObject, CodeFieldNotList,
+	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
+	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
+	CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
+	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
+	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -143,7 +156,8 @@ var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
-	CodeProductionUnreviewed: true, CodeRepositoryDiffersFromOrigin: true,
+	CodeProductionUnreviewed:       true,
+	CodeDeploymentMissingForOrigin: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

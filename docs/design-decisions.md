@@ -36,6 +36,12 @@ changed, a stray `apply` cannot perturb live infrastructure.
   structures everywhere, or the golden tests themselves will flake. This is the
   concrete first determinism bug to guard against.
 
+**Note (2026-12-24, DD-19).** The definition inputs now include the deployment
+files, `rdk/deployments/<host>/<owner>/<repo>.yaml`. The output is still a pure
+function of the committed files, and it does not depend on the order the files
+are read in (a test generates with the files in every order). One deployment
+file adds exactly one generated file, its own JSON, and changes nothing else.
+
 ## DD-2 — Thin generated `.tf.json`; Terraform modules do the heavy lifting
 
 **Decision.** rdk emits *thin* Terraform in native JSON syntax — essentially
@@ -625,6 +631,13 @@ PRs, each independently valuable and de-risking the next. Proposed order:
    outside-file mechanism of DD-14. **Step 4 is complete, pending verification**
    against a real GitHub repository and the sandbox account (the plan's final
    verification).
+   **Deployment data (2026-12-24, DD-19).** What step 4 first kept in the
+   definitions (the repository and its ids, account numbers, regions, reviewers
+   and the state prefix) moved into per-deployment files,
+   `rdk/deployments/<host>/<owner>/<repo>.yaml`, so that a copy of a repository
+   can run in its own accounts without editing the definitions. The generated
+   pipeline, bootstrap and `github.sh` read one generated JSON file for the
+   deployment they run in. Environments' `account` is an account name.
 5. **Breadth:** DynamoDB, then CloudFront (last — most complex connections:
    origins, behaviors, OAC to S3), each with its connection types.
 6. **Hardening/UX:** full policy precedence + `rdk explain` (DD-7), raw-Terraform
@@ -957,6 +970,16 @@ place to put customisation, and the pipeline's `check` job runs `rdk apply` with
 the pinned rdk and fails if git then shows changes, so a hand-edited workflow
 is caught on a pull request as well as by `rdk apply`.
 
+**Note (2026-12-24, DD-19): the drift check and copies.** The check job's
+wording is unchanged: `rdk apply` then `git diff`. What changed is what makes it
+pass in a copy. The generated tree is a function of the definitions and the
+committed deployment files, and a copy adds its own deployment file and its own
+generated JSON (a managed file, so no outside file is involved) and nothing else
+differs from upstream's. Upstream's and the copy's definitions are the same, so
+the check passes in both, and a merge from upstream conflicts on nothing the copy
+edited. The check job also prints a notice, never a failure, for a pull request
+that touches a deployment file that is not the running repository's.
+
 **Decision — apply is loud about outside files.** Every apply summarizes
 outside-file writes and removals (removing a CI workflow changes deploy
 behavior; it must be visible in output, not just in `git diff`).
@@ -995,8 +1018,8 @@ decision. The original Terraform design is kept at the end of this entry,
 marked superseded.
 
 **Decision — rdk generates bootstrap; a person deploys it, by any means.**
-`rdk apply` generates CloudFormation templates, parameter files, a script and a
-README under `rdk-managed/bootstrap/<account>/`. A person with admin
+`rdk apply` generates CloudFormation templates, a script and a
+README under `rdk-managed/bootstrap/<account name>/`. A person with admin
 credentials for that account deploys them: with the generated `bootstrap.sh`,
 the CloudFormation console, the AWS CLI, or their own stacks and pipelines (the
 README documents each, and the contract rdk relies on). **The repo's pipeline
@@ -1024,17 +1047,40 @@ account. rdk itself never calls a cloud API; philosophy rule 2 holds absolutely.
   rdk assumes a project name is unique within an account (two repos with the
   same project and environment would share the stack and the state path).
   `bootstrap.sh` refuses a roles stack deployed for another `RepositoryId`, and
-  `rdk apply` warns when `repository` differs from `origin`.
+  `rdk apply` warns when `origin` has no deployment file
+  (`deployment-missing-for-origin`; it replaced a warning that `repository`
+  differed from `origin`).
 
 **Decision (2026-12-23) — the roles trust GitHub's immutable OIDC subjects
 only.** New repositories get `repo:<owner>@<owner id>/<name>@<repo id>:...`
 subjects by default (and older ones may opt in), so the trust policies name the
-repository by that form, from `repository_id` and `repository_owner_id` in the
-config (rdk init looks them up with `gh api` when it can). The older
+repository by that form, from `github.repository_id` and `github.owner_id` in
+the repository's deployment file (rdk init looks them up with `gh api` when it
+can; they are required once the file lists an account or an environment, and
+`deployment-ids-missing` says how to find them). The older
 `repo:<owner>/<name>:...` form is not trusted: a repository still on it must opt
 in. A freed and reused name can no longer be trusted by accident; a rename needs
 the config updated and the roles stack deployed again, since the names remain in
 the subject.
+
+**Revised 2026-12-24 (DD-19): bootstrap by account name, data from the
+deployment.** The directories are named by account name (the definitions' name,
+not the number), and hold the templates, the script and a README that contain no
+deployment data: `account.yaml` and `roles.yaml` are unchanged (the profile pin
+holds), and the parameter files are gone. The parameters, account number,
+regions, ids and state prefix are in the deployment's JSON,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`. `bootstrap.sh
+[<host>/<owner>/<repo>]` selects the one deployment that has its account name
+(an argument is required when several do, and an error lists them), checks the
+file before it calls AWS (shape, ids, role names, that the parameters are the
+deployment's own, and that no other deployment uses the same account number),
+writes the parameters to a private temporary directory removed on exit, and
+deploys with `file://` as before. The pipeline's bootstrap check compares the
+deployed parameters with the JSON's `stack_parameters`. It never reads `origin`
+(parsing the remote's forms in bash would duplicate `gitremote`, and its
+credentials must never be printed). Two account names with one number are
+allowed in a file; the script says so; two deployment files cannot share a
+number (`deployment-account-shared`).
 
 **Decision — state profiles.** The bucket's configuration is a named, versioned
 profile recorded on the bucket as the tag `rdk:state-profile = <name>@<version>`
@@ -1200,6 +1246,75 @@ the current encoders (manifest `MarshalIndent` vs tf.json `Encoder` trailing
 newline) — verify, don't blind-update. Error quality drops slightly where lexical
 path validation is removed (acceptable; rdk-generated paths).
 
+## DD-19 — Deployment data lives in committed per-repository files
+
+**Decision (2026-12-24).** An account number is data; an account name is
+definition. Everything that says where one deployment of the shared definitions
+runs is kept in `rdk/deployments/<host>/<owner>/<repo>.yaml`, one file per
+repository: its GitHub ids, its account numbers (by account name), each
+environment's region and reviewers, and the state prefix and profile. The
+definitions hold account names, environment names and types, and resources.
+The path is the repository's identity (host, owner and name in GitHub's exact
+capitalisation); only `github.com` is supported so far
+(`deployment-host-unsupported`).
+
+**Why.** Someone running their own copy, from their own GitHub account into their
+own cloud accounts, had to edit the definitions: every merge from upstream
+conflicted, upstream's drift check (DD-14) failed on the edited values, and
+upstream's roles refused the copy noisily. Now the copy adds one file and
+changes nothing else. Options B (GitHub variables: bypass review, run-time
+validation only), C (a separate repository), E (one shared file) and F (the
+status quo) were rejected; D (values that reference GitHub variables) may come
+later, on top of this.
+
+**Decision — checks.** `rdk apply` validates every file on its own against the
+definitions (complete and exact: a number for every account name an environment
+uses, an entry for every environment, nothing unused), and across files (an
+account number belongs to one deployment), and writes one JSON file for each.
+The ids are required once a file lists an account or an environment
+(`deployment-ids-missing`), so a freshly seeded file for a project with no
+environments is valid. The state prefix's room and a production environment with
+no reviewers are checked per deployment. The retired fields give `field-moved`.
+
+**Decision — output.** One JSON file per deployment,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`, is the only generated file
+that holds deployment data; everything else (`environments.json`, the backend
+file, the bootstrap directories, the provider's account guard, physical names,
+which hold the placeholder `{account}`) is data-free. This holds DD-1 (a pure
+function of the committed files) and keeps a copy's tree equal to upstream's
+apart from its own JSON.
+
+**Decision — selection.** `rdk apply` does not choose. The pipeline selects by
+`GITHUB_SERVER_URL`'s host and `GITHUB_REPOSITORY`, exactly, and fails, naming the
+path it expected, when there is no file or its ids differ from the run's.
+`bootstrap.sh` (DD-15) and `github.sh` (by `gh repo view`) select as described
+there; no script parses `origin`. A missing deployment fails rather than skips.
+
+**Decision — what the ids prove.** The ids are public. Checking them stops a copy
+of another repository's file and the reuse of a name after a rename or transfer
+when the pipeline's setup job and `github.sh` compare them with GitHub's
+(`bootstrap.sh` never asks GitHub: it checks only that the ids are well formed
+and equal the account stacks' parameters); it does not prove who wrote a file. So `rdk/deployments/` and
+`rdk-managed/deployments/` need review (the README suggests a `CODEOWNERS` entry
+for both). Another repository's file in a pull request is accepted and inert,
+with a notice in the check job.
+
+**Decision — account numbers are visible.** AWS does not treat account IDs as
+secret, and they appear in logs and ARNs anyway, so rdk does not hide them in a
+public repository; security is the roles' trust conditions, the skipped fork
+plans and the bucket policy.
+
+**Spec:** `docs/superpowers/specs/2026-12-24-deployment-data-design.md`.
+
+**Residual risk / still open.**
+
+- An instance name for two copies sharing one account (a suffix for role names
+  and state keys) is deferred; until then `deployment-account-shared` refuses it.
+- Option D (references to GitHub variables), a region override in the
+  definitions, and hosts other than github.com are deferred (see `backlog.md`).
+- A file at the repository's own path that points at someone else's accounts is
+  caught only by review.
+
 ---
 
 ### Fault scorecard (see `alternatives.md`)
@@ -1227,5 +1342,6 @@ path validation is removed (acceptable; rdk-generated paths).
 | — External policy sets (new, deferred) | Shaped as DD-16 (vendored, semver-tagged, hash-locked; never fetched at apply); v1 hooks only |
 | — Module distribution (DD-2 residual) | Ratified in PR-1: vendored via `go:embed`; module version ≡ rdk version |
 | — Recent-Go policy (new) | DD-17: rdk targets recent Go for itself and managed projects; no old-toolchain support |
+| — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

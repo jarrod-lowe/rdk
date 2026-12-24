@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -39,11 +40,52 @@ func NameTable(defs []parse.Definition, policy naming.Policy) (naming.Table, []d
 // nameTable is NameTable with the kind lookup passed in, so a test can supply
 // a kind that misbehaves with no package-level seam.
 func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string) (kind.Kind, bool)) (naming.Table, []diag.Diagnostic) {
-	var table naming.Table
 	envs := environments(defs)
 	if len(envs) == 0 {
-		return table, nil
+		return naming.Table{}, nil
 	}
+	run := requestNames(defs, envs, policy, lookup)
+	table, ds, files, namer, answers := run.table, run.ds, run.files, run.namer, run.answers
+
+	reported := map[naming.Clash]bool{}
+	for _, c := range namer.Clashes() {
+		reported[c] = true
+		ds = append(ds, clashDiagnostic(c, files, "", false))
+	}
+	// Independent of the policy: whatever it did or did not report, equal
+	// names in one namespace are found again here. One it left out is its bug.
+	var tracker naming.Tracker
+	for _, a := range answers {
+		tracker.Add(a.req, a.name)
+	}
+	for _, c := range tracker.Clashes() {
+		if !reported[c] {
+			ds = append(ds, clashDiagnostic(c, files, "naming policy returned equal names without reporting the clash", true))
+		}
+	}
+
+	slices.SortFunc(ds, func(a, b diag.Diagnostic) int {
+		return strings.Compare(a.File+"\x00"+a.Code+"\x00"+a.Summary, b.File+"\x00"+b.Code+"\x00"+b.Summary)
+	})
+	return table, ds
+}
+
+// namingRun is everything one pass over the resources and environments gives.
+type namingRun struct {
+	table   naming.Table
+	ds      []diag.Diagnostic // every problem except clashes
+	files   map[string]string
+	namer   naming.Namer
+	answers []answered
+}
+
+// requestNames asks the policy for every name every resource needs in each of
+// envs, and checks each answer against its shape. It is the whole of a naming
+// pass, so the definition-only pass (account names, no regions) and each
+// deployment's pass (real numbers and regions) differ only in the environments
+// they are given.
+func requestNames(defs []parse.Definition, envs []naming.Environment, policy naming.Policy, lookup func(string) (kind.Kind, bool)) namingRun {
+	var table naming.Table
 	var project string
 	// files maps a name to the definition's file. "rdk" is no definition: its
 	// names are rdk's own, so it maps to the config that supplies the project.
@@ -120,28 +162,7 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 		// (rdk-plan, in the right environment) is found as the clash it is.
 		answers = append(answers, nameBootstrap(namer, project, env, files[bootstrap.Resource], &table, &ds, internal)...)
 	}
-
-	reported := map[naming.Clash]bool{}
-	for _, c := range namer.Clashes() {
-		reported[c] = true
-		ds = append(ds, clashDiagnostic(c, files, "", false))
-	}
-	// Independent of the policy: whatever it did or did not report, equal
-	// names in one namespace are found again here. One it left out is its bug.
-	var tracker naming.Tracker
-	for _, a := range answers {
-		tracker.Add(a.req, a.name)
-	}
-	for _, c := range tracker.Clashes() {
-		if !reported[c] {
-			ds = append(ds, clashDiagnostic(c, files, "naming policy returned equal names without reporting the clash", true))
-		}
-	}
-
-	slices.SortFunc(ds, func(a, b diag.Diagnostic) int {
-		return strings.Compare(a.File+"\x00"+a.Code+"\x00"+a.Summary, b.File+"\x00"+b.Code+"\x00"+b.Summary)
-	})
-	return table, ds
+	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers}
 }
 
 // nameBootstrap asks for rdk's own names in env and returns the answers for the
@@ -194,7 +215,7 @@ func notPossible(d parse.Definition, env naming.Environment, need naming.Need, e
 	}
 	var le *naming.LengthError
 	if errors.As(err, &le) {
-		n := len(le.Name)
+		n := le.Length
 		if n > le.Max {
 			room := len(d.Name) - (n - le.Max)
 			if room >= 1 {
@@ -250,4 +271,77 @@ func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceI
 			where(c.A.Data.Resource, files), where(c.B.Data.Resource, files)),
 		Hint: "rename one of the resources or environments; the default policy joins names with dashes, so for example environment prod with resource eu-api matches environment prod-eu with resource api",
 	}
+}
+
+// NameClashes repeats the clash check for each deployment with its real
+// account numbers and regions, which the definitions do not have: NameTable
+// keys the namespaces by account name and cannot see that two account names are
+// one number. A clash found only this way is reported once per deployment,
+// against its file; one NameTable already found is not repeated. Names, their
+// lengths and shapes are the same as in NameTable (the policy makes them from
+// the definitions alone), so only clashes are looked at. An environment the
+// deployment has no entry for is skipped: the deployment's own checks report it.
+// The result is sorted, so it does not depend on the order of the definitions
+// or the deployments.
+func NameClashes(defs []parse.Definition, deps []deployment.Deployment, policy naming.Policy) []diag.Diagnostic {
+	return nameClashes(defs, deps, policy, kind.Lookup)
+}
+
+func nameClashes(defs []parse.Definition, deps []deployment.Deployment, policy naming.Policy, lookup func(string) (kind.Kind, bool)) []diag.Diagnostic {
+	declared := environments(defs)
+	if len(declared) == 0 {
+		return nil
+	}
+	// What the definitions alone already show, to leave out below. A clash is
+	// known by what clashes, not by the accounts and regions its namespace was
+	// built from.
+	type key struct{ a, b, name string }
+	side := func(s naming.Side) string {
+		return s.Data.Resource + "\x00" + s.Data.Environment.Name + "\x00" + s.Tag
+	}
+	known := map[key]bool{}
+	base := requestNames(defs, declared, policy, lookup)
+	for _, c := range clashesOf(base.answers) {
+		known[key{side(c.A), side(c.B), c.Name}] = true
+	}
+	var ds []diag.Diagnostic
+	for _, dep := range deps {
+		var envs []naming.Environment
+		for _, e := range declared {
+			if data, ok := dep.Environments[e.Name]; ok {
+				envs = append(envs, naming.Environment{Name: e.Name, Type: e.Type, Account: data.Account, Region: data.Region})
+			}
+		}
+		run := requestNames(defs, envs, policy, lookup)
+		for _, c := range clashesOf(run.answers) {
+			if known[key{side(c.A), side(c.B), c.Name}] {
+				continue
+			}
+			d := clashDiagnostic(c, run.files, "", false)
+			d.File = dep.File
+			d.Field = ""
+			d.Summary += fmt.Sprintf("; in this deployment %s and %s are one account", accountNames(dep, c.A), accountNames(dep, c.B))
+			d.Hint = "the deployment maps different account names to the same account number, so their names share one namespace; give them different numbers, or rename a resource or environment"
+			ds = append(ds, d)
+		}
+	}
+	slices.SortFunc(ds, func(a, b diag.Diagnostic) int {
+		return strings.Compare(a.File+"\x00"+a.Summary, b.File+"\x00"+b.Summary)
+	})
+	return ds
+}
+
+// clashesOf finds the equal names among the answers, independently of the
+// policy that gave them.
+func clashesOf(answers []answered) []naming.Clash {
+	var tracker naming.Tracker
+	for _, a := range answers {
+		tracker.Add(a.req, a.name)
+	}
+	return tracker.Clashes()
+}
+
+// accountNames says which account name the clash side's environment uses.
+func accountNames(dep deployment.Deployment, s naming.Side) string {
+	return fmt.Sprintf("%q", dep.Environments[s.Data.Environment.Name].AccountName)
 }

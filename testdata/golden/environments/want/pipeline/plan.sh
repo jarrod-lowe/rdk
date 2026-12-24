@@ -15,12 +15,17 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 name=${1:?usage: plan.sh <environment>}
+require_deployment
 require_environment "$name"
-bucket=$(env_get "$name" state_bucket)
+bucket=$(deploy_get "$name" state_bucket)
 key=$(env_get "$name" state_key)
-region=$(env_get "$name" region)
+region=$(deploy_get "$name" region)
 tmp=${RUNNER_TEMP:?RUNNER_TEMP is not set}
 tf="$repo_root/rdk-managed/terraform"
+# The account and region the provider's guard allows come from the deployment's
+# JSON, in a variables file passed after the environment's.
+deployment_vars="$tmp/rdk-deployment-$name.tfvars.json"
+write_deployment_vars "$name" "$deployment_vars"
 
 # The plan role also has ReadOnlyAccess (s3:List* and s3:Get*, not conditioned
 # on a prefix), so a HeadObject on a missing key would likely answer 404. The
@@ -49,15 +54,19 @@ if [ "$first_plan" = true ]; then
   printf '{"terraform":{"backend":{"local":{}}}}\n' >"$tf/backend_override.tf.json"
   terraform -chdir="$tf" init -input=false -no-color
 else
+  # The bucket and region are the deployment's own, from its JSON: each is one
+  # argument, never joined into a string that is split or evaluated.
   terraform -chdir="$tf" init -input=false -no-color -reconfigure \
-    "-backend-config=environments/$name.s3.tfbackend"
+    "-backend-config=backend.s3.tfbackend" \
+    "-backend-config=bucket=$bucket" \
+    "-backend-config=region=$region"
 fi
 terraform -chdir="$tf" workspace select -or-create "$name"
 # -lock=false: a plan is advisory (an apply runs its own, and never from this
 # plan), and a pull request's plan must not wait on, or hold up, an apply on
 # main, which runs in another concurrency group.
 terraform -chdir="$tf" plan -input=false -no-color -lock=false \
-  "-var-file=environments/$name.tfvars.json" "-out=$tmp/rdk-plan-$name.tfplan"
+  "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars" "-out=$tmp/rdk-plan-$name.tfplan"
 terraform -chdir="$tf" show -json "$tmp/rdk-plan-$name.tfplan" >"$tmp/rdk-plan-$name.json"
 "$here/plan-summary.sh" "$name" "$first_plan" "$tmp/rdk-plan-$name.json" >"$tmp/rdk-plan-$name.md"
 rm -f "$tmp/rdk-plan-$name.json" "$tmp/rdk-plan-$name.tfplan"

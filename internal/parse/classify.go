@@ -78,6 +78,19 @@ func classify(name string) (diag.Diagnostic, error) {
 	})
 }
 
+// Ignorable reports the warning for a file that is set aside, an editor or
+// merge leftover, or made by a machine, and false for anything else. It is
+// classify without its errors, for the other directories rdk reads (the
+// deployment files) to say the same thing about the same files. The warning's
+// File is the bare name.
+func Ignorable(name string) (diag.Diagnostic, bool) {
+	if strings.HasSuffix(name, ".yml") {
+		return diag.Diagnostic{}, false
+	}
+	w, err := classify(name)
+	return w, err == nil
+}
+
 // isMachineMade reports whether name is one of the exact machineMade names,
 // or looks like a vim swap file (a leading dot, plus a .sw + one letter
 // suffix: .swp, .swo, .swn). Everything else hidden — a leading dot on an
@@ -89,7 +102,13 @@ func isMachineMade(name string) bool {
 			return true
 		}
 	}
-	return isVimSwapFile(name)
+	return isVimSwapFile(name) || isEmacsLock(name)
+}
+
+// isEmacsLock reports whether name is Emacs's lock file for a file being
+// edited, .#foo.yaml (normally a dangling symlink).
+func isEmacsLock(name string) bool {
+	return strings.HasPrefix(name, ".#") && len(name) > 2
 }
 
 func isVimSwapFile(name string) bool {

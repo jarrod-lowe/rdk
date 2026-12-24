@@ -9,28 +9,122 @@ directory holds the program's source files, and is generated too.
 
 ## Environments
 
+Each deployment of these definitions says which AWS account every account name is,
+and each environment's region and reviewers, in its own file under
+`rdk/deployments/`; they are not listed here.
+
 ### dev
 
 - Type: development
-- Account: `123456789012`
-- Region: `ap-southeast-2`
+- Account name: `workloads-dev`
 - Description: Development
 
 ### stage
 
 - Type: stage
-- Account: `123456789012`
-- Region: `ap-southeast-2`
+- Account name: `workloads-dev`
 - Description: Pre-production
 
+## Deployments
+
+The definitions in `rdk/` say what exists. Where one copy of them runs is a
+deployment's own data, kept in its own file,
+`rdk/deployments/<host>/<owner>/<repo>.yaml`, for example
+`rdk/deployments/github.com/acme/app.yaml`. The path is the repository's identity
+(only `github.com` so far), in GitHub's exact capitalisation, and the file does
+not repeat it. It holds GitHub's two ids for the repository, the AWS account
+number of each account name, each environment's region and reviewers, and
+optionally the state bucket's prefix. `rdk apply` checks every file against the
+definitions (each must be complete and exact) and against one another (an account
+number belongs to one deployment), and writes one JSON file for each,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`. That JSON is the only
+generated file that holds the data; everything else is the same for any
+deployment, so a copy's generated tree differs from upstream's only by its own
+JSON. The pipeline and the scripts read only the JSON of the repository they run
+in, and fail, naming the path they expected, when there is none.
+
+`rdk init` seeds the file for `origin`, with the ids from `gh` when it can find
+them, empty accounts and environments, and examples to edit. It never changes a
+file that exists, so running it again is safe. Without the ids the `github` block
+is commented out, with the commands to find them; `rdk apply` accepts that only
+while the file lists no account and no environment.
+
+### Running your own copy
+
+Someone who runs a copy of this repository from their own GitHub account, in
+their own AWS accounts, changes no definition:
+
+1. Add a deployment file for your repository (`rdk init` writes the start of it)
+   with your ids, your account numbers, and your regions and reviewers. Upstream's
+   file stays as it is, so merging from upstream does not conflict, and the drift
+   check passes, since upstream's definitions and your file generate exactly your
+   committed tree. An account number cannot be in two deployment files:
+   `rdk apply` refuses it (`deployment-account-shared`), which also catches a file
+   copied with the numbers unchanged.
+2. Run `rdk apply` and commit the result.
+3. Have someone with administrator access run each account's `bootstrap.sh` (see
+   Bootstrap). With several deployment files naming the same account name, give it
+   yours: `./bootstrap.sh github.com/<owner>/<repo>`.
+4. An administrator of your repository runs `rdk-managed/bootstrap/github.sh` (see
+   GitHub environments). It selects your deployment by asking `gh` which
+   repository it is in.
+
+A pull request that changes this repository's own deployment file gets a notice
+in the check job asking for care. One that adds or changes another repository's
+deployment file gets a notice too, and is otherwise inert: nothing reads a file that is
+not the running repository's. Pull requests from forks get no AWS credentials, so
+their plans are skipped; a maintainer who wants one reviews the change and pushes
+the branch into the repository.
+
+### What the ids prove
+
+The deployment roles trust GitHub's immutable OIDC subjects, which name the
+repository and its owner by numeric id as well as by name. The ids are public:
+anyone can look them up. So comparing them with GitHub's, which the pipeline's
+setup job and `github.sh` do, stops a copy of another repository's file
+from being used (its ids are not this repository's), and reuse of a name after a
+rename, transfer or deletion (the new repository has new ids). `bootstrap.sh`
+never asks GitHub: it checks only that the ids are well formed and equal the
+ones in the account stacks' parameters. The comparison does not
+prove who wrote a file: someone who can change `rdk/deployments/` in this
+repository can write this repository's own ids, with account numbers of their
+choosing, and so point its pipeline at other accounts (the roles there still
+trust only the repository their stacks were deployed for). Treat these files
+as security-relevant.
+
+### Protecting the deployment files
+
+Require review of changes to both directories, which together decide which
+accounts this repository deploys to. For example, a `CODEOWNERS` entry for each:
+
+```text
+/rdk/deployments/ @<owner>/<reviewers>
+/rdk-managed/deployments/ @<owner>/<reviewers>
+```
+
+with branch protection that requires code owners' review.
+
+### Account numbers are visible
+
+Account numbers are not hidden: they are committed, in the deployment files and
+their JSON. In a public repository, anyone can read them, and they appear in
+plan logs and ARNs in any case. AWS's position is that account IDs are not
+secret, sensitive or confidential, so hiding them in the repository would be
+effort without a benefit. What keeps an account safe is elsewhere: the roles'
+trust conditions (the immutable OIDC subject, pull request and environment
+scoping), the skipped plans for forks and Dependabot, and the state bucket's
+policy.
+
 ## Physical names
+
+A name that must be unique across every AWS account ends with `{account}`, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.
 
 ### photos
 
 - dev
-  - bucket: `demo-dev-photos-123456789012`
+  - bucket: `demo-dev-photos-{account}`
 - stage
-  - bucket: `demo-stage-photos-123456789012`
+  - bucket: `demo-stage-photos-{account}`
 
 ### rdk
 
@@ -60,19 +154,33 @@ Each account needs the shared Terraform state bucket and the deployment roles
 before anything can deploy to it. They are CloudFormation stacks, generated
 here and deployed by someone with administrator access to the account, once,
 from a reviewed branch. The pipeline never creates or updates them: it only
-reads them, and says when they are out of date. Each account's README gives the
-templates, the parameters and the order, and four ways to deploy them: its
+reads them, and says when they are out of date. Each account name's README gives
+the templates, the order, and four ways to deploy them: its
 `bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and
 pipelines:
 
-- `rdk-managed/bootstrap/123456789012/README.md`
+- `rdk-managed/bootstrap/workloads-dev/README.md`
+
+The directories are named by account name and hold no deployment data. What the
+stacks are deployed with (the account's number, its regions, the repository and
+every stack parameter) is in the deployment's JSON,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`, which `bootstrap.sh`
+uses: the only deployment that has the account name, or the one named as its
+argument when several do. It refuses a deployment file whose ids or names do
+not check out, credentials for another account, a roles stack deployed for
+another repository, and an account number that another deployment also
+uses; it says when another account name in the deployment has the same
+number, and writes the stacks' parameters to a private temporary directory
+that it removes when it exits.
 
 The roles trust GitHub's immutable OIDC subject claims only, which name the
-repository and its owner by numeric id (`repository_id` and
-`repository_owner_id` in `rdk/config.yaml`). GitHub gives them to repositories
+repository and its owner by numeric id (`github.repository_id` and
+`github.owner_id` in the deployment file,
+`rdk/deployments/<host>/<owner>/<repo>.yaml`). GitHub gives them to repositories
 created after 15 July 2026; an older repository must opt in, in its own or its
 organisation's OIDC settings, or nothing can assume the roles. After a rename
-or transfer, update the config and deploy the stacks again.
+or transfer, rename the deployment file, update the ids, and deploy the stacks
+again.
 
 The limits it sets are guardrails against mistakes, not security boundaries:
 a role with administrator access can create another role they do not bind, and
@@ -111,11 +219,12 @@ are skipped with a notice.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
-required reviewers its definition lists. A repository with one owner lists
+required reviewers its deployment file lists. A repository with one owner lists
 that owner, who may approve their own deployment (rdk leaves GitHub's
 "prevent self-review" off). On private repositories GitHub offers required
 reviewers only on its Enterprise plan: otherwise make the repository public,
-or remove `reviewers` from the production definition.
+or remove `reviewers` from the production environment in your deployment
+file.
 
 ## GitHub environments
 
@@ -125,10 +234,11 @@ environments: one for each environment here, each with a branch policy for
 `org/team`s, resolved to GitHub's ids. It sets
 "prevent self-review" off, so a repository with a single owner can list that
 owner as its reviewer. It only ever sets reviewers: an environment with none in
-its definition is sent none, because on a plan without required reviewers GitHub
-refuses any request that mentions them, so a reviewer removed from a definition
-must be removed in GitHub by hand. It never deletes an environment or a branch
-policy: any other policies it finds are listed as a note when it runs and left
+its deployment file is sent none, because on a plan without required
+reviewers GitHub refuses any request that mentions them, so a reviewer removed
+from a deployment file must be removed in GitHub by hand. It never deletes an
+environment or a branch policy: any other policies it finds are listed as a
+note when it runs and left
 alone, and they also allow deployments, so "only from `main`" holds only
 while there are none.
 It does not set a wait timer, and one set by hand is kept
@@ -137,18 +247,20 @@ It does not set a wait timer, and one set by hand is kept
 An administrator of the repository runs it, with the GitHub CLI (`gh`)
 signed in as themselves, from a clone of the repository: before the first
 merge to `main`, and again after adding an environment or changing reviewers.
-It refuses to run in any other repository than the one in `rdk/config.yaml`,
-and names any reviewer GitHub does not know.
+It uses the deployment file of the repository `gh` says it is in (the
+reviewers come from its JSON), refuses a repository that has none or whose ids GitHub
+contradicts, and names any reviewer GitHub does not know.
 
 Without it, GitHub creates an unprotected environment the first time a job
 names one, and the pipeline's production check refuses to apply when the
-definition lists reviewers and GitHub's environment has none.
+deployment file lists reviewers and GitHub's environment has none.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script
 stops, and says what it probably is, if GitHub refuses: make the repository
-public, upgrade, or remove `reviewers` from the production definition and
-accept rdk's warning that production then needs no one's approval.
+public, upgrade, or remove `reviewers` from the production environment in
+your deployment file and accept rdk's warning that production then needs no
+one's approval.
 
 ## Hooks
 
@@ -171,10 +283,10 @@ root, and a non-zero exit fails the job.
 
 The build hooks run once for all environments, so they have no environment
 variables and no AWS credentials. The plan and apply hooks see
-`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and
-`RDK_REGION`, and the job's AWS credentials are active: the plan role's, which
-is read-only, in `pre-plan`; the apply role's, which is administrator, in
-`pre-apply` and `post-apply`.
+`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the
+number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
+are active: the plan role's, which is read-only, in `pre-plan`; the apply
+role's, which is administrator, in `pre-apply` and `post-apply`.
 
 Hooks are trusted code that runs with the deploy role's credentials: anyone who
 can change a hook can do whatever that role can do. Review changes to
@@ -188,27 +300,35 @@ credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap
 creates: deploy each account's stacks first (see Bootstrap above; its files are
-in `rdk-managed/bootstrap/<account>/`). Each environment's
-`environments/<environment>.s3.tfbackend` names the bucket, and state is stored
-at `<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object
-beside it. Each environment is a workspace named for it, and the plan fails in
-any other, including `default`.
+in `rdk-managed/bootstrap/<account name>/`). `backend.s3.tfbackend` holds what is the
+same for every deployment, and state is stored at
+`<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object beside
+it. The bucket, region and account are your deployment's own, so they are not in
+this directory: they are in the deployment's JSON,
+`rdk-managed/deployments/<host>/<owner>/<repo>.json`, and the commands below
+read them from it. The provider refuses any account but the deployment's, and a
+plan without the `deployment` variable fails. Each environment is a workspace
+named for it, and the plan fails in any other, including `default`.
 
 Run `terraform init` again after every `rdk apply`: it replaces
 `rdk-managed/`, including Terraform's `.terraform` directory and the
-workspace it had selected. Initialise with the environment's backend file, and
-`-reconfigure` so switching environment does not try to migrate state.
+workspace it had selected. Initialise with `-reconfigure` so switching
+environment does not try to migrate state.
+
+Set `deployment` to the path of your deployment's JSON and `env` to one of:
+`dev`, `stage`.
 
 ```sh
-# dev
-terraform init -backend-config=environments/dev.s3.tfbackend -reconfigure
-terraform workspace select -or-create dev
-terraform apply -var-file=environments/dev.tfvars.json
+deployment=../deployments/<host>/<owner>/<repo>.json
+env=<environment>
 
-# stage
-terraform init -backend-config=environments/stage.s3.tfbackend -reconfigure
-terraform workspace select -or-create stage
-terraform apply -var-file=environments/stage.tfvars.json
+vars=$(mktemp -d)/deployment.tfvars.json
+jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
+terraform init -reconfigure -backend-config=backend.s3.tfbackend \
+  "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
+  "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
+terraform workspace select -or-create "$env"
+terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ```
 
 ## Connections

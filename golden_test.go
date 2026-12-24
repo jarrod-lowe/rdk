@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -442,6 +444,199 @@ func TestTerraformValidate(t *testing.T) {
 	}
 }
 
+// TestTerraformRefusesAMissingOrMalformedDeployment proves the account guard
+// fails closed with the real terraform: a plan with no `deployment` variable, or
+// with an empty, short or non-numeric account, or a malformed region, stops at
+// the variable, before the provider is configured, so no credentials are used
+// and nothing can run against an account other than the deployment's. (The
+// valid case is checked with `terraform console`, which evaluates the same
+// variable validation without a provider.) Like TestTerraformValidate it fails,
+// not skips, without terraform. It also proves the first plan's empty-state
+// override (plan.sh's backend_override.tf.json) still initialises against the
+// data-free backend block.
+func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
+	tf, err := exec.LookPath("tofu")
+	if err != nil {
+		tf, err = exec.LookPath("terraform")
+	}
+	if err != nil {
+		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
+	}
+	work := t.TempDir()
+	os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
+	copyDir(t, filepath.Join("testdata", "golden", "environments", "rdk"), filepath.Join(work, "rdk"))
+	if mod, err := os.ReadFile(filepath.Join("testdata", "golden", "environments", "go.mod")); err == nil {
+		os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644)
+	}
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatal(err)
+	}
+	tfDir := filepath.Join(work, apply.ManagedDir, "terraform")
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(tf, args...)
+		cmd.Dir = tfDir
+		// Nothing here may reach AWS: no credentials, no instance metadata.
+		cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	// The first plan's override, exactly as plan.sh writes it: a local backend
+	// replaces the (empty) s3 block, so nothing reaches the state bucket.
+	if err := os.WriteFile(filepath.Join(tfDir, "backend_override.tf.json"), []byte(`{"terraform":{"backend":{"local":{}}}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-input=false", "-no-color"}, {"workspace", "select", "-or-create", "dev"}} {
+		if out, err := run(args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	deployment := func(account, region string) string {
+		p := filepath.Join(t.TempDir(), "deployment.tfvars.json")
+		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region}})
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	planArgs := func(extra ...string) []string {
+		return append([]string{"plan", "-input=false", "-refresh=false", "-lock=false", "-no-color", "-var-file=environments/dev.tfvars.json"}, extra...)
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no deployment variable", planArgs(), "No value for required variable"},
+		{"empty account", planArgs("-var-file=" + deployment("", "ap-southeast-2")), "twelve digits"},
+		{"short account", planArgs("-var-file=" + deployment("12345", "ap-southeast-2")), "twelve digits"},
+		{"account with a newline", planArgs("-var-file=" + deployment("123456789012\n", "ap-southeast-2")), "twelve digits"},
+		{"non-numeric account", planArgs("-var-file=" + deployment("12345678901a", "ap-southeast-2")), "twelve digits"},
+		{"empty region", planArgs("-var-file=" + deployment("123456789012", "")), "region"},
+		{"region with a space", planArgs("-var-file=" + deployment("123456789012", "eu west-1")), "region"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := run(c.args...)
+			if err == nil {
+				t.Fatalf("plan succeeded:\n%s", out)
+			}
+			if !strings.Contains(out, c.want) {
+				t.Errorf("output lacks %q:\n%s", c.want, out)
+			}
+			// It stopped at the variable: the provider was never configured.
+			for _, not := range []string{"credentials", "ExpiredToken", "InvalidClientTokenId", "forbidden account"} {
+				if strings.Contains(out, not) {
+					t.Errorf("the plan got as far as the provider (%q):\n%s", not, out)
+				}
+			}
+		})
+	}
+	// The generated module input is what fills a global name's placeholder: the
+	// expression is read from the generated main.tf.json, not rewritten here, and
+	// evaluated by terraform with the deployment's account.
+	t.Run("a global name takes the deployment's account", func(t *testing.T) {
+		b, err := os.ReadFile(filepath.Join(tfDir, "main.tf.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Module map[string]map[string]any `json:"module"`
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		expr, _ := doc.Module["photos"]["name"].(string)
+		inner, ok := strings.CutPrefix(expr, "${")
+		if !ok || !strings.HasSuffix(inner, "}") {
+			t.Fatalf("the photos module's name input is %q, not an expression", expr)
+		}
+		inner = strings.TrimSuffix(inner, "}")
+		for _, account := range []string{"123456789012", "999999999999"} {
+			got := terraformConsole(t, tf, tfDir, inner, "environments/dev.tfvars.json", deployment(account, "ap-southeast-2"))
+			if want := `"demo-dev-photos-` + account + `"`; got != want {
+				t.Errorf("name for account %s = %s, want %s", account, got, want)
+			}
+		}
+		// A name that holds no placeholder comes through unchanged.
+		fn, _ := doc.Module["thumbnailer"]["name"].(string)
+		fn = strings.TrimSuffix(strings.TrimPrefix(fn, "${"), "}")
+		if got := terraformConsole(t, tf, tfDir, fn, "environments/dev.tfvars.json", deployment("123456789012", "ap-southeast-2")); got != `"demo-dev-thumbnailer"` {
+			t.Errorf("thumbnailer name = %s", got)
+		}
+	})
+	// The README's "Deploying by hand" commands write the deployment variable
+	// file: run them as written, against a fake deployment JSON, and give the
+	// result to terraform. A file without a .json extension is parsed as HCL.
+	t.Run("the README's variable file is one terraform reads", func(t *testing.T) {
+		jq, err := exec.LookPath("jq")
+		if err != nil {
+			t.Skip("jq is not installed")
+		}
+		readme, err := os.ReadFile(filepath.Join(work, apply.ManagedDir, "README.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, ok := strings.Cut(string(readme), "## Deploying by hand")
+		if !ok {
+			t.Fatal("the README has no Deploying by hand section")
+		}
+		var lines []string
+		for _, l := range strings.Split(after, "\n") {
+			if strings.HasPrefix(l, "vars=") || strings.HasPrefix(l, "jq -e ") {
+				lines = append(lines, l)
+			}
+		}
+		if len(lines) != 2 {
+			t.Fatalf("want the vars= and jq -e lines of the README, got %q", lines)
+		}
+		dep := filepath.Join(t.TempDir(), "d.json")
+		if err := os.WriteFile(dep, []byte(`{"environments":{"dev":{"account":"123456789012","region":"ap-southeast-2"}}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		script := "set -e\ndeployment=" + dep + "\nenv=dev\n" + strings.Join(lines, "\n") + "\nprintf %s \"$vars\"\n"
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(jq)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("the README's commands failed: %v\n%s", err, out)
+		}
+		vars := strings.TrimSpace(string(out))
+		if got := terraformConsole(t, tf, tfDir, "var.deployment.account", "environments/dev.tfvars.json", vars); got != `"123456789012"` {
+			t.Errorf("var.deployment.account = %s", got)
+		}
+	})
+	t.Run("a valid deployment passes the variable", func(t *testing.T) {
+		cmd := exec.Command(tf, "console", "-no-color", "-var-file=environments/dev.tfvars.json", "-var-file="+deployment("123456789012", "ap-southeast-2"))
+		cmd.Dir = tfDir
+		cmd.Stdin = strings.NewReader("var.deployment.account\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), `"123456789012"`) {
+			t.Errorf("a valid deployment was refused: %v\n%s", err, out)
+		}
+	})
+}
+
+// terraformConsole evaluates one expression in dir, with the given variable
+// files.
+func terraformConsole(t *testing.T, tf, dir, expr string, varFiles ...string) string {
+	t.Helper()
+	args := []string{"console", "-no-color"}
+	for _, f := range varFiles {
+		args = append(args, "-var-file="+f)
+	}
+	cmd := exec.Command(tf, args...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(expr + "\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("terraform console %q: %v\n%s", expr, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // goTool runs the same go that is running this test, in dir, with a
 // controlled environment: the developer's own (GOENV, GOPROXY and GOPRIVATE
 // must keep working for module downloads) but with GOFLAGS emptied and
@@ -699,5 +894,259 @@ func TestGoldenNamesMatchVariablesFiles(t *testing.T) {
 	}
 	if checkedFiles == 0 {
 		t.Error("no case has a variables file, so nothing was checked")
+	}
+}
+
+// deploymentValues are the per-deployment values of one deployment file that
+// no generated file may hold, except that deployment's own JSON: its account
+// numbers, regions, reviewers, ids, repository, and state prefix when it is not
+// the default (which the documentation spells).
+type deploymentValues struct {
+	file   string // the deployment file's path under the case's rdk/deployments
+	json   string // the managed path of its JSON
+	values []string
+}
+
+// loadDeployments reads the deployment files of a case with rdk's own loader.
+func loadDeployments(t *testing.T, caseDir string) []deploymentValues {
+	t.Helper()
+	store, err := repofs.New(caseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := deployment.Load(store, deployment.DefaultDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []deploymentValues
+	for _, f := range files {
+		v := []string{f.RepositoryID, f.OwnerID, f.Path.Repository()}
+		if f.StatePrefix != deployment.DefaultStatePrefix {
+			v = append(v, f.StatePrefix)
+		}
+		for _, n := range f.Accounts {
+			v = append(v, n)
+		}
+		for _, e := range f.Environments {
+			v = append(v, e.Region)
+			v = append(v, e.Reviewers...)
+		}
+		slices.Sort(v)
+		out = append(out, deploymentValues{file: f.File, json: apply.ManagedDir + "/deployments/" + f.Path.String() + ".json", values: slices.Compact(v)})
+	}
+	return out
+}
+
+// dataIn is every deployment value of a case, whichever file gives it, and the
+// account numbers and regions among them: the values the scan looks for.
+func dataIn(t *testing.T, caseDir string) (accounts, regions, others []string) {
+	t.Helper()
+	acct := regexp.MustCompile(`^\d{12}$`)
+	region := regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-\d$`)
+	for _, d := range loadDeployments(t, caseDir) {
+		for _, v := range d.values {
+			switch {
+			case acct.MatchString(v):
+				accounts = append(accounts, v)
+			case region.MatchString(v):
+				regions = append(regions, v)
+			default:
+				others = append(others, v)
+			}
+		}
+	}
+	slices.Sort(accounts)
+	slices.Sort(regions)
+	slices.Sort(others)
+	return slices.Compact(accounts), slices.Compact(regions), slices.Compact(others)
+}
+
+// dataStillInTree lists, by path prefix, where generated files still hold
+// deployment data. It is empty: after Task 9 only the per-deployment JSON
+// (rdk-managed/deployments/**.json, never scanned) holds any. The mechanism
+// stays so that a future exception has to be written down, with its reason,
+// and the test fails once the exception has gone and its entry has not.
+var dataStillInTree = map[string]string{}
+
+// TestGeneratedOutputHoldsNoDeploymentData scans every generated file of a
+// golden case, in the managed tree and outside it, for the case's account
+// numbers and regions. Only rdk-managed/deployments/**.json may carry them.
+func TestGeneratedOutputHoldsNoDeploymentData(t *testing.T) {
+	for _, name := range []string{"pipeline", "bootstrap", "environments"} {
+		t.Run(name, func(t *testing.T) {
+			caseDir := filepath.Join("testdata", "golden", name)
+			accounts, regions, others := dataIn(t, caseDir)
+			if len(accounts) < 1 || len(regions) < 1 || len(others) < 3 {
+				t.Fatalf("the case has too little data to scan for: accounts %v, regions %v, others %v", accounts, regions, others)
+			}
+			scanFor := slices.Concat(accounts, regions, others)
+			work := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			if mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod")); err == nil {
+				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := repofs.New(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apply.Run(store, "golden"); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			files := map[string]string{}
+			for rel, c := range readTree(t, filepath.Join(work, apply.ManagedDir)) {
+				files[apply.ManagedDir+"/"+rel] = c
+			}
+			for rel, c := range outsideTree(t, work) {
+				files[rel] = c
+			}
+			for rel, c := range seedTree(t, work) {
+				files[rel] = c
+			}
+			if len(files) < 20 {
+				t.Fatalf("only %d generated files: the scan is not looking at the output", len(files))
+			}
+			found := map[string][]string{}
+			for rel, content := range files {
+				if strings.HasPrefix(rel, apply.ManagedDir+"/deployments/") && strings.HasSuffix(rel, ".json") {
+					continue
+				}
+				for _, v := range scanFor {
+					if strings.Contains(content, v) || strings.Contains(rel, v) {
+						found[rel] = append(found[rel], v)
+					}
+				}
+			}
+			covered := map[string]bool{}
+			for _, rel := range slices.Sorted(maps.Keys(found)) {
+				prefix := ""
+				for p := range dataStillInTree {
+					if strings.HasPrefix(rel, p) {
+						prefix = p
+						covered[p] = true
+					}
+				}
+				if prefix == "" {
+					t.Errorf("%s holds deployment data %v, and is not in dataStillInTree", rel, found[rel])
+				}
+			}
+			for _, p := range slices.Sorted(maps.Keys(dataStillInTree)) {
+				if !covered[p] {
+					t.Errorf("dataStillInTree lists %s, but no file under it holds deployment data any more: delete the entry", p)
+				}
+			}
+		})
+	}
+}
+
+// generateCase applies a golden case's definitions, with the deployment files
+// for which keep returns true, and returns every generated file by its
+// repository-relative path: the managed tree, the files outside it and the
+// seeds.
+func generateCase(t *testing.T, caseDir string, keep func(deploymentFile string) bool) map[string]string {
+	t.Helper()
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range readTree(t, filepath.Join(caseDir, "rdk")) {
+		if strings.HasPrefix(rel, "deployments/") && !keep(apply.DefsDir+"/"+rel) {
+			continue
+		}
+		p := filepath.Join(work, "rdk", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	files := map[string]string{}
+	for rel, c := range readTree(t, filepath.Join(work, apply.ManagedDir)) {
+		files[apply.ManagedDir+"/"+rel] = c
+	}
+	for rel, c := range outsideTree(t, work) {
+		files[rel] = c
+	}
+	for rel, c := range seedTree(t, work) {
+		files[rel] = c
+	}
+	return files
+}
+
+// TestAnotherOwnersDeploymentFileIsInert is the fork scenario: someone else
+// has added their own deployment file (other owner, accounts, regions,
+// reviewers and state prefix) beside the repository's own. Generating with it
+// must change nothing but one new file, that deployment's own JSON, and no
+// other generated file may hold any of its values; the repository's own JSON
+// must not either. Reading the other file only ever adds its JSON.
+func TestAnotherOwnersDeploymentFileIsInert(t *testing.T) {
+	caseDir := filepath.Join("testdata", "golden", "pipeline")
+	const other = "rdk/deployments/github.com/someone/acme.yaml"
+	const otherJSON = "rdk-managed/deployments/github.com/someone/acme.json"
+	const ownJSON = "rdk-managed/deployments/github.com/Acme-Org/acme.json"
+
+	without := generateCase(t, caseDir, func(f string) bool { return f != other })
+	with := generateCase(t, caseDir, func(string) bool { return true })
+
+	if _, ok := without[otherJSON]; ok {
+		t.Fatalf("%s generated without its deployment file", otherJSON)
+	}
+	if _, ok := with[otherJSON]; !ok {
+		t.Fatalf("no %s with its deployment file", otherJSON)
+	}
+	if len(without) < 20 {
+		t.Fatalf("only %d generated files: the comparison is not looking at the output", len(without))
+	}
+	for p, c := range without {
+		if got, ok := with[p]; !ok || got != c {
+			t.Errorf("%s changed when another owner's deployment file was added", p)
+		}
+	}
+	for p := range with {
+		if _, ok := without[p]; !ok && p != otherJSON {
+			t.Errorf("%s appeared when another owner's deployment file was added", p)
+		}
+	}
+
+	// Its values are in its own JSON, and nowhere else.
+	var theirs []string
+	for _, d := range loadDeployments(t, caseDir) {
+		if d.file == other {
+			theirs = d.values
+		}
+	}
+	if len(theirs) < 8 {
+		t.Fatalf("too few values to scan for: %v", theirs)
+	}
+	for _, v := range theirs {
+		if !strings.Contains(with[otherJSON], v) {
+			t.Errorf("its own JSON lacks %q", v)
+		}
+	}
+	for p, c := range with {
+		if p == otherJSON {
+			continue
+		}
+		for _, v := range theirs {
+			if strings.Contains(c, v) || strings.Contains(p, v) {
+				t.Errorf("%s holds %q, which only %s may", p, v, otherJSON)
+			}
+		}
+	}
+	// And the repository's own JSON holds none of the other's.
+	if strings.Contains(with[ownJSON], "someone") || strings.Contains(with[ownJSON], "333333333333") {
+		t.Errorf("%s holds the other deployment's data:\n%s", ownJSON, with[ownJSON])
 	}
 }

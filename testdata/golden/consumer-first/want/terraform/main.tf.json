@@ -7,7 +7,7 @@
     "required_providers": {
       "aws": {
         "source": "hashicorp/aws",
-        "version": "~\u003e 6.0"
+        "version": "6.75.0"
       }
     }
   },
@@ -32,9 +32,9 @@
         "ZEBRA_PHOTOS_BUCKET_NAME": "${module.zebra-photos.name}"
       },
       "description": "Archives photos and writes logs",
-      "log_group_name": "${var.names[\"archiver\"][\"log_group_name\"]}",
+      "log_group_name": "${replace(var.names[\"archiver\"][\"log_group_name\"], \"{account}\", var.deployment.account)}",
       "memory_mb": 128,
-      "name": "${var.names[\"archiver\"][\"name\"]}",
+      "name": "${replace(var.names[\"archiver\"][\"name\"], \"{account}\", var.deployment.account)}",
       "policy_statements": [
         {
           "actions": [
@@ -76,19 +76,19 @@
           ]
         }
       ],
-      "role_name": "${var.names[\"archiver\"][\"role_name\"]}",
+      "role_name": "${replace(var.names[\"archiver\"][\"role_name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/archiver.zip"
     },
     "yak-logs": {
       "description": "Archiver logs",
-      "name": "${var.names[\"yak-logs\"][\"name\"]}",
+      "name": "${replace(var.names[\"yak-logs\"][\"name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/s3-bucket"
     },
     "zebra-photos": {
       "description": "Photos to archive",
-      "name": "${var.names[\"zebra-photos\"][\"name\"]}",
+      "name": "${replace(var.names[\"zebra-photos\"][\"name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/s3-bucket"
     }
   }

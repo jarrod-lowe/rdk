@@ -13,6 +13,9 @@ import (
 // answers come from the test's environment:
 //
 //	GH_REPO        what `gh repo view` reports (default Acme-Org/acme)
+//	GH_REPO_FAIL   if set, `gh repo view` fails
+//	GH_REPO_ID, GH_OWNER_ID  the ids `gh api repos/<repo>` reports
+//	               (default 1508062318 and 41766555, the sample's)
 //	GH_POLICIES    the branch policies a list returns, as name:type pairs
 //	GH_PUT_ERR     if set, every PUT of an environment fails with this text
 //	GH_PUT_ERR_REVIEWERS  the same, once a body with reviewers has been seen
@@ -21,6 +24,7 @@ import (
 // --jq filters are applied with jq, as gh does.
 const fakeGH = `#!/bin/sh
 echo "gh $*" >> "$CALLS"
+echo "host ${GH_HOST-unset}" >> "$CALLS"
 jqf=
 prev=
 for a in "$@"; do
@@ -30,7 +34,10 @@ for a in "$@"; do
 done
 out() { if [ -n "$jqf" ]; then printf '%s' "$1" | jq -r "$jqf"; else printf '%s\n' "$1"; fi; }
 case "$*" in
-"repo view"*) out "{\"nameWithOwner\": \"${GH_REPO:-Acme-Org/acme}\"}" ;;
+"repo view"*)
+  if [ -n "$GH_REPO_FAIL" ]; then echo "gh: not logged in" >&2; exit 1; fi
+  out "{\"nameWithOwner\": \"${GH_REPO:-Acme-Org/acme}\"}" ;;
+"api repos/"*) out "{\"id\": ${GH_REPO_ID:-1508062318}, \"owner\": {\"id\": ${GH_OWNER_ID:-41766555}}}" ;;
 *"api users/"*)
   case "$*" in *"users/$GH_NO_USER "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
   out '{"id": 1001}' ;;
@@ -54,25 +61,31 @@ case "$*" in
 esac
 `
 
-func ghSpec() Spec {
-	s := sample()
-	for i := range s.Environments {
-		e := &s.Environments[i]
-		e.File = "rdk/" + e.Name + ".yaml"
-		if e.Name == "prod" {
-			e.Reviewers = []string{"alice", "Acme-Org/platform"}
+func ghSpec() Spec { return sample() }
+
+// ghDeployment is the sample's deployment with the reviewers a repository
+// lists: alice and a team for production, and (never sent) mallory for stage.
+func ghDeployment(t *testing.T, mutate func(map[string]any)) fakeDeployment {
+	t.Helper()
+	return theDeployment(t, func(doc map[string]any) {
+		sub(doc, "environments", "prod")["reviewers"] = []any{"alice", "Acme-Org/platform"}
+		sub(doc, "environments", "stage")["reviewers"] = []any{"mallory"}
+		if mutate != nil {
+			mutate(doc)
 		}
-		if e.Name == "stage" {
-			// A reviewer on a non-production environment is never sent.
-			e.Reviewers = []string{"mallory"}
-		}
-	}
-	return s
+	})
 }
 
-// runGitHub runs github.sh for spec with a fake gh. env are extra KEY=VALUE
-// pairs for the fake.
+// runGitHub runs github.sh for spec with a fake gh, against ghDeployment as the
+// only deployment. env are extra KEY=VALUE pairs for the fake.
 func runGitHub(t *testing.T, spec Spec, env ...string) (code int, stderr, stdout, calls string) {
+	t.Helper()
+	return runGitHubWith(t, spec, []fakeDeployment{ghDeployment(t, nil)}, env...)
+}
+
+// runGitHubWith is runGitHub against the given deployments, committed under
+// rdk-managed/deployments as rdk apply writes them.
+func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ...string) (code int, stderr, stdout, calls string) {
 	t.Helper()
 	for _, tool := range []string{"jq", "bash"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -84,16 +97,31 @@ func runGitHub(t *testing.T, spec Spec, env ...string) (code int, stderr, stdout
 	if !ok {
 		t.Fatal("no rdk-managed/bootstrap/github.sh")
 	}
-	dir, bin := t.TempDir(), t.TempDir()
-	script := filepath.Join(dir, "github.sh")
+	root, bin := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "rdk-managed", "bootstrap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "rdk-managed", "bootstrap", "github.sh")
 	if err := os.WriteFile(script, body, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for _, d := range deployments {
+		p := filepath.Join(root, "rdk-managed", "deployments", filepath.FromSlash(d.rel)+".json")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(d.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(t.TempDir(), "calls")
 	cmd := exec.Command("bash", script)
+	// Run from elsewhere: the repository is whatever gh says, not where the
+	// script is.
+	cmd.Dir = t.TempDir()
 	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+log), env...)
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
@@ -222,8 +250,8 @@ func TestGitHubUnknownReviewerNamesItAndTheDefinition(t *testing.T) {
 		if code == 0 {
 			t.Errorf("%s: succeeded", tc.env)
 		}
-		if !strings.Contains(stderr, tc.who) || !strings.Contains(stderr, "rdk/prod.yaml") {
-			t.Errorf("%s: stderr does not name %s and rdk/prod.yaml: %s", tc.env, tc.who, stderr)
+		if !strings.Contains(stderr, tc.who) || !strings.Contains(stderr, "rdk/deployments/github.com/Acme-Org/acme.yaml") {
+			t.Errorf("%s: stderr does not name %s and the deployment file: %s", tc.env, tc.who, stderr)
 		}
 		if strings.Contains(calls, "environments/prod ") {
 			t.Errorf("%s: prod was written anyway:\n%s", tc.env, calls)
@@ -231,19 +259,232 @@ func TestGitHubUnknownReviewerNamesItAndTheDefinition(t *testing.T) {
 	}
 }
 
-func TestGitHubRefusesAnotherRepository(t *testing.T) {
-	for _, repo := range []string{"other/acme", "acme-org/acme"} {
-		code, stderr, _, calls := runGitHub(t, ghSpec(), "GH_REPO="+repo)
+func noWrites(t *testing.T, label, calls string) {
+	t.Helper()
+	if strings.Contains(calls, "-X PUT") || strings.Contains(calls, "-X POST") {
+		t.Errorf("%s: wrote something:\n%s", label, calls)
+	}
+}
+
+const deploymentFile = "rdk/deployments/github.com/Acme-Org/acme.yaml"
+
+// The deployment is the file for the repository gh reports, found by exact
+// name in the listing: another repository's file is not used, and nothing is
+// written when none matches.
+func TestGitHubSelectsTheDeploymentOfTheRepositoryGhReports(t *testing.T) {
+	t.Run("a copy's own file is chosen over upstream's", func(t *testing.T) {
+		spec := ghSpec()
+		someone := theDeployment(t, func(doc map[string]any) {
+			doc["repository"], doc["repository_id"], doc["owner_id"] = "someone/acme", "777", "888"
+			sub(doc, "environments", "prod")["reviewers"] = []any{"bob"}
+		})
+		someone.rel = "github.com/someone/acme"
+		code, stderr, stdout, calls := runGitHubWith(t, spec, []fakeDeployment{ghDeployment(t, nil), someone},
+			"GH_REPO=someone/acme", "GH_REPO_ID=777", "GH_OWNER_ID=888")
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		mustHave(t, calls, "gh repo view --json nameWithOwner", "gh api repos/someone/acme --jq", "gh api -X PUT repos/someone/acme/environments/prod ", "gh api users/bob ")
+		if strings.Contains(calls, "Acme-Org") || strings.Contains(calls, "alice") {
+			t.Errorf("the other deployment's data was used:\n%s", calls)
+		}
+		mustHave(t, stdout, "someone/acme (repository id 777, owner id 888)")
+	})
+	t.Run("gh is asked about github.com, and never about origin", func(t *testing.T) {
+		code, stderr, _, calls := runGitHub(t, ghSpec(), "GH_HOST=ghe.example.com")
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		if strings.Contains(calls, "host ghe.example.com") || !strings.Contains(calls, "host github.com") {
+			t.Errorf("gh was not pinned to github.com:\n%s", calls)
+		}
+		if strings.Contains(calls, "origin") {
+			t.Errorf("origin was consulted:\n%s", calls)
+		}
+	})
+	t.Run("the repository and its ids are said before anything is written", func(t *testing.T) {
+		code, stderr, stdout, calls := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: Forbidden (HTTP 403)")
 		if code == 0 {
-			t.Errorf("%s: succeeded", repo)
+			t.Fatal("succeeded")
 		}
-		if !strings.Contains(stderr, repo) || !strings.Contains(stderr, "Acme-Org/acme") {
-			t.Errorf("%s: stderr = %s", repo, stderr)
+		want := "Configuring the GitHub environments of Acme-Org/acme (repository id 1508062318, owner id 41766555) from rdk-managed/deployments/github.com/Acme-Org/acme.json"
+		mustHave(t, stdout, want)
+		if !strings.Contains(calls, "-X PUT") || stderr == "" {
+			t.Errorf("the write was not tried:\n%s", calls)
 		}
-		if strings.Contains(calls, "-X PUT") || strings.Contains(calls, "-X POST") {
-			t.Errorf("%s: wrote something:\n%s", repo, calls)
+	})
+}
+
+func TestGitHubRefusesWithoutAMatchingDeployment(t *testing.T) {
+	someone := theDeployment(t, func(doc map[string]any) { doc["repository"] = "someone/acme" })
+	someone.rel = "github.com/someone/acme"
+	for name, tc := range map[string]struct {
+		repo string
+		deps []fakeDeployment
+		want []string
+	}{
+		"another repository": {"other/acme", []fakeDeployment{ghDeployment(t, nil), someone},
+			[]string{"error: no deployment for the repository other/acme: expected rdk-managed/deployments/github.com/other/acme.json", "the deployments that exist are github.com/Acme-Org/acme, github.com/someone/acme"}},
+		"a name that differs only by case": {"acme-org/acme", []fakeDeployment{ghDeployment(t, nil)},
+			[]string{"expected rdk-managed/deployments/github.com/acme-org/acme.json", "github.com/Acme-Org/acme"}},
+		"no deployments at all": {"Acme-Org/acme", []fakeDeployment{},
+			[]string{"expected rdk-managed/deployments/github.com/Acme-Org/acme.json", "there are no deployments"}},
+		"a deployment on another host": {"Acme-Org/acme", []fakeDeployment{{"git.example.com/Acme-Org/acme", ghDeployment(t, nil).json}},
+			[]string{"expected rdk-managed/deployments/github.com/Acme-Org/acme.json", "there are no deployments"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stderr, stdout, calls := runGitHubWith(t, ghSpec(), tc.deps, "GH_REPO="+tc.repo)
+			if code == 0 {
+				t.Fatal("succeeded")
+			}
+			mustHave(t, stderr, tc.want...)
+			noWrites(t, name, calls)
+			if strings.Contains(calls, "gh api") || strings.Contains(stdout, "Configuring") {
+				t.Errorf("went on past the selection:\n%s\n%s", calls, stdout)
+			}
+		})
+	}
+	t.Run("gh cannot say which repository", func(t *testing.T) {
+		code, stderr, _, calls := runGitHub(t, ghSpec(), "GH_REPO_FAIL=1")
+		if code == 0 || !strings.Contains(stderr, "error: cannot tell which repository this is") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+		noWrites(t, "no repository", calls)
+	})
+	t.Run("a repository name that is not owner/name is never printed", func(t *testing.T) {
+		code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_REPO=a/b\\nerror: forged")
+		if code == 0 || strings.Contains(stderr, "forged") || !strings.Contains(stderr, "error: gh gave a repository name that is not owner/name") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+	})
+}
+
+// The ids in the file are compared with GitHub's: both must match, so a file
+// for a repository that has since been deleted and recreated, or a fork that
+// copied another's ids, is refused.
+func TestGitHubRefusesWhenTheIdsDiffer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env []string
+		got string
+	}{
+		"repository id": {[]string{"GH_REPO_ID=1"}, "repository id 1 and owner id 41766555"},
+		"owner id":      {[]string{"GH_OWNER_ID=2"}, "repository id 1508062318 and owner id 2"},
+		"both":          {[]string{"GH_REPO_ID=1", "GH_OWNER_ID=2"}, "repository id 1 and owner id 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stderr, stdout, calls := runGitHub(t, ghSpec(), tc.env...)
+			if code == 0 {
+				t.Fatal("succeeded")
+			}
+			mustHave(t, stderr, "error: GitHub gives the repository Acme-Org/acme the "+tc.got+", but rdk-managed/deployments/github.com/Acme-Org/acme.json has repository_id 1508062318 and owner_id 41766555: this deployment is not for this repository")
+			noWrites(t, name, calls)
+			if strings.Contains(stdout, "Configuring") || strings.Contains(calls, "users/") {
+				t.Errorf("went on past the check:\n%s\n%s", calls, stdout)
+			}
+		})
+	}
+	t.Run("an answer that is not two numbers", func(t *testing.T) {
+		code, stderr, _, calls := runGitHub(t, ghSpec(), "GH_REPO_ID=\"x\"")
+		if code == 0 || !strings.Contains(stderr, "error: GitHub gave no numeric ids for the repository Acme-Org/acme") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+		noWrites(t, "bad ids", calls)
+	})
+}
+
+func TestGitHubRefusesAMalformedDeployment(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(map[string]any)
+		raw    string
+		want   string
+	}{
+		"not JSON":                     {raw: "{", want: "error: cannot read rdk-managed/deployments/github.com/Acme-Org/acme.json: it is not valid JSON, or not an object"},
+		"not an object":                {raw: "[]", want: "it is not valid JSON, or not an object"},
+		"a control character":          {mutate: func(d map[string]any) { d["state_prefix"] = "a\u202eb\nc" }, want: "has a control character in a string or key"},
+		"a control character in a key": {mutate: func(d map[string]any) { sub(d, "environments")["x\u0007y"] = 1 }, want: "has a control character in a string or key"},
+		"another repository inside":    {mutate: func(d map[string]any) { d["repository"] = "other/acme" }, want: "has a repository that is not the one its path names"},
+		"empty ids, as a deployment with none generates": {mutate: func(d map[string]any) { d["repository_id"] = ""; d["owner_id"] = "" }, want: "has a missing or malformed repository_id"},
+		"no repository id":            {mutate: func(d map[string]any) { delete(d, "repository_id") }, want: "has a missing or malformed repository_id"},
+		"a non-numeric owner id":      {mutate: func(d map[string]any) { d["owner_id"] = "41766555x" }, want: "has a missing or malformed owner_id"},
+		"a numeric repository id":     {mutate: func(d map[string]any) { d["repository_id"] = 1508062318 }, want: "has a missing or malformed repository_id"},
+		"an environment missing":      {mutate: func(d map[string]any) { delete(sub(d, "environments"), "prod") }, want: "has no environment prod"},
+		"reviewers not a list":        {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = "alice" }, want: "has reviewers for the environment prod that are not a list"},
+		"no reviewers key":            {mutate: func(d map[string]any) { delete(sub(d, "environments", "prod"), "reviewers") }, want: "has reviewers for the environment prod that are not a list"},
+		"a reviewer that is a number": {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{1001} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"a reviewer with a space":     {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"al ice"} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"a reviewer with a newline":   {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"alice\n"} }, want: "has a control character"},
+		"a reviewer path":             {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"../../etc"} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"a reviewer with a query":     {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"a?b=c"} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"too many reviewers": {mutate: func(d map[string]any) {
+			sub(d, "environments", "prod")["reviewers"] = []any{"a", "b", "c", "d", "e", "f", "g"}
+		}, want: "has more than 6 reviewers for the environment prod"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dep := ghDeployment(t, tc.mutate)
+			if tc.raw != "" {
+				dep.json = tc.raw
+			}
+			code, stderr, stdout, calls := runGitHubWith(t, ghSpec(), []fakeDeployment{dep})
+			if code == 0 {
+				t.Fatal("succeeded")
+			}
+			mustHave(t, stderr, tc.want)
+			noWrites(t, name, calls)
+			if strings.Contains(stderr, "forged") || strings.Contains(stdout, "Configuring") || strings.Contains(calls, "users/") {
+				t.Errorf("went on, or printed a value:\n%s\n%s\n%s", stderr, stdout, calls)
+			}
+		})
+	}
+	t.Run("a file with an unexpected name", func(t *testing.T) {
+		code, stderr, _, calls := runGitHubWith(t, ghSpec(), []fakeDeployment{ghDeployment(t, nil), {"github.com/Acme-Org/we ird", "{}"}})
+		if code == 0 || !strings.Contains(stderr, "rdk-managed/deployments holds a file whose name is not <host>/<owner>/<repo>.json") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+		noWrites(t, "odd name", calls)
+	})
+}
+
+// Reviewers, like the ids, come from the deployment: another repository's
+// people, none at all, and only for production.
+func TestGitHubReviewersComeFromTheDeployment(t *testing.T) {
+	t.Run("those the file lists", func(t *testing.T) {
+		dep := ghDeployment(t, func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"bob"} })
+		code, stderr, stdout, calls := runGitHubWith(t, ghSpec(), []fakeDeployment{dep})
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		mustHave(t, calls, "gh api users/bob --jq .id", `body {"prevent_self_review":false,"reviewers":[{"type":"User","id":1001}],"deployment_branch_policy"`)
+		if strings.Contains(calls, "alice") || strings.Contains(calls, "mallory") {
+			t.Errorf("a reviewer not in the file was used:\n%s", calls)
+		}
+		mustHave(t, stdout, "required reviewers: bob")
+	})
+	t.Run("none for production sends no reviewer fields", func(t *testing.T) {
+		dep := ghDeployment(t, func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{} })
+		code, stderr, stdout, calls := runGitHubWith(t, ghSpec(), []fakeDeployment{dep})
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		want := `body {"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
+		if n := strings.Count(calls, want); n != 3 {
+			t.Errorf("%d bodies without reviewers, want 3:\n%s", n, calls)
+		}
+		if strings.Contains(calls, "prevent_self_review") || strings.Contains(calls, "users/") {
+			t.Errorf("reviewer fields or lookups with no reviewers:\n%s", calls)
+		}
+		mustHave(t, stdout, "required reviewers: none")
+	})
+}
+
+func TestGitHubScriptHoldsNoDeploymentData(t *testing.T) {
+	body := string(render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"])
+	for _, data := range []string{"Acme-Org", "alice", "platform", "mallory", "1508062318", "41766555", "111111111111", "ap-southeast-2"} {
+		if strings.Contains(body, data) {
+			t.Errorf("github.sh holds %q", data)
 		}
 	}
+	// What the definitions say is there: the environments and their types.
+	mustHave(t, body, `'dev development'`, `'prod production'`, `'stage stage'`)
 }
 
 func TestGitHubPlanLimitHints(t *testing.T) {
@@ -264,7 +505,7 @@ func TestGitHubPlanLimitHints(t *testing.T) {
 			t.Fatalf("%s: succeeded", env)
 		}
 		raw := strings.TrimPrefix(env, "GH_PUT_ERR_REVIEWERS=")
-		for _, want := range []string{raw, "probably", "Enterprise", "public", "remove the reviewers of prod from rdk/prod.yaml", "Free, Pro and Team"} {
+		for _, want := range []string{raw, "probably", "Enterprise", "public", "remove the reviewers of prod from rdk/deployments/github.com/Acme-Org/acme.yaml", "Free, Pro and Team"} {
 			if !strings.Contains(stderr, want) {
 				t.Errorf("%s: stderr lacks %q: %s", env, want, stderr)
 			}

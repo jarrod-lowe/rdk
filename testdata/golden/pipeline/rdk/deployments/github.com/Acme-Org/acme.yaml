@@ -1,0 +1,11 @@
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "111111111111"
+    workloads-prod: "222222222222"
+environments:
+  dev: {region: ap-southeast-2}
+  stage: {region: ap-southeast-2}
+  prod: {region: us-east-1, reviewers: [Acme-Org/platform]}

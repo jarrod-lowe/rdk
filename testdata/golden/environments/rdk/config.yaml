@@ -1,5 +1,2 @@
 kind: config
 name: demo
-repository: acme-org/environments
-repository_id: "1508062318"
-repository_owner_id: "41766555"

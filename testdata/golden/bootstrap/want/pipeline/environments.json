@@ -1,47 +1,27 @@
 {
   "project": "acme",
-  "repository": "Acme-Org/acme",
-  "repository_id": "1508062318",
-  "state_profile": "standard@1",
   "environments": [
     {
       "name": "dev",
       "type": "development",
-      "account": "111111111111",
-      "region": "ap-southeast-2",
-      "plan_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-plan",
-      "apply_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-apply",
-      "state_bucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
+      "account_name": "workloads-dev",
       "state_key": "acme/dev/terraform.tfstate",
-      "reviewers": [],
       "stack": "acme-dev-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     },
     {
       "name": "prod",
       "type": "production",
-      "account": "222222222222",
-      "region": "us-east-1",
-      "plan_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
-      "apply_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
-      "state_bucket": "rdk-terraform-state-222222222222-us-east-1-an",
+      "account_name": "workloads-prod",
       "state_key": "acme/prod/terraform.tfstate",
-      "reviewers": [
-        "Acme-Org/platform"
-      ],
       "stack": "acme-prod-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     },
     {
       "name": "stage",
       "type": "stage",
-      "account": "111111111111",
-      "region": "ap-southeast-2",
-      "plan_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-plan",
-      "apply_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-apply",
-      "state_bucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
+      "account_name": "workloads-dev",
       "state_key": "acme/stage/terraform.tfstate",
-      "reviewers": [],
       "stack": "acme-stage-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
     }

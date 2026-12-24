@@ -131,7 +131,7 @@ func TestFieldProblemsFlagsMalformedNestedFields(t *testing.T) {
 func TestReservedNameRdk(t *testing.T) {
 	files := map[string]map[string]string{
 		"a resource":     {"config.yaml": goodConfig, "r.yaml": "kind: s3-bucket\nname: rdk\ndescription: d\n"},
-		"an environment": {"config.yaml": goodConfig, "e.yaml": "kind: environment\nname: rdk\ndescription: d\ntype: stage\naccount: \"123456789012\"\nregion: ap-southeast-2\n"},
+		"an environment": {"config.yaml": goodConfig, "e.yaml": "kind: environment\nname: rdk\ndescription: d\ntype: stage\naccount: workloads-dev\n"},
 	}
 	for label, f := range files {
 		_, _, err := Dir(memWith(t, f), "rdk")
@@ -150,7 +150,7 @@ func TestReservedNameRdk(t *testing.T) {
 // bucket's per-project path guard, and the generated plan refuses it, so an
 // environment cannot be called default. A resource can: it is not a workspace.
 func TestReservedNameDefaultForEnvironments(t *testing.T) {
-	env := "kind: environment\nname: default\ndescription: d\ntype: stage\naccount: \"123456789012\"\nregion: ap-southeast-2\n"
+	env := "kind: environment\nname: default\ndescription: d\ntype: stage\naccount: workloads-dev\n"
 	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "e.yaml": env}), "rdk")
 	d := diagOf(t, err)
 	if d.Code != diag.CodeReservedName || d.Field != "name" || d.Hint == "" || !strings.Contains(d.Summary, "workspace") {

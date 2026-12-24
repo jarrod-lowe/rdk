@@ -34,6 +34,15 @@ the pipeline cannot create for itself (DD-15).
 
 ## Configuration
 
+**Superseded in part (2026-12-24).** The repository, its ids, the state prefix and
+profile, the account numbers, the regions and the reviewers now live in the
+repository's deployment file, `rdk/deployments/<host>/<owner>/<repo>.yaml`, and
+an environment's `account` is an account name. See
+`docs/superpowers/specs/2026-12-24-deployment-data-design.md` and DD-19. What
+follows is the configuration as first delivered; `repository-missing` and
+`repository-ids-missing` are retired (a deployment file needs the ids once it
+lists an environment: `deployment-ids-missing`).
+
 ```yaml
 # rdk/config.yaml
 kind: config

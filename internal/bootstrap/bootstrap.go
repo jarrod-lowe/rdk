@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -51,22 +52,29 @@ func ProfileTag(name string) (string, bool) {
 }
 
 // Dir is where bootstrap files go, relative to the managed directory. One
-// subdirectory per account follows.
+// subdirectory per account name follows: it holds the two templates, the
+// script and the README, and no deployment data (an account's number, regions
+// and the stacks' parameters are in the deployment's JSON).
 const Dir = "bootstrap"
 
 // Environment is one environment and the names the naming policy gave its
 // roles and stack.
 type Environment struct {
 	naming.Environment
+	// AccountName is the account's name in the definitions, which names the
+	// bootstrap directory.
+	AccountName                string
 	PlanRole, ApplyRole, Stack string
-	// Reviewers is who must approve a production deployment (users and
-	// org/team), and File the definition that lists them, for github.sh.
-	Reviewers []string
-	File      string
 }
 
 // Spec is everything Add needs, as plain values, so the package depends on no
-// definition type.
+// definition type. Add writes files that are the same for every deployment
+// (they hold no data of one), so it needs only the project, the profile and the
+// environments with their account names and the names the policy gave them.
+// The deployment's own values (Repository to StatePrefix, and each
+// environment's Account and Region) feed the stack parameters that go into the
+// deployment's JSON, through RolesParametersMap and AccountParametersMap;
+// CheckDeployment says whether they are fit to.
 type Spec struct {
 	Project    string
 	Repository string // owner/name, in GitHub's capitalisation
@@ -98,34 +106,14 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		return err
 	}
 	for _, acct := range byAccount(spec.Environments) {
-		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.id, name)) }
+		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.name, name)) }
 		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {
 			return err
 		}
 		if err := set.Bytes(file("roles.yaml"), bytes.ReplaceAll(rolesTemplate, []byte(templateHashPlaceholder), []byte(RolesTemplateSHA256()))); err != nil {
 			return err
 		}
-		for _, r := range acct.regions {
-			// Two files, not one with an override: the CLI reads a parameters
-			// file only when it is the sole value of --parameter-overrides, and
-			// whether this stack creates the OIDC provider is for the script
-			// to decide when it runs.
-			for _, create := range []bool{false, true} {
-				name := "parameters/account-" + r.name
-				if create {
-					name += "-oidc"
-				}
-				if err := set.JSON(file(name+".json"), accountParameters(spec, create)); err != nil {
-					return err
-				}
-			}
-			for _, e := range r.envs {
-				if err := set.JSON(file("parameters/roles-"+e.Name+".json"), rolesParameters(spec, e)); err != nil {
-					return err
-				}
-			}
-		}
-		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, prof, acct))); err != nil {
+		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {
 			return err
 		}
 		if err := set.Bytes(file("README.md"), []byte(readme(spec, prof, acct))); err != nil {
@@ -149,26 +137,38 @@ func renderAccount(prof profile) (string, error) {
 	return out.String(), nil
 }
 
-// check reports why spec cannot be rendered, and returns the profile it asks
-// for. These are all things rdk checks earlier (apply reports a missing
-// repository as a diagnostic); here they stop a template that would trust
-// nobody, or everybody, from being written.
-func check(spec Spec) (profile, error) {
+// CheckDeployment reports why the deployment's values in spec cannot make the
+// stacks' parameters: these are all things rdk checks earlier (the deployment
+// file's schema requires the ids, and its path gives the repository), and here
+// they stop a roles stack that would trust nobody, or everybody, from being
+// described.
+func CheckDeployment(spec Spec) error {
 	switch {
-	case spec.Project == "":
-		return profile{}, errors.New("bootstrap: no project name")
 	case spec.Repository == "":
-		return profile{}, errors.New("bootstrap: no repository, so the roles' trust policies cannot name one")
+		return errors.New("bootstrap: no repository, so the roles' trust policies cannot name one")
 	case spec.RepositoryID == "" || spec.RepositoryOwnerID == "":
-		return profile{}, errors.New("bootstrap: no repository id or owner id, so the roles' trust policies cannot name GitHub's immutable subject")
+		return errors.New("bootstrap: no repository id or owner id, so the roles' trust policies cannot name GitHub's immutable subject")
 	case spec.StatePrefix == "":
-		return profile{}, errors.New("bootstrap: no state prefix")
+		return errors.New("bootstrap: no state prefix")
+	}
+	return nil
+}
+
+// check reports why spec cannot be rendered, and returns the profile it asks
+// for. These are all things rdk checks earlier; here they stop a template that
+// would be written for nobody from being written.
+func check(spec Spec) (profile, error) {
+	if spec.Project == "" {
+		return profile{}, errors.New("bootstrap: no project name")
 	}
 	prof, ok := latest(spec.Profile)
 	if !ok {
 		return profile{}, fmt.Errorf("bootstrap: unknown state profile %q", spec.Profile)
 	}
 	for _, e := range spec.Environments {
+		if !accountNamePattern.MatchString(e.AccountName) {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no account name that can name a directory", e.Name)
+		}
 		if e.PlanRole == "" || e.ApplyRole == "" || e.Stack == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no role or stack name", e.Name)
 		}
@@ -207,35 +207,53 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 	}
 }
 
-// account is one AWS account's environments, grouped by region.
+// AccountParametersMap is accountParameters as a map from parameter key to
+// value, for the deployment's JSON file.
+func AccountParametersMap(spec Spec, create bool) map[string]string {
+	return parametersMap(accountParameters(spec, create))
+}
+
+// RolesParametersMap is rolesParameters as a map from parameter key to value,
+// for the deployment's JSON file.
+func RolesParametersMap(spec Spec, e Environment) map[string]string {
+	return parametersMap(rolesParameters(spec, e))
+}
+
+func parametersMap(ps []parameter) map[string]string {
+	m := make(map[string]string, len(ps))
+	for _, p := range ps {
+		m[p.ParameterKey] = p.ParameterValue
+	}
+	return m
+}
+
+// accountNamePattern is what an account name must look like to name a
+// directory and be a word in the script: rdk's resource-name rule (the
+// environment's account field is an identifier). The generated scripts' own
+// checks of the names they read are the same shape or wider, which cannot let
+// through a name this refuses to write.
+var accountNamePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
+
+// account is the environments of one account name.
 type account struct {
-	id      string
-	regions []region
-}
-
-type region struct {
 	name string
-	envs []Environment
+	envs []Environment // sorted by name
 }
 
-// byAccount groups the environments by account and region, each sorted, so
-// nothing downstream depends on the order they were given in.
+// byAccount groups the environments by account name, each group and the list
+// sorted, so nothing downstream depends on the order they were given in.
 func byAccount(envs []Environment) []account {
 	envs = slices.Clone(envs)
 	slices.SortFunc(envs, func(a, b Environment) int {
-		return cmp.Or(strings.Compare(a.Account, b.Account), strings.Compare(a.Region, b.Region), strings.Compare(a.Name, b.Name))
+		return cmp.Or(strings.Compare(a.AccountName, b.AccountName), strings.Compare(a.Name, b.Name))
 	})
 	var out []account
 	for _, e := range envs {
-		if len(out) == 0 || out[len(out)-1].id != e.Account {
-			out = append(out, account{id: e.Account})
+		if len(out) == 0 || out[len(out)-1].name != e.AccountName {
+			out = append(out, account{name: e.AccountName})
 		}
 		a := &out[len(out)-1]
-		if len(a.regions) == 0 || a.regions[len(a.regions)-1].name != e.Region {
-			a.regions = append(a.regions, region{name: e.Region})
-		}
-		r := &a.regions[len(a.regions)-1]
-		r.envs = append(r.envs, e)
+		a.envs = append(a.envs, e)
 	}
 	return out
 }

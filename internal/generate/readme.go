@@ -126,18 +126,24 @@ func codeSpan(s string) string {
 }
 
 // environmentsSection is the README's "Environments" section: each declared
-// environment, sorted by name, with what it deploys to. With none, one line
-// says so and shows how to add one. Account ids are identifiers, not secrets,
-// and are already in the committed variables files.
-func environmentsSection(defs []parse.Definition) string {
-	envs := Environments(defs)
+// environment, sorted by name, with its type and the name of its account. The
+// account's number and the region are each deployment's own, in its deployment
+// file and its JSON, so they are not here. With none, one line says so and shows
+// how to add one.
+func environmentsSection(defs []parse.Definition, envs []naming.Environment) string {
 	var b strings.Builder
 	b.WriteString("\n## Environments\n")
 	if len(envs) == 0 {
 		b.WriteString("\nNo environment is defined. Add one as `rdk/<name>.yaml`, for example:\n\n")
-		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: \"123456789012\"\nregion: ap-southeast-2\n```\n")
+		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: workloads-dev\n```\n")
+		b.WriteString("\nThen say which AWS account `workloads-dev` is, and the environment's region, in a deployment file,\n")
+		b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`:\n\n")
+		b.WriteString("```yaml\ngithub:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\naws:\n  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n```\n")
 		return b.String()
 	}
+	b.WriteString("\nEach deployment of these definitions says which AWS account every account name is,\n")
+	b.WriteString("and each environment's region and reviewers, in its own file under\n")
+	b.WriteString("`rdk/deployments/`; they are not listed here.\n")
 	description := map[string]string{}
 	for _, d := range defs {
 		if d.Kind == "environment" {
@@ -145,17 +151,98 @@ func environmentsSection(defs []parse.Definition) string {
 		}
 	}
 	for _, e := range envs {
-		b.WriteString(fmt.Sprintf("\n### %s\n\n- Type: %s\n- Account: %s\n- Region: %s\n- Description: %s\n",
-			e.Name, e.Type, codeSpan(e.Account), codeSpan(e.Region), escapeNewlines(escapeMarkdown(description[e.Name]))))
+		b.WriteString(fmt.Sprintf("\n### %s\n\n- Type: %s\n- Account name: %s\n- Description: %s\n",
+			e.Name, e.Type, codeSpan(e.Account), escapeNewlines(escapeMarkdown(description[e.Name]))))
 	}
+	return b.String()
+}
+
+// deploymentsSection explains the deployment files: what they hold, how to run
+// your own copy, what the ids do and do not prove, why account numbers are not
+// hidden, and who should review changes to them. It is there with or without
+// environments, since a deployment file is how the first one is given a region
+// and an account.
+func deploymentsSection() string {
+	var b strings.Builder
+	b.WriteString("\n## Deployments\n\n")
+	b.WriteString("The definitions in `rdk/` say what exists. Where one copy of them runs is a\n")
+	b.WriteString("deployment's own data, kept in its own file,\n")
+	b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`, for example\n")
+	b.WriteString("`rdk/deployments/github.com/acme/app.yaml`. The path is the repository's identity\n")
+	b.WriteString("(only `github.com` so far), in GitHub's exact capitalisation, and the file does\n")
+	b.WriteString("not repeat it. It holds GitHub's two ids for the repository, the AWS account\n")
+	b.WriteString("number of each account name, each environment's region and reviewers, and\n")
+	b.WriteString("optionally the state bucket's prefix. `rdk apply` checks every file against the\n")
+	b.WriteString("definitions (each must be complete and exact) and against one another (an account\n")
+	b.WriteString("number belongs to one deployment), and writes one JSON file for each,\n")
+	b.WriteString("`rdk-managed/deployments/<host>/<owner>/<repo>.json`. That JSON is the only\n")
+	b.WriteString("generated file that holds the data; everything else is the same for any\n")
+	b.WriteString("deployment, so a copy's generated tree differs from upstream's only by its own\n")
+	b.WriteString("JSON. The pipeline and the scripts read only the JSON of the repository they run\n")
+	b.WriteString("in, and fail, naming the path they expected, when there is none.\n\n")
+	b.WriteString("`rdk init` seeds the file for `origin`, with the ids from `gh` when it can find\n")
+	b.WriteString("them, empty accounts and environments, and examples to edit. It never changes a\n")
+	b.WriteString("file that exists, so running it again is safe. Without the ids the `github` block\n")
+	b.WriteString("is commented out, with the commands to find them; `rdk apply` accepts that only\n")
+	b.WriteString("while the file lists no account and no environment.\n")
+	b.WriteString("\n### Running your own copy\n\n")
+	b.WriteString("Someone who runs a copy of this repository from their own GitHub account, in\n")
+	b.WriteString("their own AWS accounts, changes no definition:\n\n")
+	b.WriteString("1. Add a deployment file for your repository (`rdk init` writes the start of it)\n")
+	b.WriteString("   with your ids, your account numbers, and your regions and reviewers. Upstream's\n")
+	b.WriteString("   file stays as it is, so merging from upstream does not conflict, and the drift\n")
+	b.WriteString("   check passes, since upstream's definitions and your file generate exactly your\n")
+	b.WriteString("   committed tree. An account number cannot be in two deployment files:\n")
+	b.WriteString("   `rdk apply` refuses it (`deployment-account-shared`), which also catches a file\n")
+	b.WriteString("   copied with the numbers unchanged.\n")
+	b.WriteString("2. Run `rdk apply` and commit the result.\n")
+	b.WriteString("3. Have someone with administrator access run each account's `bootstrap.sh` (see\n")
+	b.WriteString("   Bootstrap). With several deployment files naming the same account name, give it\n")
+	b.WriteString("   yours: `./bootstrap.sh github.com/<owner>/<repo>`.\n")
+	b.WriteString("4. An administrator of your repository runs `rdk-managed/bootstrap/github.sh` (see\n")
+	b.WriteString("   GitHub environments). It selects your deployment by asking `gh` which\n")
+	b.WriteString("   repository it is in.\n\n")
+	b.WriteString("A pull request that changes this repository's own deployment file gets a notice\n")
+	b.WriteString("in the check job asking for care. One that adds or changes another repository's\n")
+	b.WriteString("deployment file gets a notice too, and is otherwise inert: nothing reads a file that is\n")
+	b.WriteString("not the running repository's. Pull requests from forks get no AWS credentials, so\n")
+	b.WriteString("their plans are skipped; a maintainer who wants one reviews the change and pushes\n")
+	b.WriteString("the branch into the repository.\n")
+	b.WriteString("\n### What the ids prove\n\n")
+	b.WriteString("The deployment roles trust GitHub's immutable OIDC subjects, which name the\n")
+	b.WriteString("repository and its owner by numeric id as well as by name. The ids are public:\n")
+	b.WriteString("anyone can look them up. So comparing them with GitHub's, which the pipeline's\n")
+	b.WriteString("setup job and `github.sh` do, stops a copy of another repository's file\n")
+	b.WriteString("from being used (its ids are not this repository's), and reuse of a name after a\n")
+	b.WriteString("rename, transfer or deletion (the new repository has new ids). `bootstrap.sh`\n")
+	b.WriteString("never asks GitHub: it checks only that the ids are well formed and equal the\n")
+	b.WriteString("ones in the account stacks' parameters. The comparison does not\n")
+	b.WriteString("prove who wrote a file: someone who can change `rdk/deployments/` in this\n")
+	b.WriteString("repository can write this repository's own ids, with account numbers of their\n")
+	b.WriteString("choosing, and so point its pipeline at other accounts (the roles there still\n")
+	b.WriteString("trust only the repository their stacks were deployed for). Treat these files\n")
+	b.WriteString("as security-relevant.\n")
+	b.WriteString("\n### Protecting the deployment files\n\n")
+	b.WriteString("Require review of changes to both directories, which together decide which\n")
+	b.WriteString("accounts this repository deploys to. For example, a `CODEOWNERS` entry for each:\n\n")
+	b.WriteString("```text\n/rdk/deployments/ @<owner>/<reviewers>\n/rdk-managed/deployments/ @<owner>/<reviewers>\n```\n\n")
+	b.WriteString("with branch protection that requires code owners' review.\n")
+	b.WriteString("\n### Account numbers are visible\n\n")
+	b.WriteString("Account numbers are not hidden: they are committed, in the deployment files and\n")
+	b.WriteString("their JSON. In a public repository, anyone can read them, and they appear in\n")
+	b.WriteString("plan logs and ARNs in any case. AWS's position is that account IDs are not\n")
+	b.WriteString("secret, sensitive or confidential, so hiding them in the repository would be\n")
+	b.WriteString("effort without a benefit. What keeps an account safe is elsewhere: the roles'\n")
+	b.WriteString("trust conditions (the immutable OIDC subject, pull request and environment\n")
+	b.WriteString("scoping), the skipped plans for forks and Dependabot, and the state bucket's\n")
+	b.WriteString("policy.\n")
 	return b.String()
 }
 
 // namesSection lists each resource's physical names per environment, with the
 // label the kind gave each name. The names are literals known at generate
 // time, so they may appear here. Empty when no resource has a name.
-func namesSection(defs []parse.Definition, names naming.Table) string {
-	envs := Environments(defs)
+func namesSection(envs []naming.Environment, names naming.Table) string {
 	resources := map[string]bool{}
 	for _, e := range envs {
 		for _, r := range names.Resources(e.Name) {
@@ -167,6 +254,9 @@ func namesSection(defs []parse.Definition, names naming.Table) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n## Physical names\n")
+	if placeholderIn(resources, envs, names) {
+		b.WriteString("\nA name that must be unique across every AWS account ends with `" + naming.AccountPlaceholder + "`, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.\n")
+	}
 	for _, r := range slices.Sorted(maps.Keys(resources)) {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
 		for _, e := range envs {
@@ -183,14 +273,28 @@ func namesSection(defs []parse.Definition, names naming.Table) string {
 	return b.String()
 }
 
+// placeholderIn reports whether any listed name holds the account placeholder.
+func placeholderIn(resources map[string]bool, envs []naming.Environment, names naming.Table) bool {
+	for r := range resources {
+		for _, e := range envs {
+			for _, it := range names.Names(e.Name, r) {
+				if strings.Contains(it.Name, naming.AccountPlaceholder) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // bootstrapSection tells the reader that each account needs preparing before
 // anything deploys to it, and where the script is. Empty when there are no
 // environments, since no bootstrap is written then.
-func bootstrapSection(defs []parse.Definition) string {
-	envs := Environments(defs)
+func bootstrapSection(envs []naming.Environment) string {
 	if len(envs) == 0 {
 		return ""
 	}
+	// The directories are named by account name.
 	accounts := map[string]bool{}
 	for _, e := range envs {
 		accounts[e.Account] = true
@@ -201,19 +305,32 @@ func bootstrapSection(defs []parse.Definition) string {
 	b.WriteString("before anything can deploy to it. They are CloudFormation stacks, generated\n")
 	b.WriteString("here and deployed by someone with administrator access to the account, once,\n")
 	b.WriteString("from a reviewed branch. The pipeline never creates or updates them: it only\n")
-	b.WriteString("reads them, and says when they are out of date. Each account's README gives the\n")
-	b.WriteString("templates, the parameters and the order, and four ways to deploy them: its\n")
+	b.WriteString("reads them, and says when they are out of date. Each account name's README gives\n")
+	b.WriteString("the templates, the order, and four ways to deploy them: its\n")
 	b.WriteString("`bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and\n")
 	b.WriteString("pipelines:\n\n")
 	for _, a := range slices.Sorted(maps.Keys(accounts)) {
 		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/README.md`\n", a))
 	}
+	b.WriteString("\nThe directories are named by account name and hold no deployment data. What the\n")
+	b.WriteString("stacks are deployed with (the account's number, its regions, the repository and\n")
+	b.WriteString("every stack parameter) is in the deployment's JSON,\n")
+	b.WriteString("`rdk-managed/deployments/<host>/<owner>/<repo>.json`, which `bootstrap.sh`\n")
+	b.WriteString("uses: the only deployment that has the account name, or the one named as its\n")
+	b.WriteString("argument when several do. It refuses a deployment file whose ids or names do\n")
+	b.WriteString("not check out, credentials for another account, a roles stack deployed for\n")
+	b.WriteString("another repository, and an account number that another deployment also\n")
+	b.WriteString("uses; it says when another account name in the deployment has the same\n")
+	b.WriteString("number, and writes the stacks' parameters to a private temporary directory\n")
+	b.WriteString("that it removes when it exits.\n")
 	b.WriteString("\nThe roles trust GitHub's immutable OIDC subject claims only, which name the\n")
-	b.WriteString("repository and its owner by numeric id (`repository_id` and\n")
-	b.WriteString("`repository_owner_id` in `rdk/config.yaml`). GitHub gives them to repositories\n")
+	b.WriteString("repository and its owner by numeric id (`github.repository_id` and\n")
+	b.WriteString("`github.owner_id` in the deployment file,\n")
+	b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`). GitHub gives them to repositories\n")
 	b.WriteString("created after 15 July 2026; an older repository must opt in, in its own or its\n")
 	b.WriteString("organisation's OIDC settings, or nothing can assume the roles. After a rename\n")
-	b.WriteString("or transfer, update the config and deploy the stacks again.\n")
+	b.WriteString("or transfer, rename the deployment file, update the ids, and deploy the stacks\n")
+	b.WriteString("again.\n")
 	b.WriteString("\nThe limits it sets are guardrails against mistakes, not security boundaries:\n")
 	b.WriteString("a role with administrator access can create another role they do not bind, and\n")
 	b.WriteString("the plan role's `ReadOnlyAccess` can read every bucket in the account,\n")
@@ -225,8 +342,7 @@ func bootstrapSection(defs []parse.Definition) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(defs []parse.Definition) string {
-	envs := Environments(defs)
+func deploySection(envs []naming.Environment) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -237,30 +353,42 @@ func deploySection(defs []parse.Definition) string {
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
 	b.WriteString("Terraform keeps its state in the account's shared S3 bucket, which bootstrap\n")
 	b.WriteString("creates: deploy each account's stacks first (see Bootstrap above; its files are\n")
-	b.WriteString("in `rdk-managed/bootstrap/<account>/`). Each environment's\n")
-	b.WriteString("`environments/<environment>.s3.tfbackend` names the bucket, and state is stored\n")
-	b.WriteString("at `<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object\n")
-	b.WriteString("beside it. Each environment is a workspace named for it, and the plan fails in\n")
-	b.WriteString("any other, including `default`.\n\n")
+	b.WriteString("in `rdk-managed/bootstrap/<account name>/`). `backend.s3.tfbackend` holds what is the\n")
+	b.WriteString("same for every deployment, and state is stored at\n")
+	b.WriteString("`<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object beside\n")
+	b.WriteString("it. The bucket, region and account are your deployment's own, so they are not in\n")
+	b.WriteString("this directory: they are in the deployment's JSON,\n")
+	b.WriteString("`rdk-managed/deployments/<host>/<owner>/<repo>.json`, and the commands below\n")
+	b.WriteString("read them from it. The provider refuses any account but the deployment's, and a\n")
+	b.WriteString("plan without the `deployment` variable fails. Each environment is a workspace\n")
+	b.WriteString("named for it, and the plan fails in any other, including `default`.\n\n")
 	b.WriteString("Run `terraform init` again after every `rdk apply`: it replaces\n")
 	b.WriteString("`rdk-managed/`, including Terraform's `.terraform` directory and the\n")
-	b.WriteString("workspace it had selected. Initialise with the environment's backend file, and\n")
-	b.WriteString("`-reconfigure` so switching environment does not try to migrate state.\n\n")
-	b.WriteString("```sh\n")
+	b.WriteString("workspace it had selected. Initialise with `-reconfigure` so switching\n")
+	b.WriteString("environment does not try to migrate state.\n\n")
+	names := make([]string, len(envs))
 	for i, e := range envs {
-		if i > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString(fmt.Sprintf("# %s\nterraform init -backend-config=environments/%s.s3.tfbackend -reconfigure\nterraform workspace select -or-create %s\nterraform apply -var-file=environments/%s.tfvars.json\n", e.Name, e.Name, e.Name, e.Name))
+		names[i] = "`" + e.Name + "`"
 	}
+	b.WriteString("Set `deployment` to the path of your deployment's JSON and `env` to one of:\n" + strings.Join(names, ", ") + ".\n\n")
+	b.WriteString("```sh\n")
+	b.WriteString("deployment=../deployments/<host>/<owner>/<repo>.json\n")
+	b.WriteString("env=<environment>\n\n")
+	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
+	b.WriteString("jq -e --arg e \"$env\" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \"$deployment\" >\"$vars\"\n")
+	b.WriteString("terraform init -reconfigure -backend-config=backend.s3.tfbackend \\\n")
+	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")
+	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")
+	b.WriteString("terraform workspace select -or-create \"$env\"\n")
+	b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
 	b.WriteString("```\n")
 	return b.String()
 }
 
 // githubSection says who runs github.sh, when, and what it changes. Empty when
 // there are no environments, since no script is written then.
-func githubSection(defs []parse.Definition) string {
-	if len(Environments(defs)) == 0 {
+func githubSection(envs []naming.Environment) string {
+	if len(envs) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -271,10 +399,11 @@ func githubSection(defs []parse.Definition) string {
 	b.WriteString("`org/team`s, resolved to GitHub's ids. It sets\n")
 	b.WriteString("\"prevent self-review\" off, so a repository with a single owner can list that\n")
 	b.WriteString("owner as its reviewer. It only ever sets reviewers: an environment with none in\n")
-	b.WriteString("its definition is sent none, because on a plan without required reviewers GitHub\n")
-	b.WriteString("refuses any request that mentions them, so a reviewer removed from a definition\n")
-	b.WriteString("must be removed in GitHub by hand. It never deletes an environment or a branch\n")
-	b.WriteString("policy: any other policies it finds are listed as a note when it runs and left\n")
+	b.WriteString("its deployment file is sent none, because on a plan without required\n")
+	b.WriteString("reviewers GitHub refuses any request that mentions them, so a reviewer removed\n")
+	b.WriteString("from a deployment file must be removed in GitHub by hand. It never deletes an\n")
+	b.WriteString("environment or a branch policy: any other policies it finds are listed as a\n")
+	b.WriteString("note when it runs and left\n")
 	b.WriteString("alone, and they also allow deployments, so \"only from `main`\" holds only\n")
 	b.WriteString("while there are none.\n")
 	b.WriteString("It does not set a wait timer, and one set by hand is kept\n")
@@ -282,23 +411,25 @@ func githubSection(defs []parse.Definition) string {
 	b.WriteString("An administrator of the repository runs it, with the GitHub CLI (`gh`)\n")
 	b.WriteString("signed in as themselves, from a clone of the repository: before the first\n")
 	b.WriteString("merge to `main`, and again after adding an environment or changing reviewers.\n")
-	b.WriteString("It refuses to run in any other repository than the one in `rdk/config.yaml`,\n")
-	b.WriteString("and names any reviewer GitHub does not know.\n\n")
+	b.WriteString("It uses the deployment file of the repository `gh` says it is in (the\n")
+	b.WriteString("reviewers come from its JSON), refuses a repository that has none or whose ids GitHub\n")
+	b.WriteString("contradicts, and names any reviewer GitHub does not know.\n\n")
 	b.WriteString("Without it, GitHub creates an unprotected environment the first time a job\n")
 	b.WriteString("names one, and the pipeline's production check refuses to apply when the\n")
-	b.WriteString("definition lists reviewers and GitHub's environment has none.\n\n")
+	b.WriteString("deployment file lists reviewers and GitHub's environment has none.\n\n")
 	b.WriteString("On a private repository GitHub offers required reviewers only on its\n")
 	b.WriteString("Enterprise plan (Free, Pro and Team: public repositories only). The script\n")
 	b.WriteString("stops, and says what it probably is, if GitHub refuses: make the repository\n")
-	b.WriteString("public, upgrade, or remove `reviewers` from the production definition and\n")
-	b.WriteString("accept rdk's warning that production then needs no one's approval.\n")
+	b.WriteString("public, upgrade, or remove `reviewers` from the production environment in\n")
+	b.WriteString("your deployment file and accept rdk's warning that production then needs no\n")
+	b.WriteString("one's approval.\n")
 	return b.String()
 }
 
 // hooksSection documents the five seeded hooks (DD-10). Empty when there are
 // no environments, since nothing is seeded then.
-func hooksSection(defs []parse.Definition) string {
-	if len(Environments(defs)) == 0 {
+func hooksSection(envs []naming.Environment) string {
+	if len(envs) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -320,10 +451,10 @@ func hooksSection(defs []parse.Definition) string {
 	b.WriteString("- `hooks/post-apply`: in each environment's apply job, after a successful apply.\n\n")
 	b.WriteString("The build hooks run once for all environments, so they have no environment\n")
 	b.WriteString("variables and no AWS credentials. The plan and apply hooks see\n")
-	b.WriteString("`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` and\n")
-	b.WriteString("`RDK_REGION`, and the job's AWS credentials are active: the plan role's, which\n")
-	b.WriteString("is read-only, in `pre-plan`; the apply role's, which is administrator, in\n")
-	b.WriteString("`pre-apply` and `post-apply`.\n\n")
+	b.WriteString("`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the\n")
+	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
+	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
+	b.WriteString("role's, which is administrator, in `pre-apply` and `post-apply`.\n\n")
 	b.WriteString("Hooks are trusted code that runs with the deploy role's credentials: anyone who\n")
 	b.WriteString("can change a hook can do whatever that role can do. Review changes to\n")
 	b.WriteString("`hooks/` like changes to the pipeline.\n")
@@ -332,8 +463,8 @@ func hooksSection(defs []parse.Definition) string {
 
 // pipelineSection points at the generated pipeline. Empty when there are no
 // environments, since no workflow is written then.
-func pipelineSection(defs []parse.Definition) string {
-	if len(Environments(defs)) == 0 {
+func pipelineSection(envs []naming.Environment) string {
+	if len(envs) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -363,10 +494,11 @@ func pipelineSection(defs []parse.Definition) string {
 	b.WriteString("are skipped with a notice.\n\n")
 	b.WriteString("A production environment's reviewers are set in GitHub, not in the workflow, so\n")
 	b.WriteString("the apply fails before taking any credentials if GitHub's environment lacks the\n")
-	b.WriteString("required reviewers its definition lists. A repository with one owner lists\n")
+	b.WriteString("required reviewers its deployment file lists. A repository with one owner lists\n")
 	b.WriteString("that owner, who may approve their own deployment (rdk leaves GitHub's\n")
 	b.WriteString("\"prevent self-review\" off). On private repositories GitHub offers required\n")
 	b.WriteString("reviewers only on its Enterprise plan: otherwise make the repository public,\n")
-	b.WriteString("or remove `reviewers` from the production definition.\n")
+	b.WriteString("or remove `reviewers` from the production environment in your deployment\n")
+	b.WriteString("file.\n")
 	return b.String()
 }
