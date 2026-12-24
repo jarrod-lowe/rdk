@@ -127,8 +127,10 @@ Resources:
       ManagedPolicyArns:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
       # IAM takes 10,240 characters for both policies together, so each says a thing
-      # once. A new kind costs ChangeOwn one action and one ARN, and guard-rdk nothing.
-      # Only a service that does not count a new resource's tags needs more, as S3 does.
+      # once. A new kind usually costs ChangeOwn one action and one ARN, and guard-rdk
+      # nothing. It needs more if its service does not count a new resource's tags, as
+      # S3 does not, or does not show IAM the tags in a request, as Route 53 does not
+      # for hosted zones. Check both in the service's list of actions and condition keys.
       Policies:
         - PolicyName: deploy-rdk
           PolicyDocument:
@@ -284,7 +286,8 @@ Resources:
                   - iam:*PermissionsBoundary
                   - s3:PutBucketTagging
                 Resource: "*"
-              # The tags, for every service, so that a new kind cannot be left out. A tag
+              # The tags, in every action whose service shows them to IAM (aws:RequestTag,
+              # and aws:TagKeys for removal). Not all do, so check each new kind's. A tag
               # change sends only the tags that change, so ChangeOwn cannot ask for these
               # two. Instead, a wrong one is refused: present (Null is false) and not
               # equal. One statement for each tag, since two keys in one StringNotEquals
@@ -307,7 +310,10 @@ Resources:
                     aws:RequestTag/rdk:environment: !Sub ${Environment}
                   "Null":
                     aws:RequestTag/rdk:environment: "false"
-              # Removing one: a request that names the key and gives it no value. IAM
+              # Removing one: a request that names either key and gives neither a value.
+              # (So not one call that removes one and sets the other. No action that this
+              # role has does both. One that shows the keys but not the values without
+              # removing anything is refused too, though it need not be.) IAM
               # ignores the case of a role's tag keys. Not for objects, whose tags are
               # not what protects them: S3 names an object's tag keys here, and gives
               # their values another way, so tagging one looks like this too.

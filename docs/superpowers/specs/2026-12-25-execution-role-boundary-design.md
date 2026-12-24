@@ -187,11 +187,17 @@ kinds are coming. So each thing is said once, and a kind's cost is small:
 - **Creating a role is with the other changes to roles**, as the conditions are
   the same. Tagging one is not: IAM gives no boundary to compare for it.
 - **The denials for the tags name no service.** They refuse a wrong value of either
-  tag in any request that sends one, and any request that names either key
-  without a value, which is what removing a tag looks like. So they hold for a kind
-  that nobody thought to add. Objects are left out of the second: S3 shows the keys
-  of an object's tags but not their values, so tagging one looks like removing. A
-  service whose one call both adds and removes tags would need a denial of its own.
+  tag in any request that sends one, and any request that names either key and
+  gives a value for neither, which is what removing a tag looks like. So a kind
+  usually needs nothing here. They have three limits:
+  - They see only what the service shows IAM, in `aws:RequestTag` and `aws:TagKeys`.
+    Not every action does: AWS lists neither for `route53:ChangeTagsForResource`
+    on a hosted zone. Such a kind's tags would not be protected.
+  - A request that removes one of the two and gives the other its right value is not
+    refused. No action allowed today can do both in one call.
+  - Some actions show the keys but not the values, and remove nothing, such as
+    `redshift:RestoreFromClusterSnapshot`. With these keys they are refused, though
+    they need not be. Objects in S3 are the same, and are left out for that reason.
 - **rdk's own things are in one denial, `KeepRdk`**: they may be read, and the state
   used, and nothing else. It lists what is not denied, which is shorter and also
   refuses actions that AWS adds later.
@@ -210,10 +216,20 @@ kinds are coming. So each thing is said once, and a kind's cost is small:
 
 **The cost of a kind**, with DynamoDB as the example, which is not added:
 `dynamodb:*` and `arn:…:dynamodb:<region>:<account>:table/<project>-<env>-*`, both
-in `ChangeOwn`. A test in AWS must first show that the service counts a new
-resource's tags. One that does not needs statements of its own, as S3 does; S3's
-two are about 620 characters more, or 725 at the longest. A kind whose service
-takes a role adds about 25 to `PassOwnRoles`.
+in `ChangeOwn`. A kind whose service takes a role adds about 25 to `PassOwnRoles`.
+The steps for a new kind:
+
+1. Look up its service in AWS's service authorization reference. Each action that
+   creates or tags must list `aws:RequestTag` and `aws:TagKeys` for the kind's type
+   of resource, and each that removes tags must list `aws:TagKeys`. If one does not,
+   the denials for the tags do not cover it, so the kind needs its own answer
+   (leaving that action out, for one). Look too for the other two limits above.
+2. Add the action and the ARN, the boundary's part if its connections grant
+   something, and cases to the tests, and raise `RolesVersion`.
+3. Show in AWS that the service counts a new resource's tags, and that a wrong tag
+   and the removal of one are refused. A service that does not count them needs
+   statements of its own, as S3 does; S3's two are about 620 characters more, or 725
+   at the longest.
 
 So at the longest there is room for about 50 more kinds like DynamoDB. Kinds like
 S3 use it eight times as fast: five of each fit, and ten of each do not.

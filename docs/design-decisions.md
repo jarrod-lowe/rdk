@@ -1451,7 +1451,8 @@ not count until access control by tag is on, so buckets stay as they were.
 **Decision — the apply role's policies say each thing once (the user's decision).**
 Many more kinds are coming, and IAM takes 10,240 characters. A kind now costs an
 action and an ARN in one shared statement, about 80 characters where it was 520;
-the denials for the tags name no service. rdk takes an IAM path of 128 characters
+the denials for the tags name no service, but see only the tags that a service
+shows IAM, so each new kind's must be checked (the spec has the steps). rdk takes an IAM path of 128 characters
 at most. Denials that nothing needs today are kept, as they are cheap.
 
 **Decision — the boundary is deleted before the roles.** It depends on them, so

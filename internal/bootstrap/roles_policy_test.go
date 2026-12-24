@@ -56,13 +56,24 @@ func list(v any) []string {
 	return nil
 }
 
+// key is the request's values for a condition key, whose name IAM compares
+// without regard to case, the tag in it included.
+func (r request) key(name string) []string {
+	for k, v := range r.keys {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return nil
+}
+
 // conditions says whether every condition of a statement holds.
 func conditions(t *testing.T, s map[string]any, r request) bool {
 	t.Helper()
 	conds, _ := s["Condition"].(map[string]any)
 	for op, block := range conds {
 		for key, v := range block.(map[string]any) {
-			want, have := list(v), r.keys[key]
+			want, have := list(v), r.key(key)
 			present := len(have) > 0
 			ok := false
 			switch op {
@@ -342,6 +353,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a function by its tags alone", false, "lambda:UpdateFunctionCode lambda:DeleteFunction", fnARN + "photos-api", own},
 		{"change a log group by its tags alone", false, "logs:DeleteLogGroup logs:PutRetentionPolicy", logARN + "/photos/dev/api", own},
 		{"change a bucket by its tags alone", false, "s3:DeleteBucket s3:PutBucketPolicy", bucketARN + "photos", own},
+		{"change another environment's bucket by its tags alone", false, "s3:CreateBucket s3:DeleteBucket s3:PutBucketAbac s3:PutBucketPolicy s3:PutBucketVersioning s3:TagResource", bucketARN + "acme-prod-photos", made},
+		{"write another environment's object by its tags alone", false, "s3:PutObject s3:DeleteObject", bucketARN + "acme-prod-photos/key", own},
 		{"read or write an object by its bucket's tags alone", false, "s3:PutObject s3:DeleteObject", bucketARN + "photos/key", own},
 		{"create a log group with another name", false, "logs:CreateLogGroup logs:TagResource", logARN + "/photos/dev/api", made},
 		{"tag a function with another name as if new", false, "lambda:TagResource", fnARN + "photos-api", made},
@@ -367,6 +380,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 
 		// Its own tags are what everything rests on.
 		{"change the project tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "other", "dev"))},
+		// IAM ignores the case of the tag's key in a condition.
+		{"change the project tag, spelt otherwise", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, keys{"aws:RequestTag/RDK:Project": {"other"}, "aws:TagKeys": {"RDK:Project"}})},
+		{"change the environment tag, spelt otherwise", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, keys{"aws:RequestTag/RDK:Environment": {"prod"}, "aws:TagKeys": {"RDK:Environment"}})},
 		{"give a bucket whose tags do not count a wrong project tag", false, "s3:TagResource", bucketARN + "acme-dev-photos", tags("RequestTag", "other", "dev")},
 		{"change the environment tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "acme", "prod"))},
 		{"give a bucket whose tags do not count a wrong environment tag", false, "s3:TagResource", bucketARN + "acme-dev-photos", tags("RequestTag", "acme", "prod")},
@@ -388,6 +404,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:UpdateOpenIDConnectProviderThumbprint iam:TagOpenIDConnectProvider", oidcARN, none},
 		{"change the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:DeleteBucketPolicy s3:PutLifecycleConfiguration s3:PutBucketVersioning s3:PutBucketAbac s3:TagResource", stateARN, merge(own, send)},
 		{"delete its state", false, "s3:DeleteObject s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
+		{"use a key beside its state", false, "s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.backup", none},
+		{"use a key beside its state, by the same path", false, "s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/other", none},
+		{"use a key beside its lock", false, "s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock2", none},
 		{"write another environment's state", false, "s3:PutObject", stateARN + "/acme/prod/terraform.tfstate", none},
 
 		// Everything rdk has no kind for.
@@ -416,7 +435,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:GetOpenIDConnectProvider", oidcARN, none},
 		{"another OIDC provider", false, "iam:CreateOpenIDConnectProvider iam:DeleteOpenIDConnectProvider", "arn:aws:iam::111111111111:oidc-provider/example.com", none},
 
-		// The tags, for a service that rdk has no kind for yet. Creating names the
+		// The tags, for a service that rdk has no kind for yet, if it shows them to
+		// IAM as DynamoDB does. Creating names the
 		// same keys as removing does, but gives them values.
 		{"a wrong project tag anywhere", false, "dynamodb:CreateTable dynamodb:TagResource", "*", merge(own, tags("RequestTag", "other", "dev"))},
 		{"a wrong environment tag anywhere", false, "dynamodb:CreateTable dynamodb:TagResource", "*", merge(own, tags("RequestTag", "acme", "prod"))},
@@ -425,6 +445,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"creating with the right tags", true, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(send, purpose, keys{"aws:TagKeys": {"rdk:project", "rdk:environment", "Purpose"}})},
 		{"setting one of them again, to what it is", true, "dynamodb:TagResource s3:TagResource", "*", merge(own, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}})},
 		{"setting the other again, to what it is", true, "dynamodb:TagResource s3:TagResource", "*", merge(own, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}})},
+		// No action the role has can do this, but a new kind's could.
+		{"removing one tag and setting the other in one call (a stated limit)", true, "route53:ChangeTagsForResource", "*", merge(own, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project", "rdk:environment"}})},
 		// As S3 shows it: the keys, but no aws:RequestTag.
 		{"tagging an object with them", true, "s3:PutObject s3:PutObjectTagging", bucketARN + "acme-dev-photos/a", merge(own, keys{"aws:TagKeys": {"rdk:project", "rdk:environment"}})},
 		{"other tags", true, "dynamodb:TagResource dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
@@ -674,7 +696,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // from the previous template can still deploy the generated Terraform, and may. If
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
-	const version, hash = 3, "30ca7274de287f411ffac5ba9e1f20571217431fc1801585f15531c8a0013667"
+	const version, hash = 3, "76723cce3c01e94bdcab45cf0b0479b4d0e5bbfaa415093e6c42fc83ca66ec0a"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
