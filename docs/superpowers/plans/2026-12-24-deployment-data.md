@@ -552,7 +552,7 @@ description and the region message); nothing else.
       inputs; parameters drift warns. cfn-lint and shellcheck.
 - [x] **Step 6:** gates; commit
       `feat(bootstrap): directories by account name, data from the deployment`.
-- [ ] **Step 7:** Opus review (security: the values reaching the trust policies
+- [x] **Step 7:** Opus review (security: the values reaching the trust policies
       and the bucket policy).
 
 Done notes: directories are `rdk-managed/bootstrap/<account name>/` (README,
@@ -607,7 +607,30 @@ Points for later tasks: in Task 9 the account names stop being numbers; delete
 the `bootstrap/` entry of `dataStillInTree` then (and the other two as they
 clear). `github.sh` is untouched (Task 8). Task 12 documents these messages.
 The pipeline package's hand-built deployment (`depEnv`) gained
-`stack_parameters`. The Opus review (step 7) is still to do.
+`stack_parameters`. 
+
+Review fixes (step 7, an Opus security review of the commit): (1) `bootstrap.sh`
+refuses when any other deployment under `rdk-managed/deployments` maps any
+account name to this account's number ("the deployment A maps the account name
+N to the account D, which the deployment B also uses: two deployments cannot
+share an account"), mirroring `deployment-account-shared`; the other files are
+read only after the selection, and one that is not JSON, has no `accounts`
+object or has a badly formed account name fails closed ("cannot check the
+deployment A for a shared account: ..."). (2) Before the credentials check it
+prints `Trusting <repository> (repository id N, owner id M) for environments
+<list> in account <name> (<number>), regions <list>`. (3) Role names are
+pinned: `PlanRoleName` / `ApplyRoleName` must be `<project>-<env>-rdk-plan` /
+`-rdk-apply` (the naming policy's own form) and `plan_role_arn` /
+`apply_role_arn` `arn:<partition>:iam::<number>:role/<that name>` (partition by
+region as `pipeline.RoleARN`); the pipeline's `require_environment` pins the
+same through `deployment_roles_bad` (a missing `stack_parameters` role name is
+left to `check-bootstrap.sh`'s exact comparison). (4) Every key of `accounts`
+and `account_stacks` must be an account name (`^[a-z0-9]([a-z0-9-]*[a-z0-9])?\z`)
+and every region key `^[a-z0-9-]+\z`, so U+202E, U+2028 and non-ASCII are
+refused and never printed. (5) `stack_parameters` and the account stack's
+parameter objects may hold only the templates' parameters
+(`TestTemplatesTakeTheParametersTheScriptAllows` keeps the script's list equal
+to the templates'). `account.yaml` and `roles.yaml` are still byte-identical.
 
 Golden changes: `parameters/` removed; `bootstrap.sh`, README,
 `check-bootstrap.sh`. Directory names stay numbers until Task 9, because the

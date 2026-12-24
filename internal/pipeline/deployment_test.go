@@ -89,7 +89,7 @@ func TestEnvironmentReadsTheDeploymentsData(t *testing.T) {
 	s.changeDeployment(func(d *depDoc) {
 		e := d.Environments["prod"]
 		e.Account, e.AccountName, e.Region = "333333333333", "workloads-prod", "eu-west-1"
-		e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/p", "arn:aws:iam::333333333333:role/a"
+		e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "arn:aws:iam::333333333333:role/acme-prod-rdk-apply"
 		e.StateBucket = "bucket-from-deployment"
 		d.Environments["prod"] = e
 	})
@@ -97,7 +97,7 @@ func TestEnvironmentReadsTheDeploymentsData(t *testing.T) {
 		t.Fatalf("environment.sh: %d\n%s", code, out)
 	}
 	mustContain(t, "outputs", s.outputs(), "account=333333333333", "account_name=workloads-prod", "region=eu-west-1",
-		"plan_role_arn=arn:aws:iam::333333333333:role/p", "apply_role_arn=arn:aws:iam::333333333333:role/a",
+		"plan_role_arn=arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "apply_role_arn=arn:aws:iam::333333333333:role/acme-prod-rdk-apply",
 		"state_bucket=bucket-from-deployment", "state_key=acme/prod/terraform.tfstate", "type=production")
 	mustNotContain(t, "outputs", s.outputs(), "222222222222", "us-east-1")
 	mustContain(t, "RDK_ variables", s.file(filepath.Join(s.tmp, "env")),
@@ -422,6 +422,7 @@ func TestScriptsReadTheDeployment(t *testing.T) {
 		s.changeDeployment(func(d *depDoc) {
 			e := d.Environments["prod"]
 			e.Account = "333333333333"
+			e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "arn:aws:iam::333333333333:role/acme-prod-rdk-apply"
 			d.Environments["prod"] = e
 		})
 		_, out := s.run("assume-failed.sh", "prod")
@@ -647,4 +648,41 @@ func TestPlanCommentNeedsNoDeployment(t *testing.T) {
 		t.Fatalf("succeeded:\n%s", out)
 	}
 	mustContain(t, "message", out, "::error::environment nope is not in rdk-managed/pipeline/environments.json")
+}
+
+// The roles the pipeline assumes are the ones rdk names, in the environment's
+// own account and partition: a deployment cannot point a job at another role
+// (an administrator's, say) or have the roles stack create one.
+func TestEnvironmentPinsTheRoleNames(t *testing.T) {
+	arn := func(role string) string { return "arn:aws:iam::111111111111:role/" + role }
+	for name, tc := range map[string]struct {
+		mutate func(*depEnv)
+		want   string
+	}{
+		"a plan role arn for another role":     {func(e *depEnv) { e.PlanRoleARN = arn("OrganizationAccountAccessRole") }, "plan_role_arn"},
+		"an apply role arn in another account": {func(e *depEnv) { e.ApplyRoleARN = "arn:aws:iam::222222222222:role/acme-dev-rdk-apply" }, "apply_role_arn"},
+		"another partition":                    {func(e *depEnv) { e.PlanRoleARN = "arn:aws-cn:iam::111111111111:role/acme-dev-rdk-plan" }, "plan_role_arn"},
+		"a plan role name parameter":           {func(e *depEnv) { e.StackParameters["PlanRoleName"] = "OrganizationAccountAccessRole" }, "PlanRoleName"},
+		"an apply role name parameter":         {func(e *depEnv) { e.StackParameters["ApplyRoleName"] = "AdministratorAccess" }, "ApplyRoleName"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.changeDeployment(func(d *depDoc) {
+				e := d.Environments["dev"]
+				tc.mutate(&e)
+				d.Environments["dev"] = e
+			})
+			code, out := s.run("environment.sh", "dev")
+			want := "::error::environment dev in the deployment github.com/Acme-Org/acme has a " + tc.want + " that is not the one rdk names for it: run rdk apply and commit the result"
+			if code == 0 || !strings.Contains(out, want) {
+				t.Fatalf("exit %d, want %q:\n%s", code, want, out)
+			}
+		})
+	}
+	t.Run("the generated names are accepted", func(t *testing.T) {
+		s := newSandbox(t, sample())
+		if code, out := s.run("environment.sh", "dev"); code != 0 {
+			t.Fatalf("%d\n%s", code, out)
+		}
+	})
 }

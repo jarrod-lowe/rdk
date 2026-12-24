@@ -230,6 +230,27 @@ deployment_shape_bad() {
       else "" end' "$deployment_json"
 }
 
+# deployment_roles_bad <environment> prints the first role field of the
+# selected deployment that is not the one rdk names for the environment, and
+# nothing when all are: <project>-<environment>-rdk-plan and -apply, as the
+# roles stack's parameters and as ARNs in the environment's own account and
+# partition (the generator's RoleARN). The deployment is data from a pull
+# request, and these roles are what the jobs assume. The shape of every value
+# was checked first, by deployment_shape_bad. A deployment whose
+# stack_parameters lack a role name is left to check-bootstrap.sh, which compares
+# them with the deployed stack's exactly.
+deployment_roles_bad() {
+  jq -r --arg e "$1" --arg p "$(jq -er '.project | select(type == "string")' "$environments_json")" '
+    .environments[$e] as $x
+    | ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) as $part
+    | ("arn:" + $part + ":iam::" + $x.account + ":role/" + $p + "-" + $e + "-rdk-") as $arn
+    | if ($x.stack_parameters | type == "object" and has("PlanRoleName")) and $x.stack_parameters.PlanRoleName != ($p + "-" + $e + "-rdk-plan") then "PlanRoleName"
+      elif ($x.stack_parameters | type == "object" and has("ApplyRoleName")) and $x.stack_parameters.ApplyRoleName != ($p + "-" + $e + "-rdk-apply") then "ApplyRoleName"
+      elif $x.plan_role_arn != ($arn + "plan") then "plan_role_arn"
+      elif $x.apply_role_arn != ($arn + "apply") then "apply_role_arn"
+      else "" end' "$deployment_json"
+}
+
 # require_environment <environment> is require_definition, and then also fails
 # when the selected deployment has no data for the environment or a value is
 # malformed. require_deployment must have been called first.
@@ -243,4 +264,8 @@ require_environment() {
   bad=$(deployment_shape_bad "$1")
   [ -z "$bad" ] ||
     die "environment $1 in the deployment $deployment_name has a missing or malformed $bad: run rdk apply and commit the result"
+  bad=$(deployment_roles_bad "$1") ||
+    die "cannot check the roles of environment $1 in the deployment $deployment_name: run rdk apply and commit the result"
+  [ -z "$bad" ] ||
+    die "environment $1 in the deployment $deployment_name has a $bad that is not the one rdk names for it: run rdk apply and commit the result"
 }

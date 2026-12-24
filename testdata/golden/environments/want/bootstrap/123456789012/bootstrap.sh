@@ -132,9 +132,14 @@ read -r -d '' VALIDATE <<'JQ' || true
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
+| ["ApplyRoleName", "Environment", "PlanRoleName", "Project", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "StateBucket"] as $roles_keys
+| ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
 | first(
+    (select(($d.accounts | type) == "object" and ([$d.accounts | keys[] | select(test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\z") | not)] | length) > 0) | "has an account name that is not well formed"),
+    (select(($d.account_stacks | type) == "object" and ([$d.account_stacks | keys[] | select(test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\z") | not)] | length) > 0) | "has an account name that is not well formed"),
+    (select(($d.account_stacks | type) == "object" and ([$d.account_stacks[] | objects | keys[] | select(test("^[a-z0-9-]+\\z") | not)] | length) > 0) | "has a region name that is not well formed"),
     (select(bad($d.repository; "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+\\z")) | "has a missing or malformed repository"),
     (select($d.repository != $repo) | "has a repository that is not the one its path names"),
     (select(bad($d.repository_id; "^[0-9]+\\z")) | "has a missing or malformed repository_id"),
@@ -149,16 +154,23 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
         (select(bad($x.region; "^[a-z0-9-]+\\z")) | "has a missing or malformed region for the environment " + $e),
         (select(($x.stack_parameters | strs) | not) | "has stack_parameters for the environment " + $e + " that are not all strings"),
+        (select((($x.stack_parameters | keys) - $roles_keys | length) > 0) | "has stack_parameters for the environment " + $e + " with a parameter the roles template does not take"),
         (select($x.stack_parameters.RepositoryId != $d.repository_id) | "has RepositoryId for the environment " + $e + " that is not its repository_id"),
         (select($x.stack_parameters.RepositoryOwnerId != $d.owner_id) | "has RepositoryOwnerId for the environment " + $e + " that is not its owner_id"),
         (select(($x.stack_parameters.RepositoryOwner + "/" + $x.stack_parameters.RepositoryName) != $d.repository) | "has RepositoryOwner and RepositoryName for the environment " + $e + " that are not its repository"),
         (select($x.stack_parameters.Environment != $e) | "has Environment for the environment " + $e + " that is not " + $e),
         (select($x.stack_parameters.Project != $project) | "has Project for the environment " + $e + " that is not " + $project),
-        (select($x.stack_parameters.StateBucket != ($d.state_prefix + "-" + $num + "-" + $x.region + "-an")) | "has StateBucket for the environment " + $e + " that is not the account stack's bucket")),
+        (select($x.stack_parameters.StateBucket != ($d.state_prefix + "-" + $num + "-" + $x.region + "-an")) | "has StateBucket for the environment " + $e + " that is not the account stack's bucket"),
+        (select($x.stack_parameters.PlanRoleName != ($project + "-" + $e + "-rdk-plan")) | "has PlanRoleName for the environment " + $e + " that is not " + $project + "-" + $e + "-rdk-plan"),
+        (select($x.stack_parameters.ApplyRoleName != ($project + "-" + $e + "-rdk-apply")) | "has ApplyRoleName for the environment " + $e + " that is not " + $project + "-" + $e + "-rdk-apply"),
+        (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
+          | (select($x.plan_role_arn != ($arn + $project + "-" + $e + "-rdk-plan")) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $project + "-" + $e + "-rdk-plan"),
+            (select($x.apply_role_arn != ($arn + $project + "-" + $e + "-rdk-apply")) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $project + "-" + $e + "-rdk-apply"))),
     ([$names[] | $d.environments[.].region] | unique[]) as $r
       | ($d.account_stacks[$a][$r]) as $s
       | (select(($s | type) != "object") | "has no account stack for " + $a + " in " + $r),
         (select(($s.with_oidc_provider | strs | not) or ($s.without_oidc_provider | strs | not)) | "has an account stack for " + $a + " in " + $r + " with parameters that are not all strings"),
+        (select((($s.with_oidc_provider | keys) - $account_keys | length) > 0 or (($s.without_oidc_provider | keys) - $account_keys | length) > 0) | "has an account stack for " + $a + " in " + $r + " with a parameter the account template does not take"),
         (select($s.with_oidc_provider.StatePrefix != $d.state_prefix or $s.without_oidc_provider.StatePrefix != $d.state_prefix) | "has an account stack for " + $a + " in " + $r + " that is not for its state_prefix"),
         (select($s.with_oidc_provider.CreateOIDCProvider != "true" or $s.without_oidc_provider.CreateOIDCProvider != "false") | "has an account stack for " + $a + " in " + $r + " with an unexpected CreateOIDCProvider"),
     empty
@@ -174,7 +186,7 @@ deployment_value() {
 
 # load_deployment: checks the selected deployment and reads what the script
 # needs of it: ACCOUNT (this account name's number), REPOSITORY, REPOSITORY_ID,
-# STATE_PREFIX, PROFILE, PROFILE_VERSION and REGION_LIST (the regions of this
+# OWNER_ID, STATE_PREFIX, PROFILE, PROFILE_VERSION and REGION_LIST (the regions of this
 # account's environments).
 load_deployment() {
   local entry env stack envs='' problem
@@ -196,6 +208,8 @@ load_deployment() {
   REPOSITORY=$VALUE
   deployment_value '.repository_id'
   REPOSITORY_ID=$VALUE
+  deployment_value '.owner_id'
+  OWNER_ID=$VALUE
   deployment_value '.state_prefix'
   STATE_PREFIX=$VALUE
   deployment_value '.state_profile'
@@ -203,6 +217,44 @@ load_deployment() {
   PROFILE_VERSION=${VALUE##*@}
   deployment_value --arg envs "$envs" '. as $d | [($envs | split(" "))[] | $d.environments[.].region] | unique | join(" ")'
   read -r -a REGION_LIST <<<"$VALUE"
+}
+
+# check_not_shared: refuses when any other deployment in rdk-managed/deployments
+# maps any account name to this account's number, as rdk apply refuses two
+# deployment files that share an account (deployment-account-shared): two
+# deployments in one account would each be trusted by it. The other files are
+# read only now, after the selection, and one that cannot be read, or whose
+# account names are not well formed (they are printed), stops the script.
+check_not_shared() {
+  local rel
+  while IFS= read -r rel <&3; do
+    [ -n "$rel" ] || continue
+    [ "$rel" != "$DEPLOYMENT" ] || continue
+    OTHER=$(jq -r --arg n "$ACCOUNT" '
+      if (.accounts | type) != "object" or ([.accounts | keys[] | select(test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\z") | not)] | length) > 0 then "!"
+      else ([.accounts | to_entries[] | select(.value == $n) | .key] | sort | first // "") end' \
+      "$DEPLOYMENTS/$rel.json" 2>/dev/null) ||
+      die "cannot check the deployment $rel for a shared account: it is not valid JSON, has no accounts object, or has an account name that is not well formed: run rdk apply and commit the result"
+    [ "$OTHER" != '!' ] ||
+      die "cannot check the deployment $rel for a shared account: it is not valid JSON, has no accounts object, or has an account name that is not well formed: run rdk apply and commit the result"
+    if [ -n "$OTHER" ]; then
+      die "the deployment $rel maps the account name $OTHER to the account $ACCOUNT, which the deployment $DEPLOYMENT also uses: two deployments cannot share an account"
+    fi
+  done 3<<<"$DEPLOYMENT_LIST"
+}
+
+# say_trust: says, before any credentials are looked at, exactly what the roles
+# will trust. Every value was checked by load_deployment.
+say_trust() {
+  local envs='' regions='' entry env stack region
+  for entry in "${ROLES[@]}"; do
+    read -r env stack <<<"$entry"
+    envs="${envs:+$envs, }$env"
+  done
+  for region in "${REGION_LIST[@]}"; do
+    regions="${regions:+$regions, }$region"
+  done
+  log "Trusting $REPOSITORY (repository id $REPOSITORY_ID, owner id $OWNER_ID) for environments $envs in account $ACCOUNT_NAME ($ACCOUNT), regions $regions"
 }
 
 # deployment_path_repository prints owner/name from the deployment's path.
@@ -419,7 +471,9 @@ roles_stack() {
 [ "$#" -le 1 ] || die "usage: ./bootstrap.sh [<host>/<owner>/<repo>]"
 select_deployment "$@"
 load_deployment
+check_not_shared
 note_shared_number
+say_trust
 check_caller "${REGION_LIST[0]}"
 write_parameters
 

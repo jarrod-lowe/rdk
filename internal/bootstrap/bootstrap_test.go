@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -925,5 +926,32 @@ func TestRolesTrustOnlyTheImmutableSubject(t *testing.T) {
 		if !regexp.MustCompile(`^repo:\$\{RepositoryOwner\}@\$\{RepositoryOwnerId\}/\$\{RepositoryName\}@\$\{RepositoryId\}:`).MatchString(sub) {
 			t.Errorf("%s subject %q is not the immutable form", role, sub)
 		}
+	}
+}
+
+// The script accepts only the parameters its templates take, so its list is
+// the templates' own.
+func TestTemplatesTakeTheParametersTheScriptAllows(t *testing.T) {
+	names := func(file string) []string {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		_, rest, _ := strings.Cut(text, "\nParameters:\n")
+		block, _, _ := strings.Cut(rest, "\n\n")
+		var out []string
+		for _, m := range regexp.MustCompile(`(?m)^  ([A-Za-z0-9]+):$`).FindAllStringSubmatch(block, -1) {
+			out = append(out, m[1])
+		}
+		slices.Sort(out)
+		return out
+	}
+	spec := sample()
+	if got, want := names("static/roles.yaml"), slices.Sorted(maps.Keys(RolesParametersMap(spec, spec.Environments[0]))); !slices.Equal(got, want) {
+		t.Errorf("roles.yaml takes %v, the deployment gives %v", got, want)
+	}
+	if got, want := names("static/account.yaml.tmpl"), slices.Sorted(maps.Keys(AccountParametersMap(spec, true))); !slices.Equal(got, want) {
+		t.Errorf("account.yaml takes %v, the deployment gives %v", got, want)
 	}
 }

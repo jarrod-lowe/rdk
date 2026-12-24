@@ -143,6 +143,35 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 		"an account stack with another prefix": {func(d map[string]any) {
 			sub(d, "account_stacks", "workloads-dev", "ap-southeast-2", "with_oidc_provider")["StatePrefix"] = "other"
 		}, "has an account stack for workloads-dev in ap-southeast-2 that is not for its state_prefix"},
+		"the plan role is not the one rdk names": {func(d map[string]any) { param(d, "PlanRoleName", "OrganizationAccountAccessRole") },
+			"has PlanRoleName for the environment dev that is not acme-dev-rdk-plan"},
+		"the apply role is not the one rdk names": {func(d map[string]any) { param(d, "ApplyRoleName", "AdministratorAccess") },
+			"has ApplyRoleName for the environment dev that is not acme-dev-rdk-apply"},
+		"a plan role arn for another role": {func(d map[string]any) {
+			envDev(d)["plan_role_arn"] = "arn:aws:iam::111111111111:role/OrganizationAccountAccessRole"
+		},
+			"has plan_role_arn for the environment dev that is not arn:aws:iam::111111111111:role/acme-dev-rdk-plan"},
+		"an apply role arn in another account": {func(d map[string]any) {
+			envDev(d)["apply_role_arn"] = "arn:aws:iam::222222222222:role/acme-dev-rdk-apply"
+		},
+			"has apply_role_arn for the environment dev that is not arn:aws:iam::111111111111:role/acme-dev-rdk-apply"},
+		"a stack parameter the roles template does not take": {func(d map[string]any) { param(d, "PermissionsBoundary", "arn:aws:iam::aws:policy/AdministratorAccess") },
+			"has stack_parameters for the environment dev with a parameter the roles template does not take"},
+		"an account stack parameter the template does not take": {func(d map[string]any) {
+			sub(d, "account_stacks", "workloads-dev", "ap-southeast-2", "with_oidc_provider")["Extra"] = "x"
+		}, "has an account stack for workloads-dev in ap-southeast-2 with a parameter the account template does not take"},
+		"an account name with a right-to-left override": {func(d map[string]any) { sub(d, "accounts")["evil\u202ename"] = "999999999999" },
+			"has an account name that is not well formed"},
+		"an account name with a line separator": {func(d map[string]any) { sub(d, "accounts")["evil\u2028error: forged"] = "999999999999" },
+			"has an account name that is not well formed"},
+		"an account name that is not ASCII": {func(d map[string]any) { sub(d, "accounts")["caf\u00e9"] = "999999999999" },
+			"has an account name that is not well formed"},
+		"an account stack for a badly named account": {func(d map[string]any) {
+			sub(d, "account_stacks")["x\u202ey"] = map[string]any{}
+		}, "has an account name that is not well formed"},
+		"an account stack for a badly named region": {func(d map[string]any) {
+			sub(d, "account_stacks", "workloads-dev")["us-east-1\u2028"] = map[string]any{}
+		}, "has a region name that is not well formed"},
 		"a control character anywhere": {func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"a\u0007b"} }, "has a control character"},
 		"a control character in a key": {func(d map[string]any) { d["a\u001bb"] = "x" }, "has a control character"},
 	} {
@@ -153,6 +182,14 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 			}
 			if r.calls != "" || strings.Contains(r.stdout, "deploying") {
 				t.Errorf("went on to AWS:\n%s", r.calls)
+			}
+			for _, bad := range []string{"\u202e", "\u2028", "\u00e9"} {
+				if strings.Contains(r.stderr+r.stdout, bad) {
+					t.Errorf("%q reached the output:\n%s", bad, r.stderr)
+				}
+			}
+			if strings.Contains(r.stderr, "forged") {
+				t.Errorf("a forged line reached the output:\n%s", r.stderr)
 			}
 		})
 	}
@@ -262,5 +299,95 @@ func TestScriptDoesNotUseGit(t *testing.T) {
 				t.Errorf("%s: the script mentions %q", name, banned)
 			}
 		}
+	}
+}
+
+// sharing builds a deployment of another repository whose accounts include the
+// number of workloads-dev (111111111111) under the given account name.
+func sharing(t *testing.T, name string) fakeDeployment {
+	t.Helper()
+	spec := sample()
+	spec.Repository, spec.RepositoryID, spec.RepositoryOwnerID = "someone/acme", "777", "888"
+	doc := docFor(spec)
+	if name != "" {
+		sub(doc, "accounts")[name] = "111111111111"
+	}
+	return fakeDeployment{"github.com/someone/acme", jsonOf(t, doc)}
+}
+
+// Two deployments cannot share an account, as rdk apply says
+// (deployment-account-shared): a fork that is consistent, and gives the same
+// number, would otherwise be a second repository the roles trust, or the one a
+// run is silently chosen for. Both are refused, whichever is named, before
+// AWS is called.
+func TestScriptRefusesAnAccountAnotherDeploymentShares(t *testing.T) {
+	both := []fakeDeployment{sharing(t, ""), theDeployment(t, nil)}
+	for arg, want := range map[string]string{
+		"github.com/someone/acme":  "error: the deployment github.com/Acme-Org/acme maps the account name workloads-dev to the account 111111111111, which the deployment github.com/someone/acme also uses: two deployments cannot share an account",
+		"github.com/Acme-Org/acme": "error: the deployment github.com/someone/acme maps the account name workloads-dev to the account 111111111111, which the deployment github.com/Acme-Org/acme also uses: two deployments cannot share an account",
+	} {
+		t.Run(arg, func(t *testing.T) {
+			r := runWith(t, options{args: []string{arg}, deployments: both})
+			if r.code == 0 || !strings.Contains(r.stderr, want) {
+				t.Fatalf("exit %d, want %q:\n%s", r.code, want, r.stderr)
+			}
+			if r.calls != "" {
+				t.Errorf("aws was called:\n%s", r.calls)
+			}
+		})
+	}
+	t.Run("under another account name", func(t *testing.T) {
+		r := runWith(t, options{args: []string{"github.com/Acme-Org/acme"}, deployments: []fakeDeployment{sharing(t, "sandbox"), theDeployment(t, nil)}})
+		want := "the deployment github.com/someone/acme maps the account name sandbox to the account 111111111111"
+		if r.code == 0 || !strings.Contains(r.stderr, want) || r.calls != "" {
+			t.Fatalf("exit %d, want %q:\n%s\n%s", r.code, want, r.stderr, r.calls)
+		}
+	})
+	t.Run("a deployment with other numbers is no problem", func(t *testing.T) {
+		r := runWith(t, options{args: []string{"github.com/Acme-Org/acme"}, deployments: []fakeDeployment{aCopy(t), theDeployment(t, nil)}})
+		if r.code != 0 {
+			t.Fatalf("exit %d:\n%s", r.code, r.stderr)
+		}
+	})
+	// A file that cannot be read for this check stops it: it is not known not
+	// to share the account.
+	for name, bad := range map[string]string{
+		"not JSON":                  "{",
+		"not an object":             "[]",
+		"no accounts":               "{}",
+		"accounts not an object":    `{"accounts": "x"}`,
+		"a badly named account":     `{"accounts": {"evil\u202ename": "111111111111"}}`,
+		"a line separator in a key": `{"accounts": {"a\u2028b": "999999999999"}}`,
+	} {
+		t.Run("another deployment that is "+name, func(t *testing.T) {
+			r := runWith(t, options{args: []string{"github.com/Acme-Org/acme"}, deployments: []fakeDeployment{{"github.com/someone/acme", bad}, theDeployment(t, nil)}})
+			want := "error: cannot check the deployment github.com/someone/acme for a shared account: it is not valid JSON, has no accounts object, or has an account name that is not well formed: run rdk apply and commit the result"
+			if r.code == 0 || !strings.Contains(r.stderr, want) || r.calls != "" {
+				t.Fatalf("exit %d, want %q:\n%s\n%s", r.code, want, r.stderr, r.calls)
+			}
+			for _, b := range []string{"\u202e", "\u2028"} {
+				if strings.Contains(r.stderr, b) {
+					t.Errorf("%q reached the output", b)
+				}
+			}
+		})
+	}
+}
+
+// Before the credentials are even looked at, the script says exactly what the
+// roles it deploys will trust.
+func TestScriptSaysWhatItWillTrust(t *testing.T) {
+	want := "Trusting Acme-Org/acme (repository id 1508062318, owner id 41766555) for environments dev, stage in account workloads-dev (111111111111), regions ap-southeast-2"
+	r := runWith(t, options{caller: "999999999999"})
+	if r.code == 0 || !strings.Contains(r.stdout, want+"\n") {
+		t.Fatalf("exit %d, want %q on stdout:\n%s\n%s", r.code, want, r.stdout, r.stderr)
+	}
+	if strings.Contains(r.stdout, "deploying") {
+		t.Errorf("deployed with the wrong credentials:\n%s", r.stdout)
+	}
+	r = runWith(t, options{account: "workloads-prod"})
+	want = "Trusting Acme-Org/acme (repository id 1508062318, owner id 41766555) for environments prod in account workloads-prod (222222222222), regions us-east-1"
+	if r.code != 0 || !strings.Contains(r.stdout, want+"\n") {
+		t.Fatalf("exit %d, want %q:\n%s\n%s", r.code, want, r.stdout, r.stderr)
 	}
 }

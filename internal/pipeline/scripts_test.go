@@ -515,6 +515,7 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 			s.changeDeployment(func(d *depDoc) {
 				e := d.Environments["prod"]
 				e.Account, e.Region, e.StateBucket = "333333333333", "eu-west-1", "bucket-from-deployment"
+				e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "arn:aws:iam::333333333333:role/acme-prod-rdk-apply"
 				d.Environments["prod"] = e
 			})
 			s.write("plan.json", planJSON)

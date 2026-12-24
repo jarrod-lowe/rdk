@@ -36,6 +36,8 @@ func docFor(spec Spec) map[string]any {
 		accounts[e.AccountName] = e.Account
 		envs[e.Name] = map[string]any{
 			"account": e.Account, "account_name": e.AccountName, "region": e.Region,
+			"plan_role_arn":    "arn:aws:iam::" + e.Account + ":role/" + e.PlanRole,
+			"apply_role_arn":   "arn:aws:iam::" + e.Account + ":role/" + e.ApplyRole,
 			"stack_parameters": stringMap(RolesParametersMap(spec, e)),
 			"state_bucket":     StateBucketName(spec.StatePrefix, e.Account, e.Region),
 			"reviewers":        []any{},
