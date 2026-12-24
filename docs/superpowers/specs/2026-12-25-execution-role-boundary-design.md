@@ -1,8 +1,7 @@
 # An IAM path and a permissions boundary for execution roles
 
 **Status:** decided (2026-12-24), implemented, and tested in AWS (2026-12-25, see
-Testing), but
-for the shorter form of the apply role's policies.
+Testing).
 Picks up the backlog item "An IAM path and a permissions boundary for rdk's
 roles". Builds on the scoped apply role (DD-21,
 `2026-12-24-apply-role-tags-design.md`) and changes the naming policy
@@ -369,18 +368,39 @@ change the roles' boundary.
 5. Untagged functions, log groups and roles cannot be tagged or changed, and new
    ones can be made.
 6. The refusals for roles, the boundary, passing and `sts:AssumeRole` in the table
-   above. Passing a role to S3 was refused by that organisation's own policy
-   first, so it says nothing about this one.
+   above. Passing a role to another service was tried through a CloudWatch Logs
+   subscription filter: the apply role was refused `iam:PassRole`, and an
+   administrator got past that check.
 7. Deleting the roles stack while execution roles use the boundary fails and keeps
    the plan and apply roles.
-
 8. The GitHub workflow deploys with these roles through OIDC, and recovers from a
    roles stack whose deletion failed.
 
-**Not tested in AWS: the shorter policies** described under "The policy's size". All
-of the above was with the longer ones that they replace. rdk's model compared the
-two, over the actions, resources and tag conditions that AWS lists for these
-services, and found nothing newly allowed. Newly refused are: reading or changing
-any OIDC provider, not only GitHub's; creating something with a wrong tag on or over
-what this environment owns; and, on rdk's own roles, the boundary policy and the
-stacks, every action that does not read, where there was a list.
+All of that was with the longer policies that the ones under "The policy's size"
+replaced. rdk's model compared the two, over the actions, resources and tag
+conditions that AWS lists for these services, and found nothing newly allowed.
+Newly refused are: reading or changing any OIDC provider, not only GitHub's;
+creating something with a wrong tag on or over what this environment owns; and, on
+rdk's own roles, the boundary policy and the stacks, every action that does not
+read, where there was a list.
+
+**What the live test of the shorter policies showed**, in the same account and from
+a workstation as before:
+
+1. Three cycles of creating and destroying passed, with an update, a plan with no
+   changes, the state lock and the bootstrap check. The one refused call was a known
+   one, `PutRetentionPolicy` on a new log group, which the provider retried.
+2. The tags on the resource are enough by themselves when a function, log group or
+   role is created. Every creation, change to a role and takeover that should be
+   refused was.
+3. Removing or changing either tag was refused in Lambda, CloudWatch Logs (by its
+   older and newer calls), IAM and S3, for a bucket with access control by tag on
+   and off. So a request to remove a tag does look as `KeepTags` assumes, and
+   `KeepTags` stopped nothing that should be created.
+4. A real refusal by IAM gave an annotation without its link or id.
+
+**Known, and accepted:** on a bucket with access control by tag off, removing an
+unrelated tag, such as `Purpose`, is refused too. rdk's Terraform never does that.
+
+**The workflow** has yet to run with the shorter policies. The pull request that
+added them records the result.

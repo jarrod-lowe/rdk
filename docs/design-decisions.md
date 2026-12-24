@@ -1473,9 +1473,9 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 - What the boundary allows rests on names and tags, as the apply role does.
 - The name prefixes in the permissions are not the naming policy's yet; `rdk
   apply` refuses a policy that does not use them (`backlog.md`).
-- The policies were tested in AWS, through the workflow too, and against a model of
-  IAM in rdk's suite. That was before the apply role's were shortened: the shorter
-  ones have been tested only against the model.
+- The policies were tested in AWS, and against a model of IAM in rdk's suite. The
+  apply role's were tested again after they were shortened, but not yet through the
+  workflow; the pull request records that.
 
 ---
 
