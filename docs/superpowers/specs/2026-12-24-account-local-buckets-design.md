@@ -1,7 +1,8 @@
 # Account-local S3 buckets
 
-**Status:** decided and implemented (2026-12-24; DD-20). The live test is still
-to do. Picks up the backlog item "Account-local S3 buckets, probably as the default".
+**Status:** decided and implemented (2026-12-24; DD-20). The live test passed
+and found one problem, since fixed (`skip_destroy`, under "Changing the option on
+a deployed bucket"); the fix is to be retested live. Picks up the backlog item "Account-local S3 buckets, probably as the default".
 Builds on the naming policy (`2026-12-22-environments-naming-design.md`) and
 deployment data (DD-19, `2026-12-24-deployment-data-design.md`).
 
@@ -222,10 +223,22 @@ earlier.
 
 Both name and namespace force a new bucket. Terraform deletes the old one
 first. The module never sets `force_destroy` and has no input for it (a test keeps it so), so S3 refuses to delete a bucket
-that holds objects (old versions included) and the apply fails part-way: data is not lost, but the
-bucket's own public access block, which Terraform destroys first, is missing
-until an apply completes (inferred from the module's dependencies; the live test
-checks it). An **empty** bucket is replaced without complaint.
+that holds objects (old versions included) and the apply fails part-way: data is not
+lost. An **empty** bucket is replaced without complaint.
+
+**The public access block stays.** Terraform destroys
+`aws_s3_bucket_public_access_block` before the bucket. The live test showed that
+a failed replacement therefore left the old bucket without it until the next
+successful apply. The bucket was not public: it had no policy, and its object
+ownership was `BucketOwnerEnforced`, which disables ACLs. But a safeguard was
+gone. The module now sets `skip_destroy = true` on it, so Terraform only drops it
+from the state, and it goes when the bucket is deleted. Tried live, the apply
+still failed with `BucketNotEmpty`, all four settings stayed on, and a later
+`terraform destroy` worked. It is the bucket's only sub-resource in the module.
+
+The provider reads `skip_destroy` from the state when it destroys, so a bucket
+deployed before this is protected only once an apply has stored the setting. An
+apply that both brings the setting and replaces the bucket is not protected.
 
 How the author is told:
 
@@ -323,7 +336,7 @@ root. The `environments` case shows the names per environment.
 through the golden cases. The console test evaluates both name expressions for
 two accounts and two regions. A new `terraform test` with
 `mock_provider "aws"` applies the module, for each setting, and asserts `bucket` and
-`bucket_namespace`. A mocked provider does
+`bucket_namespace`, and that the public access block has `skip_destroy`. A mocked provider does
 not run the real create or its name validation, hence the next part.
 
 **Live, in Sandbox, before the PR leaves draft.** Through the generated
@@ -336,8 +349,7 @@ pipeline in the test repository:
 3. Change the option on one empty bucket, in each direction: the comment shows
    the replacement and its warning, the apply succeeds, and the Lambda works.
 4. Change it with an object in the bucket: the apply fails, the object
-   survives, the state of its public access block is recorded, and changing the
-   option back recovers.
+   survives with its public access block, and changing the option back recovers.
 5. Clean up.
 
 The bootstrap templates do not change, so bootstrap is not repeated.

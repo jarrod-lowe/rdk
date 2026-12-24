@@ -27,4 +27,9 @@ resource "aws_s3_bucket_public_access_block" "this" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+
+  # Terraform destroys this before the bucket. If the bucket then cannot be
+  # deleted, because it holds objects, it would be left without these settings.
+  # So they are never removed on their own; they go when the bucket does.
+  skip_destroy = true
 }

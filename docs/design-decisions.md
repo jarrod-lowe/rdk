@@ -1348,7 +1348,10 @@ region.
 **Decision — changing it replaces the bucket.** Neither name nor namespace can be
 changed in place. The module never sets `force_destroy`, so the apply fails if
 the old bucket holds any objects, old versions included; an empty one is
-replaced. The field's documentation says so, and the pull request's plan comment
+replaced. The bucket's public access block has `skip_destroy`, because the live
+test showed that such a failure otherwise leaves the bucket without it until the
+next successful apply (it was not public even then). A bucket deployed earlier
+is protected once an apply has stored that setting. The field's documentation says so, and the pull request's plan comment
 warns whenever a bucket is replaced or destroyed.
 
 **No migration.** The default changed without a pin (DD-7) because nobody had

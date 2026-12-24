@@ -40,6 +40,10 @@ run "account_local" {
     condition     = aws_s3_bucket.this.bucket_namespace == "account-regional"
     error_message = "the bucket is not in the account regional namespace"
   }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.this.skip_destroy == true
+    error_message = "a failed replacement would leave the bucket without its public access block"
+  }
 }
 `,
 	"global.tftest.hcl": `
@@ -68,13 +72,18 @@ run "global" {
     condition     = aws_s3_bucket.this.bucket_namespace == "left-unset"
     error_message = "the module set a namespace for a global bucket"
   }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.this.skip_destroy == true
+    error_message = "a failed replacement would leave the bucket without its public access block"
+  }
 }
 `,
 }
 
-// TestS3BucketModuleNamespace applies the module, for both settings of
-// account_local, with the real terraform (or tofu) and a mocked provider.
-func TestS3BucketModuleNamespace(t *testing.T) {
+// TestS3BucketModule applies the module, for both settings of account_local,
+// with the real terraform (or tofu) and a mocked provider: the name and
+// namespace are right, and the public access block is kept on destroy.
+func TestS3BucketModule(t *testing.T) {
 	tf, err := exec.LookPath("tofu")
 	if err != nil {
 		tf, err = exec.LookPath("terraform")
