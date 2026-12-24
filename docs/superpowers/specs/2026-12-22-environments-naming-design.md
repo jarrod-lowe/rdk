@@ -251,7 +251,7 @@ matters is not that two paths differ but that neither holds the other. The polic
 is told the project and the environment's name and type. It is not told the
 account or region, as the path is the same in every deployment.
 
-rdk checks the answer. It must begin and end with `/`, be at most 512 characters,
+rdk checks the answer. It must begin and end with `/`, be at most 128 characters,
 have only letters, digits and `+=,.@_-` between slashes, not be `/`, and not be
 under a path that AWS keeps. No environment's path may be, or begin, another's.
 rdk also asks for another project's path, and refuses a policy that gives an

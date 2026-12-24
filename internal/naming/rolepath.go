@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// MaxRolePathLength is IAM's limit for a path.
-const MaxRolePathLength = 512
+// MaxRolePathLength is rdk's limit for a path, a quarter of IAM's 512. Each
+// character counts several times against the size of the apply role's policies.
+const MaxRolePathLength = 128
 
 // CheckRolePath reports the first rule an IAM role path breaks, whichever policy
 // it came from. The path goes into the patterns of the apply role's permissions

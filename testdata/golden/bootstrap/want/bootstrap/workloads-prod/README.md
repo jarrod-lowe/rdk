@@ -430,8 +430,10 @@ protection on. Do not delete either while any repository still deploys here.
 First, as an administrator, destroy what Terraform deployed to each
 environment: set it up as under "Deploying by hand" in
 `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
-options in place of `terraform apply`. Then delete the roles stacks, which
-affects nothing shared:
+options in place of `terraform apply`. In a fresh clone, build the Lambdas
+first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform
+reads their zips to plan the destroy, and fails without them. Then delete the
+roles stacks, which affects nothing shared:
 
 ```sh
 region=$(jq -r '.environments["prod"].region' "$deployment")
@@ -441,8 +443,9 @@ aws cloudformation delete-stack --region "$region" --stack-name acme-prod-rdk-bo
 A stack deleted too early ends as `DELETE_FAILED`, because the roles that
 Terraform created still use its permissions boundary. Its plan and apply roles
 are kept, but the pipeline stops at its bootstrap check, and `bootstrap.sh` will
-not update such a stack. To recover, destroy the environment by hand as above,
-then delete the stack again. If you still want the environment, deploy its roles
-stack and then the environment, as if both were new.
+not update such a stack. To recover, build the Lambdas and destroy the
+environment by hand, as above, then delete the stack again. If you still want
+the environment, deploy its roles stack and then the environment, as if both
+were new.
 
 Its state stays in the bucket, under `acme/`, until you remove it.

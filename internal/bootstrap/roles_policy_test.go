@@ -303,6 +303,13 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"create a log group untagged", false, "logs:CreateLogGroup", logARN + "/acme/dev/api", none},
 		{"create a role untagged", false, "iam:CreateRole", ownRole + "acme-dev-api", bounded},
 		{"create with one tag", false, "lambda:CreateFunction", fnARN + "acme-dev-api", keys{"aws:RequestTag/rdk:project": {"acme"}}},
+		// ChangeOwn asks for the tags on the resource, and these have none there but
+		// what the request gives them.
+		{"create with only the project tag", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}})},
+		{"create with only the environment tag", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}})},
+		{"create with only another tag", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, purpose)},
+		{"create for another project", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, tags("RequestTag", "other", "dev"))},
+		{"create for another environment, whatever is created", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, tags("RequestTag", "acme", "prod"))},
 		{"create for another environment", false, "lambda:CreateFunction lambda:TagResource", fnARN + "acme-dev-api", tags("RequestTag", "acme", "prod")},
 		{"create under another name", false, "lambda:CreateFunction", fnARN + "acme-prod-api", send},
 
@@ -385,6 +392,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 
 		// Everything rdk has no kind for.
 		{"use another service", false, "ssm:PutParameter dynamodb:CreateTable ec2:RunInstances", "*", merge(own, send)},
+		{"change a role that is not its own at all", false, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateRole iam:DeleteRole", roleARN + "admin", merge(own, bounded)},
 		{"make other identities", false, "iam:CreateUser iam:CreatePolicy iam:CreateInstanceProfile iam:CreateServiceLinkedRole iam:CreateAccessKey iam:PutUserPolicy iam:CreateGroup iam:CreateOpenIDConnectProvider", "*", merge(own, send, bounded)},
 		{"change what is not one resource of its own", false, "lambda:CreateEventSourceMapping lambda:PublishLayerVersion logs:PutResourcePolicy", "arn:aws:any:us-east-1:111111111111:thing/x", merge(own, send)},
 	}
@@ -400,7 +408,26 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the roles stack", false, "cloudformation:CancelUpdateStack cloudformation:ContinueUpdateRollback cloudformation:CreateStack cloudformation:CreateChangeSet cloudformation:DeleteStack cloudformation:DeleteChangeSet cloudformation:ExecuteChangeSet cloudformation:RollbackStack cloudformation:SetStackPolicy cloudformation:SignalResource cloudformation:TagResource cloudformation:UntagResource cloudformation:UpdateStack cloudformation:UpdateTerminationProtection", stackARN + "acme-dev-rdk-bootstrap/1", own},
 		{"the account stack", false, "cloudformation:UpdateStack cloudformation:DeleteStack", stackARN + "state/1", none},
 		{"reading a stack", true, "cloudformation:DescribeStacks cloudformation:GetTemplate cloudformation:ListStackResources", stackARN + "state/1", none},
-		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider", oidcARN, none},
+		{"looking for a stack's drift", true, "cloudformation:DetectStackDrift", stackARN + "state/1", none},
+		{"a stack, by verbs that are rare", false, "cloudformation:SetAlias cloudformation:RemoveAlias cloudformation:RecordHandlerProgress", stackARN + "state/1", none},
+		{"reading its own roles", true, "iam:GetRole iam:ListRolePolicies iam:GenerateServiceLastAccessedDetails iam:SimulatePrincipalPolicy", roleARN + "acme-dev-rdk-apply", none},
+		{"reading the boundary policy", true, "iam:GetPolicy iam:GetPolicyVersion", boundary, none},
+		{"becoming the plan role", false, "sts:AssumeRole", roleARN + "acme-dev-rdk-plan", none},
+		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:GetOpenIDConnectProvider", oidcARN, none},
+		{"another OIDC provider", false, "iam:CreateOpenIDConnectProvider iam:DeleteOpenIDConnectProvider", "arn:aws:iam::111111111111:oidc-provider/example.com", none},
+
+		// The tags, for a service that rdk has no kind for yet. Creating names the
+		// same keys as removing does, but gives them values.
+		{"a wrong project tag anywhere", false, "dynamodb:CreateTable dynamodb:TagResource", "*", merge(own, tags("RequestTag", "other", "dev"))},
+		{"a wrong environment tag anywhere", false, "dynamodb:CreateTable dynamodb:TagResource", "*", merge(own, tags("RequestTag", "acme", "prod"))},
+		{"removing either tag anywhere", false, "dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"Purpose", "rdk:environment"}})},
+		{"removing the project tag anywhere", false, "dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"creating with the right tags", true, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(send, purpose, keys{"aws:TagKeys": {"rdk:project", "rdk:environment", "Purpose"}})},
+		{"setting one of them again, to what it is", true, "dynamodb:TagResource s3:TagResource", "*", merge(own, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}})},
+		{"setting the other again, to what it is", true, "dynamodb:TagResource s3:TagResource", "*", merge(own, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}})},
+		// As S3 shows it: the keys, but no aws:RequestTag.
+		{"tagging an object with them", true, "s3:PutObject s3:PutObjectTagging", bucketARN + "acme-dev-photos/a", merge(own, keys{"aws:TagKeys": {"rdk:project", "rdk:environment"}})},
+		{"other tags", true, "dynamodb:TagResource dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:PutBucketAbac s3:TagResource", stateARN, own},
 		{"its state's old versions", false, "s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
 		// Terraform lists the bucket to find its workspaces, and the bootstrap
@@ -459,14 +486,6 @@ func TestEveryActionIsTested(t *testing.T) {
 	})
 }
 
-// asTested are the actions that another statement allows too, as the model has it
-// (ChangeOwn and TagOwnRoles, since a new resource's tags count as its own). They
-// stay because this is the form that was tested in AWS.
-var asTested = []string{
-	"CreateTaggedFunctions lambda:CreateFunction", "CreateTaggedFunctions lambda:TagResource",
-	"CreateTaggedLogGroups logs:CreateLogGroup", "CreateTaggedLogGroups logs:TagResource", "TagNewRoles iam:TagRole",
-}
-
 // everyActionMatters drops each action of statements in turn, and wants broken to
 // say that a case came out differently.
 func everyActionMatters(t *testing.T, statements []map[string]any, broken func() bool) {
@@ -487,8 +506,8 @@ func everyActionMatters(t *testing.T, statements []map[string]any, broken func()
 				was := s[field]
 				s[field] = rest
 				id := fmt.Sprintf("%v %s", s["Sid"], action)
-				if needed := broken(); needed == slices.Contains(asTested, id) {
-					t.Errorf("%s: needed by a case: %v; asTested lists the ones that are not", id, needed)
+				if !broken() {
+					t.Errorf("%s: no case needs it", id)
 				}
 				s[field] = was
 			}
@@ -526,13 +545,44 @@ func TestDefaultPolicyNamesMatchTheApplyRole(t *testing.T) {
 	}
 }
 
+// roleActions is IAM's actions on a role, from the service reference that AWS
+// publishes, read in December 2026.
+const roleActions = "AttachRolePolicy CreateRole CreateServiceLinkedRole DeleteRole DeleteRolePermissionsBoundary DeleteRolePolicy " +
+	"DeleteServiceLinkedRole DetachRolePolicy GenerateServiceLastAccessedDetails GetContextKeysForPrincipalPolicy GetRole GetRolePolicy " +
+	"GetServiceLinkedRoleDeletionStatus ListAttachedRolePolicies ListInstanceProfilesForRole ListPoliciesGrantingServiceAccess ListRolePolicies " +
+	"ListRoleTags PassRole PutRolePermissionsBoundary PutRolePolicy SimulatePrincipalPolicy TagRole UntagRole UpdateAssumeRolePolicy UpdateRole " +
+	"UpdateRoleDescription"
+
+// The wildcards for roles are short for these actions, and no others.
+// GetRolePolicy comes with them, but ReadOnlyAccess allows it on every role.
+func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
+	want := append(strings.Fields(strings.ReplaceAll(changeRole, "iam:", "")), "CreateRole", "GetRolePolicy")
+	slices.Sort(want)
+	for _, s := range applyStatements(t, byDefault(t, "acme", "dev")) {
+		if s["Sid"] != "ChangeOwnRoles" {
+			continue
+		}
+		var got []string
+		for _, a := range strings.Fields(roleActions) {
+			if slices.ContainsFunc(actions(s), func(p string) bool { return glob(p, "iam:"+a) }) {
+				got = append(got, a)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("ChangeOwnRoles matches %v, want %v", got, want)
+		}
+		return
+	}
+	t.Error("no statement ChangeOwnRoles")
+}
+
 // Every Allow is conditional on both tags, but for the few that cannot be. A
 // new statement has to be conditional too, or be added here with its reason.
 func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	exceptions := map[string]string{
-		"PassOwnRolesToLambda": "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
-		"State":                "exact keys in the state bucket, which carries no project's tags",
-		"ReleaseTheLock":       "exact key in the state bucket",
+		"PassOwnRoles": "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
+		"State":        "exact keys in the state bucket, which carries no project's tags",
+		"Unlock":       "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
 	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk") {
@@ -608,12 +658,11 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 		text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
 		total += len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")) + 1
 	}
-	// About 9,810 today, and about 6,460 with usual names: nearly 2,600 of it is
-	// a path of 512 characters, five times. This keeps at least 340 characters
-	// of the limit free even then. Lowering naming.MaxRolePathLength is the easy
-	// way to more; no real path is near it.
-	if total > 9900 {
-		t.Errorf("the apply role's inline policies are %d characters, close to IAM's 10,240: shorten the longest path, or move a service into a managed policy", total)
+	// About 4,610 today, and about 3,600 with usual names. This is far below the
+	// limit so that growth is noticed: a kind should cost an action and an ARN in
+	// ChangeOwn, about 110 characters at the longest. If it did, raise this.
+	if total > 4900 {
+		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes, close to the 51,200 CloudFormation takes inline", n)
@@ -625,7 +674,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // from the previous template can still deploy the generated Terraform, and may. If
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
-	const version, hash = 3, "1fc8cf3687cfb8f4285e39d6d777e3fe390c7b6a81acf27057da1fa9f2404f5d"
+	const version, hash = 3, "30ca7274de287f411ffac5ba9e1f20571217431fc1801585f15531c8a0013667"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

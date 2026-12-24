@@ -3,7 +3,7 @@
 **Status:** decided (2026-12-24), implemented and tested in AWS. The path and the
 boundary that it leaves out were added since: see DD-22 and
 `2026-12-25-execution-role-boundary-design.md`, which replaces what is said here
-about roles, `RolesVersion`, adopting untagged resources (now possible only for
+about roles, the statements and their size, `RolesVersion`, adopting untagged resources (now possible only for
 buckets) and the log group that came back.
 Picks up the backlog items "Tag conditions on the apply role", "Drop the plan
 role's lock-file permissions" and "Role names are hard-coded in the scripts".

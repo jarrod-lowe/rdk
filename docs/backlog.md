@@ -52,6 +52,17 @@ rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for th
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
 
+## Managed policies for the apply role, when its inline ones are full
+
+**Why.** A role's inline policies may have 10,240 characters. The apply role's have
+about 3,600, or 4,750 at the longest. A kind adds about 100, or some 800 if its
+service does not count a new resource's tags. A test fails as they grow.
+
+**What it touches.** The roles stack: services move to customer managed policies
+(6,144 characters each), which `guard-rdk` must stop the apply role from changing,
+as it does the boundary. The sums are in
+`docs/superpowers/specs/2026-12-25-execution-role-boundary-design.md`.
+
 ## Resource name prefixes from the naming policy
 
 **Why.** The naming policy decides every name, and the IAM path of roles, but the

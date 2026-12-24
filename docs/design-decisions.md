@@ -1448,6 +1448,12 @@ role asks for both tags on the resource, which AWS fills in from the request for
 new one. An untagged one that something else made is refused. A bucket's tags do
 not count until access control by tag is on, so buckets stay as they were.
 
+**Decision — the apply role's policies say each thing once (the user's decision).**
+Many more kinds are coming, and IAM takes 10,240 characters. A kind now costs an
+action and an ARN in one shared statement, about 80 characters where it was 520;
+the denials for the tags name no service. rdk takes an IAM path of 128 characters
+at most. Denials that nothing needs today are kept, as they are cheap.
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 
@@ -1466,8 +1472,9 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 - What the boundary allows rests on names and tags, as the apply role does.
 - The name prefixes in the permissions are not the naming policy's yet; `rdk
   apply` refuses a policy that does not use them (`backlog.md`).
-- The policies were tested in AWS with a test-only trust, and against a model of
-  IAM in rdk's suite. The workflow has not yet run with these roles.
+- The policies were tested in AWS, through the workflow too, and against a model of
+  IAM in rdk's suite. That was before the apply role's were shortened: the shorter
+  ones have been tested only against the model.
 
 ---
 

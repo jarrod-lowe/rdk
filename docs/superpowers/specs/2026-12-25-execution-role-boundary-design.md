@@ -1,7 +1,8 @@
 # An IAM path and a permissions boundary for execution roles
 
 **Status:** decided (2026-12-24), implemented, and tested in AWS (2026-12-25, see
-Testing), except through the GitHub workflow.
+Testing), but
+for the shorter form of the apply role's policies.
 Picks up the backlog item "An IAM path and a permissions boundary for rdk's
 roles". Builds on the scoped apply role (DD-21,
 `2026-12-24-apply-role-tags-design.md`) and changes the naming policy
@@ -63,8 +64,9 @@ stack has another path or boundary, since IAM would refuse every new role.
 
 The permissions are built on the path, so rdk does not trust the policy with it:
 
-- valid IAM syntax: begins and ends with `/`, no empty segment, at most 512
-  characters. rdk allows only letters, digits and `+=,.@_-` between slashes, less
+- valid IAM syntax: begins and ends with `/`, no empty segment, at most 128
+  characters (IAM takes 512, but each counts several times in the apply role's
+  policies). rdk allows only letters, digits and `+=,.@_-` between slashes, less
   than IAM does: `*`, `?` and `$` would mean something in a permission;
 - not `/`, which holds every role in the account;
 - not under `/aws-service-role/` or `/aws-reserved/`, which AWS keeps;
@@ -116,7 +118,7 @@ IAM has no boundary condition for tagging or passing a role.
 ### Creating, and not taking over
 
 The conditions for creating a function, log group or role now ask for both tags
-**on the resource** as well as in the request. AWS counts the tags in a request
+**on the resource**. AWS counts the tags in a request
 that creates one of these as the new resource's own, so creating works. An
 untagged one that something else made has none, so it cannot be tagged, and so
 cannot be taken over. Before, the condition was "if the resource has the tag",
@@ -125,10 +127,10 @@ which an untagged one passed.
 This matters most for a function: its code could be replaced, and would run with
 that function's own role, which no boundary limits.
 
-Functions and log groups each have a statement of their own, as tested. In rdk's
-model of IAM these two repeat what another statement allows (a new resource's
-tags count there too); they stay, because that is the form AWS was seen to accept. The older
-`logs:TagLogGroup` was never allowed on an untagged group, and still is not.
+The condition on the resource is enough by itself, so nothing asks for the tags in
+the request as well: without them a new resource has none, and is refused. AWS
+documents this (`aws:ResourceTag` is there "in requests that create a resource
+with an attached tag"), and the live test showed it.
 
 Buckets keep the old condition. S3 ignores a bucket's tags until access control
 by tag is on, so nothing tells a new bucket from an untagged one.
@@ -173,18 +175,86 @@ creates the group before the function.
 `lambda` sets `path` and `permissions_boundary`. The boundary's ARN is built in
 the module from the partition, the account and the name. `s3-bucket` has no role.
 
-## Sizes
+## The policy's size
 
-| | Characters | Limit |
+IAM takes 10,240 characters for all of a role's inline policies, and many more
+kinds are coming. So each thing is said once, and a kind's cost is small:
+
+- **One statement, `ChangeOwn`**, creates, changes and tags whatever counts its
+  tags at creation, for every kind. The tagging of roles is in it too. Pairs such
+  as `lambda:*` on a role's ARN mean nothing, so sharing a statement allows
+  nothing more.
+- **Creating a role is with the other changes to roles**, as the conditions are
+  the same. Tagging one is not: IAM gives no boundary to compare for it.
+- **The denials for the tags name no service.** They refuse a wrong value of either
+  tag in any request that sends one, and any request that names either key
+  without a value, which is what removing a tag looks like. So they hold for a kind
+  that nobody thought to add. Objects are left out of the second: S3 shows the keys
+  of an object's tags but not their values, so tagging one looks like removing. A
+  service whose one call both adds and removes tags would need a denial of its own.
+- **rdk's own things are in one denial, `KeepRdk`**: they may be read, and the state
+  used, and nothing else. It lists what is not denied, which is shorter and also
+  refuses actions that AWS adds later.
+- Wildcards in what is *allowed* are used only where they match nothing more.
+  `iam:*RolePolicy` and `iam:UpdateRole*` stand for seven actions, and also match
+  `GetRolePolicy`, which `ReadOnlyAccess` allows anyway. A test lists them.
+
+| | Characters | Before |
 | --- | --- | --- |
-| the apply role's inline policies, usual names | about 6,450 | 10,240 |
-| the same with everything at its longest (a 512-character path, a 128-character boundary name, GovCloud) | about 9,800; a test keeps it under 9,900 | 10,240 |
-| the boundary | under 1,000 | 6,144 |
-| `roles.yaml` | about 24,200 bytes | 51,200 |
-| the default path | at most 35 | 512 |
+| usual names (`photos`, `dev`) | about 3,600 | 6,240 |
+| everything at its longest (128-character path and boundary name, GovCloud) | about 4,750 | 9,950, with a 512-character path |
+| each more kind, usual | about 80 | 520 |
+| each more kind, longest | about 105 | 610 |
 
-The longest case is of no real use, and leaves room for no new kind. A lower limit
-for the path is the easy way to make some: each character of it counts five times.
+(Of 10,240. A test fails at 4,900, so that growth is noticed.)
+
+**The cost of a kind**, with DynamoDB as the example, which is not added:
+`dynamodb:*` and `arn:…:dynamodb:<region>:<account>:table/<project>-<env>-*`, both
+in `ChangeOwn`. A test in AWS must first show that the service counts a new
+resource's tags. One that does not needs statements of its own, as S3 does; S3's
+two are about 620 characters more, or 725 at the longest. A kind whose service
+takes a role adds about 25 to `PassOwnRoles`.
+
+So at the longest there is room for about 50 more kinds like DynamoDB. Kinds like
+S3 use it eight times as fast: five of each fit, and ten of each do not.
+The boundary has its own limit, 6,144, of which it uses under 1,000; what a kind's
+connections grant goes there.
+
+**When it is full**, the services move to customer managed policies: 6,144
+characters each, 20 to a role, and not counted with the inline ones. The apply role
+must not be able to change those, so each would be in `KeepRdk` beside the
+boundary, which costs one ARN. That is not needed yet, so it is not built.
+
+**What was not done, as it would allow more or refuse less:** the state's two objects
+are not `terraform.tfstate*`; both tags are not in one `StringNotEquals`, which
+would refuse only when both are wrong; `iam:TagRole` is not in `ChangeOwnRoles`
+with "if exists", which would let roles without the boundary be changed; and the
+OIDC provider is not in `KeepRdk`, which would allow reading it.
+
+### Denials that nothing needs today
+
+These refuse what no statement here, nor `ReadOnlyAccess`, allows (but for reading
+the OIDC providers). They matter only if someone attaches another policy, or a
+later change here allows too much. They are kept, as they are cheap:
+
+| Denial | Characters, usual / longest |
+| --- | --- |
+| changing the plan role, the apply role or the boundary policy | 220 / 440 |
+| changing any CloudFormation stack | 145 / 150 |
+| OIDC providers | 30 / 30 |
+| changing the boundary of any role or user | 27 / 27 |
+
+The others refuse something that is otherwise allowed: the wrong or removed tags,
+`s3:PutBucketTagging`, and, where the state bucket's name begins
+`<project>-<env>-`, changes to it.
+
+## Other sizes
+
+| | Size | Limit |
+| --- | --- | --- |
+| the boundary | under 1,000 characters | 6,144 |
+| `roles.yaml` | about 20,500 bytes | 51,200 |
+| the default path | at most 35 characters | 128, which is rdk's own; IAM's is 512 |
 
 Role names keep their limit of 64: the path does not count, and role names are
 unique in an account whatever their path, so clashes are found as before.
@@ -251,7 +321,8 @@ change the roles' boundary.
   another error). The text is escaped, so it cannot be a workflow command. The log
   and the exit code do not change. A provider's first line can hold resource
   names and AWS's own message, as the log always has; AWS's request ids and
-  encoded authorization messages are taken out.
+  encoded authorization messages, and its links to the details of a refusal, are
+  taken out.
 
 ## Testing
 
@@ -287,4 +358,13 @@ change the roles' boundary.
 7. Deleting the roles stack while execution roles use the boundary fails and keeps
    the plan and apply roles.
 
-**Not tested in AWS:** the workflow itself with these roles.
+8. The GitHub workflow deploys with these roles through OIDC, and recovers from a
+   roles stack whose deletion failed.
+
+**Not tested in AWS: the shorter policies** described under "The policy's size". All
+of the above was with the longer ones that they replace. rdk's model compared the
+two, over the actions, resources and tag conditions that AWS lists for these
+services, and found nothing newly allowed. Newly refused are: reading or changing
+any OIDC provider, not only GitHub's; creating something with a wrong tag on or over
+what this environment owns; and, on rdk's own roles, the boundary policy and the
+stacks, every action that does not read, where there was a list.

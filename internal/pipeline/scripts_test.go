@@ -314,6 +314,21 @@ const tfErrors = `╷
 ` + "\x1b[31m│\x1b[0m \x1b[0m\x1b[1m\x1b[31mError: \x1b[0m\x1b[0m\x1b[1m" + `::error::bad` + "\r" + `::set-env name=X::y
 │ 
 ╵
+╷
+│ Error: deleting IAM Role (acme-dev-api): api error AccessDenied: no identity-based policy allows the iam:DeleteRole action. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/adxm5p05vlwkf2glbwl2bvasn for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: adxm5p05vlwkf2glbwl2bvasn
+│ 
+│   with module.api.aws_iam_role.this,
+╵
+╷
+│ Error: in other words, see https://console.amazonaws-us-gov.com/iam/home#/authorization-details/75jqvhl30jwn3ms2e4fhb00xp. Authorization ID: 75jqvhl30jwn3ms2e4fhb00xp, then more
+╵
+╷
+│ Error: one wrapped. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/w4apped_id for complete details, or call
+│ the GetRequestAuthorizationDetails API with the following authorization id: w4apped_id
+╵
+╷
+│ Error: an id with more in it. Go to https://x.example/iam/home#/authorization-details/a.b_c/d+e= for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: a.b_c/d+e= and then some
+╵
 `
 
 // A failed job says what terraform said, and not only its exit code: but only the
@@ -333,11 +348,15 @@ func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 			rest := strings.Replace(out, tfErrors, "", 1)
 			mustContain(t, "annotations", rest,
 				"::error::Terraform: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, api error AccessDenied: 100%25 not allowed. Encoded authorization failure message: (in the log) (module.api.aws_iam_role.this)\n",
-				"::error::Terraform: ::error::bad%0D::set-env name=X::y\n")
-			if n := strings.Count(rest, "\n::"); n != 2 {
-				t.Errorf("%d annotations, want 2:\n%s", n, rest)
+				"::error::Terraform: ::error::bad%0D::set-env name=X::y\n",
+				"::error::Terraform: deleting IAM Role (acme-dev-api): api error AccessDenied: no identity-based policy allows the iam:DeleteRole action. (module.api.aws_iam_role.this)\n",
+				"::error::Terraform: in other words, see (link in the log) Authorization ID: (in the log), then more\n",
+				"::error::Terraform: one wrapped., or call\n",
+				"::error::Terraform: an id with more in it. and then some\n")
+			if n := strings.Count(rest, "\n::"); n != 6 {
+				t.Errorf("%d annotations, want 6:\n%s", n, rest)
 			}
-			mustNotContain(t, "annotations", rest, "hunter2", "49bea9e5", "rhwJ", "aGVsbG8", "Something old", "module.old", "\r")
+			mustNotContain(t, "annotations", rest, "hunter2", "49bea9e5", "rhwJ", "aGVsbG8", "adxm5p05", "75jqvhl3", "w4apped", "a.b_c", "d+e", "Go to", "Something old", "module.old", "\r")
 		})
 	}
 	t.Run("many and long", func(t *testing.T) {
