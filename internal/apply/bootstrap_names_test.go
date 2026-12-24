@@ -23,6 +23,9 @@ func TestNameTableNamesRdksOwnRolesAndStackInEveryEnvironment(t *testing.T) {
 		"dev/" + bootstrap.InputPlanRole:   "demo-dev-rdk-plan",
 		"dev/" + bootstrap.InputApplyRole:  "demo-dev-rdk-apply",
 		"dev/" + bootstrap.InputStack:      "demo-dev-rdk-bootstrap",
+		"dev/" + bootstrap.InputBoundary:   "demo-dev-rdk-boundary",
+		"dev/" + bootstrap.InputRolePath:   "/rdk/demo/dev/",
+		"prod/" + bootstrap.InputRolePath:  "/rdk/demo/prod/",
 		"prod/" + bootstrap.InputPlanRole:  "demo-prod-rdk-plan",
 		"prod/" + bootstrap.InputApplyRole: "demo-prod-rdk-apply",
 		"prod/" + bootstrap.InputStack:     "demo-prod-rdk-bootstrap",
@@ -32,7 +35,7 @@ func TestNameTableNamesRdksOwnRolesAndStackInEveryEnvironment(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
 	}
-	labels := []string{"plan role", "apply role", "bootstrap stack"}
+	labels := []string{"plan role", "apply role", "permissions boundary", "bootstrap stack", "path of the roles it deploys"}
 	for i, it := range tb.Names("dev", bootstrap.Resource) {
 		if it.Label != labels[i] {
 			t.Errorf("label %d = %q, want %q", i, it.Label, labels[i])
@@ -79,7 +82,7 @@ func TestARdkNameThePolicyCannotMakeIsReportedWithoutAResourceHint(t *testing.T)
 	}}
 	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")})
 	_, ds := NameTable(defs, p)
-	if len(ds) != 3 {
+	if len(ds) != 4 {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
 	for _, d := range ds {

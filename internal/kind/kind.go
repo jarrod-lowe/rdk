@@ -70,6 +70,23 @@ type Named interface {
 	NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error)
 }
 
+// The module inputs that place a RoleCreator's IAM roles. The spine fills them
+// from the naming policy's answers: no kind builds a path.
+const (
+	InputRolePath         = "role_path"
+	InputRoleBoundaryName = "role_boundary_name"
+)
+
+// RoleCreator is an optional capability of a Resource: its module creates IAM
+// roles. The apply role may create one only in the environment's path and with
+// its permissions boundary (DD-22), so the module takes InputRolePath and
+// InputRoleBoundaryName and uses them on every role. A test over every
+// registered kind checks that a module with a role does.
+type RoleCreator interface {
+	Resource
+	CreatesRoles()
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that

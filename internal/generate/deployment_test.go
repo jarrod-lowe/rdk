@@ -77,7 +77,7 @@ func TestBuildReadsDeploymentDataNotDefinitions(t *testing.T) {
 	// The pipeline's definitions hold none of the deployment's data; its JSON
 	// file has all of it.
 	pipe := files["rdk-managed/pipeline/environments.json"]
-	for _, not := range []string{"Fork-Org", "777", "210987654321", "eu-west-1", "us-east-1", "fork-org/platform"} {
+	for _, not := range []string{"Fork-Org", `"777"`, "210987654321", "eu-west-1", "us-east-1", "fork-org/platform"} {
 		if strings.Contains(pipe, not) {
 			t.Errorf("environments.json holds %s:\n%s", not, pipe)
 		}

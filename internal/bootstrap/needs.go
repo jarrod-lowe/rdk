@@ -15,13 +15,16 @@ import "github.com/jarrod-lowe/rdk/internal/naming"
 // a name clash like any other.
 const Resource = "rdk"
 
-// The module-input names the three names are recorded under in the names
+// The module-input names rdk's own names are recorded under in the names
 // table. Nothing consumes them as inputs (the roles take them as stack
 // parameters); they are the table's keys.
 const (
 	InputPlanRole  = "plan_role_name"
 	InputApplyRole = "apply_role_name"
+	InputBoundary  = "role_boundary_name"
 	InputStack     = "stack_name"
+	// InputRolePath is the policy's answer to RolePath, not a Need.
+	InputRolePath = "role_path"
 )
 
 // The tags that say which project and environment a resource belongs to. The
@@ -33,15 +36,20 @@ const (
 	TagEnvironment = "rdk:environment"
 )
 
-// Needs lists the names rdk itself needs in env: the plan role, the apply role
-// and the roles stack. It is a provider beside the kinds rather than a kind: it
+// Needs lists the names rdk itself needs in env: the plan role, the apply role,
+// the permissions boundary of every role the modules create, and the roles
+// stack. It is a provider beside the kinds rather than a kind: it
 // has no definition, schema or module, and a kind registry entry would let a
 // definition of it be written. Roles are Flat names of at most 64 characters
-// (IAM's limit); a stack name may be 128. The roles live in IAM's account-wide
+// (IAM's limit); a managed policy's name and a stack's may be 128. The roles live in IAM's account-wide
 // namespace, shared with every other kind's roles, so a clash with a Lambda's
 // execution role is found; the stack is in its account and region's own.
 func Needs(env naming.Environment) ([]naming.Need, error) {
 	role, err := naming.AWS("iam-role", env.Account)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := naming.AWS("iam-policy", env.Account)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +61,8 @@ func Needs(env naming.Environment) ([]naming.Need, error) {
 	return []naming.Need{
 		{Input: InputPlanRole, Label: "plan role", Namespace: role, Qualifier: "plan", Shape: roleShape},
 		{Input: InputApplyRole, Label: "apply role", Namespace: role, Qualifier: "apply", Shape: roleShape},
+		{Input: InputBoundary, Label: "permissions boundary", Namespace: policy, Qualifier: "boundary",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
 		{Input: InputStack, Label: "bootstrap stack", Namespace: stack, Qualifier: "bootstrap",
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
 	}, nil
@@ -83,3 +93,15 @@ func StateBucketNamespace(account, region string) (string, error) {
 // bucket name to start with (the bucket naming rules). Its reserved suffixes
 // cannot apply: the state bucket's name always ends "-an".
 var ReservedBucketPrefixes = []string{"xn--", "sthree-", "amzn-s3-demo-"}
+
+// NamePrefix is what the physical name of everything rdk deploys in an
+// environment must begin with, for each style of name: roles.yaml writes it into
+// the apply role's permissions and the boundary. It is the default naming
+// policy's, and not yet the policy's to choose (docs/backlog.md), so rdk apply
+// refuses a policy that makes other names.
+func NamePrefix(project, environment string, style naming.Style) string {
+	if style == naming.Path {
+		return "/" + project + "/" + environment + "/"
+	}
+	return project + "-" + environment + "-"
+}

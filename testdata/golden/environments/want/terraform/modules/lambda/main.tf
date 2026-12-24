@@ -8,6 +8,7 @@ terraform {
 
 data "aws_region" "current" {}
 data "aws_partition" "current" {}
+data "aws_caller_identity" "current" {}
 
 locals {
   # The ADOT collector layer is published per region by AWS (account
@@ -42,11 +43,18 @@ data "aws_iam_policy_document" "assume_role" {
   }
 }
 
+# The apply role may create a role only in this path and with this boundary. The
+# boundary is the most the role may do, whatever is attached to it: a new kind of
+# access needs adding there (the roles stack) as well as here.
 resource "aws_iam_role" "this" {
-  name               = var.role_name
-  assume_role_policy = data.aws_iam_policy_document.assume_role.json
+  name                 = var.role_name
+  path                 = var.role_path
+  permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
 }
 
+# This policy also allows logs:CreateLogGroup, on every group. The boundary does
+# not, so the function cannot create its log group again after it is destroyed.
 resource "aws_iam_role_policy_attachment" "basic_execution" {
   role       = aws_iam_role.this.name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"

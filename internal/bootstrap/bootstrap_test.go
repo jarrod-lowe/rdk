@@ -29,9 +29,9 @@ func sample() Spec {
 		StatePrefix: "rdk-terraform-state",
 		Profile:     "standard",
 		Environments: []Environment{
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap"},
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "development", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap"},
-			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "production", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap", RolePath: "/rdk/acme/stage/", Boundary: "acme-stage-rdk-boundary"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "development", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary"},
+			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "production", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap", RolePath: "/rdk/acme/prod/", Boundary: "acme-prod-rdk-boundary"},
 		},
 	}
 }
@@ -82,6 +82,7 @@ func TestNeedsAskForTheRolesAndTheStack(t *testing.T) {
 	wants := []want{
 		{InputPlanRole, "plan role", "plan", "aws/iam-role/222222222222", 64},
 		{InputApplyRole, "apply role", "apply", "aws/iam-role/222222222222", 64},
+		{InputBoundary, "permissions boundary", "boundary", "aws/iam-policy/222222222222", 128},
 		{InputStack, "bootstrap stack", "bootstrap", "aws/cloudformation-stack/222222222222/us-east-1", 128},
 	}
 	if len(needs) != len(wants) {
@@ -162,6 +163,9 @@ func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 	for name, edit := range map[string]func(*Spec){
 		"unknown profile": func(s *Spec) { s.Profile = "paranoid" },
 		"no role name":    func(s *Spec) { s.Environments[0].PlanRole = "" },
+		"no role path":    func(s *Spec) { s.Environments[0].RolePath = "" },
+		"every role":      func(s *Spec) { s.Environments[0].RolePath = "/" },
+		"no boundary":     func(s *Spec) { s.Environments[0].Boundary = "" },
 		"no stack name":   func(s *Spec) { s.Environments[0].Stack = "" },
 		"no project":      func(s *Spec) { s.Project = "" },
 		"no account name": func(s *Spec) { s.Environments[0].AccountName = "" },
@@ -517,6 +521,7 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 		"Environment": "prod", "Project": "acme",
 		"StateBucket":  "rdk-terraform-state-222222222222-us-east-1-an",
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
+		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary",
 	}
 	if len(roles) != len(want) {
 		t.Errorf("roles parameters = %v", roles)
@@ -633,11 +638,17 @@ func TestReadmeNamesWhatItCovers(t *testing.T) {
 func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
-		"stop mistakes, not deliberate misuse", "more than it has itself",
+		"path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`", "do no more than the boundary allows",
+		"not a complete wall", "`DELETE_FAILED`", "`terraform destroy`", "`go run ./rdk-managed/build`", "To recover, build the Lambdas",
 		"`rdk:project` = `acme`", "`acme-<environment>-*`", "`/acme/<environment>/*`", "`RolesVersion`",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README lacks %q", want)
+		}
+	}
+	for _, old := range []string{"stop mistakes", "more than it has itself"} {
+		if strings.Contains(text, old) {
+			t.Errorf("README still says %q, which the boundary changed", old)
 		}
 	}
 	if strings.Contains(text, "AdministratorAccess") {

@@ -30,6 +30,7 @@ func sample() Spec {
 			StateKey: "acme/" + name + "/terraform.tfstate",
 			Stack:    "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash, RolesVersion: testRolesVersion,
 			PlanRole: "acme-" + name + "-rdk-plan", ApplyRole: "acme-" + name + "-rdk-apply",
+			RolePath: "/rdk/acme/" + name + "/", Boundary: "acme-" + name + "-rdk-boundary",
 		}
 	}
 	return Spec{Project: "acme", Environments: []Environment{

@@ -76,7 +76,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if err := checkNames(defs, env, names); err != nil {
 			return nil, err
 		}
-		if err := set.JSON(repofs.Managed(path.Join("terraform/environments", env.Name+".tfvars.json")), tfvarsDoc(env, names)); err != nil {
+		doc, err := tfvarsDoc(env, names)
+		if err != nil {
+			return nil, err
+		}
+		if err := set.JSON(repofs.Managed(path.Join("terraform/environments", env.Name+".tfvars.json")), doc); err != nil {
 			return nil, err
 		}
 	}
@@ -203,12 +207,8 @@ func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs [
 	}
 	for _, env := range envs {
 		e := bootstrap.Environment{Environment: env, AccountName: env.Account}
-		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &e.PlanRole, bootstrap.InputApplyRole: &e.ApplyRole, bootstrap.InputStack: &e.Stack} {
-			name, ok := names.Get(env.Name, bootstrap.Resource, input)
-			if !ok {
-				return spec, fmt.Errorf("internal error: no %s name for rdk in environment %q", input, env.Name)
-			}
-			*dst = name
+		if err := e.FillNames(names); err != nil {
+			return spec, fmt.Errorf("internal error: %w", err)
 		}
 		spec.Environments = append(spec.Environments, e)
 	}
@@ -224,7 +224,7 @@ func pipelineSpec(b bootstrap.Spec) pipeline.Spec {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName,
 			StateKey: path.Join(b.Project, e.Name, "terraform.tfstate"),
 			Stack:    e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(), RolesVersion: bootstrap.RolesVersion,
-			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, Boundary: e.Boundary,
 		})
 	}
 	return spec

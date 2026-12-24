@@ -4,6 +4,10 @@
     "ParameterValue": "acme-dev-rdk-apply"
   },
   {
+    "ParameterKey": "BoundaryPolicyName",
+    "ParameterValue": "acme-dev-rdk-boundary"
+  },
+  {
     "ParameterKey": "Environment",
     "ParameterValue": "dev"
   },
@@ -30,6 +34,10 @@
   {
     "ParameterKey": "RepositoryOwnerId",
     "ParameterValue": "41766555"
+  },
+  {
+    "ParameterKey": "RolePath",
+    "ParameterValue": "/rdk/acme/dev/"
   },
   {
     "ParameterKey": "StateBucket",

@@ -84,12 +84,8 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 	}
 	for envName, e := range d.Environments {
 		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}}
-		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &env.PlanRole, bootstrap.InputApplyRole: &env.ApplyRole, bootstrap.InputStack: &env.Stack} {
-			name, ok := names.Get(envName, bootstrap.Resource, input)
-			if !ok {
-				return Output{}, fmt.Errorf("deployment %s: no %s name for rdk in environment %q", d.Path, input, envName)
-			}
-			*dst = name
+		if err := env.FillNames(names); err != nil {
+			return Output{}, fmt.Errorf("deployment %s: %w", d.Path, err)
 		}
 		reviewers := slices.Clone(e.Reviewers)
 		slices.Sort(reviewers)

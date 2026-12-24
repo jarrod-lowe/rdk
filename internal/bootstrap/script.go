@@ -35,24 +35,26 @@ func script(spec Spec, acct account) string {
 		b.WriteString(fmt.Sprintf("  %s\n", shellQuote(e.Name+" "+e.Stack)))
 	}
 	b.WriteString(")\n")
-	b.WriteString("# The names of their roles, as the naming policy chose them.\n")
+	b.WriteString("# The names of their roles, the IAM path of the roles that Terraform creates,\n# and those roles' permissions boundary, as the naming policy chose them.\n")
 	b.WriteString(fmt.Sprintf("ROLE_NAMES=%s\n", shellQuote(roleNames(acct))))
 	b.WriteString(scriptFunctions)
 	b.WriteString(scriptMain)
 	return b.String()
 }
 
-// roleNames is the JSON object the script holds a deployment's role names to:
-// {"<environment>":{"plan":"<name>","apply":"<name>"}}, in the environments'
+// roleNames is the JSON object the script holds a deployment's role parameters to:
+// {"<environment>":{"plan":"<name>","apply":"<name>","path":"<path>","boundary":"<name>"}}, in the environments'
 // order. Marshalling cannot fail, since it holds only strings.
 func roleNames(acct account) string {
 	parts := make([]string, 0, len(acct.envs))
 	for _, e := range acct.envs {
 		env, _ := json.Marshal(e.Name)
 		names, _ := json.Marshal(struct {
-			Plan  string `json:"plan"`
-			Apply string `json:"apply"`
-		}{e.PlanRole, e.ApplyRole})
+			Plan     string `json:"plan"`
+			Apply    string `json:"apply"`
+			Path     string `json:"path"`
+			Boundary string `json:"boundary"`
+		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary})
 		parts = append(parts, string(env)+":"+string(names))
 	}
 	return "{" + strings.Join(parts, ",") + "}"
@@ -187,7 +189,7 @@ read -r -d '' VALIDATE <<'JQ' || true
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["ApplyRoleName", "Environment", "PlanRoleName", "Project", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "StateBucket"] as $roles_keys
+| ["ApplyRoleName", "BoundaryPolicyName", "Environment", "PlanRoleName", "Project", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -206,6 +208,8 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($d.environments[$e]) as $x
       | ($roles[$e].plan) as $plan
       | ($roles[$e].apply) as $apply
+      | ($roles[$e].path) as $path
+      | ($roles[$e].boundary) as $boundary
       | (select(($x | type) != "object") | "has no environment " + $e),
         (select($x.account_name != $a) | "has the environment " + $e + " in another account name"),
         (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
@@ -220,6 +224,8 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.StateBucket != ($d.state_prefix + "-" + $num + "-" + $x.region + "-an")) | "has StateBucket for the environment " + $e + " that is not the account stack's bucket"),
         (select($x.stack_parameters.PlanRoleName != $plan) | "has PlanRoleName for the environment " + $e + " that is not " + $plan),
         (select($x.stack_parameters.ApplyRoleName != $apply) | "has ApplyRoleName for the environment " + $e + " that is not " + $apply),
+        (select($x.stack_parameters.RolePath != $path) | "has RolePath for the environment " + $e + " that is not " + $path),
+        (select($x.stack_parameters.BoundaryPolicyName != $boundary) | "has BoundaryPolicyName for the environment " + $e + " that is not " + $boundary),
         (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
           | (select($x.plan_role_arn != ($arn + $plan)) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $plan),
             (select($x.apply_role_arn != ($arn + $apply)) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $apply))),

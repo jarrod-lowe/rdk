@@ -42,7 +42,10 @@ func rdkNames(t *naming.Table, envs ...string) {
 	for _, e := range envs {
 		t.Set(e, "rdk", naming.Item{Input: "plan_role_name", Label: "plan role", Name: "demo-" + e + "-rdk-plan", Order: 0})
 		t.Set(e, "rdk", naming.Item{Input: "apply_role_name", Label: "apply role", Name: "demo-" + e + "-rdk-apply", Order: 1})
-		t.Set(e, "rdk", naming.Item{Input: "stack_name", Label: "bootstrap stack", Name: "demo-" + e + "-rdk-bootstrap", Order: 2})
+		t.Set(e, "rdk", naming.Item{Input: "stack_name", Label: "bootstrap stack", Name: "demo-" + e + "-rdk-bootstrap", Order: 3})
+		// Not the default policy's, so a path built anywhere else shows.
+		t.Set(e, "rdk", naming.Item{Input: "role_boundary_name", Label: "permissions boundary", Name: "limits-" + e, Order: 2})
+		t.Set(e, "rdk", naming.Item{Input: "role_path", Label: "path of the roles it deploys", Name: "/teams/" + e + "/", Order: 100})
 	}
 }
 
@@ -111,6 +114,33 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 		if names["type"] != "map(map(string))" || names["description"] == "" {
 			t.Errorf("names variable = %v", names)
 		}
+	}
+}
+
+// Every module that creates roles, of any kind, takes the path and the boundary
+// that the naming policy chose for the environment; no other module does.
+func TestRolesGetThePolicysPathAndBoundary(t *testing.T) {
+	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("prod", "production")), tableFor("dev", "prod"))
+	for env, want := range map[string]map[string]any{
+		"dev":  {"path": "/teams/dev/", "boundary": "limits-dev"},
+		"prod": {"path": "/teams/prod/", "boundary": "limits-prod"},
+	} {
+		got := parseJSON(t, files["rdk-managed/terraform/environments/"+env+".tfvars.json"])["roles"]
+		if diff := cmp.Diff(any(want), got); diff != "" {
+			t.Errorf("%s roles (-want +got):\n%s", env, diff)
+		}
+	}
+	v := parseJSON(t, files["rdk-managed/terraform/variables.tf.json"])["variable"].(map[string]any)["roles"].(map[string]any)
+	if _, has := v["default"]; has || v["type"] != "object({path=string,boundary=string})" {
+		t.Errorf("roles variable = %v", v)
+	}
+	mods := parseJSON(t, files["rdk-managed/terraform/main.tf.json"])["module"].(map[string]any)
+	fn, bucket := mods["thumbnailer"].(map[string]any), mods["photos"].(map[string]any)
+	if fn["role_path"] != "${var.roles.path}" || fn["role_boundary_name"] != "${var.roles.boundary}" {
+		t.Errorf("thumbnailer = %v", fn)
+	}
+	if _, has := bucket["role_path"]; has {
+		t.Errorf("photos creates no role: %v", bucket)
 	}
 }
 

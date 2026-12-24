@@ -62,6 +62,11 @@ echo "terraform $*" >> "$CALLS"
 for a in "$@"; do
   case "$a" in -var-file=/*) { echo "--- ${a#-var-file=}"; cat "${a#-var-file=}"; } >> "$CALLS.vars" ;; esac
 done
+if [ "$1" = "$FAKE_TF_FAIL" ]; then
+  echo "some progress"
+  cat "$FAKE_TF_STDERR" >&2
+  exit "${FAKE_TF_STATUS:-1}"
+fi
 case "$1" in
 init)
   if [ -e "$chdir/backend_override.tf.json" ]; then echo "(init saw the backend override)" >> "$CALLS"; fi ;;
@@ -288,6 +293,93 @@ const planJSON = `{
   ],
   "output_changes": {"token": {"actions": ["create"], "after": "hunter2", "after_sensitive": true}}
 }`
+
+// What terraform 1.17 prints with -no-color: two errors, the second about a
+// value and with text meant to look like a workflow command.
+const tfErrors = `╷
+│ Warning: Something old
+│ 
+│   with module.old.aws_x.y,
+╵
+╷
+│ Error: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, RequestID: 49bea9e5-5c5f-4c12-b441-d59a83702b6e, HostID: rhwJ+/9=, api error AccessDenied: 100% not allowed. Encoded authorization failure message: aGVsbG8_d29y-bGQ
+│ 
+│   with module.api.aws_iam_role.this,
+│   on modules/lambda/main.tf line 44, in resource "aws_iam_role" "this":
+│   44: resource "aws_iam_role" "this" {
+│ 
+│ the detail says hunter2
+╵
+╷
+` + "\x1b[31m│\x1b[0m \x1b[0m\x1b[1m\x1b[31mError: \x1b[0m\x1b[0m\x1b[1m" + `::error::bad` + "\r" + `::set-env name=X::y
+│ 
+╵
+╷
+│ Error: deleting IAM Role (acme-dev-api): api error AccessDenied: no identity-based policy allows the iam:DeleteRole action. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/adxm5p05vlwkf2glbwl2bvasn for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: adxm5p05vlwkf2glbwl2bvasn
+│ 
+│   with module.api.aws_iam_role.this,
+╵
+╷
+│ Error: in other words, see https://console.amazonaws-us-gov.com/iam/home#/authorization-details/75jqvhl30jwn3ms2e4fhb00xp. Authorization ID: 75jqvhl30jwn3ms2e4fhb00xp, then more
+╵
+╷
+│ Error: one wrapped. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/w4apped_id for complete details, or call
+│ the GetRequestAuthorizationDetails API with the following authorization id: w4apped_id
+╵
+╷
+│ Error: an id with more in it. Go to https://x.example/iam/home#/authorization-details/a.b_c/d+e= for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: a.b_c/d+e= and then some
+╵
+`
+
+// A failed job says what terraform said, and not only its exit code: but only the
+// first line of each error, and never as anything but the annotation's text.
+func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
+	for _, c := range []struct{ script, step, status string }{
+		{"apply.sh", "init", "1"}, {"apply.sh", "workspace", "1"}, {"apply.sh", "apply", "3"}, {"plan.sh", "init", "1"}, {"plan.sh", "plan", "2"},
+	} {
+		t.Run(c.script+" "+c.step, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.set("FAKE_TF_FAIL="+c.step, "FAKE_TF_STATUS="+c.status, "FAKE_TF_STDERR="+s.write("stderr.txt", tfErrors))
+			code, out := s.run(c.script, "dev")
+			if strconv.Itoa(code) != c.status {
+				t.Errorf("exit %d, want terraform's %s", code, c.status)
+			}
+			mustContain(t, "log", out, "some progress\n", tfErrors)
+			rest := strings.Replace(out, tfErrors, "", 1)
+			mustContain(t, "annotations", rest,
+				"::error::Terraform: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, api error AccessDenied: 100%25 not allowed. Encoded authorization failure message: (in the log) (module.api.aws_iam_role.this)\n",
+				"::error::Terraform: ::error::bad%0D::set-env name=X::y\n",
+				"::error::Terraform: deleting IAM Role (acme-dev-api): api error AccessDenied: no identity-based policy allows the iam:DeleteRole action. (module.api.aws_iam_role.this)\n",
+				"::error::Terraform: in other words, see (link in the log) Authorization ID: (in the log), then more\n",
+				"::error::Terraform: one wrapped., or call\n",
+				"::error::Terraform: an id with more in it. and then some\n")
+			if n := strings.Count(rest, "\n::"); n != 6 {
+				t.Errorf("%d annotations, want 6:\n%s", n, rest)
+			}
+			mustNotContain(t, "annotations", rest, "hunter2", "49bea9e5", "rhwJ", "aGVsbG8", "adxm5p05", "75jqvhl3", "w4apped", "a.b_c", "d+e", "Go to", "Something old", "module.old", "\r")
+		})
+	}
+	t.Run("many and long", func(t *testing.T) {
+		s := newSandbox(t, sample())
+		text := strings.Repeat("Error: "+strings.Repeat("x", 3000)+"\n", 12)
+		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr.txt", text))
+		_, out := s.run("apply.sh", "dev")
+		if n := strings.Count(out, "::error::"); n != 10 {
+			t.Errorf("%d annotations, want 10", n)
+		}
+		for line := range strings.SplitSeq(out, "\n") {
+			if strings.HasPrefix(line, "::error::") && len(line) > 1050 {
+				t.Errorf("an annotation of %d characters", len(line))
+			}
+		}
+	})
+	t.Run("none when it works", func(t *testing.T) {
+		s := newSandbox(t, sample())
+		if code, out := s.run("apply.sh", "dev"); code != 0 || strings.Contains(out, "::") {
+			t.Errorf("exit %d:\n%s", code, out)
+		}
+	})
+}
 
 func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
 	s := newSandbox(t, sample())
@@ -801,6 +893,7 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 func stackDoc(status, repositoryID, hash string, params map[string]string) string {
 	p := map[string]string{
 		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
+		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
 	for k, v := range params {
@@ -918,6 +1011,33 @@ func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
 	}
 	if n := strings.Count(out, "::warning::"); n != 3 {
 		t.Errorf("%d warnings, want 3 (profile, template, parameters):\n%s", n, out)
+	}
+}
+
+// The path is the naming policy's, and may change with it. Roles deployed for
+// another path cannot make this one's roles, so it is not a warning only.
+func TestBootstrapCheckRolePath(t *testing.T) {
+	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
+	for param, c := range map[string]struct{ was, want string }{
+		"RolePath":           {"/old/dev/", "/rdk/acme/dev/"},
+		"BoundaryPolicyName": {"old-boundary", "acme-dev-rdk-boundary"},
+	} {
+		for _, was := range []string{c.was, ""} { // "": the stack has no such parameter
+			s := checkBootstrap(t, nil)
+			s.setStack(stackDoc("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{param: was}))
+			msg := "the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 has " + param + ` "` + was + `", and this repository's Terraform uses "` + c.want + `": `
+			code, out := s.run("check-bootstrap.sh", "dev", "apply")
+			if code != 1 {
+				t.Errorf("%s %q: an apply went on (%d):\n%s", param, was, code, out)
+			}
+			mustContain(t, "apply", out, "::error::"+msg+"nothing was applied; an administrator must update the bootstrap stacks first (see "+readme+")")
+			code, out = s.run("check-bootstrap.sh", "dev", "plan")
+			if code != 0 {
+				t.Errorf("%s %q: a plan failed (%d):\n%s", param, was, code, out)
+			}
+			mustContain(t, "plan", out, "::warning::"+msg+"an apply that creates or changes an IAM role will fail until")
+			mustNotContain(t, "plan", out, "::error::")
+		}
 	}
 }
 

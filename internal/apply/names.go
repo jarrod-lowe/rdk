@@ -3,6 +3,7 @@ package apply
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -122,6 +123,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 	namer := policy.NewNamer()
 	var answers []answered
 	suffixes := map[suffixKey]string{}
+	paths := map[string]string{} // environment to its IAM role path
 	for _, env := range envs {
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
@@ -160,6 +162,10 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 					internal(d.File, "naming policy returned %q for the %s of %q in environment %q, which breaks its shape: %v", name, need.Label, d.Name, env.Name, err)
 					continue
 				}
+				if prefix := bootstrap.NamePrefix(project, env.Name, need.Shape.Style); !strings.HasPrefix(name, prefix) {
+					internal(d.File, "naming policy returned %q for the %s of %q in environment %q, which does not begin with %q; the deployment's permissions cover no other name", name, need.Label, d.Name, env.Name, prefix)
+					continue
+				}
 				answers = append(answers, answered{req, name})
 				table.Set(env.Name, d.Name, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
 			}
@@ -168,8 +174,56 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 		// every resource: a user resource that happens to be named like one
 		// (rdk-plan, in the right environment) is found as the clash it is.
 		answers = append(answers, nameBootstrap(namer, project, env, files[bootstrap.Resource], &table, &ds, internal)...)
+		roleFile := files[bootstrap.Resource]
+		p, err := namer.RolePath(project, pathEnvironment(env))
+		if err != nil {
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeNameNotPossible, File: roleFile, Field: "name",
+				Summary: fmt.Sprintf("environment %q: cannot make the IAM path of the roles rdk deploys: %v", env.Name, err),
+				Hint:    "shorten or correct the project name or the environment name"})
+			continue
+		}
+		if err := checkRolePath(namer, project, env, p); err != nil {
+			internal(roleFile, "naming policy returned a bad IAM role path for environment %q: %v", env.Name, err)
+			continue
+		}
+		for _, other := range slices.Sorted(maps.Keys(paths)) {
+			if naming.RolePathsOverlap(p, paths[other]) {
+				internal(roleFile, "naming policy returned the IAM role path %q for environment %q and %q for environment %q; one holds the other, so one environment's deployment could reach the other's roles", paths[other], other, p, env.Name)
+			}
+		}
+		paths[env.Name] = p
+		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputRolePath, Label: "path of the roles it deploys", Name: p, Order: rolePathOrder})
 	}
 	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers, suffixes: suffixes}
+}
+
+// rolePathOrder lists the path after every one of bootstrap.Needs.
+const rolePathOrder = 100
+
+// pathEnvironment is what the policy is told of an environment when it decides a
+// role path: the path is a function of the definitions, and the account and
+// region are a deployment's.
+func pathEnvironment(env naming.Environment) naming.Environment {
+	return naming.Environment{Name: env.Name, Type: env.Type}
+}
+
+// checkRolePath holds the policy's answer to what the deployment's permissions
+// need of it. rdk cannot see the other projects that share an account, so it
+// asks the policy about one that is not there: a policy whose path does not tell
+// projects apart is refused. That is a probe, not a proof, and says nothing
+// about a repository that uses another policy.
+func checkRolePath(namer naming.Namer, project string, env naming.Environment, p string) error {
+	if err := naming.CheckRolePath(p); err != nil {
+		return err
+	}
+	other := "rdk-probe"
+	if project == other {
+		other = "rdk-probe-2"
+	}
+	if q, err := namer.RolePath(other, pathEnvironment(env)); err == nil && naming.RolePathsOverlap(p, q) {
+		return fmt.Errorf("path %q for project %q and %q for another project overlap, so two projects in one account could reach each other's roles", p, project, q)
+	}
+	return nil
 }
 
 // request is the policy's question for one need. A need with a Suffix asks for

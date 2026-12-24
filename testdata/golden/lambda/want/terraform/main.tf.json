@@ -29,7 +29,9 @@
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 256,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
       "source": "./modules/lambda",
       "timeout_seconds": 30,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

@@ -175,11 +175,15 @@ A bucket name ending ` + "`-{account}-{region}-an`" + ` is reserved by S3 for th
 - dev
   - plan role: ` + "`demo-dev-rdk-plan`" + `
   - apply role: ` + "`demo-dev-rdk-apply`" + `
+  - permissions boundary: ` + "`limits-dev`" + `
   - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
+  - path of the roles it deploys: ` + "`/teams/dev/`" + `
 - stage
   - plan role: ` + "`demo-stage-rdk-plan`" + `
   - apply role: ` + "`demo-stage-rdk-apply`" + `
+  - permissions boundary: ` + "`limits-stage`" + `
   - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
+  - path of the roles it deploys: ` + "`/teams/stage/`" + `
 
 ### thumbnailer
 
@@ -228,10 +232,12 @@ again.
 
 Everything rdk deploys carries the tags ` + "`rdk:project`" + ` and ` + "`rdk:environment`" + `.
 The apply role can create only what carries them, and change or delete only what
-already does. These limits stop mistakes, not deliberate misuse: the role can
-give a role it creates more power than it has itself. Both roles can read every
-bucket in the account, including other projects' state. Each account's README
-has the details.
+already does. Every role it creates is in one IAM path and carries a permissions
+boundary, both chosen by the naming policy (see Physical names), so it cannot
+create a role that may do more than this environment needs. That is not a
+complete wall around this repository: each account's README says what the limits
+do not cover, such as both roles reading every bucket in the account, including
+other projects' state.
 
 ## Pipeline
 
@@ -250,8 +256,10 @@ apply also fails, before Terraform runs, when the roles are older than this
 repository needs; a plan warns that it will. Anything else out of
 date (an older state profile, or a roles stack deployed from another template or
 other parameters than this repository holds) only warns, as an annotation on the
-run. The pipeline never upgrades them; someone with administrator access updates
-them, by any of the ways in the account's README, before the change that needs
+run. The exceptions are the IAM path and the permissions boundary of the roles
+that Terraform creates: when the stack has others than this repository, an apply
+fails too. The pipeline never upgrades the stacks; someone with administrator
+access updates them, by any of the ways in the account's README, before the change that needs
 them is merged.
 
 A pull request's run uses the actions on the pull request's own branch, so a
@@ -338,7 +346,9 @@ number), ` + "`RDK_ACCOUNT_NAME`" + ` and ` + "`RDK_REGION`" + `, and the job's 
 are active: the plan role's, which is read-only, in ` + "`pre-plan`" + `; the apply
 role's in ` + "`pre-apply`" + ` and ` + "`post-apply`" + `. That one can also change this project's
 and environment's own Lambda functions, log groups, buckets and roles, and
-nothing else: a hook that writes, say, an SSM parameter gets ` + "`AccessDenied`" + `.
+nothing else: a hook that writes, say, an SSM parameter gets ` + "`AccessDenied`" + `. So
+does one that creates a role without the environment's IAM path, permissions
+boundary and tags.
 
 Hooks are trusted code that runs with the deploy role's credentials: anyone who
 can change a hook can do whatever that role can do. Review changes to
@@ -347,7 +357,11 @@ can change a hook can do whatever that role can do. Review changes to
 ## Deploying by hand
 
 The pipeline above is the way to deploy. To deploy an environment yourself
-instead, work from ` + "`rdk-managed/terraform`" + `, after building any Lambdas as above. Use
+instead, work from ` + "`rdk-managed/terraform`" + `, after building any Lambdas as above,
+with the Go version in ` + "`go.mod`" + ` (its ` + "`toolchain`" + ` line, if it has one; ` + "`go version`" + `
+shows yours). The pipeline builds with that one, and another makes a different
+zip, so Terraform would update every function though its code is the same, and
+the next pipeline run would do it again. Use
 credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap

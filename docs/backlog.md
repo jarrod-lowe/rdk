@@ -28,7 +28,7 @@ bucket's room for a name.
 
 ## Narrow the GitHub deploy roles to what each repo uses
 
-**Why.** The apply role is held to its own tagged resources (DD-21), but has
+**Why.** The apply role is held to its own tagged resources (DD-21, DD-22), but has
 every Lambda, CloudWatch Logs and S3 action on them, the same for every
 repository, and both roles read the whole account (`ReadOnlyAccess`). rdk knows
 which kinds a repo uses, so it could generate roles that allow only the actions
@@ -41,7 +41,9 @@ rdk does not model. That second part belongs with generic Terraform support
 the narrowing lands in the same PR as generic Terraform support, so the escape
 hatch is never blocked by a role that cannot deploy it.
 
-**What it touches.** The roles stack's template (bootstrap is CloudFormation);
+**What it touches.** The roles stack's template (bootstrap is CloudFormation),
+the permissions boundary in it included, which likewise allows what any kind
+could need;
 an action list per kind kept beside each kind's module; a definition field for
 extra permissions (validated, and shown in the README, since it widens the
 deploy role); and re-bootstrap when a repo starts using a new kind or adds
@@ -50,35 +52,42 @@ rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for th
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
 
-## An IAM path and a permissions boundary for rdk's roles
+## Managed policies for the apply role, when its inline ones are full
 
-**Why.** The apply role can create only tagged roles with this environment's
-names (DD-21), but it can give one any permissions, more than it has itself, and
-act through a Lambda that uses it. So its limits stop mistakes, not deliberate
-misuse. A permissions boundary that every such role must carry would close that.
-An IAM path, `/rdk/<project>/<env>/`, would also separate names that overlap: the
-prefix `acme-dev-*` matches the roles of a project named `acme-dev`, which today
-only tags tell apart, and nothing does for `iam:PassRole`.
+**Why.** A role's inline policies may have 10,240 characters. The apply role's have
+about 3,600, or 4,750 at the longest. A kind adds about 100, or some 800 if its
+service does not count a new resource's tags. A test fails as they grow.
 
-**What it touches.** The roles stack's template (the boundary policy, and its
-conditions on the apply role; a new `RolesVersion`); the naming policy (the
-boundary's name); the Lambda module's role. A role's path cannot be changed, so
-this **replaces every execution role** already deployed. A connection type that
-grants more must add to the boundary. If it leaves out `logs:CreateLogGroup`, it
-probably prevents the next entry's problem too.
+**What it touches.** The roles stack: services move to customer managed policies
+(6,144 characters each), which `guard-rdk` must stop the apply role from changing,
+as it does the boundary. The sums are in
+`docs/superpowers/specs/2026-12-25-execution-role-boundary-design.md`.
+
+## Resource name prefixes from the naming policy
+
+**Why.** The naming policy decides every name, and the IAM path of roles, but the
+permissions in the roles stack are written for the default policy's prefixes:
+`<project>-<env>-` for functions, buckets and roles, and `/<project>/<env>/` for
+log groups. So `rdk apply` refuses a policy whose names do not begin with them
+(`internal`), and such a policy cannot be used at all.
+
+**What it touches.** The naming policy (it would answer with a prefix, as it does
+with `RolePath`, and rdk would check it the same way: long enough to mean
+something, and not overlapping another environment's);
+`bootstrap.NamePrefix`; the roles stack (parameters in place of the text, and
+`RolesVersion`); the bootstrap check, which must stop an apply when they differ.
 
 ## A destroyed Lambda's log group can come back
 
 **Why.** After `terraform destroy` of a recently used Lambda, its log group
-reappeared with no retention, so it is kept, and paid for, for ever. Probably
-late log delivery while the execution role could still create log groups
-(`AWSLambdaBasicExecutionRole` allows it); this is unconfirmed.
+reappeared, once, with no retention, so it was kept, and paid for, for ever.
+Probably late log delivery while the execution role could still create log
+groups; this is unconfirmed. The permissions boundary (DD-22) no longer lets the
+role create one. In that change's live test no log group had come back after more
+than 30 minutes, which fits but proves nothing, as it was only ever seen once.
 
-**What it touches.** The Lambda's role: without `logs:CreateLogGroup` it cannot
-happen that way. Nothing has changed that yet. The permissions boundary above
-would, and so would an inline policy in place of the managed one. To confirm the
-cause, invoke a Lambda repeatedly, destroy it at once, and look for its log group
-an hour later, with and without the permission.
+**What is left.** Nothing to build. Remove this entry if no log group has come
+back after some months of use; if one does, the cause is something else.
 
 ## Deployment data: what is left
 

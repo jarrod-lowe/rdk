@@ -61,6 +61,10 @@ type Environment struct {
 	// PlanRole and ApplyRole are the names the naming policy gave the roles,
 	// which the scripts hold the deployment's ARNs and parameters to.
 	PlanRole, ApplyRole string
+	// RolePath is the IAM path of the roles the generated Terraform creates, and
+	// Boundary their permissions boundary. The scripts hold the deployment's
+	// parameters to them, and the bootstrap check the deployed stack's.
+	RolePath, Boundary string
 }
 
 // Spec is everything Add needs, as plain values.
@@ -134,6 +138,10 @@ type environmentJSON struct {
 	// PlanRole and ApplyRole are the only roles a job may assume.
 	PlanRole  string `json:"plan_role"`
 	ApplyRole string `json:"apply_role"`
+	// RolePath and RoleBoundary are what the roles stack must have been deployed
+	// with for the apply role to be able to create the modules' roles.
+	RolePath     string `json:"role_path"`
+	RoleBoundary string `json:"role_boundary"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -156,7 +164,7 @@ func environmentsDoc(spec Spec) (document, error) {
 		doc.Environments = append(doc.Environments, environmentJSON{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesVersion: e.RolesVersion,
-			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary,
 		})
 	}
 	return doc, nil

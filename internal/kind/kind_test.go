@@ -1,7 +1,10 @@
 package kind
 
 import (
+	"io/fs"
+	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -156,5 +159,55 @@ func TestOnlyLambdaAndBucketAreNamed(t *testing.T) {
 		if want := k.Name() == "lambda" || k.Name() == "s3-bucket"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
+	}
+}
+
+// The apply role may create a role only in the environment's path and with its
+// permissions boundary, so every role in every kind's module has both, from the
+// inputs the spine fills. A kind that gains a role and forgets would be refused
+// by AWS, part of the way through a deploy.
+func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
+	role := regexp.MustCompile(`(?ms)^resource "aws_iam_role" "[^"]*" \{\n(.*?)^\}`)
+	found := 0
+	for _, k := range All() {
+		r, ok := k.(Resource)
+		if !ok {
+			continue
+		}
+		var text strings.Builder
+		if err := fs.WalkDir(r.ModuleFS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := fs.ReadFile(r.ModuleFS(), p)
+			text.Write(b)
+			text.WriteString("\n")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		roles := role.FindAllStringSubmatch(text.String(), -1)
+		if n := strings.Count(text.String(), `"aws_iam_role"`); n != len(roles) {
+			t.Errorf("%s: %d mentions of aws_iam_role and %d resources this test can read", k.Name(), n, len(roles))
+		}
+		if _, creates := k.(RoleCreator); creates != (len(roles) > 0) {
+			t.Errorf("%s: RoleCreator is %v, and its module has %d roles", k.Name(), creates, len(roles))
+		}
+		for _, m := range roles {
+			found++
+			if !regexp.MustCompile(`(?m)^  path +?= var\.role_path$`).MatchString(m[1]) || !regexp.MustCompile(`(?m)^  permissions_boundary += .*:policy/\$\{var\.role_boundary_name\}"$`).MatchString(m[1]) {
+				t.Errorf("%s has a role without the path or the boundary:\n%s", k.Name(), m[0])
+			}
+		}
+		// Roles made some other way would escape the check above, and users,
+		// groups and policies are nothing the apply role may create.
+		for _, other := range []string{"aws_iam_user", "aws_iam_group", "aws_iam_policy\"", "aws_iam_instance_profile", "aws_iam_service_linked_role"} {
+			if strings.Contains(text.String(), `resource "`+other) {
+				t.Errorf("%s creates an %s, which the apply role may not", k.Name(), strings.Trim(other, `"`))
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no kind's module has a role, so this tested nothing")
 	}
 }

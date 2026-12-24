@@ -124,6 +124,9 @@ type Namer interface {
     // Clashes is called once, after every request, and reports every pair of
     // equal names in one namespace, sorted, naming both requests.
     Clashes() []Clash
+    // RolePath is the IAM path of every role that rdk's Terraform creates in
+    // the environment (added 2026-12-24; see "The path of IAM roles").
+    RolePath(project string, env Environment) (string, error)
 }
 
 type Policy interface {
@@ -201,6 +204,9 @@ A qualifier, when given, is appended: `-<qualifier>` for Flat, `/<qualifier>`
 for Path. The default policy ignores the namespace when building names, and
 uses environment type and region not at all.
 
+The path of an environment's IAM roles is `/rdk/<project>/<env>/`, for example
+`/rdk/acme/prod/`.
+
 The account id is added for global names because the project, environment and
 resource names are only unique within this repo, while no one else can own
 resources in this account. A future provider's environments will carry their
@@ -231,6 +237,34 @@ What this means for logical name lengths under the default policy:
 
 These are worst cases. rdk asks with the real project and environment names, so
 most repos have more room.
+
+### The path of IAM roles
+
+**Added 2026-12-24, by the user's decision** (DD-22;
+`2026-12-25-execution-role-boundary-design.md`). The IAM path of every role that
+rdk's Terraform creates, for any kind, is the policy's to decide, like a physical
+name. Nothing else in rdk builds one. The plan and apply roles are not in it.
+
+It is a method of its own and not a name request, because it belongs to an
+environment and not to a resource, and because permissions are built on it: what
+matters is not that two paths differ but that neither holds the other. The policy
+is told the project and the environment's name and type. It is not told the
+account or region, as the path is the same in every deployment.
+
+rdk checks the answer. It must begin and end with `/`, be at most 128 characters,
+have only letters, digits and `+=,.@_-` between slashes, not be `/`, and not be
+under a path that AWS keeps. No environment's path may be, or begin, another's.
+rdk also asks for another project's path, and refuses a policy that gives an
+overlapping one. It cannot see the real projects that share an account. A bad
+answer is an `internal` error, since the policy is at fault; a policy that
+returns an error gives `name-not-possible`.
+
+rdk also checks that each deployed resource's name begins with
+`<project>-<env>-` (`/<project>/<env>/` for a Path name), because the roles
+stack's permissions are written for those (`docs/backlog.md`).
+
+The permissions boundary of those roles is an ordinary name request (Flat, 1–128,
+namespace `aws/iam-policy/<account>`).
 
 With no environments, no names are requested, and the `no-environments`
 warning says nothing can be deployed yet.

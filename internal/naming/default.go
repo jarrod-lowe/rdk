@@ -13,6 +13,8 @@ import (
 //	Path:         /<project>/<env>/<resource>
 //	Path, global: /<project>/<env>/<resource>/{account}
 //
+// The IAM path of an environment's roles is /rdk/<project>/<env>/ (RolePath).
+//
 // A qualifier is appended after all of those (-<qualifier> or /<qualifier>),
 // so the account always sits next to the resource and the qualifier is last.
 // The namespace, environment type and region play no part in the name.
@@ -78,6 +80,19 @@ func (n *defaultNamer) Name(req NameRequest) (string, error) {
 	}
 	n.tracker.Add(req, name)
 	return name, nil
+}
+
+// RolePath is /rdk/<project>/<env>/. Neither part can hold a slash, so no two
+// projects or environments have paths of which one begins with the other, as
+// the names joined with dashes can.
+func (n *defaultNamer) RolePath(project string, env Environment) (string, error) {
+	if err := checkPart("project", project); err != nil {
+		return "", err
+	}
+	if err := checkPart("environment name", env.Name); err != nil {
+		return "", err
+	}
+	return "/rdk/" + project + "/" + env.Name + "/", nil
 }
 
 // checkPart rejects a part that is empty or outside the Flat grammar, naming
