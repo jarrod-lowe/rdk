@@ -225,7 +225,7 @@ func TestIdMismatchFails(t *testing.T) {
 }
 
 func TestMalformedDeploymentFails(t *testing.T) {
-	for name, body := range map[string]string{"not JSON": "{", "no ids": `{"environments": {}}`, "an id that is a number": `{"repository_id": 1508062318, "owner_id": "41766555", "environments": {}}`} {
+	for name, body := range map[string]string{"not JSON": "{", "no ids": `{"environments": {}}`, "empty ids, as a deployment with none generates": `{"repository": "Acme-Org/acme", "repository_id": "", "owner_id": "", "state_profile": "standard@1", "environments": {}}`, "an id that is a number": `{"repository_id": 1508062318, "owner_id": "41766555", "environments": {}}`} {
 		t.Run(name, func(t *testing.T) {
 			s := newSandbox(t, sample())
 			s.write("rdk-managed/deployments/github.com/Acme-Org/acme.json", body)

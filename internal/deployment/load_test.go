@@ -114,7 +114,6 @@ func TestLoadRejectsBadPathsNamingTheFile(t *testing.T) {
 
 func TestLoadFieldRules(t *testing.T) {
 	cases := []struct{ name, body, code, field string }{
-		{"missing github", "aws: {}\n", diag.CodeMissingField, "github"},
 		{"missing repository_id", "github: {owner_id: \"2\"}\n", diag.CodeMissingField, "github.repository_id"},
 		{"missing owner_id", "github: {repository_id: \"2\"}\n", diag.CodeMissingField, "github.owner_id"},
 		{"unquoted id", "github: {repository_id: 15, owner_id: \"2\"}\n", diag.CodeNumberNotString, "github.repository_id"},
@@ -247,5 +246,18 @@ func TestLoadWarnsOfMachineAndEditorFilesInsteadOfRefusingThem(t *testing.T) {
 	_, _, err = Load(memWith(t, map[string]string{"github.com/acme/notes.txt": "x"}), dir)
 	if d := diagOf(t, err); d.Code != diag.CodeDeploymentPathBad {
 		t.Errorf("notes.txt: %v", err)
+	}
+}
+
+// The github block is optional: a file that lists no account or environment
+// needs no ids (Check asks for them once it does). A block that is there is
+// complete.
+func TestLoadAcceptsAFileWithoutTheGitHubBlock(t *testing.T) {
+	files, _, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": "aws:\n  accounts: {}\nenvironments: {}\n"}), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := files[0]; f.RepositoryID != "" || f.OwnerID != "" {
+		t.Errorf("ids = %q / %q, want none", f.RepositoryID, f.OwnerID)
 	}
 }

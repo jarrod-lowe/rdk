@@ -242,3 +242,19 @@ func TestBuildWritesNoDeploymentJSONWithoutADeployment(t *testing.T) {
 		t.Error("the bootstrap files are not written without a deployment")
 	}
 }
+
+// A deployment with no ids lists nothing to deploy (apply refuses one that
+// does), so it builds: its JSON holds no ids, which every consumer refuses.
+func TestBuildAcceptsADeploymentWithoutIDsAndNoEnvironments(t *testing.T) {
+	defs := []parse.Definition{{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}}}
+	dep := demoDeployment(map[string]deployment.DeployedEnvironment{})
+	dep.RepositoryID, dep.OwnerID = "", ""
+	files := buildFilesFor(t, defs, []deployment.Deployment{dep}, tableFor())
+	got, ok := files["rdk-managed/deployments/github.com/Fork-Org/demo-fork.json"]
+	if !ok {
+		t.Fatalf("no deployment JSON in %v", slices.Sorted(mapKeys(files)))
+	}
+	if !strings.Contains(got, `"repository_id": ""`) || !strings.Contains(got, `"owner_id": ""`) {
+		t.Errorf("JSON:\n%s", got)
+	}
+}

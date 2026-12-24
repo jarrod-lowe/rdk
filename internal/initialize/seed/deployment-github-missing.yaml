@@ -2,7 +2,8 @@
 # (gh missing, not signed in, or no access). Find them with:
 #   gh api repos/@REPO_PATH@ --jq .id
 #   gh api repos/@REPO_PATH@ --jq .owner.id
-# then uncomment this, keeping the quotes. Until then rdk apply refuses this file.
+# then uncomment this, keeping the quotes. Until then rdk apply accepts this file only while it lists
+# no account and no environment: the ids are needed as soon as it lists one.
 # github:
 #   repository_id: "..."
 #   owner_id: "..."

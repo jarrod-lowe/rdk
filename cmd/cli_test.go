@@ -1882,3 +1882,56 @@ func TestInitLambdaApplyThenTheSuggestedCommandsBuild(t *testing.T) {
 		}
 	}
 }
+
+// After rdk init without gh, the deployment file has no ids. That is fine for
+// a project with no environments (the old rule: ids were needed once an
+// environment existed), and the ids are asked for the moment one is added.
+func TestApplyAfterInitWithoutIDsNeedsThemOnlyOnceThereIsAnEnvironment(t *testing.T) {
+	fakeGH(t, "exit 1")
+	dir := initRepoWithOrigin(t, "https://github.com/acme-org/acme")
+	if _, err := run(t, dir, "init"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rdk", "config.yaml"), []byte("kind: config\nname: demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, dir, "apply"); err != nil {
+		t.Fatalf("apply with no environments: %v\n%s", err, out)
+	}
+
+	depPath := filepath.Join(dir, "rdk/deployments/github.com/acme-org/acme.yaml")
+	dep, err := os.ReadFile(depPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rdk", "dev.yaml"),
+		[]byte("kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withEnv := strings.Replace(string(dep), "accounts: {}", "accounts:\n    workloads-dev: \"111111111111\"", 1)
+	withEnv = strings.Replace(withEnv, "environments: {}", "environments:\n  dev:\n    region: ap-southeast-2", 1)
+	if err := os.WriteFile(depPath, []byte(withEnv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, dir, "apply")
+	if err == nil {
+		t.Fatalf("apply with an environment and no ids succeeded:\n%s", out)
+	}
+	for _, want := range []string{"needs github.repository_id and github.owner_id", "immutable OIDC", "gh api repos/acme-org/acme --jq .id", "gh api repos/acme-org/acme --jq .owner.id", "rdk/deployments/github.com/acme-org/acme.yaml"} {
+		if !strings.Contains(out+err.Error(), want) {
+			t.Errorf("output lacks %q:\n%s%v", want, out, err)
+		}
+	}
+
+	// With the ids uncommented, it applies.
+	withIDs := strings.Replace(withEnv, "# github:\n#   repository_id: \"...\"\n#   owner_id: \"...\"", "github:\n  repository_id: \"1\"\n  owner_id: \"2\"", 1)
+	if withIDs == withEnv {
+		t.Fatalf("the seeded file has no commented github block:\n%s", withEnv)
+	}
+	if err := os.WriteFile(depPath, []byte(withIDs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, dir, "apply"); err != nil {
+		t.Fatalf("apply with the ids: %v\n%s", err, out)
+	}
+}

@@ -778,9 +778,11 @@ func TestInitSeedsTheDeploymentFileWithoutIDsWhenTheLookupFails(t *testing.T) {
 					t.Errorf("the file holds %q:\n%s", not, got)
 				}
 			}
-			// With no ids the file is not yet usable, and says so by failing to load.
-			if _, _, err := deployment.Load(newStore(t, dir), "rdk/deployments"); err == nil {
-				t.Error("a file without ids loaded")
+			// It loads without ids; apply asks for them once the file lists
+			// an account or an environment (deployment.Check).
+			files, _, err := deployment.Load(newStore(t, dir), "rdk/deployments")
+			if err != nil || len(files) != 1 || files[0].RepositoryID != "" {
+				t.Errorf("a file without ids: %v, %v", files, err)
 			}
 		})
 	}

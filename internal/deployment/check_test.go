@@ -15,8 +15,9 @@ var checkView = View{Environments: []ViewEnvironment{
 
 func checkFile() File {
 	return File{
-		Path: Path{"github.com", "acme", "app"},
-		File: "rdk/deployments/github.com/acme/app.yaml",
+		Path:         Path{"github.com", "acme", "app"},
+		File:         "rdk/deployments/github.com/acme/app.yaml",
+		RepositoryID: "1508062318", OwnerID: "41766555",
 		Accounts: map[string]string{
 			"workloads-dev": "111111111111", "workloads-prod": "111111111112",
 		},
@@ -95,7 +96,7 @@ func TestCheckSharedAccounts(t *testing.T) {
 	view := View{Environments: []ViewEnvironment{
 		{Name: "dev", Account: "shared"}, {Name: "stage", Account: "shared"}, {Name: "prod", Account: "other"},
 	}}
-	f := File{Path: Path{"github.com", "a", "b"}, File: "f",
+	f := File{Path: Path{"github.com", "a", "b"}, File: "f", RepositoryID: "1", OwnerID: "2",
 		Accounts:     map[string]string{"shared": "111111111111", "other": "111111111111"},
 		Environments: map[string]Environment{"dev": {}, "stage": {}, "prod": {}}}
 	if got := Check(f, view); len(got) != 0 {
@@ -128,5 +129,59 @@ func TestCheckDoesNotChangeItsInputs(t *testing.T) {
 	Check(f, checkView)
 	if !reflect.DeepEqual(f, before) {
 		t.Error("Check changed the file")
+	}
+}
+
+// GitHub's ids are needed once the file lists an account or an environment;
+// a file with neither needs none.
+func TestCheckNeedsTheIDsOnceTheFileListsAnythingToDeploy(t *testing.T) {
+	withIDs := func(f File) File { f.RepositoryID, f.OwnerID = "1508062318", "41766555"; return f }
+	empty := File{Path: Path{"github.com", "Acme-Org", "acme"}, File: "rdk/deployments/github.com/Acme-Org/acme.yaml",
+		Accounts: map[string]string{}, Environments: map[string]Environment{}}
+	if got := Check(empty, View{}); len(got) != 0 {
+		t.Errorf("an empty file without ids: %v", codes(got))
+	}
+	for name, mutate := range map[string]func(*File){
+		"an environment": func(f *File) { f.Environments["dev"] = Environment{Region: "ap-southeast-2"} },
+		"an account":     func(f *File) { f.Accounts["workloads-dev"] = "111111111111" },
+	} {
+		f := empty
+		f.Accounts, f.Environments = map[string]string{}, map[string]Environment{}
+		mutate(&f)
+		var ids []diag.Diagnostic
+		for _, d := range Check(f, View{Environments: []ViewEnvironment{{Name: "dev", Account: "workloads-dev"}}}) {
+			if d.Code == diag.CodeDeploymentIDsMissing {
+				ids = append(ids, d)
+			}
+		}
+		if len(ids) != 1 {
+			t.Fatalf("%s: ids-missing diagnostics = %v", name, ids)
+		}
+		d := ids[0]
+		if d.File != f.File || d.Field != "github" {
+			t.Errorf("%s: file/field = %q/%q", name, d.File, d.Field)
+		}
+		for _, want := range []string{"immutable", "OIDC", "gh api repos/Acme-Org/acme --jq .id", "gh api repos/Acme-Org/acme --jq .owner.id", f.File} {
+			if !strings.Contains(d.Summary+" "+d.Hint, want) {
+				t.Errorf("%s: message lacks %q:\n%s\n%s", name, want, d.Summary, d.Hint)
+			}
+		}
+		// With the ids, nothing is said.
+		for _, d := range Check(withIDs(f), View{Environments: []ViewEnvironment{{Name: "dev", Account: "workloads-dev"}}}) {
+			if d.Code == diag.CodeDeploymentIDsMissing {
+				t.Errorf("%s: with ids: %v", name, d)
+			}
+		}
+	}
+	// One id is not both.
+	f := empty
+	f.Environments = map[string]Environment{"dev": {Region: "ap-southeast-2"}}
+	f.RepositoryID = "1"
+	found := false
+	for _, d := range Check(f, View{}) {
+		found = found || d.Code == diag.CodeDeploymentIDsMissing
+	}
+	if !found {
+		t.Error("only the repository id was given, and nothing was said")
 	}
 }

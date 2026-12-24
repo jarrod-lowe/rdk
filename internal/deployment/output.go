@@ -74,8 +74,13 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		Project: project, Repository: d.Path.Repository(), RepositoryID: d.RepositoryID,
 		RepositoryOwnerID: d.OwnerID, StatePrefix: d.StatePrefix, Profile: d.StateProfile,
 	}
-	if err := bootstrap.CheckDeployment(spec); err != nil {
-		return Output{}, fmt.Errorf("deployment %s: %w", d.Path, err)
+	// A deployment with no ids lists nothing to deploy (rdk apply refuses one
+	// that does), so its roles need no trust policy. Its JSON then holds empty
+	// ids, which the pipeline and the scripts refuse where they need them.
+	if d.RepositoryID != "" || d.OwnerID != "" || len(d.Environments) > 0 {
+		if err := bootstrap.CheckDeployment(spec); err != nil {
+			return Output{}, fmt.Errorf("deployment %s: %w", d.Path, err)
+		}
 	}
 	for envName, e := range d.Environments {
 		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}}

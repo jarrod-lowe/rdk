@@ -141,7 +141,7 @@ func loadFile(store repofs.Store, full string, p Path) (File, error) {
 			Code:    diag.CodeEmptyFile,
 			File:    full,
 			Summary: "file is empty",
-			Hint:    "every deployment file has a github section with repository_id and owner_id",
+			Hint:    "a deployment file lists its github ids, aws accounts and environments",
 		})
 	}
 	attrs, err := parse.ValidateDocument(full, "a deployment file", Schema().Fields, doc)

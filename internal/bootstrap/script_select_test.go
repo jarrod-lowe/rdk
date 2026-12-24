@@ -122,6 +122,7 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 		"a malformed repository":    {func(d map[string]any) { d["repository"] = "Acme-Org/ac me" }, "has a missing or malformed repository"},
 		"a trailing newline in an id (refused with the control characters)": {func(d map[string]any) { d["repository_id"] = "1508062318\n" }, "has a control character"},
 		"a non-numeric owner id":                         {func(d map[string]any) { d["owner_id"] = "4x" }, "has a missing or malformed owner_id"},
+		"empty ids, as a deployment with none generates": {func(d map[string]any) { d["repository_id"] = ""; d["owner_id"] = "" }, "has a missing or malformed repository_id"},
 		"no owner id":                                    {func(d map[string]any) { delete(d, "owner_id") }, "has a missing or malformed owner_id"},
 		"a bad state prefix":                             {func(d map[string]any) { d["state_prefix"] = "Rdk State" }, "has a missing or malformed state_prefix"},
 		"a bad state profile":                            {func(d map[string]any) { d["state_profile"] = "standard" }, "has a missing or malformed state_profile"},

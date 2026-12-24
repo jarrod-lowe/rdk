@@ -110,6 +110,7 @@ const (
 	CodeDeploymentEnvironmentMissing = "deployment-environment-missing"
 	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
 	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
+	CodeDeploymentIDsMissing         = "deployment-ids-missing"
 	CodeFieldMoved                   = "field-moved"
 )
 
@@ -146,7 +147,7 @@ var all = []string{
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
-	CodeDeploymentMissingForOrigin, CodeFieldMoved,
+	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

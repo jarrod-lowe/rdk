@@ -34,6 +34,9 @@ func Check(f File, v View) []diag.Diagnostic {
 		defined[e.Name] = true
 	}
 	var out []diag.Diagnostic
+	if (len(f.Accounts) > 0 || len(f.Environments) > 0) && (f.RepositoryID == "" || f.OwnerID == "") {
+		out = append(out, idsMissing(f))
+	}
 	for _, name := range sortedKeys(used) {
 		if _, ok := f.Accounts[name]; !ok {
 			out = append(out, diag.Diagnostic{
@@ -79,6 +82,23 @@ func Check(f File, v View) []diag.Diagnostic {
 		}
 	}
 	return out
+}
+
+// idsMissing is the diagnostic for a file that lists an account or an
+// environment but not both of GitHub's ids. The ids are needed then because
+// the deployment roles trust GitHub's immutable OIDC subjects, which name the
+// repository and its owner by id, so a renamed or recreated repository cannot
+// take over a name. A file that lists nothing to deploy needs none.
+func idsMissing(f File) diag.Diagnostic {
+	repo := f.Path.Repository()
+	return diag.Diagnostic{
+		Code:  diag.CodeDeploymentIDsMissing,
+		File:  f.File,
+		Field: "github",
+		Summary: "this file lists an account or an environment, so it needs github.repository_id and github.owner_id: " +
+			"the deployment roles trust GitHub's immutable OIDC subjects, which name the repository and its owner by id",
+		Hint: fmt.Sprintf("look them up with `gh api repos/%[1]s --jq .id` and `gh api repos/%[1]s --jq .owner.id`, and add them, in quotes, to %[2]s as github: {repository_id: \"...\", owner_id: \"...\"}", repo, f.File),
+	}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

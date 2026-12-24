@@ -32,8 +32,8 @@ func Schema() schema.Kind {
 		Name:        "deployment",
 		Description: "Where one deployment of the shared definitions runs: the repository's ids, the AWS account numbers, each environment's region and reviewers, and the state bucket's prefix. One file per repository, at rdk/deployments/<host>/<owner>/<repo>.yaml; the path says which repository, so the file does not repeat it.",
 		Fields: []schema.Field{
-			{Name: "github", Type: schema.ObjectType, Required: true,
-				Description: "The repository's GitHub ids, which its immutable OIDC subjects name. rdk init fills them in when it can.",
+			{Name: "github", Type: schema.ObjectType,
+				Description: "The repository's GitHub ids, which its immutable OIDC subjects name. rdk init fills them in when it can. Needed as soon as the file lists an account or an environment (rdk apply refuses it otherwise); a file with neither may leave the block out. When given, both ids are required.",
 				Example:     `{ repository_id: "1508062318", owner_id: "41766555" }`,
 				Fields: []schema.Field{
 					{Name: "repository_id", Type: schema.StringType, Required: true, RejectNumber: true,

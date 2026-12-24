@@ -97,7 +97,7 @@ func TestADeploymentFileThatDoesNotMatchTheDefinitionsIsRefusedByName(t *testing
 		"environment missing":   {depFile(good, map[string]string{"dev": sydney}, ""), diag.CodeDeploymentEnvironmentMissing, []string{"prod", "region"}},
 		"environment unknown":   {depFile(good, map[string]string{"dev": sydney, "prod": "region: us-east-1, reviewers: [a]", "qa": sydney}, ""), diag.CodeDeploymentEnvironmentUnknown, []string{"qa"}},
 		"unknown field":         {depFile(good, envs, "") + "regoin: x\n", diag.CodeUnknownField, []string{"regoin"}},
-		"ids missing":           {strings.Replace(depFile(good, envs, ""), "github:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\n", "", 1), diag.CodeMissingField, []string{"github"}},
+		"ids missing":           {strings.Replace(depFile(good, envs, ""), "github:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\n", "", 1), diag.CodeDeploymentIDsMissing, []string{"github.repository_id", "gh api repos/acme-org/demo --jq .id", "--jq .owner.id", "rdk/deployments/github.com/acme-org/demo.yaml"}},
 		"number as id":          {strings.Replace(depFile(good, envs, ""), `"1508062318"`, "1508062318", 1), diag.CodeNumberNotString, []string{"repository_id"}},
 	}
 	for name, c := range cases {
@@ -108,7 +108,7 @@ func TestADeploymentFileThatDoesNotMatchTheDefinitionsIsRefusedByName(t *testing
 			t.Errorf("%s: the diagnostic does not name the file: %+v", name, d)
 		}
 		for _, w := range c.in {
-			if !strings.Contains(err.Error()+" "+d.Field, w) {
+			if !strings.Contains(err.Error()+" "+d.Field+" "+d.Hint, w) {
 				t.Errorf("%s: %q lacks %q", name, err, w)
 			}
 		}
