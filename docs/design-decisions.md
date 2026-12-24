@@ -1279,7 +1279,7 @@ no reviewers are checked per deployment. The retired fields give `field-moved`.
 `rdk-managed/deployments/<host>/<owner>/<repo>.json`, is the only generated file
 that holds deployment data; everything else (`environments.json`, the backend
 file, the bootstrap directories, the provider's account guard, physical names,
-which hold the placeholder `{account}`) is data-free. This holds DD-1 (a pure
+which hold the placeholders `{account}` and `{region}`) is data-free. This holds DD-1 (a pure
 function of the committed files) and keeps a copy's tree equal to upstream's
 apart from its own JSON.
 
@@ -1316,6 +1316,44 @@ plans and the bucket policy.
 
 ---
 
+## DD-20 — S3 buckets are account-local by default
+
+**Decision (2026-12-24).** An `s3-bucket` is named in S3's account regional
+namespace unless its definition says `account_local: false`:
+`<project>-<env>-<resource>-<account>-<region>-an`. Only that account can ever
+create the name, so no stranger can take it first, or after the bucket is
+deleted. `false` gives the global name, `<project>-<env>-<resource>-<account>`.
+
+**Decision — the suffix is AWS's, not the policy's.** The kind declares it
+(`naming.Need.Suffix`), the policy is asked for a name that leaves room, and
+`rdk apply` appends it with the placeholders `{account}` and `{region}`, which
+Terraform fills in (DD-19).
+
+**Decision — one length limit everywhere.** The name is measured with the longest
+region code (14 characters), so project, environment and resource have 32
+characters in every region, against 50 for a global name. A definition is then
+valid in every deployment or in none. The limit can be relaxed later, but not
+tightened.
+
+**Decision — no fallback by region.** Bahrain and the UAE lack the namespace, and
+the state bucket (DD-15) needs it there, so `rdk apply` refuses them
+(`deployment-region-unsupported`). A fallback to a global name would make one
+setting mean two things, and would replace live buckets on the day AWS added the
+region.
+
+**Decision — changing it replaces the bucket.** Neither name nor namespace can be
+changed in place. The module never sets `force_destroy`, so the apply fails if
+the old bucket holds any objects, old versions included; an empty one is
+replaced. The field's documentation says so, and the pull request's plan comment
+warns whenever a bucket is replaced or destroyed.
+
+**No migration.** The default changed without a pin (DD-7) because nobody had
+buckets to keep.
+
+**Spec:** `docs/superpowers/specs/2026-12-24-account-local-buckets-design.md`.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1342,5 +1380,6 @@ plans and the bucket policy.
 | — Module distribution (DD-2 residual) | Ratified in PR-1: vendored via `go:embed`; module version ≡ rdk version |
 | — Recent-Go policy (new) | DD-17: rdk targets recent Go for itself and managed projects; no old-toolchain support |
 | — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
+| — Bucket names (new) | DD-20: S3's account regional namespace by default, per-bucket opt-out, one length limit for every region, no fallback |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

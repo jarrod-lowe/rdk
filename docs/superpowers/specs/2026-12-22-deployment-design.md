@@ -458,5 +458,5 @@ The open points noted above, collected:
 - Platforms other than GitHub Actions (DD-8 keeps it pluggable).
 - Narrower roles (backlog); a management-account or StackSets rollout (the
   template works with StackSets, but rdk does not generate one).
-- Regions without account regional namespaces (Bahrain, UAE): bootstrap fails
-  there with CloudFormation's error; a fallback is backlog material.
+- Regions without account regional namespaces (Bahrain, UAE): `rdk apply`
+  refuses them (`deployment-region-unsupported`, DD-20).

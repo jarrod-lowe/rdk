@@ -32,9 +32,9 @@
         "ZEBRA_PHOTOS_BUCKET_NAME": "${module.zebra-photos.name}"
       },
       "description": "Archives photos and writes logs",
-      "log_group_name": "${replace(var.names[\"archiver\"][\"log_group_name\"], \"{account}\", var.deployment.account)}",
+      "log_group_name": "${replace(replace(var.names[\"archiver\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
-      "name": "${replace(var.names[\"archiver\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"archiver\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "policy_statements": [
         {
           "actions": [
@@ -76,19 +76,21 @@
           ]
         }
       ],
-      "role_name": "${replace(var.names[\"archiver\"][\"role_name\"], \"{account}\", var.deployment.account)}",
+      "role_name": "${replace(replace(var.names[\"archiver\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/archiver.zip"
     },
     "yak-logs": {
+      "account_local": true,
       "description": "Archiver logs",
-      "name": "${replace(var.names[\"yak-logs\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"yak-logs\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
     },
     "zebra-photos": {
+      "account_local": true,
       "description": "Photos to archive",
-      "name": "${replace(var.names[\"zebra-photos\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"zebra-photos\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
     }
   }

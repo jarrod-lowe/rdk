@@ -327,3 +327,42 @@ func TestMachineFilesAmongDeploymentFilesWarn(t *testing.T) {
 		t.Errorf("machine-file warnings = %v, want %v", got, want)
 	}
 }
+
+// Bahrain and the UAE lack the S3 namespace the state bucket needs, so rdk
+// refuses them, once for each environment, whatever its other regions are.
+func TestARegionWithoutTheStateBucketsNamespaceIsRefused(t *testing.T) {
+	numbers := map[string]string{"workloads-dev": "111111111111", "workloads-prod": "222222222222"}
+	for _, c := range []struct {
+		name, dev, prod string
+		fields          []string
+	}{
+		{"beside a supported region", "me-south-1", "us-east-1", []string{"environments.dev.region"}},
+		{"both", "me-south-1", "me-central-1", []string{"environments.dev.region", "environments.prod.region"}},
+		{"neither", "il-central-1", "us-east-1", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file := depFile(numbers, map[string]string{"dev": "region: " + c.dev, "prod": "region: " + c.prod + ", reviewers: [a]"}, "")
+			_, err := Run(repoOf(t, twoEnvFiles(map[string]string{oneDep: file, "rdk/b.yaml": globalBucketYAML("b")})), "v")
+			if c.fields == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var want []string
+			for range c.fields {
+				want = append(want, diag.CodeDeploymentRegionUnsupported)
+			}
+			wantCodes(t, err, want...)
+			var d *diag.Error
+			if !errors.As(err, &d) || d.File != oneDep || d.Field != c.fields[0] {
+				t.Errorf("the first diagnostic is not about %s: %+v", c.fields[0], d)
+			}
+			for _, w := range []string{"state bucket", c.dev} {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("%q lacks %q", err, w)
+				}
+			}
+		})
+	}
+}

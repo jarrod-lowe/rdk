@@ -468,6 +468,10 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 	if mod, err := os.ReadFile(filepath.Join("testdata", "golden", "environments", "go.mod")); err == nil {
 		os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644)
 	}
+	// The case's own bucket is account-local, the default; this one is not.
+	if err := os.WriteFile(filepath.Join(work, "rdk", "archive.yaml"), []byte("kind: s3-bucket\nname: archive\ndescription: Archive\naccount_local: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	store, err := repofs.New(work)
 	if err != nil {
 		t.Fatal(err)
@@ -537,7 +541,7 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 	// The generated module input is what fills a global name's placeholder: the
 	// expression is read from the generated main.tf.json, not rewritten here, and
 	// evaluated by terraform with the deployment's account.
-	t.Run("a global name takes the deployment's account", func(t *testing.T) {
+	t.Run("bucket names take the deployment's account and region", func(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(tfDir, "main.tf.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -548,16 +552,22 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 		if err := json.Unmarshal(b, &doc); err != nil {
 			t.Fatal(err)
 		}
-		expr, _ := doc.Module["photos"]["name"].(string)
-		inner, ok := strings.CutPrefix(expr, "${")
-		if !ok || !strings.HasSuffix(inner, "}") {
-			t.Fatalf("the photos module's name input is %q, not an expression", expr)
+		nameOf := func(module string) string {
+			expr, _ := doc.Module[module]["name"].(string)
+			inner, ok := strings.CutPrefix(expr, "${")
+			if !ok || !strings.HasSuffix(inner, "}") {
+				t.Fatalf("the %s module's name input is %q, not an expression", module, expr)
+			}
+			return strings.TrimSuffix(inner, "}")
 		}
-		inner = strings.TrimSuffix(inner, "}")
-		for _, account := range []string{"123456789012", "999999999999"} {
-			got := terraformConsole(t, tf, tfDir, inner, "environments/dev.tfvars.json", deployment(account, "ap-southeast-2"))
-			if want := `"demo-dev-photos-` + account + `"`; got != want {
-				t.Errorf("name for account %s = %s, want %s", account, got, want)
+		for _, d := range []struct{ account, region string }{{"123456789012", "ap-southeast-2"}, {"999999999999", "us-east-1"}} {
+			for module, want := range map[string]string{
+				"photos":  `"demo-dev-photos-` + d.account + "-" + d.region + `-an"`,
+				"archive": `"demo-dev-archive-` + d.account + `"`,
+			} {
+				if got := terraformConsole(t, tf, tfDir, nameOf(module), "environments/dev.tfvars.json", deployment(d.account, d.region)); got != want {
+					t.Errorf("%s in account %s, %s = %s, want %s", module, d.account, d.region, got, want)
+				}
 			}
 		}
 		// A name that holds no placeholder comes through unchanged.

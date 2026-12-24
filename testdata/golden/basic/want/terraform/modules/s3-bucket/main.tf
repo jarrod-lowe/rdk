@@ -8,6 +8,13 @@ terraform {
 
 resource "aws_s3_bucket" "this" {
   bucket = var.name
+  # An account-local name already ends -<account>-<region>-an; S3 also needs to
+  # be told which namespace it is in. null, not "global", for the rest: the
+  # request is then the plain one for a global bucket.
+  bucket_namespace = var.account_local ? "account-regional" : null
+
+  # force_destroy is deliberately absent: a replaced or removed bucket that
+  # still holds objects must fail the apply, never lose them.
 
   tags = {
     Purpose = var.description

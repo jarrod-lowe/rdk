@@ -45,10 +45,10 @@ func nameTable(defs []parse.Definition, policy naming.Policy, lookup func(string
 		return naming.Table{}, nil
 	}
 	run := requestNames(defs, envs, policy, lookup)
-	table, ds, files, namer, answers := run.table, run.ds, run.files, run.namer, run.answers
+	table, ds, files, answers := run.table, run.ds, run.files, run.answers
 
 	reported := map[naming.Clash]bool{}
-	for _, c := range namer.Clashes() {
+	for _, c := range run.policyClashes() {
 		reported[c] = true
 		ds = append(ds, clashDiagnostic(c, files, "", false))
 	}
@@ -76,7 +76,16 @@ type namingRun struct {
 	ds      []diag.Diagnostic // every problem except clashes
 	files   map[string]string
 	namer   naming.Namer
-	answers []answered
+	answers []answered // whole names, suffix included
+	// suffixes is the suffix added to each request's answer.
+	suffixes map[suffixKey]string
+}
+
+// suffixKey identifies a request, as a clash's side does.
+type suffixKey struct {
+	namespace string
+	data      naming.NameData
+	tag       string
 }
 
 // requestNames asks the policy for every name every resource needs in each of
@@ -112,6 +121,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 
 	namer := policy.NewNamer()
 	var answers []answered
+	suffixes := map[suffixKey]string{}
 	for _, env := range envs {
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
@@ -138,17 +148,14 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 				continue
 			}
 			for order, need := range needs {
-				req := naming.NameRequest{
-					Data:      naming.NameData{Project: project, Environment: env, Resource: d.Name, Qualifier: need.Qualifier},
-					Shape:     need.Shape,
-					Namespace: need.Namespace,
-					Tag:       need.Label,
-				}
+				req := request(project, env, d.Name, need)
 				name, err := namer.Name(req)
 				if err != nil {
 					ds = append(ds, notPossible(d, env, need, err))
 					continue
 				}
+				name += need.Suffix
+				suffixes[suffixKey{req.Namespace, req.Data, req.Tag}] = need.Suffix
 				if err := naming.Check(need.Shape, name); err != nil {
 					internal(d.File, "naming policy returned %q for the %s of %q in environment %q, which breaks its shape: %v", name, need.Label, d.Name, env.Name, err)
 					continue
@@ -162,7 +169,28 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 		// (rdk-plan, in the right environment) is found as the clash it is.
 		answers = append(answers, nameBootstrap(namer, project, env, files[bootstrap.Resource], &table, &ds, internal)...)
 	}
-	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers}
+	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers, suffixes: suffixes}
+}
+
+// request is the policy's question for one need. A need with a Suffix asks for
+// a name that leaves room for it; the caller appends it to the answer.
+func request(project string, env naming.Environment, resource string, need naming.Need) naming.NameRequest {
+	return naming.NameRequest{
+		Data:      naming.NameData{Project: project, Environment: env, Resource: resource, Qualifier: need.Qualifier},
+		Shape:     need.PolicyShape(),
+		Namespace: need.Namespace,
+		Tag:       need.Label,
+	}
+}
+
+// policyClashes is what the policy reports, with whole names: the policy was
+// never told of a need's Suffix, so its clashes show the names without it.
+func (r namingRun) policyClashes() []naming.Clash {
+	cs := slices.Clone(r.namer.Clashes())
+	for i, c := range cs {
+		cs[i].Name += r.suffixes[suffixKey{c.Namespace, c.A.Data, c.A.Tag}]
+	}
+	return cs
 }
 
 // nameBootstrap asks for rdk's own names in env and returns the answers for the
@@ -177,12 +205,7 @@ func nameBootstrap(namer naming.Namer, project string, env naming.Environment, f
 	}
 	var out []answered
 	for order, need := range needs {
-		req := naming.NameRequest{
-			Data:      naming.NameData{Project: project, Environment: env, Resource: bootstrap.Resource, Qualifier: need.Qualifier},
-			Shape:     need.Shape,
-			Namespace: need.Namespace,
-			Tag:       need.Label,
-		}
+		req := request(project, env, bootstrap.Resource, need)
 		name, err := namer.Name(req)
 		if err != nil {
 			nd := notPossible(parse.Definition{Name: bootstrap.Resource, File: file}, env, need, err)
@@ -217,11 +240,18 @@ func notPossible(d parse.Definition, env naming.Environment, need naming.Need, e
 	if errors.As(err, &le) {
 		n := le.Length
 		if n > le.Max {
+			if need.Suffix != "" {
+				nd.Summary += fmt.Sprintf(" (the provider requires %q after it, which takes up to %d of the %d characters)",
+					need.Suffix, len(naming.WithStandIns(need.Suffix)), need.Shape.MaxLength)
+			}
 			room := len(d.Name) - (n - le.Max)
 			if room >= 1 {
 				nd.Hint = fmt.Sprintf("shorten the resource name %q to at most %d characters for environment %q; a shorter project or environment name also helps", d.Name, room, env.Name)
 			} else {
 				nd.Hint = fmt.Sprintf("even a one-character resource name would be too long for environment %q; shorten the project or environment name", env.Name)
+			}
+			if need.LengthHint != "" {
+				nd.Hint += "; " + need.LengthHint
 			}
 		} else {
 			nd.Hint = fmt.Sprintf("make the resource name %q at least %d characters longer", d.Name, le.Min-n)
@@ -320,8 +350,16 @@ func nameClashes(defs []parse.Definition, deps []deployment.Deployment, policy n
 			d := clashDiagnostic(c, run.files, "", false)
 			d.File = dep.File
 			d.Field = ""
-			d.Summary += fmt.Sprintf("; in this deployment %s and %s are one account", accountNames(dep, c.A), accountNames(dep, c.B))
-			d.Hint = "the deployment maps different account names to the same account number, so their names share one namespace; give them different numbers, or rename a resource or environment"
+			a, b := dep.Environments[c.A.Data.Environment.Name], dep.Environments[c.B.Data.Environment.Name]
+			if a.AccountName == b.AccountName {
+				// One account name is one account in the definitions too, so
+				// what only the deployment shows is that the regions are equal.
+				d.Summary += fmt.Sprintf("; in this deployment both environments use the account %q in the region %s", a.AccountName, a.Region)
+				d.Hint = "the deployment puts both environments in one region of one account, so their names share one namespace; give them different regions, or rename a resource or environment"
+			} else {
+				d.Summary += fmt.Sprintf("; in this deployment %q and %q are one account", a.AccountName, b.AccountName)
+				d.Hint = "the deployment maps different account names to the same account number, so their names share one namespace; give them different numbers, or rename a resource or environment"
+			}
 			ds = append(ds, d)
 		}
 	}
@@ -339,9 +377,4 @@ func clashesOf(answers []answered) []naming.Clash {
 		tracker.Add(a.req, a.name)
 	}
 	return tracker.Clashes()
-}
-
-// accountNames says which account name the clash side's environment uses.
-func accountNames(dep deployment.Deployment, s naming.Side) string {
-	return fmt.Sprintf("%q", dep.Environments[s.Data.Environment.Name].AccountName)
 }

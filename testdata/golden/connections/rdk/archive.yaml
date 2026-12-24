@@ -1,3 +1,4 @@
 kind: s3-bucket
 name: archive
 description: Long-term archive
+account_local: false

@@ -128,6 +128,7 @@ func TestLoadFieldRules(t *testing.T) {
 		{"bad account name", minimalFile + "aws: {accounts: {Dev: \"111111111111\"}}\n", diag.CodeFieldNotIdentifier, "aws.accounts.Dev"},
 		{"missing region", minimalFile + "environments: {dev: {}}\n", diag.CodeMissingField, "environments.dev.region"},
 		{"bad region", minimalFile + "environments: {dev: {region: Sydney}}\n", diag.CodeFieldBadFormat, "environments.dev.region"},
+		{"region longer than names allow for", minimalFile + "environments: {dev: {region: xx-aaaaaaaaaa-1}}\n", diag.CodeStringTooLong, "environments.dev.region"},
 		{"bad environment name", minimalFile + "environments: {Dev: {region: ap-southeast-2}}\n", diag.CodeFieldNotIdentifier, "environments.Dev"},
 		{"unknown environment key", minimalFile + "environments: {dev: {region: ap-southeast-2, account: x}}\n", diag.CodeUnknownField, "environments.dev.account"},
 		{"bad reviewer", minimalFile + "environments: {dev: {region: ap-southeast-2, reviewers: [\"bad name\"]}}\n", diag.CodeFieldBadFormat, "environments.dev.reviewers[0]"},

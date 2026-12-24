@@ -842,3 +842,29 @@ func TestBadConfigNameHintSuggestsASlug(t *testing.T) {
 		t.Errorf("empty name hint = %v", d)
 	}
 }
+
+func TestBoolField(t *testing.T) {
+	fields := []schema.Field{
+		{Name: "name", Type: schema.IdentifierType, Description: "d", Example: "a"},
+		{Name: "on", Type: schema.BoolType, Default: true, Description: "d", Example: "false"},
+	}
+	for body, want := range map[string]any{"on: true\n": true, "on: false\n": false, "": true} {
+		attrs, err := validateFake(t, fields, body)
+		if err != nil || attrs["on"] != want {
+			t.Errorf("%q: on = %#v, %v; want %v", body, attrs["on"], err, want)
+		}
+	}
+	for body, shown := range map[string]string{
+		"on: \"false\"\n": `string "false"`, "on: no\n": `string "no"`, "on: 0\n": "0", "on: null\n": "null", "on:\n": "null", "on: [true]\n": "list", "on: {a: true}\n": "map",
+	} {
+		_, err := validateFake(t, fields, body)
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != diag.CodeFieldNotBool || d.Field != "on" {
+			t.Errorf("%q: err = %v", body, err)
+			continue
+		}
+		if !strings.Contains(d.Summary, shown) || !strings.Contains(d.Hint, "on: false") || !strings.Contains(d.Hint, "without quotes") {
+			t.Errorf("%q: summary %q, hint %q", body, d.Summary, d.Hint)
+		}
+	}
+}

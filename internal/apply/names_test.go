@@ -26,6 +26,9 @@ func bucketYAMLNamed(name string) string {
 	return "kind: s3-bucket\nname: " + name + "\ndescription: b\n"
 }
 
+// globalBucketYAML is a bucket named in S3's global namespace.
+func globalBucketYAML(name string) string { return bucketYAMLNamed(name) + "account_local: false\n" }
+
 // defsOf parses a repo of the given files (plus config, project "demo").
 func defsOf(t *testing.T, files map[string]string) []parse.Definition {
 	t.Helper()
@@ -54,11 +57,11 @@ func TestNameTableForLambdaAndBucketInTwoEnvironments(t *testing.T) {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
 	want := map[string]string{
-		"dev/photos/name":                 "demo-dev-photos-{account}",
+		"dev/photos/name":                 "demo-dev-photos-{account}-{region}-an",
 		"dev/thumbnailer/name":            "demo-dev-thumbnailer",
 		"dev/thumbnailer/role_name":       "demo-dev-thumbnailer",
 		"dev/thumbnailer/log_group_name":  "/demo/dev/thumbnailer",
-		"prod/photos/name":                "demo-prod-photos-{account}",
+		"prod/photos/name":                "demo-prod-photos-{account}-{region}-an",
 		"prod/thumbnailer/log_group_name": "/demo/prod/thumbnailer",
 	}
 	for k, w := range want {
@@ -92,7 +95,7 @@ func TestBucketTooLongInOneEnvironmentOnly(t *testing.T) {
 	// 40 character name, dev gives 62 bytes (fits 63) and sandbox gives 66.
 	long := strings.Repeat("x", 40)
 	defs := defsOf(t, map[string]string{
-		"rdk/b.yaml":       bucketYAMLNamed(long),
+		"rdk/b.yaml":       globalBucketYAML(long),
 		"rdk/dev.yaml":     envYAML("dev", "development", "workloads-dev"),
 		"rdk/sandbox.yaml": envYAML("sandbox", "development", "workloads-dev"),
 	})
@@ -193,7 +196,7 @@ func TestDefaultPolicyDashCollisionAcrossEnvironmentsIsReported(t *testing.T) {
 	// demo-dev-eu-photos-<acct> from env dev + bucket eu-photos, and from env
 	// dev-eu + bucket photos.
 	defs := defsOf(t, map[string]string{
-		"rdk/eu-photos.yaml": bucketYAMLNamed("eu-photos"), "rdk/photos.yaml": photosYAML,
+		"rdk/eu-photos.yaml": globalBucketYAML("eu-photos"), "rdk/photos.yaml": globalBucketYAML("photos"),
 		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"), "rdk/dev-eu.yaml": envYAML("dev-eu", "development", "workloads-dev"),
 	})
 	_, ds := NameTable(defs, naming.Default{})
@@ -451,20 +454,22 @@ func TestNameTableKeepsTheKindsOrder(t *testing.T) {
 	}
 }
 
-// A global name holds the placeholder and no account number: the account
-// number is the deployment's data, not the definitions'.
-func TestGlobalNamesHoldNoAccountNumber(t *testing.T) {
+// A name holds placeholders and no account number or region: those are the
+// deployment's data, not the definitions'.
+func TestNamesHoldNoAccountNumberOrRegion(t *testing.T) {
 	defs := defsOf(t, map[string]string{
-		"rdk/photos.yaml": photosYAML,
-		"rdk/dev.yaml":    envYAML("dev", "development", "workloads-dev"),
+		"rdk/photos.yaml": photosYAML, "rdk/docs.yaml": globalBucketYAML("docs"),
+		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
 	})
 	tb, ds := NameTable(defs, naming.Default{})
 	if len(ds) != 0 {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
-	name, _ := tb.Get("dev", "photos", "name")
-	if name != "demo-dev-photos-{account}" {
-		t.Errorf("name = %q", name)
+	if name, _ := tb.Get("dev", "photos", "name"); name != "demo-dev-photos-{account}-{region}-an" {
+		t.Errorf("account-local name = %q", name)
+	}
+	if name, _ := tb.Get("dev", "docs", "name"); name != "demo-dev-docs-{account}" {
+		t.Errorf("global name = %q", name)
 	}
 }
 
@@ -475,8 +480,8 @@ func TestEqualPlaceholderNamesInDifferentAccountsDoNotClash(t *testing.T) {
 	defs := func(accB string) []parse.Definition {
 		return []parse.Definition{
 			{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
-			{Kind: "s3-bucket", Name: "eu-photos", File: "eu-photos.yaml", Attrs: map[string]any{"name": "eu-photos"}},
-			{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos"}},
+			{Kind: "s3-bucket", Name: "eu-photos", File: "eu-photos.yaml", Attrs: map[string]any{"name": "eu-photos", "account_local": false}},
+			{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "account_local": false}},
 			envDef("dev", "acct-a"), envDef("dev-eu", accB),
 		}
 	}
@@ -564,6 +569,9 @@ func TestNameClashesPerDeploymentAndInAnyOrder(t *testing.T) {
 // and not again for the deployment.
 func TestNameClashesDoesNotRepeatWhatNameTableReports(t *testing.T) {
 	defs := clashDefs()
+	for _, d := range defs[1:3] {
+		d.Attrs["account_local"] = false // a global name does not depend on the region
+	}
 	defs[4] = envDef("dev-eu", "acct-a") // the same account name: a clash without any number
 	if _, ds := NameTable(defs, naming.Default{}); len(ds) != 1 {
 		t.Fatalf("NameTable = %+v", ds)
@@ -571,5 +579,118 @@ func TestNameClashesDoesNotRepeatWhatNameTableReports(t *testing.T) {
 	dep := deploymentOf("rdk/deployments/github.com/acme/app.yaml", map[string]string{"acct-a": "111111111111"}, map[string]string{"dev": "acct-a", "dev-eu": "acct-a"})
 	if ds := NameClashes(defs, []deployment.Deployment{dep}, naming.Default{}); len(ds) != 0 {
 		t.Fatalf("repeated: %+v", ds)
+	}
+}
+
+// An account-local name leaves 32 characters for project, environment and
+// resource, whatever the region, and a global one 50. The advice to give up the
+// reserved name is only for a bucket that has one.
+func TestBucketNameLengthLimits(t *testing.T) {
+	prefix := len("demo-dev-")
+	for _, c := range []struct {
+		name  string
+		yaml  func(string) string
+		limit int
+	}{{"account-local", bucketYAMLNamed, 32}, {"global", globalBucketYAML, 50}} {
+		t.Run(c.name, func(t *testing.T) {
+			table := func(n int) (naming.Table, []diag.Diagnostic) {
+				return NameTable(defsOf(t, map[string]string{
+					"rdk/b.yaml": c.yaml(strings.Repeat("x", n)), "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+				}), naming.Default{})
+			}
+			fits := c.limit - prefix
+			tb, ds := table(fits)
+			if len(ds) != 0 {
+				t.Fatalf("%d characters: %+v", c.limit, ds)
+			}
+			name, _ := tb.Get("dev", strings.Repeat("x", fits), "name")
+			if got := len(naming.Expand(name, "123456789012", "ap-southeast-2")); got != 63 {
+				t.Errorf("the longest name is %d characters in the longest region, want 63", got)
+			}
+			_, ds = table(fits + 1)
+			if len(ds) != 1 || ds[0].Code != diag.CodeNameNotPossible {
+				t.Fatalf("%d characters: %+v", c.limit+1, ds)
+			}
+			d := ds[0]
+			if !strings.Contains(d.Hint, fmt.Sprintf("at most %d characters", fits)) {
+				t.Errorf("hint = %q", d.Hint)
+			}
+			local := c.limit == 32
+			if got := strings.Contains(d.Hint, "account_local: false"); got != local {
+				t.Errorf("hint mentions account_local: %v, want %v: %q", got, local, d.Hint)
+			}
+			if got := strings.Contains(d.Summary, "-{account}-{region}-an") && strings.Contains(d.Summary, "31 of the 63"); got != local {
+				t.Errorf("summary explains the suffix: %v, want %v: %q", got, local, d.Summary)
+			}
+		})
+	}
+}
+
+// The suffix is AWS's rule and not the policy's choice, so no policy sees it.
+func TestThePolicyIsNotToldOfTheSuffix(t *testing.T) {
+	var asked []naming.NameRequest
+	p := fakePolicy{name: func(r naming.NameRequest) (string, error) {
+		asked = append(asked, r)
+		return "any-name", nil
+	}}
+	tb, ds := NameTable(defsOf(t, map[string]string{"rdk/photos.yaml": photosYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")}), p)
+	if len(ds) != 0 || len(asked) != 1 {
+		t.Fatalf("diagnostics %+v, requests %+v", ds, asked)
+	}
+	if s := asked[0].Shape; s.MaxLength != 32 || s.Global {
+		t.Errorf("the policy was asked for %+v", s)
+	}
+	if name, _ := tb.Get("dev", "photos", "name"); name != "any-name-{account}-{region}-an" {
+		t.Errorf("name = %q", name)
+	}
+}
+
+// Within one environment the definitions alone show a clash of account-local
+// names, and it is reported once, with the whole name.
+func TestAccountLocalNamesClashWithinOneEnvironment(t *testing.T) {
+	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("same-name")})
+	if len(ds) != 1 || ds[0].Code != diag.CodeNameClash || !strings.Contains(ds[0].Summary, "same-name-{account}-{region}-an") {
+		t.Fatalf("diagnostics = %+v", ds)
+	}
+}
+
+// Two environments with one account name clash only if the deployment also puts
+// them in one region, and the message says that it is the region.
+func TestNameClashesSaysWhenItIsTheRegion(t *testing.T) {
+	defs := clashDefs()
+	defs[4] = envDef("dev-eu", "acct-a")
+	if _, ds := NameTable(defs, naming.Default{}); len(ds) != 0 {
+		t.Fatalf("the definitions alone clash: %+v", ds)
+	}
+	dep := deploymentOf("rdk/deployments/github.com/acme/app.yaml", map[string]string{"acct-a": "111111111111"}, map[string]string{"dev": "acct-a", "dev-eu": "acct-a"})
+	ds := NameClashes(defs, []deployment.Deployment{dep}, naming.Default{})
+	if len(ds) != 1 || ds[0].Code != diag.CodeNameClash {
+		t.Fatalf("diagnostics = %+v", ds)
+	}
+	if !strings.Contains(ds[0].Summary, "ap-southeast-2") || !strings.Contains(ds[0].Hint, "different regions") {
+		t.Errorf("the message does not say it is the region: %+v", ds[0])
+	}
+	if strings.Contains(ds[0].Summary+ds[0].Hint, "are one account") || strings.Contains(ds[0].Hint, "different account names") {
+		t.Errorf("the message blames the account names: %+v", ds[0])
+	}
+	eu := dep.Environments["dev-eu"]
+	eu.Region = "eu-west-1"
+	dep.Environments["dev-eu"] = eu
+	if ds := NameClashes(defs, []deployment.Deployment{dep}, naming.Default{}); len(ds) != 0 {
+		t.Fatalf("different regions clashed: %+v", ds)
+	}
+}
+
+// A global name and an account-local one are never equal.
+func TestAGlobalAndAnAccountLocalNameDoNotClash(t *testing.T) {
+	defs := clashDefs()
+	defs[1].Attrs["account_local"] = false
+	defs[4] = envDef("dev-eu", "acct-a")
+	dep := deploymentOf("rdk/deployments/github.com/acme/app.yaml", map[string]string{"acct-a": "111111111111"}, map[string]string{"dev": "acct-a", "dev-eu": "acct-a"})
+	if _, ds := NameTable(defs, naming.Default{}); len(ds) != 0 {
+		t.Fatalf("NameTable = %+v", ds)
+	}
+	if ds := NameClashes(defs, []deployment.Deployment{dep}, naming.Default{}); len(ds) != 0 {
+		t.Fatalf("NameClashes = %+v", ds)
 	}
 }

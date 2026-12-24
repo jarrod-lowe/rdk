@@ -47,8 +47,35 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this bucket is for; feeds generated documentation.",
 				Example:     "Static assets for the public site"},
+			{Name: accountLocalField, Type: schema.BoolType, Default: true,
+				Description: "Whether the bucket's name is reserved for this AWS account and region " +
+					"(S3's account regional namespace), so that no other account can ever take it. " +
+					"The name then ends -<account>-<region>-an. Default true. Set it to false for a name " +
+					"in S3's global namespace, which leaves 18 more characters for the project, environment " +
+					"and resource names. Changing it on a deployed bucket replaces the bucket: an empty " +
+					"bucket is deleted and a new one created. If the bucket holds any objects, old versions " +
+					"included, S3 refuses to delete it and the apply fails; objects are never moved or deleted.",
+				Example: "false"},
 		},
 	}
+}
+
+// accountLocalField chooses the bucket's namespace; see NameNeeds.
+const accountLocalField = "account_local"
+
+// accountLocal reads the option. Parse applies the default, so an absent value
+// means a caller that skipped parse, which gets the default too: the name no
+// other account can take.
+func accountLocal(attrs map[string]any) (bool, error) {
+	v, present := attrs[accountLocalField]
+	if !present {
+		return true, nil
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return false, fmt.Errorf("s3-bucket: %s is %T, not a bool (parse should have rejected it)", accountLocalField, v)
+	}
+	return b, nil
 }
 
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
@@ -56,10 +83,10 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity
 // today (every attr is a module input) except name, which the root module
-// fills from the naming policy's answer (kind.Named). It is the home for
+// fills from the naming policy's answer (kind.Named), and account_local, which
+// is always given so that it agrees with NameNeeds. It is the home for
 // future structured transforms (e.g. S3 lifecycle rules). It returns a fresh
-// map so callers never alias the definition's attrs. The error return is
-// always nil today but is kept deliberately and must be checked by callers.
+// map so callers never alias the definition's attrs.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
@@ -67,25 +94,59 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 			inputs[k] = v
 		}
 	}
+	local, err := accountLocal(attrs)
+	if err != nil {
+		return nil, err
+	}
+	inputs[accountLocalField] = local
 	return inputs, nil
 }
 
 // Affixes S3 reserves, so a bucket may not start or end with them. The
 // Flat grammar already forbids those with a doubled dash (xn--, --ol-s3,
 // --x-s3, --table-s3), which are listed anyway so the shape states AWS's rule
-// in full. "-an" marks the account regional namespace (docs/backlog.md).
+// in full. "-an" marks the account regional namespace, so only an account-local
+// bucket's name ends with it (see NameNeeds).
 var reservedAffixes = []naming.Affix{
 	{Prefix: true, Text: "xn--"}, {Prefix: true, Text: "sthree-"}, {Prefix: true, Text: "amzn-s3-demo-"},
-	{Text: "-s3alias"}, {Text: "--ol-s3"}, {Text: "--x-s3"}, {Text: "--table-s3"}, {Text: "-an"},
+	{Text: "-s3alias"}, {Text: "--ol-s3"}, {Text: "--x-s3"}, {Text: "--table-s3"}, {Text: namespaceMark},
 }
+
+const (
+	// namespaceMark ends every name in S3's account regional namespace, and no
+	// other.
+	namespaceMark = "-an"
+	// accountLocalSuffix is the ending S3 requires of such a name: the account
+	// and region it belongs to, then the mark.
+	accountLocalSuffix = "-" + naming.AccountPlaceholder + "-" + naming.RegionPlaceholder + namespaceMark
+)
 
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string { return []string{"name"} }
 
-// NameNeeds is the bucket's name: global, because bucket names are unique
-// across every AWS account, 3 to 63 characters, and without S3's reserved
-// affixes.
-func (Kind) NameNeeds(_ map[string]any, _ naming.Environment) ([]naming.Need, error) {
+// NameNeeds is the bucket's name, 3 to 63 characters and without S3's reserved
+// affixes. An account-local bucket (the default) is named in S3's account
+// regional namespace: S3 requires the account and region at the end, and in
+// return no other account can ever have the name, so it need only differ from
+// this account's others in the region. Otherwise the name is global: unique
+// across every AWS account.
+func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
+	local, err := accountLocal(attrs)
+	if err != nil {
+		return nil, err
+	}
+	if local {
+		ns, err := naming.AWS("s3-bucket", env.Account, env.Region)
+		if err != nil {
+			return nil, err
+		}
+		return []naming.Need{{
+			Input: "name", Label: "bucket", Namespace: ns, Suffix: accountLocalSuffix,
+			LengthHint: "setting " + accountLocalField + ": false on the bucket allows 18 more characters, but its name is then no longer reserved for this account",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: minBucketName, MaxLength: 63,
+				Forbidden: slices.DeleteFunc(slices.Clone(reservedAffixes), func(a naming.Affix) bool { return a.Text == namespaceMark })},
+		}}, nil
+	}
 	ns, err := naming.AWS("s3-bucket")
 	if err != nil {
 		return nil, err

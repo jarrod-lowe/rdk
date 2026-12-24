@@ -49,6 +49,13 @@ func Needs(env naming.Environment) ([]naming.Need, error) {
 	}, nil
 }
 
+// UnsupportedRegions are the regions where AWS does not offer S3's account
+// regional namespace, so the state bucket (StateBucketName) cannot be created
+// and rdk cannot deploy. It lists the exceptions, not the regions that work, so
+// a new region needs no rdk release. From the S3 user guide, "Namespaces for
+// general purpose buckets", December 2026.
+var UnsupportedRegions = []string{"me-central-1", "me-south-1"}
+
 // StateBucketName is the shared state bucket's name: <prefix>-<account>-
 // <region>-an, the "-an" marking S3's account regional namespace. The one
 // place the shape is written down; CloudFormation builds the same name from the

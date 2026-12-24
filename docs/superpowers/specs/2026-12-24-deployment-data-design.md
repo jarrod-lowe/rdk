@@ -310,7 +310,7 @@ one change: the scripts do not parse `origin` (see Selection).
 - **Global names** take the account from a Terraform variable filled from the
   deployment's JSON. Names hold the placeholder `{account}`, which the root
   replaces; the names table and README show the placeholder. The length check
-  uses 12 digits.
+  uses 12 digits. (DD-20 adds `{region}`, for account-local bucket names.)
 - **Checks that need data** (the state prefix's room, the role ARNs' partition,
   clashes keyed by real account numbers and regions) run per deployment file in
   `rdk apply`.

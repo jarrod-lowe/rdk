@@ -254,8 +254,11 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n## Physical names\n")
-	if placeholderIn(resources, envs, names) {
-		b.WriteString("\nA name that must be unique across every AWS account ends with `" + naming.AccountPlaceholder + "`, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.\n")
+	if placeholderIn(resources, envs, names, naming.AccountPlaceholder) {
+		b.WriteString("\n`" + naming.AccountPlaceholder + "` stands for the deployment's account number, and `" + naming.RegionPlaceholder + "` for its region. Terraform fills them in when it runs, so these names hold neither.\n")
+	}
+	if placeholderIn(resources, envs, names, naming.RegionPlaceholder) {
+		b.WriteString("\nA bucket name ending `-" + naming.AccountPlaceholder + "-" + naming.RegionPlaceholder + "-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.\n")
 	}
 	for _, r := range slices.Sorted(maps.Keys(resources)) {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
@@ -273,12 +276,12 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 	return b.String()
 }
 
-// placeholderIn reports whether any listed name holds the account placeholder.
-func placeholderIn(resources map[string]bool, envs []naming.Environment, names naming.Table) bool {
+// placeholderIn reports whether any listed name holds the placeholder.
+func placeholderIn(resources map[string]bool, envs []naming.Environment, names naming.Table, placeholder string) bool {
 	for r := range resources {
 		for _, e := range envs {
 			for _, it := range names.Names(e.Name, r) {
-				if strings.Contains(it.Name, naming.AccountPlaceholder) {
+				if strings.Contains(it.Name, placeholder) {
 					return true
 				}
 			}

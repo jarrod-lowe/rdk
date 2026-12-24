@@ -99,15 +99,21 @@ type Names struct {
 
 // primary is the target's "name" input in each environment, sorted. An
 // environment where the target has no name (naming failed for it) is an empty
-// entry, so the offer knows the list is incomplete. With no environments the
-// list is empty.
+// entry, so the offer knows the list is incomplete. A name that holds the region
+// is listed twice, with the shortest and the longest region code, because the
+// region is the deployment's data: the list then spans every length the name
+// can have. With no environments the list is empty.
 func (n Names) primary(target string) []string {
 	var out []string
 	for _, env := range n.Environments {
 		name, _ := n.Table.Get(env, target, "name")
-		// A global name holds a placeholder for the account number; its size is
-		// that of the name with a real (12-digit) number in it.
-		out = append(out, naming.WithStandInAccount(name))
+		// A placeholder's own length means nothing: the name's size is that
+		// with a real account number and region in it.
+		long, short := naming.WithStandIns(name), naming.WithShortStandIns(name)
+		out = append(out, long)
+		if short != long {
+			out = append(out, short)
+		}
 	}
 	slices.Sort(out)
 	return out
