@@ -93,7 +93,19 @@ state's lock file are therefore unused.
 next roles-template change: narrowing them alone would make every account
 re-bootstrap.
 
-## Deployment data
+## Deployment data: what is left
 
-Separate per-deployment data from shared definitions so copies can run their own
-instance. See `docs/superpowers/specs/2026-12-24-deployment-data-design.md`.
+Separating per-deployment data from the shared definitions is done (DD-19; spec:
+`docs/superpowers/specs/2026-12-24-deployment-data-design.md`). Deferred from it:
+
+- **An instance name**, a suffix for role names and state keys, so two copies can
+  share one AWS account. Until then `deployment-account-shared` refuses it.
+- **Option D**, deployment values that reference GitHub variables, for anyone who
+  wants account numbers out of git. It would sit on top of the deployment file.
+- **A region override** in the definitions, for a kind that needs a fixed region
+  (a CloudFront certificate in `us-east-1` is the kind's own requirement, not the
+  environment's); it is not needed until such a kind exists.
+- **Hosts other than github.com.** GitHub Enterprise Server's OIDC issuer differs
+  from the account stack's provider, `gitremote` recognises only github.com and
+  `gh` needs the host; `rdk apply` refuses such a file with
+  `deployment-host-unsupported`.

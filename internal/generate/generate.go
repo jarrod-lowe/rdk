@@ -49,7 +49,7 @@ type Context = emit.Context
 func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	envs := environmentsOf(defs)
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+namesSection(envs, names)+bootstrapSection(envs)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+bootstrapSection(envs)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 

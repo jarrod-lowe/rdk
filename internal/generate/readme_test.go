@@ -50,8 +50,39 @@ environments:
 ` + "```" + `
 `
 
+// withoutDeployments takes the Deployments section out of a README, which
+// every README has, so the tests of the other sections stay about them.
+// TestReadmeDeploymentsSection is about that section.
+func withoutDeployments(t *testing.T, got string) string {
+	t.Helper()
+	if strings.Count(got, deploymentsSection()) != 1 {
+		t.Fatalf("the README does not hold the Deployments section exactly once:\n%s", got)
+	}
+	return strings.Replace(got, deploymentsSection(), "", 1)
+}
+
+func TestReadmeDeploymentsSection(t *testing.T) {
+	got := deploymentsSection()
+	for _, want := range []string{
+		"## Deployments", "rdk/deployments/<host>/<owner>/<repo>.yaml", "rdk-managed/deployments/<host>/<owner>/<repo>.json",
+		"### Running your own copy", "rdk init", "deployment-account-shared", "bootstrap.sh", "github.sh",
+		"### What the ids prove", "stops a copy of another repository's file", "does not\nprove who wrote a file",
+		"### Protecting the deployment files", "CODEOWNERS", "/rdk/deployments/ @<owner>/<reviewers>", "/rdk-managed/deployments/ @<owner>/<reviewers>",
+		"### Account numbers are visible", "not\nsecret, sensitive or confidential",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the Deployments section lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"123456789012", "1508062318"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the Deployments section holds the data-like value %q", not)
+		}
+	}
+}
+
 func TestReadmeWithoutConnectionsOrEnvironments(t *testing.T) {
-	if got, want := buildReadme(t, false), readme+noEnvironmentsText; got != want {
+	if got, want := withoutDeployments(t, buildReadme(t, false)), readme+noEnvironmentsText; got != want {
 		t.Errorf("README:\n got: %q\nwant: %q", got, want)
 	}
 }
@@ -89,7 +120,7 @@ Connects to:
   - Settings: ` + "`profile: read-only`" + `
   - Receives: ` + "`PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`" + `
 `
-	if rest := strings.TrimPrefix(got, readme+noEnvironmentsText); rest != want {
+	if rest := strings.TrimPrefix(withoutDeployments(t, got), readme+noEnvironmentsText); rest != want {
 		t.Errorf("connections section:\n got: %q\nwant: %q", rest, want)
 	}
 }
@@ -177,7 +208,12 @@ stacks are deployed with (the account's number, its regions, the repository and
 every stack parameter) is in the deployment's JSON,
 ` + "`rdk-managed/deployments/<host>/<owner>/<repo>.json`" + `, which ` + "`bootstrap.sh`" + `
 uses: the only deployment that has the account name, or the one named as its
-argument when several do.
+argument when several do. It refuses a deployment file whose ids or names do
+not check out, credentials for another account, a roles stack deployed for
+another repository, and an account number that another deployment also
+uses; it says when another account name in the deployment has the same
+number, and writes the stacks' parameters to a private temporary directory
+that it removes when it exits.
 
 The roles trust GitHub's immutable OIDC subject claims only, which name the
 repository and its owner by numeric id (` + "`github.repository_id`" + ` and
@@ -337,7 +373,7 @@ terraform workspace select -or-create "$env"
 terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ` + "```" + `
 `
-	if rest := strings.TrimPrefix(got, readme); rest != want {
+	if rest := strings.TrimPrefix(withoutDeployments(t, got), readme); rest != want {
 		t.Errorf("README:\n got: %q\nwant: %q", rest, want)
 	}
 }
@@ -355,7 +391,7 @@ func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
-	got := readmeFor(t, defs, table)
+	got := withoutDeployments(t, readmeFor(t, defs, table))
 	// Only rdk's own names: no resource section but rdk's.
 	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
 		t.Errorf("README:\n%s", got)

@@ -1,10 +1,18 @@
 # Deployment data: separating per-deployment values from shared definitions
 
-**Status:** Designed. All decisions agreed 2026-12-24, including the deployment
-file's path and schema, migration, selection, the per-deployment JSON (which
-revises "Generated output", below) and the points that were open (see "Settled
-points"). Plan: `docs/superpowers/plans/2026-12-24-deployment-data.md`. Not
-implemented. Builds on DD-11 step 4 (`2026-12-22-deployment-design.md`).
+**Status:** Implemented (branch `deployment-data`), pending the plan's final
+verification against a real GitHub repository and the sandbox account. All
+decisions agreed 2026-12-24, including the deployment file's path and schema,
+migration, selection, the per-deployment JSON (which revises "Generated output",
+below) and the points that were open (see "Settled points"). Plan:
+`docs/superpowers/plans/2026-12-24-deployment-data.md`. Recorded as DD-19; builds
+on DD-11 step 4 (`2026-12-22-deployment-design.md`, whose Configuration section
+points here).
+
+Changes made while implementing, each settled with the user: an account number
+belongs to one deployment (`deployment-account-shared`); and the `github` block
+is required only once the file lists an account or an environment
+(`deployment-ids-missing`), so `rdk init` can seed a file without `gh`.
 
 ## Problem
 
@@ -128,10 +136,13 @@ account: workloads-prod
   capitalisation (the trust policies compare the names case-sensitively, and
   the pipeline selects by `GITHUB_REPOSITORY`, which is exact).
 - **Ids are checked.** `rdk apply` checks that `repository_id` and `owner_id`
-  are well-formed (digits, in quotes). Where it can, rdk also checks that they
-  match: `rdk init` looks them up with `gh`, the pipeline compares them with
-  `GITHUB_REPOSITORY_ID` and `GITHUB_REPOSITORY_OWNER_ID`, and `github.sh`
-  asks `gh`.
+  are well-formed (digits, in quotes), and requires both once the file lists an
+  account or an environment (`deployment-ids-missing`; a file with neither,
+  such as one `rdk init` seeded without `gh`, may leave the `github` block out,
+  as the old rule asked for ids only once an environment existed). Where it can,
+  rdk also checks that they match: `rdk init` looks them up with `gh`, the
+  pipeline compares them with `GITHUB_REPOSITORY_ID` and
+  `GITHUB_REPOSITORY_OWNER_ID`, and `github.sh` asks `gh`.
 - **Account names are definitions.** Environment definitions say
   `account: <name>`; the deployment file maps each name to a 12-digit number,
   in quotes. Two names may map to one number: one copy may separate what
@@ -190,6 +201,18 @@ still read `origin`, in Go.
 **Fail**, not skip, with a clear message naming the path expected. A forked
 repository has Actions workflows disabled until its owner enables them, so a
 fork nobody has set up is not noisy by default.
+
+### What the ids prove, and who reviews the files
+
+The ids are public: anyone can look them up. The id check (the pipeline,
+`bootstrap.sh`, `github.sh`) stops a copy of another repository's file being
+used, and the reuse of a name after a rename or transfer. It does **not** prove
+who wrote a file: whoever can change `rdk/deployments/` in a repository can write
+that repository's ids and account numbers of their choosing. So both
+`rdk/deployments/` and `rdk-managed/deployments/` need review: the generated
+README suggests a `CODEOWNERS` entry for each (with branch protection requiring
+code owners' review). The roles in those accounts still trust only the
+repository their stacks were deployed for.
 
 ### Account numbers in public repositories
 

@@ -905,7 +905,7 @@ ids where `gh` gave them), and reword it if init only seeds part of it.
 
 ## Task 12: Documentation
 
-- [ ] **Step 1:** DD-15 (bootstrap by account name; parameters from the
+- [x] **Step 1:** DD-15 (bootstrap by account name; parameters from the
       deployment), DD-14 if the drift check's wording changes, DD-11 step 4
       (note deployment data); the deployment spec's Configuration section points
       here; the spec's status; `docs/backlog.md` entry done; generated README's
@@ -917,7 +917,37 @@ ids where `gh` gave them), and reword it if init only seeds part of it.
       `rdk/deployments/` and `rdk-managed/deployments/` with review (for
       example a CODEOWNERS entry for both). (Task 4's review fix; no README
       section about deployments exists yet.)
-- [ ] **Step 2:** lint; commit `docs: deployment data`.
+- [x] **Step 2:** lint; commit `docs: deployment data`.
+
+Done notes: a new DD-19 records the decision (files, checks, output, selection,
+what the ids prove, visible account numbers, residual risks); DD-1 notes that the
+deployment files are inputs and the output stays order independent; DD-11 step 4
+notes the move; DD-14 notes why the drift check wording is unchanged and how a
+copy passes it; DD-15 is revised (directories by account name, the parameters
+from the deployment's JSON, `bootstrap.sh`'s selection and checks, the ids from
+the deployment file, `deployment-missing-for-origin` for the old warning). The
+2026-12-22 deployment spec's Configuration section points at the new spec and
+says which of its errors are retired; the deployment-data spec's status is
+"Implemented, pending final verification", and it records the ids rule, what the
+ids prove and the review advice. The generated README gains a Deployments
+section (what the files are, running your own copy with add a file, bootstrap
+and `github.sh`, what the ids prove, protecting both directories with
+`CODEOWNERS` and review, account numbers being visible and why that is fine)
+after Environments, and the Bootstrap section lists what `bootstrap.sh`
+refuses; the GitHub environments and Deploying by hand sections already said
+what they should (Tasks 5 and 8). `docs/errors.md`: `deployment-ids-missing` is
+new, `deployment-missing-for-origin` names `rdk init` as a fix, `dir-in-defs`
+excepts `rdk/deployments/`, the retired codes were listed already, and a new
+"Messages from the generated scripts" table documents the pipeline's,
+`bootstrap.sh`'s and `github.sh`'s deployment messages (the plain-text ones are
+not codes, so the table's first column is not a code and the codes test ignores
+it). `docs/backlog.md` keeps the deferred items only (instance name, option D,
+region override, hosts other than github.com). Golden changes: the README of
+each case (the new section, and the Bootstrap paragraph). Also fixed before this
+task, in `fix(deployment): repository ids are needed only once a deployment has
+environments`: Task 11's seeded file without ids made `rdk apply` refuse a
+project with no environments; the `github` block is now optional until the file
+lists an account or environment (`deployment-ids-missing`).
 
 ## Final verification (real GitHub repository and sandbox)
 
