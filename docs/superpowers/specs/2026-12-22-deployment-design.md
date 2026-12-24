@@ -1,7 +1,7 @@
 # Deployment: bootstrap and the generated pipeline
 
-**Status:** PR A merged (#7); PR B implemented (branch `pipeline`);
-verification pending. DD-11 step 4,
+**Status:** PR A merged (#7); PR B merged (#8), both verified against a real
+GitHub repository and the sandbox account. DD-11 step 4,
 delivered in two PRs: **A** bootstrap and remote state, **B** the generated
 pipeline and its hooks.
 
