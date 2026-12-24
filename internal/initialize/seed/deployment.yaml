@@ -5,15 +5,19 @@
 aws:
   # state_prefix: rdk-terraform-state
   # EDIT: one entry for each account name an environment definition uses (its 'account' field),
-  # with that AWS account's 12-digit number, in quotes. Examples to copy and edit:
+  # with that AWS account's 12-digit number, in quotes. To use the example, delete the
+  # empty 'accounts' line below, uncomment the example (remove the '# ' of each line) and edit it:
   accounts: {}
-  #  workloads-dev: "111111111111"
-  #  workloads-prod: "111111111112"
+  # accounts:
+  #   workloads-dev: "111111111111"
+  #   workloads-prod: "111111111112"
 # EDIT: one entry for each environment defined (its name in rdk/), with the region it deploys to
-# and, for a production environment, who must approve. Examples to copy and edit:
+# and, for a production environment, who must approve. To use the example, delete the
+# empty 'environments' line below, uncomment the example (remove the '# ' of each line) and edit it:
 environments: {}
-#  dev:
-#    region: ap-southeast-2
-#  prod:
-#    region: ap-southeast-2
-#    reviewers: [alice, acme-org/platform]
+# environments:
+#   dev:
+#     region: ap-southeast-2
+#   prod:
+#     region: ap-southeast-2
+#     reviewers: [alice, acme-org/platform]

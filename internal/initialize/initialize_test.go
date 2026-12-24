@@ -755,6 +755,45 @@ func TestInitSeedsTheOriginsDeploymentFileWithIDs(t *testing.T) {
 	}
 }
 
+// The examples in the seeded file work as the comments say: with each
+// 'accounts: {}' / 'environments: {}' line deleted and its example uncommented,
+// the file is valid YAML and loads with the examples' entries.
+func TestSeededDeploymentExamplesUncomment(t *testing.T) {
+	dir, _ := initWithOrigin(t, "https://github.com/Acme-Org/acme.git", Options{LookupIDs: idsLookup(new([]string))})
+	path := filepath.Join(dir, acmeDeployment)
+	seeded, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	inExample := false
+	for _, line := range strings.Split(string(seeded), "\n") {
+		trim := strings.TrimSpace(line)
+		switch {
+		case trim == "accounts: {}" || trim == "environments: {}":
+			continue
+		case trim == "# accounts:" || trim == "# environments:":
+			inExample = true
+		case inExample && !strings.HasPrefix(trim, "#  "):
+			inExample = false
+		}
+		if inExample {
+			line = strings.Replace(line, "# ", "", 1)
+		}
+		out = append(out, line)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(out, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := loadSeeded(t, dir)
+	if len(f.Accounts) != 2 || len(f.Environments) != 2 {
+		t.Errorf("loaded %+v from:\n%s", f, strings.Join(out, "\n"))
+	}
+	if f.Environments["prod"].Region != "ap-southeast-2" {
+		t.Errorf("prod = %+v", f.Environments["prod"])
+	}
+}
+
 func TestInitSeedsTheDeploymentFileWithoutIDsWhenTheLookupFails(t *testing.T) {
 	lookups := map[string]func(string) (string, string, error){
 		"nil":     nil,

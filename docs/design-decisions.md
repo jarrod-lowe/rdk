@@ -1291,8 +1291,10 @@ path it expected, when there is no file or its ids differ from the run's.
 there; no script parses `origin`. A missing deployment fails rather than skips.
 
 **Decision — what the ids prove.** The ids are public. Checking them stops a copy
-of another repository's file and the reuse of a name after a rename or transfer;
-it does not prove who wrote a file. So `rdk/deployments/` and
+of another repository's file and the reuse of a name after a rename or transfer
+when the pipeline's setup job and `github.sh` compare them with GitHub's
+(`bootstrap.sh` never asks GitHub: it checks only that the ids are well formed
+and equal the account stacks' parameters); it does not prove who wrote a file. So `rdk/deployments/` and
 `rdk-managed/deployments/` need review (the README suggests a `CODEOWNERS` entry
 for both). Another repository's file in a pull request is accepted and inert,
 with a notice in the check job.

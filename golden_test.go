@@ -567,6 +567,47 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Errorf("thumbnailer name = %s", got)
 		}
 	})
+	// The README's "Deploying by hand" commands write the deployment variable
+	// file: run them as written, against a fake deployment JSON, and give the
+	// result to terraform. A file without a .json extension is parsed as HCL.
+	t.Run("the README's variable file is one terraform reads", func(t *testing.T) {
+		jq, err := exec.LookPath("jq")
+		if err != nil {
+			t.Skip("jq is not installed")
+		}
+		readme, err := os.ReadFile(filepath.Join(work, apply.ManagedDir, "README.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, ok := strings.Cut(string(readme), "## Deploying by hand")
+		if !ok {
+			t.Fatal("the README has no Deploying by hand section")
+		}
+		var lines []string
+		for _, l := range strings.Split(after, "\n") {
+			if strings.HasPrefix(l, "vars=") || strings.HasPrefix(l, "jq -e ") {
+				lines = append(lines, l)
+			}
+		}
+		if len(lines) != 2 {
+			t.Fatalf("want the vars= and jq -e lines of the README, got %q", lines)
+		}
+		dep := filepath.Join(t.TempDir(), "d.json")
+		if err := os.WriteFile(dep, []byte(`{"environments":{"dev":{"account":"123456789012","region":"ap-southeast-2"}}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		script := "set -e\ndeployment=" + dep + "\nenv=dev\n" + strings.Join(lines, "\n") + "\nprintf %s \"$vars\"\n"
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(jq)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("the README's commands failed: %v\n%s", err, out)
+		}
+		vars := strings.TrimSpace(string(out))
+		if got := terraformConsole(t, tf, tfDir, "var.deployment.account", "environments/dev.tfvars.json", vars); got != `"123456789012"` {
+			t.Errorf("var.deployment.account = %s", got)
+		}
+	})
 	t.Run("a valid deployment passes the variable", func(t *testing.T) {
 		cmd := exec.Command(tf, "console", "-no-color", "-var-file=environments/dev.tfvars.json", "-var-file="+deployment("123456789012", "ap-southeast-2"))
 		cmd.Dir = tfDir

@@ -109,3 +109,11 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
   from the account stack's provider, `gitremote` recognises only github.com and
   `gh` needs the host; `rdk apply` refuses such a file with
   `deployment-host-unsupported`.
+
+## Role names are hard-coded in the scripts
+
+`deployment_roles_bad` in the pipeline's `lib.sh` and the VALIDATE step of
+`bootstrap.sh` hard-code the role names `<project>-<env>-rdk-plan` and
+`-apply`, while the Go side takes them from the naming policy. A replaceable
+naming policy would need the names passed in to the scripts (for example in
+`environments.json`) instead.

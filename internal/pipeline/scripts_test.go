@@ -625,7 +625,7 @@ func TestReviewerCheck(t *testing.T) {
 		{name: "self-review prevention is not our business", env: "prod", response: selfReviewOn, ok: true, ghCalled: true},
 		{name: "none in GitHub", env: "prod", response: noRules, ghCalled: true,
 			want: []string{"production environment prod has no required reviewers in GitHub", "rdk-managed/bootstrap/github.sh",
-				"Enterprise", "make the repository public", "remove `reviewers` from the definition of prod"}},
+				"Enterprise", "make the repository public", "remove `reviewers` from environments.prod in rdk/deployments/github.com/"}},
 		{name: "environment missing", env: "prod", err: "gh: Not Found (HTTP 404)", ghCalled: true,
 			want: []string{"production environment prod does not exist in GitHub", "rdk-managed/bootstrap/github.sh"}},
 		{name: "API failure", env: "prod", err: "gh: Resource not accessible by integration (HTTP 403)", ghCalled: true,
@@ -980,12 +980,26 @@ func TestDeploymentNotice(t *testing.T) {
 		mustContain(t, "output", out,
 			"removes a deployment for github.com/someone/old", "adds a deployment for github.com/someone/new")
 	})
-	t.Run("this repository's own file is not mentioned", func(t *testing.T) {
+	t.Run("this repository's own file gets its own notice", func(t *testing.T) {
 		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/Acme-Org/acme.yaml": "github: {a: b}\n"})
 		code, out := s.run("deployment-notice.sh")
-		if code != 0 || strings.Contains(out, "::notice::") {
-			t.Errorf("exit %d\n%s", code, out)
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
 		}
+		if strings.Count(out, "::notice::") != 1 {
+			t.Errorf("want one notice:\n%s", out)
+		}
+		mustContain(t, "output", out, "this pull request changes this repository's own deployment file rdk/deployments/github.com/Acme-Org/acme.yaml; review account numbers, regions and reviewers carefully")
+		mustNotContain(t, "output", out, "which is not this repository's own")
+	})
+	t.Run("this repository's own file is noticed even past the cap", func(t *testing.T) {
+		ch := map[string]string{"rdk/deployments/github.com/Acme-Org/acme.yaml": "github: {a: b}\n"}
+		for i := 0; i < 25; i++ {
+			ch[fmt.Sprintf("rdk/deployments/github.com/someone/r%02d.yaml", i)] = "github: {}\n"
+		}
+		s := noticeSandbox(t, ch)
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "this repository's own deployment file", "5 more")
 	})
 	t.Run("another repository of the same owner is another repository", func(t *testing.T) {
 		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/Acme-Org/acme2.yaml": "github: {}\n"})

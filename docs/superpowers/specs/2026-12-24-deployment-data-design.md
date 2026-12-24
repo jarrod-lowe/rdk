@@ -204,8 +204,9 @@ fork nobody has set up is not noisy by default.
 
 ### What the ids prove, and who reviews the files
 
-The ids are public: anyone can look them up. The id check (the pipeline,
-`bootstrap.sh`, `github.sh`) stops a copy of another repository's file being
+The ids are public: anyone can look them up. Comparing them with GitHub's (the
+pipeline and `github.sh`; `bootstrap.sh` never asks GitHub, it checks only that
+they are well formed and equal the stack parameters) stops a copy of another repository's file being
 used, and the reuse of a name after a rename or transfer. It does **not** prove
 who wrote a file: whoever can change `rdk/deployments/` in a repository can write
 that repository's ids and account numbers of their choosing. So both

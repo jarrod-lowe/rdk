@@ -195,6 +195,28 @@ func TestCaseOnlyMismatchFailsClearly(t *testing.T) {
 	}
 }
 
+// Every variant is named with the managed directory's prefix, not only the first.
+func TestCaseOnlyMismatchNamesEveryVariant(t *testing.T) {
+	s := newSandbox(t, sample())
+	if err := os.RemoveAll(filepath.Join(s.repo, "rdk-managed", "deployments")); err != nil {
+		t.Fatal(err)
+	}
+	s.setDeployment("github.com/acme-org/acme", sampleDeployment())
+	s.setDeployment("github.com/ACME-ORG/acme", sampleDeployment())
+	if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "deployments", "github.com", "acme-org")); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(s.repo, "rdk-managed", "deployments", "github.com")); len(entries) != 2 {
+		t.Skip("the file system is not case-sensitive, so two variants cannot both exist")
+	}
+	s.set("GITHUB_REPOSITORY=Acme-Org/acme")
+	code, out := s.run("environment.sh", "dev")
+	if code == 0 {
+		t.Fatalf("selected:\n%s", out)
+	}
+	mustContain(t, "message", out, "rdk-managed/deployments/github.com/acme-org/acme.json", "rdk-managed/deployments/github.com/ACME-ORG/acme.json")
+}
+
 func TestIdMismatchFails(t *testing.T) {
 	cases := []struct {
 		name, repoID, ownerID string

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # deployment-notice.sh: on a pull request, prints a notice for each deployment
-# file under rdk/deployments/ that the pull request adds, changes or removes and
-# that is not this repository's own, so a reviewer sees that the pull request
-# touches another repository's deployment. It never fails on them: a copy of
-# this repository, or a fork, has files of its own, and rdk apply and the drift
-# check say whether they are valid.
+# file under rdk/deployments/ that the pull request adds, changes or removes, so
+# a reviewer sees that the pull request touches another repository's deployment,
+# or this repository's own, whose account numbers, regions and reviewers decide
+# where its pipeline deploys. The notice for this repository's own file is
+# always printed, and not counted against the cap. It never fails on them: a
+# copy of this repository, or a fork, has files of its own, and rdk apply and
+# the drift check say whether they are valid.
 #
 # It compares the checked-out merge commit with its first parent (the base the
 # pull request merges into), so it needs no token and no API call, and is the
@@ -51,12 +53,15 @@ while IFS= read -r -d '' status && IFS= read -r -d '' file; do
     continue
   fi
   repository="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
-  [ "$repository" != "$own" ] || continue
   case $status in
     A) verb=adds ;;
     D) verb=removes ;;
     *) verb=changes ;;
   esac
+  if [ "$repository" = "$own" ]; then
+    notice "this pull request $verb this repository's own deployment file rdk/deployments/$own.yaml; review account numbers, regions and reviewers carefully"
+    continue
+  fi
   if [ "$shown" -ge "$max" ]; then
     more=$((more + 1))
     continue

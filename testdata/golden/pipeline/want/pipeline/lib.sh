@@ -123,7 +123,7 @@ require_deployment() {
   fi
   if [ "$found" != true ]; then
     if [ -n "$fold" ]; then
-      die "the deployment for $deployment_name is committed as${fold/ / rdk-managed/deployments/}, which differs only by case: GitHub's capitalisation of the repository is exact, so rename its file under rdk/deployments/ to match rdk/deployments/$deployment_name.yaml and run rdk apply"
+      die "the deployment for $deployment_name is committed as${fold// / rdk-managed/deployments/}, which differs only by case: GitHub's capitalisation of the repository is exact, so rename its file under rdk/deployments/ to match rdk/deployments/$deployment_name.yaml and run rdk apply"
     fi
     die "no deployment for $deployment_name: expected rdk/deployments/$deployment_name.yaml (rdk apply generates rdk-managed/deployments/$want from it): add the deployment file, run rdk apply and commit the result"
   fi

@@ -186,6 +186,7 @@ credential. Every fix that mentions
 | no deployment for the repository `<repo>`: expected `rdk-managed/deployments/github.com/<repo>.json` | `github.sh` | `gh` says the repository is `<repo>`, and no deployment file matches that name exactly (the files that exist are listed). | Add `rdk/deployments/github.com/<repo>.yaml`, run `rdk apply`, commit. |
 | GitHub gives the repository `<repo>` the repository id `A` and owner id `B`, but the deployment's JSON has `C` and `D` | `github.sh` | GitHub contradicts the file: it was deleted and recreated, or another repository's file was copied. Nothing is written. | Correct the ids in the deployment file, run `rdk apply`, commit. |
 | a notice: this PR adds, changes or removes a deployment for `<host>/<owner>/<repo>` | pipeline check job | A pull request touches a deployment file that is not the running repository's. It is only a notice: rdk reads only the running repository's file, so the other is inert. | Maintainers decide in review; see "Protecting the deployment files" in the generated README. |
+| a notice: this PR adds, changes or removes this repository's own deployment file `rdk/deployments/<host>/<owner>/<repo>.yaml` | pipeline check job | A pull request touches the file that decides this repository's account numbers, regions and reviewers. It is only a notice, and is always shown (not counted in the cap on notices). | Review the account numbers, regions and reviewers carefully; see "Protecting the deployment files" in the generated README. |
 
 ## Internal
 

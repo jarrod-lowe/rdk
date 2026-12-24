@@ -364,7 +364,7 @@ Set ` + "`deployment`" + ` to the path of your deployment's JSON and ` + "`env`"
 deployment=../deployments/<host>/<owner>/<repo>.json
 env=<environment>
 
-vars=$(mktemp)
+vars=$(mktemp -d)/deployment.tfvars.json
 jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
 terraform init -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \

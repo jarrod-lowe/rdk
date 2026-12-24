@@ -75,8 +75,9 @@ their own AWS accounts, changes no definition:
    GitHub environments). It selects your deployment by asking `gh` which
    repository it is in.
 
-A pull request that adds or changes another repository's deployment file gets a
-notice in the check job, and is otherwise inert: nothing reads a file that is
+A pull request that changes this repository's own deployment file gets a notice
+in the check job asking for care. One that adds or changes another repository's
+deployment file gets a notice too, and is otherwise inert: nothing reads a file that is
 not the running repository's. Pull requests from forks get no AWS credentials, so
 their plans are skipped; a maintainer who wants one reviews the change and pushes
 the branch into the repository.
@@ -85,10 +86,12 @@ the branch into the repository.
 
 The deployment roles trust GitHub's immutable OIDC subjects, which name the
 repository and its owner by numeric id as well as by name. The ids are public:
-anyone can look them up. So the id check, in the pipeline's setup job and in
-`bootstrap.sh` and `github.sh`, stops a copy of another repository's file
+anyone can look them up. So comparing them with GitHub's, which the pipeline's
+setup job and `github.sh` do, stops a copy of another repository's file
 from being used (its ids are not this repository's), and reuse of a name after a
-rename, transfer or deletion (the new repository has new ids). It does not
+rename, transfer or deletion (the new repository has new ids). `bootstrap.sh`
+never asks GitHub: it checks only that the ids are well formed and equal the
+ones in the account stacks' parameters. The comparison does not
 prove who wrote a file: someone who can change `rdk/deployments/` in this
 repository can write this repository's own ids, with account numbers of their
 choosing, and so point its pipeline at other accounts (the roles there still
@@ -321,7 +324,7 @@ Set `deployment` to the path of your deployment's JSON and `env` to one of:
 deployment=../deployments/<host>/<owner>/<repo>.json
 env=<environment>
 
-vars=$(mktemp)
+vars=$(mktemp -d)/deployment.tfvars.json
 jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
 terraform init -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \

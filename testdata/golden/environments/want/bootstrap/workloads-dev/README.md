@@ -44,11 +44,11 @@ rdk-managed/deployments/<host>/<owner>/<repo>.json
 Use the deployment whose `accounts` include `workloads-dev`. A copy of this repository
 run from another GitHub account has its own file there, with its own numbers;
 it is chosen by name (`github.com/acme/app`), never from the repository's
-remote. Every command below reads the file with `jq`, from the repository's
-root, after you set where it is:
+remote. Every command below reads the file with `jq`, from any directory,
+after you set where it is (an absolute path, found from the repository's root):
 
 ```sh
-deployment=rdk-managed/deployments/<host>/<owner>/<repo>.json
+deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 account=$(jq -r --arg a workloads-dev '.accounts[$a]' "$deployment")
 prefix=$(jq -r '.state_prefix' "$deployment")
 ```
