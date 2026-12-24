@@ -36,7 +36,7 @@ func TestTFDocPinsProviderAndModules(t *testing.T) {
 	var round map[string]any
 	json.Unmarshal(b, &round)
 	tf := round["terraform"].(map[string]any)["required_providers"].(map[string]any)["aws"].(map[string]any)
-	if tf["source"] != "hashicorp/aws" || tf["version"] != "~> 6.0" {
+	if tf["source"] != "hashicorp/aws" || tf["version"] != "6.75.0" {
 		t.Errorf("provider pin = %v", tf)
 	}
 	mods := round["module"].(map[string]any)

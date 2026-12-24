@@ -15,9 +15,14 @@ import (
 
 // The AWS provider pin applied to every generated stack. Held here so the
 // version rdk generates against is one edit, not a literal buried in a map.
+// It is an exact version, like pipeline.TerraformVersion: rdk-managed/ holds
+// no lock file, so a range would let every terraform init, the pipeline's
+// included, take whatever release is newest. 6.75.0 (3 December 2026) is the
+// last release before HashiCorp's CI compromise (HCSEC-2026-64, from 5
+// December); raise it deliberately, with the rdk release that does.
 const (
 	awsProviderSource  = "hashicorp/aws"
-	awsProviderVersion = "~> 6.0"
+	awsProviderVersion = "6.75.0"
 )
 
 // sourceKey is Terraform's reserved argument naming a module's source. A kind
