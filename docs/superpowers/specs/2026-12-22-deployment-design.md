@@ -150,8 +150,8 @@ included, so a mistyped value is caught before it reaches a stack.
 
 | Role (named by the policy) | Trusted for | Permissions |
 | --- | --- | --- |
-| plan, `acme-prod-rdk-plan` | `repo:<owner>@<owner id>/<name>@<repo id>:pull_request` | `ReadOnlyAccess`; read of this environment's state file and its lock file; write and delete of **only** its lock file, `acme/prod/terraform.tfstate.tflock` (plans take the lock); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
-| apply, `acme-prod-rdk-apply` | `repo:<owner>@<owner id>/<name>@<repo id>:environment:<env>` | broad (`AdministratorAccess`), **minus**: deleting the state bucket, changing or deleting its policy; tagging, untagging, deleting, or changing the policies, trust policy or permissions boundary of rdk's two roles; and changing the GitHub OIDC provider (deleting it, or changing its client IDs or thumbprint) |
+| plan, `acme-prod-rdk-plan` | `repo:<owner>@<owner id>/<name>@<repo id>:pull_request` | `ReadOnlyAccess`; read of this environment's state file; no writes (plans run with `-lock=false`); list of the bucket under the prefixes `acme/` and `acme/prod/*` (Terraform lists `acme/` to find its workspaces) |
+| apply, `acme-prod-rdk-apply` | `repo:<owner>@<owner id>/<name>@<repo id>:environment:<env>` | **revised 2026-12-24 (DD-21, `2026-12-24-apply-role-tags-design.md`):** `ReadOnlyAccess`; this environment's state; create, change and delete Lambda functions, log groups, buckets and roles with this project's and environment's tags and names; never the state bucket's settings, rdk's two roles, any CloudFormation stack or the GitHub OIDC provider |
 
 **Immutable subjects only (2026-12-23).** GitHub's immutable OIDC subject
 claims (changelog 2026-04-23; the default for repositories created after
@@ -183,8 +183,8 @@ projects. A principal with a project tag but no environment tag matches no
 allowed path and so cannot write at all, which is safe. The apply role cannot
 change its own tags, policies or trust, or delete itself, or change the OIDC
 provider (guard policy `guard-rdk`). This is a guardrail against mistakes, not
-a boundary against a repo that can run arbitrary code as an administrator (it
-could create an untagged role); the READMEs say so, and that the plan role's
+a boundary against a repo that means harm (it could create a role that nothing
+here binds); the READMEs say so, and that the plan role's
 `ReadOnlyAccess` can read every bucket in the account.
 
 **For PR B:** a `plan` before the first `apply` of an environment fails.
@@ -195,9 +195,8 @@ apply of an environment before its plans, or by having the plan job skip an
 environment with no state).
 
 The plan role can read every account resource, as `terraform plan` needs, and
-with `ReadOnlyAccess` can read other projects' state too; the only object it
-can write or delete is its own environment's lock file. Tag-based limits on the
-apply role are backlog (see below).
+with `ReadOnlyAccess` can read other projects' state too; it can write nothing.
+Tag-based limits on the apply role are DD-21.
 
 ### Who upgrades the stacks
 
@@ -341,7 +340,9 @@ merge to main
   `RepositoryId` is another repository's. A profile version behind this rdk's, or
   a roles stack whose template or parameters differ from what this rdk
   generates, is a warning annotation ("the bootstrap stacks are out of date;
-  update them"), and the job carries on.
+  update them"), and the job carries on. Revised 2026-12-24 (DD-21): roles with
+  a lower `RolesVersion` than the repository needs fail an apply, before
+  Terraform runs, and warn in a plan.
 - **The first plan uses empty state.** When an environment's state object does
   not exist, the plan job plans against a local, empty state (a
   `backend_override.tf.json` in the job's working copy) instead of the S3
@@ -361,7 +362,8 @@ merge to main
   `rdk-managed/bootstrap/222222222222/README.md`)", not a raw AWS error (DD-15).
 - **Missing state bucket** after bootstrap: the bootstrap check stops with an
   error naming the account; it never creates one. **Out-of-date bootstrap
-  stacks:** a warning, never an update (Who upgrades the stacks).
+  stacks:** a warning (or, for an apply with roles too old for it, an error),
+  never an update (Who upgrades the stacks).
 - **Pinned rdk:** the manifest records the rdk version of the last apply,
   from Go's build info (above); `dev` skips the drift check with a notice.
 - **Concurrency:** one workflow run per branch at a time, and applies to `main`

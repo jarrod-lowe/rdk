@@ -213,7 +213,8 @@ require_definition() {
   bad=$(jq -r --arg e "$1" '
     [.environments[] | select(.name == $e)][0] as $x
     | if [$x | .. | strings | select(test("[\u0000-\u001f\u007f]"))] | length > 0 then "control"
-      elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256] | all(type == "string")) | not then "type"
+      elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256, $x.plan_role, $x.apply_role] | all(type == "string")) | not then "type"
+      elif ($x.roles_version | type == "number" and (tostring | test("^[1-9][0-9]{0,8}\\z"))) | not then "type"
       else "" end' "$environments_json")
   case $bad in
     control) die "environment $1 in rdk-managed/pipeline/environments.json has a control character in a value: run rdk apply and commit the result" ;;
@@ -245,22 +246,26 @@ deployment_shape_bad() {
 
 # deployment_roles_bad <environment> prints the first role field of the
 # selected deployment that is not the one rdk names for the environment, and
-# nothing when all are: <project>-<environment>-rdk-plan and -apply, as the
-# roles stack's parameters and as ARNs in the environment's own account and
-# partition (the generator's RoleARN). The deployment is data from a pull
-# request, and these roles are what the jobs assume. The shape of every value
-# was checked first, by deployment_shape_bad. A deployment whose
+# nothing when all are: plan_role and apply_role in environments.json, which the
+# naming policy chose, as the roles stack's parameters and as ARNs in the
+# environment's own account and partition (the generator's RoleARN). The
+# deployment is data from a pull request, and these roles are what the jobs
+# assume. The shape of every value was checked first, by require_definition and
+# deployment_shape_bad. A deployment whose
 # stack_parameters lack a role name is left to check-bootstrap.sh, which compares
 # them with the deployed stack's exactly.
 deployment_roles_bad() {
-  jq -r --arg e "$1" --arg p "$(jq -er '.project | select(type == "string")' "$environments_json")" '
+  local plan apply
+  plan=$(env_get "$1" plan_role) || return 1
+  apply=$(env_get "$1" apply_role) || return 1
+  jq -r --arg e "$1" --arg plan "$plan" --arg apply "$apply" '
     .environments[$e] as $x
     | ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) as $part
-    | ("arn:" + $part + ":iam::" + $x.account + ":role/" + $p + "-" + $e + "-rdk-") as $arn
-    | if ($x.stack_parameters | type == "object" and has("PlanRoleName")) and $x.stack_parameters.PlanRoleName != ($p + "-" + $e + "-rdk-plan") then "PlanRoleName"
-      elif ($x.stack_parameters | type == "object" and has("ApplyRoleName")) and $x.stack_parameters.ApplyRoleName != ($p + "-" + $e + "-rdk-apply") then "ApplyRoleName"
-      elif $x.plan_role_arn != ($arn + "plan") then "plan_role_arn"
-      elif $x.apply_role_arn != ($arn + "apply") then "apply_role_arn"
+    | ("arn:" + $part + ":iam::" + $x.account + ":role/") as $arn
+    | if ($x.stack_parameters | type == "object" and has("PlanRoleName")) and $x.stack_parameters.PlanRoleName != $plan then "PlanRoleName"
+      elif ($x.stack_parameters | type == "object" and has("ApplyRoleName")) and $x.stack_parameters.ApplyRoleName != $apply then "ApplyRoleName"
+      elif $x.plan_role_arn != ($arn + $plan) then "plan_role_arn"
+      elif $x.apply_role_arn != ($arn + $apply) then "apply_role_arn"
       else "" end' "$deployment_json"
 }
 

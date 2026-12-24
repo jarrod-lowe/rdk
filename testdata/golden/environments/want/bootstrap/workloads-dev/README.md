@@ -14,9 +14,11 @@ deploy to the account.
 
 Every plan and apply job checks the stacks first, read-only. It fails when the
 state bucket or an environment's roles stack is missing, broken, or for another
-repository. It only warns (an annotation on the run) when they are out of
-date: the pipeline does not upgrade them, so when you see that warning, review
-this directory and deploy it again.
+repository. When they are out of date it warns (an annotation on the run),
+since the pipeline does not upgrade them: review this directory and deploy it
+again. An apply job also fails, before Terraform runs, when the roles are
+older than this repository needs (the stack's `RolesVersion` output is lower,
+or missing); a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
 whichever way suits you, so long as you end up with the same stacks:
@@ -309,6 +311,8 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
+- **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
+  reads from the roles stack.
 - **Their trust.** The plan role trusts the GitHub OIDC provider for the
   immutable subject:
   `repo:<owner>@<owner id>/<name>@<repository id>:pull_request`
@@ -356,21 +360,45 @@ One roles stack for each environment:
 ## What the roles can do
 
 - The plan role is assumed by pull-request workflows of the repository. It
-  has `ReadOnlyAccess`, can read its environment's state, and can take and
-  release that state's lock file; it can write nothing else.
+  has `ReadOnlyAccess` and can read its environment's state. It can write
+  nothing.
 - The apply role is assumed by workflows running in the GitHub environment of
-  the same name. It has `AdministratorAccess`, except that it cannot delete the
-  state bucket, change its policy, change or delete its own roles, or change
-  the GitHub OIDC provider, and the bucket stops it writing another project's
-  or environment's state.
+  the same name. It has `ReadOnlyAccess`, reads and writes its environment's
+  state, and can:
+  - create Lambda functions, log groups, S3 buckets and IAM roles, only with
+    the tags `rdk:project` = `demo` and `rdk:environment` = the
+    environment's name, and only under this project's and environment's names
+    (`demo-<environment>-*`, and `/demo/<environment>/*` for log groups);
+  - change and delete those that already carry both tags;
+  - pass roles with such a name to Lambda, and to nothing else.
+
+  Every other service is refused. Whatever else it is given, it cannot change
+  its own two roles, any CloudFormation stack, the GitHub OIDC provider or the
+  state bucket's settings, or remove or falsify those two tags, and the bucket
+  stops it writing another project's or environment's state.
 
 ## Guardrails, not boundaries
 
-These limits guard against mistakes. They are not security boundaries: a role
-with administrator access can create another role that they do not bind.
-Equally, the plan role's `ReadOnlyAccess` can read every bucket in the
-account, including other projects' state. Environments that share an account
-are kept apart in the state bucket by the bucket policy, not by the account.
+These limits stop mistakes, not deliberate misuse. The apply role can give a
+role that it creates any permissions at all, more than it has itself, and run
+code with that role in a Lambda. So anyone who can change what the apply job
+runs can, on purpose, do anything in the account. Other limits to know:
+
+- Both roles' `ReadOnlyAccess` can read every bucket in the account, including
+  other projects' state.
+- An untagged resource whose name fits this project and environment can be
+  tagged, and then changed.
+- AWS cannot hold two things to the tags, so names decide: passing a role, and
+  a bucket on which access control by tag is off. S3 ignores the tags of such
+  a bucket, even another project's. The role can tag it as its own, turn the
+  access control on, and then do anything to it, including deleting its
+  objects. rdk turns it on for every bucket it makes; it is off while a bucket
+  is created or deleted, after either fails part way, and on buckets that
+  something else made.
+- Names can overlap: the project `acme` with an environment `dev`, and the
+  project `acme-dev`, both have names that begin `acme-dev-`.
+- Environments that share an account are kept apart by tags, names and the
+  bucket policy, not by the account.
 
 ## Immutable subjects
 

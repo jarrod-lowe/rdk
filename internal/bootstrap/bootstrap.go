@@ -34,6 +34,15 @@ func hashOf(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// RolesVersion is the version of the roles template: its RolesVersion output,
+// and 1 for a stack that has none. Raise it, here and in roles.yaml, only when
+// roles deployed from the older template cannot deploy the Terraform this rdk
+// generates, or must no longer be used: the pipeline then refuses to apply until
+// the account's administrator has deployed the new roles. For any other change
+// the hash alone moves, and the pipeline only warns. Version 1's apply role was
+// an administrator, which is why 2 replaces it.
+const RolesVersion = 2
+
 // RolesTemplateSHA256 identifies this rdk's roles template. The generated
 // roles.yaml carries it as the TemplateSha256 output, and the pipeline's
 // bootstrap check compares it with the deployed stack's, which survives

@@ -213,8 +213,10 @@ longest bounds are right wherever it is deployed. Each value grows by at most
 
 ### Permissions
 
-None to add. The apply role has `AdministratorAccess` and the plan role is
-read-only. The roles templates do not change, so nobody re-bootstraps. In an
+None to add. When this was written the apply role had `AdministratorAccess`, so
+the roles templates did not change and nobody re-bootstrapped. Since DD-21 it
+does not: it creates buckets with this project's and environment's tags, under
+their names, which account-local names keep. The plan role is read-only. In an
 organisation that requires the namespace, `account_local: false` fails at apply
 with `AccessDenied`. That is the organisation's rule working; rdk cannot see it
 earlier.

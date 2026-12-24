@@ -21,20 +21,31 @@ type hookSpec struct {
 	name string
 	when string // when it runs
 	job  string // which job
-	// credentials says what the job's AWS credentials are; empty for the
-	// build job, which has none.
-	credentials string
+	// credentials says what the job's AWS credentials are, as comment lines;
+	// empty for the build job, which has none.
+	credentials []string
+}
+
+// applyRole is what hooks in the apply job can do. It is less than an
+// administrator (DD-21), so a hook that needs more finds out here, not from an
+// AccessDenied.
+var applyRole = []string{
+	"the apply role. It is",
+	"read-only (ReadOnlyAccess), except for the Lambda functions, log groups, S3",
+	"buckets and IAM roles named and tagged for this project and environment. It",
+	"can change nothing else: a hook that writes, say, an SSM parameter gets",
+	"AccessDenied.",
 }
 
 var hookSpecs = []hookSpec{
-	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", ""},
-	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", ""},
+	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", nil},
+	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", nil},
 	{"pre-plan", "in each environment's plan job, after the bootstrap check and before terraform plans", "plan (pull requests)",
-		"the plan role: read-only (ReadOnlyAccess)"},
+		[]string{"the plan role: read-only (ReadOnlyAccess)."}},
 	{"pre-apply", "in each environment's apply job, after the bootstrap check and before terraform applies", "apply (merges to main)",
-		"the apply role: administrator access to the environment's account"},
+		applyRole},
 	{"post-apply", "in each environment's apply job, after terraform has applied successfully", "apply (merges to main)",
-		"the apply role: administrator access to the environment's account"},
+		applyRole},
 }
 
 // Hooks returns the five seeded hooks, in the order the pipeline reaches
@@ -61,7 +72,7 @@ func (s hookSpec) script() string {
 	w("# Job: %s.\n", s.job)
 	w("# Working directory: the repository root.\n")
 	w("#\n")
-	if s.credentials == "" {
+	if len(s.credentials) == 0 {
 		w("# Environment: the build runs once for every environment, so none of the\n")
 		w("# RDK_* environment variables the plan and apply hooks get is set, and the\n")
 		w("# job has no AWS credentials.\n")
@@ -73,7 +84,7 @@ func (s hookSpec) script() string {
 		w("#   RDK_ACCOUNT_NAME      the account's name, as the environment's definition has it\n")
 		w("#   RDK_REGION            the AWS region\n")
 		w("#\n")
-		w("# AWS credentials: the job's own are active, for %s.\n", s.credentials)
+		w("# AWS credentials: the job's own are active, for %s\n", strings.Join(s.credentials, "\n# "))
 	}
 	w("#\n")
 	w("# A non-zero exit fails the job.\n")

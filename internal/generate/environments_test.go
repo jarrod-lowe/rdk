@@ -2,11 +2,13 @@ package generate
 
 import (
 	"encoding/json"
+	"io/fs"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -146,6 +148,52 @@ func TestRootConfiguresTheProviderFromTheEnvironment(t *testing.T) {
 	ids, _ := aws["allowed_account_ids"].([]any)
 	if len(ids) != 1 || ids[0] != "${var.deployment.account}" {
 		t.Errorf("allowed_account_ids = %v", aws["allowed_account_ids"])
+	}
+}
+
+// Every resource carries the project's and the environment's tag, which is what
+// the apply role's permissions rest on (DD-21).
+func TestRootTagsEverything(t *testing.T) {
+	files := buildFiles(t, namedDefs(), naming.Table{})
+	aws := parseJSON(t, files["rdk-managed/terraform/providers.tf.json"])["provider"].(map[string]any)["aws"].(map[string]any)
+	want := []any{map[string]any{"tags": map[string]any{
+		"rdk:project":     "demo",
+		"rdk:environment": "${var.environment.name}",
+	}}}
+	if diff := cmp.Diff(want, aws["default_tags"]); diff != "" {
+		t.Errorf("default_tags (-want +got):\n%s", diff)
+	}
+}
+
+// A resource's own tags override the provider's, so a module that set one of
+// rdk's would undo the tag its permissions rest on.
+func TestNoModuleSetsAnRdkTag(t *testing.T) {
+	checked := 0
+	for _, k := range kind.All() {
+		r, ok := k.(kind.Resource)
+		if !ok {
+			continue
+		}
+		err := fs.WalkDir(r.ModuleFS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := fs.ReadFile(r.ModuleFS(), p)
+			if err != nil {
+				return err
+			}
+			checked++
+			if strings.Contains(strings.ToLower(string(b)), "rdk:") {
+				t.Errorf("%s: %s names an rdk: tag; the provider's default_tags sets them", k.Name(), p)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checked == 0 {
+		t.Error("no module was checked")
 	}
 }
 

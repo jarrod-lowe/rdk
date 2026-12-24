@@ -15,7 +15,11 @@
 #   RDK_ACCOUNT_NAME      the account's name, as the environment's definition has it
 #   RDK_REGION            the AWS region
 #
-# AWS credentials: the job's own are active, for the apply role: administrator access to the environment's account.
+# AWS credentials: the job's own are active, for the apply role. It is
+# read-only (ReadOnlyAccess), except for the Lambda functions, log groups, S3
+# buckets and IAM roles named and tagged for this project and environment. It
+# can change nothing else: a hook that writes, say, an SSM parameter gets
+# AccessDenied.
 #
 # A non-zero exit fails the job.
 #

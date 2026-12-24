@@ -196,6 +196,25 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 	}
 }
 
+// The role names are the naming policy's, written into the script when it is
+// generated: it knows no shape of its own.
+func TestScriptTakesTheRoleNamesFromThePolicy(t *testing.T) {
+	spec := sample()
+	for i := range spec.Environments {
+		e := &spec.Environments[i]
+		e.PlanRole, e.ApplyRole = "reader-"+e.Name, "writer-"+e.Name
+	}
+	text := file(t, render(t, spec), "workloads-dev/bootstrap.sh")
+	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev"},"stage":{"plan":"reader-stage","apply":"writer-stage"}}'`; !strings.Contains(text, want) {
+		t.Errorf("the script lacks %s", want)
+	}
+	for _, shape := range []string{"-rdk-plan", "-rdk-apply"} {
+		if strings.Contains(text, shape) {
+			t.Errorf("the script builds a role name itself: it holds %q", shape)
+		}
+	}
+}
+
 // The credentials must be for the account the deployment gives this name.
 func TestScriptRefusesAnotherAccountsCredentials(t *testing.T) {
 	r := runWith(t, options{caller: "999999999999"})

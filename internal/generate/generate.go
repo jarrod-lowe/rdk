@@ -67,7 +67,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc()); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc()); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
 		return nil, err
 	}
 	// One variables file per environment definition (not per environment that
@@ -175,6 +175,17 @@ func environmentsOf(defs []parse.Definition) []naming.Environment {
 	return out
 }
 
+// projectOf is the project's name, from the config.
+func projectOf(defs []parse.Definition) string {
+	name := ""
+	for _, d := range defs {
+		if d.Kind == "config" {
+			name, _ = d.Attrs["name"].(string)
+		}
+	}
+	return name
+}
+
 // bootstrapSpec gathers what bootstrap needs from the definitions (the
 // project's name, each environment's account name) and the names table. It
 // holds nothing of any deployment: bootstrap writes the same files for all of
@@ -184,12 +195,7 @@ func environmentsOf(defs []parse.Definition) []naming.Environment {
 // one every deployment must use (only one exists); a deployment that names
 // another is an rdk bug too, since its schema allows only that choice.
 func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs []naming.Environment, names naming.Table) (bootstrap.Spec, error) {
-	spec := bootstrap.Spec{Profile: deployment.DefaultStateProfile}
-	for _, d := range defs {
-		if d.Kind == "config" {
-			spec.Project, _ = d.Attrs["name"].(string)
-		}
-	}
+	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile}
 	for _, dep := range deps {
 		if dep.StateProfile != "" && dep.StateProfile != spec.Profile {
 			return spec, fmt.Errorf("internal error: the deployment %s asks for the state profile %q, and only %q is generated", dep.Path, dep.StateProfile, spec.Profile)
@@ -217,7 +223,8 @@ func pipelineSpec(b bootstrap.Spec) pipeline.Spec {
 		spec.Environments = append(spec.Environments, pipeline.Environment{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName,
 			StateKey: path.Join(b.Project, e.Name, "terraform.tfstate"),
-			Stack:    e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(),
+			Stack:    e.Stack, RolesTemplateSHA256: bootstrap.RolesTemplateSHA256(), RolesVersion: bootstrap.RolesVersion,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
 		})
 	}
 	return spec

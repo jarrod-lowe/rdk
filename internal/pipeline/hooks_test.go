@@ -51,8 +51,15 @@ func TestHooksAreTheFiveNoOpScripts(t *testing.T) {
 	if c := string(hooks[2].Content); !strings.Contains(c, "read-only") {
 		t.Error("pre-plan does not say the plan role is read-only")
 	}
-	if c := string(hooks[3].Content); !strings.Contains(c, "administrator") {
-		t.Error("pre-apply does not say the apply role is administrator")
+	for _, h := range hooks[3:] {
+		for _, want := range []string{"the apply role", "read-only (ReadOnlyAccess)", "tagged for", "nothing else"} {
+			if !strings.Contains(string(h.Content), want) {
+				t.Errorf("%s does not say what the apply role can do: no %q", h.Name, want)
+			}
+		}
+		if strings.Contains(string(h.Content), "administrator") {
+			t.Errorf("%s promises administrator access, which the apply role does not have", h.Name)
+		}
 	}
 }
 

@@ -24,6 +24,15 @@ const (
 	InputStack     = "stack_name"
 )
 
+// The tags that say which project and environment a resource belongs to. The
+// generated provider puts them on everything it creates, and the roles
+// template's conditions compare them (DD-21). The roles carry them too, for the
+// state bucket's policy.
+const (
+	TagProject     = "rdk:project"
+	TagEnvironment = "rdk:environment"
+)
+
 // Needs lists the names rdk itself needs in env: the plan role, the apply role
 // and the roles stack. It is a provider beside the kinds rather than a kind: it
 // has no definition, schema or module, and a kind registry entry would let a
