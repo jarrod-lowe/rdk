@@ -621,16 +621,15 @@ PRs, each independently valuable and de-risking the next. Proposed order:
    generated variables file per environment. **Step 3 is complete.**
 4. **Deployment:** generated GitHub Actions pipeline (DD-8) + bootstrap path +
    pipeline hooks (DD-10). Now stage→prod with gating works hands-off.
-   **In progress, in two PRs** (spec:
-   `docs/superpowers/specs/2026-12-22-deployment-design.md`). **PR A, bootstrap
-   and remote state, is done** (branch `deployment`): CloudFormation bootstrap
-   per account (DD-15 revised), S3 backend per environment, `repository`,
-   `state` and `reviewers` settings, executable files in the file layer. **PR B,
-   the pipeline and its hooks, is implemented** (branch `pipeline`): the
-   workflow, composite actions and scripts, the hooks, `github.sh`, and the
-   outside-file mechanism of DD-14. **Step 4 is complete, pending verification**
-   against a real GitHub repository and the sandbox account (the plan's final
-   verification).
+   **Delivered in three PRs** (spec:
+   `docs/superpowers/specs/2026-12-22-deployment-design.md`). **PR A (#7),
+   bootstrap and remote state:** CloudFormation bootstrap per account (DD-15
+   revised), S3 backend per environment, `repository`, `state` and `reviewers`
+   settings, executable files in the file layer. **PR B (#8), the pipeline and
+   its hooks:** the workflow, composite actions and scripts, the hooks,
+   `github.sh`, and the outside-file mechanism of DD-14. **Deployment data
+   (#9),** below. Each was verified against a real GitHub repository and the
+   sandbox account. **Step 4 is complete.**
    **Deployment data (2026-12-24, DD-19).** What step 4 first kept in the
    definitions (the repository and its ids, account numbers, regions, reviewers
    and the state prefix) moved into per-deployment files,
