@@ -1329,6 +1329,10 @@ deleted. `false` gives the global name, `<project>-<env>-<resource>-<account>`.
 `rdk apply` appends it with the placeholders `{account}` and `{region}`, which
 Terraform fills in (DD-19).
 
+**Decision — the state bucket's name is taken.** It is in the same namespace, so
+a bucket whose name would equal it (through `aws.state_prefix`) is a
+`name-clash` on the deployment file.
+
 **Decision — one length limit everywhere.** The name is measured with the longest
 region code (14 characters), so project, environment and resource have 32
 characters in every region, against 50 for a global name. A definition is then

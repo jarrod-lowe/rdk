@@ -64,6 +64,12 @@ func StateBucketName(prefix, account, region string) string {
 	return prefix + "-" + account + "-" + region + "-an"
 }
 
+// StateBucketNamespace is the namespace the state bucket's name is in: S3's
+// account regional one, the same as every account-local bucket's there.
+func StateBucketNamespace(account, region string) (string, error) {
+	return naming.AWS("s3-bucket", account, region)
+}
+
 // ReservedBucketPrefixes are the prefixes S3 does not allow a general purpose
 // bucket name to start with (the bucket naming rules). Its reserved suffixes
 // cannot apply: the state bucket's name always ends "-an".

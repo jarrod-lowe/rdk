@@ -366,3 +366,31 @@ func TestARegionWithoutTheStateBucketsNamespaceIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// The whole apply refuses a bucket that would be the state bucket. One
+// deployment's bucket cannot be another's state bucket, because two deployment
+// files may not share an account: that is refused whatever the names are.
+func TestRunRefusesABucketNamedLikeTheStateBucket(t *testing.T) {
+	accounts := map[string]string{"workloads-dev": "111111111111", "workloads-prod": "222222222222"}
+	envs := map[string]string{"dev": sydney, "prod": "region: us-east-1, reviewers: [a]"}
+	files := twoEnvFiles(map[string]string{
+		"rdk/photos.yaml": photosYAML,
+		oneDep:            depFile(accounts, envs, "  state_prefix: demo-dev-photos\n"),
+	})
+	_, err := Run(repoOf(t, files), "v")
+	wantCodes(t, err, diag.CodeNameClash)
+	var d *diag.Error
+	if !errors.As(err, &d) || d.File != oneDep || d.Field != "aws.state_prefix" {
+		t.Errorf("diagnostic = %+v", d)
+	}
+
+	files[oneDep] = depFile(accounts, envs, "")
+	if _, err := Run(repoOf(t, files), "v"); err != nil {
+		t.Fatalf("the default prefix: %v", err)
+	}
+	files["rdk/deployments/github.com/someone/demo.yaml"] = depFile(accounts, envs, "  state_prefix: demo-dev-other\n")
+	_, err = Run(repoOf(t, files), "v")
+	if err == nil || !strings.Contains(err.Error(), "two deployments cannot share an AWS account") {
+		t.Errorf("two deployments in one account: %v", err)
+	}
+}

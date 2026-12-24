@@ -694,3 +694,71 @@ func TestAGlobalAndAnAccountLocalNameDoNotClash(t *testing.T) {
 		t.Fatalf("NameClashes = %+v", ds)
 	}
 }
+
+// rdk's own state bucket is in the same account regional namespace as an
+// account-local bucket, and has the same ending, so the two can be one name.
+// Only a deployment shows it: that is where the prefix is.
+func TestABucketNamedLikeTheStateBucketIsAClash(t *testing.T) {
+	const file = "rdk/deployments/github.com/acme/app.yaml"
+	defs := func(extra ...map[string]any) []parse.Definition {
+		attrs := map[string]any{"name": "photos"}
+		for _, e := range extra {
+			for k, v := range e {
+				attrs[k] = v
+			}
+		}
+		return []parse.Definition{
+			{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
+			{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: attrs},
+			envDef("dev", "acct-a"), envDef("prod", "acct-b"),
+		}
+	}
+	dep := func(prefix string) deployment.Deployment {
+		d := deploymentOf(file, map[string]string{"acct-a": "111111111111", "acct-b": "222222222222"}, map[string]string{"dev": "acct-a", "prod": "acct-b"})
+		d.StatePrefix = prefix
+		return d
+	}
+	check := func(defs []parse.Definition, deps ...deployment.Deployment) []diag.Diagnostic {
+		return NameClashes(defs, deps, naming.Default{})
+	}
+
+	ds := check(defs(), dep("demo-dev-photos"))
+	if len(ds) != 1 {
+		t.Fatalf("diagnostics = %+v, want one, for dev", ds)
+	}
+	d := ds[0]
+	if d.Code != diag.CodeNameClash || d.File != file || d.Field != "aws.state_prefix" {
+		t.Errorf("diagnostic = %+v", d)
+	}
+	for _, w := range []string{`"photos"`, `"dev"`, "photos.yaml", "state bucket", "demo-dev-photos-{account}-{region}-an"} {
+		if !strings.Contains(d.Summary, w) {
+			t.Errorf("summary %q lacks %q", d.Summary, w)
+		}
+	}
+	for _, w := range []string{"rename", "aws.state_prefix"} {
+		if !strings.Contains(d.Hint, w) {
+			t.Errorf("hint %q lacks %q", d.Hint, w)
+		}
+	}
+	if strings.Contains(d.Summary+d.Hint, "111111111111") {
+		t.Errorf("the message shows the account number: %+v", d)
+	}
+
+	for name, ds := range map[string][]diag.Diagnostic{
+		"another prefix":        check(defs(), dep("rdk-terraform-state")),
+		"prefix one part short": check(defs(), dep("demo-dev")),
+		"a global bucket":       check(defs(map[string]any{"account_local": false}), dep("demo-dev-photos")),
+	} {
+		if len(ds) != 0 {
+			t.Errorf("%s clashed: %+v", name, ds)
+		}
+	}
+
+	// Every deployment is looked at, each with its own prefix.
+	other := dep("demo-prod-photos")
+	other.File = "rdk/deployments/github.com/zed/app.yaml"
+	ds = check(defs(), other, dep("rdk-terraform-state"), dep("demo-dev-photos"))
+	if len(ds) != 2 || ds[0].File != file || ds[1].File != other.File || !strings.Contains(ds[1].Summary, `"prod"`) {
+		t.Errorf("diagnostics = %+v, want dev in the first file and prod in the other", ds)
+	}
+}

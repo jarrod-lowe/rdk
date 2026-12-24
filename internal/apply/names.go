@@ -307,7 +307,8 @@ func clashDiagnostic(c naming.Clash, files map[string]string, why string, forceI
 // account numbers and regions, which the definitions do not have: NameTable
 // keys the namespaces by account name and cannot see that two account names are
 // one number. A clash found only this way is reported once per deployment,
-// against its file; one NameTable already found is not repeated. Names, their
+// against its file; one NameTable already found is not repeated. So is a bucket
+// with the name of the deployment's state bucket (stateBucketClashes). Names, their
 // lengths and shapes are the same as in NameTable (the policy makes them from
 // the definitions alone), so only clashes are looked at. An environment the
 // deployment has no entry for is skipped: the deployment's own checks report it.
@@ -362,10 +363,43 @@ func nameClashes(defs []parse.Definition, deps []deployment.Deployment, policy n
 			}
 			ds = append(ds, d)
 		}
+		ds = append(ds, stateBucketClashes(dep, run)...)
 	}
 	slices.SortFunc(ds, func(a, b diag.Diagnostic) int {
 		return strings.Compare(a.File+"\x00"+a.Summary, b.File+"\x00"+b.Summary)
 	})
+	return ds
+}
+
+// stateBucketClashes finds the names in one deployment's pass that are the name
+// of one of its Terraform state buckets. The state bucket is no request: its
+// name is the deployment's aws.state_prefix, not the policy's answer, and
+// several environments may share one. Looking at one deployment at a time is
+// enough, because two may not share an account (deployment-account-shared).
+func stateBucketClashes(dep deployment.Deployment, run namingRun) []diag.Diagnostic {
+	state := map[string]bool{} // namespace and name
+	for _, e := range dep.Environments {
+		ns, err := bootstrap.StateBucketNamespace(e.Account, e.Region)
+		if err != nil {
+			continue // no usable account or region, which other checks report
+		}
+		state[ns+"\x00"+bootstrap.StateBucketName(dep.StatePrefix, e.Account, e.Region)] = true
+	}
+	var ds []diag.Diagnostic
+	for _, a := range run.answers {
+		env := a.req.Data.Environment
+		if !state[a.req.Namespace+"\x00"+naming.Expand(a.name, env.Account, env.Region)] {
+			continue
+		}
+		ds = append(ds, diag.Diagnostic{
+			Code:  diag.CodeNameClash,
+			File:  dep.File,
+			Field: "aws.state_prefix",
+			Summary: fmt.Sprintf("the %s of %q in environment %q (%s) and the Terraform state bucket that aws.state_prefix %q gives are both named %q",
+				a.req.Tag, a.req.Data.Resource, env.Name, where(a.req.Data.Resource, run.files), dep.StatePrefix, a.name),
+			Hint: "rename the resource, or choose another aws.state_prefix; if this account is already bootstrapped, rename the resource, because its state is in the bucket the prefix names",
+		})
+	}
 	return ds
 }
 

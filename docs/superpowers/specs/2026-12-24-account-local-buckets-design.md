@@ -170,6 +170,14 @@ account" and a hint about account numbers. With the region in the namespace,
 two environments may use the *same* account name and clash because this
 deployment gives them the same region. The message must say which it is.
 
+**The state bucket.** rdk's own state bucket is in the same namespace, named
+`<state_prefix>-<account>-<region>-an`, so a bucket whose
+`<project>-<env>-<resource>` equals `aws.state_prefix` would be the state
+bucket. `NameClashes` compares each deployment's bucket names with that
+deployment's state buckets and reports `name-clash` on the deployment file at
+`aws.state_prefix`. Deployments need no comparison with each other, since two
+may not share an account (`deployment-account-shared`).
+
 ### Terraform
 
 - Every name input becomes
@@ -298,7 +306,9 @@ All on 2026-12-24, besides the option itself:
   characters pass and 33 fail, 50 and 51 with the option off; the hint
   mentions `account_local` only when it is on; a policy never sees the suffix.
 - clashes: same account and region clash; different regions do not; same
-  account name with one region gives the region message; on and off never clash.
+  account name with one region gives the region message; on and off never clash;
+  a bucket named like the state bucket clashes, for each deployment and its own
+  prefix, and a global one does not.
 - `connect`: length bounds with the shortest and longest region.
 - deployment: a 15-character region is refused; `me-south-1` and `me-central-1`
   give `deployment-region-unsupported`, alone and beside a supported region.

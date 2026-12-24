@@ -376,6 +376,8 @@ func TestPlanSummaryWarnsWhenABucketIsDeleted(t *testing.T) {
 		{"new bucket", "aws_s3_bucket", `"create"`, false},
 		{"updated bucket", "aws_s3_bucket", `"update"`, false},
 		{"unchanged bucket", "aws_s3_bucket", `"no-op"`, false},
+		{"forgotten bucket", "aws_s3_bucket", `"forget"`, false},
+		{"forgotten and recreated bucket", "aws_s3_bucket", `"create", "forget"`, false},
 		{"replaced access block", "aws_s3_bucket_public_access_block", `"delete", "create"`, false},
 		{"destroyed role", "aws_iam_role", `"delete"`, false},
 	} {
