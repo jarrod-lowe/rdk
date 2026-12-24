@@ -953,30 +953,30 @@ lists an account or environment (`deployment-ids-missing`).
 
 Outward-facing: agree each of these with the user before doing it.
 
-- [ ] **Step 1:** Agree with the user: which private GitHub repository (new,
+- [x] **Step 1:** Agree with the user: which private GitHub repository (new,
       under which owner), that the sandbox account's roles will trust it, that
       its Actions runs deploy to the sandbox, and whether a second repository is
       created for the missing-deployment check.
-- [ ] **Step 2:** `rdk init` there from this branch's binary installed by commit
+- [x] **Step 2:** `rdk init` there from this branch's binary installed by commit
       (so the drift check runs); confirm the seeded deployment file and ids; add
       account names and environments; `rdk apply`; `bootstrap.sh` with no
       argument (one file mentions its account name); `github.sh` (by `gh`).
-- [ ] **Step 3:** A pull request: setup selects the repository's JSON, check,
+- [x] **Step 3:** A pull request: setup selects the repository's JSON, check,
       build, plans per environment; merge: applies in waves. Confirm no account
       number or region appears in any committed generated file except the
       deployment's JSON (`git grep`).
-- [ ] **Step 4:** A fork-style second deployment file in the same repository
+- [x] **Step 4:** A fork-style second deployment file in the same repository
       (`rdk/deployments/github.com/<another owner>/<name>.yaml`, placeholder
       numbers): the PR's check job prints its notice, the drift check passes,
       plans and applies are unchanged, and no job reads it.
       `bootstrap.sh` given its path refuses (wrong account); `github.sh`
       ignores it, since `gh` names another repository; and `bootstrap.sh` with
       both files present and no argument fails, listing both.
-- [ ] **Step 5:** A missing deployment fails: a PR that renames the repository's
+- [x] **Step 5:** A missing deployment fails: a PR that renames the repository's
       own file fails the setup job with the expected path; and, if agreed, the
       same tree pushed to a second repository with no file of its own fails
       setup the same way. An id mismatch fails setup.
-- [ ] **Step 6:** Clean up: destroy every environment, delete the roles stacks,
+- [x] **Step 6:** Clean up: destroy every environment, delete the roles stacks,
       the account stack, the retained bucket (all versions), the OIDC provider
       if this run created it; the GitHub repositories and their environments as
       agreed with the user; scratchpad emptied. Read-only checks that nothing is
@@ -984,3 +984,29 @@ Outward-facing: agree each of these with the user before doing it.
 - [ ] **Step 7:** Record results here; push; open the PR; CI; a Codex review
       naming the head commit (wait for its receipt comment, or ask again with
       `@codex review`).
+
+**Results (2026-12-24),** on a throwaway private repository and the
+sandbox account, with the AWS provider pinned to 6.75.0:
+
+- `rdk init` seeded the deployment file with the ids from `gh`; `rdk apply`
+  accepted a fork-style second file (another owner, account 111111111111,
+  us-west-2); a grep of everything committed found account numbers, ids and
+  regions only in `rdk-managed/deployments/**.json`.
+- `bootstrap.sh` with no argument failed, listing both deployments; given the
+  other file it printed that file's Trusting line and refused (credentials for
+  another account); given this repository's it trusted the right repository id,
+  owner id, environment, account and region. `github.sh` created the
+  environment and ignored the other file.
+- Push to main planned and applied dev (installed hashicorp/aws v6.75.0). A PR
+  planned; its check job noticed the other repository's file. A PR editing the
+  repository's own file got the own-file notice.
+- A PR deleting the repository's JSON failed setup with "no deployment for
+  github.com/<owner>/<repo>: expected rdk/deployments/…"; `rdk apply` without
+  the file only warns (`deployment-missing-for-origin`). A wrong repository id
+  failed setup with the id-mismatch message. No PR was merged.
+- Not covered: the drift check (the binary was a development build, since
+  installing by commit needs the branch pushed; PR B verified the drift check),
+  and the second-repository variant of Step 5 (not created).
+- Cleanup: the resources destroyed by hand, both stacks deleted, the retained
+  state bucket emptied and deleted, the OIDC provider (created by this run)
+  deleted; read-only checks found no stack, bucket, role or OIDC provider left.

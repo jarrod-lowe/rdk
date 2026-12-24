@@ -1,7 +1,8 @@
 # Deployment data: separating per-deployment values from shared definitions
 
-**Status:** Implemented (branch `deployment-data`), pending the plan's final
-verification against a real GitHub repository and the sandbox account. All
+**Status:** Implemented (branch `deployment-data`) and verified against a real
+GitHub repository and the sandbox account on 2026-12-24 (results in the plan's
+"Final verification"). All
 decisions agreed 2026-12-24, including the deployment file's path and schema,
 migration, selection, the per-deployment JSON (which revises "Generated output",
 below) and the points that were open (see "Settled points"). Plan:
