@@ -41,7 +41,7 @@ func memWith(t *testing.T, files map[string]string) repofs.Store {
 const dir = "rdk/deployments"
 
 func TestLoadParsesAFile(t *testing.T) {
-	files, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": goodFile}), dir)
+	files, _, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": goodFile}), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestLoadParsesAFile(t *testing.T) {
 }
 
 func TestLoadAppliesDefaultsAndAllowsEmptyMaps(t *testing.T) {
-	files, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": minimalFile}), dir)
+	files, _, err := Load(memWith(t, map[string]string{"github.com/acme/app.yaml": minimalFile}), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestLoadWithNoDirectoryOrNoFilesIsEmpty(t *testing.T) {
 		"no directory": repofs.NewMem(),
 		"other files":  memWith(t, nil),
 	} {
-		files, err := Load(store, dir)
+		files, _, err := Load(store, dir)
 		if err != nil || len(files) != 0 {
 			t.Errorf("%s: files = %v, err = %v", name, files, err)
 		}
@@ -100,7 +100,7 @@ func TestLoadRejectsBadPathsNamingTheFile(t *testing.T) {
 		"gitlab.com/acme/app.yaml":     diag.CodeDeploymentHostUnsupported,
 	}
 	for rel, code := range cases {
-		_, err := Load(memWith(t, map[string]string{rel: minimalFile}), dir)
+		_, _, err := Load(memWith(t, map[string]string{rel: minimalFile}), dir)
 		if err == nil {
 			t.Errorf("%s accepted", rel)
 			continue
@@ -140,7 +140,7 @@ func TestLoadFieldRules(t *testing.T) {
 	}
 	const rel = "github.com/acme/app.yaml"
 	for _, c := range cases {
-		_, err := Load(memWith(t, map[string]string{rel: c.body}), dir)
+		_, _, err := Load(memWith(t, map[string]string{rel: c.body}), dir)
 		if err == nil {
 			t.Errorf("%s: accepted", c.name)
 			continue
@@ -153,7 +153,7 @@ func TestLoadFieldRules(t *testing.T) {
 }
 
 func TestLoadSortsByPathAndIgnoresMapOrder(t *testing.T) {
-	files, err := Load(memWith(t, map[string]string{
+	files, _, err := Load(memWith(t, map[string]string{
 		"github.com/zed/z.yaml":  minimalFile,
 		"github.com/acme/b.yaml": minimalFile,
 		"github.com/acme/a.yaml": minimalFile,
@@ -175,7 +175,7 @@ func TestLoadSortsByPathAndIgnoresMapOrder(t *testing.T) {
 // A case-insensitive file system cannot hold both, and only one can match
 // GitHub's capitalisation; the file named is the later one in path order.
 func TestLoadRefusesPathsThatDifferOnlyByCase(t *testing.T) {
-	_, err := Load(memWith(t, map[string]string{
+	_, _, err := Load(memWith(t, map[string]string{
 		"github.com/Acme/App.yaml": minimalFile,
 		"github.com/acme/app.yaml": minimalFile,
 	}), dir)
@@ -190,15 +190,62 @@ func TestLoadRefusesPathsThatDifferOnlyByCase(t *testing.T) {
 
 func TestLoadIsIndependentOfInsertionOrder(t *testing.T) {
 	a := map[string]string{"github.com/b/x.yaml": goodFile, "github.com/a/x.yaml": minimalFile}
-	one, err1 := Load(memWith(t, a), dir)
+	one, _, err1 := Load(memWith(t, a), dir)
 	m := repofs.NewMem()
 	for _, rel := range []string{"github.com/a/x.yaml", "github.com/b/x.yaml"} {
 		if err := m.Seed(dir+"/"+rel, []byte(a[rel])); err != nil {
 			t.Fatal(err)
 		}
 	}
-	two, err2 := Load(m, dir)
+	two, _, err2 := Load(m, dir)
 	if err1 != nil || err2 != nil || !reflect.DeepEqual(one, two) {
 		t.Errorf("order dependent: %v %v", err1, err2)
+	}
+}
+
+// A file nobody chose to put there is mentioned, as it is in rdk/, and is
+// neither a deployment nor an error: at the root, under a host and under an
+// owner.
+func TestLoadWarnsOfMachineAndEditorFilesInsteadOfRefusingThem(t *testing.T) {
+	names := map[string]string{
+		".DS_Store":                           diag.CodeMachineFile,
+		"github.com/.DS_Store":                diag.CodeMachineFile,
+		"github.com/acme/.DS_Store":           diag.CodeMachineFile,
+		"github.com/acme/Thumbs.db":           diag.CodeMachineFile,
+		"github.com/acme/.app.yaml.swp":       diag.CodeMachineFile,
+		"github.com/acme/.#app.yaml":          diag.CodeMachineFile,
+		"github.com/acme/app.yaml~":           diag.CodeEditorArtifact,
+		"github.com/acme/app.yaml.orig":       diag.CodeEditorArtifact,
+		"github.com/acme/other.yaml.disabled": diag.CodeSetAside,
+	}
+	files := map[string]string{"github.com/acme/app.yaml": minimalFile}
+	for rel := range names {
+		files[rel] = "not a deployment"
+	}
+	got, warns, err := Load(memWith(t, files), dir)
+	if err != nil {
+		t.Fatalf("a machine or editor file was refused: %v", err)
+	}
+	if len(got) != 1 || got[0].File != dir+"/github.com/acme/app.yaml" {
+		t.Errorf("files = %+v", got)
+	}
+	if len(warns) != len(names) {
+		t.Fatalf("warnings = %+v, want %d", warns, len(names))
+	}
+	for _, w := range warns {
+		rel, ok := strings.CutPrefix(w.File, dir+"/")
+		if !ok || names[rel] != w.Code || !diag.IsWarning(w.Code) {
+			t.Errorf("warning %+v, want code %q and the repository-relative path", w, names[rel])
+		}
+	}
+	for i := 1; i < len(warns); i++ {
+		if warns[i-1].File > warns[i].File {
+			t.Errorf("warnings are not in path order: %v before %v", warns[i-1].File, warns[i].File)
+		}
+	}
+	// Anything else that is not a .yaml is still a bad path.
+	_, _, err = Load(memWith(t, map[string]string{"github.com/acme/notes.txt": "x"}), dir)
+	if d := diagOf(t, err); d.Code != diag.CodeDeploymentPathBad {
+		t.Errorf("notes.txt: %v", err)
 	}
 }

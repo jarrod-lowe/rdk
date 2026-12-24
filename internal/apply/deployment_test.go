@@ -191,7 +191,7 @@ func TestDeploymentChecksDoNotDependOnOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := deployment.Load(m, deployment.DefaultDir)
+	loaded, _, err := deployment.Load(m, deployment.DefaultDir)
 	if err != nil {
 		t.Fatal(err)
 	}

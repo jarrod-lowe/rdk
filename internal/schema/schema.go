@@ -143,8 +143,10 @@ type Kind struct {
 	// field is checked, and reports each field the kind used to have that now
 	// belongs somewhere else (a deployment file). It runs first so that a field
 	// that moved is told where it went, not rejected as unknown or as the wrong
-	// type, and it reports every moved field at once, in a fixed order, so one
-	// run shows everything to migrate. Each FieldError's Code must be a
+	// type, and it reports every moved field of the document at once, in a fixed
+	// order, and parse.Dir collects them across every definition file before
+	// stopping, so one run shows everything to migrate. (Any other error still
+	// stops at the first file.) Each FieldError's Code must be a
 	// registered code. Parse turns them into diagnostics verbatim.
 	Moved func(doc map[string]any) []FieldError
 }

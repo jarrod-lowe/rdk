@@ -201,9 +201,10 @@ func checkOneDeployment(dep deployment.Deployment, types map[string]string) []di
 // originWarning compares the deployment files with the GitHub repository the
 // origin remote names. A repository that origin names and no file is for means
 // the pipeline in that repository would fail for want of its file; a file whose
-// path matches only in capitalisation is not found, because the roles' trust
-// policies and the pipeline's selection compare the path exactly, and it is
-// said so. It says nothing when there is no origin, when origin is not on
+// path matches only in capitalisation is reported without deciding which
+// spelling is right (origin may be the wrong one): the roles' trust policies
+// and the pipeline's selection compare the path exactly, against GitHub's own
+// spelling. It says nothing when there is no origin, when origin is not on
 // github.com, or when no environment is defined (no roles are generated). The
 // remote URL, which may hold credentials, is never echoed.
 func originWarning(files []deployment.File, environments int, origin func() (string, bool)) []diag.Diagnostic {
@@ -232,8 +233,8 @@ func originWarning(files []deployment.File, environments int, origin func() (str
 		return []diag.Diagnostic{{
 			Code:    diag.CodeDeploymentMissingForOrigin,
 			File:    folded.File,
-			Summary: fmt.Sprintf("origin is %s, but the only deployment file for it is %s, which differs only in capitalisation; the roles' trust policies and the pipeline's choice of file compare the path exactly, so it would not be found", want, folded.File),
-			Hint:    fmt.Sprintf("rename it to %s/%s.yaml, with the repository's name exactly as GitHub shows it", deployment.DefaultDir, want),
+			Summary: fmt.Sprintf("origin is %s and the deployment file is %s; they differ only in capitalisation, so one of them is wrong", want, folded.File),
+			Hint:    "the file's path must match the capitalisation GitHub itself uses, which is what the pipeline compares: check it with gh repo view --json nameWithOwner, then correct the file's path (or the origin remote) to match",
 		}}
 	}
 	return []diag.Diagnostic{{

@@ -139,3 +139,69 @@ func TestAnEnvironmentTakesAnAccountName(t *testing.T) {
 		}
 	}
 }
+
+// Migrating an old repository shows everything at once: a moved field in each
+// of several definition files is reported in the one run, not one file per run.
+func TestMovedFieldsInEveryFileAreReportedTogether(t *testing.T) {
+	cfg := "kind: config\nname: demo\nstate: { prefix: my-state }\n"
+	dev := "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\nregion: ap-southeast-2\n"
+	prod := "kind: environment\nname: prod\ndescription: Prod\ntype: production\naccount: workloads-prod\nregion: us-east-1\n"
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": cfg, "dev.yaml": dev, "prod.yaml": prod}), "rdk")
+	codes, text := movedErrors(err)
+	if len(codes) != 3 {
+		t.Fatalf("codes = %v, want three field-moved, one for each file: %v", codes, err)
+	}
+	for _, c := range codes {
+		if c != diag.CodeFieldMoved {
+			t.Errorf("code %s, want field-moved", c)
+		}
+	}
+	// Each file's own error, and no spurious complaint that the config is
+	// missing because its file was set aside.
+	for _, want := range []string{"state: ", "region: "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the messages lack %q:\n%s", want, text)
+		}
+	}
+	var files []string
+	var walk func(error)
+	walk = func(e error) {
+		if j, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, x := range j.Unwrap() {
+				walk(x)
+			}
+			return
+		}
+		var d *diag.Error
+		if errors.As(e, &d) {
+			files = append(files, d.File)
+		}
+	}
+	walk(err)
+	if strings.Join(files, ",") != "config.yaml,dev.yaml,prod.yaml" {
+		t.Errorf("files = %v, want config.yaml, dev.yaml, prod.yaml in order", files)
+	}
+}
+
+// Any other error still stops at the first file, as before, and is reported
+// alone.
+func TestAnotherErrorStillStopsAtTheFirstFile(t *testing.T) {
+	dev := "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\nregion: ap-southeast-2\n"
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "a.yaml": "kind: nope\n", "dev.yaml": dev}), "rdk")
+	codes, _ := movedErrors(err)
+	if len(codes) != 1 || codes[0] != diag.CodeUnknownKind {
+		t.Errorf("codes = %v, want only unknown-kind: %v", codes, err)
+	}
+}
+
+// Emacs's lock file for an open definition ends in .yaml, but it is a machine
+// file to mention, not a definition to parse.
+func TestAnEmacsLockFileIsAMachineFile(t *testing.T) {
+	_, warns, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, ".#config.yaml": "jarrod@host.1234"}), "rdk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) != 1 || warns[0].Code != diag.CodeMachineFile || warns[0].File != ".#config.yaml" {
+		t.Errorf("warnings = %+v", warns)
+	}
+}

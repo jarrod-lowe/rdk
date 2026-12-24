@@ -2,6 +2,7 @@ package apply
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -241,6 +242,19 @@ func TestOriginWithNoDeploymentFileWarns(t *testing.T) {
 	if len(w) != 1 || !strings.Contains(w[0].Summary, "capitalisation") || !strings.Contains(w[0].Summary+w[0].Hint, "acme-org/demo") {
 		t.Fatalf("case-only warnings = %+v", w)
 	}
+	// Origin is not assumed right: either spelling may be the wrong one, and
+	// the file must match GitHub's own, which is what the pipeline uses.
+	msg := w[0].Summary + " | " + w[0].Hint
+	for _, want := range []string{"one of them is wrong", "gh repo view --json nameWithOwner", "github.com/Acme-Org/Demo", "rdk/deployments/github.com/acme-org/demo.yaml"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the case-only warning lacks %q: %s", want, msg)
+		}
+	}
+	for _, not := range []string{"would not be found", "rename it to"} {
+		if strings.Contains(msg, not) {
+			t.Errorf("the case-only warning still says %q: %s", not, msg)
+		}
+	}
 	// With environments and no deployment file at all, it says so too.
 	if w := warn(map[string]string{"rdk/dev.yaml": devYAML, noDeployment: ""}, "git@github.com:acme-org/demo.git", true); len(w) != 1 {
 		t.Errorf("no deployment files at all: %+v", w)
@@ -289,5 +303,27 @@ func TestRunWithoutAnOriginDoesNotCheck(t *testing.T) {
 		if w.Code == diag.CodeDeploymentMissingForOrigin {
 			t.Errorf("warned with no origin: %+v", w)
 		}
+	}
+}
+
+// Machine and editor files among the deployment files are warned of, as they
+// are in rdk/, and the apply goes on.
+func TestMachineFilesAmongDeploymentFilesWarn(t *testing.T) {
+	files := twoEnvFiles(nil)
+	files["rdk/deployments/.DS_Store"] = "x"
+	files["rdk/deployments/github.com/acme-org/.DS_Store"] = "x"
+	res, err := Run(repoOf(t, files), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range res.Warnings {
+		if w.Code == diag.CodeMachineFile {
+			got = append(got, w.File)
+		}
+	}
+	want := []string{"rdk/deployments/.DS_Store", "rdk/deployments/github.com/acme-org/.DS_Store"}
+	if !slices.Equal(got, want) {
+		t.Errorf("machine-file warnings = %v, want %v", got, want)
 	}
 }

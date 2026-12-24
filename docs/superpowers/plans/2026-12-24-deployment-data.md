@@ -722,7 +722,7 @@ Golden changes: `bootstrap/github.sh`.
       independence over files; the origin warning cases.
 - [x] **Step 8:** gates; commit
       `feat(apply)!: deployment data moves to rdk/deployments`.
-- [ ] **Step 9:** Opus review (security: the trust policy inputs now come only
+- [x] **Step 9:** Opus review (security: the trust policy inputs now come only
       from the deployment file and its path).
 
 Done notes: `rdk apply` loads every deployment file (`deployment.Load`), runs
@@ -769,6 +769,24 @@ the deployment file in `rdk init` (and use `Options.LookupIDs`); the account-nam
 patterns in the scripts are wider than the Go one
 (`^[a-z]([a-z0-9-]*[a-z0-9])?$`), which is safe because the Go check runs first.
 
+Review fixes (Opus review of the Task 9 commit, applied in
+`fix(apply): deployment switch review fixes`): (1) the case-only origin warning
+no longer assumes origin is right: it says origin and the file differ only in
+capitalisation, so one is wrong, and that the file must match GitHub's own
+spelling (`gh repo view --json nameWithOwner`), which the pipeline uses; (2)
+`field-moved` is collected across every definition file in one run (`parse.Dir`
+sets those files aside, then returns them joined, before the config count
+check); any other error kind keeps stopping at the first file; `schema.Kind.Moved`
+and `docs/errors.md` say so; (3) `deployment.Load` now returns warnings too
+(`([]File, []diag.Diagnostic, error)`): a machine file, editor leftover or
+set-aside file under `rdk/deployments/` (any level) is the same warning `rdk/`
+gives (via `parse.Ignorable`), not `deployment-path-bad`; Emacs lock files
+(`.#foo.yaml`) are now machine files in `rdk/` too; (4) the
+`deployment-missing-for-origin` hint says "rdk init writes it for origin", which
+is only true once Task 11 lands (see Task 11's notes); (5) `docs/errors.md`
+`field-moved` says an account written as any unquoted YAML number (or a quoted
+12-digit string) is moved.
+
 Golden changes: every case with environments (`rdk/` inputs lose the old fields
 and gain `account: workloads-dev` or `workloads-prod`; new
 `rdk/deployments/github.com/Acme-Org/acme.yaml` for `bootstrap` and `pipeline`,
@@ -814,6 +832,11 @@ change.
       `feat(init): seed the origin repository's deployment file`.
 
 Golden changes: none (init has its own tests).
+
+Note from Task 9's review: the `deployment-missing-for-origin` hint says "add it
+(rdk init writes it for origin)", which is false until this task lands. Once it
+has, check that sentence is true for what init writes (the origin's file, with
+ids where `gh` gave them), and reword it if init only seeds part of it.
 
 ## Task 12: Documentation
 

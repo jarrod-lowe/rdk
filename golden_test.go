@@ -873,7 +873,7 @@ func loadDeployments(t *testing.T, caseDir string) []deploymentValues {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := deployment.Load(store, deployment.DefaultDir)
+	files, _, err := deployment.Load(store, deployment.DefaultDir)
 	if err != nil {
 		t.Fatal(err)
 	}

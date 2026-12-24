@@ -142,10 +142,12 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
 	// checked below with every other error, so one run shows them all.
-	files, err := deployment.Load(store, deployment.DefaultDir)
+	files, loadWarnings, err := deployment.Load(store, deployment.DefaultDir)
 	if err != nil {
 		return Result{}, err
 	}
+
+	warnings = append(warnings, loadWarnings...)
 
 	// Every error in one run: naming and connection errors are gathered
 	// together and reported as one set, so fixing one never uncovers another

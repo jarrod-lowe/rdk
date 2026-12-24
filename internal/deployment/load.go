@@ -18,24 +18,36 @@ import (
 
 // Load reads every deployment file under dir (DefaultDir, through the store),
 // in path order, and validates each against the schema. The first problem is
-// returned as a diagnostic naming the file. A directory that does not exist,
+// returned as a diagnostic naming the file. A file nobody chose to put there
+// (.DS_Store, a vim swap file, an editor's leftover) is not a deployment and
+// not an error: it comes back as the same warning rdk/ gives, in path order. A directory that does not exist,
 // or holds no files, gives no deployments: whether one is needed is for the
 // caller. Two paths that differ only in case are deployment-path-case, because
 // a case-insensitive file system cannot hold both and only one can match
 // GitHub's capitalisation. Nothing is checked against the definitions: see
 // Check.
-func Load(store repofs.Store, dir string) ([]File, error) {
-	rels, err := listFiles(store, dir, "")
+func Load(store repofs.Store, dir string) ([]File, []diag.Diagnostic, error) {
+	all, err := listFiles(store, dir, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	sort.Strings(rels)
+	sort.Strings(all)
+	var rels []string
+	var warnings []diag.Diagnostic
+	for _, rel := range all {
+		if w, ok := parse.Ignorable(path.Base(rel)); ok {
+			w.File = path.Join(dir, rel)
+			warnings = append(warnings, w)
+			continue
+		}
+		rels = append(rels, rel)
+	}
 	var out []File
 	folded := map[string]string{} // lowercased path -> the first path with it
 	for _, rel := range rels {
 		full := path.Join(dir, rel)
 		if first, dup := folded[strings.ToLower(rel)]; dup {
-			return nil, diag.New(diag.Diagnostic{
+			return nil, nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeDeploymentPathCase,
 				File:    full,
 				Summary: fmt.Sprintf("this path differs only in capitalisation from %s", path.Join(dir, first)),
@@ -45,15 +57,15 @@ func Load(store repofs.Store, dir string) ([]File, error) {
 		folded[strings.ToLower(rel)] = rel
 		p, err := ParsePath(rel)
 		if err != nil {
-			return nil, atFile(err, full)
+			return nil, nil, atFile(err, full)
 		}
 		f, err := loadFile(store, full, p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, f)
 	}
-	return out, nil
+	return out, warnings, nil
 }
 
 // atFile makes a diagnostic's file the repository-relative path.
