@@ -845,19 +845,58 @@ pipeline cases.
 
 ## Task 11: `rdk init` writes the deployment file
 
-- [ ] **Step 1:** Read `internal/initialize` (`Run`, `LookupIDs`, results and
+- [x] **Step 1:** Read `internal/initialize` (`Run`, `LookupIDs`, results and
       their messages) and its tests.
-- [ ] **Step 2:** With a recognised `origin`, init seeds
+- [x] **Step 2:** With a recognised `origin`, init seeds
       `rdk/deployments/<host>/<owner>/<repo>.yaml` with the ids from `gh` (as
       now), empty `aws.accounts` and `environments`, and comments showing how to
       fill them. Without ids, they are commented out with the lookup command;
       without `origin`, no file and a message saying how to add one.
-- [ ] **Step 3:** Tests: seeded with ids; without ids; without origin; an
+- [x] **Step 3:** Tests: seeded with ids; without ids; without origin; an
       existing file is never overwritten (DD-3).
-- [ ] **Step 4:** gates; commit
+- [x] **Step 4:** gates; commit
       `feat(init): seed the origin repository's deployment file`.
 
 Golden changes: none (init has its own tests).
+
+Done notes: `rdk init` calls `seedOriginDeployment` after the config (before
+go.mod). It takes origin's URL (`gitremote.OriginURL`) only to parse it
+(`gitremote.Repository`): the URL is never kept, printed or put in the file.
+`Result.Deployment` is `{Outcome, File}`: `DeploymentNoOrigin`,
+`DeploymentUnsupportedOrigin` (another host, a local path, GitHub Enterprise),
+`DeploymentSeeded`, `DeploymentSeededWithoutIDs`, `DeploymentExists`,
+`DeploymentCaseDiffers`; none of them is an error, so init still succeeds when
+origin is absent or other, or `gh` fails. `Options.LookupIDs` is used now (nil,
+an error, or an answer that is not two valid ids, by `ghrepo.ValidID`, means
+"not found"; the error text is dropped, so gh's output is never printed or
+written). The file is `seed/deployment.yaml` plus one of two github blocks
+(`seed/deployment-github-found.yaml`, `seed/deployment-github-missing.yaml`),
+all embedded; the only substituted values are the validated host, owner, name
+and ids, so the output is deterministic. Found: `github:` with the ids,
+uncommented. Not found: the block is commented out with the two `gh api repos/<o>/<r>
+--jq ...` commands, and the file does not load until it is uncommented (apply
+reports the missing `github`). Either way `aws.accounts: {}` and
+`environments: {}` are empty, with commented `workloads-dev`/`workloads-prod`
+and `dev`/`prod` (`ap-southeast-2`, reviewers) examples marked EDIT; init seeds
+no environment definitions, so these are only examples. Seed-once (DD-3): the
+existing files are looked up through the store first; an exact path is left
+alone (`DeploymentExists`, no gh call); a file for the same repository whose host
+directory entries differ only in case (owner or name) is left alone too, with a
+`deployment-missing-for-origin` warning (same meaning as apply's), because a
+second file would be refused by apply and cannot coexist on a case-insensitive
+file system. The summary line (cmd `deploymentNote`) says what happened and what
+to do for each outcome, naming the file and never the URL. The apply hint is
+reworded to "run rdk init to seed it for origin (the AWS accounts and
+environments are then yours to add)": init writes the ids but not accounts or
+environments, so the old "writes it" overstated. `cmd`'s old init test now uses
+a fake `gh` on PATH, as every test that has a github.com origin must (init
+would otherwise call the real gh). For Task 12: init seeds the deployment file
+for origin only; say that a fork or copy adds its own file, that a re-run of
+`rdk init` seeds a missing file but never changes one, that without ids the file
+fails to load until they are uncommented, and that `docs/errors.md`'s
+`deployment-missing-for-origin` row could mention `rdk init` as a fix (it does
+not yet).
+
 
 Note from Task 9's review: the `deployment-missing-for-origin` hint says "add it
 (rdk init writes it for origin)", which is false until this task lands. Once it

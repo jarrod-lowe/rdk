@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -630,7 +631,7 @@ func TestSeedConfigWithoutThePlaceholderFailsLoudly(t *testing.T) {
 
 // The repository and its ids are a deployment's, not the config's: init seeds
 // none of them whatever origin says, and never prints a remote's credentials.
-// (Seeding the deployment file is a step of its own.)
+// (They go in the deployment file, which has its own tests.)
 func TestInitSeedsNoRepositoryIntoTheConfig(t *testing.T) {
 	for label, remote := range map[string]string{
 		"github":     "https://user:s3cret@github.com/acme-org/acme.git",
@@ -647,14 +648,13 @@ func TestInitSeedsNoRepositoryIntoTheConfig(t *testing.T) {
 				gitIn(t, dir, "remote", "add", "origin", remote)
 			}
 			res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1", LookupIDs: func(string) (string, string, error) {
-				t.Error("the ids were looked up for a config that does not hold them")
-				return "1", "2", nil
+				return "7771", "8882", nil
 			}})
 			if err != nil {
 				t.Fatalf("init failed: %v", err)
 			}
 			cfg, _ := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
-			for _, not := range []string{"repository:", "repository_id", "owner/name", "acme-org", "Acme-Org", "s3cret", "state:"} {
+			for _, not := range []string{"repository:", "repository_id", "owner/name", "acme-org", "Acme-Org", "s3cret", "state:", "7771", "8882"} {
 				if strings.Contains(strings.ReplaceAll(string(cfg), "rdk/deployments/<host>/<owner>/<repo>.yaml", ""), not) {
 					t.Errorf("the seeded config holds %q:\n%s", not, cfg)
 				}
@@ -685,5 +685,196 @@ func checkSeededConfigParses(t *testing.T, cfg string) {
 	}
 	if _, _, err := parse.Dir(m, "rdk"); err != nil {
 		t.Errorf("seeded config does not parse: %v\n%s", err, cfg)
+	}
+}
+
+// ids is a LookupIDs that finds ids and records what it was asked.
+func idsLookup(asked *[]string) func(string) (string, string, error) {
+	return func(repository string) (string, string, error) {
+		*asked = append(*asked, repository)
+		return "1508062318", "41766555", nil
+	}
+}
+
+func initWithOrigin(t *testing.T, remote string, opts Options) (string, Result) {
+	t.Helper()
+	dir := t.TempDir()
+	gitIn(t, dir, "init")
+	if remote != "" {
+		gitIn(t, dir, "remote", "add", "origin", remote)
+	}
+	opts.GoVersion = "go1.26.1"
+	res, err := Run(newStore(t, dir), dir, opts)
+	if err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	return dir, res
+}
+
+const acmeDeployment = "rdk/deployments/github.com/Acme-Org/acme.yaml"
+
+// loadSeeded reads the seeded file back through the real loader.
+func loadSeeded(t *testing.T, dir string) deployment.File {
+	t.Helper()
+	files, _, err := deployment.Load(newStore(t, dir), "rdk/deployments")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("Load = %v, %v", files, err)
+	}
+	return files[0]
+}
+
+func TestInitSeedsTheOriginsDeploymentFileWithIDs(t *testing.T) {
+	var asked []string
+	dir, res := initWithOrigin(t, "https://user:s3cret@github.com/Acme-Org/acme.git", Options{LookupIDs: idsLookup(&asked)})
+	if len(asked) != 1 || asked[0] != "Acme-Org/acme" {
+		t.Errorf("asked for %v", asked)
+	}
+	if res.Deployment != (Deployment{Outcome: DeploymentSeeded, File: acmeDeployment}) {
+		t.Errorf("Deployment = %+v", res.Deployment)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, acmeDeployment))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"github:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\n", "accounts: {}", "environments: {}", "EDIT", "workloads-dev", "ap-southeast-2"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("the file lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"s3cret", "user:"} {
+		if strings.Contains(string(got), not) || strings.Contains(fmt.Sprintf("%+v", res), not) {
+			t.Errorf("credentials leaked (%q)", not)
+		}
+	}
+	f := loadSeeded(t, dir)
+	if f.RepositoryID != "1508062318" || f.OwnerID != "41766555" || len(f.Accounts) != 0 || len(f.Environments) != 0 {
+		t.Errorf("loaded %+v", f)
+	}
+	if f.Path.Host != "github.com" || f.Path.Owner != "Acme-Org" || f.Path.Name != "acme" {
+		t.Errorf("path %+v", f.Path)
+	}
+}
+
+func TestInitSeedsTheDeploymentFileWithoutIDsWhenTheLookupFails(t *testing.T) {
+	lookups := map[string]func(string) (string, string, error){
+		"nil":     nil,
+		"failing": func(string) (string, string, error) { return "", "", errors.New("HTTP 401 token ghp_s3cret") },
+		"garbage": func(string) (string, string, error) { return "abc", "0123", nil },
+	}
+	for label, lookup := range lookups {
+		t.Run(label, func(t *testing.T) {
+			dir, res := initWithOrigin(t, "git@github.com:Acme-Org/acme.git", Options{LookupIDs: lookup})
+			if res.Deployment != (Deployment{Outcome: DeploymentSeededWithoutIDs, File: acmeDeployment}) {
+				t.Errorf("Deployment = %+v", res.Deployment)
+			}
+			got, _ := os.ReadFile(filepath.Join(dir, acmeDeployment))
+			for _, want := range []string{"# github:\n#   repository_id: \"...\"", "gh api repos/Acme-Org/acme --jq .id", "gh api repos/Acme-Org/acme --jq .owner.id", "EDIT"} {
+				if !strings.Contains(string(got), want) {
+					t.Errorf("the file lacks %q:\n%s", want, got)
+				}
+			}
+			for _, not := range []string{"ghp_s3cret", "abc", "0123", "\ngithub:"} {
+				if strings.Contains(string(got), not) {
+					t.Errorf("the file holds %q:\n%s", not, got)
+				}
+			}
+			// With no ids the file is not yet usable, and says so by failing to load.
+			if _, _, err := deployment.Load(newStore(t, dir), "rdk/deployments"); err == nil {
+				t.Error("a file without ids loaded")
+			}
+		})
+	}
+}
+
+func TestInitSeedsNoDeploymentFileWithoutAGitHubOrigin(t *testing.T) {
+	for label, c := range map[string]struct {
+		remote string
+		want   DeploymentOutcome
+	}{
+		"no origin":  {"", DeploymentNoOrigin},
+		"gitlab":     {"https://u:s3cret@gitlab.com/acme/acme.git", DeploymentUnsupportedOrigin},
+		"local":      {"file:///tmp/x", DeploymentUnsupportedOrigin},
+		"enterprise": {"git@ghe.example.com:acme/acme.git", DeploymentUnsupportedOrigin},
+	} {
+		t.Run(label, func(t *testing.T) {
+			var asked []string
+			dir, res := initWithOrigin(t, c.remote, Options{LookupIDs: idsLookup(&asked)})
+			if res.Deployment != (Deployment{Outcome: c.want}) || len(asked) != 0 {
+				t.Errorf("Deployment = %+v, asked %v", res.Deployment, asked)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "rdk", "deployments")); err == nil {
+				t.Error("a deployments directory was made")
+			}
+		})
+	}
+}
+
+// DD-3: the file is the user's once written.
+func TestInitNeverOverwritesTheDeploymentFile(t *testing.T) {
+	var asked []string
+	dir, _ := initWithOrigin(t, "https://github.com/Acme-Org/acme", Options{LookupIDs: idsLookup(&asked)})
+	path := filepath.Join(dir, acmeDeployment)
+	mine := []byte("# mine\n")
+	if err := os.WriteFile(path, mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked = nil
+	res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1", LookupIDs: idsLookup(&asked)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(mine) {
+		t.Errorf("the file was rewritten: %q", got)
+	}
+	if res.Deployment != (Deployment{Outcome: DeploymentExists, File: acmeDeployment}) || len(asked) != 0 {
+		t.Errorf("Deployment = %+v, asked %v", res.Deployment, asked)
+	}
+}
+
+func TestInitLeavesACaseOnlyMatchAloneAndWarns(t *testing.T) {
+	dir := t.TempDir()
+	gitIn(t, dir, "init")
+	gitIn(t, dir, "remote", "add", "origin", "https://github.com/Acme-Org/acme")
+	other := "rdk/deployments/github.com/acme-org/ACME.yaml"
+	if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(other)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, other), []byte("# mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	res, err := Run(newStore(t, dir), dir, Options{GoVersion: "go1.26.1", LookupIDs: idsLookup(&asked)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deployment != (Deployment{Outcome: DeploymentCaseDiffers, File: other}) || len(asked) != 0 {
+		t.Errorf("Deployment = %+v, asked %v", res.Deployment, asked)
+	}
+	var warned bool
+	for _, w := range res.Warnings {
+		if w.Code == diag.CodeDeploymentMissingForOrigin && w.File == other {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Errorf("no case warning: %+v", res.Warnings)
+	}
+	// Listed rather than stat-ed: a case-insensitive file system would answer
+	// for the other capitalisation.
+	owners, _ := os.ReadDir(filepath.Join(dir, "rdk/deployments/github.com"))
+	files, _ := os.ReadDir(filepath.Join(dir, "rdk/deployments/github.com/acme-org"))
+	if len(owners) != 1 || len(files) != 1 {
+		t.Errorf("a second, differently capitalised file was written: %v %v", owners, files)
+	}
+}
+
+func TestInitDeploymentFileIsDeterministic(t *testing.T) {
+	var a, b []string
+	d1, _ := initWithOrigin(t, "https://github.com/Acme-Org/acme", Options{LookupIDs: idsLookup(&a)})
+	d2, _ := initWithOrigin(t, "git@github.com:Acme-Org/acme.git", Options{LookupIDs: idsLookup(&b)})
+	x, _ := os.ReadFile(filepath.Join(d1, acmeDeployment))
+	y, _ := os.ReadFile(filepath.Join(d2, acmeDeployment))
+	if len(x) == 0 || string(x) != string(y) {
+		t.Errorf("the seeded files differ:\n%s\n---\n%s", x, y)
 	}
 }

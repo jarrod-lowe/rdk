@@ -17,7 +17,9 @@ import (
 
 	"golang.org/x/mod/module"
 
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/ghrepo"
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -29,6 +31,18 @@ import (
 
 //go:embed seed/config.yaml
 var seedConfig string
+
+// The deployment file's seed: the whole file, and the two forms of its github
+// block (the ids found, or commented out with the commands that find them).
+//
+//go:embed seed/deployment.yaml
+var seedDeployment string
+
+//go:embed seed/deployment-github-found.yaml
+var seedGitHubFound string
+
+//go:embed seed/deployment-github-missing.yaml
+var seedGitHubMissing string
 
 // repoToplevel runs `git rev-parse --show-toplevel` and hands back the
 // parsed path from stdout plus git's stderr, kept separate. isRepoRoot only
@@ -96,11 +110,11 @@ type Options struct {
 	// they happen to run under; empty means rdk's own.
 	GoVersion string
 	// LookupIDs finds GitHub's numeric ids for a repository and its owner. The
-	// config no longer holds them (they are in the deployment file), so init
-	// does not use it yet: seeding the deployment file with them is the next
-	// step of the deployment-data plan. Nil, or an error, will leave them out:
-	// init never fails for want of them. The cmd layer supplies the gh-backed
-	// lookup; tests supply their own.
+	// config does not hold them (they are in the deployment file, which init
+	// seeds for origin). Nil, an error, or an answer that is not two valid ids
+	// leaves them commented out: init never fails for want of them, and
+	// nothing the lookup returns but valid ids reaches the file. The cmd layer
+	// supplies the gh-backed lookup; tests supply their own.
 	LookupIDs func(repository string) (repositoryID, ownerID string, err error)
 }
 
@@ -118,8 +132,39 @@ type Result struct {
 	// is set when that is not the directory's name, so the caller can say so.
 	ProjectName        string
 	ProjectNameDiffers bool
+	// Deployment is what happened to the origin repository's deployment file.
+	Deployment Deployment
 	// Warnings are things the user should hear about that did not stop init.
 	Warnings []diag.Diagnostic
+}
+
+// DeploymentOutcome says what init did about the origin repository's
+// deployment file.
+type DeploymentOutcome int
+
+const (
+	// DeploymentNoOrigin: there is no git remote named origin, so no file.
+	DeploymentNoOrigin DeploymentOutcome = iota
+	// DeploymentUnsupportedOrigin: origin is not a github.com repository.
+	DeploymentUnsupportedOrigin
+	// DeploymentSeeded: the file was written, with GitHub's ids.
+	DeploymentSeeded
+	// DeploymentSeededWithoutIDs: the file was written with the ids commented
+	// out, because the lookup failed.
+	DeploymentSeededWithoutIDs
+	// DeploymentExists: the file was already there and is untouched.
+	DeploymentExists
+	// DeploymentCaseDiffers: a file for the same repository exists under a path
+	// that differs only in capitalisation; nothing was written.
+	DeploymentCaseDiffers
+)
+
+// Deployment is the outcome and the file's repository-relative path (empty
+// for the two origin outcomes, which have none; the existing file's path for
+// DeploymentCaseDiffers).
+type Deployment struct {
+	Outcome DeploymentOutcome
+	File    string
 }
 
 // Run initialises dir as an rdk repository. The store must be rooted at dir.
@@ -204,7 +249,98 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 	if !existed { // an existing config is the user's, and keeps its name
 		res.ProjectName, res.ProjectNameDiffers = name, name != filepath.Base(dir)
 	}
+	if err := seedOriginDeployment(store, dir, opts, &res); err != nil {
+		return res, err
+	}
 	return res, seedGoMod(store, dir, opts, &res)
+}
+
+// seedOriginDeployment seeds the deployment file for origin, once. Without a
+// github.com origin there is nothing to seed, which the result says. The
+// remote's URL is only parsed, never kept or printed.
+func seedOriginDeployment(store repofs.Store, dir string, opts Options, res *Result) error {
+	raw, ok := gitremote.OriginURL(dir)
+	if !ok {
+		res.Deployment.Outcome = DeploymentNoOrigin
+		return nil
+	}
+	remote, ok := gitremote.Repository(raw)
+	if !ok {
+		res.Deployment.Outcome = DeploymentUnsupportedOrigin
+		return nil
+	}
+	file := deployment.DefaultDir + "/" + remote.String() + ".yaml"
+	switch existing, exact := existingDeployment(store, remote); {
+	case exact:
+		res.Deployment = Deployment{Outcome: DeploymentExists, File: file}
+		return nil
+	case existing != "":
+		// Writing a second file would leave two that differ only in case, which
+		// a case-insensitive file system cannot hold and apply refuses.
+		res.Deployment = Deployment{Outcome: DeploymentCaseDiffers, File: existing}
+		res.Warnings = append(res.Warnings, diag.Diagnostic{
+			Code:    diag.CodeDeploymentMissingForOrigin,
+			File:    existing,
+			Summary: fmt.Sprintf("origin is %s and the deployment file is %s; they differ only in capitalisation, so one of them is wrong (init wrote nothing)", remote, existing),
+			Hint:    "the file's path must match the capitalisation GitHub itself uses: check it with gh repo view --json nameWithOwner, then correct the file's path (or the origin remote) to match",
+		})
+		return nil
+	}
+	repoID, ownerID := lookupIDs(opts, remote.OwnerName())
+	github := strings.NewReplacer("@REPO_PATH@", remote.OwnerName()).Replace(seedGitHubMissing)
+	res.Deployment = Deployment{Outcome: DeploymentSeededWithoutIDs, File: file}
+	if repoID != "" {
+		github = strings.NewReplacer("@REPOSITORY_ID@", repoID, "@OWNER_ID@", ownerID).Replace(seedGitHubFound)
+		res.Deployment.Outcome = DeploymentSeeded
+	}
+	content := strings.NewReplacer("@REPO@", remote.String(), "@GITHUB@", strings.TrimSuffix(github, "\n")).Replace(seedDeployment)
+	return seed(store, file, []byte(content), "cannot seed the deployment file")
+}
+
+// lookupIDs asks for the ids and returns both, or neither when the lookup is
+// absent, fails, or answers with anything but two GitHub ids.
+func lookupIDs(opts Options, repository string) (repositoryID, ownerID string) {
+	if opts.LookupIDs == nil {
+		return "", ""
+	}
+	r, o, err := opts.LookupIDs(repository)
+	if err != nil || !ghrepo.ValidID(r) || !ghrepo.ValidID(o) {
+		return "", ""
+	}
+	return r, o
+}
+
+// existingDeployment looks for the repository's file in the store: exact says
+// it is there at the exact path; otherwise existing is the path of a file for
+// the same repository that differs only in capitalisation (empty if none).
+// A directory where the file would be is left for Seed to report.
+func existingDeployment(store repofs.Store, remote gitremote.Remote) (existing string, exact bool) {
+	base := deployment.DefaultDir + "/" + remote.Host
+	owners, err := store.ReadDir(base)
+	if err != nil {
+		return "", false
+	}
+	for _, o := range owners {
+		if !o.IsDir || !strings.EqualFold(o.Name, remote.Owner) {
+			continue
+		}
+		files, err := store.ReadDir(base + "/" + o.Name)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir || !strings.EqualFold(f.Name, remote.Name+".yaml") {
+				continue
+			}
+			if o.Name == remote.Owner && f.Name == remote.Name+".yaml" {
+				return "", true
+			}
+			if existing == "" {
+				existing = base + "/" + o.Name + "/" + f.Name
+			}
+		}
+	}
+	return existing, false
 }
 
 // seed creates a user-owned file once, mapping repofs's errors to rdk's

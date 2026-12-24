@@ -1,0 +1,8 @@
+# EDIT: GitHub's numeric ids of the repository and of its owner. rdk init could not look them up
+# (gh missing, not signed in, or no access). Find them with:
+#   gh api repos/@REPO_PATH@ --jq .id
+#   gh api repos/@REPO_PATH@ --jq .owner.id
+# then uncomment this, keeping the quotes. Until then rdk apply refuses this file.
+# github:
+#   repository_id: "..."
+#   owner_id: "..."

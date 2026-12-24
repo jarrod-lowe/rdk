@@ -1696,31 +1696,123 @@ func TestApplyWithLockKeepsEveryConnectionError(t *testing.T) {
 	}
 }
 
-// The repository and its ids are the deployment file's, not the config's: init
-// seeds neither whatever origin is, says nothing of them, and never prints the
-// remote's credentials. (Seeding the deployment file is a step of its own.)
-func TestInitSeedsNoRepositoryAndLeaksNoCredentials(t *testing.T) {
+// fakeGH puts a gh that runs script first on PATH (git stays reachable): no
+// test may reach the real one.
+func fakeGH(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
+}
+
+func initRepoWithOrigin(t *testing.T, remote string) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "my-repo")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://user:s3cret@github.com/acme-org/acme.git"}} {
-		c := exec.Command("git", args...)
+	args := [][]string{{"init"}}
+	if remote != "" {
+		args = append(args, []string{"remote", "add", "origin", remote})
+	}
+	for _, a := range args {
+		c := exec.Command("git", a...)
 		c.Dir = dir
 		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
+			t.Fatalf("git %v: %v %s", a, err, out)
 		}
 	}
+	return dir
+}
+
+// The repository and its ids are the deployment file's, not the config's: init
+// writes them there (never into the config), says where, and never prints the
+// remote's credentials or gh's own words.
+func TestInitSeedsTheDeploymentFileAndLeaksNoCredentials(t *testing.T) {
+	fakeGH(t, "printf '1508062318\\n41766555\\n'")
+	dir := initRepoWithOrigin(t, "https://user:s3cret@github.com/acme-org/acme.git")
 	out, err := run(t, dir, "init")
 	if err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if strings.Contains(out, "acme-org") || strings.Contains(out, "repository_id") || strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
+	if !strings.Contains(out, "rdk/deployments/github.com/acme-org/acme.yaml") || !strings.Contains(out, "AWS accounts") {
+		t.Errorf("init does not say where the deployment file is and what to do: %s", out)
+	}
+	if strings.Contains(out, "repository_id") || strings.Contains(out, "s3cret") || strings.Contains(out, "user:") || strings.Contains(out, "1508062318") {
 		t.Errorf("init output: %s", out)
+	}
+	dep, err := os.ReadFile(filepath.Join(dir, "rdk/deployments/github.com/acme-org/acme.yaml"))
+	if err != nil || !strings.Contains(string(dep), `repository_id: "1508062318"`) || strings.Contains(string(dep), "s3cret") {
+		t.Errorf("deployment file: %v\n%s", err, dep)
 	}
 	cfg, err := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
 	if err != nil || strings.Contains(string(cfg), "acme-org") || strings.Contains(string(cfg), "\nrepository") {
 		t.Errorf("config: %v\n%s", err, cfg)
+	}
+}
+
+func TestInitSucceedsWhenGHCannotLookTheIDsUp(t *testing.T) {
+	fakeGH(t, "echo 'HTTP 401 token ghp_s3cret' >&2; echo ghp_s3cret; exit 1")
+	dir := initRepoWithOrigin(t, "https://github.com/acme-org/acme")
+	out, stderr, err := runSplit(t, dir, "init")
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if strings.Contains(out+stderr, "ghp_s3cret") {
+		t.Errorf("gh's output leaked: %s %s", out, stderr)
+	}
+	if !strings.Contains(out, "without the repository's GitHub ids") || !strings.Contains(out, "rdk/deployments/github.com/acme-org/acme.yaml") {
+		t.Errorf("init does not say the ids are missing: %s", out)
+	}
+	dep, _ := os.ReadFile(filepath.Join(dir, "rdk/deployments/github.com/acme-org/acme.yaml"))
+	if !strings.Contains(string(dep), "# github:") || strings.Contains(string(dep), "ghp_s3cret") {
+		t.Errorf("deployment file:\n%s", dep)
+	}
+}
+
+func TestInitSaysWhatToDoWithoutAGitHubOrigin(t *testing.T) {
+	fakeGH(t, "echo gh was run >&2; exit 1")
+	for label, c := range map[string]struct{ remote, want string }{
+		"no origin": {"", "git remote add origin"},
+		"gitlab":    {"https://u:s3cret@gitlab.com/acme/acme.git", "not on github.com"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			dir := initRepoWithOrigin(t, c.remote)
+			out, err := run(t, dir, "init")
+			if err != nil {
+				t.Fatalf("init: %v", err)
+			}
+			if !strings.Contains(out, "no deployment file was seeded") || !strings.Contains(out, c.want) || strings.Contains(out, "s3cret") {
+				t.Errorf("init output: %s", out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "rdk", "deployments")); err == nil {
+				t.Error("a deployments directory was made")
+			}
+		})
+	}
+}
+
+func TestInitLeavesAnExistingDeploymentFileAndSaysSo(t *testing.T) {
+	fakeGH(t, "printf '1\\n2\\n'")
+	dir := initRepoWithOrigin(t, "https://github.com/acme-org/acme")
+	if _, err := run(t, dir, "init"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "rdk/deployments/github.com/acme-org/acme.yaml")
+	if err := os.WriteFile(path, []byte("# mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, dir, "init")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\n" {
+		t.Errorf("rewritten: %q", got)
+	}
+	if !strings.Contains(out, "already exists") {
+		t.Errorf("init output: %s", out)
 	}
 }
 

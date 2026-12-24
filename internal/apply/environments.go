@@ -241,6 +241,6 @@ func originWarning(files []deployment.File, environments int, origin func() (str
 		Code:    diag.CodeDeploymentMissingForOrigin,
 		File:    deployment.DefaultDir,
 		Summary: fmt.Sprintf("origin is %s, but there is no deployment file for it, so the pipeline in that repository would fail: expected %s/%s.yaml", want, deployment.DefaultDir, want),
-		Hint:    "add it (rdk init writes it for origin), or ignore this if this checkout is of another repository's copy",
+		Hint:    "run rdk init to seed it for origin (the AWS accounts and environments are then yours to add), or ignore this if this checkout is of another repository's copy",
 	}}
 }
