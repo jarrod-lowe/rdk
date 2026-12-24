@@ -299,6 +299,7 @@ func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
 	log := s.log()
 	mustContain(t, "calls", log,
 		"aws s3api list-objects-v2 --bucket rdk-terraform-state-111111111111-ap-southeast-2-an --prefix acme/dev/terraform.tfstate --max-keys 1 --region ap-southeast-2",
+		"terraform init -input=false -no-color -lockfile=readonly\n",
 		"terraform plan -input=false -no-color -lock=false",
 		"(init saw the backend override)", "workspace select -or-create dev",
 		"-var-file=environments/dev.tfvars.json -var-file="+s.tmp+"/rdk-deployment-dev.tfvars.json")
@@ -317,7 +318,7 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 		t.Fatalf("plan.sh: %d\n%s", code, out)
 	}
 	log := s.log()
-	mustContain(t, "calls", log, "init -input=false -no-color -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-222222222222-us-east-1-an -backend-config=region=us-east-1",
+	mustContain(t, "calls", log, "init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-222222222222-us-east-1-an -backend-config=region=us-east-1",
 		"--bucket rdk-terraform-state-222222222222-us-east-1-an --prefix acme/prod/terraform.tfstate --max-keys 1 --region us-east-1",
 		"-lock=false")
 	mustNotContain(t, "calls", log, "(init saw the backend override)")
@@ -596,7 +597,7 @@ func TestApplyScript(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(s.log()), "\n")
 	want := []string{
-		"terraform init -input=false -no-color -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
+		"terraform init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
 		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",
 	}

@@ -68,7 +68,8 @@ func diagOf(t *testing.T, err error) diag.Diagnostic {
 	return de.Diagnostic
 }
 
-// Without state, and with Terraform's own working files, apply goes on.
+// Without state, and with Terraform's own working files, apply goes on. A lock
+// file someone changed (terraform init -upgrade) is put back to rdk's.
 func TestApplyIgnoresTerraformWorkingFiles(t *testing.T) {
 	m := repoOf(t, map[string]string{"rdk/photos.yaml": photosYAML})
 	if err := m.Seed("rdk-managed/terraform/.terraform.lock.hcl", []byte("x")); err != nil {
@@ -76,5 +77,12 @@ func TestApplyIgnoresTerraformWorkingFiles(t *testing.T) {
 	}
 	if _, err := Run(m, "v"); err != nil {
 		t.Fatal(err)
+	}
+	lock, err := m.ReadFile("rdk-managed/terraform/.terraform.lock.hcl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lock), "registry.terraform.io/hashicorp/aws") {
+		t.Errorf("the lock file is not rdk's: %q", lock)
 	}
 }

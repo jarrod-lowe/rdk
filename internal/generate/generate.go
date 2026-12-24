@@ -61,6 +61,9 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 
+	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
+		return nil, err
+	}
 	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc()); err != nil {
 		return nil, err
 	}

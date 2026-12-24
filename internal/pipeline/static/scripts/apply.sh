@@ -21,7 +21,9 @@ write_deployment_vars "$name" "$deployment_vars"
 
 # The bucket and region are the deployment's own: each is one argument, never
 # joined into a string that is split or evaluated.
-terraform -chdir="$tf" init -input=false -no-color -reconfigure \
+# -lockfile=readonly: the provider must match the hashes in the generated
+# .terraform.lock.hcl. A mismatch fails the job; it never updates the file.
+terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
   "-backend-config=backend.s3.tfbackend" \
   "-backend-config=bucket=$bucket" \
   "-backend-config=region=$region"

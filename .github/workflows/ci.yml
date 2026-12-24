@@ -25,6 +25,14 @@ jobs:
         with:
           tofu_wrapper: false
 
+      # TestTerraformChecksTheProviderLock needs Terraform itself (OpenTofu takes
+      # the provider from another registry) and skips without it. The same action
+      # and version as the generated pipeline's.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.17.3'
+          terraform_wrapper: false
+
       # The generated bootstrap is linted by TestShellcheck and TestCfnLint,
       # which skip when their tool is missing; installing them here is what
       # makes CI run them. shellcheck is preinstalled on ubuntu runners.
@@ -38,12 +46,13 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Check the linters are present
+      - name: Check the tools the tests skip without are present
         run: |
           shellcheck --version
           cfn-lint --version
           actionlint -version
           jq --version
+          terraform version
 
       - name: gofmt
         run: |

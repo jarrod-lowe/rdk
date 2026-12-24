@@ -118,20 +118,38 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
 naming policy would need the names passed in to the scripts (for example in
 `environments.json`) instead.
 
-## A checked provider lock file
+## Check the pipeline's Terraform download
 
-The AWS provider is pinned to an exact version, but nothing pins its bytes:
-`rdk apply` replaces `rdk-managed/`, so no `.terraform.lock.hcl` survives, and
-every `terraform init` takes the registry's word for what 6.75.0 is. After
-HashiCorp's CI compromise (HCSEC-2026-64, with release-signing keys and a
-registry token reported stolen), a re-signed or substituted release would be
-accepted.
+The AWS provider is checked against hashes rdk ships
+(`rdk-managed/terraform/.terraform.lock.hcl`), but Terraform itself is pinned
+only by version: `setup-terraform` downloads it without checking a hash, so a
+substituted release would be run with the deploy role's credentials.
 
-**What it touches.** rdk generates `rdk-managed/terraform/.terraform.lock.hcl`
-with the known `h1:`/`zh:` hashes of the pinned version for the platforms that
-run it (at least linux_amd64 for the pipeline, darwin_arm64 and linux_arm64 for
-people), held in Go beside `awsProviderVersion` and raised with it; the
-pipeline's `terraform init` gains `-lockfile=readonly`, so a hash mismatch
-fails the run. Terraform itself is pinned by version in `setup-terraform`,
-which does not check a hash; consider verifying the download against
-HashiCorp's signed SHA256SUMS too.
+**What it touches.** The pipeline's plan and apply actions: verify the download
+against a hash held in Go beside `TerraformVersion`, or against HashiCorp's
+signed SHA256SUMS.
+
+## OpenTofu as an option
+
+**Why.** The generated Terraform is valid for OpenTofu too (rdk's CI validates it
+with `tofu`), but a repo can only be deployed with Terraform. Someone who prefers
+OpenTofu has to give up the provider check: the generated lock file covers only
+`registry.terraform.io`, so `tofu init -lockfile=readonly` refuses it, and a
+plain `tofu init` rewrites the entry for `registry.opentofu.org` and drops rdk's
+hashes.
+
+**What it touches.**
+
+- **The lock file:** OpenTofu's registry serves its own builds of the provider,
+  so it needs its own hashes, held beside `awsProviderHashes` and raised with
+  them.
+- **The pipeline:** its actions install Terraform with `setup-terraform`, and
+  its scripts call `terraform`; so do the README's by-hand commands.
+- **rdk's CI:** it runs `tofu init` without the lock check today, and would run
+  it with the check, as it does for Terraform.
+
+**Open question.** How a repo chooses. One lock file cannot serve both tools:
+given an entry for each registry, the read-only init of each (Terraform 1.17.3,
+OpenTofu 1.13.13) fails with "Provider dependency changes detected". So it is
+likely one choice of tool for the repo, in its definitions, which decides the
+lock file, the pipeline and the README together.
