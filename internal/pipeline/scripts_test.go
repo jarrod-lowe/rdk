@@ -302,7 +302,7 @@ const tfErrors = `╷
 │   with module.old.aws_x.y,
 ╵
 ╷
-│ Error: creating IAM Role (acme-dev-api): AccessDenied: 100% not allowed
+│ Error: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, RequestID: 49bea9e5-5c5f-4c12-b441-d59a83702b6e, HostID: rhwJ+/9=, api error AccessDenied: 100% not allowed. Encoded authorization failure message: aGVsbG8_d29y-bGQ
 │ 
 │   with module.api.aws_iam_role.this,
 │   on modules/lambda/main.tf line 44, in resource "aws_iam_role" "this":
@@ -332,12 +332,12 @@ func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 			mustContain(t, "log", out, "some progress\n", tfErrors)
 			rest := strings.Replace(out, tfErrors, "", 1)
 			mustContain(t, "annotations", rest,
-				"::error::Terraform: creating IAM Role (acme-dev-api): AccessDenied: 100%25 not allowed (module.api.aws_iam_role.this)\n",
+				"::error::Terraform: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, api error AccessDenied: 100%25 not allowed. Encoded authorization failure message: (in the log) (module.api.aws_iam_role.this)\n",
 				"::error::Terraform: ::error::bad%0D::set-env name=X::y\n")
 			if n := strings.Count(rest, "\n::"); n != 2 {
 				t.Errorf("%d annotations, want 2:\n%s", n, rest)
 			}
-			mustNotContain(t, "annotations", rest, "hunter2", "Something old", "module.old", "\r")
+			mustNotContain(t, "annotations", rest, "hunter2", "49bea9e5", "rhwJ", "aGVsbG8", "Something old", "module.old", "\r")
 		})
 	}
 	t.Run("many and long", func(t *testing.T) {

@@ -412,10 +412,6 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - `ReadOnlyAccess`, on both roles, reads every bucket in the account, including
   other projects' state, and settings such as Lambda environment variables. A
   secret kept in any of those can be read, and then used.
-- An untagged resource whose name fits this project and environment can be
-  tagged, and then changed. If it is a Lambda function that something else made,
-  its code can be replaced, and the new code runs with the function's own role,
-  which the boundary does not limit. Give nothing else such a name.
 - A role that someone else puts in the environment's path, with a name that fits
   and without the boundary, can be passed to a Lambda function. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
@@ -475,9 +471,10 @@ protection on. Do not delete either while any repository still deploys here.
 
 ## Removing this repository
 
-Destroy what Terraform deployed first, with the apply roles or as an
-administrator: the roles it created use the boundary in these stacks, so
-deleting a stack before them fails. Then delete its roles stacks, which
+First, as an administrator, destroy what Terraform deployed to each
+environment: set it up as under "Deploying by hand" in
+`rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
+options in place of `terraform apply`. Then delete the roles stacks, which
 affects nothing shared:
 
 ```sh
@@ -486,5 +483,12 @@ aws cloudformation delete-stack --region "$region" --stack-name demo-dev-rdk-boo
 region=$(jq -r '.environments["stage"].region' "$deployment")
 aws cloudformation delete-stack --region "$region" --stack-name demo-stage-rdk-bootstrap
 ```
+
+A stack deleted too early ends as `DELETE_FAILED`, because the roles that
+Terraform created still use its permissions boundary. Its plan and apply roles
+are kept, but the pipeline stops at its bootstrap check, and `bootstrap.sh` will
+not update such a stack. To recover, destroy the environment by hand as above,
+then delete the stack again. If you still want the environment, deploy its roles
+stack and then the environment, as if both were new.
 
 Its state stays in the bucket, under `demo/`, until you remove it.

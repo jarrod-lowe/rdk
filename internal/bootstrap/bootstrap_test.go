@@ -639,7 +639,7 @@ func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`", "do no more than the boundary allows",
-		"not a complete wall", "its code can be replaced",
+		"not a complete wall", "`DELETE_FAILED`", "`terraform destroy`",
 		"`rdk:project` = `acme`", "`acme-<environment>-*`", "`/acme/<environment>/*`", "`RolesVersion`",
 	} {
 		if !strings.Contains(text, want) {

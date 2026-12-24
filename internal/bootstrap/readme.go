@@ -309,10 +309,6 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("- `ReadOnlyAccess`, on both roles, reads every bucket in the account, including\n")
 	w("  other projects' state, and settings such as Lambda environment variables. A\n")
 	w("  secret kept in any of those can be read, and then used.\n")
-	w("- An untagged resource whose name fits this project and environment can be\n")
-	w("  tagged, and then changed. If it is a Lambda function that something else made,\n")
-	w("  its code can be replaced, and the new code runs with the function's own role,\n")
-	w("  which the boundary does not limit. Give nothing else such a name.\n")
 	w("- A role that someone else puts in the environment's path, with a name that fits\n")
 	w("  and without the boundary, can be passed to a Lambda function. Put nothing else there.\n")
 	w("- The boundary does not limit what a resource's own policy grants directly to a\n")
@@ -365,9 +361,10 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("protection on. Do not delete either while any repository still deploys here.\n")
 
 	w("\n## Removing this repository\n\n")
-	w("Destroy what Terraform deployed first, with the apply roles or as an\n")
-	w("administrator: the roles it created use the boundary in these stacks, so\n")
-	w("deleting a stack before them fails. Then delete its roles stacks, which\n")
+	w("First, as an administrator, destroy what Terraform deployed to each\n")
+	w("environment: set it up as under \"Deploying by hand\" in\n")
+	w("`rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`\n")
+	w("options in place of `terraform apply`. Then delete the roles stacks, which\n")
 	w("affects nothing shared:\n\n")
 	w("```sh\n")
 	for _, e := range acct.envs {
@@ -375,6 +372,12 @@ func readme(spec Spec, prof profile, acct account) string {
 		w("aws cloudformation delete-stack --region \"$region\" --stack-name %s\n", e.Stack)
 	}
 	w("```\n\n")
+	w("A stack deleted too early ends as `DELETE_FAILED`, because the roles that\n")
+	w("Terraform created still use its permissions boundary. Its plan and apply roles\n")
+	w("are kept, but the pipeline stops at its bootstrap check, and `bootstrap.sh` will\n")
+	w("not update such a stack. To recover, destroy the environment by hand as above,\n")
+	w("then delete the stack again. If you still want the environment, deploy its roles\n")
+	w("stack and then the environment, as if both were new.\n\n")
 	w("Its state stays in the bucket, under `%s/`, until you remove it.\n", spec.Project)
 	return b.String()
 }

@@ -1,6 +1,7 @@
 # An IAM path and a permissions boundary for execution roles
 
-**Status:** decided (2026-12-24) and implemented; **not yet tested in AWS**.
+**Status:** decided (2026-12-24), implemented, and tested in AWS (2026-12-25, see
+Testing), except through the GitHub workflow.
 Picks up the backlog item "An IAM path and a permissions boundary for rdk's
 roles". Builds on the scoped apply role (DD-21,
 `2026-12-24-apply-role-tags-design.md`) and changes the naming policy
@@ -112,6 +113,26 @@ instance profiles, or roles elsewhere, so those are refused as before.
 
 IAM has no boundary condition for tagging or passing a role.
 
+### Creating, and not taking over
+
+The conditions for creating a function, log group or role now ask for both tags
+**on the resource** as well as in the request. AWS counts the tags in a request
+that creates one of these as the new resource's own, so creating works. An
+untagged one that something else made has none, so it cannot be tagged, and so
+cannot be taken over. Before, the condition was "if the resource has the tag",
+which an untagged one passed.
+
+This matters most for a function: its code could be replaced, and would run with
+that function's own role, which no boundary limits.
+
+Functions and log groups each have a statement of their own, as tested. In rdk's
+model of IAM these two repeat what another statement allows (a new resource's
+tags count there too); they stay, because that is the form AWS was seen to accept. The older
+`logs:TagLogGroup` was never allowed on an untagged group, and still is not.
+
+Buckets keep the old condition. S3 ignores a bucket's tags until access control
+by tag is on, so nothing tells a new bucket from an untagged one.
+
 ### The boundary
 
 The boundary grants nothing by itself. It is the most a role may do, whatever is
@@ -129,6 +150,11 @@ and raise `RolesVersion`**. A test compares the boundary with what every
 registered connection grants, so forgetting fails the build. Another requires
 every role in every kind's module to have the path and the boundary.
 
+It depends on the plan and apply roles, so that CloudFormation deletes it first.
+If execution roles still use it, that fails, and the plan and apply roles are
+kept. The pipeline still stops, since the stack is then `DELETE_FAILED`; the README
+says how to recover.
+
 The policy's description can never be edited. CloudFormation would have to
 replace the policy, and it cannot replace one that has a name. A test pins it.
 
@@ -136,9 +162,11 @@ replace the policy, and it cannot replace one that has a name. A test pins it.
 
 The boundary leaves out `logs:CreateLogGroup`. `AWSLambdaBasicExecutionRole`
 still grants it, but the role can no longer use it. So late logs from a destroyed
-function should not be able to create its log group again. The cause was never
-confirmed: it happened once. Lambda needs only the other two actions when the
-group exists, and Terraform creates the group before the function.
+function cannot create its log group again by that role. In the live test, no log
+group had come back more than 30 minutes after functions in use were destroyed.
+That fits, but does not prove, the suspected cause: it was only ever seen once.
+Lambda needs only the other two actions when the group exists, and Terraform
+creates the group before the function.
 
 ### Modules
 
@@ -149,11 +177,14 @@ the module from the partition, the account and the name. `s3-bucket` has no role
 
 | | Characters | Limit |
 | --- | --- | --- |
-| the apply role's inline policies, usual names | about 5,850 | 10,240 |
-| the same with everything at its longest (a 512-character path, a 128-character boundary name, GovCloud) | about 9,150; a test keeps it under 9,300 | 10,240 |
+| the apply role's inline policies, usual names | about 6,450 | 10,240 |
+| the same with everything at its longest (a 512-character path, a 128-character boundary name, GovCloud) | about 9,800; a test keeps it under 9,900 | 10,240 |
 | the boundary | under 1,000 | 6,144 |
-| `roles.yaml` | about 22,900 bytes | 51,200 |
+| `roles.yaml` | about 24,200 bytes | 51,200 |
 | the default path | at most 35 | 512 |
+
+The longest case is of no real use, and leaves room for no new kind. A lower limit
+for the path is the easy way to make some: each character of it counts five times.
 
 Role names keep their limit of 64: the path does not count, and role names are
 unique in an account whatever their path, so clashes are found as before.
@@ -181,17 +212,12 @@ What the apply role could try, for more power than it has:
 | Make a role that **trusts someone else**, even another account | **Open**, within the boundary. A way to keep access after losing the pipeline |
 | Put any code or public layer in its own functions | **Open**, within the boundary. It is the role's job |
 | Give its own functions and buckets public policies | **Open** |
-| Take over an **untagged function** whose name fits, and run code with that function's own role | **Open, and not limited by the boundary**. No role is passed |
+| Take over an **untagged function**, log group or role whose name fits | **Closed** |
 | Pass a role without the boundary that someone else put in the path | **Open** |
 | Use what a resource's policy grants straight to a role's session | **Open**: AWS does not apply a boundary there |
 | Take over a bucket with access control by tag off, whose name fits | **Open**, as before (DD-21) |
 | Read a secret with `ReadOnlyAccess` (state, parameters, function settings) and use it | **Open**, as before |
 | Assume another role that trusts this repository | **Open**: these limits do not reach it |
-
-With these conditions, IAM allows tagging an untagged function just as it allows
-creating a tagged one. A stricter condition on the resource's tags might tell the
-two apart; whether a new function passes it is being tested in AWS. Until then,
-nothing else should have this environment's names, and the README says so.
 
 So it is a real limit on the roles that rdk creates. It is not a complete wall
 between a repository and the rest of its account. The generated READMEs say both.
@@ -224,29 +250,41 @@ change the roles' boundary.
   in the log (but a line of it that itself begins `Error: ` cannot be told from
   another error). The text is escaped, so it cannot be a workflow command. The log
   and the exit code do not change. A provider's first line can hold resource
-  names and AWS's own message, as the log always has.
+  names and AWS's own message, as the log always has; AWS's request ids and
+  encoded authorization messages are taken out.
 
 ## Testing
 
 - The model of IAM in rdk's suite now knows boundaries: a request by an execution
   role needs both its policy and the boundary.
 - Every statement, condition, action and resource of the policies was removed or
-  widened in turn, to see a test fail.
+  widened in turn, to see a test fail. The few that did not are ones that the
+  model shows to be repeated elsewhere, or a denial made wider.
 - The Lambda module is applied against a mocked provider, on Terraform and on
   OpenTofu.
+- **In AWS**, in the Sandbox account, from a workstation: the roles stack with its
+  trust changed to let an administrator assume the apply role, and nothing else
+  changed.
 
-**To confirm in AWS**, which the model cannot:
+**What the live test showed:**
 
-1. `iam:PermissionsBoundary` is present for `DeleteRole`,
-   `UpdateAssumeRolePolicy`, `UpdateRole` and `UpdateRoleDescription`. AWS's
-   service reference lists it for them. If it is not, those four must move to a
-   statement with only the tags.
-2. A new role's boundary is visible at once to `AttachRolePolicy` and
-   `PutRolePolicy`. The provider does not retry a refusal of either, so a delay
-   would fail the apply, and running it again would finish it. If it happens, the
-   policies need a wait after the role, or a boundary condition only on what the
-   provider does retry.
-3. A Lambda still logs, sends traces and uses a bucket.
-4. A role with an administrator policy is limited by the boundary.
-5. The log group stays gone after a destroy.
-6. Each refusal in the table above.
+1. The generated Terraform creates, changes and destroys functions, buckets, log
+   groups and roles with no more access than this.
+2. `iam:PermissionsBoundary` is present for all eight actions that need it,
+   `DeleteRole`, `UpdateAssumeRolePolicy`, `UpdateRole` and
+   `UpdateRoleDescription` included: each is allowed on a role with the boundary,
+   and refused without it or with another.
+3. `CreateRole` with a boundary needs no `PutRolePermissionsBoundary`, which is
+   denied.
+4. A new role's tags and boundary counted at once, every time. (The provider does
+   not retry a refused `AttachRolePolicy` or `PutRolePolicy`, so a delay would
+   fail the apply; running it again would finish it.)
+5. Untagged functions, log groups and roles cannot be tagged or changed, and new
+   ones can be made.
+6. The refusals for roles, the boundary, passing and `sts:AssumeRole` in the table
+   above. Passing a role to S3 was refused by that organisation's own policy
+   first, so it says nothing about this one.
+7. Deleting the roles stack while execution roles use the boundary fails and keeps
+   the plan and apply roles.
+
+**Not tested in AWS:** the workflow itself with these roles.

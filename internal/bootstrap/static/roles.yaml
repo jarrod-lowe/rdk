@@ -134,27 +134,49 @@ Resources:
               # Create, with both tags. The tag conditions are on the Allows, not on
               # Denies, because the provider retries "no identity-based policy allows"
               # while a new resource's tags are not yet visible, and does not retry an
-              # explicit denial. Tagging something that exists looks the same to IAM as
-              # tagging something new, so an untagged resource with this environment's
-              # name can be adopted; one with another project's tags cannot. Creating a
-              # bucket with tags also needs s3:TagResource, which is further down.
+              # explicit denial. Creating a bucket with tags also needs s3:TagResource,
+              # which is further down.
               - Sid: CreateTagged
                 Effect: Allow
                 Action:
-                  - lambda:CreateFunction
-                  - lambda:TagResource
-                  - logs:CreateLogGroup
-                  - logs:TagResource
                   - s3:CreateBucket
                 Resource:
-                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
                     aws:RequestTag/rdk:environment: !Sub ${Environment}
                   StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # For these, and for roles below, AWS counts the tags in the request as the
+              # new resource's own. So asking for both lets a new one be made, and stops
+              # an untagged one that something else made from being tagged, and so taken
+              # over. (A bucket's tags do not count until they are turned on.)
+              - Sid: CreateTaggedFunctions
+                Effect: Allow
+                Action:
+                  - lambda:CreateFunction
+                  - lambda:TagResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              - Sid: CreateTaggedLogGroups
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:TagResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # Change what carries both tags.
@@ -206,6 +228,8 @@ Resources:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
                     aws:RequestTag/rdk:environment: !Sub ${Environment}
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
                     iam:PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
               - Sid: TagNewRoles
                 Effect: Allow
@@ -216,7 +240,6 @@ Resources:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
                     aws:RequestTag/rdk:environment: !Sub ${Environment}
-                  StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               - Sid: ChangeOwnRoles
@@ -407,6 +430,11 @@ Resources:
   # here, and RolesVersion raised. A test compares it with every connection.
   Boundary:
     Type: AWS::IAM::ManagedPolicy
+    # So that it is deleted first. While an execution role still uses it that fails,
+    # and the plan and apply roles are then kept, to destroy what is left.
+    DependsOn:
+      - PlanRole
+      - ApplyRole
     Properties:
       ManagedPolicyName: !Ref BoundaryPolicyName
       # Never edit the description: CloudFormation would have to replace the policy,

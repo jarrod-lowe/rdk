@@ -72,10 +72,11 @@ something, and not overlapping another environment's);
 reappeared, once, with no retention, so it was kept, and paid for, for ever.
 Probably late log delivery while the execution role could still create log
 groups; this is unconfirmed. The permissions boundary (DD-22) no longer lets the
-role create one, so if that was the cause, this is fixed.
+role create one. In that change's live test no log group had come back after more
+than 30 minutes, which fits but proves nothing, as it was only ever seen once.
 
-**What is left.** To confirm it: invoke a Lambda repeatedly, destroy it at once,
-and look for its log group an hour later. Remove this entry if it stays gone.
+**What is left.** Nothing to build. Remove this entry if no log group has come
+back after some months of use; if one does, the cause is something else.
 
 ## Deployment data: what is left
 

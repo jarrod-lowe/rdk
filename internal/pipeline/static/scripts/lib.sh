@@ -58,7 +58,8 @@ run_terraform() {
 
 # annotate_terraform_errors <file> prints the annotations for run_terraform, at
 # most ten (what GitHub shows for a step), each cut to 1000 characters. Some
-# commands colour their errors and draw a line beside them.
+# commands colour their errors and draw a line beside them. AWS's request ids and
+# encoded messages are of no use without the log, and could fill the annotation.
 annotate_terraform_errors() {
   local line title='' address='' count=0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -77,7 +78,9 @@ annotate_terraform_errors() {
       "  with "*,) [ -n "$address" ] || address=${line#"  with "} ;;
       *) ;;
     esac
-  done < <(sed $'s/\x1b\\[[0-9;]*m//g' "$1")
+  done < <(sed -E -e $'s/\x1b\\[[0-9;]*m//g' \
+    -e 's/, (RequestID|HostID): [A-Za-z0-9+/=-]*//g' \
+    -e 's/(Encoded authorization failure message: )[A-Za-z0-9_=-]+/\1(in the log)/g' "$1")
   terraform_error "$title" "$address"
 }
 
