@@ -801,21 +801,47 @@ name, and the example deployment file).
 
 ## Task 10: The check job's notice for other deployments
 
-- [ ] **Step 1:** Read the workflow's check job, `check.sh`, and how the job
+- [x] **Step 1:** Read the workflow's check job, `check.sh`, and how the job
       checks out (fetch depth).
-- [ ] **Step 2:** On a pull request, the check job lists changed files under
+- [x] **Step 2:** On a pull request, the check job lists changed files under
       `rdk/deployments/` (choose: `gh pr diff --name-only` with the job token,
       which needs `pull-requests: read`, or a fetch of the base; prefer the one
       needing no new permission) and prints a `::notice::` per file not the
       running repository's: "this PR adds/changes a deployment for
       `<host>/<owner>/<repo>`". It never fails on them.
-- [ ] **Step 3:** Tests with fakes: added, changed, removed, own file (no
+- [x] **Step 3:** Tests with fakes: added, changed, removed, own file (no
       notice). actionlint; YAML assertions on permissions if they change.
-- [ ] **Step 4:** gates; commit
+- [x] **Step 4:** gates; commit
       `feat(pipeline): notice for other repositories' deployments`.
 
 Golden changes: `check.sh` or the check action; the workflow only if permissions
 change.
+
+Done notes: neither of the plan's two options was needed. The job checks out
+with `fetch-depth: 2` (the only workflow change; permissions are still
+`contents: read`, so no new permission), and a new script
+`rdk-managed/pipeline/deployment-notice.sh`, the check action's first step (so
+it shows even when the drift check fails), compares the checked-out merge commit
+with its first parent: `git diff -z --name-status --no-renames HEAD^1 HEAD --
+rdk/deployments`. No token and no API call. Per event: `pull_request` (same for
+a fork's, whose merge commit the base repository's job checks out) prints one
+`::notice::` per added (`adds`), modified or type-changed (`changes`) or deleted
+(`removes`) file whose path is `rdk/deployments/<host>/<owner>/<repo>.yaml` in
+the shape of a GitHub repository and is not `<GITHUB_SERVER_URL host>/<GITHUB_REPOSITORY>`
+(an exact comparison; a rename is a removal plus an addition); at most 20, then
+"and N more"; paths of any other shape (`.DS_Store`, `x.yaml~`, spaces,
+anything else) are skipped silently and no part of them is printed, for `rdk
+apply` to report; `push`, `workflow_dispatch` and any other event print nothing
+(the notice is for the review, before the merge). A checkout without history
+(not a merge commit, or too shallow) prints one notice saying so and exits 0; an
+unusable `GITHUB_REPOSITORY` or `GITHUB_SERVER_URL` fails closed through
+`require_repository` and the new `require_server_host` (factored out of
+`require_deployment` with the same messages). It never fails for what it finds.
+Tests use real git merge commits in a sandbox (no fakes needed: the script uses
+only git and bash), and the workflow YAML assertion covers fetch-depth, the
+unchanged permissions and the action's step order. Golden changes: `check` action,
+`lib.sh`, the new script, the workflow and its manifest hash, for the three
+pipeline cases.
 
 ## Task 11: `rdk init` writes the deployment file
 

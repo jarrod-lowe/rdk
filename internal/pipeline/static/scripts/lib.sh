@@ -52,6 +52,30 @@ require_repository() {
   fi
 }
 
+# require_server_host checks that GITHUB_SERVER_URL is an http(s) URL of just a
+# host name and sets server_host to it, lowercase. Call it directly, not in a
+# command substitution. The value is never printed: a URL may hold credentials.
+server_host=
+require_server_host() {
+  local url=${GITHUB_SERVER_URL-} host
+  case $url in
+    *[[:cntrl:]]*) die "GITHUB_SERVER_URL holds a control character" ;;
+    *) ;;
+  esac
+  [ -n "$url" ] || die "GITHUB_SERVER_URL is not set"
+  case $url in
+    https://*) host=${url#https://} ;;
+    http://*) host=${url#http://} ;;
+    *) die "GITHUB_SERVER_URL is not an http(s) URL" ;;
+  esac
+  host=${host%/}
+  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+  if ! [[ $host =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]]; then
+    die "GITHUB_SERVER_URL is not just a host name (no port, path or credentials)"
+  fi
+  server_host=$host
+}
+
 # require_deployment selects the running repository's deployment and checks it
 # is the one this run is for. It sets deployment_json and deployment_name, so
 # it must be called directly by the script (never in a command substitution,
@@ -74,19 +98,8 @@ require_deployment() {
     *[[:cntrl:]]*) die "GITHUB_SERVER_URL or GITHUB_REPOSITORY holds a control character" ;;
     *) ;;
   esac
-  [ -n "$url" ] || die "GITHUB_SERVER_URL is not set"
-  [ -n "$repo" ] || die "GITHUB_REPOSITORY is not set"
-
-  case $url in
-    https://*) host=${url#https://} ;;
-    http://*) host=${url#http://} ;;
-    *) die "GITHUB_SERVER_URL is not an http(s) URL" ;;
-  esac
-  host=${host%/}
-  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-  if ! [[ $host =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]]; then
-    die "GITHUB_SERVER_URL is not just a host name (no port, path or credentials)"
-  fi
+  require_server_host
+  host=$server_host
   require_repository
   owner=$repo_owner
   name=$repo_name

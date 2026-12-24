@@ -587,3 +587,35 @@ func TestActionlintAndShellcheck(t *testing.T) {
 		t.Errorf("shellcheck: %v\n%s", err, out)
 	}
 }
+
+// The check job's notice for other repositories' deployments compares a pull
+// request's merge commit with its base, so the job checks out two commits and
+// adds no permission; the check action runs the script before the drift check.
+func TestCheckJobNoticesNeedHistoryAndNoNewPermission(t *testing.T) {
+	j := parseWorkflow(t).Jobs["check"]
+	if len(j.Steps) != 2 || j.Steps[0].With["fetch-depth"] != uint64(2) {
+		t.Errorf("check job steps = %+v, want a checkout with fetch-depth 2 and the action", j.Steps)
+	}
+	if !slices.Equal(keys(j.Permissions), []string{"contents"}) || j.Permissions["contents"] != "read" {
+		t.Errorf("check job permissions = %v, want contents: read only", j.Permissions)
+	}
+	var action struct {
+		Runs struct {
+			Steps []step `yaml:"steps"`
+		} `yaml:"runs"`
+	}
+	raw, err := static.ReadFile("static/actions/check/action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(raw, &action); err != nil {
+		t.Fatal(err)
+	}
+	var runs []string
+	for _, s := range action.Runs.Steps {
+		runs = append(runs, s.Run)
+	}
+	if len(runs) != 3 || !strings.Contains(runs[0], "deployment-notice.sh") || !strings.Contains(runs[2], "check.sh") {
+		t.Errorf("check action runs = %q, want the notice, then setup-go, then check.sh", runs)
+	}
+}

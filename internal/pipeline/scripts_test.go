@@ -909,3 +909,150 @@ func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
 		}
 	}
 }
+
+// --- the notice for other repositories' deployments ---
+
+// noticeSandbox is a checkout of a pull request's merge commit, as the runner
+// makes one: a base commit that holds this repository's own deployment file, a
+// pull request branch that makes the changes ("" deletes a file), and the merge
+// of the two, with history to compare.
+func noticeSandbox(t *testing.T, changes map[string]string) *sandbox {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	s := newSandbox(t, sample())
+	s.write("rdk/deployments/github.com/Acme-Org/acme.yaml", "github: {}\n")
+	s.write("rdk/deployments/github.com/someone/old.yaml", "github: {}\n")
+	gitIn(t, s.repo, "init", "-q", "-b", "main")
+	gitIn(t, s.repo, "add", "-A")
+	gitIn(t, s.repo, "commit", "-q", "-m", "base")
+	gitIn(t, s.repo, "checkout", "-q", "-b", "pr")
+	for rel, body := range changes {
+		if body == "" {
+			if err := os.Remove(filepath.Join(s.repo, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		s.write(rel, body)
+	}
+	gitIn(t, s.repo, "add", "-A")
+	gitIn(t, s.repo, "commit", "-q", "-m", "change")
+	gitIn(t, s.repo, "checkout", "-q", "main")
+	s.write("unrelated.txt", "main moved on\n")
+	gitIn(t, s.repo, "add", "-A")
+	gitIn(t, s.repo, "commit", "-q", "-m", "main")
+	gitIn(t, s.repo, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+	s.set("GITHUB_EVENT_NAME=pull_request")
+	return s
+}
+
+func TestDeploymentNotice(t *testing.T) {
+	const other = "rdk/deployments/github.com/someone/acme.yaml"
+	t.Run("another repository's file added", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if strings.Count(out, "::notice::") != 1 {
+			t.Errorf("want one notice:\n%s", out)
+		}
+		mustContain(t, "output", out, "::notice::this pull request adds a deployment for github.com/someone/acme")
+	})
+	t.Run("another repository's file changed", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/someone/old.yaml": "github: {a: b}\n"})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "this pull request changes a deployment for github.com/someone/old")
+	})
+	t.Run("another repository's file removed", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/someone/old.yaml": ""})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "this pull request removes a deployment for github.com/someone/old")
+	})
+	t.Run("a rename is a removal and an addition", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{
+			"rdk/deployments/github.com/someone/old.yaml": "",
+			"rdk/deployments/github.com/someone/new.yaml": "github: {}\n",
+		})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out,
+			"removes a deployment for github.com/someone/old", "adds a deployment for github.com/someone/new")
+	})
+	t.Run("this repository's own file is not mentioned", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/Acme-Org/acme.yaml": "github: {a: b}\n"})
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 || strings.Contains(out, "::notice::") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+	t.Run("another repository of the same owner is another repository", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{"rdk/deployments/github.com/Acme-Org/acme2.yaml": "github: {}\n"})
+		_, out := s.run("deployment-notice.sh")
+		mustContain(t, "output", out, "adds a deployment for github.com/Acme-Org/acme2")
+	})
+	t.Run("files that are not deployments, and other paths, are not mentioned", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{
+			"rdk/deployments/.DS_Store":                  "x",
+			"rdk/deployments/github.com/someone/x.yaml~": "x",
+			"rdk/deployments/github.com/a b/x.yaml":      "x",
+			"rdk/dev.yaml":                               "x",
+			"deployments/github.com/someone/acme.yaml":   "x",
+		})
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 || strings.Contains(out, "::notice::") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+	t.Run("many files are capped", func(t *testing.T) {
+		ch := map[string]string{}
+		for i := 0; i < 27; i++ {
+			ch[fmt.Sprintf("rdk/deployments/github.com/someone/r%02d.yaml", i)] = "github: {}\n"
+		}
+		s := noticeSandbox(t, ch)
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if n := strings.Count(out, "::notice::"); n != 21 {
+			t.Errorf("%d notices, want 20 and one for the rest:\n%s", n, out)
+		}
+		mustContain(t, "output", out, "7 more", "r00", "r19")
+		mustNotContain(t, "output", out, "r20", "r26")
+	})
+	t.Run("a push, or any other event, prints nothing", func(t *testing.T) {
+		for _, ev := range []string{"push", "workflow_dispatch", ""} {
+			s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+			s.set("GITHUB_EVENT_NAME=" + ev)
+			code, out := s.run("deployment-notice.sh")
+			if code != 0 || out != "" {
+				t.Errorf("event %q: exit %d\n%s", ev, code, out)
+			}
+		}
+	})
+	t.Run("a checkout with no history says so and does not fail", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+		shallow := t.TempDir()
+		cmd := exec.Command("git", "clone", "-q", "--depth", "1", "file://"+s.repo, shallow)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("clone: %v\n%s", err, out)
+		}
+		// The pipeline's files are in the clone; run its own copy.
+		s.repo = shallow
+		code, out := s.run("deployment-notice.sh")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		mustContain(t, "output", out, "::notice::", "no history", "fetch-depth")
+	})
+	t.Run("a repository name that cannot be a path fails closed", func(t *testing.T) {
+		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})
+		s.set("GITHUB_REPOSITORY=acme/../x")
+		code, out := s.run("deployment-notice.sh")
+		if code == 0 {
+			t.Fatal("accepted")
+		}
+		mustContain(t, "output", out, "::error::GITHUB_REPOSITORY is not an owner/name")
+	})
+}
