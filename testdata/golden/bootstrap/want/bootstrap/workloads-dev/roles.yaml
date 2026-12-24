@@ -45,8 +45,8 @@ Parameters:
 
 Resources:
   # Assumed by pull-request workflows. It can read the account (as terraform
-  # plan needs) and nothing else but its environment's state file, which it
-  # reads, and that file's lock, which it takes and releases.
+  # plan needs) and its environment's state file. It writes nothing: plans run
+  # with -lock=false, so they do not take the state's lock.
   PlanRole:
     Type: AWS::IAM::Role
     Properties:
@@ -73,15 +73,7 @@ Resources:
               - Sid: ReadState
                 Effect: Allow
                 Action: s3:GetObject
-                Resource:
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
-              - Sid: TakeTheLock
-                Effect: Allow
-                Action:
-                  - s3:PutObject
-                  - s3:DeleteObject
-                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
               # Terraform lists the project's prefix to find its workspaces.
               - Sid: ListOwnState
                 Effect: Allow
@@ -99,8 +91,11 @@ Resources:
           Value: !Ref Environment
 
   # Assumed by workflows that run in this environment's GitHub environment, so
-  # a production environment's reviewers gate its use. Broad for now; the
-  # explicit denies protect the shared state, whatever the managed policy says.
+  # a production environment's reviewers gate its use. It can read the account,
+  # create the kinds of resource rdk has, with this project's and environment's
+  # tags and names, and change only what already carries those tags. These limits
+  # stop mistakes. They do not stop deliberate misuse: the role can give a role
+  # it creates more power than it has itself.
   ApplyRole:
     Type: AWS::IAM::Role
     Properties:
@@ -118,48 +113,248 @@ Resources:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
       ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
       Policies:
+        - PolicyName: deploy-rdk
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Create, with both tags. The tag conditions are on the Allows, not on
+              # Denies, because the provider retries "no identity-based policy allows"
+              # while a new resource's tags are not yet visible, and does not retry an
+              # explicit denial. Tagging something that exists looks the same to IAM as
+              # tagging something new, so an untagged resource with this environment's
+              # name can be adopted; one with another project's tags cannot.
+              - Sid: CreateTagged
+                Effect: Allow
+                Action:
+                  - lambda:CreateFunction
+                  - lambda:TagResource
+                  - logs:CreateLogGroup
+                  - logs:TagResource
+                  - s3:CreateBucket
+                  - s3:TagResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+                  - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # Change what carries both tags.
+              - Sid: ChangeOwn
+                Effect: Allow
+                Action:
+                  - lambda:*
+                  - logs:*
+                  - s3:*
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+                  - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # S3 ignores a bucket's tags until PutBucketAbac has turned them on, and
+              # again after Terraform has turned them off, just before it deletes the
+              # bucket. These are held to the name alone then.
+              - Sid: BucketsWhoseTagsDoNotCount
+                Effect: Allow
+                Action:
+                  - s3:PutBucketAbac
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:DeleteBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+                Condition:
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # The functions' execution roles. This environment's own plan and apply
+              # roles match the name and carry the tags too; guard-rdk protects them.
+              - Sid: CreateRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
+              - Sid: TagNewRoles
+                Effect: Allow
+                Action:
+                  - iam:TagRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              - Sid: ChangeOwnRoles
+                Effect: Allow
+                Action:
+                  - iam:AttachRolePolicy
+                  - iam:DeleteRole
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # AWS does not support tag conditions on iam:PassRole reliably, so this is
+              # held to the name. A project and environment whose names begin with this
+              # one's (acme-dev beside acme and dev) has roles that match it.
+              - Sid: PassOwnRolesToLambda
+                Effect: Allow
+                Action:
+                  - iam:PassRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+              # Terraform's state and its lock.
+              - Sid: State
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
+                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              - Sid: ReleaseTheLock
+                Effect: Allow
+                Action:
+                  - s3:DeleteObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+        # Whatever the statements above, or another policy, allow.
         - PolicyName: guard-rdk
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              # Everything but using the state in it. (The bucket's own policy stops this
+              # role from writing another project's or environment's state, by the role's
+              # tags.)
               - Sid: KeepTheStateBucket
                 Effect: Deny
-                Action:
-                  - s3:DeleteBucket
-                  - s3:PutBucketPolicy
-                  - s3:DeleteBucketPolicy
-                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-              # The state bucket's policy stops a role tagged rdk:project and
-              # rdk:environment from writing another project's or environment's
-              # state; changing the tags, or the role's permissions, would
-              # undo it or this guard.
+                NotAction:
+                  - s3:Get*
+                  - s3:List*
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
+              # Changing these two roles' tags or permissions would undo the state
+              # bucket's policy, or this one.
               - Sid: KeepTheRoles
                 Effect: Deny
                 Action:
-                  - iam:TagRole
-                  - iam:UntagRole
-                  - iam:PutRolePolicy
-                  - iam:DeleteRolePolicy
-                  - iam:AttachRolePolicy
-                  - iam:DetachRolePolicy
-                  - iam:UpdateAssumeRolePolicy
-                  - iam:DeleteRole
-                  - iam:PutRolePermissionsBoundary
-                  - iam:DeleteRolePermissionsBoundary
+                  - iam:Add*
+                  - iam:Attach*
+                  - iam:Create*
+                  - iam:Delete*
+                  - iam:Detach*
+                  - iam:PassRole
+                  - iam:Put*
+                  - iam:Set*
+                  - iam:Tag*
+                  - iam:Untag*
+                  - iam:Update*
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${PlanRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
+              # The bootstrap stacks define the roles, the state bucket and the OIDC
+              # provider. Every stack is covered, as rdk deploys none from the pipeline.
+              - Sid: KeepTheStacks
+                Effect: Deny
+                Action:
+                  - cloudformation:Cancel*
+                  - cloudformation:Continue*
+                  - cloudformation:Create*
+                  - cloudformation:Delete*
+                  - cloudformation:Execute*
+                  - cloudformation:Rollback*
+                  - cloudformation:Set*
+                  - cloudformation:Signal*
+                  - cloudformation:Tag*
+                  - cloudformation:Untag*
+                  - cloudformation:Update*
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               # Every roles stack in the account trusts this provider.
               - Sid: KeepTheOIDCProvider
                 Effect: Deny
                 Action:
-                  - iam:DeleteOpenIDConnectProvider
-                  - iam:RemoveClientIDFromOpenIDConnectProvider
-                  - iam:UpdateOpenIDConnectProviderThumbprint
-                  - iam:AddClientIDToOpenIDConnectProvider
+                  - iam:*OpenIDConnectProvider*
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+              # A tag change sends only the tags that change, so ChangeOwn cannot ask for
+              # these two. Instead, a wrong one is refused: present (Null is false) and
+              # not equal. One statement for each tag, since two keys in one
+              # StringNotEquals would have to be wrong together.
+              - Sid: KeepTheProjectTag
+                Effect: Deny
+                Action:
+                  - iam:TagRole
+                  - lambda:TagResource
+                  - logs:TagLogGroup
+                  - logs:TagResource
+                  - s3:TagResource
+                Resource: "*"
+                Condition:
+                  StringNotEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                  "Null":
+                    aws:RequestTag/rdk:project: "false"
+              - Sid: KeepTheEnvironmentTag
+                Effect: Deny
+                Action:
+                  - iam:TagRole
+                  - lambda:TagResource
+                  - logs:TagLogGroup
+                  - logs:TagResource
+                  - s3:TagResource
+                Resource: "*"
+                Condition:
+                  StringNotEquals:
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
+                  "Null":
+                    aws:RequestTag/rdk:environment: "false"
+              # IAM ignores the case of a role's tag keys.
+              - Sid: KeepTheTags
+                Effect: Deny
+                Action:
+                  - iam:UntagRole
+                  - lambda:UntagResource
+                  - logs:UntagLogGroup
+                  - logs:UntagResource
+                  - s3:UntagResource
+                Resource: "*"
+                Condition:
+                  ForAnyValue:StringEqualsIgnoreCase:
+                    aws:TagKeys:
+                      - rdk:project
+                      - rdk:environment
+              # The provider falls back to this older call when TagResource is refused,
+              # and IAM cannot see the tags in it.
+              - Sid: NoUncheckableBucketTags
+                Effect: Deny
+                Action:
+                  - s3:PutBucketTagging
+                Resource: "*"
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -167,6 +362,11 @@ Resources:
           Value: !Ref Environment
 
 Outputs:
+  # Raised only when roles from an older template cannot deploy the Terraform
+  # rdk generates, or must no longer be used; a stack without it is version 1.
+  # The pipeline refuses to apply with roles older than the repository needs.
+  RolesVersion:
+    Value: "2"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -176,4 +376,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
+    Value: "5d1f96ba552c272386395b317f82a8c132cf0f5c6d54cc744862f02bbe554884"

@@ -297,11 +297,19 @@ func variablesDoc() map[string]any {
 // providersDoc is providers.tf.json. Region and allowed account come from the
 // deployment variable, so applying with another account's credentials fails
 // before any change.
-func providersDoc() map[string]any {
+//
+// default_tags puts the project's and the environment's tags on everything the
+// provider creates. The apply role may create only what carries them and change
+// only what already does (DD-21), so no module may set an rdk: tag of its own.
+func providersDoc(project string) map[string]any {
 	return map[string]any{"provider": map[string]any{
 		"aws": map[string]any{
 			"region":              "${var.deployment.region}",
 			"allowed_account_ids": []string{"${var.deployment.account}"},
+			"default_tags": []map[string]any{{"tags": map[string]string{
+				bootstrap.TagProject:     project,
+				bootstrap.TagEnvironment: "${var.environment.name}",
+			}}},
 		},
 	}}
 }

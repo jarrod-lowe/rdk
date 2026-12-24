@@ -1089,13 +1089,13 @@ account template is pinned per version (a test fails if the template changes
 without a version bump), because the tag is all an older rdk can read of what
 was deployed.
 
-**Decision — guardrails, not boundaries.** The apply role is broad
-(`AdministratorAccess`) minus a few denials: the state bucket and its policy,
-rdk's own two roles, and the OIDC provider. A bucket policy keyed on the
+**Decision — guardrails, not boundaries.** A bucket policy keyed on the
 principal's `rdk:project` and `rdk:environment` tags stops one project or
-environment writing another's state. These stop mistakes; they are not a
-boundary against a repo that can run arbitrary code as an administrator, and
-the READMEs say so.
+environment writing another's state. The apply role was first
+`AdministratorAccess` minus a few denials; since DD-21 it is held to its own
+tagged resources. These limits stop mistakes; they are not a boundary against a
+repo that means harm, since the role can create a role they do not bind, and the
+READMEs say so.
 
 **Decision — location.** Inside the managed dir, regenerated like everything
 else. CloudFormation keeps its state in AWS, so nothing local needs protecting
@@ -1104,13 +1104,14 @@ and no outside file is justified (rule 12).
 **Decision — failure UX.** Unchanged: the generated pipeline detects the
 un-bootstrapped case (assume-role failure) and emits a rule-11 error naming the
 environment and pointing at that account's bootstrap README, not a raw AWS
-error. PR B's read-only state job also reports bootstrap stacks that are out of
-date, and never updates them.
+error. A read-only check in every plan and apply job also reports bootstrap
+stacks that are out of date, and never updates them; an apply with roles older
+than the repository needs stops there (DD-21).
 
 **Residual risk / still open.**
 
-- **Deploy-role breadth.** v1: a broad deploy policy (documented as such).
-  Narrowing per kind, and tag conditions, are in `backlog.md`.
+- **Deploy-role breadth.** Tag conditions are DD-21. Narrowing to the actions
+  each repo uses is in `backlog.md`.
 - **GitHub repo settings are not file-expressible.** Environment protection
   rules / required reviewers (DD-8's prod gate) live in repo settings, not
   files. Decided in the deployment spec: a generated `gh` script a person runs
@@ -1361,6 +1362,59 @@ buckets to keep.
 
 ---
 
+## DD-21 — The apply role is held to its own tagged resources
+
+**Decision (2026-12-24).** Everything rdk deploys carries `rdk:project` and
+`rdk:environment`, from the generated provider's `default_tags`. The apply role
+has `ReadOnlyAccess` and a policy that lets it create Lambda functions, log
+groups, buckets and roles only with those tags and under this environment's
+names, and change only what already carries them. `AdministratorAccess` is gone,
+so a service rdk has no kind for is refused, and hooks in the apply job are no
+longer administrators.
+
+**Decision — allow by tag, not deny by tag.** Denials on top of
+`AdministratorAccess` would fail open wherever a service has no tag support, and
+an explicit denial defeats the provider's retry while new tags spread. Denials
+remain only for rdk's own roles, CloudFormation stacks, the OIDC provider, the
+state bucket's settings, and removing or falsifying the two tags.
+
+**Decision — buckets have access control by tag on, always.** S3 ignores a
+bucket's tags otherwise. Creating, setting up and deleting a bucket happen while
+it is off, so those are held to the name.
+
+**Decision — roles have a version.** The roles stack's `RolesVersion` output goes
+up when older roles cannot deploy the generated Terraform, or must no longer be
+used. An apply with older ones stops before Terraform; a plan warns. Any other
+difference only warns, as before. The number is now 2: the old
+roles could deploy this Terraform, but as an administrator, with only a warning
+to say so.
+
+**Decision — the plan role writes nothing.** Plans run with `-lock=false`.
+
+**Decision — no path or permissions boundary yet.** The user chose to leave them
+for later. The consequence: **the apply role can still give a role it creates
+more power than it has itself**, and use it through a Lambda. These limits stop
+mistakes, not deliberate misuse.
+
+**No migration.** Nothing deployed needed keeping.
+
+**Spec:** `docs/superpowers/specs/2026-12-24-apply-role-tags-design.md`.
+
+**Residual risk / still open.**
+
+- An IAM path and a boundary are in `backlog.md`; adding them replaces every
+  execution role.
+- Names overlap (`acme` + `dev` and `acme-dev`). Tags tell them apart, except
+  for `iam:PassRole` and for a bucket whose access control by tag is off.
+- An untagged resource with this environment's name can be adopted.
+- Both roles read the whole account, other projects' state included.
+- The policies are tested against a model of IAM in rdk's suite, which is not
+  AWS; the live test is what confirms them.
+- Each new kind needs its service added to the roles template and
+  `RolesVersion` raised, so every account is bootstrapped again.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1382,7 +1436,7 @@ buckets to keep.
 | — Cross-resource references (new) | Added as DD-12 (structured refs compile to `${…}`; expressions stay banned) — amends philosophy rule 9 |
 | — Authoring assistance (new requirement) | Added as DD-13 (schema/starter/skill/readme all projected from one rich kind schema) — clarifies philosophy rule 3 |
 | — Outside-files manifest (DD-4 residual) | Resolved by DD-14 (three-way hash comparison; hard errors; clean stale files deleted) — adds philosophy rule 13 |
-| — Bootstrap chicken-and-egg (DD-8 residual) | Resolved by DD-15 (generated per-env bootstrap TF + script; plan/apply role split; self-hosted state) |
+| — Bootstrap chicken-and-egg (DD-8 residual) | Resolved by DD-15 (generated CloudFormation stacks + script; plan/apply role split; shared state bucket) |
 | — External policy sets (new, deferred) | Shaped as DD-16 (vendored, semver-tagged, hash-locked; never fetched at apply); v1 hooks only |
 | — Module distribution (DD-2 residual) | Ratified in PR-1: vendored via `go:embed`; module version ≡ rdk version |
 | — Recent-Go policy (new) | DD-17: rdk targets recent Go for itself and managed projects; no old-toolchain support |

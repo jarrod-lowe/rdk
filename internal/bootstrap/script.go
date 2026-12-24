@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -25,7 +26,7 @@ func shellQuote(s string) string {
 // stack parameter are read, when it runs, from the deployment it selects in
 // rdk-managed/deployments/. What it does hold is the definitions' part: the
 // account's name, the project, and which environments the account hosts, with
-// their roles stacks' names.
+// their roles' and roles stacks' names.
 func script(spec Spec, acct account) string {
 	var b strings.Builder
 	b.WriteString(scriptHead)
@@ -34,9 +35,27 @@ func script(spec Spec, acct account) string {
 		b.WriteString(fmt.Sprintf("  %s\n", shellQuote(e.Name+" "+e.Stack)))
 	}
 	b.WriteString(")\n")
+	b.WriteString("# The names of their roles, as the naming policy chose them.\n")
+	b.WriteString(fmt.Sprintf("ROLE_NAMES=%s\n", shellQuote(roleNames(acct))))
 	b.WriteString(scriptFunctions)
 	b.WriteString(scriptMain)
 	return b.String()
+}
+
+// roleNames is the JSON object the script holds a deployment's role names to:
+// {"<environment>":{"plan":"<name>","apply":"<name>"}}, in the environments'
+// order. Marshalling cannot fail, since it holds only strings.
+func roleNames(acct account) string {
+	parts := make([]string, 0, len(acct.envs))
+	for _, e := range acct.envs {
+		env, _ := json.Marshal(e.Name)
+		names, _ := json.Marshal(struct {
+			Plan  string `json:"plan"`
+			Apply string `json:"apply"`
+		}{e.PlanRole, e.ApplyRole})
+		parts = append(parts, string(env)+":"+string(names))
+	}
+	return "{" + strings.Join(parts, ",") + "}"
 }
 
 const scriptHead = `#!/usr/bin/env bash
@@ -185,6 +204,8 @@ def strs: type == "object" and all(.[]; type == "string");
     (select(bad($num; "^[0-9]{12}\\z")) | "has a missing or malformed number for the account " + $a),
     ($names[] as $e
       | ($d.environments[$e]) as $x
+      | ($roles[$e].plan) as $plan
+      | ($roles[$e].apply) as $apply
       | (select(($x | type) != "object") | "has no environment " + $e),
         (select($x.account_name != $a) | "has the environment " + $e + " in another account name"),
         (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
@@ -197,11 +218,11 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.Environment != $e) | "has Environment for the environment " + $e + " that is not " + $e),
         (select($x.stack_parameters.Project != $project) | "has Project for the environment " + $e + " that is not " + $project),
         (select($x.stack_parameters.StateBucket != ($d.state_prefix + "-" + $num + "-" + $x.region + "-an")) | "has StateBucket for the environment " + $e + " that is not the account stack's bucket"),
-        (select($x.stack_parameters.PlanRoleName != ($project + "-" + $e + "-rdk-plan")) | "has PlanRoleName for the environment " + $e + " that is not " + $project + "-" + $e + "-rdk-plan"),
-        (select($x.stack_parameters.ApplyRoleName != ($project + "-" + $e + "-rdk-apply")) | "has ApplyRoleName for the environment " + $e + " that is not " + $project + "-" + $e + "-rdk-apply"),
+        (select($x.stack_parameters.PlanRoleName != $plan) | "has PlanRoleName for the environment " + $e + " that is not " + $plan),
+        (select($x.stack_parameters.ApplyRoleName != $apply) | "has ApplyRoleName for the environment " + $e + " that is not " + $apply),
         (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
-          | (select($x.plan_role_arn != ($arn + $project + "-" + $e + "-rdk-plan")) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $project + "-" + $e + "-rdk-plan"),
-            (select($x.apply_role_arn != ($arn + $project + "-" + $e + "-rdk-apply")) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $project + "-" + $e + "-rdk-apply"))),
+          | (select($x.plan_role_arn != ($arn + $plan)) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $plan),
+            (select($x.apply_role_arn != ($arn + $apply)) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $apply))),
     ([$names[] | $d.environments[.].region] | unique[]) as $r
       | ($d.account_stacks[$a][$r]) as $s
       | (select(($s | type) != "object") | "has no account stack for " + $a + " in " + $r),
@@ -234,7 +255,7 @@ load_deployment() {
     read -r env stack <<<"$entry"
     envs="${envs:+$envs }$env"
   done
-  problem=$(jq -r --arg a "$ACCOUNT_NAME" --arg repo "$(deployment_path_repository)" --arg project "$PROJECT" --arg envs "$envs" "$VALIDATE" "$DEPLOYMENT_JSON") ||
+  problem=$(jq -r --arg a "$ACCOUNT_NAME" --arg repo "$(deployment_path_repository)" --arg project "$PROJECT" --arg envs "$envs" --argjson roles "$ROLE_NAMES" "$VALIDATE" "$DEPLOYMENT_JSON") ||
     die "the deployment $DEPLOYMENT cannot be checked: run rdk apply and commit the result"
   [ -z "$problem" ] || die "the deployment $DEPLOYMENT $problem: run rdk apply and commit the result"
 

@@ -27,6 +27,8 @@ PROJECT=acme
 ROLES=(
   'prod acme-prod-rdk-bootstrap'
 )
+# The names of their roles, as the naming policy chose them.
+ROLE_NAMES='{"prod":{"plan":"acme-prod-rdk-plan","apply":"acme-prod-rdk-apply"}}'
 
 OIDC_HOST=token.actions.githubusercontent.com
 DEPLOYMENTS=../../deployments
@@ -148,6 +150,8 @@ def strs: type == "object" and all(.[]; type == "string");
     (select(bad($num; "^[0-9]{12}\\z")) | "has a missing or malformed number for the account " + $a),
     ($names[] as $e
       | ($d.environments[$e]) as $x
+      | ($roles[$e].plan) as $plan
+      | ($roles[$e].apply) as $apply
       | (select(($x | type) != "object") | "has no environment " + $e),
         (select($x.account_name != $a) | "has the environment " + $e + " in another account name"),
         (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
@@ -160,11 +164,11 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.Environment != $e) | "has Environment for the environment " + $e + " that is not " + $e),
         (select($x.stack_parameters.Project != $project) | "has Project for the environment " + $e + " that is not " + $project),
         (select($x.stack_parameters.StateBucket != ($d.state_prefix + "-" + $num + "-" + $x.region + "-an")) | "has StateBucket for the environment " + $e + " that is not the account stack's bucket"),
-        (select($x.stack_parameters.PlanRoleName != ($project + "-" + $e + "-rdk-plan")) | "has PlanRoleName for the environment " + $e + " that is not " + $project + "-" + $e + "-rdk-plan"),
-        (select($x.stack_parameters.ApplyRoleName != ($project + "-" + $e + "-rdk-apply")) | "has ApplyRoleName for the environment " + $e + " that is not " + $project + "-" + $e + "-rdk-apply"),
+        (select($x.stack_parameters.PlanRoleName != $plan) | "has PlanRoleName for the environment " + $e + " that is not " + $plan),
+        (select($x.stack_parameters.ApplyRoleName != $apply) | "has ApplyRoleName for the environment " + $e + " that is not " + $apply),
         (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
-          | (select($x.plan_role_arn != ($arn + $project + "-" + $e + "-rdk-plan")) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $project + "-" + $e + "-rdk-plan"),
-            (select($x.apply_role_arn != ($arn + $project + "-" + $e + "-rdk-apply")) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $project + "-" + $e + "-rdk-apply"))),
+          | (select($x.plan_role_arn != ($arn + $plan)) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $plan),
+            (select($x.apply_role_arn != ($arn + $apply)) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $apply))),
     ([$names[] | $d.environments[.].region] | unique[]) as $r
       | ($d.account_stacks[$a][$r]) as $s
       | (select(($s | type) != "object") | "has no account stack for " + $a + " in " + $r),
@@ -197,7 +201,7 @@ load_deployment() {
     read -r env stack <<<"$entry"
     envs="${envs:+$envs }$env"
   done
-  problem=$(jq -r --arg a "$ACCOUNT_NAME" --arg repo "$(deployment_path_repository)" --arg project "$PROJECT" --arg envs "$envs" "$VALIDATE" "$DEPLOYMENT_JSON") ||
+  problem=$(jq -r --arg a "$ACCOUNT_NAME" --arg repo "$(deployment_path_repository)" --arg project "$PROJECT" --arg envs "$envs" --argjson roles "$ROLE_NAMES" "$VALIDATE" "$DEPLOYMENT_JSON") ||
     die "the deployment $DEPLOYMENT cannot be checked: run rdk apply and commit the result"
   [ -z "$problem" ] || die "the deployment $DEPLOYMENT $problem: run rdk apply and commit the result"
 

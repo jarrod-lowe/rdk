@@ -447,94 +447,31 @@ func TestRolesTrust(t *testing.T) {
 			t.Errorf("%s trusts %d statements, want 1", role, n)
 		}
 	}
-	if got := at(t, doc, "Resources.PlanRole.Properties.ManagedPolicyArns.0"); got != "arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess" {
-		t.Errorf("plan managed policy = %v", got)
-	}
-	if got := at(t, doc, "Resources.ApplyRole.Properties.ManagedPolicyArns.0"); got != "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess" {
-		t.Errorf("apply managed policy = %v", got)
-	}
-}
-
-func TestPlanRoleCanOnlyWriteItsLockFile(t *testing.T) {
-	const state = "arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate"
-	for _, s := range statements(t, rolesDoc(t), "PlanRole", "terraform-state") {
-		if s["Effect"] != "Allow" {
-			t.Errorf("non-allow statement %v", s)
-		}
-		acts := actions(s)
-		writes := slices.Contains(acts, "s3:PutObject") || slices.Contains(acts, "s3:DeleteObject")
-		switch {
-		case writes:
-			if !slices.Equal(acts, []string{"s3:DeleteObject", "s3:PutObject"}) || s["Resource"] != state+".tflock" {
-				t.Errorf("write statement = %v; writes are for the lock file alone", s)
-			}
-		case slices.Contains(acts, "s3:GetObject"):
-			res := s["Resource"].([]any)
-			if len(res) != 2 || res[0] != state || res[1] != state+".tflock" {
-				t.Errorf("read statement resources = %v", res)
-			}
-		case slices.Contains(acts, "s3:ListBucket"):
-			if s["Resource"] != "arn:${AWS::Partition}:s3:::${StateBucket}" {
-				t.Errorf("list resource = %v", s["Resource"])
-			}
-			prefixes := at(t, s, "Condition.StringLike.s3:prefix").([]any)
-			if len(prefixes) != 2 || prefixes[0] != "${Project}/" || prefixes[1] != "${Project}/${Environment}/*" {
-				t.Errorf("list prefixes = %v", prefixes)
-			}
-		default:
-			t.Errorf("unexpected statement %v", s)
+	// Neither is an administrator: what the apply role may change is in its
+	// inline policies (roles_policy_test.go).
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		if got := list(at(t, doc, "Resources."+role+".Properties.ManagedPolicyArns")); !slices.Equal(got, []string{"arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess"}) {
+			t.Errorf("%s managed policies = %v", role, got)
 		}
 	}
 }
 
-func TestApplyRoleDenies(t *testing.T) {
-	var denies []map[string]any
-	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "guard-rdk") {
-		if s["Effect"] != "Deny" {
-			t.Errorf("the guard policy has a %v statement", s["Effect"])
-		}
-		denies = append(denies, s)
+// Plans run with -lock=false, so the plan role writes nothing, not even a lock.
+func TestPlanRoleCannotWrite(t *testing.T) {
+	const bucket = "arn:${AWS::Partition}:s3:::${StateBucket}"
+	sts := statements(t, rolesDoc(t), "PlanRole", "terraform-state")
+	if len(sts) != 2 {
+		t.Fatalf("%d statements, want reading the state and listing it", len(sts))
 	}
-	resources := func(act string) []string {
-		for _, s := range denies {
-			if slices.Contains(actions(s), act) {
-				switch r := s["Resource"].(type) {
-				case string:
-					return []string{r}
-				case []any:
-					var out []string
-					for _, x := range r {
-						out = append(out, x.(string))
-					}
-					return out
-				}
-			}
-		}
-		t.Errorf("nothing denies %s", act)
-		return nil
+	read, ls := sts[0], sts[1]
+	if read["Effect"] != "Allow" || !slices.Equal(actions(read), []string{"s3:GetObject"}) || read["Resource"] != bucket+"/${Project}/${Environment}/terraform.tfstate" {
+		t.Errorf("read statement = %v", read)
 	}
-	const iam = "arn:${AWS::Partition}:iam::${AWS::AccountId}:"
-	for _, act := range []string{"s3:DeleteBucket", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy"} {
-		if got := resources(act); !slices.Equal(got, []string{"arn:${AWS::Partition}:s3:::${StateBucket}"}) {
-			t.Errorf("%s denied on %v", act, got)
-		}
+	if ls["Effect"] != "Allow" || !slices.Equal(actions(ls), []string{"s3:ListBucket"}) || ls["Resource"] != bucket {
+		t.Errorf("list statement = %v", ls)
 	}
-	for _, act := range []string{
-		"iam:TagRole", "iam:UntagRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy",
-		"iam:DetachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteRole",
-		"iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
-	} {
-		if got := resources(act); !slices.Equal(got, []string{iam + "role/${PlanRoleName}", iam + "role/${ApplyRoleName}"}) {
-			t.Errorf("%s denied on %v", act, got)
-		}
-	}
-	for _, act := range []string{
-		"iam:DeleteOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider",
-		"iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider",
-	} {
-		if got := resources(act); !slices.Equal(got, []string{iam + "oidc-provider/token.actions.githubusercontent.com"}) {
-			t.Errorf("%s denied on %v", act, got)
-		}
+	if got := list(at(t, ls, "Condition.StringLike.s3:prefix")); !slices.Equal(got, []string{"${Project}/", "${Project}/${Environment}/*"}) {
+		t.Errorf("list prefixes = %v", got)
 	}
 }
 
@@ -604,15 +541,10 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 	}
 }
 
-// The two templates are unchanged by moving the data out of the directory: a
-// stack deployed from an older rdk's copy is the same stack. The roles
-// template's hash is the TemplateSha256 the pipeline's check compares, so a
-// change to the source moves it, and this pin fails until a person has decided
-// that is what they want.
-func TestTemplatesAreUnchanged(t *testing.T) {
-	if got, want := RolesTemplateSHA256(), "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"; got != want {
-		t.Errorf("the roles template's hash is %s, want %s", got, want)
-	}
+// The account template is what a state profile's version promises, so it does
+// not change without one. (The roles template's pin is in
+// roles_policy_test.go.)
+func TestAccountTemplateIsUnchanged(t *testing.T) {
 	prof, _ := latest("standard")
 	text, err := renderAccount(prof)
 	if err != nil {
@@ -693,6 +625,23 @@ func TestReadmeNamesWhatItCovers(t *testing.T) {
 	}
 	if strings.Contains(text, "workloads-prod") || strings.Contains(text, "acme-prod") {
 		t.Error("a README mentions another account")
+	}
+}
+
+// The person who deploys the roles is told what they can do, and what the limits
+// do not stop.
+func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
+	text := file(t, render(t, sample()), "workloads-dev/README.md")
+	for _, want := range []string{
+		"stop mistakes, not deliberate misuse", "more than it has itself",
+		"`rdk:project` = `acme`", "`acme-<environment>-*`", "`/acme/<environment>/*`", "`RolesVersion`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("README lacks %q", want)
+		}
+	}
+	if strings.Contains(text, "AdministratorAccess") {
+		t.Error("README mentions AdministratorAccess, which no role has")
 	}
 }
 

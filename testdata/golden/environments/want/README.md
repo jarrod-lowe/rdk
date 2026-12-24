@@ -184,11 +184,12 @@ organisation's OIDC settings, or nothing can assume the roles. After a rename
 or transfer, rename the deployment file, update the ids, and deploy the stacks
 again.
 
-The limits it sets are guardrails against mistakes, not security boundaries:
-a role with administrator access can create another role they do not bind, and
-the plan role's `ReadOnlyAccess` can read every bucket in the account,
-including other projects' state. Environments sharing an account are kept apart
-in the state bucket by its policy.
+Everything rdk deploys carries the tags `rdk:project` and `rdk:environment`.
+The apply role can create only what carries them, and change or delete only what
+already does. These limits stop mistakes, not deliberate misuse: the role can
+give a role it creates more power than it has itself. Both roles can read every
+bucket in the account, including other projects' state. Each account's README
+has the details.
 
 ## Pipeline
 
@@ -202,12 +203,14 @@ changes only `rdk-managed/`.
 
 Every plan and apply job begins with a read-only bootstrap check, with the job's
 own credentials: it fails when the account's state bucket or the
-environment's roles stack is missing, broken, or for another repository, and
-only warns (an annotation on the run) when they are out of date: an older
-state profile, or a roles stack deployed from another template or other
-parameters than this repository holds. The pipeline never upgrades them;
-someone with administrator access updates them, by any of the ways in the
-account's README.
+environment's roles stack is missing, broken, or for another repository. An
+apply also fails, before Terraform runs, when the roles are older than this
+repository needs; a plan warns that it will. Anything else out of
+date (an older state profile, or a roles stack deployed from another template or
+other parameters than this repository holds) only warns, as an annotation on the
+run. The pipeline never upgrades them; someone with administrator access updates
+them, by any of the ways in the account's README, before the change that needs
+them is merged.
 
 A pull request's run uses the actions on the pull request's own branch, so a
 pull request can change what its own plan job runs. The plan role is
@@ -227,6 +230,9 @@ that owner, who may approve their own deployment (rdk leaves GitHub's
 reviewers only on its Enterprise plan: otherwise make the repository public,
 or remove `reviewers` from the production environment in your deployment
 file.
+
+GitHub's Free plan has no environment protection for a private repository, so
+nothing there keeps the apply role to `main`: do not deploy from one.
 
 ## GitHub environments
 
@@ -288,7 +294,9 @@ variables and no AWS credentials. The plan and apply hooks see
 `RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
-role's, which is administrator, in `pre-apply` and `post-apply`.
+role's in `pre-apply` and `post-apply`. That one can also change this project's
+and environment's own Lambda functions, log groups, buckets and roles, and
+nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`.
 
 Hooks are trusted code that runs with the deploy role's credentials: anyone who
 can change a hook can do whatever that role can do. Review changes to

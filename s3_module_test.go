@@ -41,6 +41,10 @@ run "account_local" {
     error_message = "the bucket is not in the account regional namespace"
   }
   assert {
+    condition     = aws_s3_bucket_abac.this.bucket == aws_s3_bucket.this.bucket && aws_s3_bucket_abac.this.abac_status[0].status == "Enabled"
+    error_message = "the bucket's tags do not count for access control, so the apply role could not be held to them"
+  }
+  assert {
     condition     = aws_s3_bucket_public_access_block.this.skip_destroy == true
     error_message = "a failed replacement would leave the bucket without its public access block"
   }
@@ -73,6 +77,10 @@ run "global" {
     error_message = "the module set a namespace for a global bucket"
   }
   assert {
+    condition     = aws_s3_bucket_abac.this.bucket == aws_s3_bucket.this.bucket && aws_s3_bucket_abac.this.abac_status[0].status == "Enabled"
+    error_message = "the bucket's tags do not count for access control, so the apply role could not be held to them"
+  }
+  assert {
     condition     = aws_s3_bucket_public_access_block.this.skip_destroy == true
     error_message = "a failed replacement would leave the bucket without its public access block"
   }
@@ -82,7 +90,8 @@ run "global" {
 
 // TestS3BucketModule applies the module, for both settings of account_local,
 // with the real terraform (or tofu) and a mocked provider: the name and
-// namespace are right, and the public access block is kept on destroy.
+// namespace are right, access control by tag is on, and the public access block
+// is kept on destroy.
 func TestS3BucketModule(t *testing.T) {
 	tf, err := exec.LookPath("tofu")
 	if err != nil {

@@ -28,7 +28,8 @@ func sample() Spec {
 		return Environment{
 			Name: name, Type: typ, AccountName: account,
 			StateKey: "acme/" + name + "/terraform.tfstate",
-			Stack:    "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash,
+			Stack:    "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash, RolesVersion: testRolesVersion,
+			PlanRole: "acme-" + name + "-rdk-plan", ApplyRole: "acme-" + name + "-rdk-apply",
 		}
 	}
 	return Spec{Project: "acme", Environments: []Environment{
@@ -37,6 +38,8 @@ func sample() Spec {
 		env("dev", "development", "workloads-dev"),
 	}}
 }
+
+const testRolesVersion = 3
 
 const testRolesHash = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
 
@@ -178,7 +181,8 @@ func TestEnvironmentsJSON(t *testing.T) {
 	for k, want := range map[string]any{
 		"name": "prod", "type": "production", "account_name": "workloads-prod",
 		"state_key": "acme/prod/terraform.tfstate", "stack": "acme-prod-rdk-bootstrap",
-		"roles_template_sha256": testRolesHash,
+		"roles_template_sha256": testRolesHash, "roles_version": float64(testRolesVersion),
+		"plan_role": "acme-prod-rdk-plan", "apply_role": "acme-prod-rdk-apply",
 	} {
 		if prod[k] != want {
 			t.Errorf("prod %s = %v, want %v", k, prod[k], want)
@@ -502,6 +506,18 @@ func TestComposedActions(t *testing.T) {
 	for _, name := range []string{"plan", "apply", "bootstrap-check"} {
 		if _, ok := load(name).Inputs["environment"]; !ok {
 			t.Errorf("%s has no environment input", name)
+		}
+	}
+	// The check fails an apply for what only warns in a plan, so each says
+	// which it is.
+	if _, ok := load("bootstrap-check").Inputs["job"]; !ok {
+		t.Error("bootstrap-check has no job input")
+	}
+	for _, name := range []string{"plan", "apply"} {
+		for _, s := range load(name).Runs.Steps {
+			if strings.Contains(s.Uses, "bootstrap-check") && s.With["job"] != name {
+				t.Errorf("%s runs the bootstrap check with %v", name, s.With)
+			}
 		}
 	}
 	// Both credential-taking actions assume, report failure, then check the

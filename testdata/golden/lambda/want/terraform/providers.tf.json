@@ -4,6 +4,14 @@
       "allowed_account_ids": [
         "${var.deployment.account}"
       ],
+      "default_tags": [
+        {
+          "tags": {
+            "rdk:environment": "${var.environment.name}",
+            "rdk:project": "demo"
+          }
+        }
+      ],
       "region": "${var.deployment.region}"
     }
   }

@@ -55,6 +55,12 @@ type Environment struct {
 	// hash of the roles template this rdk generates (the bootstrap check
 	// compares it with the one the deployed stack reports).
 	Stack, RolesTemplateSHA256 string
+	// RolesVersion is the version of that template: an apply refuses
+	// to use a deployed stack with a lower one.
+	RolesVersion int
+	// PlanRole and ApplyRole are the names the naming policy gave the roles,
+	// which the scripts hold the deployment's ARNs and parameters to.
+	PlanRole, ApplyRole string
 }
 
 // Spec is everything Add needs, as plain values.
@@ -120,10 +126,14 @@ type environmentJSON struct {
 	Type        string `json:"type"`
 	AccountName string `json:"account_name"`
 	StateKey    string `json:"state_key"`
-	// Stack and RolesTemplateSHA256 are what the bootstrap check compares the
+	// Stack, RolesTemplateSHA256 and RolesVersion are what the bootstrap check compares the
 	// deployed roles stack with.
 	Stack               string `json:"stack"`
 	RolesTemplateSHA256 string `json:"roles_template_sha256"`
+	RolesVersion        int    `json:"roles_version"`
+	// PlanRole and ApplyRole are the only roles a job may assume.
+	PlanRole  string `json:"plan_role"`
+	ApplyRole string `json:"apply_role"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -145,7 +155,8 @@ func environmentsDoc(spec Spec) (document, error) {
 		doc.All = append(doc.All, e.Name)
 		doc.Environments = append(doc.Environments, environmentJSON{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
-			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256,
+			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesVersion: e.RolesVersion,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole,
 		})
 	}
 	return doc, nil

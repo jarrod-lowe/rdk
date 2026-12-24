@@ -33,3 +33,16 @@ resource "aws_s3_bucket_public_access_block" "this" {
   # So they are never removed on their own; they go when the bucket does.
   skip_destroy = true
 }
+
+# Until this is on, S3 ignores the bucket's tags in permission checks, and the
+# apply role may change only what carries this project's and environment's tags.
+# So anything added to the bucket later (a policy, versioning, lifecycle rules)
+# must depend on this resource. The bucket, its public access block and its
+# deletion do not: the role is held to the bucket's name for those.
+resource "aws_s3_bucket_abac" "this" {
+  bucket = aws_s3_bucket.this.bucket
+
+  abac_status {
+    status = "Enabled"
+  }
+}

@@ -127,7 +127,7 @@ func TestEnvironmentsJSONHoldsNoDeploymentData(t *testing.T) {
 				t.Errorf("environment %v has %q", e["name"], k)
 			}
 		}
-		for _, k := range []string{"name", "type", "account_name", "stack", "state_key", "roles_template_sha256"} {
+		for _, k := range []string{"name", "type", "account_name", "stack", "state_key", "roles_template_sha256", "roles_version", "plan_role", "apply_role"} {
 			if _, ok := e[k]; !ok {
 				t.Errorf("environment %v lacks %q", e["name"], k)
 			}
@@ -140,7 +140,7 @@ func TestEnvironmentsJSONHoldsNoDeploymentData(t *testing.T) {
 // Every script that needs the deployment selects it the same way and fails the
 // same way, with nothing published.
 var deploymentScripts = [][]string{
-	{"environment.sh", "dev"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"check-bootstrap.sh", "dev"},
+	{"environment.sh", "dev"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"check-bootstrap.sh", "dev", "apply"},
 	{"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod"}, {"matrices.sh"},
 }
 
@@ -342,7 +342,7 @@ func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
 	s.set("FAKE_STACK="+filepath.Join(s.repo, "fake-stack.json"), "FAKE_TAGS=ok", "FAKE_LIST=exact",
 		"FAKE_PLAN_JSON="+s.write("plan.json", planJSON), "FAKE_ENV_RESPONSE="+s.write("env.json", `{"protection_rules": [{"type": "required_reviewers"}]}`))
 	var all strings.Builder
-	for _, argv := range [][]string{{"environment.sh", "prod"}, {"environment.sh", "dev"}, {"check-bootstrap.sh", "dev"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod"}, {"matrices.sh"}} {
+	for _, argv := range [][]string{{"environment.sh", "prod"}, {"environment.sh", "dev"}, {"check-bootstrap.sh", "dev", "apply"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod"}, {"matrices.sh"}} {
 		_, out := s.run(argv[0], argv[1:]...)
 		all.WriteString(out)
 	}
@@ -384,7 +384,11 @@ func TestEnvironmentNameIsNotAJqProgram(t *testing.T) {
 		for _, script := range []string{"environment.sh", "check-bootstrap.sh", "assume-failed.sh", "check-reviewers.sh", "plan.sh", "apply.sh"} {
 			t.Run(script+"/"+strings.NewReplacer("\n", "NL").Replace(name), func(t *testing.T) {
 				s := newSandbox(t, sample())
-				code, out := s.run(script, name)
+				args := []string{name}
+				if script == "check-bootstrap.sh" {
+					args = append(args, "plan")
+				}
+				code, out := s.run(script, args...)
 				if code == 0 {
 					t.Fatalf("succeeded:\n%s", out)
 				}
@@ -432,7 +436,7 @@ func TestScriptsReadTheDeployment(t *testing.T) {
 			d.RepositoryID = "1508062318"
 			d.StateProfile = "standard@3"
 		})
-		code, out := s.run("check-bootstrap.sh", "dev")
+		code, out := s.run("check-bootstrap.sh", "dev", "plan")
 		if code != 0 {
 			t.Fatalf("%d\n%s", code, out)
 		}
@@ -707,4 +711,54 @@ func TestEnvironmentPinsTheRoleNames(t *testing.T) {
 			t.Fatalf("%d\n%s", code, out)
 		}
 	})
+	// They are the naming policy's, from the generated environments.json, and
+	// not a shape the scripts know.
+	t.Run("whatever the policy names them", func(t *testing.T) {
+		spec := sample()
+		for i := range spec.Environments {
+			spec.Environments[i].PlanRole = "reader-" + spec.Environments[i].Name
+			spec.Environments[i].ApplyRole = "writer-" + spec.Environments[i].Name
+		}
+		s := newSandbox(t, spec)
+		if code, out := s.run("environment.sh", "dev"); code == 0 || !strings.Contains(out, "that is not the one rdk names for it") {
+			t.Fatalf("exit %d: the old names were accepted:\n%s", code, out)
+		}
+		s.changeDeployment(func(d *depDoc) {
+			e := d.Environments["dev"]
+			e.PlanRoleARN, e.ApplyRoleARN = arn("reader-dev"), arn("writer-dev")
+			e.StackParameters["PlanRoleName"], e.StackParameters["ApplyRoleName"] = "reader-dev", "writer-dev"
+			d.Environments["dev"] = e
+		})
+		if code, out := s.run("environment.sh", "dev"); code != 0 {
+			t.Fatalf("%d\n%s", code, out)
+		}
+	})
+}
+
+// The generated file is read, not trusted: a role name or version that is
+// missing or of another type stops the job before any credentials are used.
+func TestMalformedRoleDefinitionsAreRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ from, to string }{
+		"no plan role":          {`"plan_role": "acme-dev-rdk-plan"`, `"was": ""`},
+		"an apply role number":  {`"apply_role": "acme-dev-rdk-apply"`, `"apply_role": 1`},
+		"no version":            {`"roles_version": 3`, `"was": 3`},
+		"a version as a string": {`"roles_version": 3`, `"roles_version": "3"`},
+		"a fractional version":  {`"roles_version": 3`, `"roles_version": 3.5`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			rel := "rdk-managed/pipeline/environments.json"
+			was := s.file(filepath.Join(s.repo, rel))
+			now := strings.ReplaceAll(was, tc.from, tc.to)
+			if now == was {
+				t.Fatalf("%q is not in %s", tc.from, rel)
+			}
+			s.write(rel, now)
+			code, out := s.run("environment.sh", "dev")
+			if code == 0 {
+				t.Fatalf("succeeded:\n%s", out)
+			}
+			mustContain(t, "message", out, "::error::environment dev in rdk-managed/pipeline/environments.json is malformed")
+		})
+	}
 }

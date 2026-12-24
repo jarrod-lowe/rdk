@@ -28,11 +28,11 @@ bucket's room for a name.
 
 ## Narrow the GitHub deploy roles to what each repo uses
 
-**Why.** Bootstrap's per-repo apply role starts broad (DD-15: "a broad deploy
-policy, documented as such"), and the plan role is read-only across the
-account. rdk knows which kinds a repo uses, so it could generate roles that
-allow only the actions those kinds' modules need, on resources named by the
-repo's naming policy.
+**Why.** The apply role is held to its own tagged resources (DD-21), but has
+every Lambda, CloudWatch Logs and S3 action on them, the same for every
+repository, and both roles read the whole account (`ReadOnlyAccess`). rdk knows
+which kinds a repo uses, so it could generate roles that allow only the actions
+those kinds' modules need.
 
 **Scope, agreed.** Restrict the roles to the services and actions of the kinds
 rdk understands, and let a definition declare additional permissions for what
@@ -46,31 +46,39 @@ an action list per kind kept beside each kind's module; a definition field for
 extra permissions (validated, and shown in the README, since it widens the
 deploy role); and re-bootstrap when a repo starts using a new kind or adds
 permissions (the pipeline should detect a role that is too narrow and say so,
-rather than fail with a raw `AccessDenied`).
+rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for the
+one template every repository shares). Until then a hook in the apply job can
+change nothing outside rdk's kinds.
 
-## Tag conditions on the apply role
+## An IAM path and a permissions boundary for rdk's roles
 
-**Why.** The apply role is broad. Tag conditions would bound it without
-listing actions: everything the repo creates **must** carry rdk's tags (for
-example `rdk:project` and `rdk:environment`, set by the generated provider's
-`default_tags`), and the role may modify or delete only resources carrying this
-repo's and this environment's tags (`aws:RequestTag`, `aws:ResourceTag`,
-`aws:TagKeys` conditions).
+**Why.** The apply role can create only tagged roles with this environment's
+names (DD-21), but it can give one any permissions, more than it has itself, and
+act through a Lambda that uses it. So its limits stop mistakes, not deliberate
+misuse. A permissions boundary that every such role must carry would close that.
+An IAM path, `/rdk/<project>/<env>/`, would also separate names that overlap: the
+prefix `acme-dev-*` matches the roles of a project named `acme-dev`, which today
+only tags tell apart, and nothing does for `iam:PassRole`.
 
-**What it touches.** The roles stack's template; the generated provider's
-`default_tags`; services or actions that do not support tag conditions, which
-need explicit, documented exceptions. Agreed as a separate PR after the
-deployment step (bootstrap and pipeline).
+**What it touches.** The roles stack's template (the boundary policy, and its
+conditions on the apply role; a new `RolesVersion`); the naming policy (the
+boundary's name); the Lambda module's role. A role's path cannot be changed, so
+this **replaces every execution role** already deployed. A connection type that
+grants more must add to the boundary. If it leaves out `logs:CreateLogGroup`, it
+probably prevents the next entry's problem too.
 
-## Drop the plan role's lock-file permissions
+## A destroyed Lambda's log group can come back
 
-**Why.** Plans run with `-lock=false` so that a pull request's plan never waits
-on, or blocks, an apply. The plan role's permissions to write and delete the
-state's lock file are therefore unused.
+**Why.** After `terraform destroy` of a recently used Lambda, its log group
+reappeared with no retention, so it is kept, and paid for, for ever. Probably
+late log delivery while the execution role could still create log groups
+(`AWSLambdaBasicExecutionRole` allows it); this is unconfirmed.
 
-**What it touches.** The roles stack's template. Drop the permissions at the
-next roles-template change: narrowing them alone would make every account
-re-bootstrap.
+**What it touches.** The Lambda's role: without `logs:CreateLogGroup` it cannot
+happen that way. Nothing has changed that yet. The permissions boundary above
+would, and so would an inline policy in place of the managed one. To confirm the
+cause, invoke a Lambda repeatedly, destroy it at once, and look for its log group
+an hour later, with and without the permission.
 
 ## Deployment data: what is left
 
@@ -88,14 +96,6 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
   from the account stack's provider, `gitremote` recognises only github.com and
   `gh` needs the host; `rdk apply` refuses such a file with
   `deployment-host-unsupported`.
-
-## Role names are hard-coded in the scripts
-
-`deployment_roles_bad` in the pipeline's `lib.sh` and the VALIDATE step of
-`bootstrap.sh` hard-code the role names `<project>-<env>-rdk-plan` and
-`-apply`, while the Go side takes them from the naming policy. A replaceable
-naming policy would need the names passed in to the scripts (for example in
-`environments.json`) instead.
 
 ## Check the pipeline's Terraform download
 
