@@ -50,13 +50,15 @@ else
   echo "no state yet at s3://$bucket/$key: planning against empty local state"
 fi
 
+# -lockfile=readonly: the provider must match the hashes in the generated
+# .terraform.lock.hcl. A mismatch fails the job; it never updates the file.
 if [ "$first_plan" = true ]; then
   printf '{"terraform":{"backend":{"local":{}}}}\n' >"$tf/backend_override.tf.json"
-  terraform -chdir="$tf" init -input=false -no-color
+  terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly
 else
   # The bucket and region are the deployment's own, from its JSON: each is one
   # argument, never joined into a string that is split or evaluated.
-  terraform -chdir="$tf" init -input=false -no-color -reconfigure \
+  terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
     "-backend-config=backend.s3.tfbackend" \
     "-backend-config=bucket=$bucket" \
     "-backend-config=region=$region"

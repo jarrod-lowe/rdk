@@ -315,6 +315,19 @@ Run `terraform init` again after every `rdk apply`: it replaces
 workspace it had selected. Initialise with `-reconfigure` so switching
 environment does not try to migrate state.
 
+`.terraform.lock.hcl` holds the hashes of the AWS provider release rdk was
+tested with, and `-lockfile=readonly` makes `terraform init` check the download
+against them, as the pipeline does. If init reports that the provider does not
+match, stop: do not delete the lock file, run init with `-upgrade`, or drop
+`-lockfile=readonly`, even if Terraform suggests it. `rdk apply` puts the file
+back if it changes, and a new rdk release is what raises the provider. The file
+must be committed with the rest of `rdk-managed/`, so make sure no `.gitignore`
+rule hides it: without it, init fails in the pipeline.
+
+These commands are for Terraform. OpenTofu takes the provider from its own
+registry, which this lock file does not cover, so it refuses to initialise with
+`-lockfile=readonly`.
+
 Set `deployment` to the path of your deployment's JSON and `env` to one of:
 `dev`, `stage`.
 
@@ -324,7 +337,7 @@ env=<environment>
 
 vars=$(mktemp -d)/deployment.tfvars.json
 jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
-terraform init -reconfigure -backend-config=backend.s3.tfbackend \
+terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
