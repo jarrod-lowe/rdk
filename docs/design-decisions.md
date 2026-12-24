@@ -347,6 +347,7 @@ explainability, because each layer announces itself.
 - **Resolved (2026-12-22): provider naming rules.** The naming policy now
   owns physical names and checks each kind's provider rules in every
   environment (`docs/superpowers/specs/2026-12-22-environments-naming-design.md`).
+  It also decides the IAM path of the roles that rdk's Terraform creates (DD-22).
   The original note follows.
 - **Provider naming rules are unvalidated until the policy exists.** A
   definition's `name` must be lowercase ASCII letters, digits and dashes,
@@ -1089,13 +1090,13 @@ account template is pinned per version (a test fails if the template changes
 without a version bump), because the tag is all an older rdk can read of what
 was deployed.
 
-**Decision — guardrails, not boundaries.** A bucket policy keyed on the
+**Decision — guardrails, not a wall.** A bucket policy keyed on the
 principal's `rdk:project` and `rdk:environment` tags stops one project or
 environment writing another's state. The apply role was first
 `AdministratorAccess` minus a few denials; since DD-21 it is held to its own
-tagged resources. These limits stop mistakes; they are not a boundary against a
-repo that means harm, since the role can create a role they do not bind, and the
-READMEs say so.
+tagged resources, and since DD-22 so are the roles it creates, by a permissions
+boundary. That is still not a complete wall between a repo that means harm and
+the rest of the account; the READMEs list what is left.
 
 **Decision — location.** Inside the managed dir, regenerated like everything
 else. CloudFormation keeps its state in AWS, so nothing local needs protecting
@@ -1387,16 +1388,15 @@ one tag, before Terraform turns it on again.
 **Decision — roles have a version.** The roles stack's `RolesVersion` output goes
 up when older roles cannot deploy the generated Terraform, or must no longer be
 used. An apply with older ones stops before Terraform; a plan warns. Any other
-difference only warns, as before. The number is now 2: the old
+difference only warns, as before. This made it 2: the old
 roles could deploy this Terraform, but as an administrator, with only a warning
 to say so.
 
 **Decision — the plan role writes nothing.** Plans run with `-lock=false`.
 
 **Decision — no path or permissions boundary yet.** The user chose to leave them
-for later. The consequence: **the apply role can still give a role it creates
-more power than it has itself**, and use it through a Lambda. These limits stop
-mistakes, not deliberate misuse.
+for later, so the apply role could still give a role it creates more power than
+it has itself. DD-22 has since added both.
 
 **No migration.** Nothing deployed needed keeping.
 
@@ -1404,19 +1404,60 @@ mistakes, not deliberate misuse.
 
 **Residual risk / still open.**
 
-- An IAM path and a boundary are in `backlog.md`; adding them replaces every
-  execution role.
 - Names overlap (`acme` + `dev` and `acme-dev`). Tags tell them apart, except
-  for `iam:PassRole` and for a bucket whose access control by tag is off. S3
+  for a bucket whose access control by tag is off. S3
   ignores that bucket's tags, whosever they are, so with a name that fits the
   role can tag it as its own, turn the control on, and then do anything to it,
   including deleting its objects.
-- An untagged resource with this environment's name can be adopted.
+- An untagged resource with this environment's name can be adopted (for a
+  function, see DD-22).
 - Both roles read the whole account, other projects' state included.
 - The policies are tested against a model of IAM in rdk's suite, which is not
   AWS; the live test is what confirms them.
 - Each new kind needs its service added to the roles template and
   `RolesVersion` raised, so every account is bootstrapped again.
+
+---
+
+## DD-22 — Execution roles have an IAM path and a permissions boundary
+
+**Decision (2026-12-24).** Every IAM role that rdk's Terraform creates is in one
+IAM path for its environment and carries a permissions boundary, a managed policy
+in the roles stack. The apply role can create, change and pass only such roles,
+and can change neither the boundary on a role nor the boundary itself. So it can
+no longer create a role with more power than the environment needs.
+
+**Decision — the path is the naming policy's (the user's decision).** The policy
+decides it as it decides names; `/rdk/<project>/<env>/` is the default policy's
+answer. Every kind's module, the roles stack, the scripts and the READMEs take it
+from there, and nothing else builds one. The plan and apply roles stay outside
+it. Because permissions rest on it, rdk checks what the policy returns: valid,
+not `/`, and no environment's path inside another's.
+
+**Decision — it reaches the roles stack as a parameter.** The template stays the
+same for every repository. An apply stops before Terraform when the deployed
+stack has another path or boundary.
+
+**Decision — the boundary lists actions.** A kind that grants something new must
+add it there and raise `RolesVersion` (now 3); a test compares it with every
+connection. It leaves out `logs:CreateLogGroup`, so a destroyed Lambda's late logs
+should not be able to create its log group again.
+
+**No migration (the user's decision).** Every execution role is replaced, and the
+new apply role cannot delete the old ones. Nothing deployed needed keeping.
+
+**Spec:** `docs/superpowers/specs/2026-12-25-execution-role-boundary-design.md`.
+
+**Residual risk / still open.**
+
+- **Not a complete wall.** The spec lists every route found. The main one left:
+  an untagged Lambda function that something else made, with a name that fits,
+  can be taken over, and its code then runs with that function's own role.
+- rdk cannot see other projects in a shared account. It checks only that the
+  policy gives a different project a different path.
+- What the boundary allows rests on names and tags, as the apply role does.
+- The policies are tested against a model of IAM, which is not AWS; the live test
+  is what confirms them, and is still to run.
 
 ---
 
@@ -1447,5 +1488,6 @@ mistakes, not deliberate misuse.
 | — Recent-Go policy (new) | DD-17: rdk targets recent Go for itself and managed projects; no old-toolchain support |
 | — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
 | — Bucket names (new) | DD-20: S3's account regional namespace by default, per-bucket opt-out, one length limit for every region, no fallback |
+| — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over untagged functions, account-wide reads |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

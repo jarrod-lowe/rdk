@@ -23,12 +23,12 @@ write_deployment_vars "$name" "$deployment_vars"
 # joined into a string that is split or evaluated.
 # -lockfile=readonly: the provider must match the hashes in the generated
 # .terraform.lock.hcl. A mismatch fails the job; it never updates the file.
-terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
+run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
   "-backend-config=backend.s3.tfbackend" \
   "-backend-config=bucket=$bucket" \
   "-backend-config=region=$region"
-terraform -chdir="$tf" workspace select -or-create "$name"
+run_terraform -chdir="$tf" workspace select -or-create "$name"
 # -lock-timeout: a pull request's plan does not lock (it is advisory), but a
 # second apply, or a manual run, may hold the lock; wait for it rather than fail.
-terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-timeout=10m \
+run_terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-timeout=10m \
   "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars"

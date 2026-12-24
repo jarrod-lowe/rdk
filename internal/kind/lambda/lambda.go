@@ -78,6 +78,10 @@ func (Kind) Schema() schema.Kind {
 	}
 }
 
+// CreatesRoles marks the module as one that creates an IAM role: the execution
+// role.
+func (Kind) CreatesRoles() {}
+
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string { return []string{"log_group_name", "name", "role_name"} }
 

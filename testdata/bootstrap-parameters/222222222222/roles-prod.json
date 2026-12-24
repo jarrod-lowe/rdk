@@ -4,6 +4,10 @@
     "ParameterValue": "acme-prod-rdk-apply"
   },
   {
+    "ParameterKey": "BoundaryPolicyName",
+    "ParameterValue": "acme-prod-rdk-boundary"
+  },
+  {
     "ParameterKey": "Environment",
     "ParameterValue": "prod"
   },
@@ -30,6 +34,10 @@
   {
     "ParameterKey": "RepositoryOwnerId",
     "ParameterValue": "41766555"
+  },
+  {
+    "ParameterKey": "RolePath",
+    "ParameterValue": "/rdk/acme/prod/"
   },
   {
     "ParameterKey": "StateBucket",

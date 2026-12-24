@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
 
@@ -93,6 +94,67 @@ run "global" {
 // namespace are right, access control by tag is on, and the public access block
 // is kept on destroy.
 func TestS3BucketModule(t *testing.T) {
+	testModule(t, s3bucket.New().ModuleFS(), s3ModuleTests)
+}
+
+// lambdaModuleTests, likewise. The mocked data sources give text that is no
+// policy, so the ones a real resource checks are given here.
+var lambdaModuleTests = map[string]string{
+	"function.zip": "not really a zip",
+	"role.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/teams/dev/demo-dev-api" }
+  }
+}
+
+run "role" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+  }
+  assert {
+    condition     = aws_iam_role.this.path == "/teams/dev/" && aws_iam_role.this.name == "demo-dev-api"
+    error_message = "the role is not in the path"
+  }
+  assert {
+    condition     = aws_iam_role.this.permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev"
+    error_message = "the role does not have the boundary"
+  }
+  assert {
+    condition     = aws_lambda_function.this.role == aws_iam_role.this.arn
+    error_message = "the function does not use the role"
+  }
+}
+`,
+}
+
+// TestLambdaModule applies the module with a mocked provider: its role has the
+// path and the boundary it is given.
+func TestLambdaModule(t *testing.T) { testModule(t, lambda.New().ModuleFS(), lambdaModuleTests) }
+
+// testModule runs the tests against a module's files.
+func testModule(t *testing.T, module fs.FS, tests map[string]string) {
+	t.Helper()
 	tf, err := exec.LookPath("tofu")
 	if err != nil {
 		tf, err = exec.LookPath("terraform")
@@ -101,7 +163,6 @@ func TestS3BucketModule(t *testing.T) {
 		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
 	}
 	dir := t.TempDir()
-	module := s3bucket.New().ModuleFS()
 	files, err := fs.Glob(module, "*.tf")
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +182,7 @@ func TestS3BucketModule(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "pin_override.tf.json"), []byte(pin), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range s3ModuleTests {
+	for name, content := range tests {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}

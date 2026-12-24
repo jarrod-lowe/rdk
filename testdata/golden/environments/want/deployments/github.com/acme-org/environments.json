@@ -26,6 +26,7 @@
       "reviewers": [],
       "stack_parameters": {
         "ApplyRoleName": "demo-dev-rdk-apply",
+        "BoundaryPolicyName": "demo-dev-rdk-boundary",
         "Environment": "dev",
         "PlanRoleName": "demo-dev-rdk-plan",
         "Project": "demo",
@@ -33,6 +34,7 @@
         "RepositoryName": "environments",
         "RepositoryOwner": "acme-org",
         "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/dev/",
         "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
       },
       "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
@@ -46,6 +48,7 @@
       "reviewers": [],
       "stack_parameters": {
         "ApplyRoleName": "demo-stage-rdk-apply",
+        "BoundaryPolicyName": "demo-stage-rdk-boundary",
         "Environment": "stage",
         "PlanRoleName": "demo-stage-rdk-plan",
         "Project": "demo",
@@ -53,6 +56,7 @@
         "RepositoryName": "environments",
         "RepositoryOwner": "acme-org",
         "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/stage/",
         "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
       },
       "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"

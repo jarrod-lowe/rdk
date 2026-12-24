@@ -33,6 +33,62 @@ die() {
 warn() { printf '::warning::%s\n' "$(annotation_escape "$*")"; }
 notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 
+# run_terraform <arguments> runs terraform, and when it fails prints an error
+# annotation for each error it reported, so that a failed job says more than its
+# exit code. The status is terraform's. Its output is passed on as it comes, each
+# stream on its own; a copy of standard error, where the errors are, is read
+# afterwards.
+#
+# An annotation holds an error's first line and the address of its resource, and
+# nothing else: the lines that follow in the log can quote configuration and
+# values. tee ignores an interrupt, so that a cancelled job's terraform, which
+# is then releasing its lock, does not lose its output pipe.
+run_terraform() {
+  local copy status=0
+  copy=$(mktemp) || die "could not create a temporary file"
+  { terraform "$@" 2>&1 1>&3 3>&- | { tee -i -- "$copy" >&2 || true; } 3>&-; } 3>&1 || status=$?
+  if [ "$status" -ne 0 ]; then
+    annotate_terraform_errors "$copy" || true
+  fi
+  rm -f -- "$copy"
+  return "$status"
+}
+
+# annotate_terraform_errors <file> prints the annotations for run_terraform, at
+# most ten (what GitHub shows for a step), each cut to 1000 characters. Some
+# commands colour their errors and draw a line beside them.
+annotate_terraform_errors() {
+  local line title='' address='' count=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line#"│ "}
+    case $line in
+      "Error: "*)
+        terraform_error "$title" "$address"
+        title=${line#Error: }
+        address=
+        count=$((count + 1))
+        if [ "$count" -gt 10 ]; then
+          title=
+          break
+        fi
+        ;;
+      "  with "*,) [ -n "$address" ] || address=${line#"  with "} ;;
+      *) ;;
+    esac
+  done < <(sed $'s/\x1b\\[[0-9;]*m//g' "$1")
+  terraform_error "$title" "$address"
+}
+
+terraform_error() {
+  [ -n "$1" ] || return 0
+  local text="Terraform: $1"
+  [ -z "$2" ] || text="$text (${2%,})"
+  if [ "${#text}" -gt 1000 ]; then
+    text="${text:0:1000}..."
+  fi
+  printf '::error::%s\n' "$(annotation_escape "$text")"
+}
+
 # require_repository checks that GITHUB_REPOSITORY is an owner/name that can
 # stand in a path (a deployment's file, or a GitHub API URL) and sets
 # repo_owner and repo_name. Call it directly, not in a command substitution.
@@ -213,7 +269,7 @@ require_definition() {
   bad=$(jq -r --arg e "$1" '
     [.environments[] | select(.name == $e)][0] as $x
     | if [$x | .. | strings | select(test("[\u0000-\u001f\u007f]"))] | length > 0 then "control"
-      elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256, $x.plan_role, $x.apply_role] | all(type == "string")) | not then "type"
+      elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256, $x.plan_role, $x.apply_role, $x.role_path, $x.role_boundary] | all(type == "string")) | not then "type"
       elif ($x.roles_version | type == "number" and (tostring | test("^[1-9][0-9]{0,8}\\z"))) | not then "type"
       else "" end' "$environments_json")
   case $bad in
@@ -248,22 +304,28 @@ deployment_shape_bad() {
 # selected deployment that is not the one rdk names for the environment, and
 # nothing when all are: plan_role and apply_role in environments.json, which the
 # naming policy chose, as the roles stack's parameters and as ARNs in the
-# environment's own account and partition (the generator's RoleARN). The
+# environment's own account and partition (the generator's RoleARN); and
+# role_path and role_boundary, as the stack's parameters, which are the limits of
+# what the apply role may create. The
 # deployment is data from a pull request, and these roles are what the jobs
 # assume. The shape of every value was checked first, by require_definition and
 # deployment_shape_bad. A deployment whose
-# stack_parameters lack a role name is left to check-bootstrap.sh, which compares
+# stack_parameters lack one of them is left to check-bootstrap.sh, which compares
 # them with the deployed stack's exactly.
 deployment_roles_bad() {
-  local plan apply
+  local plan apply path boundary
   plan=$(env_get "$1" plan_role) || return 1
   apply=$(env_get "$1" apply_role) || return 1
-  jq -r --arg e "$1" --arg plan "$plan" --arg apply "$apply" '
+  path=$(env_get "$1" role_path) || return 1
+  boundary=$(env_get "$1" role_boundary) || return 1
+  jq -r --arg e "$1" --arg plan "$plan" --arg apply "$apply" --arg path "$path" --arg boundary "$boundary" '
     .environments[$e] as $x
     | ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) as $part
     | ("arn:" + $part + ":iam::" + $x.account + ":role/") as $arn
     | if ($x.stack_parameters | type == "object" and has("PlanRoleName")) and $x.stack_parameters.PlanRoleName != $plan then "PlanRoleName"
       elif ($x.stack_parameters | type == "object" and has("ApplyRoleName")) and $x.stack_parameters.ApplyRoleName != $apply then "ApplyRoleName"
+      elif ($x.stack_parameters | type == "object" and has("RolePath")) and $x.stack_parameters.RolePath != $path then "RolePath"
+      elif ($x.stack_parameters | type == "object" and has("BoundaryPolicyName")) and $x.stack_parameters.BoundaryPolicyName != $boundary then "BoundaryPolicyName"
       elif $x.plan_role_arn != ($arn + $plan) then "plan_role_arn"
       elif $x.apply_role_arn != ($arn + $apply) then "apply_role_arn"
       else "" end' "$deployment_json"

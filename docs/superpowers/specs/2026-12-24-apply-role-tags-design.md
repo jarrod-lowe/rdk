@@ -1,6 +1,9 @@
 # Tag conditions on the apply role
 
-**Status:** decided (2026-12-24) and implemented; the live test is still to run.
+**Status:** decided (2026-12-24), implemented and tested in AWS. The path and the
+boundary that it leaves out were added since: see DD-22 and
+`2026-12-25-execution-role-boundary-design.md`, which replaces what is said here
+about roles, `RolesVersion` and the log group that came back.
 Picks up the backlog items "Tag conditions on the apply role", "Drop the plan
 role's lock-file permissions" and "Role names are hard-coded in the scripts".
 Builds on bootstrap (DD-15, `2026-12-22-deployment-design.md`), deployment data

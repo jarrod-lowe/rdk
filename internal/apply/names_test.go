@@ -133,6 +133,8 @@ type fakePolicy struct {
 	// are about the resources' names, and a policy that gives everything one
 	// name would otherwise also clash rdk's three with each other.
 	rdk bool
+	// path answers RolePath; nil gives the default policy's.
+	path func(project string, env naming.Environment) (string, error)
 }
 
 func (p fakePolicy) NewNamer() naming.Namer { return &fakeNamer{p: p} }
@@ -156,6 +158,13 @@ func (n *fakeNamer) Name(req naming.NameRequest) (string, error) {
 	}
 	n.t.Add(tr, name)
 	return name, nil
+}
+
+func (n *fakeNamer) RolePath(project string, env naming.Environment) (string, error) {
+	if n.p.path != nil {
+		return n.p.path(project, env)
+	}
+	return naming.Default{}.NewNamer().RolePath(project, env)
 }
 
 func (n *fakeNamer) Clashes() []naming.Clash {

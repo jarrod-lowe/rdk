@@ -168,6 +168,15 @@ type Namer interface {
 	// away; nothing needs collecting first. It returns an error rather than a
 	// name that does not meet the shape.
 	Name(req NameRequest) (string, error)
+	// RolePath decides the IAM path that every role rdk's modules create in an
+	// environment has: one path for them all, whatever kind asks. It is a
+	// question of its own, not a Name, because a path holds roles instead of
+	// naming one, and because the deployment's permissions are built on it: the
+	// apply role may create roles nowhere else. So CheckRolePath and
+	// RolePathsOverlap say what an answer must be, and the caller checks it.
+	// The answer may depend on the project and on the environment's name and
+	// type alone; rdk passes no account or region, which are the deployment's.
+	RolePath(project string, env Environment) (string, error)
 	// Clashes is called once, after every request, and reports every pair of
 	// equal names in one namespace, in a fixed order.
 	Clashes() []Clash

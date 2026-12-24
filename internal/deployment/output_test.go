@@ -14,6 +14,8 @@ func outputNames(envs ...string) naming.Table {
 	for _, e := range envs {
 		t.Set(e, "rdk", naming.Item{Input: "plan_role_name", Name: "demo-" + e + "-rdk-plan"})
 		t.Set(e, "rdk", naming.Item{Input: "apply_role_name", Name: "demo-" + e + "-rdk-apply"})
+		t.Set(e, "rdk", naming.Item{Input: "role_path", Name: "/rdk/demo/" + e + "/"})
+		t.Set(e, "rdk", naming.Item{Input: "role_boundary_name", Name: "demo-" + e + "-rdk-boundary"})
 		t.Set(e, "rdk", naming.Item{Input: "stack_name", Name: "demo-" + e + "-rdk-bootstrap"})
 	}
 	return t
@@ -64,6 +66,7 @@ func TestOutputContent(t *testing.T) {
 				"reviewers":      []any{},
 				"stack_parameters": map[string]any{
 					"ApplyRoleName": "demo-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "demo-dev-rdk-plan",
+					"RolePath": "/rdk/demo/dev/", "BoundaryPolicyName": "demo-dev-rdk-boundary",
 					"Project": "demo", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org",
 					"RepositoryOwnerId": "41766555", "StateBucket": "acme-state-123456789012-ap-southeast-2-an",
 				},

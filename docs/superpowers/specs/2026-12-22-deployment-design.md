@@ -184,7 +184,7 @@ allowed path and so cannot write at all, which is safe. The apply role cannot
 change its own tags, policies or trust, or delete itself, or change the OIDC
 provider (guard policy `guard-rdk`). This is a guardrail against mistakes, not
 a boundary against a repo that means harm (it could create a role that nothing
-here binds); the READMEs say so, and that the plan role's
+here binds, until DD-22 gave every such role a permissions boundary); the READMEs say so, and that the plan role's
 `ReadOnlyAccess` can read every bucket in the account.
 
 **For PR B:** a `plan` before the first `apply` of an environment fails.

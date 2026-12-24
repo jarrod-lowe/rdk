@@ -173,6 +173,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 				return tfRoot{}, err
 			}
 		}
+		if _, createsRoles := r.(kind.RoleCreator); createsRoles {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, roleInputs()); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		call, err := newModuleCall("./modules/"+d.Kind, inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
@@ -190,6 +195,13 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 		Resource: workspaceGuard(),
 		Module:   modules,
 	}, nil
+}
+
+// roleInputs are the inputs of a module that creates IAM roles, whatever its
+// kind: the path the naming policy chose for the environment, and the boundary
+// (DD-22). Both are in the environment's variables file.
+func roleInputs() map[string]any {
+	return map[string]any{kind.InputRolePath: "${var.roles.path}", kind.InputRoleBoundaryName: "${var.roles.boundary}"}
 }
 
 // namedKind returns d's kind as a Named, if it is one.
@@ -212,8 +224,8 @@ func consumer(d parse.Definition) (kind.Consumer, bool) {
 	return c, ok
 }
 
-// mergeInputs adds the connection inputs to a module call's own. A key in both
-// is an rdk bug (the kind's ConnectionInputs is meant to refuse it already),
+// mergeInputs adds inputs the spine computes (from connections, or for roles) to
+// a module call's own. A key in both is an rdk bug,
 // not something the user wrote, so it is an error naming the definition and
 // the key rather than a silent overwrite either way. Neither map is modified.
 func mergeInputs(file, name string, base, extra map[string]any) (map[string]any, error) {
@@ -223,7 +235,7 @@ func mergeInputs(file, name string, base, extra map[string]any) (map[string]any,
 	}
 	for _, k := range slices.Sorted(maps.Keys(extra)) {
 		if _, clash := out[k]; clash {
-			return nil, fmt.Errorf("%s: internal error: connection input %q for %q is also a module input the kind sets itself", file, k, name)
+			return nil, fmt.Errorf("%s: internal error: added input %q for %q is also a module input the kind sets itself", file, k, name)
 		}
 		out[k] = extra[k]
 	}
@@ -287,6 +299,10 @@ func variablesDoc() map[string]any {
 				},
 			},
 		},
+		"roles": map[string]any{
+			"type":        "object({path=string,boundary=string})",
+			"description": "For every IAM role a module creates in this environment: the path the naming policy chose, and the name of the permissions boundary. The apply role can create no other.",
+		},
 		"names": map[string]any{
 			"type":        "map(map(string))",
 			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" and \"{region}\" in a name with the deployment's account number and region.",
@@ -334,7 +350,11 @@ func checkNames(defs []parse.Definition, env naming.Environment, names naming.Ta
 
 // tfvarsDoc is one environment's variables file. It holds no account or region:
 // they are the deployment's, passed in a second variables file.
-func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
+func tfvarsDoc(env naming.Environment, names naming.Table) (map[string]any, error) {
+	own := bootstrap.Environment{Environment: env}
+	if err := own.FillNames(names); err != nil {
+		return nil, fmt.Errorf("internal error: %w", err)
+	}
 	byResource := map[string]any{}
 	for _, r := range names.Resources(env.Name) {
 		if r == bootstrap.Resource {
@@ -348,6 +368,7 @@ func tfvarsDoc(env naming.Environment, names naming.Table) map[string]any {
 	}
 	return map[string]any{
 		"environment": map[string]string{"name": env.Name, "type": env.Type},
+		"roles":       map[string]string{"path": own.RolePath, "boundary": own.Boundary},
 		"names":       byResource,
-	}
+	}, nil
 }

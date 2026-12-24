@@ -146,6 +146,10 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 		}, "has an account stack for workloads-dev in ap-southeast-2 that is not for its state_prefix"},
 		"the plan role is not the one rdk names": {func(d map[string]any) { param(d, "PlanRoleName", "OrganizationAccountAccessRole") },
 			"has PlanRoleName for the environment dev that is not acme-dev-rdk-plan"},
+		"the role path is not the one rdk names": {func(d map[string]any) { param(d, "RolePath", "/") },
+			"has RolePath for the environment dev that is not /rdk/acme/dev/"},
+		"the boundary is not the one rdk names": {func(d map[string]any) { param(d, "BoundaryPolicyName", "AdministratorAccess") },
+			"has BoundaryPolicyName for the environment dev that is not acme-dev-rdk-boundary"},
 		"the apply role is not the one rdk names": {func(d map[string]any) { param(d, "ApplyRoleName", "AdministratorAccess") },
 			"has ApplyRoleName for the environment dev that is not acme-dev-rdk-apply"},
 		"a plan role arn for another role": {func(d map[string]any) {
@@ -205,7 +209,7 @@ func TestScriptTakesTheRoleNamesFromThePolicy(t *testing.T) {
 		e.PlanRole, e.ApplyRole = "reader-"+e.Name, "writer-"+e.Name
 	}
 	text := file(t, render(t, spec), "workloads-dev/bootstrap.sh")
-	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev"},"stage":{"plan":"reader-stage","apply":"writer-stage"}}'`; !strings.Contains(text, want) {
+	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary"},"stage":{"plan":"reader-stage","apply":"writer-stage","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary"}}'`; !strings.Contains(text, want) {
 		t.Errorf("the script lacks %s", want)
 	}
 	for _, shape := range []string{"-rdk-plan", "-rdk-apply"} {

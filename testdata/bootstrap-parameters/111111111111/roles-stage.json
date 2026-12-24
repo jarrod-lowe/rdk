@@ -4,6 +4,10 @@
     "ParameterValue": "acme-stage-rdk-apply"
   },
   {
+    "ParameterKey": "BoundaryPolicyName",
+    "ParameterValue": "acme-stage-rdk-boundary"
+  },
+  {
     "ParameterKey": "Environment",
     "ParameterValue": "stage"
   },
@@ -30,6 +34,10 @@
   {
     "ParameterKey": "RepositoryOwnerId",
     "ParameterValue": "41766555"
+  },
+  {
+    "ParameterKey": "RolePath",
+    "ParameterValue": "/rdk/acme/stage/"
   },
   {
     "ParameterKey": "StateBucket",

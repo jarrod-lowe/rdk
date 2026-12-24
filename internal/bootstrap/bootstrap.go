@@ -40,8 +40,10 @@ func hashOf(b []byte) string {
 // generates, or must no longer be used: the pipeline then refuses to apply until
 // the account's administrator has deployed the new roles. For any other change
 // the hash alone moves, and the pipeline only warns. Version 1's apply role was
-// an administrator, which is why 2 replaces it.
-const RolesVersion = 2
+// an administrator, which is why 2 replaced it. Version 2 has no permissions
+// boundary, which this Terraform gives every role it creates, and its apply role
+// could create a role with any permissions.
+const RolesVersion = 3
 
 // RolesTemplateSHA256 identifies this rdk's roles template. The generated
 // roles.yaml carries it as the TemplateSha256 output, and the pipeline's
@@ -74,6 +76,25 @@ type Environment struct {
 	// bootstrap directory.
 	AccountName                string
 	PlanRole, ApplyRole, Stack string
+	// RolePath is the IAM path of every role the modules create here, and
+	// Boundary the managed policy that limits each of them (DD-22).
+	RolePath, Boundary string
+}
+
+// FillNames sets e's names from the naming table, where the naming run put them
+// with every other name; a missing one is an error, and an rdk bug.
+func (e *Environment) FillNames(names naming.Table) error {
+	for _, f := range []struct {
+		input string
+		dst   *string
+	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}} {
+		name, ok := names.Get(e.Name, Resource, f.input)
+		if !ok {
+			return fmt.Errorf("no %s name for rdk in environment %q", f.input, e.Name)
+		}
+		*f.dst = name
+	}
+	return nil
 }
 
 // Spec is everything Add needs, as plain values, so the package depends on no
@@ -181,6 +202,12 @@ func check(spec Spec) (profile, error) {
 		if e.PlanRole == "" || e.ApplyRole == "" || e.Stack == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no role or stack name", e.Name)
 		}
+		if err := naming.CheckRolePath(e.RolePath); err != nil {
+			return profile{}, fmt.Errorf("bootstrap: environment %q: %w", e.Name, err)
+		}
+		if e.Boundary == "" {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no permissions boundary name", e.Name)
+		}
 	}
 	return prof, nil
 }
@@ -205,6 +232,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 	// Sorted by key, so the file does not depend on how it was assembled.
 	return []parameter{
 		{"ApplyRoleName", e.ApplyRole},
+		{"BoundaryPolicyName", e.Boundary},
 		{"Environment", e.Name},
 		{"PlanRoleName", e.PlanRole},
 		{"Project", spec.Project},
@@ -212,6 +240,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"RepositoryName", name},
 		{"RepositoryOwner", owner},
 		{"RepositoryOwnerId", spec.RepositoryOwnerID},
+		{"RolePath", e.RolePath},
 		{"StateBucket", StateBucketName(spec.StatePrefix, e.Account, e.Region)},
 	}
 }

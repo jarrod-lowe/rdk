@@ -42,6 +42,18 @@ Parameters:
     Type: String
   ApplyRoleName:
     Type: String
+  # From rdk's naming policy, like the names. "/" would hold every role in the
+  # account, and a wildcard would change what the apply role's permissions mean.
+  RolePath:
+    Type: String
+    Description: The IAM path of every role that rdk's Terraform creates in this environment.
+    AllowedPattern: ^/([A-Za-z0-9+=,.@_-]+/)+$
+    MaxLength: 512
+  BoundaryPolicyName:
+    Type: String
+    Description: The name of the permissions boundary of those roles, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
 
 Resources:
   # Assumed by pull-request workflows. It can read the account (as terraform
@@ -93,9 +105,9 @@ Resources:
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read the account,
   # create the kinds of resource rdk has, with this project's and environment's
-  # tags and names, and change only what already carries those tags. These limits
-  # stop mistakes. They do not stop deliberate misuse: the role can give a role
-  # it creates more power than it has itself.
+  # tags and names, and change only what already carries those tags. Every role it
+  # creates is in one IAM path and has the Boundary below, so it cannot make one
+  # that may do more. The README beside this file lists what it can still do.
   ApplyRole:
     Type: AWS::IAM::Role
     Properties:
@@ -179,22 +191,25 @@ Resources:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              # The functions' execution roles. This environment's own plan and apply
-              # roles match the name and carry the tags too; guard-rdk protects them.
+              # The roles that rdk's modules create, all in one IAM path that no other
+              # environment's holds or is held by. This environment's own plan and apply
+              # roles are not in it, but carry the tags; guard-rdk protects them. A role
+              # can be created, and changed, only with the Boundary.
               - Sid: CreateRoles
                 Effect: Allow
                 Action:
                   - iam:CreateRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
                 Condition:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
                     aws:RequestTag/rdk:environment: !Sub ${Environment}
+                    iam:PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
               - Sid: TagNewRoles
                 Effect: Allow
                 Action:
                   - iam:TagRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
                 Condition:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
@@ -210,24 +225,34 @@ Resources:
                   - iam:DeleteRolePolicy
                   - iam:DetachRolePolicy
                   - iam:PutRolePolicy
-                  - iam:TagRole
-                  - iam:UntagRole
                   - iam:UpdateAssumeRolePolicy
                   - iam:UpdateRole
                   - iam:UpdateRoleDescription
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                    iam:PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
+              # IAM has no boundary condition for these two, nor for passing a role. Only
+              # someone else could make a role in the path without the boundary.
+              - Sid: TagOwnRoles
+                Effect: Allow
+                Action:
+                  - iam:TagRole
+                  - iam:UntagRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # AWS does not support tag conditions on iam:PassRole reliably, so this is
-              # held to the name. A project and environment whose names begin with this
-              # one's (acme-dev beside acme and dev) has roles that match it.
+              # held to the path.
               - Sid: PassOwnRolesToLambda
                 Effect: Allow
                 Action:
                   - iam:PassRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
                 Condition:
                   StringEquals:
                     iam:PassedToService: lambda.amazonaws.com
@@ -264,7 +289,8 @@ Resources:
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
               # Changing these two roles' tags or permissions would undo the state
-              # bucket's policy, or this one.
+              # bucket's policy, or this one. A new version of the boundary would undo
+              # the limits of every role that has it.
               - Sid: KeepTheRoles
                 Effect: Deny
                 Action:
@@ -282,6 +308,13 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${PlanRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
+              # Not even to set the right one: nothing needs to after creation.
+              - Sid: KeepTheBoundaryOnRoles
+                Effect: Deny
+                Action:
+                  - iam:*PermissionsBoundary
+                Resource: "*"
               # The bootstrap stacks define the roles, the state bucket and the OIDC
               # provider. Every stack is covered, as rdk deploys none from the pipeline.
               - Sid: KeepTheStacks
@@ -365,12 +398,70 @@ Resources:
         - Key: rdk:environment
           Value: !Ref Environment
 
+  # The permissions boundary of every role that rdk's modules create: the most one
+  # may do, whatever is attached to it. The apply role can create no role without
+  # it. It holds what the modules' own policies and the connections between
+  # resources need, and no more, so a kind that grants something new must be added
+  # here, and RolesVersion raised. A test compares it with every connection.
+  Boundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref BoundaryPolicyName
+      Description: The most that any role rdk deploys in this environment may do.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # Not logs:CreateLogGroup: Terraform creates the group, and the late logs of
+          # a destroyed function must not create it again, with no retention.
+          - Sid: WriteOwnLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+          # X-Ray has no resources to name. These are AWSXRayDaemonWriteAccess's.
+          - Sid: SendTraces
+            Effect: Allow
+            Action:
+              - xray:GetSamplingRules
+              - xray:GetSamplingStatisticSummaries
+              - xray:GetSamplingTargets
+              - xray:PutTelemetryRecords
+              - xray:PutTraceSegments
+            Resource: "*"
+          # What connections to buckets grant. "If exists", because a new bucket's
+          # tags do not count until its access control by tag is on; another
+          # project's bucket whose name overlaps is refused by its tags.
+          - Sid: UseOwnBuckets
+            Effect: Allow
+            Action:
+              - s3:AbortMultipartUpload
+              - s3:DeleteObject
+              - s3:GetObject
+              - s3:ListBucket
+              - s3:PutObject
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*/*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Its name is the deployment's choice, so it could fit the pattern above.
+          - Sid: NeverTheState
+            Effect: Deny
+            Action:
+              - s3:*
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
+
 Outputs:
   # Raised only when roles from an older template cannot deploy the Terraform
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "2"
+    Value: "3"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -380,4 +471,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "6fa43951113504d0cc82175749ee9bb68218e5bfe2db5a0502c41ee43cd87417"
+    Value: "10bc39369b241ba86232cea3d0a89f15c85d2170eeb9f375efde161d22cca1cb"

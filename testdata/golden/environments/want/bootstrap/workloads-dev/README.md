@@ -18,7 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing); a plan warns that it will.
+or missing), or were deployed for another `RolePath` or `BoundaryPolicyName`;
+a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
 whichever way suits you, so long as you end up with the same stacks:
@@ -81,7 +82,8 @@ roles stacks that use its bucket.
   (`state_prefix` in the deployment), shared by every rdk repository in the
   account and region. Template: `account.yaml`.
 - A **roles stack** for each environment, holding that environment's plan and
-  apply roles, in the environment's region. Template: `roles.yaml`.
+  apply roles, and the permissions boundary of the roles that Terraform
+  creates, in the environment's region. Template: `roles.yaml`.
 
 ## Before you deploy, whichever way
 
@@ -207,6 +209,7 @@ Roles stack `demo-dev-rdk-bootstrap`
 | Parameter | Value |
 | --- | --- |
 | `ApplyRoleName` | `demo-dev-rdk-apply` |
+| `BoundaryPolicyName` | `demo-dev-rdk-boundary` |
 | `Environment` | `dev` |
 | `PlanRoleName` | `demo-dev-rdk-plan` |
 | `Project` | `demo` |
@@ -214,6 +217,7 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `RepositoryName` | from `environments.dev.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.dev.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.dev.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
+| `RolePath` | `/rdk/demo/dev/` |
 | `StateBucket` | from `environments.dev.stack_parameters.StateBucket` in the deployment's JSON |
 
 ### Console: environment `stage`
@@ -226,6 +230,7 @@ Roles stack `demo-stage-rdk-bootstrap`
 | Parameter | Value |
 | --- | --- |
 | `ApplyRoleName` | `demo-stage-rdk-apply` |
+| `BoundaryPolicyName` | `demo-stage-rdk-boundary` |
 | `Environment` | `stage` |
 | `PlanRoleName` | `demo-stage-rdk-plan` |
 | `Project` | `demo` |
@@ -233,6 +238,7 @@ Roles stack `demo-stage-rdk-bootstrap`
 | `RepositoryName` | from `environments.stage.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.stage.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.stage.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
+| `RolePath` | `/rdk/demo/stage/` |
 | `StateBucket` | from `environments.stage.stack_parameters.StateBucket` in the deployment's JSON |
 
 ## With the AWS CLI
@@ -311,6 +317,9 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
+- **The path and the boundary.** `RolePath` and `BoundaryPolicyName` come from
+  rdk's naming policy, and Terraform uses the same ones: an apply with others
+  stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
   reads from the roles stack.
 - **Their trust.** The plan role trusts the GitHub OIDC provider for the
@@ -352,10 +361,12 @@ One roles stack for each environment:
   - stack: `demo-dev-rdk-bootstrap`
   - plan role: `demo-dev-rdk-plan`
   - apply role: `demo-dev-rdk-apply`
+  - permissions boundary (a managed policy): `demo-dev-rdk-boundary`
 - `stage` (stage)
   - stack: `demo-stage-rdk-bootstrap`
   - plan role: `demo-stage-rdk-plan`
   - apply role: `demo-stage-rdk-apply`
+  - permissions boundary (a managed policy): `demo-stage-rdk-boundary`
 
 ## What the roles can do
 
@@ -365,40 +376,63 @@ One roles stack for each environment:
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It has `ReadOnlyAccess`, reads and writes its environment's
   state, and can:
-  - create Lambda functions, log groups, S3 buckets and IAM roles, only with
-    the tags `rdk:project` = `demo` and `rdk:environment` = the
-    environment's name, and only under this project's and environment's names
-    (`demo-<environment>-*`, and `/demo/<environment>/*` for log groups);
-  - change and delete those that already carry both tags;
-  - pass roles with such a name to Lambda, and to nothing else.
+  - create Lambda functions, log groups and S3 buckets, only with the tags
+    `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
+    only under this project's and environment's names (`demo-<environment>-*`,
+    and `/demo/<environment>/*` for log groups);
+  - create IAM roles, only with those tags, in the environment's IAM path and
+    with its permissions boundary:
+    - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
+    - `stage`: path `/rdk/demo/stage/`, boundary `demo-stage-rdk-boundary`;
+  - change and delete those that already carry both tags and, for roles, the
+    boundary;
+  - pass roles in that path to Lambda, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
-  its own two roles, any CloudFormation stack, the GitHub OIDC provider or the
-  state bucket's settings, or remove or falsify those two tags, and the bucket
-  stops it writing another project's or environment's state.
+  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
+  provider or the state bucket's settings, or remove or falsify those two tags,
+  and the bucket stops it writing another project's or environment's state.
+- A role that it creates can do no more than the boundary allows, whatever is
+  attached to it: write to this environment's log groups (but not create them),
+  send X-Ray traces, and list, read, write and delete objects in this
+  environment's buckets. It cannot use the state bucket. The apply role cannot
+  remove the boundary from a role, replace it, or change what it allows.
 
-## Guardrails, not boundaries
+## What the limits do not cover
 
-These limits stop mistakes, not deliberate misuse. The apply role can give a
-role that it creates any permissions at all, more than it has itself, and run
-code with that role in a Lambda. So anyone who can change what the apply job
-runs can, on purpose, do anything in the account. Other limits to know:
+The path and the boundary stop the apply role from giving a role that it creates
+more power than this environment needs. They are not a complete wall between
+this repository and the rest of the account. Anyone who can change what the
+apply job runs can use everything it may do, on purpose, and these remain:
 
-- Both roles' `ReadOnlyAccess` can read every bucket in the account, including
-  other projects' state.
+- It can do anything to this environment's own resources, including reading and
+  deleting their data, making them public, and letting other accounts use its
+  roles, within the boundary.
+- `ReadOnlyAccess`, on both roles, reads every bucket in the account, including
+  other projects' state, and settings such as Lambda environment variables. A
+  secret kept in any of those can be read, and then used.
 - An untagged resource whose name fits this project and environment can be
-  tagged, and then changed.
-- AWS cannot hold two things to the tags, so names decide: passing a role, and
-  a bucket on which access control by tag is off. S3 ignores the tags of such
-  a bucket, even another project's. The role can tag it as its own, turn the
-  access control on, and then do anything to it, including deleting its
-  objects. rdk turns it on for every bucket it makes; it is off while a bucket
-  is created or deleted, after either fails part way, and on buckets that
-  something else made.
-- Names can overlap: the project `acme` with an environment `dev`, and the
-  project `acme-dev`, both have names that begin `acme-dev-`.
-- Environments that share an account are kept apart by tags, names and the
-  bucket policy, not by the account.
+  tagged, and then changed. If it is a Lambda function that something else made,
+  its code can be replaced, and the new code runs with the function's own role,
+  which the boundary does not limit. Give nothing else such a name.
+- A role that someone else puts in the environment's path without the boundary
+  can be passed to a Lambda function. Put nothing else there.
+- The boundary does not limit what a resource's own policy grants directly to a
+  session of a role.
+- S3 ignores a bucket's tags while access control by tag is off, so names decide.
+  With a name that fits, the role can tag even another project's bucket as its
+  own, turn the access control on, and then do anything to it, including
+  deleting its objects. rdk turns it on for every bucket it makes; it is off
+  while a bucket is created or deleted, after either fails part way, and on
+  buckets that something else made.
+- Bucket and function names can overlap: the project `acme` with an environment
+  `dev`, and the project `acme-dev`, both have names that begin `acme-dev-`.
+  Their roles' paths do not overlap.
+- rdk cannot see the other projects in a shared account. Their role paths are
+  separate only if they use the same naming policy, or one that keeps clear of
+  this one, and another project name.
+- Another role in the account that trusts this repository's workflows can be
+  assumed by them. These limits do not reach it.
 
 ## Immutable subjects
 
@@ -436,7 +470,10 @@ protection on. Do not delete either while any repository still deploys here.
 
 ## Removing this repository
 
-Delete its roles stacks, which affects nothing shared:
+Destroy what Terraform deployed first, with the apply roles or as an
+administrator: the roles it created use the boundary in these stacks, so
+deleting a stack before them fails. Then delete its roles stacks, which
+affects nothing shared:
 
 ```sh
 region=$(jq -r '.environments["dev"].region' "$deployment")

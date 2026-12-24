@@ -54,20 +54,20 @@ fi
 # .terraform.lock.hcl. A mismatch fails the job; it never updates the file.
 if [ "$first_plan" = true ]; then
   printf '{"terraform":{"backend":{"local":{}}}}\n' >"$tf/backend_override.tf.json"
-  terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly
+  run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly
 else
   # The bucket and region are the deployment's own, from its JSON: each is one
   # argument, never joined into a string that is split or evaluated.
-  terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
+  run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
     "-backend-config=backend.s3.tfbackend" \
     "-backend-config=bucket=$bucket" \
     "-backend-config=region=$region"
 fi
-terraform -chdir="$tf" workspace select -or-create "$name"
+run_terraform -chdir="$tf" workspace select -or-create "$name"
 # -lock=false: a plan is advisory (an apply runs its own, and never from this
 # plan), and a pull request's plan must not wait on, or hold up, an apply on
 # main, which runs in another concurrency group.
-terraform -chdir="$tf" plan -input=false -no-color -lock=false \
+run_terraform -chdir="$tf" plan -input=false -no-color -lock=false \
   "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars" "-out=$tmp/rdk-plan-$name.tfplan"
 terraform -chdir="$tf" show -json "$tmp/rdk-plan-$name.tfplan" >"$tmp/rdk-plan-$name.json"
 "$here/plan-summary.sh" "$name" "$first_plan" "$tmp/rdk-plan-$name.json" >"$tmp/rdk-plan-$name.md"
