@@ -380,13 +380,13 @@ One roles stack for each environment:
     `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`demo-<environment>-*`,
     and `/demo/<environment>/*` for log groups);
-  - create IAM roles, only with those tags, in the environment's IAM path and
-    with its permissions boundary:
+  - create IAM roles, only with those tags, with a name like a function's, in
+    the environment's IAM path and with its permissions boundary:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
     - `stage`: path `/rdk/demo/stage/`, boundary `demo-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
     boundary;
-  - pass roles in that path to Lambda, and to nothing else.
+  - pass such roles to Lambda, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
   its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
@@ -395,8 +395,9 @@ One roles stack for each environment:
 - A role that it creates can do no more than the boundary allows, whatever is
   attached to it: write to this environment's log groups (but not create them),
   send X-Ray traces, and list, read, write and delete objects in this
-  environment's buckets. It cannot use the state bucket. The apply role cannot
-  remove the boundary from a role, replace it, or change what it allows.
+  environment's buckets. It cannot use this environment's state bucket. The
+  apply role cannot remove the boundary from a role, replace it, or change what
+  it allows.
 
 ## What the limits do not cover
 
@@ -415,8 +416,8 @@ apply job runs can use everything it may do, on purpose, and these remain:
   tagged, and then changed. If it is a Lambda function that something else made,
   its code can be replaced, and the new code runs with the function's own role,
   which the boundary does not limit. Give nothing else such a name.
-- A role that someone else puts in the environment's path without the boundary
-  can be passed to a Lambda function. Put nothing else there.
+- A role that someone else puts in the environment's path, with a name that fits
+  and without the boundary, can be passed to a Lambda function. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
   session of a role.
 - S3 ignores a bucket's tags while access control by tag is off, so names decide.
@@ -424,7 +425,11 @@ apply job runs can use everything it may do, on purpose, and these remain:
   own, turn the access control on, and then do anything to it, including
   deleting its objects. rdk turns it on for every bucket it makes; it is off
   while a bucket is created or deleted, after either fails part way, and on
-  buckets that something else made.
+  buckets that something else made. The roles it creates can use the objects in
+  such a bucket too.
+- The boundary names only this environment's state bucket. If `state_prefix`
+  begins with this project's and environment's names, the state buckets of other
+  regions look like this environment's own.
 - Bucket and function names can overlap: the project `acme` with an environment
   `dev`, and the project `acme-dev`, both have names that begin `acme-dev-`.
   Their roles' paths do not overlap.

@@ -194,12 +194,14 @@ Resources:
               # The roles that rdk's modules create, all in one IAM path that no other
               # environment's holds or is held by. This environment's own plan and apply
               # roles are not in it, but carry the tags; guard-rdk protects them. A role
-              # can be created, and changed, only with the Boundary.
+              # can be created, and changed, only with the Boundary. The name is held to
+              # this environment's as well, since a role's name is unique in the account
+              # whatever its path: another could be taken, or be one that is still trusted.
               - Sid: CreateRoles
                 Effect: Allow
                 Action:
                   - iam:CreateRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
@@ -209,7 +211,7 @@ Resources:
                 Effect: Allow
                 Action:
                   - iam:TagRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:RequestTag/rdk:project: !Sub ${Project}
@@ -228,7 +230,7 @@ Resources:
                   - iam:UpdateAssumeRolePolicy
                   - iam:UpdateRole
                   - iam:UpdateRoleDescription
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -241,18 +243,18 @@ Resources:
                 Action:
                   - iam:TagRole
                   - iam:UntagRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # AWS does not support tag conditions on iam:PassRole reliably, so this is
-              # held to the path.
+              # held to the path and the name.
               - Sid: PassOwnRolesToLambda
                 Effect: Allow
                 Action:
                   - iam:PassRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}*
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     iam:PassedToService: lambda.amazonaws.com
@@ -407,6 +409,8 @@ Resources:
     Type: AWS::IAM::ManagedPolicy
     Properties:
       ManagedPolicyName: !Ref BoundaryPolicyName
+      # Never edit the description: CloudFormation would have to replace the policy,
+      # and cannot replace one that has a name, so every update would fail.
       Description: The most that any role rdk deploys in this environment may do.
       PolicyDocument:
         Version: "2012-10-17"
@@ -430,8 +434,9 @@ Resources:
               - xray:PutTraceSegments
             Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
-          # tags do not count until its access control by tag is on; another
-          # project's bucket whose name overlaps is refused by its tags.
+          # tags do not count until its access control by tag is on. Another
+          # project's bucket whose name overlaps is refused by its tags, but only
+          # while that is on for it.
           - Sid: UseOwnBuckets
             Effect: Allow
             Action:
@@ -448,6 +453,7 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # Its name is the deployment's choice, so it could fit the pattern above.
+          # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState
             Effect: Deny
             Action:

@@ -52,6 +52,20 @@ rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for th
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
 
+## Resource name prefixes from the naming policy
+
+**Why.** The naming policy decides every name, and the IAM path of roles, but the
+permissions in the roles stack are written for the default policy's prefixes:
+`<project>-<env>-` for functions, buckets and roles, and `/<project>/<env>/` for
+log groups. So `rdk apply` refuses a policy whose names do not begin with them
+(`internal`), and such a policy cannot be used at all.
+
+**What it touches.** The naming policy (it would answer with a prefix, as it does
+with `RolePath`, and rdk would check it the same way: long enough to mean
+something, and not overlapping another environment's);
+`bootstrap.NamePrefix`; the roles stack (parameters in place of the text, and
+`RolesVersion`); the bootstrap check, which must stop an apply when they differ.
+
 ## A destroyed Lambda's log group can come back
 
 **Why.** After `terraform destroy` of a recently used Lambda, its log group

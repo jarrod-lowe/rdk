@@ -162,6 +162,10 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 					internal(d.File, "naming policy returned %q for the %s of %q in environment %q, which breaks its shape: %v", name, need.Label, d.Name, env.Name, err)
 					continue
 				}
+				if prefix := bootstrap.NamePrefix(project, env.Name, need.Shape.Style); !strings.HasPrefix(name, prefix) {
+					internal(d.File, "naming policy returned %q for the %s of %q in environment %q, which does not begin with %q; the deployment's permissions cover no other name", name, need.Label, d.Name, env.Name, prefix)
+					continue
+				}
 				answers = append(answers, answered{req, name})
 				table.Set(env.Name, d.Name, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
 			}

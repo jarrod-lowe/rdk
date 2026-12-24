@@ -93,3 +93,15 @@ func StateBucketNamespace(account, region string) (string, error) {
 // bucket name to start with (the bucket naming rules). Its reserved suffixes
 // cannot apply: the state bucket's name always ends "-an".
 var ReservedBucketPrefixes = []string{"xn--", "sthree-", "amzn-s3-demo-"}
+
+// NamePrefix is what the physical name of everything rdk deploys in an
+// environment must begin with, for each style of name: roles.yaml writes it into
+// the apply role's permissions and the boundary. It is the default naming
+// policy's, and not yet the policy's to choose (docs/backlog.md), so rdk apply
+// refuses a policy that makes other names.
+func NamePrefix(project, environment string, style naming.Style) string {
+	if style == naming.Path {
+		return "/" + project + "/" + environment + "/"
+	}
+	return project + "-" + environment + "-"
+}

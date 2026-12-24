@@ -85,10 +85,21 @@ change to a role; passing one to Lambda has no such second check.
 
 | May | On | Only with |
 | --- | --- | --- |
-| `iam:CreateRole` | the path | both tags, and exactly this boundary |
-| change policies, trust or description; delete | the path | both tags on the role, and exactly this boundary on it |
-| `iam:TagRole`, `iam:UntagRole` | the path | the tags, as before |
-| `iam:PassRole` | the path | to Lambda |
+| `iam:CreateRole` | the path and name | both tags, and exactly this boundary |
+| change policies, trust or description; delete | the path and name | both tags on the role, and exactly this boundary on it |
+| `iam:TagRole`, `iam:UntagRole` | the path and name | the tags, as before |
+| `iam:PassRole` | the path and name | to Lambda |
+
+"The path and name" is `<path><project>-<env>-*`. The path alone is not enough: a
+role's name is unique in the account whatever its path. Without the name, one
+project could take a name that another needs, or make again a deleted role whose
+sessions a policy somewhere still trusts by name.
+
+That prefix is also in the permissions for functions and buckets, and
+`/<project>/<env>/` for log groups. Unlike the path, it is written in the
+template and does not come from the naming policy. So `rdk apply` refuses a
+policy that gives a deployed resource a name without it. Taking the prefix from
+the policy too is in the backlog.
 
 Whatever else allows it, it may not:
 
@@ -110,13 +121,16 @@ attached to it:
 | --- | --- |
 | `WriteOwnLogs` | `CreateLogStream` and `PutLogEvents`, in this environment's log groups |
 | `SendTraces` | the five actions of `AWSXRayDaemonWriteAccess` |
-| `UseOwnBuckets` | the five object actions that bucket connections grant, on buckets with this environment's names, and not one that another project has tagged |
-| `NeverTheState` | (a denial) nothing on the state bucket, whose name is the deployment's choice and could fit the pattern above |
+| `UseOwnBuckets` | the five object actions that bucket connections grant, on buckets with this environment's names, and not one with another project's or environment's tags, **if access control by tag is on** for that bucket (rdk turns it on for its own; S3 ignores the tags otherwise) |
+| `NeverTheState` | (a denial) nothing on this environment's state bucket, whose name is the deployment's choice and could fit the pattern above. It does not name the state buckets of other regions: with a state prefix that begins `<project>-<env>-`, those would fit too |
 
 It lists actions, not `s3:*`: **a kind that grants something new must add it here
 and raise `RolesVersion`**. A test compares the boundary with what every
 registered connection grants, so forgetting fails the build. Another requires
 every role in every kind's module to have the path and the boundary.
+
+The policy's description can never be edited. CloudFormation would have to
+replace the policy, and it cannot replace one that has a name. A test pins it.
 
 ### The log group that comes back
 
@@ -135,10 +149,10 @@ the module from the partition, the account and the name. `s3-bucket` has no role
 
 | | Characters | Limit |
 | --- | --- | --- |
-| the apply role's inline policies, usual names | about 5,700 | 10,240 |
-| the same, with a 512-character path and a 128-character boundary name | about 8,700 | 10,240 |
+| the apply role's inline policies, usual names | about 5,850 | 10,240 |
+| the same with everything at its longest (a 512-character path, a 128-character boundary name, GovCloud) | about 9,150; a test keeps it under 9,300 | 10,240 |
 | the boundary | under 1,000 | 6,144 |
-| `roles.yaml` | about 22,300 bytes | 51,200 |
+| `roles.yaml` | about 22,900 bytes | 51,200 |
 | the default path | at most 35 | 512 |
 
 Role names keep their limit of 64: the path does not count, and role names are
@@ -162,7 +176,8 @@ What the apply role could try, for more power than it has:
 | Pass a role of a project whose names overlap | **Closed**, if both use the default policy |
 | Pass a role to a service other than Lambda | **Closed** |
 | Shared layers, event source mappings, account-wide log policies | **Closed**: not this environment's resources |
-| Read or change the state with an execution role | **Closed**, whatever the bucket's name |
+| Take a role name that belongs to another project | **Closed**, unless the names overlap |
+| Read or change the state with an execution role | **Closed** for this environment's state bucket, whatever its name. **Open** for one in another region, if the state prefix begins `<project>-<env>-` |
 | Make a role that **trusts someone else**, even another account | **Open**, within the boundary. A way to keep access after losing the pipeline |
 | Put any code or public layer in its own functions | **Open**, within the boundary. It is the role's job |
 | Give its own functions and buckets public policies | **Open** |
@@ -173,8 +188,9 @@ What the apply role could try, for more power than it has:
 | Read a secret with `ReadOnlyAccess` (state, parameters, function settings) and use it | **Open**, as before |
 | Assume another role that trusts this repository | **Open**: these limits do not reach it |
 
-An untagged function cannot be told from a new one, because creating a tagged
-function and tagging an existing one look the same to IAM. The answer is that
+With these conditions, IAM allows tagging an untagged function just as it allows
+creating a tagged one. A stricter condition on the resource's tags might tell the
+two apart; whether a new function passes it is being tested in AWS. Until then,
 nothing else should have this environment's names, and the README says so.
 
 So it is a real limit on the roles that rdk creates. It is not a complete wall
@@ -194,13 +210,19 @@ an administrator delete the old roles.
 The roles stack cannot be deleted while a role still uses its boundary, so
 destroy what Terraform made first. The READMEs say so.
 
+**A new boundary name** has the same problem, for another reason: Terraform would
+change the boundary of each role in place, which the apply role is never allowed
+to do. Destroy the Lambdas before updating the stack, or have an administrator
+change the roles' boundary.
+
 ## Two small additions
 
 - **Deploying by hand** now says to build with the Go version in `go.mod`: the
   live test found that another version makes a different zip.
 - **A failed Terraform command** now gives an annotation for each error: its
   first line and the resource's address. The rest can quote values, so it stays
-  in the log. The text is escaped, so it cannot be a workflow command. The log
+  in the log (but a line of it that itself begins `Error: ` cannot be told from
+  another error). The text is escaped, so it cannot be a workflow command. The log
   and the exit code do not change. A provider's first line can hold resource
   names and AWS's own message, as the log always has.
 
@@ -220,7 +242,10 @@ destroy what Terraform made first. The READMEs say so.
    service reference lists it for them. If it is not, those four must move to a
    statement with only the tags.
 2. A new role's boundary is visible at once to `AttachRolePolicy` and
-   `PutRolePolicy`, or the refusal is one that the provider retries.
+   `PutRolePolicy`. The provider does not retry a refusal of either, so a delay
+   would fail the apply, and running it again would finish it. If it happens, the
+   policies need a wait after the role, or a boundary condition only on what the
+   provider does retry.
 3. A Lambda still logs, sends traces and uses a bucket.
 4. A role with an administrator policy is limited by the boundary.
 5. The log group stays gone after a destroy.

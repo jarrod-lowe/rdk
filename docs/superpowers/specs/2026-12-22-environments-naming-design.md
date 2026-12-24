@@ -259,6 +259,10 @@ overlapping one. It cannot see the real projects that share an account. A bad
 answer is an `internal` error, since the policy is at fault; a policy that
 returns an error gives `name-not-possible`.
 
+rdk also checks that each deployed resource's name begins with
+`<project>-<env>-` (`/<project>/<env>/` for a Path name), because the roles
+stack's permissions are written for those (`docs/backlog.md`).
+
 The permissions boundary of those roles is an ordinary name request (Flat, 1–128,
 namespace `aws/iam-policy/<account>`).
 

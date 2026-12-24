@@ -186,7 +186,7 @@ func twoBucketsOneEnv(t *testing.T) []parse.Definition {
 }
 
 func TestEqualNamesForDifferentResourcesAreTheUsersClash(t *testing.T) {
-	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("same-name")})
+	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("demo-dev-same-name")})
 	if got := codes(ds); len(got) != 1 || got[0] != diag.CodeNameClash {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
@@ -257,7 +257,7 @@ func TestAPolicyThatBreaksItsShapeIsInternal(t *testing.T) {
 }
 
 func TestAPolicyThatDoesNotReportItsClashesIsCaught(t *testing.T) {
-	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("same-name"), silent: true})
+	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("demo-dev-same-name"), silent: true})
 	if len(ds) != 1 || ds[0].Code != diag.CodeInternal || !strings.Contains(ds[0].Summary, "naming policy returned") {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
@@ -640,7 +640,7 @@ func TestThePolicyIsNotToldOfTheSuffix(t *testing.T) {
 	var asked []naming.NameRequest
 	p := fakePolicy{name: func(r naming.NameRequest) (string, error) {
 		asked = append(asked, r)
-		return "any-name", nil
+		return "demo-dev-any-name", nil
 	}}
 	tb, ds := NameTable(defsOf(t, map[string]string{"rdk/photos.yaml": photosYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")}), p)
 	if len(ds) != 0 || len(asked) != 1 {
@@ -649,7 +649,7 @@ func TestThePolicyIsNotToldOfTheSuffix(t *testing.T) {
 	if s := asked[0].Shape; s.MaxLength != 32 || s.Global {
 		t.Errorf("the policy was asked for %+v", s)
 	}
-	if name, _ := tb.Get("dev", "photos", "name"); name != "any-name-{account}-{region}-an" {
+	if name, _ := tb.Get("dev", "photos", "name"); name != "demo-dev-any-name-{account}-{region}-an" {
 		t.Errorf("name = %q", name)
 	}
 }
@@ -657,7 +657,7 @@ func TestThePolicyIsNotToldOfTheSuffix(t *testing.T) {
 // Within one environment the definitions alone show a clash of account-local
 // names, and it is reported once, with the whole name.
 func TestAccountLocalNamesClashWithinOneEnvironment(t *testing.T) {
-	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("same-name")})
+	_, ds := NameTable(twoBucketsOneEnv(t), fakePolicy{name: constName("demo-dev-same-name")})
 	if len(ds) != 1 || ds[0].Code != diag.CodeNameClash || !strings.Contains(ds[0].Summary, "same-name-{account}-{region}-an") {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
@@ -769,5 +769,39 @@ func TestABucketNamedLikeTheStateBucketIsAClash(t *testing.T) {
 	ds = check(defs(), other, dep("rdk-terraform-state"), dep("demo-dev-photos"))
 	if len(ds) != 2 || ds[0].File != file || ds[1].File != other.File || !strings.Contains(ds[1].Summary, `"prod"`) {
 		t.Errorf("diagnostics = %+v, want dev in the first file and prod in the other", ds)
+	}
+}
+
+// The roles stack's permissions are for names that begin with the project and the
+// environment, so a policy that makes others would fail in the middle of a deploy.
+func TestANameThePermissionsDoNotCoverIsRefused(t *testing.T) {
+	defs := defsOf(t, map[string]string{
+		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/photos.yaml": photosYAML, "rdk/docs.yaml": globalBucketYAML("docs"),
+		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+	})
+	p := fakePolicy{name: func(r naming.NameRequest) (string, error) {
+		if r.Shape.Style == naming.Path {
+			return "/dev/demo/" + r.Data.Resource, nil
+		}
+		return "dev-demo-" + r.Data.Resource, nil
+	}}
+	_, ds := NameTable(defs, p)
+	for _, label := range []string{"function", "execution role", "log group", "bucket"} {
+		want := `"demo-dev-"`
+		if label == "log group" {
+			want = `"/demo/dev/"`
+		}
+		n := 0
+		for _, d := range ds {
+			if d.Code == diag.CodeInternal && strings.Contains(d.Summary, "for the "+label+" of") && strings.Contains(d.Summary, want) {
+				n++
+			}
+		}
+		if wanted := map[bool]int{true: 2, false: 1}[label == "bucket"]; n != wanted {
+			t.Errorf("%s: %d diagnostics, want %d: %+v", label, n, wanted, ds)
+		}
+	}
+	if len(ds) != 5 {
+		t.Errorf("%d diagnostics, want 5: %+v", len(ds), ds)
 	}
 }

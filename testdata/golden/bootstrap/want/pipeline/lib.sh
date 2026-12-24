@@ -39,9 +39,11 @@ notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 # stream on its own; a copy of standard error, where the errors are, is read
 # afterwards.
 #
-# An annotation holds an error's first line and the address of its resource, and
-# nothing else: the lines that follow in the log can quote configuration and
-# values. tee ignores an interrupt, so that a cancelled job's terraform, which
+# An annotation holds an error's first line and the address of its resource. The
+# lines that follow in the log can quote configuration and values, so they are
+# left out, with one exception: Terraform does not mark where an error's detail
+# ends, so a line of it that itself begins "Error: " is taken for another error.
+# tee ignores an interrupt, so that a cancelled job's terraform, which
 # is then releasing its lock, does not lose its output pipe.
 run_terraform() {
   local copy status=0

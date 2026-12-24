@@ -292,6 +292,12 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"create a role outside the path", false, "iam:CreateRole", roleARN + "acme-dev-api", merge(send, bounded)},
 		{"create a role in another project's or environment's path", false, "iam:CreateRole", roleARN + "rdk/acme-dev/x/acme-dev-x-api", merge(send, bounded)},
 		{"create a role in a path that only begins the same", false, "iam:CreateRole", roleARN + "rdk/acme/dev-x/acme-dev-x-api", merge(send, bounded)},
+		// Role names are unique in the account whatever the path, so another
+		// project's name could be taken, or one that a trust policy still names.
+		{"create a role with another name inside the path", false, "iam:CreateRole iam:TagRole", ownRole + "payroll-prod-api", merge(send, bounded)},
+		{"tag a role with another name inside the path", false, "iam:TagRole iam:UntagRole", ownRole + "payroll-prod-api", merge(own, purpose)},
+		{"change a role with another name inside the path", false, changeRole, ownRole + "payroll-prod-api", merge(own, bounded)},
+		{"pass a role with another name inside the path", false, "iam:PassRole", ownRole + "payroll-prod-api", toLambda},
 		{"change a role with no boundary", false, changeRole, ownRole + "acme-dev-api", own},
 		{"change a role with another boundary", false, changeRole, ownRole + "acme-dev-api", merge(own, wrong)},
 		{"change a role outside the path", false, changeRole + " iam:TagRole", roleARN + "acme-dev-api", merge(own, send, bounded)},
@@ -560,7 +566,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 		text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
 		total += len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")) + 1
 	}
-	if total > 9000 {
+	// About 9,140 today, nearly 2,600 of it a path at its longest, five times.
+	// This keeps at least 900 characters of the limit free even then.
+	if total > 9300 {
 		t.Errorf("the apply role's inline policies are %d characters, close to IAM's 10,240: move a service into a managed policy", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -573,7 +581,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // from the previous template can still deploy the generated Terraform, and may. If
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
-	const version, hash = 3, "10bc39369b241ba86232cea3d0a89f15c85d2170eeb9f375efde161d22cca1cb"
+	const version, hash = 3, "645401c3200af16daf87b5f46e7608ab832f4a849222e6b81721b6c4867391f3"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -800,6 +808,36 @@ func TestThePathPatternMatchesTheCheck(t *testing.T) {
 	for _, p := range []string{"/", "", "/a", "a/", "/a/", "/a//b/", "/rdk/acme/dev/", "/a*/", "/a?/", "/${x}/", "/a b/", "/A1+=,.@_-/b/", "/a/\n"} {
 		if got, want := re.MatchString(p), naming.CheckRolePath(p) == nil; got != want {
 			t.Errorf("%q: the template accepts it: %v, rdk: %v", p, got, want)
+		}
+	}
+}
+
+// CloudFormation replaces a managed policy to change its description, and cannot
+// replace one that has a name: an edit here would fail every update of every
+// stack that is deployed. If this must change, so must the boundary's name.
+func TestTheBoundarysDescriptionNeverChanges(t *testing.T) {
+	const deployed = "The most that any role rdk deploys in this environment may do."
+	if got := at(t, rolesDoc(t), "Resources.Boundary.Properties.Description"); got != deployed {
+		t.Errorf("the boundary's Description is %q; it can never be anything but %q", got, deployed)
+	}
+}
+
+// NamePrefix is what rdk apply holds the naming policy to, and these are the
+// permissions that make it necessary.
+func TestNamePrefixIsWhatThePermissionsAssume(t *testing.T) {
+	statements := applyStatements(t, byDefault(t, "acme", "dev"))
+	flat, path := NamePrefix("acme", "dev", naming.Flat), NamePrefix("acme", "dev", naming.Path)
+	k := keys{
+		"aws:RequestTag/rdk:project": {"acme"}, "aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:project", "rdk:environment"},
+		"iam:PermissionsBoundary": {boundary},
+	}
+	for action, arn := range map[string][2]string{
+		"lambda:CreateFunction": {fnARN, flat}, "iam:CreateRole": {ownRole, flat}, "s3:CreateBucket": {bucketARN, flat}, "logs:CreateLogGroup": {logARN, path},
+	} {
+		for name, want := range map[string]bool{arn[1] + "x": true, "x" + arn[1] + "x": false, arn[1][:len(arn[1])-1]: false} {
+			if allow, deny := verdict(t, statements, request{action: action, resource: arn[0] + name, keys: k}); (allow && !deny) != want {
+				t.Errorf("%s of %q: allowed %v, want %v", action, name, !want, want)
+			}
 		}
 	}
 }

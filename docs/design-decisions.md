@@ -1456,6 +1456,8 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 - rdk cannot see other projects in a shared account. It checks only that the
   policy gives a different project a different path.
 - What the boundary allows rests on names and tags, as the apply role does.
+- The name prefixes in the permissions are not the naming policy's yet; `rdk
+  apply` refuses a policy that does not use them (`backlog.md`).
 - The policies are tested against a model of IAM, which is not AWS; the live test
   is what confirms them, and is still to run.
 
