@@ -50,7 +50,7 @@ func tableFor(envs ...string) naming.Table {
 	var t naming.Table
 	rdkNames(&t, envs...)
 	for _, e := range envs {
-		t.Set(e, "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-" + e + "-photos-123456789012"})
+		t.Set(e, "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-" + e + "-photos-{account}"})
 		t.Set(e, "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-" + e + "-thumbnailer", Order: 0})
 		t.Set(e, "thumbnailer", naming.Item{Input: "role_name", Label: "execution role", Name: "demo-" + e + "-thumbnailer", Order: 1})
 		t.Set(e, "thumbnailer", naming.Item{Input: "log_group_name", Label: "log group", Name: "/demo/" + e + "/thumbnailer", Order: 2})
@@ -153,15 +153,15 @@ func TestModuleCallsTakeTheirNamesFromTheNamesVariable(t *testing.T) {
 	mods := parseJSON(t, buildFiles(t, namedDefs(), naming.Table{})["rdk-managed/terraform/main.tf.json"])["module"].(map[string]any)
 	fn := mods["thumbnailer"].(map[string]any)
 	for in, want := range map[string]string{
-		"name":           `${var.names["thumbnailer"]["name"]}`,
-		"role_name":      `${var.names["thumbnailer"]["role_name"]}`,
-		"log_group_name": `${var.names["thumbnailer"]["log_group_name"]}`,
+		"name":           `${replace(var.names["thumbnailer"]["name"], "{account}", var.deployment.account)}`,
+		"role_name":      `${replace(var.names["thumbnailer"]["role_name"], "{account}", var.deployment.account)}`,
+		"log_group_name": `${replace(var.names["thumbnailer"]["log_group_name"], "{account}", var.deployment.account)}`,
 	} {
 		if fn[in] != want {
 			t.Errorf("thumbnailer %s = %v, want %s", in, fn[in], want)
 		}
 	}
-	if got := mods["photos"].(map[string]any)["name"]; got != `${var.names["photos"]["name"]}` {
+	if got := mods["photos"].(map[string]any)["name"]; got != `${replace(var.names["photos"]["name"], "{account}", var.deployment.account)}` {
 		t.Errorf("photos name = %v", got)
 	}
 }
@@ -185,7 +185,7 @@ func TestOneVariablesFilePerEnvironment(t *testing.T) {
 		t.Errorf("environment = %v, want only name and type (account and region are the deployment's)", env)
 	}
 	names := dev["names"].(map[string]any)
-	if names["photos"].(map[string]any)["name"] != "demo-dev-photos-123456789012" ||
+	if names["photos"].(map[string]any)["name"] != "demo-dev-photos-{account}" ||
 		names["thumbnailer"].(map[string]any)["log_group_name"] != "/demo/dev/thumbnailer" {
 		t.Errorf("names = %v", names)
 	}
@@ -232,7 +232,7 @@ func TestNameInputClashingWithAModuleInputIsInternal(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	got, err := withNameInputs("t.yaml", "t", map[string]any{"memory_mb": 1}, []string{"name"})
-	if err != nil || got["name"] != `${var.names["t"]["name"]}` || got["memory_mb"] != 1 {
+	if err != nil || got["name"] != `${replace(var.names["t"]["name"], "{account}", var.deployment.account)}` || got["memory_mb"] != 1 {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
@@ -301,7 +301,7 @@ func TestBuildRefusesAMissingName(t *testing.T) {
 	defs := namedDefs(envDef("dev", "development"))
 	var table naming.Table
 	rdkNames(&table, "dev")
-	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-123456789012"})
+	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-{account}"})
 	table.Set("dev", "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-dev-thumbnailer"})
 	// role_name and log_group_name are missing; the first in input order is reported
 	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), table, Context{ModulePath: "example.com/m"})

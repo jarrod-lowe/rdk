@@ -30,9 +30,9 @@ func TestEnvironmentsAreSortedByNameAndSkipOtherKinds(t *testing.T) {
 	}
 	got := environments(defs)
 	want := []naming.Environment{
-		{Name: "dev", Type: "development", Account: "2", Region: "ap-southeast-2"},
-		{Name: "prod", Type: "development", Account: "3", Region: "ap-southeast-2"},
-		{Name: "stage", Type: "development", Account: "1", Region: "ap-southeast-2"},
+		{Name: "dev", Type: "development", Account: "2", Region: "unknown-region-of-dev"},
+		{Name: "prod", Type: "development", Account: "3", Region: "unknown-region-of-prod"},
+		{Name: "stage", Type: "development", Account: "1", Region: "unknown-region-of-stage"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)

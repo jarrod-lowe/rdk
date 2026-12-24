@@ -26,7 +26,7 @@
   "module": {
     "assets": {
       "description": "Static assets",
-      "name": "${var.names[\"assets\"][\"name\"]}",
+      "name": "${replace(var.names[\"assets\"][\"name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/s3-bucket"
     }
   }

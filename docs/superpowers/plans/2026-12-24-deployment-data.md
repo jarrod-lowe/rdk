@@ -445,25 +445,82 @@ Golden changes: `environments/*.s3.tfbackend` replaced by
 
 ## Task 6: Data-free names
 
-- [ ] **Step 1:** Read `internal/naming` (`Default.Name`, `Global`, `checkPart`,
+- [x] **Step 1:** Read `internal/naming` (`Default.Name`, `Global`, `checkPart`,
       namespaces, clash detection), `bootstrap.Needs`, `apply/names.go`, the S3
       kind's name request, and the README's names section.
-- [ ] **Step 2:** Namespaces are keyed by account name. A global name holds the
+- [x] **Step 2:** Namespaces are keyed by account name. A global name holds the
       placeholder `{account}`, checked for length as 12 digits (so every check
       holds for any number); the root's module inputs replace it with
       `var.deployment.account`. The names table, the variables files and the
       README show the placeholder.
-- [ ] **Step 3:** `rdk apply` repeats the clash check per deployment with real
+- [x] **Step 3:** `rdk apply` repeats the clash check per deployment with real
       account numbers and regions, so a clash that only two account names
       sharing a number, or one region, would cause is found and reported
       against the deployment file.
-- [ ] **Step 4:** Tests: a global name with the placeholder; its length check;
+- [x] **Step 4:** Tests: a global name with the placeholder; its length check;
       the replaced name in a plan's inputs (validate); a clash only visible with
       numbers is reported per deployment file; order independence.
-- [ ] **Step 5:** gates; commit `feat(naming): names hold no account number`.
+- [x] **Step 5:** gates; commit `feat(naming): names hold no account number`.
 
 Golden changes: `*.tfvars.json` names (`acme-prod-photos-{account}`),
 `main.tf.json` module inputs, README names section.
+
+Done notes: `naming.AccountPlaceholder` (`{account}`) is what a global name holds
+(`acme-prod-photos-{account}`, `/p/e/r/{account}`); the default policy appends
+it, never the number. `naming.Check` (so the policy's own check and apply's
+independent re-check) measures and tests every name with the placeholder
+replaced by 12 digits (`WithStandInAccount`), so a name that fits only because
+`{account}` is 9 characters is refused; `LengthError` has a `Length` (the
+expanded size) beside `Name` (as written, so the stand-in digits are never
+shown), and apply's hints and `connect`'s size checks use the expanded size.
+`Tracker` compares names with the placeholder replaced by the request's own
+account (`ExpandAccount`), so the same global name in two accounts is no clash
+and in one account is. The generated root fills it in: every module name input
+is `${replace(var.names["r"]["i"], "{account}", var.deployment.account)}`
+(for every name, a name without the placeholder is unchanged); `names`' variable
+description and the README's names section say what `{account}` is (the README
+note appears only when a name holds it). Tested with the real terraform
+(`terraform console` on the expression read from the generated `main.tf.json`,
+two accounts). `generate.Environments` is gone: `apply.environments(defs)`
+gives the definition-only environments (the definition's `account`, which is
+the account name once Task 9 lands, and a region of its own per environment,
+`unknown-region-of-<env>`, so no region-scoped name can clash in that pass;
+under-strict by design, the per-deployment pass is the authority). New
+`apply.NameClashes(defs, deps, policy)` repeats the naming run for each
+deployment with its real numbers and regions and reports a clash that
+`NameTable` did not already find (same resources, environments and name) as
+`name-clash` against the deployment file (`diagFile(dep.File)`), naming both
+account names and never the number; it is called from `run` after
+`checkDeployment`. Because the adapter gives one deployment whose account names
+are the numbers, no `Run` can yet show a clash only numbers reveal: it is tested
+directly with deployments built by hand (two names, one number clash; two
+numbers do not; per-deployment files; order independence), and Task 9, which
+loads the files, makes it live. `TestGeneratedOutputHoldsNoDeploymentData`
+(root, `golden_test.go`) scans every generated file of the `pipeline`,
+`bootstrap` and `environments` cases, in the managed tree, outside it and seeds,
+for the case's account numbers and regions (read from the case's `rdk/` files,
+definitions now, deployment files later: it keeps working when the data moves),
+excluding only `rdk-managed/deployments/**.json`. It does not yet find none:
+`dataStillInTree` lists what remains, and the test requires the files holding
+data to match it exactly, so it can only shrink. Remaining: `rdk-managed/bootstrap/`
+(directories, parameter files, scripts, READMEs: Task 7, and names in Task 9),
+`rdk-managed/pipeline/environments.json` (`account_name` is the number until
+Task 9) and `rdk-managed/README.md` (the Environments section lists each
+environment's account and region, and the bootstrap section the directories:
+Tasks 7, 9, and the region listing needs removing in 9 or 12). Cleared by this
+task: the `*.tfvars.json` names, `main.tf.json`, and one static example region in
+`variables.tf.json`'s error message (the scan cannot tell prose from data, so
+the example went).
+
+Points for later tasks: Task 9 must also delete each `dataStillInTree` entry as
+it stops holding data (the test fails until it does), give the `environments`
+case a second account if it should be scanned for sharing, and call
+`NameClashes` with the real loaded deployments (it already takes them). The
+README's per-environment Account and Region lines still show data.
+
+Golden changes: as listed (tfvars `names`, `main.tf.json` module inputs,
+README names section with its note), plus `variables.tf.json` (the `names`
+description and the region message); nothing else.
 
 ## Task 7: Data-free bootstrap (security)
 

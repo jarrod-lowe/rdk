@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -532,6 +533,39 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			}
 		})
 	}
+	// The generated module input is what fills a global name's placeholder: the
+	// expression is read from the generated main.tf.json, not rewritten here, and
+	// evaluated by terraform with the deployment's account.
+	t.Run("a global name takes the deployment's account", func(t *testing.T) {
+		b, err := os.ReadFile(filepath.Join(tfDir, "main.tf.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Module map[string]map[string]any `json:"module"`
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		expr, _ := doc.Module["photos"]["name"].(string)
+		inner, ok := strings.CutPrefix(expr, "${")
+		if !ok || !strings.HasSuffix(inner, "}") {
+			t.Fatalf("the photos module's name input is %q, not an expression", expr)
+		}
+		inner = strings.TrimSuffix(inner, "}")
+		for _, account := range []string{"123456789012", "999999999999"} {
+			got := terraformConsole(t, tf, tfDir, inner, "environments/dev.tfvars.json", deployment(account, "ap-southeast-2"))
+			if want := `"demo-dev-photos-` + account + `"`; got != want {
+				t.Errorf("name for account %s = %s, want %s", account, got, want)
+			}
+		}
+		// A name that holds no placeholder comes through unchanged.
+		fn, _ := doc.Module["thumbnailer"]["name"].(string)
+		fn = strings.TrimSuffix(strings.TrimPrefix(fn, "${"), "}")
+		if got := terraformConsole(t, tf, tfDir, fn, "environments/dev.tfvars.json", deployment("123456789012", "ap-southeast-2")); got != `"demo-dev-thumbnailer"` {
+			t.Errorf("thumbnailer name = %s", got)
+		}
+	})
 	t.Run("a valid deployment passes the variable", func(t *testing.T) {
 		cmd := exec.Command(tf, "console", "-no-color", "-var-file=environments/dev.tfvars.json", "-var-file="+deployment("123456789012", "ap-southeast-2"))
 		cmd.Dir = tfDir
@@ -541,6 +575,24 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Errorf("a valid deployment was refused: %v\n%s", err, out)
 		}
 	})
+}
+
+// terraformConsole evaluates one expression in dir, with the given variable
+// files.
+func terraformConsole(t *testing.T, tf, dir, expr string, varFiles ...string) string {
+	t.Helper()
+	args := []string{"console", "-no-color"}
+	for _, f := range varFiles {
+		args = append(args, "-var-file="+f)
+	}
+	cmd := exec.Command(tf, args...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(expr + "\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("terraform console %q: %v\n%s", expr, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // goTool runs the same go that is running this test, in dir, with a
@@ -800,5 +852,113 @@ func TestGoldenNamesMatchVariablesFiles(t *testing.T) {
 	}
 	if checkedFiles == 0 {
 		t.Error("no case has a variables file, so nothing was checked")
+	}
+}
+
+// dataIn finds, in a case's definitions and deployment files, the values that
+// are per-deployment data: every 12-digit account number in quotes and every
+// region. It reads both places (today's environment fields and, after the
+// deployment files exist, theirs), so the same scan holds when the data moves.
+func dataIn(t *testing.T, rdkDir string) (accounts, regions []string) {
+	t.Helper()
+	acct := regexp.MustCompile(`"(\d{12})"`)
+	region := regexp.MustCompile(`(?m)\bregion:\s*"?([a-z]{2}(?:-[a-z]+)+-\d)"?`)
+	for _, content := range readTree(t, rdkDir) {
+		for _, m := range acct.FindAllStringSubmatch(content, -1) {
+			accounts = append(accounts, m[1])
+		}
+		for _, m := range region.FindAllStringSubmatch(content, -1) {
+			regions = append(regions, m[1])
+		}
+	}
+	slices.Sort(accounts)
+	slices.Sort(regions)
+	return slices.Compact(accounts), slices.Compact(regions)
+}
+
+// dataStillInTree lists, by path prefix, where generated files still hold
+// deployment data that Tasks 7 to 9 of the deployment-data plan have yet to
+// remove. TestGeneratedOutputHoldsNoDeploymentData requires every file that
+// holds data to match a prefix here and every prefix to match such a file, so
+// the list can only shrink: a new leak fails the test, and a fixed one fails it
+// until its entry is deleted. The per-deployment JSON
+// (rdk-managed/deployments/**.json) may hold data and is never scanned.
+var dataStillInTree = map[string]string{
+	"rdk-managed/bootstrap/":                 "Task 7: directories named by account, parameter files, scripts and READMEs (Task 9 turns the names into account names)",
+	"rdk-managed/pipeline/environments.json": "Task 9: account_name is still the number, because the temporary adapter stands the number in as the name",
+	"rdk-managed/README.md":                  "Tasks 7, 9 and 12: the Environments section shows each environment's account and region, and the bootstrap section lists the directories by account",
+}
+
+// TestGeneratedOutputHoldsNoDeploymentData scans every generated file of a
+// golden case, in the managed tree and outside it, for the case's account
+// numbers and regions. Only rdk-managed/deployments/**.json may carry them.
+func TestGeneratedOutputHoldsNoDeploymentData(t *testing.T) {
+	for _, name := range []string{"pipeline", "bootstrap", "environments"} {
+		t.Run(name, func(t *testing.T) {
+			caseDir := filepath.Join("testdata", "golden", name)
+			accounts, regions := dataIn(t, filepath.Join(caseDir, "rdk"))
+			if len(accounts) < 1 || len(regions) < 1 {
+				t.Fatalf("the case has too little data to scan for: accounts %v, regions %v", accounts, regions)
+			}
+			work := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			if mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod")); err == nil {
+				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := repofs.New(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apply.Run(store, "golden"); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			files := map[string]string{}
+			for rel, c := range readTree(t, filepath.Join(work, apply.ManagedDir)) {
+				files[apply.ManagedDir+"/"+rel] = c
+			}
+			for rel, c := range outsideTree(t, work) {
+				files[rel] = c
+			}
+			for rel, c := range seedTree(t, work) {
+				files[rel] = c
+			}
+			if len(files) < 20 {
+				t.Fatalf("only %d generated files: the scan is not looking at the output", len(files))
+			}
+			found := map[string][]string{}
+			for rel, content := range files {
+				if strings.HasPrefix(rel, apply.ManagedDir+"/deployments/") && strings.HasSuffix(rel, ".json") {
+					continue
+				}
+				for _, v := range append(slices.Clone(accounts), regions...) {
+					if strings.Contains(content, v) || strings.Contains(rel, v) {
+						found[rel] = append(found[rel], v)
+					}
+				}
+			}
+			covered := map[string]bool{}
+			for _, rel := range slices.Sorted(maps.Keys(found)) {
+				prefix := ""
+				for p := range dataStillInTree {
+					if strings.HasPrefix(rel, p) {
+						prefix = p
+						covered[p] = true
+					}
+				}
+				if prefix == "" {
+					t.Errorf("%s holds deployment data %v, and is not in dataStillInTree", rel, found[rel])
+				}
+			}
+			for _, p := range slices.Sorted(maps.Keys(dataStillInTree)) {
+				if !covered[p] {
+					t.Errorf("dataStillInTree lists %s, but no file under it holds deployment data any more: delete the entry", p)
+				}
+			}
+		})
 	}
 }

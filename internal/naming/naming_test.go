@@ -135,12 +135,12 @@ func TestDefaultPolicy(t *testing.T) {
 	}{
 		{"flat", flat, "", "acme-prod-thumbnailer"},
 		{"flat qualified", flat, "reader", "acme-prod-thumbnailer-reader"},
-		{"flat global", global, "", "acme-prod-thumbnailer-123456789012"},
-		{"flat global qualified", global, "reader", "acme-prod-thumbnailer-123456789012-reader"},
+		{"flat global", global, "", "acme-prod-thumbnailer-{account}"},
+		{"flat global qualified", global, "reader", "acme-prod-thumbnailer-{account}-reader"},
 		{"path", path, "", "/acme/prod/thumbnailer"},
 		{"path qualified", path, "reader", "/acme/prod/thumbnailer/reader"},
-		{"path global", globalPath, "", "/acme/prod/thumbnailer/123456789012"},
-		{"path global qualified", globalPath, "reader", "/acme/prod/thumbnailer/123456789012/reader"},
+		{"path global", globalPath, "", "/acme/prod/thumbnailer/{account}"},
+		{"path global qualified", globalPath, "reader", "/acme/prod/thumbnailer/{account}/reader"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -486,5 +486,104 @@ func TestTableNamesFollowTheKindsOrder(t *testing.T) {
 	}
 	if want := []string{"name", "role_name", "log_group_name"}; !slices.Equal(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
+	}
+}
+
+func globalShape(style Style, lo, hi int) NameShape {
+	s := shape(style, lo, hi)
+	s.Global = true
+	return s
+}
+
+func TestCheckMeasuresThePlaceholderAsTwelveDigits(t *testing.T) {
+	// "acme-prod-photos-{account}" is 26 bytes as written and 29 with an
+	// account number in it. A limit of 27 to 28 must refuse it.
+	name := "acme-prod-photos-" + AccountPlaceholder
+	for _, hi := range []int{26, 27, 28} {
+		err := Check(shape(Flat, 1, hi), name)
+		var le *LengthError
+		if !errors.As(err, &le) {
+			t.Fatalf("limit %d: error = %v, want a *LengthError", hi, err)
+		}
+		if le.Length != 29 {
+			t.Errorf("limit %d: length = %d, want 29 (the placeholder counted as 12 digits)", hi, le.Length)
+		}
+		if !strings.Contains(err.Error(), "29 bytes") {
+			t.Errorf("limit %d: error %q lacks 29 bytes", hi, err)
+		}
+		if strings.Contains(err.Error(), "000000000000") {
+			t.Errorf("limit %d: error %q shows the stand-in digits", hi, err)
+		}
+	}
+	if err := Check(shape(Flat, 1, 29), name); err != nil {
+		t.Fatalf("a name of exactly the limit with the placeholder expanded: %v", err)
+	}
+	if err := Check(shape(Flat, 30, 63), name); err == nil {
+		t.Fatal("a name below the minimum once the placeholder is expanded must fail")
+	}
+	// The placeholder is allowed in a path segment too.
+	if err := Check(shape(Path, 1, 64), "/acme/prod/photos/"+AccountPlaceholder); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultPolicyRefusesAGlobalNameThatIsOnlyShortWithThePlaceholder(t *testing.T) {
+	n := Default{}.NewNamer()
+	req := NameRequest{Data: data("acme", "prod", "photos", ""), Shape: globalShape(Flat, 1, 28), Namespace: "aws/s3-bucket"}
+	name, err := n.Name(req)
+	if err == nil {
+		t.Fatalf("name %q passed a limit of 28 although it is 29 bytes with an account in it", name)
+	}
+	var le *LengthError
+	if !errors.As(err, &le) || le.Length != 29 {
+		t.Fatalf("error = %v, want a *LengthError of 29 bytes", err)
+	}
+	req.Shape = globalShape(Flat, 1, 29)
+	name, err = Default{}.NewNamer().Name(req)
+	if err != nil || name != "acme-prod-photos-{account}" {
+		t.Fatalf("name = %q, %v", name, err)
+	}
+}
+
+func TestExpandAccountAndStandIn(t *testing.T) {
+	if got := ExpandAccount("a-{account}-b", "123456789012"); got != "a-123456789012-b" {
+		t.Errorf("ExpandAccount = %q", got)
+	}
+	if got := WithStandInAccount("a-{account}-b"); got != "a-000000000000-b" {
+		t.Errorf("WithStandInAccount = %q", got)
+	}
+	if got := ExpandAccount("no-placeholder", "x"); got != "no-placeholder" {
+		t.Errorf("ExpandAccount = %q", got)
+	}
+}
+
+// Two global names that are equal with the placeholder in them are the same
+// name only when they are in the same account: the namespace of a global name
+// has no account, so the tracker tells them apart by the account in the
+// request.
+func TestGlobalNamesInDifferentAccountsDoNotClash(t *testing.T) {
+	req := func(account string) NameRequest {
+		d := data("acme", "prod", "photos", "")
+		d.Environment.Account = account
+		return NameRequest{Data: d, Shape: globalShape(Flat, 1, 63), Namespace: "aws/s3-bucket"}
+	}
+	n := Default{}.NewNamer()
+	for _, a := range []string{"111111111111", "222222222222"} {
+		if _, err := n.Name(req(a)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := n.Clashes(); len(got) != 0 {
+		t.Fatalf("names in different accounts clashed: %+v", got)
+	}
+	n = Default{}.NewNamer()
+	for range 2 {
+		if _, err := n.Name(req("111111111111")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := n.Clashes()
+	if len(got) != 1 || got[0].Name != "acme-prod-photos-{account}" {
+		t.Fatalf("clashes = %+v, want one with the placeholder in its name", got)
 	}
 }

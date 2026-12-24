@@ -11,7 +11,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
@@ -19,8 +18,26 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
-// environments returns the declared environments sorted by name.
-func environments(defs []parse.Definition) []naming.Environment { return generate.Environments(defs) }
+// environments returns the declared environments sorted by name, as the
+// definitions alone describe them: each with the name of its account (a
+// definition says which account an environment uses, not its number) and no
+// known region. The region is the deployment's data, so each environment gets a
+// region of its own, which no other environment shares: a name that depends on
+// the region is never found clashing here, only against a deployment's real
+// regions (NameClashes). Until Task 9 of the deployment-data plan the account
+// is still whatever the definition's account field holds.
+func environments(defs []parse.Definition) []naming.Environment {
+	var out []naming.Environment
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			e := environment.FromAttrs(d.Attrs)
+			e.Region = "unknown-region-of-" + e.Name
+			out = append(out, e)
+		}
+	}
+	slices.SortFunc(out, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
 
 // noEnvironments is the warning for a repo that declares none: rdk still
 // generates everything, but no names exist yet and nothing can be deployed.

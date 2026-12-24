@@ -165,6 +165,9 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n## Physical names\n")
+	if placeholderIn(resources, envs, names) {
+		b.WriteString("\nA name that must be unique across every AWS account ends with `" + naming.AccountPlaceholder + "`, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.\n")
+	}
 	for _, r := range slices.Sorted(maps.Keys(resources)) {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
 		for _, e := range envs {
@@ -179,6 +182,20 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 		}
 	}
 	return b.String()
+}
+
+// placeholderIn reports whether any listed name holds the account placeholder.
+func placeholderIn(resources map[string]bool, envs []naming.Environment, names naming.Table) bool {
+	for r := range resources {
+		for _, e := range envs {
+			for _, it := range names.Names(e.Name, r) {
+				if strings.Contains(it.Name, naming.AccountPlaceholder) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // bootstrapSection tells the reader that each account needs preparing before

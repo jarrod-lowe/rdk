@@ -41,7 +41,7 @@ func TestTFDocPinsProviderAndModules(t *testing.T) {
 	}
 	mods := round["module"].(map[string]any)
 	assets := mods["assets"].(map[string]any)
-	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${var.names["assets"]["name"]}` {
+	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${replace(var.names["assets"]["name"], "{account}", var.deployment.account)}` {
 		t.Errorf("module call = %v", assets)
 	}
 	if len(mods) != 1 {

@@ -32,14 +32,16 @@ directory holds the program's source files, and is generated too.
 
 ## Physical names
 
+A name that must be unique across every AWS account ends with `{account}`, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.
+
 ### photos
 
 - dev
-  - bucket: `acme-dev-photos-111111111111`
+  - bucket: `acme-dev-photos-{account}`
 - prod
-  - bucket: `acme-prod-photos-222222222222`
+  - bucket: `acme-prod-photos-{account}`
 - stage
-  - bucket: `acme-stage-photos-111111111111`
+  - bucket: `acme-stage-photos-{account}`
 
 ### rdk
 

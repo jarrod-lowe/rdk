@@ -158,6 +158,8 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	deps := deploymentFromDefinitions(defs)
 	dds := checkDeployment(defs, deps)
 	all := append(append(slices.Clone(nds), cds...), dds...)
+	// Clashes that only a deployment's real account numbers and regions show.
+	all = append(all, NameClashes(defs, deps, policy)...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
 	})

@@ -26,12 +26,12 @@
   "module": {
     "archive": {
       "description": "Long-term archive",
-      "name": "${var.names[\"archive\"][\"name\"]}",
+      "name": "${replace(var.names[\"archive\"][\"name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/s3-bucket"
     },
     "photos": {
       "description": "Original photos",
-      "name": "${var.names[\"photos\"][\"name\"]}",
+      "name": "${replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/s3-bucket"
     },
     "thumbnailer": {
@@ -42,9 +42,9 @@
         "PHOTOS_BUCKET_NAME": "${module.photos.name}"
       },
       "description": "Makes thumbnails of uploaded images",
-      "log_group_name": "${var.names[\"thumbnailer\"][\"log_group_name\"]}",
+      "log_group_name": "${replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account)}",
       "memory_mb": 128,
-      "name": "${var.names[\"thumbnailer\"][\"name\"]}",
+      "name": "${replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account)}",
       "policy_statements": [
         {
           "actions": [
@@ -86,7 +86,7 @@
           ]
         }
       ],
-      "role_name": "${var.names[\"thumbnailer\"][\"role_name\"]}",
+      "role_name": "${replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account)}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

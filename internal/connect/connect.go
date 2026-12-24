@@ -105,7 +105,9 @@ func (n Names) primary(target string) []string {
 	var out []string
 	for _, env := range n.Environments {
 		name, _ := n.Table.Get(env, target, "name")
-		out = append(out, name)
+		// A global name holds a placeholder for the account number; its size is
+		// that of the name with a real (12-digit) number in it.
+		out = append(out, naming.WithStandInAccount(name))
 	}
 	slices.Sort(out)
 	return out

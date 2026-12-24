@@ -55,9 +55,12 @@ func shuffleSeed(t *testing.T) uint64 {
 // connectNames is what apply gives the resolver.
 func connectNames(defs []parse.Definition, table naming.Table) connect.Names {
 	var envs []string
-	for _, e := range generate.Environments(defs) {
-		envs = append(envs, e.Name)
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			envs = append(envs, d.Name)
+		}
 	}
+	slices.Sort(envs)
 	return connect.Names{Table: table, Environments: envs}
 }
 

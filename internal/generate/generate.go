@@ -15,7 +15,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
-	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -162,20 +161,6 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 	}
 	return set, nil
-}
-
-// Environments returns the declared environments sorted by name, so nothing
-// downstream depends on file order (DD-1). Here, not in apply, because both
-// generate and apply need it and apply imports generate.
-func Environments(defs []parse.Definition) []naming.Environment {
-	var out []naming.Environment
-	for _, d := range defs {
-		if d.Kind == "environment" {
-			out = append(out, environment.FromAttrs(d.Attrs))
-		}
-	}
-	slices.SortFunc(out, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
-	return out
 }
 
 // environmentsOf is the declared environments sorted by name, each with its

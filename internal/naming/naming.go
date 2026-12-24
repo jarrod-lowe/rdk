@@ -13,7 +13,33 @@ package naming
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
+
+// AccountPlaceholder stands for the account number inside a global name. A
+// name is a function of the definitions alone, and an account number is
+// per-deployment data, so the name carries this text and the Terraform root
+// replaces it with var.deployment.account when it runs. Everything that
+// measures or compares a name works on the name with the placeholder
+// replaced (see WithStandInAccount and ExpandAccount), never on the
+// placeholder's own length.
+const AccountPlaceholder = "{account}"
+
+// standInAccount is any 12-digit number: an AWS account number is always
+// twelve digits, so a name measured with these is the length it will really
+// have, whichever account it is deployed to.
+const standInAccount = "000000000000"
+
+// ExpandAccount replaces the placeholder with account. A caller that wants the
+// name's real form for a particular deployment uses it; the tracker uses it to
+// tell apart global names in different accounts.
+func ExpandAccount(name, account string) string {
+	return strings.ReplaceAll(name, AccountPlaceholder, account)
+}
+
+// WithStandInAccount replaces the placeholder with a 12-digit number, for
+// measuring a name's length and checking its characters.
+func WithStandInAccount(name string) string { return ExpandAccount(name, standInAccount) }
 
 // Environment is a deployment target, as far as naming cares. Type is one of
 // development, stage or production; it is carried for policies and unused by
@@ -21,7 +47,7 @@ import (
 type Environment struct {
 	Name    string
 	Type    string
-	Account string
+	Account string // the account's name in a definition-only run, its number in a deployment's
 	Region  string
 }
 

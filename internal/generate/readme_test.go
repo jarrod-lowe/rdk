@@ -113,12 +113,14 @@ func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 
 ## Physical names
 
+A name that must be unique across every AWS account ends with ` + "`{account}`" + `, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.
+
 ### photos
 
 - dev
-  - bucket: ` + "`demo-dev-photos-123456789012`" + `
+  - bucket: ` + "`demo-dev-photos-{account}`" + `
 - stage
-  - bucket: ` + "`demo-stage-photos-123456789012`" + `
+  - bucket: ` + "`demo-stage-photos-{account}`" + `
 
 ### rdk
 
