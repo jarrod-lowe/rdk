@@ -140,7 +140,8 @@ type Policy interface {
   | lambda | function | `aws/lambda-function/<account>/<region>` |
   | lambda | execution role | `aws/iam-role/<account>` |
   | lambda | log group | `aws/log-group/<account>/<region>` |
-  | s3-bucket | bucket | `aws/s3-bucket` |
+  | s3-bucket | bucket, account-local (the default) | `aws/s3-bucket/<account>/<region>` |
+  | s3-bucket | bucket, `account_local: false` | `aws/s3-bucket` |
 
   So `stage` and `dev` in one account share the role namespace and are
   compared, exactly when AWS would refuse the second. Helpers in one package
@@ -152,10 +153,13 @@ type Policy interface {
   | lambda | function | Flat | no | 1–64 |
   | lambda | execution role | Flat | no | 1–64 |
   | lambda | log group | Path | no | 1–512 |
-  | s3-bucket | bucket | Flat | yes | 3–63 |
+  | s3-bucket | bucket, account-local (the default) | Flat | no | 3–63, including the suffix S3 requires, `-<account>-<region>-an` |
+  | s3-bucket | bucket, `account_local: false` | Flat | yes | 3–63 |
 
   The bucket also forbids AWS's reserved affixes (`xn--`, `sthree-`,
-  `amzn-s3-demo-`, `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`, and `-an`, which marks the account regional namespace; see `docs/backlog.md`).
+  `amzn-s3-demo-`, `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3`, and, for
+  a global name, `-an`, which marks the account regional namespace). See
+  `2026-12-24-account-local-buckets-design.md` for account-local names.
 - **Qualifiers.** Names in different namespaces may be equal: a Lambda's
   function and role can both be `acme-prod-thumbnailer`. A kind that needs two
   names in one namespace asks with two qualifiers; otherwise they clash.
@@ -222,7 +226,8 @@ What this means for logical name lengths under the default policy:
 | --- | --- | --- |
 | lambda function, role | 64 | 64 − 20 − 8 − 2 = 34; the kind's own cap of 32 is lower |
 | lambda log group | 512 | ample |
-| s3-bucket bucket | 63 | 63 − 20 − 8 − 12 − 3 = **20** |
+| s3-bucket bucket, account-local (the default) | 63 | 63 − 31 (the suffix, with the longest region) − 20 − 8 − 2 = **2** |
+| s3-bucket bucket, `account_local: false` | 63 | 63 − 20 − 8 − 12 − 3 = **20** |
 
 These are worst cases. rdk asks with the real project and environment names, so
 most repos have more room.
@@ -281,7 +286,8 @@ rdk-managed/terraform/
 A connected value that is a physical name now varies by environment. The
 Terraform reference does not change (`${module.photos.name}`), but its length
 does, and `ValueLength` already describes a range: the S3 offer reports
-`Between(shortest, longest)` over the declared environments, and the Lambda's
+`Between(shortest, longest)` over the declared environments (and, for a name
+that holds the region, the shortest and longest region codes), and the Lambda's
 4 KB check uses it unchanged. With no environments there is no physical name
 and the policy is opaque, so there is no formula to take bounds from: the offer
 reports only a lower bound (the definition's own name length, and the ARN

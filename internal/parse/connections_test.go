@@ -263,8 +263,10 @@ func TestFieldProblemsDetectsIncoherence(t *testing.T) {
 		"default wrong type": {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Default: "x"},
 		"default out of range": {Name: "a", Type: schema.IntType, Description: "d", Example: "1",
 			Max: intp2(5), Default: 9},
-		"choices on int":    {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Choices: []string{"1"}},
-		"named connections": {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
+		"bool default that is a string": {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Default: "true"},
+		"choices on bool":               {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Choices: []string{"true"}},
+		"choices on int":                {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Choices: []string{"1"}},
+		"named connections":             {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
 	}
 	for name, f := range bad {
 		if got := fieldProblems("fake", []schema.Field{f}); len(got) != 1 {

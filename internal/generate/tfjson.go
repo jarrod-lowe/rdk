@@ -231,18 +231,18 @@ func mergeInputs(file, name string, base, extra map[string]any) (map[string]any,
 }
 
 // withNameInputs adds, for each name input of a Named kind, a reference to the
-// names variable, with the account placeholder replaced by the deployment's
-// account: ${replace(var.names["<resource>"]["<input>"], "{account}",
-// var.deployment.account)}. A global name holds the placeholder because its
-// account number is the deployment's data, not the definitions'; a name without
-// one is unchanged. The reference is the same in every environment; only the
-// variables file differs. A key the kind's
+// names variable, with the account and region placeholders replaced by the
+// deployment's: ${replace(replace(var.names["<resource>"]["<input>"],
+// "{account}", var.deployment.account), "{region}", var.deployment.region)}. A
+// name holds a placeholder because those are the deployment's data, not the
+// definitions'; a name without one is unchanged. The reference has the same form
+// for every name and every environment; only the variables file differs. A key the kind's
 // ModuleCall already sets is an rdk bug, so it is an error and not an
 // overwrite either way. base is not modified.
 func withNameInputs(file, name string, base map[string]any, inputs []string) (map[string]any, error) {
 	extra := make(map[string]any, len(inputs))
 	for _, in := range inputs {
-		extra[in] = fmt.Sprintf("${replace(var.names[%q][%q], %q, var.deployment.account)}", name, in, naming.AccountPlaceholder)
+		extra[in] = fmt.Sprintf("${replace(replace(var.names[%q][%q], %q, var.deployment.account), %q, var.deployment.region)}", name, in, naming.AccountPlaceholder, naming.RegionPlaceholder)
 	}
 	out := make(map[string]any, len(base)+len(extra))
 	maps.Copy(out, base)
@@ -289,7 +289,7 @@ func variablesDoc() map[string]any {
 		},
 		"names": map[string]any{
 			"type":        "map(map(string))",
-			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" in a name with the deployment's account number.",
+			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" and \"{region}\" in a name with the deployment's account number and region.",
 		},
 	}}
 }

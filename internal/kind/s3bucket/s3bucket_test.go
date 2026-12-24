@@ -35,19 +35,70 @@ func TestSchemaFieldsRequiredAndDocumented(t *testing.T) {
 }
 
 func TestModuleCallIsIdentityAndCopies(t *testing.T) {
-	attrs := map[string]any{"name": "assets", "description": "Static assets"}
+	attrs := map[string]any{"name": "assets", "description": "Static assets", "account_local": false}
 	inputs, err := New().ModuleCall(attrs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Identity, except name: the root module fills that from the naming policy.
-	if _, has := inputs["name"]; has || inputs["description"] != "Static assets" || len(inputs) != 1 {
+	if _, has := inputs["name"]; has || inputs["description"] != "Static assets" || inputs["account_local"] != false || len(inputs) != 2 {
 		t.Errorf("inputs = %v, want the attrs without name", inputs)
 	}
 	// Must be a fresh map, never an alias of the caller's attrs.
 	inputs["description"] = "mutated"
 	if attrs["description"] != "Static assets" {
 		t.Error("ModuleCall aliased the caller's attrs map")
+	}
+}
+
+// The option is always passed, so the module and NameNeeds agree on the
+// default even for a caller that skipped parse.
+func TestModuleCallDefaultsAccountLocal(t *testing.T) {
+	inputs, err := New().ModuleCall(map[string]any{"name": "assets"})
+	if err != nil || inputs["account_local"] != true {
+		t.Errorf("inputs = %v, %v; want account_local true", inputs, err)
+	}
+}
+
+func TestAccountLocalField(t *testing.T) {
+	f, ok := New().Schema().Field("account_local")
+	if !ok {
+		t.Fatal("no account_local field")
+	}
+	if f.Type != schema.BoolType || f.Required || f.Default != true {
+		t.Errorf("field = %+v, want an optional bool, default true", f)
+	}
+	// What an author must know before changing it on a deployed bucket.
+	for _, w := range []string{"replaces the bucket", "old versions", "the apply fails", "Default true"} {
+		if !strings.Contains(f.Description, w) {
+			t.Errorf("description lacks %q", w)
+		}
+	}
+}
+
+// Replacing or removing a bucket that holds objects must fail the apply:
+// force_destroy would make Terraform delete the objects first. The module must
+// neither set it nor take an input that could.
+func TestTheModuleNeverForceDestroys(t *testing.T) {
+	fsys := New().ModuleFS()
+	files, err := fs.Glob(fsys, "*.tf")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("module files = %v, %v", files, err)
+	}
+	for _, name := range files {
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			code, _, _ := strings.Cut(line, "#")
+			if strings.Contains(code, "force_destroy") {
+				t.Errorf("%s:%d: %s", name, i+1, line)
+			}
+		}
+	}
+	if _, ok := New().Schema().Field("force_destroy"); ok {
+		t.Error("the kind has a force_destroy field")
 	}
 }
 

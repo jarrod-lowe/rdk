@@ -20,26 +20,52 @@ import (
 // name is a function of the definitions alone, and an account number is
 // per-deployment data, so the name carries this text and the Terraform root
 // replaces it with var.deployment.account when it runs. Everything that
-// measures or compares a name works on the name with the placeholder
-// replaced (see WithStandInAccount and ExpandAccount), never on the
-// placeholder's own length.
+// measures or compares a name works on the name with the placeholders
+// replaced (see WithStandIns and Expand), never on a placeholder's own length.
 const AccountPlaceholder = "{account}"
+
+// RegionPlaceholder stands for the region code inside a name, as
+// AccountPlaceholder does for the account number: the region is per-deployment
+// data too.
+const RegionPlaceholder = "{region}"
+
+// MaxRegionLength is the longest region code rdk accepts, in characters
+// (ap-southeast-2, cn-northwest-1). A name that holds a region is always
+// measured with one this long, so a definition is valid in every region or in
+// none; the deployment file's schema refuses a longer code, so nothing gets past
+// that measurement.
+const MaxRegionLength = 14
 
 // standInAccount is any 12-digit number: an AWS account number is always
 // twelve digits, so a name measured with these is the length it will really
 // have, whichever account it is deployed to.
 const standInAccount = "000000000000"
 
-// ExpandAccount replaces the placeholder with account. A caller that wants the
-// name's real form for a particular deployment uses it; the tracker uses it to
-// tell apart global names in different accounts.
-func ExpandAccount(name, account string) string {
-	return strings.ReplaceAll(name, AccountPlaceholder, account)
+// Regions as long as the longest rdk accepts and as short as the shortest AWS
+// has (us-east-1).
+const (
+	standInLongRegion  = "xx-xxxxxxxxx-0"
+	standInShortRegion = "xx-xxxx-0"
+)
+
+// Expand replaces the placeholders with account and region. A caller that wants
+// the name's real form for a particular deployment uses it; the tracker uses it
+// to tell apart equal names in different accounts or regions.
+func Expand(name, account, region string) string {
+	return strings.NewReplacer(AccountPlaceholder, account, RegionPlaceholder, region).Replace(name)
 }
 
-// WithStandInAccount replaces the placeholder with a 12-digit number, for
-// measuring a name's length and checking its characters.
-func WithStandInAccount(name string) string { return ExpandAccount(name, standInAccount) }
+// WithStandIns replaces the placeholders with a 12-digit number and a region of
+// MaxRegionLength characters, for measuring a name at its longest and checking
+// its characters.
+func WithStandIns(name string) string { return Expand(name, standInAccount, standInLongRegion) }
+
+// WithShortStandIns is WithStandIns with the shortest region AWS has, for a
+// caller that also needs the name at its shortest. The two are equal for a name
+// that holds no region.
+func WithShortStandIns(name string) string {
+	return Expand(name, standInAccount, standInShortRegion)
+}
 
 // Environment is a deployment target, as far as naming cares. Type is one of
 // development, stage or production; it is carried for policies and unused by
@@ -164,8 +190,37 @@ type Need struct {
 	// reads.
 	Label string
 	Shape NameShape
+	// Suffix is text the provider requires at the end of the name, and may hold
+	// placeholders. It is the provider's rule, not a choice, so the policy is
+	// not told of it: the caller asks for a name that leaves room (PolicyShape)
+	// and appends it. Shape describes the whole name, suffix included.
+	Suffix string
+	// LengthHint is the kind's own advice for a name that is too long, added to
+	// the general advice. Optional.
+	LengthHint string
 	// Namespace is which other names this one must differ from; see AWS.
 	Namespace string
 	// Qualifier tells apart two needs of one resource in one namespace.
 	Qualifier string
+}
+
+// PolicyShape is the shape to ask the policy for: Shape itself, or, when the
+// need has a Suffix, Shape with the suffix's length (at its longest) taken off
+// the limits and without the reserved suffixes, which are about the end of the
+// whole name.
+func (n Need) PolicyShape() NameShape {
+	s := n.Shape
+	if n.Suffix == "" {
+		return s
+	}
+	l := len(WithStandIns(n.Suffix))
+	s.MinLength = max(1, s.MinLength-l)
+	s.MaxLength -= l
+	s.Forbidden = nil
+	for _, a := range n.Shape.Forbidden {
+		if a.Prefix {
+			s.Forbidden = append(s.Forbidden, a)
+		}
+	}
+	return s
 }

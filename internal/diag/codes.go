@@ -17,6 +17,7 @@ const (
 	CodeFieldNotIdentifier = "field-not-identifier"
 	CodeTemplateSyntax     = "template-syntax"
 	CodeFieldNotInt        = "field-not-int"
+	CodeFieldNotBool       = "field-not-bool"
 	CodeIntOutOfRange      = "int-out-of-range"
 	CodeBadTypeRef         = "bad-type-ref"
 	CodeUnknownAWSType     = "unknown-aws-type"
@@ -104,6 +105,7 @@ const (
 	CodeDeploymentPathBad            = "deployment-path-bad"
 	CodeDeploymentPathCase           = "deployment-path-case"
 	CodeDeploymentHostUnsupported    = "deployment-host-unsupported"
+	CodeDeploymentRegionUnsupported  = "deployment-region-unsupported"
 	CodeDeploymentAccountMissing     = "deployment-account-missing"
 	CodeDeploymentAccountUnused      = "deployment-account-unused"
 	CodeDeploymentAccountShared      = "deployment-account-shared"
@@ -120,7 +122,7 @@ const (
 var all = []string{
 	CodeInvalidYAML, CodeEmptyFile, CodeMissingKind, CodeKindNotString,
 	CodeEmptyKind, CodeUnknownKind, CodeUnknownField, CodeMissingField,
-	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeFieldNotInt, CodeIntOutOfRange, CodeBadTypeRef, CodeUnknownAWSType, CodeMultiDocument, CodeDuplicateName,
+	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeFieldNotInt, CodeFieldNotBool, CodeIntOutOfRange, CodeBadTypeRef, CodeUnknownAWSType, CodeMultiDocument, CodeDuplicateName,
 	CodeConfigCardinality, CodeDirInDefs, CodeWrongExtension,
 	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeMachineFile,
 	CodeReadDefsDir,
@@ -145,7 +147,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
-	CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
+	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 }

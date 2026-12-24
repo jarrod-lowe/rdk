@@ -25,8 +25,9 @@
   },
   "module": {
     "photos": {
+      "account_local": true,
       "description": "Original photos",
-      "name": "${replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
     }
   }

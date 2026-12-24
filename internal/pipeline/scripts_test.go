@@ -359,6 +359,44 @@ func TestListErrorsFailThePlan(t *testing.T) {
 	}
 }
 
+// Replacing or destroying a bucket is the one change a reader must not skim
+// past, so it gets a line of its own, and nothing else does.
+func TestPlanSummaryWarnsWhenABucketIsDeleted(t *testing.T) {
+	s := newSandbox(t, sample())
+	change := func(typ, actions string) string {
+		return `{"resource_changes": [{"address": "module.photos.` + typ + `.this", "type": "` + typ + `", "change": {"actions": [` + actions + `], "before": {"bucket": "hunter2"}}}]}`
+	}
+	for _, c := range []struct {
+		name, typ, actions string
+		warns              bool
+	}{
+		{"replaced bucket", "aws_s3_bucket", `"delete", "create"`, true},
+		{"replaced bucket, new first", "aws_s3_bucket", `"create", "delete"`, true},
+		{"destroyed bucket", "aws_s3_bucket", `"delete"`, true},
+		{"new bucket", "aws_s3_bucket", `"create"`, false},
+		{"updated bucket", "aws_s3_bucket", `"update"`, false},
+		{"unchanged bucket", "aws_s3_bucket", `"no-op"`, false},
+		{"forgotten bucket", "aws_s3_bucket", `"forget"`, false},
+		{"forgotten and recreated bucket", "aws_s3_bucket", `"create", "forget"`, false},
+		{"replaced access block", "aws_s3_bucket_public_access_block", `"delete", "create"`, false},
+		{"destroyed role", "aws_iam_role", `"delete"`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("bucket.json", change(c.typ, c.actions)))
+			if code != 0 {
+				t.Fatalf("plan-summary.sh: %d\n%s", code, out)
+			}
+			if got := strings.Contains(out, "**Warning:** this deletes an S3 bucket."); got != c.warns {
+				t.Errorf("warned = %v, want %v:\n%s", got, c.warns, out)
+			}
+			if c.warns {
+				mustContain(t, "warning", out, "any objects, old versions included, makes the apply fail")
+			}
+			mustNotContain(t, "summary", out, "hunter2")
+		})
+	}
+}
+
 func TestPlanSummaryHoldsChangesNeverValues(t *testing.T) {
 	s := newSandbox(t, sample())
 	plan := s.write("plan.json", planJSON)

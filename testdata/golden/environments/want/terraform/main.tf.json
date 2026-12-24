@@ -25,8 +25,9 @@
   },
   "module": {
     "photos": {
+      "account_local": true,
       "description": "Original photos",
-      "name": "${replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
     },
     "thumbnailer": {
@@ -35,9 +36,9 @@
         "PHOTOS_BUCKET_NAME": "${module.photos.name}"
       },
       "description": "Makes thumbnails of uploaded images",
-      "log_group_name": "${replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account)}",
+      "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
-      "name": "${replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "policy_statements": [
         {
           "actions": [
@@ -58,7 +59,7 @@
           ]
         }
       ],
-      "role_name": "${replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account)}",
+      "role_name": "${replace(replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

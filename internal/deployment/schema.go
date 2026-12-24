@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"github.com/jarrod-lowe/rdk/internal/ghrepo"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -75,8 +76,9 @@ func Schema() schema.Kind {
 					Fields: []schema.Field{
 						{Name: "region", Type: schema.StringType, Required: true,
 							Pattern:     regionPattern,
+							MaxLen:      naming.MaxRegionLength,
 							PatternHint: "an AWS region code such as ap-southeast-2",
-							Description: "The AWS region code this environment deploys to. Checked by shape rather than against a list, so new regions work without an rdk release. Each deployment chooses its own.",
+							Description: "The AWS region code this environment deploys to. Checked by shape rather than against a list, so new regions work without an rdk release, except that two are refused (me-south-1 and me-central-1, where the state bucket cannot be created) and a code may have at most 14 characters. Each deployment chooses its own.",
 							Example:     "ap-southeast-2"},
 						// The pattern is a GitHub user (alphanumerics with
 						// single hyphens) or org/team-slug.

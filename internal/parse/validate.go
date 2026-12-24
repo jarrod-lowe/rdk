@@ -14,8 +14,8 @@ import (
 )
 
 // validateFields checks a decoded definition's fields against its kind's
-// schema and returns the attrs a kind receives: strings as-is, integers as
-// int and type references as schema.TypeRef. It is separate from parseFile so
+// schema and returns the attrs a kind receives: strings and booleans as-is,
+// integers as int and type references as schema.TypeRef. It is separate from parseFile so
 // the field rules can be tested against a schema literal, without the kind
 // registry.
 func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (map[string]any, error) {
@@ -175,6 +175,16 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				return nil, err
 			}
 			attrs[orig] = n
+		case schema.BoolType:
+			if _, ok := v.(bool); !ok {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeFieldNotBool,
+					File:    file,
+					Field:   f.Name,
+					Summary: fmt.Sprintf("field %q must be true or false, got %s", f.Name, showValue(v)),
+					Hint:    fmt.Sprintf("write %[1]s: true or %[1]s: false, without quotes", orig),
+				})
+			}
 		case schema.TypeRefType:
 			ref, err := parseTypeRef(file, f, v)
 			if err != nil {

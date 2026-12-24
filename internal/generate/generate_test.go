@@ -41,8 +41,11 @@ func TestTFDocPinsProviderAndModules(t *testing.T) {
 	}
 	mods := round["module"].(map[string]any)
 	assets := mods["assets"].(map[string]any)
-	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${replace(var.names["assets"]["name"], "{account}", var.deployment.account)}` {
+	if assets["source"] != "./modules/s3-bucket" || assets["name"] != `${replace(replace(var.names["assets"]["name"], "{account}", var.deployment.account), "{region}", var.deployment.region)}` {
 		t.Errorf("module call = %v", assets)
+	}
+	if assets["account_local"] != true {
+		t.Errorf("account_local = %v, want the default, true", assets["account_local"])
 	}
 	if len(mods) != 1 {
 		t.Errorf("want exactly one module block (config produces none), got %d: %v", len(mods), mods)

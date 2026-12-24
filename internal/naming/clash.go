@@ -24,9 +24,9 @@ type Side struct {
 
 type entry struct {
 	namespace, name string
-	// key is the name with the account placeholder replaced by the request's
-	// account: what two names must have in common to clash. name keeps the
-	// placeholder, which is the form the caller reports.
+	// key is the name with the placeholders replaced by the request's account
+	// and region: what two names must have in common to clash. name keeps the
+	// placeholders, which is the form the caller reports.
 	key  string
 	data NameData
 	tag  string
@@ -41,7 +41,7 @@ type Tracker struct {
 
 // Add records that the request was given name.
 func (t *Tracker) Add(req NameRequest, name string) {
-	t.entries = append(t.entries, entry{req.Namespace, name, ExpandAccount(name, req.Data.Environment.Account), req.Data, req.Tag})
+	t.entries = append(t.entries, entry{req.Namespace, name, Expand(name, req.Data.Environment.Account, req.Data.Environment.Region), req.Data, req.Tag})
 }
 
 // Clashes returns every pair of equal names in one namespace. The result does

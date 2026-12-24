@@ -26,10 +26,10 @@
   "module": {
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images",
-      "log_group_name": "${replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account)}",
+      "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 256,
-      "name": "${replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account)}",
-      "role_name": "${replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account)}",
+      "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_name": "${replace(replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/lambda",
       "timeout_seconds": 30,
       "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"

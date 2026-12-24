@@ -3,6 +3,7 @@ package naming
 import (
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -545,15 +546,59 @@ func TestDefaultPolicyRefusesAGlobalNameThatIsOnlyShortWithThePlaceholder(t *tes
 	}
 }
 
-func TestExpandAccountAndStandIn(t *testing.T) {
-	if got := ExpandAccount("a-{account}-b", "123456789012"); got != "a-123456789012-b" {
-		t.Errorf("ExpandAccount = %q", got)
+func TestExpandAndStandIns(t *testing.T) {
+	if got := Expand("a-{account}-{region}-b", "123456789012", "us-east-1"); got != "a-123456789012-us-east-1-b" {
+		t.Errorf("Expand = %q", got)
 	}
-	if got := WithStandInAccount("a-{account}-b"); got != "a-000000000000-b" {
-		t.Errorf("WithStandInAccount = %q", got)
+	if got := Expand("no-placeholder", "x", "y"); got != "no-placeholder" {
+		t.Errorf("Expand = %q", got)
 	}
-	if got := ExpandAccount("no-placeholder", "x"); got != "no-placeholder" {
-		t.Errorf("ExpandAccount = %q", got)
+	// The account is always 12 digits; the region is 9 to 14 characters.
+	if n := len(WithStandIns("{account}{region}")); n != 12+MaxRegionLength {
+		t.Errorf("WithStandIns has %d characters", n)
+	}
+	if n := len(WithShortStandIns("{account}{region}")); n != 12+len("us-east-1") {
+		t.Errorf("WithShortStandIns has %d characters", n)
+	}
+	if a, b := WithStandIns("a-{account}"), WithShortStandIns("a-{account}"); a != b || a != "a-000000000000" {
+		t.Errorf("without a region: %q and %q", a, b)
+	}
+	for _, r := range []string{WithStandIns("{region}"), WithShortStandIns("{region}")} {
+		if why := flatProblem(r); why != "" {
+			t.Errorf("the stand-in region %q is not flat: %s", r, why)
+		}
+	}
+}
+
+// A need's suffix is the provider's rule: the policy is asked for a name that
+// leaves room for it at its longest, and is not given the reserved suffixes,
+// which concern the end of the whole name.
+func TestPolicyShapeLeavesRoomForTheSuffix(t *testing.T) {
+	n := Need{Suffix: "-{account}-{region}-an", Shape: NameShape{Style: Flat, MinLength: 3, MaxLength: 63,
+		Forbidden: []Affix{{Prefix: true, Text: "xn--"}, {Text: "-s3alias"}}}}
+	got := n.PolicyShape()
+	if want := (NameShape{Style: Flat, MinLength: 1, MaxLength: 32, Forbidden: []Affix{{Prefix: true, Text: "xn--"}}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("shape = %+v, want %+v", got, want)
+	}
+	if len(n.Shape.Forbidden) != 2 {
+		t.Error("PolicyShape changed the need")
+	}
+	n.Suffix = ""
+	if got := n.PolicyShape(); !reflect.DeepEqual(got, n.Shape) {
+		t.Errorf("without a suffix: %+v, want the shape itself", got)
+	}
+}
+
+// Names that differ only in the region they are for are different names.
+func TestNamesInDifferentRegionsDoNotClash(t *testing.T) {
+	var tr Tracker
+	for _, region := range []string{"us-east-1", "eu-west-1"} {
+		d := data("acme", "prod", "photos", "")
+		d.Environment.Region = region
+		tr.Add(NameRequest{Data: d, Namespace: "n"}, "x-{region}")
+	}
+	if got := tr.Clashes(); len(got) != 0 {
+		t.Fatalf("clashes = %+v", got)
 	}
 }
 

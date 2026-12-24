@@ -123,16 +123,18 @@ policy.
 
 ## Physical names
 
-A name that must be unique across every AWS account ends with `{account}`, which stands for the deployment's account number. Terraform fills it in when it runs, so these names hold no account number.
+`{account}` stands for the deployment's account number, and `{region}` for its region. Terraform fills them in when it runs, so these names hold neither.
+
+A bucket name ending `-{account}-{region}-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
 
 ### photos
 
 - dev
-  - bucket: `acme-dev-photos-{account}`
+  - bucket: `acme-dev-photos-{account}-{region}-an`
 - prod
-  - bucket: `acme-prod-photos-{account}`
+  - bucket: `acme-prod-photos-{account}-{region}-an`
 - stage
-  - bucket: `acme-stage-photos-{account}`
+  - bucket: `acme-stage-photos-{account}-{region}-an`
 
 ### rdk
 

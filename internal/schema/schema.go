@@ -20,6 +20,10 @@ const (
 	// IntType is a whole number, optionally bounded by Field.Min and Max.
 	IntType FieldType = "int"
 
+	// BoolType is true or false, written without quotes. The parsed value is a
+	// bool.
+	BoolType FieldType = "bool"
+
 	// TypeRefType names a Go type: either a known AWS event/response type
 	// (one of Field.Choices) or one of the user's own. It parses to a TypeRef.
 	TypeRefType FieldType = "type-ref"

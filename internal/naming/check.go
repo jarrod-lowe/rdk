@@ -11,8 +11,8 @@ import (
 // the name it would have produced. Lengths are in bytes, which equal
 // characters because every valid name is ASCII.
 type LengthError struct {
-	Name     string // as written, with any account placeholder
-	Length   int    // in bytes, with the placeholder as a 12-digit number
+	Name     string // as written, with any placeholders
+	Length   int    // in bytes, with the placeholders at their longest
 	Min, Max int
 }
 
@@ -28,15 +28,15 @@ func (e *LengthError) Error() string {
 // policy produced it, so a faulty policy is caught before it reaches a deploy.
 // Length is in bytes; a non-ASCII name fails the style check anyway.
 //
-// A global name holds AccountPlaceholder where the account number goes. Check
-// measures and tests it with a 12-digit number there, which is what it will be
-// at run time, so the placeholder's own length never lets a name through. The
-// error still shows the name as written.
+// A name may hold AccountPlaceholder and RegionPlaceholder. Check measures and
+// tests it with a 12-digit number and the longest region code there, so a
+// placeholder's own length never lets a name through, and a name that passes
+// fits wherever it is deployed. The error still shows the name as written.
 func Check(shape NameShape, written string) error {
 	if err := shape.Valid(); err != nil {
 		return fmt.Errorf("invalid shape: %w", err)
 	}
-	name := WithStandInAccount(written)
+	name := WithStandIns(written)
 	if n := len(name); n < shape.MinLength || n > shape.MaxLength {
 		return &LengthError{Name: written, Length: n, Min: shape.MinLength, Max: shape.MaxLength}
 	}

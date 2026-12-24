@@ -79,6 +79,17 @@ func resolveDeployments(defs []parse.Definition, files []deployment.File) ([]dep
 			Accounts: maps.Clone(f.Accounts), Environments: map[string]deployment.DeployedEnvironment{},
 		}
 		for name, e := range f.Environments {
+			// Here, not with the state prefix's checks, so an environment
+			// whose account is missing is told about its region in the same run.
+			if slices.Contains(bootstrap.UnsupportedRegions, e.Region) {
+				ds = append(ds, diag.Diagnostic{
+					Code:    diag.CodeDeploymentRegionUnsupported,
+					File:    f.File,
+					Field:   "environments." + name + ".region",
+					Summary: fmt.Sprintf("the environment %q is in %s, where rdk cannot deploy: AWS does not offer S3's account regional namespace there, and the Terraform state bucket needs it", name, e.Region),
+					Hint:    "choose another region for this environment; a bucket's account_local option does not help, because the state bucket needs the namespace whatever it says",
+				})
+			}
 			acct, defined := accountOf[name]
 			number, hasNumber := f.Accounts[acct]
 			if !defined || !hasNumber {

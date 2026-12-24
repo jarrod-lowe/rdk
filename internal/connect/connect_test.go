@@ -715,8 +715,9 @@ func TestWarningsFromTheConsumerAreSplitFromErrors(t *testing.T) {
 
 // With the real S3 offer and the default policy, a bucket connection to a
 // target with an n-byte name, in a project of 4 bytes and environments dev and
-// stage, gives two variables. The bucket is named <project>-<env>-<name>-<12
-// digit account>, so n+22 bytes in dev and n+24 in stage:
+// stage, gives two variables. A bucket in the global namespace is named
+// <project>-<env>-<name>-<12 digit account>, so n+22 bytes in dev and n+24 in
+// stage:
 //
 //	<T>_BUCKET_NAME: key n+12, value n+22 to n+24
 //	<T>_BUCKET_ARN:  key n+11, value (13+n+22) to (20+n+24)
@@ -729,6 +730,13 @@ func TestWarningsFromTheConsumerAreSplitFromErrors(t *testing.T) {
 // is 32+42 + 31+55 = 160 to 32+44 + 31+64 = 171: 23 fit (23*171 = 3933), 24
 // could exceed (4104) and 26 will (26*160 = 4160; 25*160 = 4000 could still
 // fit).
+//
+// An account-local bucket (the default) also ends in its region, of 9 to 14
+// characters, and "-an": n+35 bytes in dev in the shortest region, to n+42 in
+// stage in the longest. For n=3 one connection then takes 15+38 + 14+51 = 118
+// to 15+45 + 14+65 = 139: 29 fit (4031), 30 could exceed (4170) and 35 will
+// (35*118 = 4130; 34*118 = 4012). For n=20 it is 186 to 207: 19 fit (3933), 20
+// could exceed (4140) and 23 will (4278; 22*186 = 4092).
 func realBuckets(n int, name func(i int) string) []parse.Definition {
 	defs := []parse.Definition{def("lambda", "fn", "fn.yaml")}
 	for i := 1; i <= n; i++ {
@@ -752,26 +760,26 @@ func realNames(t *testing.T, defs []parse.Definition, envs ...string) Names {
 	t.Helper()
 	var table naming.Table
 	namer := naming.Default{}.NewNamer()
-	needs, err := s3bucket.New().NameNeeds(nil, naming.Environment{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, e := range envs {
 		env := naming.Environment{Name: e, Type: "development", Account: "123456789012", Region: "ap-southeast-2"}
 		for _, d := range defs {
 			if d.Kind != "s3-bucket" {
 				continue
 			}
+			needs, err := s3bucket.New().NameNeeds(d.Attrs, env)
+			if err != nil {
+				t.Fatal(err)
+			}
 			name, err := namer.Name(naming.NameRequest{
 				Data:      naming.NameData{Project: "demo", Environment: env, Resource: d.Name},
-				Shape:     needs[0].Shape,
+				Shape:     needs[0].PolicyShape(),
 				Namespace: needs[0].Namespace,
 				Tag:       needs[0].Label,
 			})
 			if err != nil {
 				t.Fatalf("%s in %s: %v", d.Name, e, err)
 			}
-			table.Set(e, d.Name, naming.Item{Input: "name", Label: "bucket", Name: name})
+			table.Set(e, d.Name, naming.Item{Input: "name", Label: "bucket", Name: name + needs[0].Suffix})
 		}
 	}
 	return Names{Table: table, Environments: envs}
@@ -783,19 +791,33 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		n       int
 		names   func(int) string
 		wantErr string // "", "could" or "will"
+		local   bool
 	}{
-		{"39 short names fit", 39, shortName, ""},
-		{"40 short names could exceed", 40, shortName, "could"},
-		{"44 short names could exceed", 44, shortName, "could"},
-		{"45 short names will exceed", 45, shortName, "will"},
-		{"23 long names fit", 23, longName, ""},
-		{"24 long names could exceed", 24, longName, "could"},
-		{"25 long names could exceed", 25, longName, "could"},
-		{"26 long names will exceed", 26, longName, "will"},
+		{"29 short account-local names fit", 29, shortName, "", true},
+		{"30 short account-local names could exceed", 30, shortName, "could", true},
+		{"34 short account-local names could exceed", 34, shortName, "could", true},
+		{"35 short account-local names will exceed", 35, shortName, "will", true},
+		{"19 long account-local names fit", 19, longName, "", true},
+		{"20 long account-local names could exceed", 20, longName, "could", true},
+		{"22 long account-local names could exceed", 22, longName, "could", true},
+		{"23 long account-local names will exceed", 23, longName, "will", true},
+		{"39 short names fit", 39, shortName, "", false},
+		{"40 short names could exceed", 40, shortName, "could", false},
+		{"44 short names could exceed", 44, shortName, "could", false},
+		{"45 short names will exceed", 45, shortName, "will", false},
+		{"23 long names fit", 23, longName, "", false},
+		{"24 long names could exceed", 24, longName, "could", false},
+		{"25 long names could exceed", 25, longName, "could", false},
+		{"26 long names will exceed", 26, longName, "will", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			defs := realBuckets(c.n, c.names)
+			for i, d := range defs {
+				if d.Kind == "s3-bucket" {
+					defs[i].Attrs = map[string]any{"name": d.Name, "account_local": c.local}
+				}
+			}
 			_, ds := resolveWith(defs, realKinds().lookup, realNames(t, defs, "dev", "stage"))
 			if c.wantErr == "" {
 				if len(ds) != 0 {
