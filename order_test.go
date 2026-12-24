@@ -313,8 +313,7 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	// above covers every file, so check that it is really there.
 	for _, f := range []string{
 		"123456789012/account.yaml", "123456789012/roles.yaml", "123456789012/bootstrap.sh", "123456789012/README.md",
-		"123456789012/parameters/account-ap-southeast-2.json", "123456789012/parameters/roles-dev.json", "123456789012/parameters/roles-stage.json",
-		"210987654321/bootstrap.sh", "210987654321/parameters/roles-prod.json", "210987654321/parameters/account-us-east-1-oidc.json",
+		"210987654321/bootstrap.sh", "210987654321/README.md",
 	} {
 		if _, ok := want.files["rdk-managed/bootstrap/"+f]; !ok {
 			t.Errorf("no bootstrap file %s", f)
@@ -329,8 +328,13 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 			t.Errorf("the deployment JSON lacks %s:\n%s", w, dj)
 		}
 	}
-	if !strings.Contains(want.files["rdk-managed/bootstrap/123456789012/bootstrap.sh"], "roles_stack ap-southeast-2 dev demo-dev-rdk-bootstrap\nroles_stack ap-southeast-2 stage demo-stage-rdk-bootstrap\n") {
-		t.Error("the script does not deploy dev then stage")
+	if !strings.Contains(want.files["rdk-managed/bootstrap/123456789012/bootstrap.sh"], "ROLES=(\n  'dev demo-dev-rdk-bootstrap'\n  'stage demo-stage-rdk-bootstrap'\n)\n") {
+		t.Error("the script does not list dev then stage")
+	}
+	for p := range want.files {
+		if strings.Contains(p, "/bootstrap/") && strings.Contains(p, "/parameters/") {
+			t.Errorf("a parameters file, %s: the parameters are in the deployment's JSON", p)
+		}
 	}
 
 	// The set must really exercise what it claims to: if these stop holding

@@ -127,7 +127,7 @@ func TestBuildReadsDeploymentDataNotDefinitions(t *testing.T) {
 			t.Errorf("the deployment's JSON lacks %s:\n%s", want, dj)
 		}
 	}
-	for _, p := range []string{"rdk-managed/bootstrap/210987654321/README.md", "rdk-managed/bootstrap/github.sh"} {
+	for _, p := range []string{"rdk-managed/bootstrap/main/README.md", "rdk-managed/bootstrap/github.sh"} {
 		if _, ok := files[p]; !ok {
 			t.Errorf("no %s in %v", p, slices.Sorted(mapKeys(files)))
 		}

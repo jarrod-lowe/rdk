@@ -150,19 +150,28 @@ Each account needs the shared Terraform state bucket and the deployment roles
 before anything can deploy to it. They are CloudFormation stacks, generated
 here and deployed by someone with administrator access to the account, once,
 from a reviewed branch. The pipeline never creates or updates them: it only
-reads them, and says when they are out of date. Each account's README gives the
-templates, the parameters and the order, and four ways to deploy them: its
+reads them, and says when they are out of date. Each account name's README gives
+the templates, the order, and four ways to deploy them: its
 ` + "`bootstrap.sh`" + `, the CloudFormation console, the AWS CLI, or your own stacks and
 pipelines:
 
 - ` + "`rdk-managed/bootstrap/123456789012/README.md`" + `
 
+The directories are named by account name and hold no deployment data. What the
+stacks are deployed with (the account's number, its regions, the repository and
+every stack parameter) is in the deployment's JSON,
+` + "`rdk-managed/deployments/<host>/<owner>/<repo>.json`" + `, which ` + "`bootstrap.sh`" + `
+uses: the only deployment that has the account name, or the one named as its
+argument when several do.
+
 The roles trust GitHub's immutable OIDC subject claims only, which name the
-repository and its owner by numeric id (` + "`repository_id`" + ` and
-` + "`repository_owner_id`" + ` in ` + "`rdk/config.yaml`" + `). GitHub gives them to repositories
+repository and its owner by numeric id (` + "`github.repository_id`" + ` and
+` + "`github.owner_id`" + ` in the deployment file,
+` + "`rdk/deployments/<host>/<owner>/<repo>.yaml`" + `). GitHub gives them to repositories
 created after 15 July 2026; an older repository must opt in, in its own or its
 organisation's OIDC settings, or nothing can assume the roles. After a rename
-or transfer, update the config and deploy the stacks again.
+or transfer, rename the deployment file, update the ids, and deploy the stacks
+again.
 
 The limits it sets are guardrails against mistakes, not security boundaries:
 a role with administrator access can create another role they do not bind, and
@@ -278,7 +287,7 @@ credentials for that environment's account: the provider refuses any other.
 
 Terraform keeps its state in the account's shared S3 bucket, which bootstrap
 creates: deploy each account's stacks first (see Bootstrap above; its files are
-in ` + "`rdk-managed/bootstrap/<account>/`" + `). ` + "`backend.s3.tfbackend`" + ` holds what is the
+in ` + "`rdk-managed/bootstrap/<account name>/`" + `). ` + "`backend.s3.tfbackend`" + ` holds what is the
 same for every deployment, and state is stored at
 ` + "`<project>/<environment>/terraform.tfstate`" + `, locked by a ` + "`.tflock`" + ` object beside
 it. The bucket, region and account are your deployment's own, so they are not in

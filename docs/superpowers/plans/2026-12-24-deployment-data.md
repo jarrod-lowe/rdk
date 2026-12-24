@@ -524,15 +524,15 @@ description and the region message); nothing else.
 
 ## Task 7: Data-free bootstrap (security)
 
-- [ ] **Step 1:** Read `internal/bootstrap` (`Add`, `byAccount`, `script.go`,
+- [x] **Step 1:** Read `internal/bootstrap` (`Add`, `byAccount`, `script.go`,
       `readme.go`, the parameter functions, `script_run_test.go`) and
       `check-bootstrap.sh`'s parameters comparison.
-- [ ] **Step 2:** Directories are named by account name:
+- [x] **Step 2:** Directories are named by account name:
       `rdk-managed/bootstrap/<account-name>/`. `account.yaml` and `roles.yaml`
       are unchanged (confirm their hashes, and so the profile pin and
       `TemplateSha256`, do not move). The `parameters/` files go: their content
       is in the JSON (Task 3).
-- [ ] **Step 3:** `bootstrap.sh [<host>/<owner>/<repo>]` selects a deployment
+- [x] **Step 3:** `bootstrap.sh [<host>/<owner>/<repo>]` selects a deployment
       from `rdk-managed/deployments/` with `jq`: the only JSON whose `accounts`
       holds this directory's account name. When more than one does, it requires
       the argument and otherwise fails, listing them; an argument that names none
@@ -542,18 +542,72 @@ description and the region message); nothing else.
       and deploys with `file://` as today. It still refuses another account's
       credentials and a roles stack with another `RepositoryId`. When another
       account name in the deployment has the same number, it says so.
-- [ ] **Step 4:** `check-bootstrap.sh` compares the deployed parameters with the
+- [x] **Step 4:** `check-bootstrap.sh` compares the deployed parameters with the
       JSON's `stack_parameters`. The per-account README uses account names and
       placeholders, and points to the deployment JSON for values.
-- [ ] **Step 5:** Tests against fake `aws`: the only matching file; several
+- [x] **Step 5:** Tests against fake `aws`: the only matching file; several
       matching and no argument (error lists them); an argument choosing one; an
       argument matching none; no JSON; wrong account; another repository's
       stack; the temporary parameters equal the old files' content for the same
       inputs; parameters drift warns. cfn-lint and shellcheck.
-- [ ] **Step 6:** gates; commit
+- [x] **Step 6:** gates; commit
       `feat(bootstrap): directories by account name, data from the deployment`.
 - [ ] **Step 7:** Opus review (security: the values reaching the trust policies
       and the bucket policy).
+
+Done notes: directories are `rdk-managed/bootstrap/<account name>/` (README,
+`account.yaml`, `roles.yaml`, `bootstrap.sh`; no `parameters/`); `Environment`
+gained `AccountName`, `byAccount` groups by it, and `check` refuses a name that
+cannot be a directory or shell word. `account.yaml` and `roles.yaml` are
+byte-identical in every golden case, `RolesTemplateSHA256` is unchanged
+(`79e8ba76...`, pinned by `TestTemplatesAreUnchanged`) and the profile pin
+`standard@1` still passes. `bootstrap.sh` holds only the account name, the
+project and `ROLES` (the `environment roles-stack` pairs of its account name).
+`bootstrap.sh [<host>/<owner>/<repo>]`: lists `rdk-managed/deployments/`
+(`find`, `-type f`, depth 3, names matched to a strict shape, never a path the
+caller built); no argument uses the only deployment whose `accounts` holds the
+name, else fails ("no deployment under ... uses the account X", "there is no
+deployment under ...", or "more than one deployment uses the account X: ... (a,
+b)"); an argument must be of the shape and in the listing exactly (so case must
+match), else "no deployment A under rdk-managed/deployments", and must use the
+account ("the deployment A does not use the account X"). It then refuses a file
+with a control character anywhere (over the whole file) and checks, with one
+constant jq program using `--arg` only and `\z` anchors, the repository (equal
+to the path's owner/name), both ids, state prefix and profile, the account's
+number, and for each of its environments the account name, number, region, the
+roles stack's parameters (all strings; `RepositoryId`, `RepositoryOwnerId`,
+`RepositoryOwner`/`RepositoryName`, `Environment`, `Project` and `StateBucket`
+each equal to what the deployment's own other fields say) and the account stack
+in each region (state prefix, `CreateOIDCProvider`), before it calls AWS at all.
+It then checks the caller's account, writes the parameters with `jq` into a
+private temporary directory (umask 077, mode 0700, files 0600) removed by an
+EXIT trap (and INT, TERM, HUP), and passes `file://` paths; no `eval`, no
+git. Every old safety check is kept (caller account, profile tag, termination
+protection, a roles stack of another `RepositoryId`), and a note names another
+account name with the same number. Bash 3.2 (macOS) compatible (tested). `check-bootstrap.sh`
+compares the deployed parameters with `environments.<env>.stack_parameters` of
+the selected deployment (exact, sorted; missing or non-string parameters fail),
+and points at the README by account name, as does `assume-failed.sh`. The
+per-account README holds no numbers, regions, ids, owner or state prefix: it
+has "Where the values come from" and every command reads the deployment's JSON
+with `jq` (placeholders `<host>/<owner>/<repo>`, `<a region of this account>`),
+and the parameter tables show definition values and point the rest at the JSON.
+Tests: `bootstrap` package (fake aws; selection, malformed deployments,
+credentials, temporary directory modes and removal, shared number), pipeline
+(parameters drift, missing parameters), and the root
+`TestBootstrapScriptDeploysWithTheParametersItAlwaysDid`, which runs the
+generated scripts of the `bootstrap` golden case and compares what aws is given
+with the old parameter files, byte for byte (`testdata/bootstrap-parameters/`).
+`dataStillInTree` keeps its three entries, with updated reasons: `bootstrap/`
+holds only the account name, which is the number until Task 9
+(`TestBootstrapTreeHoldsOnlyAccountNames` proves nothing else, no region, id,
+owner, prefix or other account's number, is in it).
+
+Points for later tasks: in Task 9 the account names stop being numbers; delete
+the `bootstrap/` entry of `dataStillInTree` then (and the other two as they
+clear). `github.sh` is untouched (Task 8). Task 12 documents these messages.
+The pipeline package's hand-built deployment (`depEnv`) gained
+`stack_parameters`. The Opus review (step 7) is still to do.
 
 Golden changes: `parameters/` removed; `bootstrap.sh`, README,
 `check-bootstrap.sh`. Directory names stay numbers until Task 9, because the

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -51,13 +52,18 @@ func ProfileTag(name string) (string, bool) {
 }
 
 // Dir is where bootstrap files go, relative to the managed directory. One
-// subdirectory per account follows.
+// subdirectory per account name follows: it holds the two templates, the
+// script and the README, and no deployment data (an account's number, regions
+// and the stacks' parameters are in the deployment's JSON).
 const Dir = "bootstrap"
 
 // Environment is one environment and the names the naming policy gave its
 // roles and stack.
 type Environment struct {
 	naming.Environment
+	// AccountName is the account's name in the definitions, which names the
+	// bootstrap directory.
+	AccountName                string
 	PlanRole, ApplyRole, Stack string
 	// Reviewers is who must approve a production deployment (users and
 	// org/team), and File the definition that lists them, for github.sh.
@@ -98,34 +104,14 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		return err
 	}
 	for _, acct := range byAccount(spec.Environments) {
-		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.id, name)) }
+		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.name, name)) }
 		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {
 			return err
 		}
 		if err := set.Bytes(file("roles.yaml"), bytes.ReplaceAll(rolesTemplate, []byte(templateHashPlaceholder), []byte(RolesTemplateSHA256()))); err != nil {
 			return err
 		}
-		for _, r := range acct.regions {
-			// Two files, not one with an override: the CLI reads a parameters
-			// file only when it is the sole value of --parameter-overrides, and
-			// whether this stack creates the OIDC provider is for the script
-			// to decide when it runs.
-			for _, create := range []bool{false, true} {
-				name := "parameters/account-" + r.name
-				if create {
-					name += "-oidc"
-				}
-				if err := set.JSON(file(name+".json"), accountParameters(spec, create)); err != nil {
-					return err
-				}
-			}
-			for _, e := range r.envs {
-				if err := set.JSON(file("parameters/roles-"+e.Name+".json"), rolesParameters(spec, e)); err != nil {
-					return err
-				}
-			}
-		}
-		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, prof, acct))); err != nil {
+		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {
 			return err
 		}
 		if err := set.Bytes(file("README.md"), []byte(readme(spec, prof, acct))); err != nil {
@@ -169,6 +155,9 @@ func check(spec Spec) (profile, error) {
 		return profile{}, fmt.Errorf("bootstrap: unknown state profile %q", spec.Profile)
 	}
 	for _, e := range spec.Environments {
+		if !accountNamePattern.MatchString(e.AccountName) {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no account name that can name a directory", e.Name)
+		}
 		if e.PlanRole == "" || e.ApplyRole == "" || e.Stack == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no role or stack name", e.Name)
 		}
@@ -227,35 +216,31 @@ func parametersMap(ps []parameter) map[string]string {
 	return m
 }
 
-// account is one AWS account's environments, grouped by region.
+// accountNamePattern is what an account name must look like to name a
+// directory and be a word in the script: rdk's resource-name rule, or the
+// digits the temporary adapter stands in as a name.
+var accountNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// account is the environments of one account name.
 type account struct {
-	id      string
-	regions []region
-}
-
-type region struct {
 	name string
-	envs []Environment
+	envs []Environment // sorted by name
 }
 
-// byAccount groups the environments by account and region, each sorted, so
-// nothing downstream depends on the order they were given in.
+// byAccount groups the environments by account name, each group and the list
+// sorted, so nothing downstream depends on the order they were given in.
 func byAccount(envs []Environment) []account {
 	envs = slices.Clone(envs)
 	slices.SortFunc(envs, func(a, b Environment) int {
-		return cmp.Or(strings.Compare(a.Account, b.Account), strings.Compare(a.Region, b.Region), strings.Compare(a.Name, b.Name))
+		return cmp.Or(strings.Compare(a.AccountName, b.AccountName), strings.Compare(a.Name, b.Name))
 	})
 	var out []account
 	for _, e := range envs {
-		if len(out) == 0 || out[len(out)-1].id != e.Account {
-			out = append(out, account{id: e.Account})
+		if len(out) == 0 || out[len(out)-1].name != e.AccountName {
+			out = append(out, account{name: e.AccountName})
 		}
 		a := &out[len(out)-1]
-		if len(a.regions) == 0 || a.regions[len(a.regions)-1].name != e.Region {
-			a.regions = append(a.regions, region{name: e.Region})
-		}
-		r := &a.regions[len(a.regions)-1]
-		r.envs = append(r.envs, e)
+		a.envs = append(a.envs, e)
 	}
 	return out
 }

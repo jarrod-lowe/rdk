@@ -20,21 +20,22 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// script is bootstrap.sh for one account. The fixed part is the same for every
-// account; the end lists the account's regions and environments as calls.
-func script(spec Spec, prof profile, acct account) string {
+// script is bootstrap.sh for one account name. It holds no deployment data: the
+// account's number, its regions, the repository, the state prefix and every
+// stack parameter are read, when it runs, from the deployment it selects in
+// rdk-managed/deployments/. What it does hold is the definitions' part: the
+// account's name, the project, and which environments the account hosts, with
+// their roles stacks' names.
+func script(spec Spec, acct account) string {
 	var b strings.Builder
 	b.WriteString(scriptHead)
-	b.WriteString(fmt.Sprintf("ACCOUNT=%s\nSTATE_PREFIX=%s\nPROFILE=%s\nPROFILE_VERSION=%s\nPROJECT=%s\nREPOSITORY=%s\nREPOSITORY_ID=%s\n", shellQuote(acct.id), shellQuote(spec.StatePrefix), shellQuote(prof.Name), shellQuote(prof.Version), shellQuote(spec.Project), shellQuote(spec.Repository), shellQuote(spec.RepositoryID)))
-	b.WriteString(scriptFunctions)
-	b.WriteString(fmt.Sprintf("\ncheck_caller %s\n", shellQuote(acct.regions[0].name)))
-	for _, r := range acct.regions {
-		b.WriteString(fmt.Sprintf("\nlog \"== %s ==\"\naccount_stack %s\n", r.name, shellQuote(r.name)))
-		for _, e := range r.envs {
-			b.WriteString(fmt.Sprintf("roles_stack %s %s %s\n", shellQuote(r.name), shellQuote(e.Name), shellQuote(e.Stack)))
-		}
+	b.WriteString(fmt.Sprintf("ACCOUNT_NAME=%s\nPROJECT=%s\n# The environments this account hosts, as \"environment roles-stack\".\nROLES=(\n", shellQuote(acct.name), shellQuote(spec.Project)))
+	for _, e := range acct.envs {
+		b.WriteString(fmt.Sprintf("  %s\n", shellQuote(e.Name+" "+e.Stack)))
 	}
-	b.WriteString("\nlog \"Bootstrap for account $ACCOUNT is complete.\"\n")
+	b.WriteString(")\n")
+	b.WriteString(scriptFunctions)
+	b.WriteString(scriptMain)
 	return b.String()
 }
 
@@ -44,20 +45,217 @@ const scriptHead = `#!/usr/bin/env bash
 # Prepares one AWS account for rdk's pipeline: the shared Terraform state
 # bucket and the GitHub OIDC provider, then each environment's plan and apply
 # roles. Run it with administrator credentials for this account (for example
-# AWS_PROFILE=<profile> ./bootstrap.sh), from a branch whose changes you have
-# reviewed. It is safe to run again, and it never deletes anything.
+# AWS_PROFILE=<profile> ./bootstrap.sh [<host>/<owner>/<repo>]), from a branch
+# whose changes you have reviewed. It is safe to run again, and it never
+# deletes anything.
+#
+# Which AWS account, which regions and which repository the roles trust come
+# from a deployment's JSON file in ../../deployments/<host>/<owner>/<repo>.json.
+# The script uses the only deployment whose accounts include this directory's
+# account name; when several do, name the one to use as the argument. It does
+# not look at where the repository was cloned from.
+#
+# The single-quoted programs below are jq's, and the $ in them is jq's too.
+# shellcheck disable=SC2016
 set -euo pipefail
+umask 077
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 `
 
-const scriptFunctions = `OIDC_HOST=token.actions.githubusercontent.com
+const scriptFunctions = `
+OIDC_HOST=token.actions.githubusercontent.com
+DEPLOYMENTS=../../deployments
+# <host>/<owner>/<repo>: what a deployment's file is called, and the argument.
+DEPLOYMENT_SHAPE='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
+DEPLOYMENT=
+DEPLOYMENT_JSON=
+PARAMS_DIR=
 
 log() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# The parameters are written to a private temporary directory, removed however
+# the script ends.
+cleanup() {
+  if [ -n "$PARAMS_DIR" ]; then
+    rm -rf -- "$PARAMS_DIR"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
 command -v aws >/dev/null 2>&1 || die "the AWS CLI (aws) is required"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+
+# Selecting the deployment. Only paths of the right shape are ever used or
+# printed, and a deployment is only ever chosen from the listing of the
+# directory, so the argument is never a path that is opened.
+
+# list_deployments: sets DEPLOYMENT_LIST to every deployment (host/owner/repo)
+# in rdk-managed/deployments, one a line, sorted.
+list_deployments() {
+  local rel list=''
+  DEPLOYMENT_LIST=
+  if [ -d "$DEPLOYMENTS" ]; then
+    while IFS= read -r -d '' rel; do
+      rel=${rel#"$DEPLOYMENTS"/}
+      rel=${rel%.json}
+      [[ $rel =~ $DEPLOYMENT_SHAPE ]] && [ "${rel##*/}" != . ] && [ "${rel##*/}" != .. ] ||
+        die "rdk-managed/deployments holds a file whose name is not <host>/<owner>/<repo>.json: run rdk apply and commit the result"
+      list="$list$rel"$'\n'
+    done < <(find "$DEPLOYMENTS" -mindepth 3 -maxdepth 3 -type f -name '*.json' -print0)
+  fi
+  DEPLOYMENT_LIST=$(printf '%s' "$list" | LC_ALL=C sort) || die "cannot list rdk-managed/deployments"
+}
+
+# uses_account DEPLOYMENT: sets USES to yes when the deployment's accounts
+# include this directory's account name, and to no when they do not.
+uses_account() {
+  USES=$(jq -r --arg a "$ACCOUNT_NAME" \
+    'if (.accounts | type) == "object" and (.accounts | has($a)) then "yes" else "no" end' \
+    "$DEPLOYMENTS/$1.json" 2>/dev/null) ||
+    die "cannot read rdk-managed/deployments/$1.json: it is not valid JSON, or not an object"
+}
+
+# select_deployment [ARGUMENT]: sets DEPLOYMENT and DEPLOYMENT_JSON.
+select_deployment() {
+  local rel found=false users='' count=0
+  list_deployments
+  if [ "$#" -gt 0 ]; then
+    [[ $1 =~ $DEPLOYMENT_SHAPE ]] && [ "${1##*/}" != . ] && [ "${1##*/}" != .. ] ||
+      die "the argument is not a deployment as <host>/<owner>/<repo> (for example github.com/acme/app)"
+    while IFS= read -r rel <&3; do
+      if [ "$rel" = "$1" ]; then
+        found=true
+      fi
+    done 3<<<"$DEPLOYMENT_LIST"
+    [ "$found" = true ] || die "no deployment $1 under rdk-managed/deployments"
+    uses_account "$1"
+    [ "$USES" = yes ] || die "the deployment $1 does not use the account $ACCOUNT_NAME"
+    DEPLOYMENT=$1
+  else
+    [ -n "$DEPLOYMENT_LIST" ] ||
+      die "there is no deployment under rdk-managed/deployments: add a deployment file under rdk/deployments, run rdk apply and commit the result"
+    while IFS= read -r rel <&3; do
+      uses_account "$rel"
+      if [ "$USES" = yes ]; then
+        users="${users:+$users, }$rel"
+        count=$((count + 1))
+        DEPLOYMENT=$rel
+      fi
+    done 3<<<"$DEPLOYMENT_LIST"
+    case $count in
+      0) die "no deployment under rdk-managed/deployments uses the account $ACCOUNT_NAME: add the account to a deployment file under rdk/deployments, run rdk apply and commit the result" ;;
+      1) ;;
+      *) die "more than one deployment uses the account $ACCOUNT_NAME: run ./bootstrap.sh with the one to use, as ./bootstrap.sh <host>/<owner>/<repo> ($users)" ;;
+    esac
+  fi
+  DEPLOYMENT_JSON=$DEPLOYMENTS/$DEPLOYMENT.json
+}
+
+# What the selected deployment must be before anything it says reaches a trust
+# policy, a bucket name or a stack name: no control character anywhere in it,
+# and for the repository, its ids, the state prefix and profile, this account's
+# number, and every environment of this account (with its roles stack's
+# parameters and its region's account stack): the shape and the values the
+# stacks' templates take, consistent with each other. The first problem found
+# is printed, and nothing when there is none. Every pattern ends in \z, because
+# $ would also match before a trailing newline.
+read -r -d '' VALIDATE <<'JQ' || true
+def bad($v; $re): ($v | type != "string" or (test($re) | not));
+def strs: type == "object" and all(.[]; type == "string");
+. as $d
+| ($d.accounts[$a]) as $num
+| ($envs | split(" ")) as $names
+| first(
+    (select(bad($d.repository; "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+\\z")) | "has a missing or malformed repository"),
+    (select($d.repository != $repo) | "has a repository that is not the one its path names"),
+    (select(bad($d.repository_id; "^[0-9]+\\z")) | "has a missing or malformed repository_id"),
+    (select(bad($d.owner_id; "^[0-9]+\\z")) | "has a missing or malformed owner_id"),
+    (select(bad($d.state_prefix; "^[a-z0-9][a-z0-9-]*\\z")) | "has a missing or malformed state_prefix"),
+    (select(bad($d.state_profile; "^[a-z0-9-]+@[0-9]+\\z")) | "has a missing or malformed state_profile"),
+    (select(bad($num; "^[0-9]{12}\\z")) | "has a missing or malformed number for the account " + $a),
+    ($names[] as $e
+      | ($d.environments[$e]) as $x
+      | (select(($x | type) != "object") | "has no environment " + $e),
+        (select($x.account_name != $a) | "has the environment " + $e + " in another account name"),
+        (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
+        (select(bad($x.region; "^[a-z0-9-]+\\z")) | "has a missing or malformed region for the environment " + $e),
+        (select(($x.stack_parameters | strs) | not) | "has stack_parameters for the environment " + $e + " that are not all strings"),
+        (select($x.stack_parameters.RepositoryId != $d.repository_id) | "has RepositoryId for the environment " + $e + " that is not its repository_id"),
+        (select($x.stack_parameters.RepositoryOwnerId != $d.owner_id) | "has RepositoryOwnerId for the environment " + $e + " that is not its owner_id"),
+        (select(($x.stack_parameters.RepositoryOwner + "/" + $x.stack_parameters.RepositoryName) != $d.repository) | "has RepositoryOwner and RepositoryName for the environment " + $e + " that are not its repository"),
+        (select($x.stack_parameters.Environment != $e) | "has Environment for the environment " + $e + " that is not " + $e),
+        (select($x.stack_parameters.Project != $project) | "has Project for the environment " + $e + " that is not " + $project),
+        (select($x.stack_parameters.StateBucket != ($d.state_prefix + "-" + $num + "-" + $x.region + "-an")) | "has StateBucket for the environment " + $e + " that is not the account stack's bucket")),
+    ([$names[] | $d.environments[.].region] | unique[]) as $r
+      | ($d.account_stacks[$a][$r]) as $s
+      | (select(($s | type) != "object") | "has no account stack for " + $a + " in " + $r),
+        (select(($s.with_oidc_provider | strs | not) or ($s.without_oidc_provider | strs | not)) | "has an account stack for " + $a + " in " + $r + " with parameters that are not all strings"),
+        (select($s.with_oidc_provider.StatePrefix != $d.state_prefix or $s.without_oidc_provider.StatePrefix != $d.state_prefix) | "has an account stack for " + $a + " in " + $r + " that is not for its state_prefix"),
+        (select($s.with_oidc_provider.CreateOIDCProvider != "true" or $s.without_oidc_provider.CreateOIDCProvider != "false") | "has an account stack for " + $a + " in " + $r + " with an unexpected CreateOIDCProvider"),
+    empty
+  ) // ""
+JQ
+
+# deployment_value PROGRAM [ARGS...]: sets VALUE to what the jq program prints
+# for the selected deployment; the program is always a constant.
+deployment_value() {
+  VALUE=$(jq -er "$@" "$DEPLOYMENT_JSON") ||
+    die "cannot read the deployment $DEPLOYMENT: run rdk apply and commit the result"
+}
+
+# load_deployment: checks the selected deployment and reads what the script
+# needs of it: ACCOUNT (this account name's number), REPOSITORY, REPOSITORY_ID,
+# STATE_PREFIX, PROFILE, PROFILE_VERSION and REGION_LIST (the regions of this
+# account's environments).
+load_deployment() {
+  local entry env stack envs='' problem
+  jq -e 'type == "object"' "$DEPLOYMENT_JSON" >/dev/null 2>&1 ||
+    die "cannot read rdk-managed/deployments/$DEPLOYMENT.json: it is not valid JSON, or not an object"
+  jq -e '[.. | (strings, (objects | keys[])) | select(test("[\u0000-\u001f\u007f]"))] | length == 0' "$DEPLOYMENT_JSON" >/dev/null 2>&1 ||
+    die "the deployment $DEPLOYMENT has a control character in a string or key: run rdk apply and commit the result"
+  for entry in "${ROLES[@]}"; do
+    read -r env stack <<<"$entry"
+    envs="${envs:+$envs }$env"
+  done
+  problem=$(jq -r --arg a "$ACCOUNT_NAME" --arg repo "$(deployment_path_repository)" --arg project "$PROJECT" --arg envs "$envs" "$VALIDATE" "$DEPLOYMENT_JSON") ||
+    die "the deployment $DEPLOYMENT cannot be checked: run rdk apply and commit the result"
+  [ -z "$problem" ] || die "the deployment $DEPLOYMENT $problem: run rdk apply and commit the result"
+
+  deployment_value --arg a "$ACCOUNT_NAME" '.accounts[$a]'
+  ACCOUNT=$VALUE
+  deployment_value '.repository'
+  REPOSITORY=$VALUE
+  deployment_value '.repository_id'
+  REPOSITORY_ID=$VALUE
+  deployment_value '.state_prefix'
+  STATE_PREFIX=$VALUE
+  deployment_value '.state_profile'
+  PROFILE=${VALUE%@*}
+  PROFILE_VERSION=${VALUE##*@}
+  deployment_value --arg envs "$envs" '. as $d | [($envs | split(" "))[] | $d.environments[.].region] | unique | join(" ")'
+  read -r -a REGION_LIST <<<"$VALUE"
+}
+
+# deployment_path_repository prints owner/name from the deployment's path.
+deployment_path_repository() {
+  printf '%s' "${DEPLOYMENT#*/}"
+}
+
+# note_shared_number: says when another account name has this account's number
+# in the deployment, because each name's directory deploys the account stack
+# once and it is the same stack.
+note_shared_number() {
+  deployment_value --arg a "$ACCOUNT_NAME" \
+    '.accounts as $m | [$m | to_entries[] | select(.value == $m[$a] and .key != $a) | .key] | sort | join(", ") | if . == "" then "-" else . end'
+  if [ "$VALUE" != - ]; then
+    log "note: $VALUE also has the number of account $ACCOUNT_NAME in the deployment $DEPLOYMENT: its directory deploys the same account stack"
+  fi
+}
 
 # Refuse to run against any other account: the templates would be deployed
 # there, and the roles trust this repository.
@@ -66,7 +264,33 @@ check_caller() {
   caller=$(aws sts get-caller-identity --region "$1" --query Account --output text) ||
     die "cannot identify the current AWS credentials"
   [ "$caller" = "$ACCOUNT" ] ||
-    die "these credentials are for account $caller, but this directory is for account $ACCOUNT"
+    die "these credentials are for account $caller, but the account $ACCOUNT_NAME is $ACCOUNT in the deployment $DEPLOYMENT"
+}
+
+# write_parameters: writes, from the deployment's JSON, the parameters files the
+# stacks are deployed with, in the form aws cloudformation deploy takes
+# (file://), into a new private directory. The two account files differ in
+# whether the stack creates the OIDC provider, which is chosen when the stack is
+# deployed (the CLI reads a parameters file only when it is the sole value of
+# --parameter-overrides).
+ACCOUNT_PARAMETERS_WITH='.account_stacks[$a][$r].with_oidc_provider | to_entries | map({ParameterKey: .key, ParameterValue: .value}) | sort_by(.ParameterKey)'
+ACCOUNT_PARAMETERS_WITHOUT='.account_stacks[$a][$r].without_oidc_provider | to_entries | map({ParameterKey: .key, ParameterValue: .value}) | sort_by(.ParameterKey)'
+ROLES_PARAMETERS='.environments[$e].stack_parameters | to_entries | map({ParameterKey: .key, ParameterValue: .value}) | sort_by(.ParameterKey)'
+write_parameters() {
+  local region entry env stack
+  PARAMS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rdk-bootstrap.XXXXXX") || die "cannot make a temporary directory for the parameters"
+  chmod 700 "$PARAMS_DIR"
+  for region in "${REGION_LIST[@]}"; do
+    jq --arg a "$ACCOUNT_NAME" --arg r "$region" "$ACCOUNT_PARAMETERS_WITHOUT" "$DEPLOYMENT_JSON" >"$PARAMS_DIR/account-$region.json" ||
+      die "cannot write the account stack's parameters for $region"
+    jq --arg a "$ACCOUNT_NAME" --arg r "$region" "$ACCOUNT_PARAMETERS_WITH" "$DEPLOYMENT_JSON" >"$PARAMS_DIR/account-$region-oidc.json" ||
+      die "cannot write the account stack's parameters for $region"
+  done
+  for entry in "${ROLES[@]}"; do
+    read -r env stack <<<"$entry"
+    jq --arg e "$env" "$ROLES_PARAMETERS" "$DEPLOYMENT_JSON" >"$PARAMS_DIR/roles-$env.json" ||
+      die "cannot write the parameters of the roles stack $stack"
+  done
 }
 
 # Every aws call whose failure matters is checked with an explicit || die, and
@@ -159,7 +383,7 @@ account_stack() {
     name=${tag%@*}
     version=${tag##*@}
     [ "$name" = "$PROFILE" ] ||
-      die "bucket $bucket uses the state profile $name, but this repository asks for $PROFILE; change state.profile in rdk/config.yaml to match, or ask whoever owns the bucket"
+      die "bucket $bucket uses the state profile $name, but this repository asks for $PROFILE; change aws.state_profile in rdk/deployments/$DEPLOYMENT.yaml to match, or ask whoever owns the bucket"
     case $version in
       "" | *[!0-9]*) die "bucket $bucket has the malformed profile tag $tag" ;;
     esac
@@ -185,7 +409,7 @@ account_stack() {
     log "$stack: deploying the account stack in $region (parameters: $params.json)"
     aws cloudformation deploy --region "$region" --stack-name "$stack" \
       --template-file account.yaml \
-      --parameter-overrides "file://parameters/$params.json" \
+      --parameter-overrides "file://$PARAMS_DIR/$params.json" \
       --capabilities CAPABILITY_IAM \
       --no-fail-on-empty-changeset
   fi
@@ -223,8 +447,33 @@ roles_stack() {
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \
-    --parameter-overrides "file://parameters/roles-$2.json" \
+    --parameter-overrides "file://$PARAMS_DIR/roles-$2.json" \
     --capabilities CAPABILITY_NAMED_IAM \
     --no-fail-on-empty-changeset
 }
+`
+
+const scriptMain = `
+[ "$#" -le 1 ] || die "usage: ./bootstrap.sh [<host>/<owner>/<repo>]"
+select_deployment "$@"
+load_deployment
+note_shared_number
+check_caller "${REGION_LIST[0]}"
+write_parameters
+
+for region in "${REGION_LIST[@]}"; do
+  log ""
+  log "== $region =="
+  account_stack "$region"
+  for entry in "${ROLES[@]}"; do
+    read -r env stack <<<"$entry"
+    deployment_value --arg e "$env" '.environments[$e].region'
+    if [ "$VALUE" = "$region" ]; then
+      roles_stack "$region" "$env" "$stack"
+    fi
+  done
+done
+
+log ""
+log "Bootstrap for account $ACCOUNT_NAME ($ACCOUNT) is complete."
 `

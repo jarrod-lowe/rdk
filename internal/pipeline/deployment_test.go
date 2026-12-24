@@ -20,6 +20,9 @@ type depEnv struct {
 	Region       string   `json:"region"`
 	Reviewers    []string `json:"reviewers"`
 	StateBucket  string   `json:"state_bucket"`
+	// StackParameters is the roles stack's parameters, which the bootstrap
+	// check compares with the deployed stack's.
+	StackParameters map[string]string `json:"stack_parameters"`
 }
 
 type depDoc struct {
@@ -42,6 +45,11 @@ func sampleDeployment() depDoc {
 			PlanRoleARN:  "arn:aws:iam::" + account + ":role/acme-" + name + "-rdk-plan",
 			ApplyRoleARN: "arn:aws:iam::" + account + ":role/acme-" + name + "-rdk-apply",
 			StateBucket:  "rdk-terraform-state-" + account + "-" + region + "-an",
+			StackParameters: map[string]string{
+				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
+				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",
+				"StateBucket": "rdk-terraform-state-" + account + "-" + region + "-an",
+			},
 		}
 	}
 	return depDoc{
@@ -311,7 +319,6 @@ func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
 	s.write("fake-stack.json", stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil))
 	s.set("FAKE_STACK="+filepath.Join(s.repo, "fake-stack.json"), "FAKE_TAGS=ok", "FAKE_LIST=exact",
 		"FAKE_PLAN_JSON="+s.write("plan.json", planJSON), "FAKE_ENV_RESPONSE="+s.write("env.json", `{"protection_rules": [{"type": "required_reviewers"}]}`))
-	s.write("rdk-managed/bootstrap/111111111111/parameters/roles-dev.json", expectedParams)
 	var all strings.Builder
 	for _, argv := range [][]string{{"environment.sh", "prod"}, {"environment.sh", "dev"}, {"check-bootstrap.sh", "dev"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod"}, {"matrices.sh"}} {
 		_, out := s.run(argv[0], argv[1:]...)
@@ -418,7 +425,7 @@ func TestScriptsReadTheDeployment(t *testing.T) {
 			d.Environments["prod"] = e
 		})
 		_, out := s.run("assume-failed.sh", "prod")
-		mustContain(t, "message", out, "environment `prod` (account 333333333333)", "rdk-managed/bootstrap/333333333333/README.md")
+		mustContain(t, "message", out, "environment `prod` (account 333333333333)", "rdk-managed/bootstrap/workloads-prod/README.md")
 	})
 	t.Run("check-reviewers", func(t *testing.T) {
 		s := newSandbox(t, sample())

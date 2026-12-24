@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -201,13 +202,15 @@ func placeholderIn(resources map[string]bool, envs []naming.Environment, names n
 // bootstrapSection tells the reader that each account needs preparing before
 // anything deploys to it, and where the script is. Empty when there are no
 // environments, since no bootstrap is written then.
-func bootstrapSection(envs []naming.Environment) string {
+func bootstrapSection(envs []naming.Environment, deps []deployment.Deployment) string {
 	if len(envs) == 0 {
 		return ""
 	}
+	// The directories are named by account name.
 	accounts := map[string]bool{}
 	for _, e := range envs {
-		accounts[e.Account] = true
+		data, _ := deployed(deps, e.Name)
+		accounts[data.AccountName] = true
 	}
 	var b strings.Builder
 	b.WriteString("\n## Bootstrap\n\n")
@@ -215,19 +218,27 @@ func bootstrapSection(envs []naming.Environment) string {
 	b.WriteString("before anything can deploy to it. They are CloudFormation stacks, generated\n")
 	b.WriteString("here and deployed by someone with administrator access to the account, once,\n")
 	b.WriteString("from a reviewed branch. The pipeline never creates or updates them: it only\n")
-	b.WriteString("reads them, and says when they are out of date. Each account's README gives the\n")
-	b.WriteString("templates, the parameters and the order, and four ways to deploy them: its\n")
+	b.WriteString("reads them, and says when they are out of date. Each account name's README gives\n")
+	b.WriteString("the templates, the order, and four ways to deploy them: its\n")
 	b.WriteString("`bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and\n")
 	b.WriteString("pipelines:\n\n")
 	for _, a := range slices.Sorted(maps.Keys(accounts)) {
 		b.WriteString(fmt.Sprintf("- `rdk-managed/bootstrap/%s/README.md`\n", a))
 	}
+	b.WriteString("\nThe directories are named by account name and hold no deployment data. What the\n")
+	b.WriteString("stacks are deployed with (the account's number, its regions, the repository and\n")
+	b.WriteString("every stack parameter) is in the deployment's JSON,\n")
+	b.WriteString("`rdk-managed/deployments/<host>/<owner>/<repo>.json`, which `bootstrap.sh`\n")
+	b.WriteString("uses: the only deployment that has the account name, or the one named as its\n")
+	b.WriteString("argument when several do.\n")
 	b.WriteString("\nThe roles trust GitHub's immutable OIDC subject claims only, which name the\n")
-	b.WriteString("repository and its owner by numeric id (`repository_id` and\n")
-	b.WriteString("`repository_owner_id` in `rdk/config.yaml`). GitHub gives them to repositories\n")
+	b.WriteString("repository and its owner by numeric id (`github.repository_id` and\n")
+	b.WriteString("`github.owner_id` in the deployment file,\n")
+	b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`). GitHub gives them to repositories\n")
 	b.WriteString("created after 15 July 2026; an older repository must opt in, in its own or its\n")
 	b.WriteString("organisation's OIDC settings, or nothing can assume the roles. After a rename\n")
-	b.WriteString("or transfer, update the config and deploy the stacks again.\n")
+	b.WriteString("or transfer, rename the deployment file, update the ids, and deploy the stacks\n")
+	b.WriteString("again.\n")
 	b.WriteString("\nThe limits it sets are guardrails against mistakes, not security boundaries:\n")
 	b.WriteString("a role with administrator access can create another role they do not bind, and\n")
 	b.WriteString("the plan role's `ReadOnlyAccess` can read every bucket in the account,\n")
@@ -250,7 +261,7 @@ func deploySection(envs []naming.Environment) string {
 	b.WriteString("credentials for that environment's account: the provider refuses any other.\n\n")
 	b.WriteString("Terraform keeps its state in the account's shared S3 bucket, which bootstrap\n")
 	b.WriteString("creates: deploy each account's stacks first (see Bootstrap above; its files are\n")
-	b.WriteString("in `rdk-managed/bootstrap/<account>/`). `backend.s3.tfbackend` holds what is the\n")
+	b.WriteString("in `rdk-managed/bootstrap/<account name>/`). `backend.s3.tfbackend` holds what is the\n")
 	b.WriteString("same for every deployment, and state is stored at\n")
 	b.WriteString("`<project>/<environment>/terraform.tfstate`, locked by a `.tflock` object beside\n")
 	b.WriteString("it. The bucket, region and account are your deployment's own, so they are not in\n")

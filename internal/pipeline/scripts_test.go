@@ -233,7 +233,7 @@ func TestAssumeFailureMessage(t *testing.T) {
 	if code == 0 {
 		t.Error("assume-failed.sh succeeded")
 	}
-	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/222222222222/README.md")
+	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/workloads-prod/README.md")
 }
 
 func TestHooks(t *testing.T) {
@@ -751,22 +751,9 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 	if mutate != nil {
 		s.changeDeployment(mutate)
 	}
-	s.write("rdk-managed/bootstrap/111111111111/parameters/roles-dev.json", expectedParams)
 	s.setStack(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil))
 	return s
 }
-
-const expectedParams = `[
-  {"ParameterKey": "ApplyRoleName", "ParameterValue": "acme-dev-rdk-apply"},
-  {"ParameterKey": "Environment", "ParameterValue": "dev"},
-  {"ParameterKey": "PlanRoleName", "ParameterValue": "acme-dev-rdk-plan"},
-  {"ParameterKey": "Project", "ParameterValue": "acme"},
-  {"ParameterKey": "RepositoryId", "ParameterValue": "1508062318"},
-  {"ParameterKey": "RepositoryName", "ParameterValue": "acme"},
-  {"ParameterKey": "RepositoryOwner", "ParameterValue": "Acme-Org"},
-  {"ParameterKey": "RepositoryOwnerId", "ParameterValue": "41766555"},
-  {"ParameterKey": "StateBucket", "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"}
-]`
 
 // stackDoc is describe-stacks output; params, when set, replaces the
 // parameters wholesale (as key=value pairs).
@@ -802,7 +789,7 @@ func TestBootstrapCheck(t *testing.T) {
 		return func(s *sandbox) { s.setStack(stackDoc(status, repo, hash, params)) }
 	}
 	env := func(kv ...string) func(*sandbox) { return func(s *sandbox) { s.set(kv...) } }
-	const readme = "rdk-managed/bootstrap/111111111111/README.md"
+	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
 	cases := []struct {
 		name   string
 		mutate func(*depDoc)
@@ -848,7 +835,19 @@ func TestBootstrapCheck(t *testing.T) {
 			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
 		{name: "template from before the hash", setup: stackFor("UPDATE_COMPLETE", "1508062318", "", nil), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}},
 		{name: "parameters differ", setup: stackFor("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"PlanRoleName": "old-plan"}), want: []string{
-			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than rdk-managed/bootstrap/111111111111/parameters/roles-dev.json: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
+			"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters than environments.dev.stack_parameters in rdk-managed/deployments/github.com/Acme-Org/acme.json: the bootstrap stacks are out of date, so an administrator should update them (see " + readme + ")"}, not: []string{"::error::"}},
+		{name: "the deployment has no parameters to compare", mutate: func(sp *depDoc) {
+			e := sp.Environments["dev"]
+			e.StackParameters = nil
+			sp.Environments["dev"] = e
+		}, code: 1, want: []string{"::error::the deployment github.com/Acme-Org/acme has no stack_parameters for environment dev: run rdk apply and commit the result"}},
+		{name: "the deployment's parameters are not all strings", mutate: func(sp *depDoc) {
+			e := sp.Environments["dev"]
+			e.StackParameters = map[string]string{}
+			sp.Environments["dev"] = e
+		}, setup: func(s *sandbox) {
+			s.write("rdk-managed/deployments/github.com/Acme-Org/acme.json", strings.Replace(s.file(filepath.Join(s.repo, "rdk-managed/deployments/github.com/Acme-Org/acme.json")), `"stack_parameters": {}`, `"stack_parameters": {"Project": 1}`, 1))
+		}, code: 1, want: []string{"::error::the deployment github.com/Acme-Org/acme has no stack_parameters for environment dev"}},
 		{name: "extra parameter differs", setup: stackFor("UPDATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"Extra": "1"}), want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed with different parameters"}},
 	}
 	for _, c := range cases {

@@ -53,7 +53,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+namesSection(envs, names)+bootstrapSection(envs)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+namesSection(envs, names)+bootstrapSection(envs, deps)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -217,7 +217,7 @@ func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs [
 	}
 	for _, env := range envs {
 		data, _ := deployed(deps, env.Name) // environmentsOf found it
-		e := bootstrap.Environment{Environment: env, Reviewers: data.Reviewers, File: data.File}
+		e := bootstrap.Environment{Environment: env, AccountName: data.AccountName, Reviewers: data.Reviewers, File: data.File}
 		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &e.PlanRole, bootstrap.InputApplyRole: &e.ApplyRole, bootstrap.InputStack: &e.Stack} {
 			name, ok := names.Get(env.Name, bootstrap.Resource, input)
 			if !ok {

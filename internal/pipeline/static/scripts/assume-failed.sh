@@ -11,4 +11,5 @@ name=${1:?usage: assume-failed.sh <environment>}
 require_deployment
 require_environment "$name"
 account=$(deploy_get "$name" account)
-die "environment \`$name\` (account $account) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/$account/README.md"
+account_name=$(deploy_get "$name" account_name)
+die "environment \`$name\` (account $account) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/$account_name/README.md"

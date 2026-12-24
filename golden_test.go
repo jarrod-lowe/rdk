@@ -877,16 +877,16 @@ func dataIn(t *testing.T, rdkDir string) (accounts, regions []string) {
 }
 
 // dataStillInTree lists, by path prefix, where generated files still hold
-// deployment data that Tasks 7 to 9 of the deployment-data plan have yet to
+// deployment data that Tasks 9 and 12 of the deployment-data plan have yet to
 // remove. TestGeneratedOutputHoldsNoDeploymentData requires every file that
 // holds data to match a prefix here and every prefix to match such a file, so
 // the list can only shrink: a new leak fails the test, and a fixed one fails it
 // until its entry is deleted. The per-deployment JSON
 // (rdk-managed/deployments/**.json) may hold data and is never scanned.
 var dataStillInTree = map[string]string{
-	"rdk-managed/bootstrap/":                 "Task 7: directories named by account, parameter files, scripts and READMEs (Task 9 turns the names into account names)",
+	"rdk-managed/bootstrap/":                 "Task 9: the directories (and the script and README of each) are named by account name, which is the number while the temporary adapter stands the number in as the name; bootstrap holds no other data since Task 7 (TestBootstrapTreeHoldsOnlyAccountNames)",
 	"rdk-managed/pipeline/environments.json": "Task 9: account_name is still the number, because the temporary adapter stands the number in as the name",
-	"rdk-managed/README.md":                  "Tasks 7, 9 and 12: the Environments section shows each environment's account and region, and the bootstrap section lists the directories by account",
+	"rdk-managed/README.md":                  "Tasks 9 and 12: the Environments section shows each environment's account and region, and the bootstrap section lists the directories by account name (the number, until Task 9)",
 }
 
 // TestGeneratedOutputHoldsNoDeploymentData scans every generated file of a

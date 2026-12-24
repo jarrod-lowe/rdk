@@ -13,7 +13,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 name=${1:?usage: check-bootstrap.sh <environment>}
 require_deployment
 require_environment "$name"
-account=$(deploy_get "$name" account)
+account_name=$(deploy_get "$name" account_name)
 region=$(deploy_get "$name" region)
 bucket=$(deploy_get "$name" state_bucket)
 stack=$(env_get "$name" stack)
@@ -22,9 +22,11 @@ want_repository=$(deployment_str repository)
 want_repository_id=$(deployment_str repository_id)
 want_profile=$(deployment_str state_profile)
 
-readme="rdk-managed/bootstrap/$account/README.md"
-params_file="$here/../bootstrap/$account/parameters/roles-$name.json"
-params_rel="rdk-managed/bootstrap/$account/parameters/roles-$name.json"
+# The bootstrap directory is named by the account name, which carries no
+# number; the stacks' parameters are the deployment's JSON, which is what
+# bootstrap.sh deploys with.
+readme="rdk-managed/bootstrap/$account_name/README.md"
+params_rel="environments.$name.stack_parameters in rdk-managed/deployments/$deployment_name.json"
 
 # Every aws call is made in an if-negation that captures its output, so a
 # failure is handled here with its message and never read as "nothing found"
@@ -105,9 +107,11 @@ if [ "$deployed_hash" != "$want_hash" ]; then
 fi
 
 # Parameters: exact, as sorted key/value pairs (the order is not significant).
-[ -f "$params_file" ] || die "$params_rel is missing: run rdk apply and commit the result"
-expected=$(jq -S 'map({(.ParameterKey): .ParameterValue}) | add // {}' "$params_file") ||
-  die "cannot read $params_rel"
+# The expected ones are the deployment's own, for this environment's roles stack.
+expected=$(jq -S --arg e "$name" '.environments[$e].stack_parameters
+  | if type == "object" and length > 0 and all(.[]; type == "string") then . else empty end' "$deployment_json") &&
+  [ -n "$expected" ] ||
+  die "the deployment $deployment_name has no stack_parameters for environment $name: run rdk apply and commit the result"
 deployed=$(printf '%s' "$stack_json" | jq -S '[.Stacks[0].Parameters[]? | {(.ParameterKey): .ParameterValue}] | add // {}') ||
   die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
 if [ "$expected" != "$deployed" ]; then

@@ -335,8 +335,15 @@ func TestBootstrapIsWrittenOnlyForEnvironments(t *testing.T) {
 		t.Error("bootstrap written with no environment")
 	}
 	files := buildFiles(t, namedDefs(envDef("dev", "development")), tableFor("dev"))
-	if !has(files) || files["rdk-managed/bootstrap/123456789012/parameters/roles-dev.json"] == "" {
+	// Named by account name (the temporary adapter's names are the numbers),
+	// with no parameter files: the deployment's JSON holds them.
+	if !has(files) || files["rdk-managed/bootstrap/123456789012/bootstrap.sh"] == "" {
 		t.Error("no bootstrap for an environment")
+	}
+	for p := range files {
+		if strings.Contains(p, "/parameters/") {
+			t.Errorf("a parameters file, %s: the parameters are in the deployment's JSON", p)
+		}
 	}
 }
 
