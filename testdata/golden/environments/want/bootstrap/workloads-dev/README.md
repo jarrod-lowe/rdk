@@ -389,10 +389,14 @@ runs can, on purpose, do anything in the account. Other limits to know:
 - An untagged resource whose name fits this project and environment can be
   tagged, and then changed.
 - AWS cannot hold two things to the tags, so names decide: passing a role, and
-  setting up or deleting a bucket on which access control by tag is off (S3
-  refuses to delete a bucket that holds objects). Names can overlap: the project
-  `acme` with an environment `dev`, and the project `acme-dev`, both have names
-  that begin `acme-dev-`.
+  a bucket on which access control by tag is off. S3 ignores the tags of such
+  a bucket, even another project's. The role can tag it as its own, turn the
+  access control on, and then do anything to it, including deleting its
+  objects. rdk turns it on for every bucket it makes; it is off while a bucket
+  is created or deleted, after either fails part way, and on buckets that
+  something else made.
+- Names can overlap: the project `acme` with an environment `dev`, and the
+  project `acme-dev`, both have names that begin `acme-dev-`.
 - Environments that share an account are kept apart by tags, names and the
   bucket policy, not by the account.
 

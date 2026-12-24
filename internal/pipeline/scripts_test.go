@@ -967,6 +967,19 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 			mustNotContain(t, "output", out, c.not...)
 		})
 	}
+	// A number bash cannot compare must not read as "new enough". (Some releases
+	// of jq print 3.0 as 3, which is as good.)
+	for _, v := range []string{"3.0", "3e0", "99999999999999999999", "1e1000"} {
+		t.Run("needs "+v, func(t *testing.T) {
+			s := checkBootstrap(t, nil)
+			s.setStack(version("2")(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil)))
+			rel := "rdk-managed/pipeline/environments.json"
+			s.write(rel, strings.ReplaceAll(s.file(filepath.Join(s.repo, rel)), `"roles_version": 3`, `"roles_version": `+v))
+			if code, out := s.run("check-bootstrap.sh", "dev", "apply"); code == 0 || !strings.Contains(out, "::error::") {
+				t.Errorf("exit %d, and older roles were accepted:\n%s", code, out)
+			}
+		})
+	}
 	t.Run("no job", func(t *testing.T) {
 		if code, out := checkBootstrap(t, nil).run("check-bootstrap.sh", "dev"); code == 0 {
 			t.Errorf("ran without knowing which job it is in:\n%s", out)

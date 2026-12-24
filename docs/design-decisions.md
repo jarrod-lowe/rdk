@@ -1380,7 +1380,9 @@ state bucket's settings, and removing or falsifying the two tags.
 
 **Decision — buckets have access control by tag on, always.** S3 ignores a
 bucket's tags otherwise. Creating, setting up and deleting a bucket happen while
-it is off, so those are held to the name.
+it is off, so those are held to the name. So is tagging one: after a failed
+delete the bucket stays with it off, and a new description is then sent as that
+one tag, before Terraform turns it on again.
 
 **Decision — roles have a version.** The roles stack's `RolesVersion` output goes
 up when older roles cannot deploy the generated Terraform, or must no longer be
@@ -1405,7 +1407,10 @@ mistakes, not deliberate misuse.
 - An IAM path and a boundary are in `backlog.md`; adding them replaces every
   execution role.
 - Names overlap (`acme` + `dev` and `acme-dev`). Tags tell them apart, except
-  for `iam:PassRole` and for a bucket whose access control by tag is off.
+  for `iam:PassRole` and for a bucket whose access control by tag is off. S3
+  ignores that bucket's tags, whosever they are, so with a name that fits the
+  role can tag it as its own, turn the control on, and then do anything to it,
+  including deleting its objects.
 - An untagged resource with this environment's name can be adopted.
 - Both roles read the whole account, other projects' state included.
 - The policies are tested against a model of IAM in rdk's suite, which is not

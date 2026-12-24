@@ -214,7 +214,7 @@ require_definition() {
     [.environments[] | select(.name == $e)][0] as $x
     | if [$x | .. | strings | select(test("[\u0000-\u001f\u007f]"))] | length > 0 then "control"
       elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256, $x.plan_role, $x.apply_role] | all(type == "string")) | not then "type"
-      elif ($x.roles_version | type == "number" and . >= 1 and . == floor) | not then "type"
+      elif ($x.roles_version | type == "number" and (tostring | test("^[1-9][0-9]{0,8}\\z"))) | not then "type"
       else "" end' "$environments_json")
   case $bad in
     control) die "environment $1 in rdk-managed/pipeline/environments.json has a control character in a value: run rdk apply and commit the result" ;;

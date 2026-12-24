@@ -53,7 +53,7 @@ From the [service reference][sar-s3] ([lambda][sar-lambda], [iam][sar-iam],
 | Action | Used for | Request tags | Resource tags | So |
 | --- | --- | --- | --- | --- |
 | `s3:CreateBucket` | create | yes | nothing exists yet | tags required, and own name |
-| `s3:TagResource` | create, tag change | yes | once ABAC is on | own name; request tags required, or own tags |
+| `s3:TagResource` | create, tag change | yes | once ABAC is on | **exception: own name**; wrong project or environment tags denied |
 | `s3:UntagResource` | tag removal | keys only | once ABAC is on | own tags; rdk's keys denied |
 | `s3:PutBucketTagging` (also authorises `DeleteBucketTagging`) | provider's fallback | **no** | once ABAC is on | **denied** |
 | `s3:PutBucketAbac` | create, destroy | no | once ABAC is on | **exception: own name** |
@@ -61,14 +61,14 @@ From the [service reference][sar-s3] ([lambda][sar-lambda], [iam][sar-iam],
 | `s3:DeleteBucket` | destroy | no | once ABAC is on | **exception: own name** |
 | other bucket and object writes | later features | no | once ABAC is on | own tags and name |
 | `lambda:CreateFunction` | create | yes | nothing exists yet | tags required, and own name |
-| `lambda:TagResource` / `UntagResource` | tag change | yes / keys only | yes | as S3's |
+| `lambda:TagResource` / `UntagResource` | tag change | yes / keys only | yes | own name; request tags required, or own tags; removal: own tags, rdk's keys denied |
 | `lambda:UpdateFunctionCode`, `UpdateFunctionConfiguration`, `DeleteFunction` | update, destroy | no | yes | own tags and name |
 | `lambda:GetLayerVersion` | the ADOT layer, another account's | no | no | read: `ReadOnlyAccess` |
 | `logs:CreateLogGroup` | create | yes | nothing exists yet | tags required, and own name |
-| `logs:TagResource` / `UntagResource` (and the older `TagLogGroup`, `UntagLogGroup`) | tag change | yes / keys only | yes | as S3's; the older `TagLogGroup` only on own tags |
+| `logs:TagResource` / `UntagResource` (and the older `TagLogGroup`, `UntagLogGroup`) | tag change | yes / keys only | yes | as Lambda's; the older `TagLogGroup` only on own tags |
 | `logs:PutRetentionPolicy`, `DeleteLogGroup` | create, update, destroy | no | yes | own tags and name |
 | `iam:CreateRole` | create | yes | nothing exists yet | tags required, and own name |
-| `iam:TagRole` / `UntagRole` | create, tag change | yes / keys only | yes | as S3's, own name |
+| `iam:TagRole` / `UntagRole` | create, tag change | yes / keys only | yes | as Lambda's |
 | `iam:PutRolePolicy`, `AttachRolePolicy`, `UpdateAssumeRolePolicy` | create, update | no | yes | own tags and name |
 | `iam:DeleteRolePolicy`, `DetachRolePolicy`, `UpdateRole`, `UpdateRoleDescription`, `DeleteRole` | update, destroy | no | yes | own tags and name |
 | `iam:PassRole` | create, update function | no | **no** | **exception: own name**, and only to Lambda |
@@ -138,9 +138,9 @@ for log groups. A test holds the default naming policy to these shapes.
 
 | Allow | On | Condition |
 | --- | --- | --- |
-| `lambda:CreateFunction`, `logs:CreateLogGroup`, `s3:CreateBucket`, and those services' `TagResource` | own name | both request tags right; resource tags right **if present** |
+| `lambda:CreateFunction`, `logs:CreateLogGroup`, `s3:CreateBucket`, `lambda:TagResource`, `logs:TagResource` | own name | both request tags right; resource tags right **if present** |
 | `lambda:*`, `logs:*`, `s3:*` | own name | both resource tags right |
-| `s3:PutBucketAbac`, `s3:PutBucketPublicAccessBlock`, `s3:DeleteBucket` | own name | resource tags right **if present** |
+| `s3:PutBucketAbac`, `s3:PutBucketPublicAccessBlock`, `s3:DeleteBucket`, `s3:TagResource` | own name | resource tags right **if present** |
 | `iam:CreateRole` | own name | both request tags |
 | `iam:TagRole` | own name | both request tags; resource tags right **if present** |
 | `iam:PutRolePolicy`, `AttachRolePolicy`, `UpdateAssumeRolePolicy`, `TagRole`, `UntagRole`, `UpdateRole`, `UpdateRoleDescription`, `DeleteRole`, `DeleteRolePolicy`, `DetachRolePolicy` | own name | both resource tags |
@@ -290,8 +290,12 @@ its own permissions, and the bootstrap stacks. The limits:
   creation and tagging something that exists look the same to IAM.
 - **Name prefixes can overlap.** Project `acme`, environment `dev`, matches the
   names of project `acme-dev`. The tags tell them apart, except when passing
-  a role to Lambda, and on a bucket whose ABAC is off, where the S3 exceptions
-  apply. S3 refuses to delete a bucket that has objects.
+  a role to Lambda, and on a bucket whose ABAC is off.
+- **A bucket whose ABAC is off has no protection but its name.** S3 ignores its
+  tags, even another project's. If the name fits, the role can tag it as its
+  own, turn ABAC on, and then do anything to it, including deleting its objects.
+  rdk turns ABAC on for every bucket it makes. It is off while one is created or
+  deleted, after either fails part way, and on buckets that something else made.
 - **Reads are not limited.** `ReadOnlyAccess` reads every bucket's objects, SSM parameters and
   DynamoDB's items, including other projects' state. AWS also changes that
   policy over time.
@@ -328,13 +332,15 @@ actions*. Its backlog entry stays, less the part about `AdministratorAccess`.
 
 - bootstrap: the apply role has no `AdministratorAccess`; the policies are
   evaluated, as IAM's rules say, for every call the modules make and for each
-  thing they must refuse; every Allow has a tag condition or is in a short list
+  thing they must refuse; no action can be dropped from a statement without a
+  case failing; every Allow has a tag condition or is in a short list
   of exceptions in the test, with reasons; one key per "wrong tag" statement;
   the plan role has no write action; the default policy's names match; sizes
   with the longest names; `RolesVersion` pinned to the template hash.
 - generate: `default_tags`; no module sets an `rdk:` tag.
 - pipeline: `check-bootstrap.sh` with a missing, older, equal and newer version,
-  in plan and in apply; names come from `environments.json`.
+  in plan and in apply, and with a needed version that is not a plain whole
+  number of at most nine digits; names come from `environments.json`.
 - `terraform test` with the mocked provider: ABAC is enabled.
 
 **Golden.** Every case changes: provider, the bucket module, bootstrap files,
@@ -366,9 +372,13 @@ buckets (one `account_local: false`) and a Lambda connected to both.
      the state bucket; write another environment's state;
    - write to a service rdk has no kind for (an SSM parameter).
 
-   One must **succeed**, to record the known limit: adopting an untagged
-   function inside the prefix.
-6. Clean up, with read-only checks that nothing is left.
+   Two must **succeed**, to record the known limits: adopting an untagged
+   function inside the prefix; and adopting a bucket of another project whose
+   name is inside the prefix and whose ABAC is off, then turning ABAC on and
+   deleting an object in it.
+6. Turn ABAC off on an own bucket, as a failed delete would leave it, change its
+   `purpose` and deploy. It must work, and leave ABAC on.
+7. Clean up, with read-only checks that nothing is left.
 
 A target that does not exist can also give an error, so each negative test
 checks the message and that the target is unchanged.

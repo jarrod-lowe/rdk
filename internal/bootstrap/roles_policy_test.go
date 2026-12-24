@@ -26,9 +26,16 @@ type request struct {
 
 // glob matches IAM's wildcards; path.Match will not do, as its * stops at "/".
 func glob(pattern, s string) bool {
-	re := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	return regexp.MustCompile(re).MatchString(s)
+	re, ok := globs[pattern]
+	if !ok {
+		re = regexp.MustCompile("^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$")
+		globs[pattern] = re
+	}
+	return re.MatchString(s)
 }
+
+// globs holds the compiled patterns; these tests do not run in parallel.
+var globs = map[string]*regexp.Regexp{}
 
 func list(v any) []string {
 	switch x := v.(type) {
@@ -134,8 +141,51 @@ const (
 	bucketARN = "arn:aws:s3:::"
 )
 
-func TestApplyRolePolicies(t *testing.T) {
-	type keys = map[string][]string
+type keys = map[string][]string
+
+// policyCase is some actions on one resource, and whether they are allowed.
+type policyCase struct {
+	name    string
+	allowed bool
+	actions string
+	on      string
+	keys    keys
+}
+
+// requests is the case's calls. "*" stands for a resource of the action's own
+// service, in own names.
+func (c policyCase) requests() []request {
+	resourceFor := map[string]string{"lambda": fnARN + "acme-dev-api", "logs": logARN + "/acme/dev/api", "s3": bucketARN + "acme-dev-photos", "iam": roleARN + "acme-dev-api"}
+	var out []request
+	for _, a := range strings.Fields(c.actions) {
+		r := request{action: a, resource: c.on, keys: c.keys}
+		if c.on == "*" {
+			service, _, _ := strings.Cut(a, ":")
+			if r.resource = resourceFor[service]; r.resource == "" {
+				r.resource = "arn:aws:" + service + ":us-east-1:111111111111:thing/acme-dev-x"
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// verdict is whether some statement allows the request, and whether one denies it.
+func verdict(t *testing.T, statements []map[string]any, r request) (allow, deny bool) {
+	t.Helper()
+	for _, s := range statements {
+		if applies(t, s, r) {
+			allow = allow || s["Effect"] == "Allow"
+			deny = deny || s["Effect"] == "Deny"
+		}
+	}
+	return allow, deny
+}
+
+// applyCases is what the apply role's inline policies must allow and refuse, and
+// guardCases what a Deny must refuse, or (allowed) must not: rdk's own things are
+// not refused only for want of an Allow, which another policy could give.
+func applyCases() (applyCases, guardCases []policyCase) {
 	merge := func(ks ...keys) keys {
 		out := keys{}
 		for _, k := range ks {
@@ -154,30 +204,32 @@ func TestApplyRolePolicies(t *testing.T) {
 	other := tags("ResourceTag", "acme-dev", "x") // whose names begin acme-dev- too
 	sibling := tags("ResourceTag", "acme", "prod")
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
+	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
 	none := keys{}
 
-	cases := []struct {
-		name    string
-		allowed bool
-		actions string
-		on      string
-		keys    keys
-	}{
+	applyCases = []policyCase{
 		// What the generated Terraform does.
 		{"create a function", true, "lambda:CreateFunction lambda:TagResource", fnARN + "acme-dev-api", send},
 		{"change a function", true, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:DeleteFunction", fnARN + "acme-dev-api", own},
-		{"add another tag to a function", true, "lambda:TagResource", fnARN + "acme-dev-api", merge(own, keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}})},
+		{"add another tag to a function", true, "lambda:TagResource", fnARN + "acme-dev-api", merge(own, purpose)},
 		{"create a log group", true, "logs:CreateLogGroup logs:TagResource", logARN + "/acme/dev/api", send},
 		{"change a log group", true, "logs:PutRetentionPolicy logs:DeleteLogGroup", logARN + "/acme/dev/api:*", own},
 		{"create a bucket", true, "s3:CreateBucket s3:TagResource", bucketARN + "acme-dev-photos-111111111111-us-east-1-an", send},
 		{"set up a bucket whose tags do not count yet", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket", bucketARN + "acme-dev-photos", none},
 		{"the same once they do", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket s3:PutBucketVersioning", bucketARN + "acme-dev-photos", own},
 		{"create a role", true, "iam:CreateRole iam:TagRole", roleARN + "acme-dev-api", send},
-		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:DeleteRole", roleARN + "acme-dev-api", own},
+		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole", roleARN + "acme-dev-api", own},
+		{"change a role's description tag", true, "iam:TagRole", roleARN + "acme-dev-api", merge(own, purpose)},
 		{"give a role to a function", true, "iam:PassRole", roleARN + "acme-dev-api", toLambda},
 		{"read and write its state, and lock it", true, "s3:GetObject s3:PutObject", stateARN + "/acme/dev/terraform.tfstate", none},
 		{"lock and unlock its state", true, "s3:GetObject s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock", none},
-		{"adopt what has its name and no tags (a stated limit)", true, "lambda:TagResource logs:TagResource iam:TagRole", "*", send},
+		// Its tags do not count, and only the description changed: the provider
+		// sends that tag alone, and before it turns the bucket's ABAC on again.
+		{"change the description of a bucket whose tags do not count", true, "s3:TagResource", bucketARN + "acme-dev-photos", purpose},
+		{"adopt what has its name and no tags (a stated limit)", true, "lambda:TagResource logs:TagResource iam:TagRole s3:TagResource", "*", send},
+		{"adopt another project's bucket whose tags do not count (a stated limit)", true, "s3:TagResource s3:PutBucketAbac", bucketARN + "acme-dev-x-photos", send},
+		{"and then change it", true, "s3:PutBucketPolicy", bucketARN + "acme-dev-x-photos", own},
+		{"and delete its objects", true, "s3:DeleteObject", bucketARN + "acme-dev-x-photos/a/b", own},
 
 		// Creating without both tags, or with a wrong one, or elsewhere.
 		{"create untagged", false, "lambda:CreateFunction", fnARN + "acme-dev-api", none},
@@ -193,6 +245,8 @@ func TestApplyRolePolicies(t *testing.T) {
 		{"change another project's function", false, "lambda:UpdateFunctionCode lambda:DeleteFunction", fnARN + "acme-dev-x-api", other},
 		{"take another project's function", false, "lambda:TagResource", fnARN + "acme-dev-x-api", merge(other, send)},
 		{"change another project's bucket", false, "s3:DeleteBucket s3:PutBucketAbac s3:PutBucketPolicy", bucketARN + "acme-dev-x-photos", other},
+		{"tag another project's bucket", false, "s3:TagResource", bucketARN + "acme-dev-x-photos", merge(other, purpose)},
+		{"tag a bucket with another name", false, "s3:TagResource", bucketARN + "photos", purpose},
 		{"change another project's role", false, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DeleteRole iam:DetachRolePolicy", roleARN + "acme-dev-x-api", other},
 		{"take another project's role", false, "iam:TagRole", roleARN + "acme-dev-x-api", merge(other, send)},
 		{"change another environment's log group", false, "logs:DeleteLogGroup", logARN + "/acme/prod/api", sibling},
@@ -201,8 +255,10 @@ func TestApplyRolePolicies(t *testing.T) {
 		{"write to a bucket whose tags do not count", false, "s3:PutBucketPolicy s3:PutObject", bucketARN + "acme-dev-photos", none},
 
 		// Its own tags are what everything rests on.
-		{"change the project tag", false, "lambda:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "other", "dev"))},
-		{"change the environment tag", false, "lambda:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "acme", "prod"))},
+		{"change the project tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "other", "dev"))},
+		{"give a bucket whose tags do not count a wrong project tag", false, "s3:TagResource", bucketARN + "acme-dev-photos", tags("RequestTag", "other", "dev")},
+		{"change the environment tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "acme", "prod"))},
+		{"give a bucket whose tags do not count a wrong environment tag", false, "s3:TagResource", bucketARN + "acme-dev-photos", tags("RequestTag", "acme", "prod")},
 		{"remove a tag", false, "lambda:UntagResource logs:UntagResource logs:UntagLogGroup s3:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"RDK:Project"}})},
 		{"remove some other tag", true, "lambda:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"replace a bucket's tags where they cannot be checked", false, "s3:PutBucketTagging", bucketARN + "acme-dev-photos", own},
@@ -225,46 +281,92 @@ func TestApplyRolePolicies(t *testing.T) {
 		{"use another service", false, "ssm:PutParameter dynamodb:CreateTable ec2:RunInstances", "*", merge(own, send)},
 		{"make other identities", false, "iam:CreateUser iam:CreatePolicy iam:CreateInstanceProfile iam:CreateServiceLinkedRole", "*", merge(own, send)},
 	}
+	guardCases = []policyCase{
+		{"its own roles", false, "iam:AttachRolePolicy iam:CreateRole iam:DeleteRole iam:DetachRolePolicy iam:PassRole iam:PutRolePolicy iam:PutRolePermissionsBoundary iam:TagRole iam:UpdateAssumeRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, send)},
+		{"the plan role", false, "iam:PutRolePolicy iam:UpdateRole", roleARN + "acme-dev-rdk-plan", own},
+		// No action with these verbs is on a role today.
+		{"its own roles, by verbs IAM has for other things", false, "iam:AddRoleToInstanceProfile iam:SetDefaultPolicyVersion", roleARN + "acme-dev-rdk-apply", own},
+		{"some other tag of its own role", false, "iam:UntagRole", roleARN + "acme-dev-rdk-apply", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"the roles stack", false, "cloudformation:CancelUpdateStack cloudformation:ContinueUpdateRollback cloudformation:CreateStack cloudformation:CreateChangeSet cloudformation:DeleteStack cloudformation:DeleteChangeSet cloudformation:ExecuteChangeSet cloudformation:RollbackStack cloudformation:SetStackPolicy cloudformation:SignalResource cloudformation:TagResource cloudformation:UntagResource cloudformation:UpdateStack cloudformation:UpdateTerminationProtection", stackARN + "acme-dev-rdk-bootstrap/1", own},
+		{"the account stack", false, "cloudformation:UpdateStack cloudformation:DeleteStack", stackARN + "state/1", none},
+		{"reading a stack", true, "cloudformation:DescribeStacks cloudformation:GetTemplate cloudformation:ListStackResources", stackARN + "state/1", none},
+		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider", oidcARN, none},
+		{"the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:PutBucketAbac s3:TagResource", stateARN, own},
+		{"its state's old versions", false, "s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
+		// Terraform lists the bucket to find its workspaces, and the bootstrap
+		// check reads its tags, both by ReadOnlyAccess.
+		{"reading the state bucket", true, "s3:ListBucket s3:GetBucketTagging", stateARN, none},
+		{"using the state", true, "s3:GetObject s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock", none},
+	}
+	return applyCases, guardCases
+}
+
+func TestApplyRolePolicies(t *testing.T) {
 	statements := applyStatements(t, "acme", "dev")
-	// "*" stands for a resource of the action's own service in own names.
-	resourceFor := map[string]string{"lambda": fnARN + "acme-dev-api", "logs": logARN + "/acme/dev/api", "s3": bucketARN + "acme-dev-photos", "iam": roleARN + "acme-dev-api"}
+	cases, guarded := applyCases()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			for _, a := range strings.Fields(c.actions) {
-				r := request{action: a, resource: c.on, keys: c.keys}
-				if c.on == "*" {
-					service, _, _ := strings.Cut(a, ":")
-					if r.resource = resourceFor[service]; r.resource == "" {
-						r.resource = "arn:aws:" + service + ":us-east-1:111111111111:thing/acme-dev-x"
-					}
-				}
-				var allow, deny bool
-				for _, s := range statements {
-					if applies(t, s, r) {
-						allow = allow || s["Effect"] == "Allow"
-						deny = deny || s["Effect"] == "Deny"
-					}
-				}
-				if got := allow && !deny; got != c.allowed {
-					t.Errorf("%s on %s: allowed %v, want %v", a, r.resource, got, c.allowed)
+			for _, r := range c.requests() {
+				if allow, deny := verdict(t, statements, r); (allow && !deny) != c.allowed {
+					t.Errorf("%s on %s: allowed %v, want %v", r.action, r.resource, !c.allowed, c.allowed)
 				}
 			}
 		})
 	}
-
-	// rdk's own things are refused by a Deny, and not only for want of an
-	// Allow: another policy on the role could not grant them.
-	for action, on := range map[string]string{
-		"iam:PutRolePolicy": roleARN + "acme-dev-rdk-apply", "iam:UpdateAssumeRolePolicy": roleARN + "acme-dev-rdk-plan",
-		"iam:PassRole": roleARN + "acme-dev-rdk-apply", "iam:DeleteOpenIDConnectProvider": oidcARN,
-		"cloudformation:UpdateStack": stackARN + "acme-dev-rdk-bootstrap/1", "cloudformation:DeleteStack": stackARN + "state/1",
-		"s3:PutBucketPolicy": stateARN, "s3:DeleteObjectVersion": stateARN + "/acme/dev/terraform.tfstate",
-	} {
-		denied := slices.ContainsFunc(statements, func(s map[string]any) bool {
-			return s["Effect"] == "Deny" && applies(t, s, request{action: action, resource: on, keys: own})
+	for _, c := range guarded {
+		t.Run("guard: "+c.name, func(t *testing.T) {
+			for _, r := range c.requests() {
+				if _, deny := verdict(t, statements, r); deny == c.allowed {
+					t.Errorf("%s on %s: denied %v, want %v", r.action, r.resource, deny, !c.allowed)
+				}
+			}
 		})
-		if !denied {
-			t.Errorf("nothing denies %s on %s", action, on)
+	}
+}
+
+// Every action a statement names is there for a case above: without it, one of
+// them comes out differently. So an action cannot be dropped by accident, nor
+// one added that no case needs.
+func TestEveryActionIsTested(t *testing.T) {
+	statements := applyStatements(t, "acme", "dev")
+	cases, guarded := applyCases()
+	broken := func() bool {
+		for _, c := range cases {
+			for _, r := range c.requests() {
+				if allow, deny := verdict(t, statements, r); (allow && !deny) != c.allowed {
+					return true
+				}
+			}
+		}
+		for _, c := range guarded {
+			for _, r := range c.requests() {
+				if _, deny := verdict(t, statements, r); deny == c.allowed {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if broken() {
+		t.Fatal("a case fails already: see TestApplyRolePolicies")
+	}
+	for _, s := range statements {
+		for _, field := range []string{"Action", "NotAction"} {
+			all := list(s[field])
+			for i, action := range all {
+				var rest []any
+				for j, a := range all {
+					if j != i {
+						rest = append(rest, a)
+					}
+				}
+				was := s[field]
+				s[field] = rest
+				if !broken() {
+					t.Errorf("%v: no case needs %s", s["Sid"], action)
+				}
+				s[field] = was
+			}
 		}
 	}
 }
@@ -388,7 +490,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // from the previous template can still deploy the generated Terraform, and may. If
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
-	const version, hash = 2, "5d1f96ba552c272386395b317f82a8c132cf0f5c6d54cc744862f02bbe554884"
+	const version, hash = 2, "6fa43951113504d0cc82175749ee9bb68218e5bfe2db5a0502c41ee43cd87417"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

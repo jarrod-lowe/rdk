@@ -110,13 +110,14 @@ deployed_roles=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | sel
   die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
 [[ $deployed_roles =~ ^[1-9][0-9]{0,8}$ ]] ||
   die "the roles stack $stack has the malformed roles version $deployed_roles: see $readme"
-if [ "$deployed_roles" -lt "$want_roles" ]; then
+# Only a proven match or newer passes: a comparison that fails is "behind".
+if [ "$deployed_roles" -gt "$want_roles" ]; then
+  notice "the roles stack $stack in $region has roles version $deployed_roles, newer than this rdk's $want_roles; nothing to do"
+elif ! [ "$deployed_roles" -eq "$want_roles" ]; then
   behind="the roles stack $stack in $region has roles version $deployed_roles, and this repository needs $want_roles"
   [ "$job" = plan ] ||
     die "$behind: nothing was applied; an administrator must update the bootstrap stacks first (see $readme)"
   warn "$behind: the apply will fail until an administrator updates the bootstrap stacks (see $readme)"
-elif [ "$deployed_roles" -gt "$want_roles" ]; then
-  notice "the roles stack $stack in $region has roles version $deployed_roles, newer than this rdk's $want_roles; nothing to do"
 fi
 
 # The hash is the stack's own report of the template it was deployed from;

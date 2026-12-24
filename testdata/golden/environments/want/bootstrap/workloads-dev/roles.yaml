@@ -124,7 +124,8 @@ Resources:
               # while a new resource's tags are not yet visible, and does not retry an
               # explicit denial. Tagging something that exists looks the same to IAM as
               # tagging something new, so an untagged resource with this environment's
-              # name can be adopted; one with another project's tags cannot.
+              # name can be adopted; one with another project's tags cannot. Creating a
+              # bucket with tags also needs s3:TagResource, which is further down.
               - Sid: CreateTagged
                 Effect: Allow
                 Action:
@@ -133,7 +134,6 @@ Resources:
                   - logs:CreateLogGroup
                   - logs:TagResource
                   - s3:CreateBucket
-                  - s3:TagResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
@@ -163,13 +163,17 @@ Resources:
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # S3 ignores a bucket's tags until PutBucketAbac has turned them on, and
               # again after Terraform has turned them off, just before it deletes the
-              # bucket. These are held to the name alone then.
+              # bucket. These are held to the name alone then. Tagging is here because a
+              # bucket left like that (a delete that failed) can need a new Purpose, and
+              # the provider sends only the tag that changed, before it turns the tags on.
+              # guard-rdk still refuses a wrong project or environment tag.
               - Sid: BucketsWhoseTagsDoNotCount
                 Effect: Allow
                 Action:
                   - s3:PutBucketAbac
                   - s3:PutBucketPublicAccessBlock
                   - s3:DeleteBucket
+                  - s3:TagResource
                 Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                 Condition:
                   StringEqualsIfExists:
@@ -376,4 +380,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "5d1f96ba552c272386395b317f82a8c132cf0f5c6d54cc744862f02bbe554884"
+    Value: "6fa43951113504d0cc82175749ee9bb68218e5bfe2db5a0502c41ee43cd87417"

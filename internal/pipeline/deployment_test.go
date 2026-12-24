@@ -744,6 +744,9 @@ func TestMalformedRoleDefinitionsAreRefused(t *testing.T) {
 		"no version":            {`"roles_version": 3`, `"was": 3`},
 		"a version as a string": {`"roles_version": 3`, `"roles_version": "3"`},
 		"a fractional version":  {`"roles_version": 3`, `"roles_version": 3.5`},
+		"version zero":          {`"roles_version": 3`, `"roles_version": 0`},
+		"a huge version":        {`"roles_version": 3`, `"roles_version": 99999999999999999999`},
+		"a larger one still":    {`"roles_version": 3`, `"roles_version": 1e1000`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSandbox(t, sample())
