@@ -4,7 +4,7 @@
     {
       "name": "dev",
       "type": "development",
-      "account_name": "123456789012",
+      "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"
@@ -12,7 +12,7 @@
     {
       "name": "stage",
       "type": "stage",
-      "account_name": "123456789012",
+      "account_name": "workloads-dev",
       "state_key": "demo/stage/terraform.tfstate",
       "stack": "demo-stage-rdk-bootstrap",
       "roles_template_sha256": "79e8ba760b106b2d8091705fa192ffb63f790c5bdd311eae3135715f2446c821"

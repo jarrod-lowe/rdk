@@ -318,7 +318,7 @@ func nameClashes(defs []parse.Definition, deps []deployment.Deployment, policy n
 				continue
 			}
 			d := clashDiagnostic(c, run.files, "", false)
-			d.File = diagFile(dep.File)
+			d.File = dep.File
 			d.Field = ""
 			d.Summary += fmt.Sprintf("; in this deployment %s and %s are one account", accountNames(dep, c.A), accountNames(dep, c.B))
 			d.Hint = "the deployment maps different account names to the same account number, so their names share one namespace; give them different numbers, or rename a resource or environment"

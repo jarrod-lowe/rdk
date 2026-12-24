@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -855,39 +856,76 @@ func TestGoldenNamesMatchVariablesFiles(t *testing.T) {
 	}
 }
 
-// dataIn finds, in a case's definitions and deployment files, the values that
-// are per-deployment data: every 12-digit account number in quotes and every
-// region. It reads both places (today's environment fields and, after the
-// deployment files exist, theirs), so the same scan holds when the data moves.
-func dataIn(t *testing.T, rdkDir string) (accounts, regions []string) {
+// deploymentValues are the per-deployment values of one deployment file that
+// no generated file may hold, except that deployment's own JSON: its account
+// numbers, regions, reviewers, ids, repository, and state prefix when it is not
+// the default (which the documentation spells).
+type deploymentValues struct {
+	file   string // the deployment file's path under the case's rdk/deployments
+	json   string // the managed path of its JSON
+	values []string
+}
+
+// loadDeployments reads the deployment files of a case with rdk's own loader.
+func loadDeployments(t *testing.T, caseDir string) []deploymentValues {
 	t.Helper()
-	acct := regexp.MustCompile(`"(\d{12})"`)
-	region := regexp.MustCompile(`(?m)\bregion:\s*"?([a-z]{2}(?:-[a-z]+)+-\d)"?`)
-	for _, content := range readTree(t, rdkDir) {
-		for _, m := range acct.FindAllStringSubmatch(content, -1) {
-			accounts = append(accounts, m[1])
+	store, err := repofs.New(caseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := deployment.Load(store, deployment.DefaultDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []deploymentValues
+	for _, f := range files {
+		v := []string{f.RepositoryID, f.OwnerID, f.Path.Repository()}
+		if f.StatePrefix != deployment.DefaultStatePrefix {
+			v = append(v, f.StatePrefix)
 		}
-		for _, m := range region.FindAllStringSubmatch(content, -1) {
-			regions = append(regions, m[1])
+		for _, n := range f.Accounts {
+			v = append(v, n)
+		}
+		for _, e := range f.Environments {
+			v = append(v, e.Region)
+			v = append(v, e.Reviewers...)
+		}
+		slices.Sort(v)
+		out = append(out, deploymentValues{file: f.File, json: apply.ManagedDir + "/deployments/" + f.Path.String() + ".json", values: slices.Compact(v)})
+	}
+	return out
+}
+
+// dataIn is every deployment value of a case, whichever file gives it, and the
+// account numbers and regions among them: the values the scan looks for.
+func dataIn(t *testing.T, caseDir string) (accounts, regions, others []string) {
+	t.Helper()
+	acct := regexp.MustCompile(`^\d{12}$`)
+	region := regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-\d$`)
+	for _, d := range loadDeployments(t, caseDir) {
+		for _, v := range d.values {
+			switch {
+			case acct.MatchString(v):
+				accounts = append(accounts, v)
+			case region.MatchString(v):
+				regions = append(regions, v)
+			default:
+				others = append(others, v)
+			}
 		}
 	}
 	slices.Sort(accounts)
 	slices.Sort(regions)
-	return slices.Compact(accounts), slices.Compact(regions)
+	slices.Sort(others)
+	return slices.Compact(accounts), slices.Compact(regions), slices.Compact(others)
 }
 
 // dataStillInTree lists, by path prefix, where generated files still hold
-// deployment data that Tasks 9 and 12 of the deployment-data plan have yet to
-// remove. TestGeneratedOutputHoldsNoDeploymentData requires every file that
-// holds data to match a prefix here and every prefix to match such a file, so
-// the list can only shrink: a new leak fails the test, and a fixed one fails it
-// until its entry is deleted. The per-deployment JSON
-// (rdk-managed/deployments/**.json) may hold data and is never scanned.
-var dataStillInTree = map[string]string{
-	"rdk-managed/bootstrap/":                 "Task 9: the directories (and the script and README of each) are named by account name, which is the number while the temporary adapter stands the number in as the name; bootstrap holds no other data since Task 7 (TestBootstrapTreeHoldsOnlyAccountNames)",
-	"rdk-managed/pipeline/environments.json": "Task 9: account_name is still the number, because the temporary adapter stands the number in as the name",
-	"rdk-managed/README.md":                  "Tasks 9 and 12: the Environments section shows each environment's account and region, and the bootstrap section lists the directories by account name (the number, until Task 9)",
-}
+// deployment data. It is empty: after Task 9 only the per-deployment JSON
+// (rdk-managed/deployments/**.json, never scanned) holds any. The mechanism
+// stays so that a future exception has to be written down, with its reason,
+// and the test fails once the exception has gone and its entry has not.
+var dataStillInTree = map[string]string{}
 
 // TestGeneratedOutputHoldsNoDeploymentData scans every generated file of a
 // golden case, in the managed tree and outside it, for the case's account
@@ -896,10 +934,11 @@ func TestGeneratedOutputHoldsNoDeploymentData(t *testing.T) {
 	for _, name := range []string{"pipeline", "bootstrap", "environments"} {
 		t.Run(name, func(t *testing.T) {
 			caseDir := filepath.Join("testdata", "golden", name)
-			accounts, regions := dataIn(t, filepath.Join(caseDir, "rdk"))
-			if len(accounts) < 1 || len(regions) < 1 {
-				t.Fatalf("the case has too little data to scan for: accounts %v, regions %v", accounts, regions)
+			accounts, regions, others := dataIn(t, caseDir)
+			if len(accounts) < 1 || len(regions) < 1 || len(others) < 3 {
+				t.Fatalf("the case has too little data to scan for: accounts %v, regions %v, others %v", accounts, regions, others)
 			}
+			scanFor := slices.Concat(accounts, regions, others)
 			work := t.TempDir()
 			if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
 				t.Fatal(err)
@@ -935,7 +974,7 @@ func TestGeneratedOutputHoldsNoDeploymentData(t *testing.T) {
 				if strings.HasPrefix(rel, apply.ManagedDir+"/deployments/") && strings.HasSuffix(rel, ".json") {
 					continue
 				}
-				for _, v := range append(slices.Clone(accounts), regions...) {
+				for _, v := range scanFor {
 					if strings.Contains(content, v) || strings.Contains(rel, v) {
 						found[rel] = append(found[rel], v)
 					}
@@ -960,5 +999,113 @@ func TestGeneratedOutputHoldsNoDeploymentData(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// generateCase applies a golden case's definitions, with the deployment files
+// for which keep returns true, and returns every generated file by its
+// repository-relative path: the managed tree, the files outside it and the
+// seeds.
+func generateCase(t *testing.T, caseDir string, keep func(deploymentFile string) bool) map[string]string {
+	t.Helper()
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range readTree(t, filepath.Join(caseDir, "rdk")) {
+		if strings.HasPrefix(rel, "deployments/") && !keep(apply.DefsDir+"/"+rel) {
+			continue
+		}
+		p := filepath.Join(work, "rdk", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	files := map[string]string{}
+	for rel, c := range readTree(t, filepath.Join(work, apply.ManagedDir)) {
+		files[apply.ManagedDir+"/"+rel] = c
+	}
+	for rel, c := range outsideTree(t, work) {
+		files[rel] = c
+	}
+	for rel, c := range seedTree(t, work) {
+		files[rel] = c
+	}
+	return files
+}
+
+// TestAnotherOwnersDeploymentFileIsInert is the fork scenario: someone else
+// has added their own deployment file (other owner, accounts, regions,
+// reviewers and state prefix) beside the repository's own. Generating with it
+// must change nothing but one new file, that deployment's own JSON, and no
+// other generated file may hold any of its values; the repository's own JSON
+// must not either. Reading the other file only ever adds its JSON.
+func TestAnotherOwnersDeploymentFileIsInert(t *testing.T) {
+	caseDir := filepath.Join("testdata", "golden", "pipeline")
+	const other = "rdk/deployments/github.com/someone/acme.yaml"
+	const otherJSON = "rdk-managed/deployments/github.com/someone/acme.json"
+	const ownJSON = "rdk-managed/deployments/github.com/Acme-Org/acme.json"
+
+	without := generateCase(t, caseDir, func(f string) bool { return f != other })
+	with := generateCase(t, caseDir, func(string) bool { return true })
+
+	if _, ok := without[otherJSON]; ok {
+		t.Fatalf("%s generated without its deployment file", otherJSON)
+	}
+	if _, ok := with[otherJSON]; !ok {
+		t.Fatalf("no %s with its deployment file", otherJSON)
+	}
+	if len(without) < 20 {
+		t.Fatalf("only %d generated files: the comparison is not looking at the output", len(without))
+	}
+	for p, c := range without {
+		if got, ok := with[p]; !ok || got != c {
+			t.Errorf("%s changed when another owner's deployment file was added", p)
+		}
+	}
+	for p := range with {
+		if _, ok := without[p]; !ok && p != otherJSON {
+			t.Errorf("%s appeared when another owner's deployment file was added", p)
+		}
+	}
+
+	// Its values are in its own JSON, and nowhere else.
+	var theirs []string
+	for _, d := range loadDeployments(t, caseDir) {
+		if d.file == other {
+			theirs = d.values
+		}
+	}
+	if len(theirs) < 8 {
+		t.Fatalf("too few values to scan for: %v", theirs)
+	}
+	for _, v := range theirs {
+		if !strings.Contains(with[otherJSON], v) {
+			t.Errorf("its own JSON lacks %q", v)
+		}
+	}
+	for p, c := range with {
+		if p == otherJSON {
+			continue
+		}
+		for _, v := range theirs {
+			if strings.Contains(c, v) || strings.Contains(p, v) {
+				t.Errorf("%s holds %q, which only %s may", p, v, otherJSON)
+			}
+		}
+	}
+	// And the repository's own JSON holds none of the other's.
+	if strings.Contains(with[ownJSON], "someone") || strings.Contains(with[ownJSON], "333333333333") {
+		t.Errorf("%s holds the other deployment's data:\n%s", ownJSON, with[ownJSON])
 	}
 }

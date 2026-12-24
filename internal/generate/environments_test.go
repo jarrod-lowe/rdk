@@ -13,7 +13,7 @@ import (
 
 func envDef(name, typ string) parse.Definition {
 	return parse.Definition{Kind: "environment", Name: name, File: name + ".yaml", Attrs: map[string]any{
-		"name": name, "description": name, "type": typ, "account": "123456789012", "region": "ap-southeast-2"}}
+		"name": name, "description": name, "type": typ, "account": "workloads-dev"}}
 }
 
 func bucketDef(name string) parse.Definition {
@@ -30,9 +30,9 @@ func namedDefs(envs ...parse.Definition) []parse.Definition {
 	return append(defs, envs...)
 }
 
-// demoConfig is a config with a repository, which environments require.
+// demoConfig is a config: the project's name and nothing else.
 func demoConfig() map[string]any {
-	return map[string]any{"name": "demo", "repository": "acme-org/demo", "repository_id": "1508062318", "repository_owner_id": "41766555"}
+	return map[string]any{"name": "demo"}
 }
 
 // rdkNames fills the names rdk asks for itself in each environment.
@@ -60,7 +60,7 @@ func tableFor(envs ...string) naming.Table {
 
 func buildFiles(t *testing.T, defs []parse.Definition, table naming.Table) map[string]string {
 	t.Helper()
-	return buildFilesFor(t, defs, deploymentsOf(defs), table)
+	return buildFilesFor(t, defs, nil, table)
 }
 
 func buildFilesFor(t *testing.T, defs []parse.Definition, deps []deployment.Deployment, table naming.Table) map[string]string {
@@ -304,7 +304,7 @@ func TestBuildRefusesAMissingName(t *testing.T) {
 	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-{account}"})
 	table.Set("dev", "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-dev-thumbnailer"})
 	// role_name and log_group_name are missing; the first in input order is reported
-	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), table, Context{ModulePath: "example.com/m"})
+	_, err := Build(defs, nil, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "internal error") || !strings.Contains(err.Error(), `"log_group_name"`) ||
 		!strings.Contains(err.Error(), `"thumbnailer"`) || !strings.Contains(err.Error(), `"dev"`) {
 		t.Fatalf("err = %v", err)
@@ -335,35 +335,14 @@ func TestBootstrapIsWrittenOnlyForEnvironments(t *testing.T) {
 		t.Error("bootstrap written with no environment")
 	}
 	files := buildFiles(t, namedDefs(envDef("dev", "development")), tableFor("dev"))
-	// Named by account name (the temporary adapter's names are the numbers),
-	// with no parameter files: the deployment's JSON holds them.
-	if !has(files) || files["rdk-managed/bootstrap/123456789012/bootstrap.sh"] == "" {
+	// Named by account name, with no parameter files: the deployment's JSON
+	// holds them.
+	if !has(files) || files["rdk-managed/bootstrap/workloads-dev/bootstrap.sh"] == "" {
 		t.Error("no bootstrap for an environment")
 	}
 	for p := range files {
 		if strings.Contains(p, "/parameters/") {
 			t.Errorf("a parameters file, %s: the parameters are in the deployment's JSON", p)
 		}
-	}
-}
-
-// apply reports a missing repository as a diagnostic first; Build still must
-// not write a trust policy that names nobody.
-func TestBuildRefusesBootstrapWithoutARepository(t *testing.T) {
-	defs := namedDefs(envDef("dev", "development"))
-	defs[0].Attrs = map[string]any{"name": "demo"}
-	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
-	if err == nil || !strings.Contains(err.Error(), "repository") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-// Nor one that cannot name GitHub's immutable subject.
-func TestBuildRefusesBootstrapWithoutTheRepositoryIDs(t *testing.T) {
-	defs := namedDefs(envDef("dev", "development"))
-	defs[0].Attrs = map[string]any{"name": "demo", "repository": "acme-org/demo"}
-	_, err := Build(defs, deploymentsOf(defs), resolved(t, defs), tableFor("dev"), Context{ModulePath: "example.com/m"})
-	if err == nil || !strings.Contains(err.Error(), "repository id") {
-		t.Fatalf("err = %v", err)
 	}
 }

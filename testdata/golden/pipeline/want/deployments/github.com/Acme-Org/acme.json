@@ -1,6 +1,6 @@
 {
   "account_stacks": {
-    "111111111111": {
+    "workloads-dev": {
       "ap-southeast-2": {
         "with_oidc_provider": {
           "CreateOIDCProvider": "true",
@@ -12,7 +12,7 @@
         }
       }
     },
-    "222222222222": {
+    "workloads-prod": {
       "us-east-1": {
         "with_oidc_provider": {
           "CreateOIDCProvider": "true",
@@ -26,13 +26,13 @@
     }
   },
   "accounts": {
-    "111111111111": "111111111111",
-    "222222222222": "222222222222"
+    "workloads-dev": "111111111111",
+    "workloads-prod": "222222222222"
   },
   "environments": {
     "dev": {
       "account": "111111111111",
-      "account_name": "111111111111",
+      "account_name": "workloads-dev",
       "apply_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-apply",
       "plan_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-plan",
       "region": "ap-southeast-2",
@@ -52,7 +52,7 @@
     },
     "prod": {
       "account": "222222222222",
-      "account_name": "222222222222",
+      "account_name": "workloads-prod",
       "apply_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
       "plan_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
       "region": "us-east-1",
@@ -74,7 +74,7 @@
     },
     "stage": {
       "account": "111111111111",
-      "account_name": "111111111111",
+      "account_name": "workloads-dev",
       "apply_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-apply",
       "plan_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-plan",
       "region": "ap-southeast-2",

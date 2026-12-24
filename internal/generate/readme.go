@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
-	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -127,17 +126,24 @@ func codeSpan(s string) string {
 }
 
 // environmentsSection is the README's "Environments" section: each declared
-// environment, sorted by name, with what it deploys to. With none, one line
-// says so and shows how to add one. Account ids are identifiers, not secrets,
-// and are already in the committed variables files.
+// environment, sorted by name, with its type and the name of its account. The
+// account's number and the region are each deployment's own, in its deployment
+// file and its JSON, so they are not here. With none, one line says so and shows
+// how to add one.
 func environmentsSection(defs []parse.Definition, envs []naming.Environment) string {
 	var b strings.Builder
 	b.WriteString("\n## Environments\n")
 	if len(envs) == 0 {
 		b.WriteString("\nNo environment is defined. Add one as `rdk/<name>.yaml`, for example:\n\n")
-		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: \"123456789012\"\nregion: ap-southeast-2\n```\n")
+		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: workloads-dev\n```\n")
+		b.WriteString("\nThen say which AWS account `workloads-dev` is, and the environment's region, in a deployment file,\n")
+		b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`:\n\n")
+		b.WriteString("```yaml\ngithub:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\naws:\n  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n```\n")
 		return b.String()
 	}
+	b.WriteString("\nEach deployment of these definitions says which AWS account every account name is,\n")
+	b.WriteString("and each environment's region and reviewers, in its own file under\n")
+	b.WriteString("`rdk/deployments/`; they are not listed here.\n")
 	description := map[string]string{}
 	for _, d := range defs {
 		if d.Kind == "environment" {
@@ -145,8 +151,8 @@ func environmentsSection(defs []parse.Definition, envs []naming.Environment) str
 		}
 	}
 	for _, e := range envs {
-		b.WriteString(fmt.Sprintf("\n### %s\n\n- Type: %s\n- Account: %s\n- Region: %s\n- Description: %s\n",
-			e.Name, e.Type, codeSpan(e.Account), codeSpan(e.Region), escapeNewlines(escapeMarkdown(description[e.Name]))))
+		b.WriteString(fmt.Sprintf("\n### %s\n\n- Type: %s\n- Account name: %s\n- Description: %s\n",
+			e.Name, e.Type, codeSpan(e.Account), escapeNewlines(escapeMarkdown(description[e.Name]))))
 	}
 	return b.String()
 }
@@ -202,15 +208,14 @@ func placeholderIn(resources map[string]bool, envs []naming.Environment, names n
 // bootstrapSection tells the reader that each account needs preparing before
 // anything deploys to it, and where the script is. Empty when there are no
 // environments, since no bootstrap is written then.
-func bootstrapSection(envs []naming.Environment, deps []deployment.Deployment) string {
+func bootstrapSection(envs []naming.Environment) string {
 	if len(envs) == 0 {
 		return ""
 	}
 	// The directories are named by account name.
 	accounts := map[string]bool{}
 	for _, e := range envs {
-		data, _ := deployed(deps, e.Name)
-		accounts[data.AccountName] = true
+		accounts[e.Account] = true
 	}
 	var b strings.Builder
 	b.WriteString("\n## Bootstrap\n\n")
@@ -307,10 +312,11 @@ func githubSection(envs []naming.Environment) string {
 	b.WriteString("`org/team`s, resolved to GitHub's ids. It sets\n")
 	b.WriteString("\"prevent self-review\" off, so a repository with a single owner can list that\n")
 	b.WriteString("owner as its reviewer. It only ever sets reviewers: an environment with none in\n")
-	b.WriteString("its definition is sent none, because on a plan without required reviewers GitHub\n")
-	b.WriteString("refuses any request that mentions them, so a reviewer removed from a definition\n")
-	b.WriteString("must be removed in GitHub by hand. It never deletes an environment or a branch\n")
-	b.WriteString("policy: any other policies it finds are listed as a note when it runs and left\n")
+	b.WriteString("its deployment file is sent none, because on a plan without required\n")
+	b.WriteString("reviewers GitHub refuses any request that mentions them, so a reviewer removed\n")
+	b.WriteString("from a deployment file must be removed in GitHub by hand. It never deletes an\n")
+	b.WriteString("environment or a branch policy: any other policies it finds are listed as a\n")
+	b.WriteString("note when it runs and left\n")
 	b.WriteString("alone, and they also allow deployments, so \"only from `main`\" holds only\n")
 	b.WriteString("while there are none.\n")
 	b.WriteString("It does not set a wait timer, and one set by hand is kept\n")
@@ -318,16 +324,18 @@ func githubSection(envs []naming.Environment) string {
 	b.WriteString("An administrator of the repository runs it, with the GitHub CLI (`gh`)\n")
 	b.WriteString("signed in as themselves, from a clone of the repository: before the first\n")
 	b.WriteString("merge to `main`, and again after adding an environment or changing reviewers.\n")
-	b.WriteString("It refuses to run in any other repository than the one in `rdk/config.yaml`,\n")
-	b.WriteString("and names any reviewer GitHub does not know.\n\n")
+	b.WriteString("It uses the deployment file of the repository `gh` says it is in (the\n")
+	b.WriteString("reviewers come from its JSON), refuses a repository that has none or whose ids GitHub\n")
+	b.WriteString("contradicts, and names any reviewer GitHub does not know.\n\n")
 	b.WriteString("Without it, GitHub creates an unprotected environment the first time a job\n")
 	b.WriteString("names one, and the pipeline's production check refuses to apply when the\n")
-	b.WriteString("definition lists reviewers and GitHub's environment has none.\n\n")
+	b.WriteString("deployment file lists reviewers and GitHub's environment has none.\n\n")
 	b.WriteString("On a private repository GitHub offers required reviewers only on its\n")
 	b.WriteString("Enterprise plan (Free, Pro and Team: public repositories only). The script\n")
 	b.WriteString("stops, and says what it probably is, if GitHub refuses: make the repository\n")
-	b.WriteString("public, upgrade, or remove `reviewers` from the production definition and\n")
-	b.WriteString("accept rdk's warning that production then needs no one's approval.\n")
+	b.WriteString("public, upgrade, or remove `reviewers` from the production environment in\n")
+	b.WriteString("your deployment file and accept rdk's warning that production then needs no\n")
+	b.WriteString("one's approval.\n")
 	return b.String()
 }
 
@@ -399,10 +407,11 @@ func pipelineSection(envs []naming.Environment) string {
 	b.WriteString("are skipped with a notice.\n\n")
 	b.WriteString("A production environment's reviewers are set in GitHub, not in the workflow, so\n")
 	b.WriteString("the apply fails before taking any credentials if GitHub's environment lacks the\n")
-	b.WriteString("required reviewers its definition lists. A repository with one owner lists\n")
+	b.WriteString("required reviewers its deployment file lists. A repository with one owner lists\n")
 	b.WriteString("that owner, who may approve their own deployment (rdk leaves GitHub's\n")
 	b.WriteString("\"prevent self-review\" off). On private repositories GitHub offers required\n")
 	b.WriteString("reviewers only on its Enterprise plan: otherwise make the repository public,\n")
-	b.WriteString("or remove `reviewers` from the production definition.\n")
+	b.WriteString("or remove `reviewers` from the production environment in your deployment\n")
+	b.WriteString("file.\n")
 	return b.String()
 }

@@ -16,6 +16,19 @@ kind: environment
 name: dev
 description: Development
 type: development
-account: "123456789012"
-region: ap-southeast-2
+account: workloads-dev
+```
+
+Then say which AWS account `workloads-dev` is, and the environment's region, in a deployment file,
+`rdk/deployments/<host>/<owner>/<repo>.yaml`:
+
+```yaml
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "123456789012"
+environments:
+  dev: {region: ap-southeast-2}
 ```

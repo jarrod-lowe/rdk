@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
-	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -24,8 +22,7 @@ import (
 // known region. The region is the deployment's data, so each environment gets a
 // region of its own, which no other environment shares: a name that depends on
 // the region is never found clashing here, only against a deployment's real
-// regions (NameClashes). Until Task 9 of the deployment-data plan the account
-// is still whatever the definition's account field holds.
+// regions (NameClashes).
 func environments(defs []parse.Definition) []naming.Environment {
 	var out []naming.Environment
 	for _, d := range defs {
@@ -46,116 +43,73 @@ func noEnvironments() diag.Diagnostic {
 		Code:    diag.CodeNoEnvironments,
 		File:    DefsDir,
 		Summary: "no environment is defined, so no physical names or variables files are generated and nothing can be deployed yet",
-		Hint:    "add a definition such as rdk/dev.yaml with kind: environment, name, description, type, account and region",
+		Hint:    "add a definition such as rdk/dev.yaml with kind: environment, name, description, type and account (an account name), and give that account's number and the environment's region in a deployment file under rdk/deployments/",
 	}
 }
 
 // maxBucketNameLen is S3's limit on a bucket name.
 const maxBucketNameLen = 63
 
-// diagFile is how a diagnostic names a file that holds deployment data. A
-// definition is named relative to rdk/, as every diagnostic about one is; a
-// deployment file keeps its full repository-relative path.
-func diagFile(file string) string {
-	if strings.HasPrefix(file, deployment.DefaultDir+"/") {
-		return file
-	}
-	return strings.TrimPrefix(file, DefsDir+"/")
-}
-
-// deploymentFromDefinitions is the temporary adapter that builds the one
-// deployment today's fields describe: the config's repository, ids and state
-// settings, and each environment definition's account, region and reviewers,
-// at github.com/<repository>. Each account number stands as its own account
-// name. With no config there is no deployment. Task 9 of the deployment-data
-// plan deletes it, when the data lives in rdk/deployments/ files and the old
-// fields are removed.
-func deploymentFromDefinitions(defs []parse.Definition) []deployment.Deployment {
-	var cfg *parse.Definition
-	for i, d := range defs {
-		if d.Kind == "config" {
-			cfg = &defs[i]
-		}
-	}
-	if cfg == nil {
-		return nil
-	}
-	owner, name, _ := strings.Cut(config.Repository(cfg.Attrs), "/")
-	dep := deployment.Deployment{
-		Path:         deployment.Path{Host: "github.com", Owner: owner, Name: name},
-		File:         path.Join(DefsDir, cfg.File),
-		RepositoryID: config.RepositoryID(cfg.Attrs),
-		OwnerID:      config.RepositoryOwnerID(cfg.Attrs),
-		StatePrefix:  config.StatePrefix(cfg.Attrs),
-		StateProfile: config.StateProfile(cfg.Attrs),
-		Accounts:     map[string]string{},
-		Environments: map[string]deployment.DeployedEnvironment{},
-	}
+// resolveDeployments checks every loaded deployment file against the
+// definitions (each on its own) and against one another (an account number
+// belongs to one deployment), and resolves each into the Deployment the
+// generators read. A file with a problem still resolves to what it does have,
+// so the checks that follow can run and report with it, and the problems are
+// returned as errors the caller must stop on. The deployments are in file
+// order, and the diagnostics sorted, whatever the order of files.
+func resolveDeployments(defs []parse.Definition, files []deployment.File) ([]deployment.Deployment, []diag.Diagnostic) {
+	var view deployment.View
+	accountOf := map[string]string{} // environment name -> account name
 	for _, d := range defs {
-		if d.Kind != "environment" {
-			continue
-		}
-		env := environment.FromAttrs(d.Attrs)
-		reviewers := slices.Clone(environment.Reviewers(d.Attrs))
-		if reviewers == nil {
-			reviewers = []string{}
-		}
-		dep.Accounts[env.Account] = env.Account
-		dep.Environments[env.Name] = deployment.DeployedEnvironment{
-			AccountName: env.Account, Account: env.Account, Region: env.Region,
-			Reviewers: reviewers, File: path.Join(DefsDir, d.File),
+		if d.Kind == "environment" {
+			e := environment.FromAttrs(d.Attrs)
+			view.Environments = append(view.Environments, deployment.ViewEnvironment{Name: e.Name, Account: e.Account})
+			accountOf[e.Name] = e.Account
 		}
 	}
-	return []deployment.Deployment{dep}
+	files = slices.Clone(files)
+	slices.SortFunc(files, func(a, b deployment.File) int { return strings.Compare(a.File, b.File) })
+	var ds []diag.Diagnostic
+	var deps []deployment.Deployment
+	for _, f := range files {
+		ds = append(ds, deployment.Check(f, view)...)
+		dep := deployment.Deployment{
+			Path: f.Path, File: f.File, RepositoryID: f.RepositoryID, OwnerID: f.OwnerID,
+			StatePrefix: f.StatePrefix, StateProfile: f.StateProfile,
+			Accounts: maps.Clone(f.Accounts), Environments: map[string]deployment.DeployedEnvironment{},
+		}
+		for name, e := range f.Environments {
+			acct, defined := accountOf[name]
+			number, hasNumber := f.Accounts[acct]
+			if !defined || !hasNumber {
+				continue // Check has said so
+			}
+			dep.Environments[name] = deployment.DeployedEnvironment{
+				AccountName: acct, Account: number, Region: e.Region, Reviewers: slices.Clone(e.Reviewers), File: f.File,
+			}
+		}
+		deps = append(deps, dep)
+	}
+	ds = append(ds, deployment.CheckAcross(files)...)
+	slices.SortFunc(ds, func(a, b diag.Diagnostic) int {
+		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field), strings.Compare(a.Code, b.Code), strings.Compare(a.Summary, b.Summary))
+	})
+	return deps, ds
 }
 
 // checkDeployment reports what the deployment settings need of the
-// definitions together, which no single definition can know: a repository once
-// an environment exists (the config's own fields, until they move), and, for
-// each deployment, a state bucket name that fits in every environment's region
-// and a production environment nobody has to approve. The result is sorted by
-// file, field and code, so it does not depend on the order definitions or
-// deployments were read in (DD-1).
+// definitions together, which no single file can know: for each deployment, a
+// state bucket name that fits in every environment's region and a production
+// environment nobody has to approve. The result is sorted by file, field and
+// code, so it does not depend on the order definitions or deployments were read
+// in (DD-1).
 func checkDeployment(defs []parse.Definition, deps []deployment.Deployment) []diag.Diagnostic {
 	var ds []diag.Diagnostic
-	var cfg *parse.Definition
 	types := map[string]string{}
-	for i, d := range defs {
-		switch d.Kind {
-		case "config":
-			cfg = &defs[i]
-		case "environment":
+	for _, d := range defs {
+		if d.Kind == "environment" {
 			types[d.Name] = environment.FromAttrs(d.Attrs).Type
 		}
-	}
-	if cfg == nil || len(types) == 0 {
-		return nil
-	}
-	if config.Repository(cfg.Attrs) == "" {
-		ds = append(ds, diag.Diagnostic{
-			Code:    diag.CodeRepositoryMissing,
-			File:    cfg.File,
-			Field:   "repository",
-			Summary: "an environment is defined, so the deployment roles need to know which GitHub repository deploys it, but this config has no repository",
-			Hint:    "add repository: <owner>/<name>, for example repository: acme-org/acme",
-		})
-	}
-	var missingIDs []string
-	if config.RepositoryID(cfg.Attrs) == "" {
-		missingIDs = append(missingIDs, "repository_id")
-	}
-	if config.RepositoryOwnerID(cfg.Attrs) == "" {
-		missingIDs = append(missingIDs, "repository_owner_id")
-	}
-	if len(missingIDs) > 0 {
-		repo := cmp.Or(config.Repository(cfg.Attrs), "<owner>/<name>")
-		ds = append(ds, diag.Diagnostic{
-			Code:    diag.CodeRepositoryIDsMissing,
-			File:    cfg.File,
-			Field:   missingIDs[0],
-			Summary: fmt.Sprintf("an environment is defined, and GitHub's immutable OIDC subjects name the repository and its owner by numeric id, so the deployment roles need repository_id and repository_owner_id, but this config has no %s", strings.Join(missingIDs, " and ")),
-			Hint:    fmt.Sprintf("look them up with: gh api repos/%s --jq '.id, .owner.id' (the first is repository_id, the second repository_owner_id), and write both in quotes", repo),
-		})
 	}
 	for _, dep := range deps {
 		ds = append(ds, checkOneDeployment(dep, types)...)
@@ -174,15 +128,15 @@ func checkOneDeployment(dep deployment.Deployment, types map[string]string) []di
 	var ds []diag.Diagnostic
 	names := slices.Sorted(maps.Keys(dep.Environments))
 	prefix := dep.StatePrefix
-	file := diagFile(dep.File)
+	file := dep.File
 	for _, r := range bootstrap.ReservedBucketPrefixes {
 		if strings.HasPrefix(prefix, r) && len(names) > 0 {
 			ds = append(ds, diag.Diagnostic{
 				Code:    diag.CodeStatePrefixReserved,
 				File:    file,
-				Field:   "state.prefix",
+				Field:   "aws.state_prefix",
 				Summary: fmt.Sprintf("the state prefix %q starts with %q, which S3 reserves, so no state bucket can be named with it", prefix, r),
-				Hint:    "choose a state.prefix that does not start with xn--, sthree- or amzn-s3-demo-",
+				Hint:    "choose an aws.state_prefix that does not start with xn--, sthree- or amzn-s3-demo-",
 			})
 		}
 	}
@@ -225,46 +179,35 @@ func checkOneDeployment(dep deployment.Deployment, types map[string]string) []di
 		ds = append(ds, diag.Diagnostic{
 			Code:    diag.CodeStatePrefixTooLong,
 			File:    file,
-			Field:   "state.prefix",
+			Field:   "aws.state_prefix",
 			Summary: fmt.Sprintf("the state bucket name %s-<account>-<region>-an would be %d characters for %s %s in %s, over the limit of %d; the prefix may have at most %d characters there (it has %d)", prefix, len(name), noun, strings.Join(quoted, ", "), b.region, maxBucketNameLen, room, len(prefix)),
-			Hint:    fmt.Sprintf("shorten state.prefix to %d characters or fewer", room),
+			Hint:    fmt.Sprintf("shorten aws.state_prefix to %d characters or fewer", room),
 		})
 	}
 	for _, n := range names {
 		if env := dep.Environments[n]; types[n] == "production" && len(env.Reviewers) == 0 {
 			ds = append(ds, diag.Diagnostic{
 				Code:    diag.CodeProductionUnreviewed,
-				File:    diagFile(env.File),
-				Field:   "reviewers",
+				File:    env.File,
+				Field:   "environments." + n + ".reviewers",
 				Summary: fmt.Sprintf("production environment %q lists no reviewers, so nothing but the branch rule stands between a merge and a deployment to it", n),
-				Hint:    "add reviewers: [<user or org/team>], or accept that merging deploys",
+				Hint:    fmt.Sprintf("add reviewers: [<user or org/team>] to environments.%s in this deployment file, or accept that merging deploys", n),
 			})
 		}
 	}
 	return ds
 }
 
-// originWarning compares the config's repository with the GitHub repository
-// the origin remote names. IAM compares the trust policy's repository exactly
-// and GitHub's remotes are case-insensitive, so any difference is worth saying,
-// and a difference of capitalisation alone is said to be one. It says nothing
-// when there is no origin, when origin is not on github.com, or when no
-// environment exists (no roles are generated). The remote URL is not echoed.
-func originWarning(defs []parse.Definition, origin func() (string, bool)) []diag.Diagnostic {
-	if origin == nil {
-		return nil
-	}
-	var cfg *parse.Definition
-	envs := 0
-	for i, d := range defs {
-		switch d.Kind {
-		case "config":
-			cfg = &defs[i]
-		case "environment":
-			envs++
-		}
-	}
-	if cfg == nil || envs == 0 {
+// originWarning compares the deployment files with the GitHub repository the
+// origin remote names. A repository that origin names and no file is for means
+// the pipeline in that repository would fail for want of its file; a file whose
+// path matches only in capitalisation is not found, because the roles' trust
+// policies and the pipeline's selection compare the path exactly, and it is
+// said so. It says nothing when there is no origin, when origin is not on
+// github.com, or when no environment is defined (no roles are generated). The
+// remote URL, which may hold credentials, is never echoed.
+func originWarning(files []deployment.File, environments int, origin func() (string, bool)) []diag.Diagnostic {
+	if origin == nil || environments == 0 {
 		return nil
 	}
 	raw, ok := origin()
@@ -272,21 +215,31 @@ func originWarning(defs []parse.Definition, origin func() (string, bool)) []diag
 		return nil
 	}
 	remote, ok := gitremote.Repository(raw)
-	configured := config.Repository(cfg.Attrs)
-	if !ok || configured == "" || remote == configured {
+	if !ok {
 		return nil
 	}
-	summary := fmt.Sprintf("%s/%s says repository: %s, but origin is %s; the deploy roles will trust %s", DefsDir, cfg.File, configured, remote, configured)
-	hint := "if origin is right, change repository in rdk/config.yaml; if the config is right, nothing needs doing"
-	if strings.EqualFold(remote, configured) {
-		summary += "; they differ only in capitalisation"
-		hint = "the trust policy must use GitHub's exact capitalisation, because IAM compares it exactly: set repository to the repository's name as GitHub shows it"
+	want := deployment.Path{Host: remote.Host, Owner: remote.Owner, Name: remote.Name}
+	var folded *deployment.File
+	for i, f := range files {
+		if f.Path == want {
+			return nil
+		}
+		if strings.EqualFold(f.Path.String(), want.String()) && folded == nil {
+			folded = &files[i]
+		}
+	}
+	if folded != nil {
+		return []diag.Diagnostic{{
+			Code:    diag.CodeDeploymentMissingForOrigin,
+			File:    folded.File,
+			Summary: fmt.Sprintf("origin is %s, but the only deployment file for it is %s, which differs only in capitalisation; the roles' trust policies and the pipeline's choice of file compare the path exactly, so it would not be found", want, folded.File),
+			Hint:    fmt.Sprintf("rename it to %s/%s.yaml, with the repository's name exactly as GitHub shows it", deployment.DefaultDir, want),
+		}}
 	}
 	return []diag.Diagnostic{{
-		Code:    diag.CodeRepositoryDiffersFromOrigin,
-		File:    cfg.File,
-		Field:   "repository",
-		Summary: summary,
-		Hint:    hint,
+		Code:    diag.CodeDeploymentMissingForOrigin,
+		File:    deployment.DefaultDir,
+		Summary: fmt.Sprintf("origin is %s, but there is no deployment file for it, so the pipeline in that repository would fail: expected %s/%s.yaml", want, deployment.DefaultDir, want),
+		Hint:    "add it (rdk init writes it for origin), or ignore this if this checkout is of another repository's copy",
 	}}
 }

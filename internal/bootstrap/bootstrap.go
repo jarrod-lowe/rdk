@@ -68,7 +68,13 @@ type Environment struct {
 }
 
 // Spec is everything Add needs, as plain values, so the package depends on no
-// definition type.
+// definition type. Add writes files that are the same for every deployment
+// (they hold no data of one), so it needs only the project, the profile and the
+// environments with their account names and the names the policy gave them.
+// The deployment's own values (Repository to StatePrefix, and each
+// environment's Account and Region) feed the stack parameters that go into the
+// deployment's JSON, through RolesParametersMap and AccountParametersMap;
+// CheckDeployment says whether they are fit to.
 type Spec struct {
 	Project    string
 	Repository string // owner/name, in GitHub's capitalisation
@@ -131,20 +137,29 @@ func renderAccount(prof profile) (string, error) {
 	return out.String(), nil
 }
 
-// check reports why spec cannot be rendered, and returns the profile it asks
-// for. These are all things rdk checks earlier (apply reports a missing
-// repository as a diagnostic); here they stop a template that would trust
-// nobody, or everybody, from being written.
-func check(spec Spec) (profile, error) {
+// CheckDeployment reports why the deployment's values in spec cannot make the
+// stacks' parameters: these are all things rdk checks earlier (the deployment
+// file's schema requires the ids, and its path gives the repository), and here
+// they stop a roles stack that would trust nobody, or everybody, from being
+// described.
+func CheckDeployment(spec Spec) error {
 	switch {
-	case spec.Project == "":
-		return profile{}, errors.New("bootstrap: no project name")
 	case spec.Repository == "":
-		return profile{}, errors.New("bootstrap: no repository, so the roles' trust policies cannot name one")
+		return errors.New("bootstrap: no repository, so the roles' trust policies cannot name one")
 	case spec.RepositoryID == "" || spec.RepositoryOwnerID == "":
-		return profile{}, errors.New("bootstrap: no repository id or owner id, so the roles' trust policies cannot name GitHub's immutable subject")
+		return errors.New("bootstrap: no repository id or owner id, so the roles' trust policies cannot name GitHub's immutable subject")
 	case spec.StatePrefix == "":
-		return profile{}, errors.New("bootstrap: no state prefix")
+		return errors.New("bootstrap: no state prefix")
+	}
+	return nil
+}
+
+// check reports why spec cannot be rendered, and returns the profile it asks
+// for. These are all things rdk checks earlier; here they stop a template that
+// would be written for nobody from being written.
+func check(spec Spec) (profile, error) {
+	if spec.Project == "" {
+		return profile{}, errors.New("bootstrap: no project name")
 	}
 	prof, ok := latest(spec.Profile)
 	if !ok {
@@ -213,9 +228,11 @@ func parametersMap(ps []parameter) map[string]string {
 }
 
 // accountNamePattern is what an account name must look like to name a
-// directory and be a word in the script: rdk's resource-name rule, or the
-// digits the temporary adapter stands in as a name.
-var accountNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+// directory and be a word in the script: rdk's resource-name rule (the
+// environment's account field is an identifier). The generated scripts' own
+// checks of the names they read are the same shape or wider, which cannot let
+// through a name this refuses to write.
+var accountNamePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 
 // account is the environments of one account name.
 type account struct {

@@ -4,7 +4,9 @@
 // definitions, which say what exists. Each file is
 // rdk/deployments/<host>/<owner>/<repo>.yaml, and its path is the repository's
 // identity. This package owns the path rules, the schema, loading, and the
-// checks of one file against the definitions. Nothing in rdk reads it yet.
+// checks of one file against the definitions. rdk apply loads every file, checks
+// each on its own and all of them together (CheckAcross), and generates one JSON
+// file for each (Output).
 package deployment
 
 // DefaultDir is the deployments directory, relative to the repository root.

@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/ghrepo"
 )
 
 // GitHubHost is the only host supported so far. A GitHub Enterprise Server's
@@ -24,7 +24,7 @@ const maxHostLen = 253
 
 // ParsePath reads rel, a file's path under the deployments directory:
 // <host>/<owner>/<repo>.yaml, the host lowercase DNS labels, the owner and
-// name by GitHub's rules (those of config's repository), and exactly one owner
+// name by GitHub's rules (those of ghrepo), and exactly one owner
 // level for a GitHub host. A host other than github.com is
 // deployment-host-unsupported; anything else that does not fit is
 // deployment-path-bad. Diagnostics name rel as the file; Load makes it
@@ -62,7 +62,7 @@ func ParsePath(rel string) (Path, error) {
 		return Path{}, bad("the file must end in .yaml, not another extension")
 	}
 	owner := segs[1]
-	if !config.ValidRepository(owner + "/" + name) {
+	if !ghrepo.ValidRepository(owner + "/" + name) {
 		return Path{}, bad(fmt.Sprintf("%s/%s is not a GitHub owner and repository name", owner, name))
 	}
 	return Path{Host: host, Owner: owner, Name: name}, nil

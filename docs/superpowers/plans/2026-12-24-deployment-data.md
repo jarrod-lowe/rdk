@@ -688,27 +688,27 @@ Golden changes: `bootstrap/github.sh`.
 
 ## Task 9: Deployment files replace the old fields (security)
 
-- [ ] **Step 1:** Read `parse.parseDir` (`dir-in-defs`), `config` and
+- [x] **Step 1:** Read `parse.parseDir` (`dir-in-defs`), `config` and
       `environment` schemas, `apply.checkDeployment` and `originWarning`,
       `gitremote.Repository`, the init seed and `renderSeedConfig`, and every
       golden case's `rdk/`.
-- [ ] **Step 2:** `parse.Dir` skips `rdk/deployments/` (only that name);
+- [x] **Step 2:** `parse.Dir` skips `rdk/deployments/` (only that name);
       `rdk apply` loads and checks every deployment file (Task 1), runs
       `deployment.CheckAcross` over all of them (Task 1b), and builds the
       deployments from them; the adapter is deleted.
-- [ ] **Step 3:** `config` loses `repository`, `repository_id`,
+- [x] **Step 3:** `config` loses `repository`, `repository_id`,
       `repository_owner_id` and `state`; `environment` loses `region` and
       `reviewers`, and `account` becomes an account name (resource-name rule).
       Each old field, and an `account` that is 12 digits, gives `field-moved`,
       naming its new home in `rdk/deployments/<host>/<owner>/<repo>.yaml`.
       `repository-missing`, `repository-ids-missing` and
       `repository-differs-from-origin` are retired.
-- [ ] **Step 4:** `gitremote` returns host, owner and name. `rdk apply` warns
+- [x] **Step 4:** `gitremote` returns host, owner and name. `rdk apply` warns
       `deployment-missing-for-origin` when `origin` is a recognised repository
       with no file, and says when a file matches only by case.
-- [ ] **Step 5:** The init seed loses its repository lines (writing the
+- [x] **Step 5:** The init seed loses its repository lines (writing the
       deployment file is Task 11).
-- [ ] **Step 6:** Golden files: each case with environments gets
+- [x] **Step 6:** Golden files: each case with environments gets
       `rdk/deployments/github.com/Acme-Org/acme.yaml` and account names
       (`workloads-dev`, `workloads-prod`). `pipeline` also gets a fork-style
       second file, `rdk/deployments/github.com/someone/acme.yaml`, with other
@@ -716,18 +716,70 @@ Golden changes: `bootstrap/github.sh`.
       changes nothing outside
       `rdk-managed/deployments/github.com/someone/acme.json`, and that no
       generated file except that one holds any of its values.
-- [ ] **Step 7:** Tests: each moved field's error; a 12-digit `account`; a
+- [x] **Step 7:** Tests: each moved field's error; a 12-digit `account`; a
       definitions subdirectory other than `deployments` still fails; no
       deployment files at all generates (data-free) with no error; order
       independence over files; the origin warning cases.
-- [ ] **Step 8:** gates; commit
+- [x] **Step 8:** gates; commit
       `feat(apply)!: deployment data moves to rdk/deployments`.
 - [ ] **Step 9:** Opus review (security: the trust policy inputs now come only
       from the deployment file and its path).
 
-Golden changes: every case with environments (`rdk/` inputs, account-name
-directories, the JSON's account names); `basic`, `lambda`, `connections` and
-`consumer-first` unchanged.
+Done notes: `rdk apply` loads every deployment file (`deployment.Load`), runs
+`Check` for each against the definitions' view, then `CheckAcross`, builds one
+`Deployment` per file (sorted by path) and runs the per-deployment state-prefix
+and production-unreviewed checks and `NameClashes`; `generate.Build` writes one
+JSON per deployment and every other file is definition-only (account name from
+the definition; `bootstrapSpec` has no repository or ids; the first
+`deployment.Output` calls `bootstrap.CheckDeployment`: repository, ids, prefix).
+The adapter `deploymentFromDefinitions`, `diagFile`'s `rdk/` trim and the
+test-only copies (`deploymentsOf` in `internal/generate` and the root
+`order_test.go`) are gone. Moved fields are a `schema.Kind.Moved` hook, run
+before field validation, so all of them are reported at once with code
+`field-moved`; `repository` names its exact new path when its value is a valid
+owner/name, and a number (never echoed) or 12-digit string in `account` is moved.
+`parse.Dir` skips only a directory named `deployments`. A new leaf package
+`internal/ghrepo` holds the GitHub shapes (`ValidRepository`, `ValidID`, id and
+repository patterns) because `config` cannot import `deployment`
+(deployment, parse, kind, config). `gitremote.Repository` returns a `Remote`
+(`Host`, `Owner`, `Name`; only github.com is recognised). Origin warning
+`deployment-missing-for-origin` (a warning): no file for origin, or a case-only
+match; silent without an origin, off github.com, or with no environments (the
+old "no environments" silence is kept). The same account number in two files is
+`deployment-account-shared` (Task 1b), now live. Retired and removed from
+`diag` and `docs/errors.md`: `repository-missing`, `repository-ids-missing`,
+`repository-differs-from-origin` (the docs say they stay taken). New:
+`field-moved`, `deployment-missing-for-origin`. `rdk init` seeds no repository,
+ids or state (`Result.Repository`, `IDsSeeded`, `IDsMissing` are gone, and the
+`Options.LookupIDs` field stays unused for Task 11's init). With no deployment
+file, apply still generates all the data-free output and writes no JSON.
+`dataStillInTree` is now empty: after this task only
+`rdk-managed/deployments/**.json` holds deployment data, and the map stays so an
+exception must be written down. The README says which AWS account and region a
+deployment file gives and shows an example deployment file when there are no
+environments; the Environments section lists the account name, not the number or
+region. `TestAnotherOwnersDeploymentFileIsInert` generates `pipeline` with and
+without `someone/acme.yaml` (other ids, `state_prefix`, accounts, regions,
+reviewers): only `rdk-managed/deployments/github.com/someone/acme.json` differs,
+and none of its values appears in any other file; and
+`TestGeneratedOutputHoldsNoDeploymentData` now scans for both deployments'
+data. Notes for later tasks: Task 10's check job can rely on `rdk apply`
+refusing a deployment that does not match the definitions; Task 11 should write
+the deployment file in `rdk init` (and use `Options.LookupIDs`); the account-name
+patterns in the scripts are wider than the Go one
+(`^[a-z]([a-z0-9-]*[a-z0-9])?$`), which is safe because the Go check runs first.
+
+Golden changes: every case with environments (`rdk/` inputs lose the old fields
+and gain `account: workloads-dev` or `workloads-prod`; new
+`rdk/deployments/github.com/Acme-Org/acme.yaml` for `bootstrap` and `pipeline`,
+`environments/rdk/deployments/github.com/acme-org/environments.yaml`, and the
+fork-style `pipeline/rdk/deployments/github.com/someone/acme.yaml`; the
+bootstrap directories become `bootstrap/workloads-dev` and `workloads-prod`; the
+JSON and `pipeline/environments.json` carry the account names, and `pipeline`
+gains `want/deployments/github.com/someone/acme.json`; the README's Environments
+and GitHub-environments text). `basic`, `lambda`, `connections` and
+`consumer-first` change only in the README's no-environments example (account
+name, and the example deployment file).
 
 ## Task 10: The check job's notice for other deployments
 

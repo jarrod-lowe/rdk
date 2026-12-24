@@ -1,0 +1,101 @@
+{
+  "account_stacks": {
+    "workloads-dev": {
+      "eu-west-1": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "someone-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "someone-state"
+        }
+      }
+    },
+    "workloads-prod": {
+      "eu-west-2": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "someone-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "someone-state"
+        }
+      }
+    }
+  },
+  "accounts": {
+    "workloads-dev": "333333333333",
+    "workloads-prod": "444444444444"
+  },
+  "environments": {
+    "dev": {
+      "account": "333333333333",
+      "account_name": "workloads-dev",
+      "apply_role_arn": "arn:aws:iam::333333333333:role/acme-dev-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::333333333333:role/acme-dev-rdk-plan",
+      "region": "eu-west-1",
+      "reviewers": [],
+      "stack_parameters": {
+        "ApplyRoleName": "acme-dev-rdk-apply",
+        "Environment": "dev",
+        "PlanRoleName": "acme-dev-rdk-plan",
+        "Project": "acme",
+        "RepositoryId": "9100000001",
+        "RepositoryName": "acme",
+        "RepositoryOwner": "someone",
+        "RepositoryOwnerId": "9200000002",
+        "StateBucket": "someone-state-333333333333-eu-west-1-an"
+      },
+      "state_bucket": "someone-state-333333333333-eu-west-1-an"
+    },
+    "prod": {
+      "account": "444444444444",
+      "account_name": "workloads-prod",
+      "apply_role_arn": "arn:aws:iam::444444444444:role/acme-prod-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::444444444444:role/acme-prod-rdk-plan",
+      "region": "eu-west-2",
+      "reviewers": [
+        "someone-else"
+      ],
+      "stack_parameters": {
+        "ApplyRoleName": "acme-prod-rdk-apply",
+        "Environment": "prod",
+        "PlanRoleName": "acme-prod-rdk-plan",
+        "Project": "acme",
+        "RepositoryId": "9100000001",
+        "RepositoryName": "acme",
+        "RepositoryOwner": "someone",
+        "RepositoryOwnerId": "9200000002",
+        "StateBucket": "someone-state-444444444444-eu-west-2-an"
+      },
+      "state_bucket": "someone-state-444444444444-eu-west-2-an"
+    },
+    "stage": {
+      "account": "333333333333",
+      "account_name": "workloads-dev",
+      "apply_role_arn": "arn:aws:iam::333333333333:role/acme-stage-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::333333333333:role/acme-stage-rdk-plan",
+      "region": "eu-west-1",
+      "reviewers": [],
+      "stack_parameters": {
+        "ApplyRoleName": "acme-stage-rdk-apply",
+        "Environment": "stage",
+        "PlanRoleName": "acme-stage-rdk-plan",
+        "Project": "acme",
+        "RepositoryId": "9100000001",
+        "RepositoryName": "acme",
+        "RepositoryOwner": "someone",
+        "RepositoryOwnerId": "9200000002",
+        "StateBucket": "someone-state-333333333333-eu-west-1-an"
+      },
+      "state_bucket": "someone-state-333333333333-eu-west-1-an"
+    }
+  },
+  "owner_id": "9200000002",
+  "repository": "someone/acme",
+  "repository_id": "9100000001",
+  "state_prefix": "someone-state",
+  "state_profile": "standard@1"
+}

@@ -1,0 +1,14 @@
+# A fork-style second deployment: another owner, other accounts, regions and
+# reviewers. It must change nothing but its own generated JSON.
+github:
+  repository_id: "9100000001"
+  owner_id: "9200000002"
+aws:
+  state_prefix: someone-state
+  accounts:
+    workloads-dev: "333333333333"
+    workloads-prod: "444444444444"
+environments:
+  dev: {region: eu-west-1}
+  stage: {region: eu-west-1}
+  prod: {region: eu-west-2, reviewers: [someone-else]}

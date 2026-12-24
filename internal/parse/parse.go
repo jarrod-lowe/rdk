@@ -57,6 +57,11 @@ type Connection struct {
 	Line     int // line of the target key in the file; 0 when unknown
 }
 
+// DeploymentsDir is the one directory of rdk/ that holds no definitions: the
+// deployment files (rdk/deployments/<host>/<owner>/<repo>.yaml), which
+// internal/deployment loads.
+const DeploymentsDir = "deployments"
+
 // Dir loads every *.yaml in dir (read through the store, sorted), validates each
 // against its kind schema, and enforces cross-file rules (unique names, exactly
 // one config). Entries rdk cannot process are errors, not clutter to step
@@ -85,6 +90,12 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 	configs := 0
 	for _, e := range entries {
 		name := e.Name
+		// The deployment files are not definitions: they say where the
+		// definitions run, and deployment.Load reads them. Only this
+		// directory, by this name, is set apart; any other is still an error.
+		if e.IsDir && name == DeploymentsDir {
+			continue
+		}
 		if e.IsDir {
 			return nil, nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeDirInDefs,

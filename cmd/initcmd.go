@@ -53,16 +53,6 @@ func (a *app) initCmd() *cobra.Command {
 			if res.ProjectNameDiffers {
 				summary += fmt.Sprintf(" (project name %q, made from the directory name: names are lowercase letters, digits and dashes)", res.ProjectName)
 			}
-			// Only the validated owner/name, never the remote URL it came from.
-			if res.Repository != "" {
-				summary += fmt.Sprintf(" (repository %s, from origin)", res.Repository)
-			}
-			switch {
-			case res.IDsSeeded:
-				summary += " (repository_id and repository_owner_id, from gh)"
-			case res.IDsMissing:
-				summary += fmt.Sprintf(" (gh could not look up GitHub's ids: fill in repository_id and repository_owner_id before you define an environment, from: gh api repos/%s --jq '.id, .owner.id')", res.Repository)
-			}
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeInitComplete,
 				Summary: summary,

@@ -1,6 +1,6 @@
 {
   "account_stacks": {
-    "123456789012": {
+    "workloads-dev": {
       "ap-southeast-2": {
         "with_oidc_provider": {
           "CreateOIDCProvider": "true",
@@ -14,12 +14,12 @@
     }
   },
   "accounts": {
-    "123456789012": "123456789012"
+    "workloads-dev": "123456789012"
   },
   "environments": {
     "dev": {
       "account": "123456789012",
-      "account_name": "123456789012",
+      "account_name": "workloads-dev",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
       "region": "ap-southeast-2",
@@ -39,7 +39,7 @@
     },
     "stage": {
       "account": "123456789012",
-      "account_name": "123456789012",
+      "account_name": "workloads-dev",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-apply",
       "plan_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-plan",
       "region": "ap-southeast-2",

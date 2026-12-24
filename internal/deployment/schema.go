@@ -1,17 +1,25 @@
 package deployment
 
 import (
-	"github.com/jarrod-lowe/rdk/internal/kind/config"
-	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/ghrepo"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// idPattern is a GitHub numeric id: digits, no leading zero (YAML would have
-// dropped it, and GitHub's ids have none).
-const idPattern = `^[1-9][0-9]{0,19}$`
+// DefaultStatePrefix is the state bucket's name prefix when the file does not
+// set one. It is the schema's default and the one place it is spelt.
+const DefaultStatePrefix = "rdk-terraform-state"
 
-// The region and reviewer rules are today's, from the environment kind. Task 9
-// of the plan removes the environment kind's copies.
+// DefaultStateProfile is the state bucket's profile when the file does not set
+// one. It is the schema's default and the one place it is spelt; standard is
+// the only profile so far.
+const DefaultStateProfile = "standard"
+
+// MaxReviewers is GitHub's limit on required reviewers per environment.
+const MaxReviewers = 6
+
+// idPattern is a GitHub numeric id: digits, no leading zero.
+const idPattern = ghrepo.IDPattern
+
 const (
 	regionPattern   = `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`
 	reviewerPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
@@ -43,10 +51,10 @@ func Schema() schema.Kind {
 				Description: "This deployment's AWS settings. Every setting has a default or may be empty, so the block can be left out.",
 				Example:     `{ state_prefix: rdk-terraform-state, accounts: { workloads-dev: "111111111111" } }`,
 				Fields: []schema.Field{
-					{Name: "state_prefix", Type: schema.IdentifierType, Default: config.DefaultStatePrefix,
+					{Name: "state_prefix", Type: schema.IdentifierType, Default: DefaultStatePrefix,
 						Description: "The start of the state bucket's name, a resource name. The bucket is <prefix>-<account>-<region>-an, which must fit in 63 characters, so a longer prefix may not fit in every region.",
 						Example:     "rdk-terraform-state"},
-					{Name: "state_profile", Type: schema.StringType, Choices: []string{config.DefaultStateProfile}, Default: config.DefaultStateProfile,
+					{Name: "state_profile", Type: schema.StringType, Choices: []string{DefaultStateProfile}, Default: DefaultStateProfile,
 						Description: "How the state bucket is configured. standard is versioned and encrypted with public access blocked, and expires old versions after 90 days; it is the only choice so far.",
 						Example:     "standard"},
 					{Name: "accounts", Type: schema.MapType,
@@ -72,7 +80,7 @@ func Schema() schema.Kind {
 							Example:     "ap-southeast-2"},
 						// The pattern is a GitHub user (alphanumerics with
 						// single hyphens) or org/team-slug.
-						{Name: "reviewers", Type: schema.ListType, Unique: true, UniqueFold: true, MaxItems: environment.MaxReviewers,
+						{Name: "reviewers", Type: schema.ListType, Unique: true, UniqueFold: true, MaxItems: MaxReviewers,
 							Item: &schema.Field{Type: schema.StringType, Required: true, RejectNumber: true,
 								Pattern:     reviewerPattern,
 								PatternHint: "a GitHub user, or an organisation and team joined by a slash",

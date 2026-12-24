@@ -95,10 +95,12 @@ type Options struct {
 	// runtime.Version() form. Injected so tests don't depend on the toolchain
 	// they happen to run under; empty means rdk's own.
 	GoVersion string
-	// LookupIDs finds GitHub's numeric ids for a repository and its owner, to
-	// seed repository_id and repository_owner_id. Nil, or an error, leaves them
-	// commented out in the config: init never fails for want of them. The cmd
-	// layer supplies the gh-backed lookup; tests supply their own.
+	// LookupIDs finds GitHub's numeric ids for a repository and its owner. The
+	// config no longer holds them (they are in the deployment file), so init
+	// does not use it yet: seeding the deployment file with them is the next
+	// step of the deployment-data plan. Nil, or an error, will leave them out:
+	// init never fails for want of them. The cmd layer supplies the gh-backed
+	// lookup; tests supply their own.
 	LookupIDs func(repository string) (repositoryID, ownerID string, err error)
 }
 
@@ -116,13 +118,6 @@ type Result struct {
 	// is set when that is not the directory's name, so the caller can say so.
 	ProjectName        string
 	ProjectNameDiffers bool
-	// Repository is the GitHub owner/name seeded into rdk/config.yaml, taken
-	// from the origin remote; empty when none was (or the config existed).
-	Repository string
-	// IDsSeeded is set when repository_id and repository_owner_id were filled
-	// in; IDsMissing when there was a repository but they could not be found,
-	// so the author must look them up (the config says how).
-	IDsSeeded, IDsMissing bool
 	// Warnings are things the user should hear about that did not stop init.
 	Warnings []diag.Diagnostic
 }
@@ -199,18 +194,7 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 			existed = existed || e.Name == "config.yaml"
 		}
 	}
-	var repository string
-	if raw, ok := gitremote.OriginURL(dir); ok {
-		repository, _ = gitremote.Repository(raw)
-	}
-	var repositoryID, ownerID string
-	if repository != "" && opts.LookupIDs != nil {
-		// A failed lookup is not an error: the ids are left commented out.
-		if r, o, err := opts.LookupIDs(repository); err == nil && config.ValidID(r) && config.ValidID(o) {
-			repositoryID, ownerID = r, o
-		}
-	}
-	content, err := renderSeedConfig(seedConfig, name, repository, repositoryID, ownerID)
+	content, err := renderSeedConfig(seedConfig, name)
 	if err != nil {
 		return res, err
 	}
@@ -219,9 +203,6 @@ func Run(store repofs.Store, dir string, opts Options) (Result, error) {
 	}
 	if !existed { // an existing config is the user's, and keeps its name
 		res.ProjectName, res.ProjectNameDiffers = name, name != filepath.Base(dir)
-		res.Repository = repository
-		res.IDsSeeded = repositoryID != ""
-		res.IDsMissing = repository != "" && repositoryID == ""
 	}
 	return res, seedGoMod(store, dir, opts, &res)
 }
@@ -401,36 +382,14 @@ func projectName(dir string) string { return schema.ResourceSlug(dir, config.Max
 // seedPlaceholder is the project name in the seed file, which init replaces.
 const seedPlaceholder = "name: my-project"
 
-// seedRepositoryPlaceholder is the commented-out repository line in the seed
-// file. With a repository, init uncomments it and fills it in; without one it
-// is left as the example it is, so the seed never holds an invalid value.
-const seedRepositoryPlaceholder = "# repository: owner/name"
-
-// The two id lines of the seed file, commented out likewise.
-const (
-	seedRepositoryIDPlaceholder      = `# repository_id: "123456789"`
-	seedRepositoryOwnerIDPlaceholder = `# repository_owner_id: "12345"`
-)
-
-// renderSeedConfig puts the project name, and the repository and its ids when
-// known, into the seed config. The ids are only ever set with a repository.
-func renderSeedConfig(template, name, repository, repositoryID, ownerID string) (string, error) {
-	for _, p := range []string{seedPlaceholder, seedRepositoryPlaceholder, seedRepositoryIDPlaceholder, seedRepositoryOwnerIDPlaceholder} {
-		if !strings.Contains(template, p) {
-			return "", diag.New(diag.Diagnostic{
-				Code:    diag.CodeInternal,
-				Summary: fmt.Sprintf("the seed config has no %q line to fill in", p),
-				Hint:    "this is an rdk bug: report it",
-			})
-		}
+// renderSeedConfig puts the project name into the seed config.
+func renderSeedConfig(template, name string) (string, error) {
+	if !strings.Contains(template, seedPlaceholder) {
+		return "", diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			Summary: fmt.Sprintf("the seed config has no %q line to fill in", seedPlaceholder),
+			Hint:    "this is an rdk bug: report it",
+		})
 	}
-	out := strings.Replace(template, seedPlaceholder, "name: "+name, 1)
-	if repository != "" {
-		out = strings.Replace(out, seedRepositoryPlaceholder, "repository: "+repository, 1)
-	}
-	if repository != "" && repositoryID != "" && ownerID != "" {
-		out = strings.Replace(out, seedRepositoryIDPlaceholder, fmt.Sprintf("repository_id: %q", repositoryID), 1)
-		out = strings.Replace(out, seedRepositoryOwnerIDPlaceholder, fmt.Sprintf("repository_owner_id: %q", ownerID), 1)
-	}
-	return out, nil
+	return strings.Replace(template, seedPlaceholder, "name: "+name, 1), nil
 }

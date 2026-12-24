@@ -3,9 +3,13 @@ package apply
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,14 +27,24 @@ const (
 
 func lambdaWith(connections string) string { return lambdaYAML + connections }
 
-// repoOf seeds a repo from rdk/<name> -> body, plus the config definition.
+// repoOf seeds a repo from rdk/<name> -> body, plus the config definition and,
+// when the files define environments and give no deployment file of their own,
+// a deployment file for acme-org/demo that supplies each environment's
+// account number (a distinct one for each account name) and region.
 func repoOf(t *testing.T, files map[string]string) *repofs.Mem {
 	t.Helper()
 	m := repofs.NewMem()
-	// A repository, so environments are allowed; a test of the missing one
-	// supplies its own config.
 	if _, ok := files["rdk/config.yaml"]; !ok {
-		files["rdk/config.yaml"] = "kind: config\nname: demo\nrepository: acme-org/demo\nrepository_id: \"1508062318\"\nrepository_owner_id: \"41766555\"\n"
+		files["rdk/config.yaml"] = "kind: config\nname: demo\n"
+	}
+	// noDeployment, as a key, asks for no deployment file at all.
+	_, own := files[noDeployment]
+	delete(files, noDeployment)
+	for name := range files {
+		own = own || strings.HasPrefix(name, "rdk/deployments/")
+	}
+	if text, ok := deploymentFor(files); ok && !own {
+		files[demoDeploymentPath] = text
 	}
 	for name, body := range files {
 		if err := m.Seed(name, []byte(body)); err != nil {
@@ -38,6 +52,49 @@ func repoOf(t *testing.T, files map[string]string) *repofs.Mem {
 		}
 	}
 	return m
+}
+
+// noDeployment is the key that tells repoOf not to make a deployment file.
+const noDeployment = "no deployment file"
+
+// demoDeploymentPath is where repoOf puts the deployment it makes.
+const demoDeploymentPath = "rdk/deployments/github.com/acme-org/demo.yaml"
+
+var (
+	envNameRE    = regexp.MustCompile(`(?m)^name:\s*(\S+)`)
+	envAccountRE = regexp.MustCompile(`(?m)^account:\s*"?([^"\s]+)"?`)
+)
+
+// deploymentFor writes a deployment file for the environments among files:
+// each in ap-southeast-2, each account name with a number of its own.
+func deploymentFor(files map[string]string) (string, bool) {
+	envs := map[string]string{} // environment name -> account name
+	for name, body := range files {
+		if !strings.HasPrefix(name, "rdk/") || strings.Count(name, "/") != 1 || !strings.Contains(body, "kind: environment") {
+			continue
+		}
+		n, a := envNameRE.FindStringSubmatch(body), envAccountRE.FindStringSubmatch(body)
+		if n != nil && a != nil {
+			envs[n[1]] = a[1]
+		}
+	}
+	if len(envs) == 0 {
+		return "", false
+	}
+	accounts := map[string]string{}
+	for _, a := range envs {
+		accounts[a] = ""
+	}
+	var b strings.Builder
+	b.WriteString("github:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\naws:\n  accounts:\n")
+	for i, a := range slices.Sorted(maps.Keys(accounts)) {
+		fmt.Fprintf(&b, "    %s: \"%012d\"\n", a, 100000000001+i)
+	}
+	b.WriteString("environments:\n")
+	for _, e := range slices.Sorted(maps.Keys(envs)) {
+		fmt.Fprintf(&b, "  %s: {region: ap-southeast-2}\n", e)
+	}
+	return b.String(), true
 }
 
 // codesOf lists the code of every diagnostic joined into err.
@@ -207,7 +264,7 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  photos: [{ profile: read-only }]\n"),
 		"rdk/photos.yaml":      photosYAML,
-		"rdk/dev.yaml":         envYAML("dev", "development", "123456789012"),
+		"rdk/dev.yaml":         envYAML("dev", "development", "workloads-dev"),
 		"go.mod":               goModText,
 	})
 	warn := diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, File: "rdk/thumbnailer.yaml", Field: "connections", Summary: "cannot tell"}

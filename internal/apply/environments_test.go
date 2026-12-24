@@ -14,13 +14,13 @@ import (
 )
 
 const (
-	stageYAML = "kind: environment\nname: stage\ndescription: Pre-production\ntype: stage\naccount: \"123456789012\"\nregion: ap-southeast-2\n"
-	devYAML   = "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: \"123456789012\"\nregion: ap-southeast-2\n"
+	stageYAML = "kind: environment\nname: stage\ndescription: Pre-production\ntype: stage\naccount: workloads-dev\n"
+	devYAML   = "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\n"
 )
 
 func envDef(name, account string) parse.Definition {
 	return parse.Definition{Kind: "environment", Name: name, File: name + ".yaml", Attrs: map[string]any{
-		"name": name, "type": "development", "account": account, "region": "ap-southeast-2", "description": "x"}}
+		"name": name, "type": "development", "account": account, "description": "x"}}
 }
 
 func TestEnvironmentsAreSortedByNameAndSkipOtherKinds(t *testing.T) {
@@ -82,11 +82,11 @@ func TestRunDoesNotWarnWithAnEnvironment(t *testing.T) {
 // bootstrap: it is not a module, and resources get no other file for it.
 func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	without := []parse.Definition{
-		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo", "repository": "acme-org/demo", "repository_id": "1508062318", "repository_owner_id": "41766555"}},
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos", "description": "p"}},
 	}
-	with := append([]parse.Definition{envDef("dev", "123456789012")}, without...)
-	a, err := generate.Build(without, deploymentFromDefinitions(without), connect.Graph{}, naming.Table{}, generate.Context{})
+	with := append([]parse.Definition{envDef("dev", "workloads-dev")}, without...)
+	a, err := generate.Build(without, nil, connect.Graph{}, naming.Table{}, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestEnvironmentGeneratesOnlyItsVariablesFile(t *testing.T) {
 	if len(ds) != 0 {
 		t.Fatal(ds)
 	}
-	b, err := generate.Build(with, deploymentFromDefinitions(with), connect.Graph{}, table, generate.Context{})
+	b, err := generate.Build(with, nil, connect.Graph{}, table, generate.Context{})
 	if err != nil {
 		t.Fatal(err)
 	}

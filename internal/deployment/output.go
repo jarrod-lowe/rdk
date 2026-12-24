@@ -74,6 +74,9 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		Project: project, Repository: d.Path.Repository(), RepositoryID: d.RepositoryID,
 		RepositoryOwnerID: d.OwnerID, StatePrefix: d.StatePrefix, Profile: d.StateProfile,
 	}
+	if err := bootstrap.CheckDeployment(spec); err != nil {
+		return Output{}, fmt.Errorf("deployment %s: %w", d.Path, err)
+	}
 	for envName, e := range d.Environments {
 		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}}
 		for input, dst := range map[string]*string{bootstrap.InputPlanRole: &env.PlanRole, bootstrap.InputApplyRole: &env.ApplyRole, bootstrap.InputStack: &env.Stack} {

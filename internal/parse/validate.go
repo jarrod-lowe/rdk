@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -18,6 +19,29 @@ import (
 // the field rules can be tested against a schema literal, without the kind
 // registry.
 func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (map[string]any, error) {
+	// First, so a field that moved is told where it went and every one is
+	// reported together, instead of the first being rejected as unknown.
+	if k.Moved != nil {
+		if errs := k.Moved(doc); len(errs) > 0 {
+			var out []error
+			for _, fe := range errs {
+				if !diag.Known(fe.Code) {
+					return nil, diag.New(diag.Diagnostic{
+						Code:    diag.CodeInternal,
+						File:    file,
+						Field:   fe.Field,
+						Summary: fmt.Sprintf("kind %q reported unregistered error code %q for a moved field: %s", kindName, fe.Code, fe.Summary),
+						Hint:    "this is an rdk bug: report it",
+					})
+				}
+				out = append(out, diag.New(diag.Diagnostic{Code: fe.Code, File: file, Field: fe.Field, Summary: fe.Summary, Hint: fe.Hint}))
+			}
+			if len(out) == 1 {
+				return nil, out[0]
+			}
+			return nil, errors.Join(out...)
+		}
+	}
 	attrs, err := checkFields(file, "", fmt.Sprintf("kind %q", kindName), k.Fields, doc, "kind")
 	if err != nil {
 		return nil, err

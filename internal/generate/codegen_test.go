@@ -135,7 +135,7 @@ func TestBuildTwoLambdasShareTheRuntimeAndAreOrderIndependent(t *testing.T) {
 	ctx := Context{ModulePath: "example.com/m"}
 	var trees []map[string]string
 	for _, defs := range [][]parse.Definition{{a, b}, {b, a}} {
-		set, err := Build(defs, deploymentsOf(defs), connect.Graph{}, naming.Table{}, ctx)
+		set, err := Build(defs, nil, connect.Graph{}, naming.Table{}, ctx)
 		if err != nil {
 			t.Fatalf("build: %v", err)
 		}

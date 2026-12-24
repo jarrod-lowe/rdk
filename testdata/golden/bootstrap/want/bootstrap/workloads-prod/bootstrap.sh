@@ -21,12 +21,11 @@ umask 077
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-ACCOUNT_NAME=111111111111
+ACCOUNT_NAME=workloads-prod
 PROJECT=acme
 # The environments this account hosts, as "environment roles-stack".
 ROLES=(
-  'dev acme-dev-rdk-bootstrap'
-  'stage acme-stage-rdk-bootstrap'
+  'prod acme-prod-rdk-bootstrap'
 )
 
 OIDC_HOST=token.actions.githubusercontent.com

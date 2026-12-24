@@ -74,7 +74,7 @@ func TestParsePathRejectsWithTheRightCode(t *testing.T) {
 		{"-github.com/acme/app.yaml", diag.CodeDeploymentPathBad},
 		{"github..com/acme/app.yaml", diag.CodeDeploymentPathBad},
 		{"git_hub.com/acme/app.yaml", diag.CodeDeploymentPathBad},
-		// Owner and name, by GitHub's rules (config's repository rule).
+		// Owner and name, by GitHub's rules (ghrepo's repository rule).
 		{"github.com/-a/b.yaml", diag.CodeDeploymentPathBad},
 		{"github.com/a-/b.yaml", diag.CodeDeploymentPathBad},
 		{"github.com/a--b/n.yaml", diag.CodeDeploymentPathBad},

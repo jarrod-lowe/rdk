@@ -138,6 +138,15 @@ type Kind struct {
 	// parsed values (see FieldError). Parse calls it once per definition,
 	// after every field has passed its own validation.
 	Validate func(attrs map[string]any) *FieldError
+
+	// Moved is an optional hook that sees the decoded document before any
+	// field is checked, and reports each field the kind used to have that now
+	// belongs somewhere else (a deployment file). It runs first so that a field
+	// that moved is told where it went, not rejected as unknown or as the wrong
+	// type, and it reports every moved field at once, in a fixed order, so one
+	// run shows everything to migrate. Each FieldError's Code must be a
+	// registered code. Parse turns them into diagnostics verbatim.
+	Moved func(doc map[string]any) []FieldError
 }
 
 // FieldError is a kind's report from Kind.Validate. Parse turns it into a

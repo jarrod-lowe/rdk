@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,13 +62,14 @@ exit 0
 		t.Fatal(err)
 	}
 
-	for _, acct := range []string{"111111111111", "222222222222"} {
-		t.Run(acct, func(t *testing.T) {
+	// The directory is the account's name; the fixtures are by its number.
+	for dir, acct := range map[string]string{"workloads-dev": "111111111111", "workloads-prod": "222222222222"} {
+		t.Run(dir, func(t *testing.T) {
 			// Once with the account's OIDC provider present, once without: the
 			// two account parameters files are each used in one of them.
 			kept := t.TempDir()
 			for _, oidc := range []string{"present", "absent"} {
-				cmd := exec.Command("bash", filepath.Join(managed, "bootstrap", acct, "bootstrap.sh"))
+				cmd := exec.Command("bash", filepath.Join(managed, "bootstrap", dir, "bootstrap.sh"))
 				cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "AWS_KEPT="+kept, "AWS_CALLER="+acct, "AWS_OIDC="+oidc)
 				var out bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &out, &out
@@ -94,45 +96,26 @@ exit 0
 	}
 }
 
-// TestBootstrapTreeHoldsOnlyAccountNames: since the bootstrap directories hold
-// no deployment data, the only trace of an account's number left in them is
-// the account's name, which is the number only while the temporary adapter
-// stands it in as the name (Task 9 ends that). No region, repository, id or
-// state prefix is in any file under rdk-managed/bootstrap/, github.sh included
-// (it reads the repository, its ids and the reviewers from the deployment), and
-// no file holds a number that is not the name of its own directory (github.sh,
-// in none, holds none).
-func TestBootstrapTreeHoldsOnlyAccountNames(t *testing.T) {
+// TestBootstrapTreeHoldsNoDeploymentData: the bootstrap directories are named
+// by account name and hold no deployment data at all: no account number,
+// region, repository, id, reviewer or state prefix is in any file under
+// rdk-managed/bootstrap/, github.sh included (it reads the repository, its ids
+// and the reviewers from the deployment).
+func TestBootstrapTreeHoldsNoDeploymentData(t *testing.T) {
 	for _, name := range []string{"pipeline", "bootstrap", "environments"} {
 		t.Run(name, func(t *testing.T) {
 			caseDir := filepath.Join("testdata", "golden", name)
-			accounts, regions := dataIn(t, filepath.Join(caseDir, "rdk"))
+			accounts, regions, others := dataIn(t, caseDir)
 			want := readTree(t, filepath.Join(caseDir, "want", "bootstrap"))
-			checked := 0
-			for rel, content := range want {
-				dir, _, _ := strings.Cut(rel, "/")
-				if rel == "github.sh" {
-					dir = "" // in no account's directory: it holds no number at all
-				}
-				checked++
-				for _, region := range regions {
-					if strings.Contains(content, region) || strings.Contains(rel, region) {
-						t.Errorf("%s holds the region %s", rel, region)
-					}
-				}
-				for _, account := range accounts {
-					if account != dir && (strings.Contains(content, account) || strings.Contains(rel, account)) {
-						t.Errorf("%s holds the account number %s of another account", rel, account)
-					}
-				}
-				for _, data := range []string{"1508062318", "41766555", "Acme-Org", "rdk-terraform-state"} {
-					if strings.Contains(content, data) {
-						t.Errorf("%s holds %s", rel, data)
-					}
-				}
+			if len(want) < 4 {
+				t.Fatalf("only %d files checked", len(want))
 			}
-			if checked < 4 {
-				t.Fatalf("only %d files checked", checked)
+			for rel, content := range want {
+				for _, v := range slices.Concat(accounts, regions, others) {
+					if strings.Contains(content, v) || strings.Contains(rel, v) {
+						t.Errorf("%s holds %s", rel, v)
+					}
+				}
 			}
 		})
 	}

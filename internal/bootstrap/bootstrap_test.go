@@ -160,14 +160,11 @@ func TestNoEnvironmentsWritesNothing(t *testing.T) {
 
 func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 	for name, edit := range map[string]func(*Spec){
-		"no repository":    func(s *Spec) { s.Repository = "" },
-		"no repository id": func(s *Spec) { s.RepositoryID = "" },
-		"no owner id":      func(s *Spec) { s.RepositoryOwnerID = "" },
-		"unknown profile":  func(s *Spec) { s.Profile = "paranoid" },
-		"no role name":     func(s *Spec) { s.Environments[0].PlanRole = "" },
-		"no stack name":    func(s *Spec) { s.Environments[0].Stack = "" },
-		"no project":       func(s *Spec) { s.Project = "" },
-		"no account name":  func(s *Spec) { s.Environments[0].AccountName = "" },
+		"unknown profile": func(s *Spec) { s.Profile = "paranoid" },
+		"no role name":    func(s *Spec) { s.Environments[0].PlanRole = "" },
+		"no stack name":   func(s *Spec) { s.Environments[0].Stack = "" },
+		"no project":      func(s *Spec) { s.Project = "" },
+		"no account name": func(s *Spec) { s.Environments[0].AccountName = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec := sample()
@@ -177,6 +174,41 @@ func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 				t.Fatal("Add succeeded")
 			}
 		})
+	}
+}
+
+// The files Add writes hold nothing of a deployment, so they are written for
+// a spec that has none; what a deployment's parameters need is checked apart.
+func TestAddWritesTheSameFilesWhateverTheDeploymentIs(t *testing.T) {
+	want := render(t, sample()).Files()
+	spec := sample()
+	spec.Repository, spec.RepositoryID, spec.RepositoryOwnerID, spec.StatePrefix = "", "", "", ""
+	got := render(t, spec).Files()
+	if len(got) != len(want) {
+		t.Fatalf("%d files, want %d", len(got), len(want))
+	}
+	for p, b := range want {
+		if string(got[p]) != string(b) {
+			t.Errorf("%s depends on the deployment", p)
+		}
+	}
+}
+
+func TestCheckDeploymentRefusesWhatCannotNameTheTrust(t *testing.T) {
+	if err := CheckDeployment(sample()); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(*Spec){
+		"no repository":    func(s *Spec) { s.Repository = "" },
+		"no repository id": func(s *Spec) { s.RepositoryID = "" },
+		"no owner id":      func(s *Spec) { s.RepositoryOwnerID = "" },
+		"no state prefix":  func(s *Spec) { s.StatePrefix = "" },
+	} {
+		spec := sample()
+		edit(&spec)
+		if err := CheckDeployment(spec); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 

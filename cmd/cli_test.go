@@ -1696,9 +1696,10 @@ func TestApplyWithLockKeepsEveryConnectionError(t *testing.T) {
 	}
 }
 
-// init says when it filled the repository in, naming only the validated
-// owner/name, never the remote URL it came from.
-func TestInitSaysWhenItSeededTheRepository(t *testing.T) {
+// The repository and its ids are the deployment file's, not the config's: init
+// seeds neither whatever origin is, says nothing of them, and never prints the
+// remote's credentials. (Seeding the deployment file is a step of its own.)
+func TestInitSeedsNoRepositoryAndLeaksNoCredentials(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "my-repo")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1710,48 +1711,16 @@ func TestInitSaysWhenItSeededTheRepository(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	// A gh that knows the ids: the tests never reach the real GitHub.
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '1508062318\\n41766555\\n'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := run(t, dir, "init")
 	if err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if !strings.Contains(out, "(repository acme-org/acme, from origin)") || !strings.Contains(out, "(repository_id and repository_owner_id, from gh)") {
-		t.Errorf("init output does not say the repository and ids were filled in: %s", out)
+	if strings.Contains(out, "acme-org") || strings.Contains(out, "repository_id") || strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
+		t.Errorf("init output: %s", out)
 	}
-	if strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
-		t.Errorf("init output leaks the remote's credentials: %s", out)
-	}
-}
-
-// Without a usable gh, init still succeeds and says how to find the ids.
-func TestInitSaysHowToFindTheIDsWithoutGH(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "my-repo")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://github.com/acme-org/acme.git"}} {
-		c := exec.Command("git", args...)
-		c.Dir = dir
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	out, err := run(t, dir, "init")
-	if err != nil {
-		t.Fatalf("init: %v", err)
-	}
-	if !strings.Contains(out, "gh api repos/acme-org/acme --jq '.id, .owner.id'") {
-		t.Errorf("init output does not say how to look the ids up: %s", out)
+	cfg, err := os.ReadFile(filepath.Join(dir, "rdk", "config.yaml"))
+	if err != nil || strings.Contains(string(cfg), "acme-org") || strings.Contains(string(cfg), "\nrepository") {
+		t.Errorf("config: %v\n%s", err, cfg)
 	}
 }
 

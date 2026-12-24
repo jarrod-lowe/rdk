@@ -9,18 +9,20 @@ directory holds the program's source files, and is generated too.
 
 ## Environments
 
+Each deployment of these definitions says which AWS account every account name is,
+and each environment's region and reviewers, in its own file under
+`rdk/deployments/`; they are not listed here.
+
 ### dev
 
 - Type: development
-- Account: `123456789012`
-- Region: `ap-southeast-2`
+- Account name: `workloads-dev`
 - Description: Development
 
 ### stage
 
 - Type: stage
-- Account: `123456789012`
-- Region: `ap-southeast-2`
+- Account name: `workloads-dev`
 - Description: Pre-production
 
 ## Physical names
@@ -67,7 +69,7 @@ the templates, the order, and four ways to deploy them: its
 `bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and
 pipelines:
 
-- `rdk-managed/bootstrap/123456789012/README.md`
+- `rdk-managed/bootstrap/workloads-dev/README.md`
 
 The directories are named by account name and hold no deployment data. What the
 stacks are deployed with (the account's number, its regions, the repository and
@@ -122,11 +124,12 @@ are skipped with a notice.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
-required reviewers its definition lists. A repository with one owner lists
+required reviewers its deployment file lists. A repository with one owner lists
 that owner, who may approve their own deployment (rdk leaves GitHub's
 "prevent self-review" off). On private repositories GitHub offers required
 reviewers only on its Enterprise plan: otherwise make the repository public,
-or remove `reviewers` from the production definition.
+or remove `reviewers` from the production environment in your deployment
+file.
 
 ## GitHub environments
 
@@ -136,10 +139,11 @@ environments: one for each environment here, each with a branch policy for
 `org/team`s, resolved to GitHub's ids. It sets
 "prevent self-review" off, so a repository with a single owner can list that
 owner as its reviewer. It only ever sets reviewers: an environment with none in
-its definition is sent none, because on a plan without required reviewers GitHub
-refuses any request that mentions them, so a reviewer removed from a definition
-must be removed in GitHub by hand. It never deletes an environment or a branch
-policy: any other policies it finds are listed as a note when it runs and left
+its deployment file is sent none, because on a plan without required
+reviewers GitHub refuses any request that mentions them, so a reviewer removed
+from a deployment file must be removed in GitHub by hand. It never deletes an
+environment or a branch policy: any other policies it finds are listed as a
+note when it runs and left
 alone, and they also allow deployments, so "only from `main`" holds only
 while there are none.
 It does not set a wait timer, and one set by hand is kept
@@ -148,18 +152,20 @@ It does not set a wait timer, and one set by hand is kept
 An administrator of the repository runs it, with the GitHub CLI (`gh`)
 signed in as themselves, from a clone of the repository: before the first
 merge to `main`, and again after adding an environment or changing reviewers.
-It refuses to run in any other repository than the one in `rdk/config.yaml`,
-and names any reviewer GitHub does not know.
+It uses the deployment file of the repository `gh` says it is in (the
+reviewers come from its JSON), refuses a repository that has none or whose ids GitHub
+contradicts, and names any reviewer GitHub does not know.
 
 Without it, GitHub creates an unprotected environment the first time a job
 names one, and the pipeline's production check refuses to apply when the
-definition lists reviewers and GitHub's environment has none.
+deployment file lists reviewers and GitHub's environment has none.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script
 stops, and says what it probably is, if GitHub refuses: make the repository
-public, upgrade, or remove `reviewers` from the production definition and
-accept rdk's warning that production then needs no one's approval.
+public, upgrade, or remove `reviewers` from the production environment in
+your deployment file and accept rdk's warning that production then needs no
+one's approval.
 
 ## Hooks
 
