@@ -206,3 +206,24 @@ such as EventBridge invoking a function, has to be tested in another way.
 - Which of a raw module's roles a connection is for, if it has several.
 - Whether rdk's evaluator should become part of the product, and be checked against
   AWS's answers.
+
+## The check job's module check: what is left
+
+`check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it
+does not do well, all found in review and none urgent:
+
+- **Without `jq`** it says that it cannot read `main.tf.json`, which is misleading.
+  GitHub's runners have `jq`.
+- **On a development build** it passes an empty `main.tf.json`, a module directory with no
+  `.tf` file, and one that is a symbolic link. `rdk apply` refuses the last two, and with a
+  released rdk the check job runs that.
+- **After a merge conflict** in `main.tf.json` its advice is only to run `rdk apply` and
+  commit. If a module is missing too, the conflict must be resolved first, as `rdk apply`
+  says.
+
+## The tests that start Terraform: what is left
+
+- **One provider download serves them all**, and is not tried again, so one network failure
+  fails every one of those tests. It should retry.
+- **The test that replaces a permission fails slowly.** If the ids clash again, the
+  provider retries for five minutes before the test says so.

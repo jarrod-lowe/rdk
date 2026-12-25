@@ -380,8 +380,8 @@ project's names and both of its tags. It has no other service (DD-21). Its denia
 apply to every service: no one can remove or change rdk's tags, or touch the
 roles, the boundary, the state bucket or any CloudFormation stack.
 
-So a raw module can add a bucket's notifications or a function URL today, and make
-functions, log groups, buckets and roles of its own. It can use no other service: no
+So a raw module can add a bucket's notifications, a log group's subscription filter or a
+function URL today, and make functions, log groups, buckets and roles of its own. It can use no other service: no
 event source mapping, rule, API, queue, topic, table or alarm.
 
 ### Declaring more
@@ -728,6 +728,13 @@ resource: a test plans a deployed bucket, with a policy made from its ARN, and e
 nothing to change. The Lambda's outputs need nothing: a function has its tags from the
 moment it is created.
 
+**Replacing a bucket under the same name takes two applies.** The pipeline never does this:
+it takes a manual `-replace` or a taint. The new bucket has the name and the ARN of the old
+one, and both are known in the plan, so Terraform sees no change in what is set on the
+bucket: access by tag, and a raw module's own bucket policy. Those went with the old bucket.
+The next plan finds them missing and adds them, so apply again straight afterwards. (Seen in
+offline plans, with an imitation of S3 that has no policy; not tried in AWS.)
+
 ### A function's first variables
 
 The provider (6.75.0) hides a change from no environment variables to some if **any** of
@@ -746,13 +753,18 @@ has connections is not changed, and nothing is replaced.
 One case is left. If a function without connections was last deployed by an older rdk, and
 its first connection comes in the same deployment as the upgrade, the variables may still be
 hidden, and a second apply is needed. It does not happen for a bucket, as its ARN is
-now known in the plan. For a value from a raw module, deploy the upgrade first.
+now known in the plan. For a value from a raw module, deploy the rdk upgrade first, then
+add connections. `docs/errors.md` has both signs of it.
+
+**When a definition can set variables itself** (the future `environment:` field), those count
+as some variables: a function that has any needs no `RDK_CONNECTIONS`, whether or not it has
+connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse.
 
 ## 7. A project that is already deployed
 
 | Event | Effect |
 |---|---|
-| Upgrade rdk, no raw definition | No resource changes. The bucket module's outputs wait for one more thing. The roles template is the same, so no bootstrap |
+| Upgrade rdk, no raw definition | Each function with no connections gets the variable `RDK_CONNECTIONS`, once and in place (*A function's first variables*). No other resource changes. The bucket module's outputs wait for one more thing. The roles template is the same, so no bootstrap |
 | Add the first raw definition | The roles stack is updated in place: a new policy, and perhaps a wider boundary. Existing functions, roles and buckets are not touched |
 | Connect an existing Lambda to it | Its role policy and environment variables change in place |
 | Change a permission | The managed policy or the boundary gets a new version, in place |
@@ -1253,6 +1265,8 @@ pipeline's own scripts, and then through the real workflow.
 - **It works end to end.** An object put in a bucket ran the function. Creating and
   destroying everything worked five times in a row, and so did replacing the bucket, each
   time in one apply. A plan afterwards had no changes.
+- **A CloudWatch Logs subscription filter** that calls a function was deployed with the apply
+  role, as a bucket's notifications were.
 - **An upgrade in place** of a deployed project replaced nothing.
 - **A bad source is refused**: a null one, one that is not an ARN, one with no account, and
   one that is null only once it is applied. Each stack could then be destroyed, or
@@ -1280,8 +1294,9 @@ pipeline's own scripts, and then through the real workflow.
 
 1. **The kind, and connections to functions and buckets.** References, inputs, outputs, the
    skeleton, the call, `invoke`, and what the graph records. Usable at once for what the
-   deploy role can already do: a bucket's notifications, and a function URL. Live tests:
-   an object put in a bucket runs a function (question 6); a function URL.
+   deploy role can already do: a bucket's notifications, a CloudWatch Logs subscription
+   filter, and a function URL. Live tests: an object put in a bucket runs a function
+   (question 6); a subscription filter; a function URL.
 2. **Deploy permissions.** The template for each repository, the fingerprints, the event
    source statements, the README and scripts. Live tests: examples A and B, and the refusals
    above, with the statements rdk writes. (Both forms of B, with a stage and with quick
@@ -1296,8 +1311,9 @@ Everything in it as above, and these changes to the design:
 - **An unbuilt part is refused, not ignored.** `permissions`, `access` and `profile: poll` get
   the error `not-supported-yet`, and a raw definition offers no connections.
 - **The deploy role covers only** Lambda functions, log groups, buckets and roles for Lambda,
-  so `invoke` can be deployed today for a bucket's notifications. The README in
-  `rdk-managed/` lists this.
+  so `invoke` can be deployed today for a bucket's notifications and for a CloudWatch Logs
+  subscription filter on one of the project's log groups. The README in `rdk-managed/` lists
+  what the role covers.
 - **The checks after review:** a source must be an ARN with an account; a declared output must
   exist; a lost directory is an error.
 - **The orphan warning is narrower**, and a new module's files appear together: see *The
