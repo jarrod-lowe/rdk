@@ -30,7 +30,7 @@ run "with_an_account" {
     source_account = "123456789012"
   }
   assert {
-    condition = (aws_lambda_permission.this.statement_id == "rdk-on-upload-a061c32d" && aws_lambda_permission.this.action == "lambda:InvokeFunction" &&
+    condition = (aws_lambda_permission.this.statement_id_prefix == "rdk-on-upload-" && aws_lambda_permission.this.action == "lambda:InvokeFunction" &&
       aws_lambda_permission.this.principal == "s3.amazonaws.com" && aws_lambda_permission.this.function_name == var.function_arn &&
       aws_lambda_permission.this.source_arn == var.source_arn && aws_lambda_permission.this.source_account == "123456789012")
     error_message = "the permission is not what was asked for"
@@ -50,24 +50,6 @@ run "without_an_account" {
   assert {
     condition     = aws_lambda_permission.this.source_arn == var.source_arn && aws_lambda_permission.this.source_account == null
     error_message = "the permission is not limited to the source alone"
-  }
-  assert {
-    condition     = aws_lambda_permission.this.statement_id == "rdk-on-upload-fea1007a"
-    error_message = "the statement id is not the one for this source"
-  }
-}
-
-# A definition's name is part of a name of at most 64 characters. Lambda allows 100
-# in a statement id, and the provider checks it.
-run "the_longest_name" {
-  command = plan
-  variables {
-    consumer       = "a${join("", [for i in range(63) : "9"])}"
-    source_account = "123456789012"
-  }
-  assert {
-    condition     = can(regex("^rdk-a9{63}-[0-9a-f]{8}$", aws_lambda_permission.this.statement_id))
-    error_message = "the statement id is not the name and the hash"
   }
 }
 

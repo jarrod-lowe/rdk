@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +24,20 @@ type fakeLambda struct {
 	other      []string // requests it does not know
 }
 
+// lambdaSeen is what a fakeLambda has and was asked, at one moment.
+type lambdaSeen struct {
+	statements  map[string]map[string]any
+	added, most int
+	other       []string
+}
+
+// seen is for the test, which runs beside the server.
+func (f *fakeLambda) seen() lambdaSeen {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return lambdaSeen{maps.Clone(f.statements), f.added, f.most, slices.Clone(f.other)}
+}
+
 func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -32,6 +49,12 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if err := json.Unmarshal(body, &in); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if !statementID.MatchString(in["StatementId"]) {
+			w.Header().Set("X-Amzn-Errortype", "ValidationException")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"message":"bad statement id ` + in["StatementId"] + `"}`))
 			return
 		}
 		if _, taken := f.statements[in["StatementId"]]; taken {
@@ -72,6 +95,9 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// statementID is what Lambda's API takes.
+var statementID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
+
 const permissionFunction = "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api"
 
 // The text goes through terraform_data, so its value is known only once that is
@@ -93,7 +119,12 @@ provider "aws" {
   endpoints { lambda = var.endpoint }
 }
 
-resource "terraform_data" "source" { input = var.text }
+variable "again" { default = "" }
+
+resource "terraform_data" "source" {
+  input            = var.text
+  triggers_replace = var.again
+}
 
 module "permission" {
   source       = "./permission"
@@ -143,20 +174,20 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 			want := 0
 			if tc.deployed {
 				runTerraform(t, tf, dir, append([]string{"apply"}, vars(good)...)...)
-				if want = 1; api.added != 1 {
-					t.Fatalf("a good source made %d permissions", api.added)
+				if want = 1; api.seen().added != 1 {
+					t.Fatalf("a good source made %d permissions", api.seen().added)
 				}
 			}
 			out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"apply"}, vars(tc.bad)...)...))
 			if err == nil || !strings.Contains(out, "The source") {
 				t.Errorf("apply: %v\n%s", err, out)
 			}
-			if api.added != want {
-				t.Errorf("%d permissions were made, want %d", api.added, want)
+			if api.seen().added != want {
+				t.Errorf("%d permissions were made, want %d", api.seen().added, want)
 			}
 			runTerraform(t, tf, dir, append([]string{"destroy"}, vars(tc.bad)...)...)
-			if len(api.statements) != 0 || len(api.other) != 0 {
-				t.Errorf("left %v; unexpected requests %v", api.statements, api.other)
+			if len(api.seen().statements) != 0 || len(api.seen().other) != 0 {
+				t.Errorf("left %v; unexpected requests %v", api.seen().statements, api.seen().other)
 			}
 		})
 	}
@@ -165,7 +196,8 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 // Something that waits for the permission may have to be made before its old one is
 // destroyed, as an API Gateway deployment often is. Terraform then does the same
 // with what it depends on, so the new permission is made beside the old one, and
-// must not have its statement id.
+// must not have its statement id, even if they turn out to be the same otherwise.
+// The definition has the longest name there can be, and the id must still fit.
 func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 	t.Parallel()
 	tf := terraformBinary(t)
@@ -180,6 +212,11 @@ func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 	if root == permissionRoot {
 		t.Fatal("the root has no resource that waits for the permission")
 	}
+	named := strings.Replace(root, `"cron"`, `"`+strings.Repeat("c", 64)+`"`, 1)
+	if named == root {
+		t.Fatal("the root has no consumer to name")
+	}
+	root = named
 	writeFiles(t, dir, map[string]string{"main.tf": root, "pin.tf.json": pinnedProvider})
 	initTerraform(t, tf, dir)
 	api := &fakeLambda{statements: map[string]map[string]any{}}
@@ -193,20 +230,22 @@ func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 		{"-var=text=" + two},
 		{"-var=text=" + two, "-var=service=scheduler.amazonaws.com"},
 		{"-var=text=" + two, "-var=service=scheduler.amazonaws.com", "-var=account=123456789012"},
+		// The source is made again, so its ARN is not known until then, and is the same.
+		{"-var=text=" + two, "-var=service=scheduler.amazonaws.com", "-var=account=123456789012", "-var=again=yes"},
 	} {
 		vars = append([]string{"-input=false", "-no-color", "-var=endpoint=" + server.URL}, change...)
 		runTerraform(t, tf, dir, append([]string{"apply", "-auto-approve"}, vars...)...)
-		if api.added != i+1 || len(api.statements) != 1 {
-			t.Fatalf("after %v: %d permissions were made, and there are now %v", change, api.added, api.statements)
+		if api.seen().added != i+1 || len(api.seen().statements) != 1 {
+			t.Fatalf("after %v: %d permissions were made, and there are now %v", change, api.seen().added, api.seen().statements)
 		}
 	}
-	if api.most != 2 {
-		t.Errorf("there were at most %d permissions at one time, want 2: the old one was destroyed first, so this test shows nothing", api.most)
+	if api.seen().most != 2 {
+		t.Errorf("there were at most %d permissions at one time, want 2: the old one was destroyed first, so this test shows nothing", api.seen().most)
 	}
 	// Nothing changed, so nothing is replaced.
 	runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, vars...)...)
 	runTerraform(t, tf, dir, append([]string{"destroy", "-auto-approve"}, vars...)...)
-	if len(api.statements) != 0 || len(api.other) != 0 {
-		t.Errorf("left %v; unexpected requests %v", api.statements, api.other)
+	if len(api.seen().statements) != 0 || len(api.seen().other) != 0 {
+		t.Errorf("left %v; unexpected requests %v", api.seen().statements, api.seen().other)
 	}
 }

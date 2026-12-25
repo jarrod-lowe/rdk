@@ -274,13 +274,14 @@ stopped half way could then not be removed. If a deployed source turns bad and t
 known during the apply, Terraform removes the old permission before it refuses, so the
 trigger stops until the module is corrected and applied again.
 
-The permission's statement id ends with a short hash of the service, the source and the
-source's account. If something that waits for the permission has `create_before_destroy`,
+The permission's statement id is `rdk-<consumer>-` and an ending that the provider makes
+new for each permission. If something that waits for the permission has `create_before_destroy`,
 as an API Gateway deployment often does, Terraform makes the new permission before it
-removes the old one, and Lambda refuses two with the same id. One case is left: if
-Terraform cannot know the source until the apply and it turns out not to have changed, the
-apply fails after the provider's five minutes of retries. The next one succeeds, unless
-the source is again not known until the apply.
+removes the old one, and Lambda refuses two with the same id. A hash of the source would
+not be enough: a source that is not known until the apply can turn out not to have
+changed. So the id cannot be predicted, and nothing may depend on it. What identifies a
+permission, for the README and for the planned diagrams and IAM tests, is what the graph
+records: the consumer, the service, the source and whether its account is checked.
 
 **To call the function only in production**, make the source everywhere and turn it off
 where it should not run: a rule has a `state`, which `var.rdk.environment_type` can
