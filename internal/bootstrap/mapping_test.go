@@ -42,8 +42,9 @@ func tags(kind, project, env string) keys {
 
 func to(function string) keys { return keys{"lambda:FunctionArn": {function}} }
 
-// The deploy role with a module's lambda statements, by the model of IAM. AWS has yet
-// to agree about the denials.
+// The deploy role with a module's lambda statements, by the model of IAM. AWS was
+// seen to do the same, by hand (measurement 4). An update has two functions there, the old
+// and the new, and each must fit: the model has one, the one that does not.
 func TestWhatADeploymentMayDoToMappings(t *testing.T) {
 	const esm = "arn:aws:lambda:us-east-1:111111111111:event-source-mapping:x"
 	own, other, send := tags("ResourceTag", "acme", "dev"), tags("ResourceTag", "other", "dev"), tags("RequestTag", "acme", "dev")
@@ -59,8 +60,11 @@ func TestWhatADeploymentMayDoToMappings(t *testing.T) {
 			{"feed one in another account", false, "lambda:CreateEventSourceMapping", esm, merge(made, to(strings.Replace(ours, "111111111111", "222222222222", 1)))},
 			{"without saying which", false, "lambda:CreateEventSourceMapping", esm, made},
 			{"without tags", false, "lambda:CreateEventSourceMapping", esm, to(ours)},
-			{"change one of ours", false, "lambda:UpdateEventSourceMapping", esm, merge(own, to(ours))},
+			{"change one of ours", true, "lambda:UpdateEventSourceMapping", esm, merge(own, to(ours))},
 			{"move one of ours", false, "lambda:UpdateEventSourceMapping", esm, merge(own, to(theirs))},
+			{"change another project's", false, "lambda:UpdateEventSourceMapping", esm, merge(other, to(ours))},
+			{"change an untagged one", false, "lambda:UpdateEventSourceMapping", esm, to(ours)},
+			{"delete one of ours that calls another project's", true, "lambda:DeleteEventSourceMapping", esm, merge(own, to(theirs))},
 			{"tag and delete one of ours", true, "lambda:TagResource lambda:DeleteEventSourceMapping", esm, merge(own, to(ours))},
 			{"tag and delete another project's", false, "lambda:TagResource lambda:DeleteEventSourceMapping", esm, merge(other, to(theirs))},
 			{"take an untagged one", false, "lambda:TagResource", esm, send},
@@ -82,19 +86,19 @@ func TestTheBoundaryHoldsMappingsToo(t *testing.T) {
 	statements := append(boundaryStatements(t, byDefault(t, "acme", "dev")), added(t, policy.Access.Statements())...)
 	own := tags("ResourceTag", "acme", "dev")
 	for function, want := range map[string]bool{fnARN + "acme-dev-worker": true, fnARN + "other-dev-worker": false} {
-		allow, deny := verdict(t, statements, request{"lambda:CreateEventSourceMapping", "*", merge(own, to(function))})
-		if (allow && !deny) != want {
-			t.Errorf("%s is allowed %v, denied %v", function, allow, deny)
+		for _, action := range []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"} {
+			allow, deny := verdict(t, statements, request{action, "*", merge(own, to(function))})
+			if (allow && !deny) != want {
+				t.Errorf("%s to %s is allowed %v, denied %v", action, function, allow, deny)
+			}
 		}
 	}
 	text, err := RolesTemplate(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sid := range []string{"OwnFunctionsOnly", "NoMappingChanges"} {
-		if n := strings.Count(string(text), sid); n != 1 {
-			t.Errorf("the template has %s %d times", sid, n)
-		}
+	if n := strings.Count(string(text), "OwnFunctionsOnly"); n != 1 {
+		t.Errorf("the template has the denial %d times", n)
 	}
 	if !strings.Contains(string(text), `"arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*"`) {
 		t.Errorf("the denial's function is not the environment's:\n%s", text)
@@ -117,7 +121,7 @@ func TestTheApproverSeesTheDenials(t *testing.T) {
 			t.Fatal(err)
 		}
 		all := strings.Join(doc.Added, "\n")
-		if strings.Count(all, "OwnFunctionsOnly: ") != c.want || strings.Count(all, "NoMappingChanges: ") != c.want || !strings.Contains("\n"+all, "\n"+c.start) {
+		if strings.Count(all, "OwnFunctionsOnly: ") != c.want || !strings.Contains("\n"+all, "\n"+c.start) {
 			t.Errorf("%s: %s", name, all)
 		}
 	}

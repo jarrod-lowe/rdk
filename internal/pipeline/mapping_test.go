@@ -11,9 +11,9 @@ func TestAdviceAboutLambda(t *testing.T) {
 	const text = "Error: a Lambda thing: api error AccessDeniedException: User: u is not authorized to perform: %s on resource: %s %s\n\n  with module.jobs.x.y,\n"
 	const denied, none = "with an explicit deny in an identity-based policy", "because no identity-based policy allows it"
 	for name, c := range map[string]struct{ action, resource, why, want, not string }{
-		"a mapping elsewhere": {"lambda:CreateEventSourceMapping", "*", denied, "only to a function of this environment", "whatever permissions say"},
-		"a changed mapping":   {"lambda:UpdateEventSourceMapping", "arn:aws:lambda:r:1:event-source-mapping:x", denied, "replace_triggered_by", "whatever permissions say"},
-		"in another case":     {"lambda:updateeventsourcemapping", "arn:aws:lambda:r:1:event-source-mapping:x", denied, "replace_triggered_by", "whatever permissions say"},
+		"a mapping elsewhere": {"lambda:CreateEventSourceMapping", "*", denied, "only a function of this environment", "whatever permissions say"},
+		"a changed mapping":   {"lambda:UpdateEventSourceMapping", "arn:aws:lambda:r:1:event-source-mapping:x", denied, "only a function of this environment", "replace_triggered_by"},
+		"in another case":     {"lambda:updateeventsourcemapping", "arn:aws:lambda:r:1:event-source-mapping:x", denied, "only a function of this environment", "replace_triggered_by"},
 		"not asked for":       {"lambda:CreateEventSourceMapping", "*", none, `add it to permissions in the definition jobs, for example {Effect: Allow, Action: ["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"], Resource: "*"}`, "<ARN>"},
 		"a function":          {"lambda:CreateFunction", "arn:aws:lambda:r:1:function:x", none, "a name that begins with var.rdk.name", "add it to permissions"},
 		"something denied":    {"lambda:RunMicrovm", "*", denied, "whatever permissions say", "add it"},

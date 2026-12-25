@@ -11,10 +11,10 @@ import (
 // The module that feeds a function, as in the design's example C.
 const mapping = "Effect: Allow\nAction: [\"lambda:*EventSourceMapping\", \"lambda:TagResource\", \"lambda:UntagResource\"]\nResource: \"*\""
 
-const (
-	ownFunctionsOnly = `{"Sid":"OwnFunctionsOnly","Effect":"Deny","Action":"lambda:CreateEventSourceMapping","Resource":"*","Condition":{"ArnNotLike":{"lambda:FunctionArn":"arn:aws:lambda:ap-southeast-2:111122223333:function:acme-dev-*"}}}`
-	noMappingChanges = `{"Sid":"NoMappingChanges","Effect":"Deny","Action":"lambda:UpdateEventSourceMapping","Resource":"*"}`
-)
+// ownFunctionsOnly is the denial for these actions, as IAM's JSON.
+func ownFunctionsOnly(actions string) []string {
+	return []string{`{"Sid":"OwnFunctionsOnly","Effect":"Deny","Action":` + actions + `,"Resource":"*","Condition":{"ArnNotLike":{"lambda:FunctionArn":"arn:aws:lambda:ap-southeast-2:111122223333:function:acme-dev-*"}}}`}
+}
 
 // denials is the policy's denials about mappings, as IAM gets them.
 func denials(t *testing.T, out []Out) []string {
@@ -60,15 +60,16 @@ func TestLambdaNeedsTheTags(t *testing.T) {
 
 // IAM checks a mapping's tags, and not those of the function that it calls.
 func TestAMappingIsOnlyToOurOwnFunctions(t *testing.T) {
-	both := []string{ownFunctionsOnly, noMappingChanges}
+	create, change := `"lambda:CreateEventSourceMapping"`, `"lambda:UpdateEventSourceMapping"`
+	both := ownFunctionsOnly("[" + create + "," + change + "]")
 	for action, want := range map[string][]string{
 		"lambda:*":                        both,
 		"lambda:*EventSourceMapping":      both,
 		"lambda:??????eventsourcemapping": both,
-		"lambda:Create*":                  both[:1],
-		"lambda:createeventsourcemapping": both[:1],
-		"lambda:UpdateEventSourceMapping": both[1:],
-		"lambda:Up*":                      both[1:],
+		"lambda:Create*":                  ownFunctionsOnly(create),
+		"lambda:createeventsourcemapping": ownFunctionsOnly(create),
+		"lambda:UpdateEventSourceMapping": ownFunctionsOnly(change),
+		"lambda:Up*":                      ownFunctionsOnly(change),
 		"lambda:DeleteEventSourceMapping": nil,
 		"lambda:TagResource":              nil,
 		"sqs:*":                           nil,
@@ -87,7 +88,7 @@ func TestAMappingIsOnlyToOurOwnFunctions(t *testing.T) {
 	}
 	// A reason lifts the tags from access, and not this.
 	a := buildAccess(t, access(t, "feed", allow("lambda:CreateEventSourceMapping", "\"*\"", strings.TrimPrefix(why, "\n"))))
-	if got := denials(t, a.Statements()); !slices.Equal(got, both[:1]) {
+	if got := denials(t, a.Statements()); !slices.Equal(got, ownFunctionsOnly(create)) {
 		t.Errorf("access without the tags gets %v", got)
 	}
 	// Two that ask get one of each.

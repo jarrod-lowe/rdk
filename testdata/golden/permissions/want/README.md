@@ -423,11 +423,8 @@ be a cycle: take the function's `role_name` by `ref`, and attach the policy in t
 
 To feed a function from a queue or a stream, the module makes an event source mapping, for
 which it asks `["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]` on
-`*`, and the function connects to a profile that may read. A mapping can be made only to this
-environment's functions. A deployment cannot change one yet, only replace it, so have
-Terraform do that from the start: keep all of its settings in `input` of a `terraform_data`
-resource too, and name that in the mapping's `replace_triggered_by`. A new mapping of a stream
-begins at its `starting_position`, not where the old one was.
+`*`, and the function connects to a profile that may read. A mapping can call only this
+environment's functions.
 
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call

@@ -276,7 +276,7 @@ func (p Policy) Statements() []Out {
 				Why:       "No stage may be made with tags: it would not be held to its API's owner, so it could be on another project's " + f.name + "."})
 		}
 	}
-	out = append(out, mappingDenials(all)...)
+	out = append(out, mappingDenial(all)...)
 	if len(code) > 0 {
 		out = append(out, Out{Sid: "NoCode", Deny: true, Actions: sortedSet(code), Resources: []string{"*"},
 			Why: "Nothing may start code under another role or get its credentials, though an action above with a * includes that."})

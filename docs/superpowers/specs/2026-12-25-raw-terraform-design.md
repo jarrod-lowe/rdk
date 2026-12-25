@@ -1638,8 +1638,7 @@ Service-linked roles are not supported in v1: the role cannot create one.
 
 ### `lambda` in `permissions` (pull request 3)
 
-**Built (D), and not tried in AWS.** Until measurement 4 is done it is stricter than what follows: **no mapping may be
-changed**, by a denial of its own, `NoMappingChanges`. See *Changing a mapping, until it is measured*, below.
+**Built (D).** The denial was measured in AWS by hand (measurement 4), and not yet as rdk writes it.
 
 `permissions` refused every `lambda` action before. The reason was that to change another project's function is to
 run code as its role. **With the project's tags that cannot happen**, and the role may do everything to its own
@@ -1676,50 +1675,16 @@ updating a mapping, wildcards included, the policy also gets
   refuses a call that does not name the function to IAM.
 - **`access` gets the same denial in the boundary**, for a function that makes mappings when it runs.
 - What is left: names overlap, so `acme-dev-*` also fits the functions of a project called `acme-dev`.
-- The same limit was tried in AWS as a condition on the `Allow`, with both tags: another project's mapping could not
-  be changed. **The denial is to be tried**, above all an update that moves a mapping to another function: AWS's
-  documentation has the key for that action, and does not say whether it holds the old function or the new. If the
-  old, updates are denied, and a change of a mapping replaces it.
+- **An update is held on both functions** (measurement 4, by hand, for SQS and the deploy role): the one that the mapping
+  has, and the one that it is to get. A move to a decoy was refused in all six ways tried. A new batch size, and moves
+  between our own functions, their aliases and versions, work, also when the call names no function: AWS then uses the
+  one that the mapping has. The tags refused another project's mapping and an untagged one.
+- **A mapping with our tags that calls another project's function can be deleted, and not repaired**: any change of it is
+  refused, a move to our own function included. Someone else must have made it. Terraform deletes it and makes a new one.
+- **Not measured**: the denial in the boundary, and sources other than SQS.
 - **Micro VMs** are newer than this design. Their images have tags, but running one starts code with a role, and
   another action gives a shell in it. Both sorts are refused by name, and denied where a wildcard has them, as
   for other services (*What is always refused*).
-
-#### Changing a mapping, until it is measured
-
-`OwnFunctionsOnly` has only `lambda:CreateEventSourceMapping`, and the policy and the boundary also get
-
-```json
-{"Sid": "NoMappingChanges", "Effect": "Deny", "Action": "lambda:UpdateEventSourceMapping", "Resource": "*"}
-```
-
-IAM has nothing that tells an update that moves a mapping from one that changes its batch size, so all are denied.
-Tags are another action, and can change. Terraform does not replace a mapping by itself, so the module must say so:
-
-```hcl
-locals {
-  mapping = { function = var.worker_arn, batch_size = 10 }
-}
-
-resource "terraform_data" "mapping" {
-  input = local.mapping
-}
-
-resource "aws_lambda_event_source_mapping" "this" {
-  event_source_arn = aws_sqs_queue.this.arn
-  function_name    = local.mapping.function
-  batch_size       = local.mapping.batch_size
-  lifecycle { replace_triggered_by = [terraform_data.mapping] }
-}
-```
-
-- **It must be there before the first change**: a `terraform_data` that is new replaces nothing (tried with
-  Terraform 1.14.3, without AWS). The README and the pipeline's advice say so.
-- While a queue's mapping is replaced, its messages wait. **A stream's new mapping begins at its
-  `starting_position`**, so with `LATEST` it misses records, and with `TRIM_HORIZON` it reads old ones again.
-
-The place is marked `MEASUREMENT 4` in `internal/perm/mapping.go`. If the key holds the new function, the update joins
-`OwnFunctionsOnly`, and this part, the paragraph in the README and the advice go. No statement's id changes then, but
-the roles' template does, so the deployed roles need one more bootstrap before a mapping can be changed.
 
 ### What the boundary must allow (pull request 3)
 
@@ -1889,7 +1854,7 @@ changed by pull request 3, but for the last column of the first two rows.
 | A module cannot | So it cannot use | Why | To open it |
 |---|---|---|---|
 | Give its own roles rights beyond logs, traces and buckets | a function of its own that uses a table, for instance | The boundary has nothing else | **`access`, in pull request 3** |
-| Use Lambda beyond the project's functions | event source mappings | `lambda` was refused in `permissions` | **Built (D)**, for what has tags; a mapping can be made and not yet changed. Layers have none: the lists of `internal/perm` need Lambda's actions that change code first |
+| Use Lambda beyond the project's functions | event source mappings | `lambda` was refused in `permissions` | **Built (D)**, for what has tags. Layers have none: the lists of `internal/perm` need Lambda's actions that change code first |
 | Pass a role to any service but Lambda | Step Functions, EventBridge Scheduler and Pipes, ECS, Firehose, AppSync data sources, API Gateway to another service, CodeBuild, Glue, and others | `iam:PassRole` is held to Lambda, and refused in `permissions`. `access` refuses it too, so a function cannot make a schedule or start a container that needs a role | **The largest gap, and not hard**: allow `iam:PassRole` in `permissions` for the environment's own roles, with the services named in `iam:PassedToService`. They have the boundary, so the approval can name the service. Needs a test in AWS for each way it is used |
 | Run containers | ECS, also Batch jobs and EKS node groups | `ecs:RunTask`, `CreateService` and the like are refused: tags do not hold them to the project's cluster, so one could run in someone else's | Roles for other services first. Then allow them with a reason, shown as reaching past the project |
 | Start things at deployment | a build, a Glue job, a Systems Manager association | The same list: what runs has its own role | The same |
@@ -2809,7 +2774,7 @@ DD-23. The planned choice `poll` and the planned setting `access` of the Lambda'
 | 1 | C | With `Resource: "*"` and both tags in the boundary, and a role's own policy that allows all: is a role refused on another project's, another environment's and an untagged resource? With two services that have tags | Entries by output need a name by hand too |
 | 2 | C | How long until a running function gets what was added to its boundary? | The wait of six minutes changes |
 | 3 | C | Can the administrator's script read the inline and attached policies of the roles in the path? How long for fifty? | The stop needs another way to know |
-| 4 | D | With the statement and the denial above: a mapping to our function is made, changed (its batch size, and to another function of ours), tagged and deleted; one to another project's function is refused at creation **and by an update that moves it there** | Updates are denied, and a mapping is replaced; or the statement is given up |
+| 4 | D | With the statement and the denial above: a mapping to our function is made, changed (its batch size, and to another function of ours), tagged and deleted; one to another project's function is refused at creation **and by an update that moves it there** | **Done: yes**, by hand, for SQS and the deploy role. The boundary is in the live test |
 | 5 | E | `iam:PassRole` on the environment's path with `iam:PassedToService`: do Step Functions and Scheduler accept the role, and is any other service, and any other role, refused? | Each service needs its own answer |
 | 6 | G | What holds a task or a service to the project's own cluster, for `RunTask` and `CreateService`? | ECS only with a reason, as reaching past the project |
 | 7 | H | `CreateVpc` and `CreateSecurityGroup` with the project's tags: does `aws:ResourceTag` count at creation, and does the tagging pass? With an ordinary statement, and with `ec2:CreateTags` held by `ec2:CreateAction`. Then a VPC endpoint | H is needed. If an ordinary statement works, the row in the table goes |
@@ -2831,19 +2796,11 @@ With the roles that rdk writes, by hand and then through the workflow, with deco
   ARN; two profiles of one module; a condition that is met and one that is not; `lambda:SourceFunctionArn`; every row of *In the wrong order*
   and of *Taking access away*; what needs no bootstrap; and an upgrade, with and without `permissions`, with no
   change in AWS.
-- **D:** measurement 4 first, by hand, with one role that has the denial for both actions and one that has it as built.
-  1. With both: create a mapping of our queue to our function, by its ARN, its name and an alias's ARN; change its batch
-     size; move it to another of ours; tag it; delete it.
-  2. The same to a decoy's function, whose role may read any queue: refused at creation. Then **move our mapping to the
-     decoy**, with a changed batch size and without: refused, or did it move?
-  3. Another project's mapping, and an untagged one: change, tag and delete are refused.
-  4. As built: every change is refused, and creating, tagging and deleting pass.
-
-  Then, with the roles that rdk writes, through the workflow: example C and the stream, three times, with a clean plan;
-  a changed batch size without `replace_triggered_by`, for the advice, and with it, for the replacement (does AWS take
-  the new mapping at once after the old one is deleted?); a mapping to the decoy, for the advice; `lambda:*` in place of
-  the three actions; a function that makes a mapping when it runs, by `access`, to ours and to the decoy's; AWS's free
-  check of both policies; an upgrade of a project that has no `lambda` in `permissions`, with no change in AWS.
+- **D:** with the roles that rdk writes, through the workflow: example C and the stream, three times, with a clean plan;
+  a changed batch size; a move between our own functions, then to a decoy's, whose role may read any queue, for the
+  refusal and its advice; `lambda:*` in place of the three actions. **The denial in the boundary**: a function that makes
+  a mapping when it runs, by `access`, and changes it, to ours and to the decoy's. AWS's free check of both policies.
+  An upgrade of a project that has no `lambda` in `permissions`, with no change in AWS.
 
 ### What pull request 1 has
 

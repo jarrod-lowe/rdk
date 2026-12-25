@@ -349,8 +349,7 @@ refusal_advice() {
     printf ' -- The plan role may not do %s, and permissions in a definition are for the apply role only: this cannot be allowed yet.' "$action"
   elif [[ $1 == *"explicit deny"* ]]; then
     case $1 in
-      *"to perform: "[Ll]ambda:[Cc]reate[Ee]vent[Ss]ource[Mm]apping*) printf ' -- An event source mapping may be made only to a function of this environment: one that rdk makes, by a ref to its function_arn, or one of the module'"'"'s own with a name that begins with var.rdk.name.' ;;
-      *"to perform: "[Ll]ambda:[Uu]pdate[Ee]vent[Ss]ource[Mm]apping*) printf ' -- rdk lets a deployment make and delete an event source mapping, and not change one yet, so Terraform must replace it. First put back the settings that it had. Give the mapping a lifecycle with replace_triggered_by = [terraform_data.x], where x has all of its settings as input, and deploy that. Then change the settings, which replaces the mapping. The new mapping of a stream begins at its starting_position, not where the old one was.' ;;
+      *"to perform: "[Ll]ambda:[CcUu]*[Ee]vent[Ss]ource[Mm]apping*) printf ' -- An event source mapping may call only a function of this environment: one that rdk makes, by a ref to its function_arn, or one of the module'"'"'s own with a name that begins with var.rdk.name. One that calls another function already can be deleted, and not changed.' ;;
       *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them for the whole environment with this statement in permissions of the definition %s, beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}. Then have the roles deployed again with bootstrap.sh.' "$definition" ;;
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
