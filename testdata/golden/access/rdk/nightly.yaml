@@ -1,0 +1,6 @@
+kind: terraform
+name: nightly
+description: Adds the night's jobs, from a function of its own
+connections:
+  jobs:
+    - profile: send

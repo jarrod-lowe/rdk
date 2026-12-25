@@ -1,0 +1,9 @@
+kind: lambda
+name: worker
+description: Does the jobs, and adds more
+input: { type: JobIn }
+output: { type: JobOut }
+connections:
+  jobs:
+    - profile: take
+    - profile: send
