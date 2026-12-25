@@ -45,9 +45,11 @@ project's names and tags. It costs policy size, a provider upgrade can need a ne
 and break a deploy, and each first use of a kind would need another bootstrap. The part
 most worth having is a repository with no buckets losing `s3:*`.
 
-There is more to gain in reading. `ReadOnlyAccess` includes `sqs:Receive*`, so both roles can
-take messages from any queue in the account, which hides them from their consumer for a while
-(measured, 2026-12-25). Denying that needs no list of kinds, and could be done first.
+There is more to gain in reading: `ReadOnlyAccess` reads every bucket's objects and every queue's
+settings. (Taking messages from queues is refused already, DD-24.) It also allows a few actions
+that do more than read. `ec2messages:GetMessages`, with which the SSM agent collects an instance's
+messages, may take work as `sqs:ReceiveMessage` does; that was not established, so it is not
+refused. `logs:StopQuery` can stop another person's query.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind

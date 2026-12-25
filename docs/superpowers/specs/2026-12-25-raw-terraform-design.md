@@ -2,10 +2,8 @@
 
 **Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23.
 Pull request 1 is built and merged; see *What pull request 1 has*. **Section 3 is the design
-of pull request 2, and waits for the user's review**, with one question in *Still to decide*.
-Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*. The form
-of `permissions`, IAM's own with conditions, is the user's decision; the details of it are not
-yet reviewed.
+of pull request 2. The user has approved it**, its exception to philosophy rule 9 included. It is
+not built. Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -1034,8 +1032,8 @@ region 39 more. A long condition can cost much more, and rdk sets no limit but t
 | Limit | How near |
 |---|---|
 | 6,144 for a managed policy | About 18 different statements at the longest names, or 16 with a condition on the region: the three above, and others made up to be long |
-| 10,240 for the apply role's inline policies | **Not used.** They stay at about 3,600, or 4,610 at the longest. Inline, thirteen services would have left about 1,650 |
-| 51,200 bytes for a template that the CLI sends directly | 21,036 today. Thirteen services with 200-character reasons: 30,344. Twenty long ones: 35,868. (Measured before the form changed, without conditions) |
+| 10,240 for the apply role's inline policies | **Not used.** They stay at about 3,600, or 4,630 at the longest. Inline, thirteen services would have left about 1,650 |
+| 51,200 bytes for a template that the CLI sends directly | 21,665 today. Thirteen services with 200-character reasons: 30,344. Twenty long ones: 35,868. (Those two were measured on a template of 21,036, before the form changed, without conditions) |
 
 rdk counts at the longest names, and refuses a policy over 6,144 with the size of each statement. A
 second policy could hold more; it is not built until someone needs it.
@@ -1175,14 +1173,11 @@ included. Not measured with the plan role itself: the live test must.
   data source, is one. A later key on a statement could give it to the plan role as well.
 - The first plan of a new resource reads nothing, so such a gap shows only after the first apply.
 
-**`ReadOnlyAccess` allows too much for queues.** It includes `sqs:Receive*`, so both roles can
-take messages from any queue in the account. That is so today, without raw Terraform. Now
-that rdk will make queues, it matters more: a mistake in a hook could swallow the project's own
-jobs. The fix is a denial of `sqs:ReceiveMessage` on both roles, about 80 characters each.
-Nothing that rdk or Terraform does needs that action, as Lambda reads with the function's role. It
-changes the shared base, so **it is a separate small pull request, for the user to decide**
-(*Still to decide*). It is not mixed in here, so that this change stays invisible to a
-project with no `permissions`.
+**`ReadOnlyAccess` allows too much for queues.** It includes `sqs:Receive*`, so both roles could
+take messages from any queue in the account. A mistake in a hook could swallow the project's own
+jobs. Both roles are now refused `sqs:ReceiveMessage` on every queue (DD-24). A module's `sqs:*`
+does not undo that, as a denial wins. It changed the shared base, so it was a separate small pull
+request, before this one. This one then stays invisible to a project with no `permissions`.
 
 ### Upgrading
 
@@ -2036,8 +2031,8 @@ Also found:
 - A changed policy took two to three minutes to have its effect at API Gateway (section 3).
 - **`ReadOnlyAccess` includes `sqs:Receive*`.** The plan and apply roles can take messages from
   any queue in the account. That is more than reading: a message that is received is hidden
-  from its consumer for a while, and may end in the queue for failures. This is so today,
-  without raw Terraform.
+  from its consumer for a while, and may end in the queue for failures. Both are now refused it
+  (DD-24).
 - The IAM policy simulator agreed with AWS in every case where both were tried; see *Tests
   of IAM*.
 
@@ -2154,19 +2149,12 @@ is for this one.
 
 ## Still to decide
 
-**Should both deploy roles be refused `sqs:ReceiveMessage`?** (For the user.) Today they can take
-messages from any queue in the account (*Reading: the plan role*).
+Nothing. Settled since the first draft:
 
-| | Leave it | Refuse it |
-|---|---|---|
-| Queues | A hook, or anything else in a pull request's plan job, can take jobs that a function was waiting for | It cannot |
-| Projects already deployed | No change | A warning on each run until the bootstrap is next run. Deployments go on |
-
-**Recommended: refuse it, in a small pull request of its own before pull request 3**, when
-functions first read queues.
-
-**Settled since the first draft.** A module may make a stage of an HTTP API only with an explicit
-entry and a reason. That follows decision 3, so it is no longer a question.
+- Both deploy roles are refused `sqs:ReceiveMessage`, in a pull request of its own (DD-24).
+- A module may make a stage of an HTTP API only with an explicit entry and a reason. That follows
+  decision 3.
+- The user approved the `${...}` in `permissions` and `access`, an exception to philosophy rule 9.
 
 ## Decisions
 

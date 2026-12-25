@@ -392,8 +392,12 @@ One roles stack for each environment:
   its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
-- A role that it creates can do no more than the boundary allows, whatever is
-  attached to it: write to this environment's log groups (but not create them),
+- Neither role can take messages from an SQS queue, in any project.
+  `ReadOnlyAccess` allows that, but it hides a message from its consumer for a
+  while, so both roles are refused it. The roles of Lambda functions are not
+  affected.
+- A role that the apply role creates can do no more than the boundary allows,
+  whatever is attached to it: write to this environment's log groups (but not create them),
   send X-Ray traces, and list, read, write and delete objects in this
   environment's buckets. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what

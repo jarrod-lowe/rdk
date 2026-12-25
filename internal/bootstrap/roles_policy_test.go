@@ -156,10 +156,16 @@ func filled(t *testing.T, part string, f fill, out any) {
 // applyStatements is every statement of the apply role's inline policies.
 func applyStatements(t *testing.T, f fill) []map[string]any {
 	t.Helper()
+	return roleStatements(t, "ApplyRole", f)
+}
+
+// roleStatements is every statement of one deploy role's inline policies.
+func roleStatements(t *testing.T, role string, f fill) []map[string]any {
+	t.Helper()
 	var policies []struct {
 		PolicyDocument struct{ Statement []map[string]any }
 	}
-	filled(t, "Resources.ApplyRole.Properties.Policies", f, &policies)
+	filled(t, "Resources."+role+".Properties.Policies", f, &policies)
 	var out []map[string]any
 	for _, p := range policies {
 		out = append(out, p.PolicyDocument.Statement...)
@@ -416,8 +422,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change what is not one resource of its own", false, "lambda:CreateEventSourceMapping lambda:PublishLayerVersion logs:PutResourcePolicy", "arn:aws:any:us-east-1:111111111111:thing/x", merge(own, send)},
 	}
 	guardCases = []policyCase{
-		{"its own roles", false, "iam:AttachRolePolicy iam:CreateRole iam:DeleteRole iam:DetachRolePolicy iam:PassRole iam:PutRolePolicy iam:PutRolePermissionsBoundary iam:TagRole iam:UpdateAssumeRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, send)},
-		{"the plan role", false, "iam:PutRolePolicy iam:UpdateRole", roleARN + "acme-dev-rdk-plan", own},
+		{"its own roles", false, changeRole + " iam:CreateRole iam:PassRole iam:PutRolePermissionsBoundary iam:TagRole", roleARN + "acme-dev-rdk-apply", merge(own, send)},
+		{"the plan role", false, changeRole, roleARN + "acme-dev-rdk-plan", own},
 		// No action with these verbs is on a role today.
 		{"its own roles, by verbs IAM has for other things", false, "iam:AddRoleToInstanceProfile iam:SetDefaultPolicyVersion", roleARN + "acme-dev-rdk-apply", own},
 		{"some other tag of its own role", false, "iam:UntagRole", roleARN + "acme-dev-rdk-apply", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
@@ -431,6 +437,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"a stack, by verbs that are rare", false, "cloudformation:SetAlias cloudformation:RemoveAlias cloudformation:RecordHandlerProgress", stackARN + "state/1", none},
 		{"reading its own roles", true, "iam:GetRole iam:ListRolePolicies iam:GenerateServiceLastAccessedDetails iam:SimulatePrincipalPolicy", roleARN + "acme-dev-rdk-apply", none},
 		{"reading the boundary policy", true, "iam:GetPolicy iam:GetPolicyVersion", boundary, none},
+		{"taking a message from a queue, even its own", false, "sqs:ReceiveMessage", "*", own},
+		{"reading a queue", true, "sqs:GetQueueAttributes sqs:GetQueueUrl sqs:ListQueues sqs:ListQueueTags", "*", own},
 		{"becoming the plan role", false, "sts:AssumeRole", roleARN + "acme-dev-rdk-plan", none},
 		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:GetOpenIDConnectProvider", oidcARN, none},
 		{"another OIDC provider", false, "iam:CreateOpenIDConnectProvider iam:DeleteOpenIDConnectProvider", "arn:aws:iam::111111111111:oidc-provider/example.com", none},
@@ -534,6 +542,38 @@ func everyActionMatters(t *testing.T, statements []map[string]any, broken func()
 				s[field] = was
 			}
 		}
+	}
+}
+
+// ReadOnlyAccess allows sqs:Receive*, which hides a message from its consumer.
+// Neither deploy role may do it on any queue, whatever else allows it: that
+// policy, a raw module's sqs:*, or a queue's own policy. A denial wins over all
+// of them. Reading a queue's settings, which Terraform does, is not refused. Nor
+// is anything refused to the functions' roles here: their boundary has no
+// denial of it, so a kind that lets a function read a queue can allow it.
+func TestDeployRolesCannotTakeMessages(t *testing.T) {
+	f := byDefault(t, "acme", "dev")
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		statements := append(roleStatements(t, role, f), map[string]any{"Effect": "Allow", "Action": []any{"*"}, "Resource": "*"})
+		for _, queue := range []string{
+			"arn:aws:sqs:us-east-1:111111111111:acme-dev-jobs",
+			"arn:aws:sqs:eu-west-1:111111111111:payroll.fifo",
+			"arn:aws:sqs:us-east-1:222222222222:acme-dev-jobs",
+		} {
+			for _, k := range []keys{{}, {"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}} {
+				if _, deny := verdict(t, statements, request{action: "sqs:ReceiveMessage", resource: queue, keys: k}); !deny {
+					t.Errorf("%s can take messages from %s (%v)", role, queue, k)
+				}
+				for _, read := range []string{"sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueues", "sqs:ListQueueTags"} {
+					if allow, deny := verdict(t, statements, request{action: read, resource: queue, keys: k}); !allow || deny {
+						t.Errorf("%s is refused %s on %s", role, read, queue)
+					}
+				}
+			}
+		}
+	}
+	if _, deny := verdict(t, boundaryStatements(t, f), request{action: "sqs:ReceiveMessage", resource: "arn:aws:sqs:us-east-1:111111111111:acme-dev-jobs"}); deny {
+		t.Error("the execution roles' boundary denies it")
 	}
 }
 
@@ -680,7 +720,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 		text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
 		total += len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")) + 1
 	}
-	// About 4,610 today, and about 3,600 with usual names. This is far below the
+	// About 4,630 today, and about 3,600 with usual names. This is far below the
 	// limit so that growth is noticed: a kind should cost an action and an ARN in
 	// ChangeOwn, about 110 characters at the longest. If it did, raise this.
 	if total > 4900 {
@@ -696,7 +736,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // from the previous template can still deploy the generated Terraform, and may. If
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
-	const version, hash = 3, "76723cce3c01e94bdcab45cf0b0479b4d0e5bbfaa415093e6c42fc83ca66ec0a"
+	const version, hash = 3, "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

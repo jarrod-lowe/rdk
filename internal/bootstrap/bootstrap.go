@@ -42,7 +42,9 @@ func hashOf(b []byte) string {
 // the hash alone moves, and the pipeline only warns. Version 1's apply role was
 // an administrator, which is why 2 replaced it. Version 2 has no permissions
 // boundary, which this Terraform gives every role it creates, and its apply role
-// could create a role with any permissions.
+// could create a role with any permissions. Refusing both roles the messages in
+// queues (DD-24) did not raise it: the older roles deploy the same Terraform, and
+// a project already deployed keeps deploying, with a warning.
 const RolesVersion = 3
 
 // RolesTemplateSHA256 identifies this rdk's roles template. The generated

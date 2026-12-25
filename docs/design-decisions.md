@@ -1475,8 +1475,8 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 
 - **Not a complete wall.** The spec lists every route found. The main ones left:
   a bucket with access control by tag off, with a name that fits, can be taken
-  over; and `ReadOnlyAccess` reads secrets kept in state or function settings, and
-  can take messages from any SQS queue in the account (`sqs:Receive*`).
+  over; and `ReadOnlyAccess` reads secrets kept in state or function settings. (It
+  could also take messages from any SQS queue in the account, until DD-24.)
 - rdk cannot see other projects in a shared account. It checks only that the
   policy gives a different project a different path.
 - What the boundary allows rests on names and tags, as the apply role does.
@@ -1536,6 +1536,35 @@ and what is not.
   role as intended, with two exceptions, both measured. A stage can be added to anyone's HTTP
   API, so that will be closed unless a definition opens it with a reason (part 3 above). And a
   rule without tags, whose name fits, can be overwritten.
+
+## DD-24 — The deploy roles cannot take messages from queues
+
+**Decision (the user's, 2026-12-25).** The plan and apply roles are both refused
+`sqs:ReceiveMessage` on every queue, by a denial in the roles template.
+
+**Why.** Both have AWS's `ReadOnlyAccess`, which allows `sqs:Receive*`. That is more than
+reading: a message that is received is hidden from its consumer for a while, and may end in the
+queue for failures. The plan role is used by pull requests, before anything is merged.
+
+**Why a denial.** It wins over everything that allows the action: `ReadOnlyAccess`, a raw
+module's `sqs:*` (DD-23) and a queue's own policy. The apply role cannot remove it, as it cannot
+change either role (DD-21). It is in both roles, so a hook in either job is held to it.
+
+**What it does not affect.** Terraform reads a queue's attributes, URL and tags, and never its
+messages. Lambda polls a queue with the function's own role.
+
+**`RolesVersion` stays 3.** Raising it stops every apply until the next bootstrap. The older roles
+deploy the same Terraform, so a project already deployed goes on deploying, with a warning on each
+plan and apply until an administrator runs the bootstrap again. Until then its roles can still
+take messages.
+
+**Residual risk / still open.**
+
+- Only receiving is refused. A raw module that is given `sqs:*` on its own queues can still purge
+  or delete them. That is part of what the administrator approves.
+- `ReadOnlyAccess` was read from a public copy (version 193, 2026-12-09), not from AWS. In it,
+  `sqs:Receive*` matches only `ReceiveMessage`. No other action in it is known to take work from a
+  consumer. `ec2messages:GetMessages` may (`backlog.md`).
 
 ---
 
