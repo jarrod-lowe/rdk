@@ -121,6 +121,39 @@ func parseInt(file string, f schema.Field, v any) (int, error) {
 	return int(n), nil
 }
 
+// parseScalar validates a ScalarType value and normalises it to a string, an
+// int or a bool. A string gets the rules every string field gets, so Terraform
+// template syntax is refused.
+func parseScalar(file string, f schema.Field, v any) (any, error) {
+	switch v.(type) {
+	case bool:
+		return v, nil
+	case string:
+		f.Type = schema.StringType
+		if err := checkString(file, f, v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case int, int64, uint64:
+		n, err := parseInt(file, f, v)
+		if err != nil {
+			return nil, err
+		}
+		return n, nil
+	}
+	hint := "example: " + f.Example
+	if _, fraction := v.(float64); fraction {
+		hint = "write a number with a fraction in quotes; Terraform converts it for a variable of type number"
+	}
+	return nil, diag.New(diag.Diagnostic{
+		Code:    diag.CodeFieldNotScalar,
+		File:    file,
+		Field:   f.Name,
+		Summary: fmt.Sprintf("field %q must be a string, a whole number, or true or false, got %s", f.Name, showValue(v)),
+		Hint:    hint,
+	})
+}
+
 func boundsText(f schema.Field) string {
 	switch {
 	case f.Min != nil && f.Max != nil:

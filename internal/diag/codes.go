@@ -114,6 +114,17 @@ const (
 	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
 	CodeDeploymentIDsMissing         = "deployment-ids-missing"
 	CodeFieldMoved                   = "field-moved"
+
+	CodeFieldNotScalar           = "field-not-scalar"
+	CodeInputValueOrRef          = "input-value-or-ref"
+	CodeInputNameReserved        = "input-name-reserved"
+	CodeInputNameClash           = "input-name-clash"
+	CodeReferenceSelf            = "reference-self"
+	CodeReferenceResourceUnknown = "reference-resource-unknown"
+	CodeReferenceOutputUnknown   = "reference-output-unknown"
+	CodeModuleDirUnusable        = "module-dir-unusable"
+	CodeOrphanedModule           = "orphaned-module"
+	CodeModulesUnreadable        = "modules-unreadable"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -150,6 +161,9 @@ var all = []string{
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
+	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
+	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
+	CodeModuleDirUnusable, CodeOrphanedModule, CodeModulesUnreadable,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -160,6 +174,7 @@ var warnings = map[string]bool{
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
 	CodeProductionUnreviewed:       true,
 	CodeDeploymentMissingForOrigin: true,
+	CodeOrphanedModule:             true, CodeModulesUnreadable: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the
