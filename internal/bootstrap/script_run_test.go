@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 // rule makes the fake aws answer any call whose arguments contain match.
@@ -130,6 +132,9 @@ type options struct {
 	deployments []fakeDeployment // default: the sample's own
 	noDeploys   bool
 	caller      string // what sts returns, default the account's number
+	permissions perm.Policy
+	answers     string                 // typed at a terminal; "" is no terminal
+	spoil       func(dir string) error // changes the files before the run
 }
 
 // runScript runs account workloads-dev's bootstrap.sh with a fake aws first on
@@ -153,7 +158,14 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 	if o.deployments == nil && !o.noDeploys {
 		o.deployments = []fakeDeployment{theDeployment(t, nil)}
 	}
-	dir := writeAccount(t, o.account, o.deployments...)
+	spec := sample()
+	spec.Permissions = o.permissions
+	dir := writeAccountOf(t, spec, o.account, o.deployments...)
+	if o.spoil != nil {
+		if err := o.spoil(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	bin := t.TempDir()
 	work := t.TempDir()
 	log := filepath.Join(work, "calls")
@@ -181,7 +193,8 @@ for a in "$@"; do
 done
 case "$*" in
 `)
-	rules = append(rules, rule{match: "sts get-caller-identity", out: o.caller},
+	rules = append(rules, rule{match: "accessanalyzer validate-policy", out: `{"findings":[]}`},
+		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
 		// Unless a test says otherwise, no stack exists yet.
 		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})
@@ -200,6 +213,14 @@ case "$*" in
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "bootstrap.sh")}, o.args...)...)
+	if o.answers != "" {
+		script, err := exec.LookPath("script")
+		if err != nil {
+			t.Skip("script(1), which gives a terminal, is not installed")
+		}
+		cmd = exec.Command(script, "-qec", "bash "+filepath.Join(dir, "bootstrap.sh")+" "+strings.Join(o.args, " "), "/dev/null")
+		cmd.Stdin = strings.NewReader(o.answers)
+	}
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept)
 	var stderrBuf, stdoutBuf bytes.Buffer

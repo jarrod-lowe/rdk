@@ -265,7 +265,7 @@ func (s *osStore) removeOutside(name, wantHash string) error {
 	if err != nil {
 		return err
 	}
-	if manifest.Hash(b) != wantHash {
+	if manifest.Hash(manifest.LF(b)) != wantHash {
 		return errOutsideEdited(name)
 	}
 	if err := s.root.Remove(name); err != nil {
@@ -346,15 +346,16 @@ func (s *osStore) recheckOutside(set *FileSet, p string) error {
 	return checkOutsideState(p, want, b, true, set.content[AtRepoRoot(p)])
 }
 
-// checkOutsideState compares what is on disk with what the plan expected.
+// checkOutsideState compares what is on disk with what the plan expected. Windows line
+// endings are not a change.
 func checkOutsideState(p string, want outsideState, b []byte, present bool, planned []byte) error {
-	if !present || bytes.Equal(b, planned) {
+	if !present || bytes.Equal(manifest.LF(b), planned) {
 		return nil
 	}
 	if !want.present {
 		return fmt.Errorf("%w: %s appeared after rdk checked it", ErrOutsideCollision, p)
 	}
-	if manifest.Hash(b) != want.hash {
+	if manifest.Hash(manifest.LF(b)) != want.hash {
 		return fmt.Errorf("%w: %s changed after rdk checked it", ErrOutsideEdited, p)
 	}
 	return nil
@@ -422,7 +423,7 @@ func (m *Mem) removeOutside(name, wantHash string) error {
 		}
 		return nil
 	}
-	if manifest.Hash(b) != wantHash {
+	if manifest.Hash(manifest.LF(b)) != wantHash {
 		return errOutsideEdited(name)
 	}
 	delete(m.files, name)

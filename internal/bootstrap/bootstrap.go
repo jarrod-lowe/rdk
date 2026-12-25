@@ -15,6 +15,7 @@ import (
 	"text/template"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -46,13 +47,6 @@ func hashOf(b []byte) string {
 // queues (DD-24) did not raise it: the older roles deploy the same Terraform, and
 // a project already deployed keeps deploying, with a warning.
 const RolesVersion = 3
-
-// RolesTemplateSHA256 identifies this rdk's roles template. The generated
-// roles.yaml carries it as the TemplateSha256 output, and the pipeline's
-// bootstrap check compares it with the deployed stack's, which survives
-// CloudFormation's re-serialisation of the template where a text comparison
-// would not.
-func RolesTemplateSHA256() string { return hashOf(rolesTemplate) }
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -116,6 +110,8 @@ type Spec struct {
 	StatePrefix                     string
 	Profile                         string // the state profile's name
 	Environments                    []Environment
+	// Permissions is what the definitions ask the apply role to be allowed.
+	Permissions perm.Policy
 }
 
 // Add writes the bootstrap files for every account the environments name into
@@ -133,6 +129,14 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		return err
 	}
 	accountYAML := []byte(accountText)
+	rolesYAML, err := RolesTemplate(spec.Permissions)
+	if err != nil {
+		return err
+	}
+	permissions, err := addPermissions(set, spec.Permissions)
+	if err != nil {
+		return err
+	}
 
 	if err := set.Executable(repofs.Managed(path.Join(Dir, "github.sh")), []byte(githubScript(spec))); err != nil {
 		return err
@@ -142,13 +146,13 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {
 			return err
 		}
-		if err := set.Bytes(file("roles.yaml"), bytes.ReplaceAll(rolesTemplate, []byte(templateHashPlaceholder), []byte(RolesTemplateSHA256()))); err != nil {
+		if err := set.Bytes(file("roles.yaml"), rolesYAML); err != nil {
 			return err
 		}
 		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {
 			return err
 		}
-		if err := set.Bytes(file("README.md"), []byte(readme(spec, prof, acct))); err != nil {
+		if err := set.Bytes(file("README.md"), []byte(readme(spec, prof, acct, permissions))); err != nil {
 			return err
 		}
 	}
@@ -206,6 +210,9 @@ func check(spec Spec) (profile, error) {
 		}
 		if err := naming.CheckRolePath(e.RolePath); err != nil {
 			return profile{}, fmt.Errorf("bootstrap: environment %q: %w", e.Name, err)
+		}
+		if !spec.Permissions.Empty() && len(e.Stack) > perm.MaxStackName {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has a stack name of %d characters, and with permissions it may have %d: CloudFormation would cut the policy's name, which the apply role is kept from changing by", e.Name, len(e.Stack), perm.MaxStackName)
 		}
 		if e.Boundary == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no permissions boundary name", e.Name)

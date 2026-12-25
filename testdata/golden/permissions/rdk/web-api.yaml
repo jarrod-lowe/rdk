@@ -1,0 +1,13 @@
+kind: terraform
+name: web-api
+description: The public API
+permissions:
+  - Effect: Allow
+    Action: "apigateway:*"
+    Resource:
+      - "arn:aws:apigateway:*::/apis"
+      - "arn:aws:apigateway:*::/apis/*"
+  - Effect: Allow
+    Action: "apigateway:POST"
+    Resource: "arn:aws:apigateway:*::/apis/*/stages"
+    without_tags: The API needs its own throttling, so the module makes the stage

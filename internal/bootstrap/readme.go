@@ -13,7 +13,9 @@ import (
 // parameters that come from them are read from the deployment's JSON, and
 // every command here does that, with placeholders where it must be told which
 // deployment, region or environment.
-func readme(spec Spec, prof profile, acct account) string {
+//
+// permissions is the section on what this repository's own Terraform may do, or "".
+func readme(spec Spec, prof profile, acct account, permissions string) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { b.WriteString(fmt.Sprintf(format, args...)) }
 	tag := prof.Name + "@" + prof.Version
@@ -91,6 +93,8 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("- A **roles stack** for each environment, holding that environment's plan and\n")
 	w("  apply roles, and the permissions boundary of the roles that Terraform\n")
 	w("  creates, in the environment's region. Template: `roles.yaml`.\n")
+
+	b.WriteString(permissions)
 
 	w("\n## Before you deploy, whichever way\n\n")
 	w("1. Make sure you are in the account whose number `$account` is. The templates\n")
@@ -231,7 +235,8 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("  rdk's naming policy, and Terraform uses the same ones: an apply with others\n")
 	w("  stops before Terraform.\n")
 	w("- **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline\n")
-	w("  reads from the roles stack.\n")
+	w("  reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`\n")
+	w("  and on.\n")
 	w("- **Their trust.** The plan role trusts the GitHub OIDC provider for the\n")
 	w("  immutable subject:\n")
 	w("  `%s:pull_request`\n", subjectPattern)
@@ -286,7 +291,12 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("  - change and delete those that already carry both tags and, for roles, the\n")
 	w("    boundary;\n")
 	w("  - pass such roles to Lambda, and to nothing else.\n\n")
-	w("  Every other service is refused. Whatever else it is given, it cannot change\n")
+	if permissions == "" {
+		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
+	} else {
+		w("  It can also do what the definitions ask for, listed under \"What this repository's\n")
+		w("  own Terraform may do\", and every other service is refused. Even so, it cannot change\n")
+	}
 	w("  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC\n")
 	w("  provider or the state bucket's settings, or remove or falsify those two tags,\n")
 	w("  and the bucket stops it writing another project's or environment's state.\n")

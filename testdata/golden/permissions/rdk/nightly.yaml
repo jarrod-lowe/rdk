@@ -1,0 +1,12 @@
+kind: terraform
+name: nightly
+description: Runs the report every night, and queues it
+permissions:
+  - Effect: Allow
+    Action: "events:*"
+    Resource: "arn:aws:events:*:*:rule/${prefix}-*"
+  # The same as jobs asks for, so it is in the policy once.
+  - Sid: Queue
+    Effect: Allow
+    Action: ["sqs:*"]
+    Resource: ["arn:aws:sqs:*:*:${prefix}-*"]

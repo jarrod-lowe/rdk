@@ -36,8 +36,8 @@ those kinds' modules need.
 
 **Scope, agreed.** Restrict the roles to the services and actions of the kinds a
 repository uses. This is separate from raw Terraform (the user's decision, 2026-12-25;
-DD-23), which it was once tied to. Do it after a raw definition can declare extra
-permissions, so that the escape hatch is never blocked by a role that cannot deploy it.
+DD-23), which it was once tied to. A raw definition can declare extra permissions now, which had to come
+first, so that the escape hatch is never blocked by a role that cannot deploy it.
 
 **What is left to gain.** Little: a service without a kind is refused already (DD-21).
 What remains is limiting `lambda:*`, `logs:*` and `s3:*` on resources that carry the
@@ -49,7 +49,7 @@ There is more to gain in reading: `ReadOnlyAccess` reads every bucket's objects 
 settings. (Taking messages from queues is refused already, DD-24.) It also allows a few actions
 that do more than read. `ec2messages:GetMessages`, with which the SSM agent collects an instance's
 messages, may take work as `sqs:ReceiveMessage` does; that was not established, so it is not
-refused. `logs:StopQuery` can stop another person's query.
+refused. `logs:StopQuery` can stop another person's query, and `logs:StopLiveTail` their live tail.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
@@ -216,6 +216,44 @@ would need them all.
 - Which of a raw module's roles a connection is for, if it has several.
 - Whether rdk's evaluator should become part of the product, and be checked against
   AWS's answers.
+
+## Raw Terraform's permissions: what is left
+
+`permissions` (DD-23) leaves these out. None is needed for queues, schedules or HTTP APIs.
+
+- **ECS.** Nothing that starts a task or a service can be asked for. AWS does not send the cluster
+  to IAM for `ecs:CreateService`, a name such as `acme-dev-*` also fits a cluster of a project called
+  `acme-dev`, and a task needs a role that the deploy role cannot pass.
+- **More services tried in AWS.** Only queues, EventBridge rules and HTTP APIs were. Every other statement is
+  shown to the administrator as one that may reach past the project, even if its tags do hold.
+- **More than 6,144 characters.** A second policy would hold more.
+- **Updates that take tags** are refused with `without_tags`, unless the names hold them, by a table made from AWS's list. Six were
+  tried in AWS: four do not change the tags of a thing that exists and have left the table. The others could be tried too.
+- **Which services do not count tags at creation** is known for alarms and report groups, and `rdk apply` warns
+  of those. Others will be found by a deployment that is refused.
+- **Names with a `*` for the region or account** count only for SQS and EventBridge. Another service whose names
+  cannot have a colon could join them.
+- **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
+  `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.
+- **What the plan role may read** cannot be widened.
+- **Adding and removing in one pull request** cannot be deployed; it takes two. `bootstrap.sh` could keep the old
+  statements while it adds the new ones. It would have to write a template that no commit has, with the denials that the old
+  statements needed (`NoCode`, stages), and the checks would have to know that state.
+- **The list of actions that start code** was checked by hand against AWS's published list. A test that reads that
+  list again would find new ones.
+- **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
+  refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
+- **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.
+- **A rebase merge that drops the permissions in one commit and the definition in a later one**: the command in the
+  advice shows the README from between the two, which may not have the steps.
+- **Annotations are slow for very long errors**, as the shell reads them line by line.
+- **The advice for `iam:PassRole`** talks of names, tags and the boundary. The real reason is that rdk cannot let a
+  definition pass a role to another service yet, and it should say that.
+- **A placeholder as a reason**: `rdk apply` accepts `<why the module makes its own stage>`, from the statement in the
+  annotation, as the text of `without_tags`. It should refuse a reason in angle brackets.
+- **The `git show` command fails in a shallow clone.** The advice should say that it needs the full history.
+- **The notice of a "permission that this branch does not ask for"** points to the bootstrap README, which no longer has the
+  section about permissions once the last one is gone.
 
 ## The check job's module check: what is left
 

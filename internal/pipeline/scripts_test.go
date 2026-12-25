@@ -42,6 +42,7 @@ case "$*" in
   nobucket) echo 'An error occurred (NoSuchBucket) when calling the GetBucketTagging operation: The specified bucket does not exist' >&2; exit 254 ;;
   *) echo 'An error occurred (AccessDenied) when calling the GetBucketTagging operation: Access Denied' >&2; exit 254 ;;
   esac ;;
+*accessanalyzer*) echo '{"findings": []}' ;;
 *describe-stacks*)
   case "${FAKE_STACK_ERR:-}" in
   "") cat "$FAKE_STACK" ;;
@@ -64,6 +65,7 @@ for a in "$@"; do
 done
 if [ "$1" = "$FAKE_TF_FAIL" ]; then
   echo "some progress"
+  [ -z "${FAKE_TF_STDOUT:-}" ] || cat "$FAKE_TF_STDOUT"
   cat "$FAKE_TF_STDERR" >&2
   exit "${FAKE_TF_STATUS:-1}"
 fi
@@ -361,7 +363,7 @@ func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 	}
 	t.Run("many and long", func(t *testing.T) {
 		s := newSandbox(t, sample())
-		text := strings.Repeat("Error: "+strings.Repeat("x", 3000)+"\n", 12)
+		text := strings.Repeat("\nError: "+strings.Repeat("x", 3000)+"\n\n", 12)
 		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr.txt", text))
 		_, out := s.run("apply.sh", "dev")
 		if n := strings.Count(out, "::error::"); n != 10 {

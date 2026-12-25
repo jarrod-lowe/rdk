@@ -15,6 +15,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -680,10 +681,18 @@ func TestReadmeHoldsNoDeploymentData(t *testing.T) {
 // directory. deployments are written under rdk-managed/deployments/<rel>.json.
 func writeAccount(t *testing.T, account string, deployments ...fakeDeployment) string {
 	t.Helper()
+	return writeAccountOf(t, sample(), account, deployments...)
+}
+
+func writeAccountOf(t *testing.T, spec Spec, account string, deployments ...fakeDeployment) string {
+	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "rdk-managed", "bootstrap", account)
 	prefix := "rdk-managed/bootstrap/" + account + "/"
-	for p, b := range render(t, sample()).Files() {
+	for p, b := range render(t, spec).Files() {
+		if p == "rdk-managed/"+PermissionsFile {
+			p = prefix + "../permissions.json"
+		}
 		if rel, ok := strings.CutPrefix(p, prefix); ok {
 			dst := filepath.Join(dir, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -841,7 +850,10 @@ func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
 // its placeholder where the hash goes.
 func TestRolesTemplateCarriesItsHash(t *testing.T) {
 	got := file(t, render(t, sample()), "workloads-dev/roles.yaml")
-	hash := RolesTemplateSHA256()
+	hash, err := RolesTemplateSHA256(perm.Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
 		t.Fatalf("hash %q is not a SHA-256", hash)
 	}
@@ -865,7 +877,7 @@ func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
 	if hashOf(changed) == was {
 		t.Error("changing the template did not change its hash")
 	}
-	if RolesTemplateSHA256() != was {
+	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != was {
 		t.Error("RolesTemplateSHA256 is not the hash of the embedded template")
 	}
 }

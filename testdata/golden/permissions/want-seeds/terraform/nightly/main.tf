@@ -1,0 +1,25 @@
+# This module is yours. rdk wrote these files once, because terraform/nightly/
+# did not exist, and never changes them again. rdk-managed/terraform calls the
+# module, with what rdk/nightly.yaml says: when you add an input or a
+# connection there, add its variable here.
+#
+# The deploy role may create only what has this environment's names and tags:
+#
+# - Name everything var.rdk.name, or that with a suffix: "${var.rdk.name}-failed".
+#   A log group is the same with var.rdk.log_group_name, which is a path.
+# - The provider adds the tags. Do not set a tag that starts with rdk:, and do not
+#   add a provider block, which would lose them.
+# - Give every IAM role path = var.rdk.role_path and
+#   permissions_boundary = var.rdk.permissions_boundary_arn.
+# - It may create functions, log groups, buckets and roles for functions. Ask for
+#   other services under permissions in rdk/nightly.yaml.
+#
+# Only the AWS provider can be used, at the version rdk pins. The bootstrap README
+# in rdk-managed/ says what the deploy role may do.
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+  }
+}

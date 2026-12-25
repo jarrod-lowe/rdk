@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 // connectionsSection is the README's "Connections" section for the graph, or
@@ -109,7 +110,7 @@ func writeReferences(b *strings.Builder, n connect.Node) {
 // userModulesSection lists the modules that are the user's own, with what their
 // definitions say of them, and what rdk does and does not do with them. Empty
 // when there are none.
-func userModulesSection(defs []parse.Definition) string {
+func userModulesSection(defs []parse.Definition, asked []perm.Declared) string {
 	var b strings.Builder
 	sorted := slices.Clone(defs)
 	slices.SortFunc(sorted, func(x, y parse.Definition) int { return strings.Compare(x.Name, y.Name) })
@@ -126,15 +127,19 @@ func userModulesSection(defs []parse.Definition) string {
 			b.WriteString("the names to use, the environment, and the path and permissions boundary of any\n")
 			b.WriteString("IAM role. rdk cannot see what a module creates.\n\n")
 			b.WriteString("The deployment role limits what a module can create: only what is named for this\n")
-			b.WriteString("project and environment, and tagged for them, and only these:\n\n")
+			b.WriteString("project and environment, and tagged for them. Without `permissions` that is only these:\n\n")
 			b.WriteString("- Lambda functions, with their permissions and URLs\n")
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
-			b.WriteString("It does not cover any other service yet, such as EventBridge, SQS, SNS, API\n")
-			b.WriteString("Gateway, DynamoDB and CloudWatch alarms, nor Lambda layers and event source\n")
-			b.WriteString("mappings, nor IAM policies that are not part of a role. A deployment that needs\n")
-			b.WriteString("one of those fails, and says what was refused; a plan does not.\n\n")
+			b.WriteString("For another service, such as SQS or EventBridge, the module's definition asks, in\n")
+			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
+			b.WriteString("administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until\n")
+			b.WriteString("then the apply stops before it changes anything. Do not add and remove permissions in the\n")
+			b.WriteString("same pull request: add first, then remove, as the bootstrap README says. Some things cannot be asked for, such as\n")
+			b.WriteString("Lambda layers and event source mappings, IAM policies that are not part of a role, and\n")
+			b.WriteString("starting ECS tasks. A deployment that needs what was not asked for fails part way, and\n")
+			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("A connection's `source` is the ARN of what calls the function, and the module\n")
 			b.WriteString("must make that in every environment. Without an ARN there, a service could call\n")
 			b.WriteString("the function for any account, so the deployment stops. To have the function\n")
@@ -151,6 +156,21 @@ func userModulesSection(defs []parse.Definition) string {
 		descriptions := u.OutputDescriptions(d.Attrs)
 		for _, out := range u.Outputs(d.Attrs) {
 			b.WriteString(fmt.Sprintf("- Output %s: %s\n", codeSpan(out), escapeNewlines(escapeMarkdown(descriptions[out]))))
+		}
+		for _, a := range asked {
+			if a.Definition != d.Name {
+				continue
+			}
+			for _, s := range a.Statements {
+				line := "- Permission: " + codeSpan(strings.Join(s.Actions, ", ")) + " on " + codeSpan(strings.Join(s.Resources, ", "))
+				if len(s.Condition) > 0 {
+					line += ", with a condition"
+				}
+				if s.Untagged {
+					line += ", whoever's it is: " + escapeMarkdown(s.Reason)
+				}
+				b.WriteString(line + "\n")
+			}
 		}
 	}
 	return b.String()
@@ -394,7 +414,7 @@ func placeholderIn(resources map[string]bool, envs []naming.Environment, names n
 // bootstrapSection tells the reader that each account needs preparing before
 // anything deploys to it, and where the script is. Empty when there are no
 // environments, since no bootstrap is written then.
-func bootstrapSection(envs []naming.Environment) string {
+func bootstrapSection(envs []naming.Environment, permissions bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -443,6 +463,11 @@ func bootstrapSection(envs []naming.Environment) string {
 	b.WriteString("complete wall around this repository: each account's README says what the limits\n")
 	b.WriteString("do not cover, such as both roles reading every bucket in the account, including\n")
 	b.WriteString("other projects' state.\n")
+	if permissions {
+		b.WriteString("\nHere it can also do what the `permissions` of your definitions allow, once an\n")
+		b.WriteString("administrator has approved them. Some of those may not need the tags: each account's\n")
+		b.WriteString("README lists them.\n")
+	}
 	return b.String()
 }
 
@@ -550,7 +575,9 @@ func githubSection(envs []naming.Environment) string {
 
 // hooksSection documents the five seeded hooks (DD-10). Empty when there are
 // no environments, since nothing is seeded then.
-func hooksSection(envs []naming.Environment) string {
+//
+// permissions says that a definition has some, which a hook can use too.
+func hooksSection(envs []naming.Environment, permissions bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -578,7 +605,11 @@ func hooksSection(envs []naming.Environment) string {
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
 	b.WriteString("and environment's own Lambda functions, log groups, buckets and roles, and\n")
-	b.WriteString("nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So\n")
+	if permissions {
+		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
+	} else {
+		b.WriteString("nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So\n")
+	}
 	b.WriteString("does one that creates a role without the environment's IAM path, permissions\n")
 	b.WriteString("boundary and tags.\n\n")
 	b.WriteString("Hooks are trusted code that runs with the deploy role's credentials: anyone who\n")

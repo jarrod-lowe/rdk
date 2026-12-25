@@ -6,7 +6,13 @@
 # roles. Run it with administrator credentials for this account (for example
 # AWS_PROFILE=<profile> ./bootstrap.sh [<host>/<owner>/<repo>]), from a branch
 # whose changes you have reviewed. It is safe to run again, and it never
-# deletes anything.
+# deletes anything. When the repository's own Terraform needs permissions that a
+# roles stack does not have, or no longer needs some that it has, it shows them
+# and asks. The branch that this is in could have changed this script and what it
+# shows. So first run your own copy of rdk on the branch (rdk apply), see that
+# no committed file changes, and read what the branch changes. The pipeline's
+# check job makes the same comparison, but not for a development build of rdk,
+# and a branch can change that job too.
 #
 # Which AWS account, which regions and which repository the roles trust come
 # from a deployment's JSON file in ../../deployments/<host>/<owner>/<repo>.json.
@@ -458,6 +464,275 @@ stack_repository_id() {
   STACK_REPOSITORY_ID=$value
 }
 
+# What the repository's own Terraform needs, if anything (written by rdk apply).
+PERMISSIONS=../permissions.json
+ALLOW_NEW=no
+ALLOW_REMOVAL=no
+
+# deployed_permissions REGION STACK: sets DEPLOYED_IDS to the ids of the
+# statements that the stack has, separated by spaces.
+deployed_permissions() {
+  local value
+  value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query "Stacks[0].Outputs[?starts_with(OutputKey, 'Permissions')].OutputValue" --output text) ||
+    die "cannot read the outputs of stack $2 in $1"
+  if [ "$value" = None ]; then
+    value=
+  fi
+  [[ $value =~ ^[A-Za-z0-9[:space:]]*$ ]] || die "the stack $2 in $1 has a malformed list of permissions in its outputs"
+  DEPLOYED_IDS=$(printf '%s' "$value" | tr -s '[:space:]' ' ')
+}
+
+# as_deployed REGION STACK OUTPUT: whether the stack says that it has the hash in this
+# output of roles.yaml: TemplateSha256 is of all of it, and BaseSha256 of rdk's own part. A
+# stack that cannot say so is taken for one that has: this is only for information.
+as_deployed() {
+  local value
+  value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue | [0]" --output text 2>/dev/null) || return 0
+  [[ $value =~ ^[0-9a-f]{64}$ ]] || return 0
+  [ "$(sed -n "/^  $3:\$/{n;s/^ *Value: \"\([0-9a-f]*\)\"\$/\1/p;}" roles.yaml)" = "$value" ]
+}
+
+# deployed_statements REGION STACK: sets DEPLOYED_POLICY to the policy that the stack
+# has now, or to null when AWS does not show it.
+deployed_statements() {
+  local out='' arn version
+  DEPLOYED_POLICY=null
+  if arn=$(aws cloudformation describe-stack-resource --region "$1" --stack-name "$2" --logical-resource-id Permissions \
+    --query StackResourceDetail.PhysicalResourceId --output text 2>&1) &&
+    version=$(aws iam get-policy --region "$1" --policy-arn "$arn" --query Policy.DefaultVersionId --output text 2>&1) &&
+    out=$(aws iam get-policy-version --region "$1" --policy-arn "$arn" --version-id "$version" --query PolicyVersion.Document --output json 2>&1) &&
+    printf '%s' "$out" | jq -e 'type == "object" and has("Statement")' >/dev/null 2>&1; then
+    DEPLOYED_POLICY=$out
+    return 0
+  fi
+  printf '%s' "${out:-${version:-${arn-}}}" | show_aws "  AWS could not show the deployed policy: "
+}
+
+# FILL puts one environment's values in place of the placeholders, which
+# are not CloudFormation's.
+FILL='def fill: reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value));'
+# SHOW prints every statement by group: + is new, = is there already, and - is
+# there and no longer asked for. It compares ids, which are a SHA-256 of the
+# whole statement; the short label is only for people. What would go is described
+# from the deployed policy, whose Sids are the labels.
+SHOW='
+($have | split(" ") | map(select(. != ""))) as $have
+| ([.grants[].id]) as $want
+| (.grants | group_by(.group) | map({key: .[0].group, value: .}) | from_entries) as $by
+| ([.grants[].group] | reduce .[] as $g ([]; if index([$g]) then . else . + [$g] end)) as $groups
+| (($groups[] as $g
+  | "", "  " + $g,
+    ($by[$g][] | . as $grant
+      | "  " + (if ($have | index([$grant.id])) then "= " else "+ " end) + .label + "  " + (.lines[0] | fill),
+        (.lines[1:][] | "      " + fill))),
+  (select((.added | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
+  (($have - $want) | select(length > 0)
+    | "", "  NO LONGER ASKED FOR",
+      (.[] | (if length > 64 then .[0:-56] else . end) as $label
+        | def texts: [if type == "array" then .[] else . end | strings | clean];
+          "if anything still uses it, the next deployment cannot remove it" as $warning
+        | if $deployed == null then "  - " + $label + "  " + $warning
+          else ([$deployed.Statement | if type == "array" then .[] else . end | objects | select(.Sid == $label)][0]) as $s
+            | if $s == null then "  - " + $label + "  has no statement in the deployed policy: it opened the stages of APIs, or the policy was changed by hand"
+              elif $s.Effect != "Allow" or ($s | has("NotAction") or has("NotResource")) then "  - " + $label + "  is not as rdk writes it: read it in IAM before you go on"
+              else "  - " + $label + "  " + ($s.Action | texts | join(", ")),
+                ($s.Resource | texts | to_entries[] | "      " + (if .key > 0 then "and " else "" end) + "on " + .value),
+                (select([($s.Condition // {}) | to_entries[] | .key as $op | .value | objects | keys[]
+                  | select($op != "StringEquals" or (. != "aws:ResourceTag/rdk:project" and . != "aws:ResourceTag/rdk:environment"))] != [])
+                  | "      it has conditions: read them in IAM") end,
+              "      " + $warning end)))'
+
+# CLEAN makes a text one line of visible characters.
+CLEAN='def clean: gsub("[\\p{C}\\p{Z}\\p{M}\u115f\u1160\u2800\u3164\uffa0]+"; " ") | sub("^ "; "") | sub(" $"; "");'
+
+# FOLD prints a line in the terminal's width. What does not fit goes on after a
+# mark, so that no part of a long text can look like a line of its own.
+FOLD='
+def wide: if . >= 4352 then 2 else 1 end;
+def fold: ("        | " | explode) as $mark
+  | reduce explode[] as $c ({done: [], line: [], n: 0};
+      if .n + ($c | wide) <= $width then .line += [$c] | .n += ($c | wide)
+      elif $c == 32 then .done += [.line] | .line = $mark | .n = 10
+      else ((.line | indices([32]) | last) // 0) as $at
+        | if $at > ($width / 2) and $at > 10
+          then .done += [.line[:$at]] | .line = $mark + .line[($at + 1):] + [$c]
+          else .done += [.line] | .line = $mark + [$c] end
+        | .n = (.line | map(wide) | add) end)
+  | (.done + [.line])[] | implode;'
+
+# terminal_width: sets WIDTH.
+terminal_width() {
+  local size
+  size=$(stty size 2>/dev/null) || size=
+  WIDTH=${size##* }
+  [[ $WIDTH =~ ^[0-9]{1,4}$ ]] && [ "$WIDTH" -gt 0 ] || WIDTH=80
+  [ "$WIDTH" -ge 40 ] || WIDTH=40
+}
+
+# sha256: of standard input. macOS has shasum.
+sha256() {
+  local sum
+  if command -v sha256sum >/dev/null 2>&1; then
+    sum=$(sha256sum) || return 1
+  else
+    sum=$(shasum -a 256) || return 1
+  fi
+  printf '%s' "${sum%% *}"
+}
+
+# check_files: stops unless roles.yaml and permissions.json are as rdk wrote them,
+# by the hashes in roles.yaml. That finds a file changed by hand or by a merge.
+# It does not find one changed on purpose, with its hash.
+check_files() {
+  local want got file again="run rdk apply and commit the result"
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+    die "sha256sum or shasum is required, to check that roles.yaml is as rdk wrote it"
+  for file in roles.yaml "$PERMISSIONS"; do
+    if [ -f "$file" ] && LC_ALL=C grep -q $'\r' "$file"; then
+      die "${file##*/} has Windows line endings, which rdk did not write: set core.autocrlf to false in this repository, then $again"
+    fi
+  done
+  want=$(sed -n '/^  TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || die "roles.yaml has no hash of itself: $again"
+  got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml"
+  [ "$got" = "$want" ] || die "roles.yaml is not as rdk wrote it: $again"
+  [ -f "$PERMISSIONS" ] || return 0
+  want=$(sed -n 's/^  # The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
+  got=$(sha256 <"$PERMISSIONS") || die "cannot take the SHA-256 of permissions.json"
+  [ "$got" = "$want" ] || die "permissions.json is not what rdk wrote with roles.yaml: $again"
+}
+
+# ask QUESTION ALLOWED OPTION: goes on only if a person types yes, or gave the
+# option that says one has approved it.
+ask() {
+  local answer=
+  if [ "$2" = yes ]; then
+    log "$1 Allowed by $3."
+    return 0
+  fi
+  [ -t 0 ] || die "$1 There is no terminal to ask on: run this in one, or give $3 when a person has read the list and approved it"
+  printf '%s Type yes: ' "$1"
+  read -r answer || true
+  [ "$answer" = yes ] || die "not approved, so this roles stack was not changed"
+}
+
+# show_aws BEGINNING: prints what AWS or its CLI said, from standard input, after the
+# beginning. It is made one line of visible characters, and folded as the rest is.
+show_aws() {
+  jq -rRs --argjson width "$WIDTH" --arg begin "$1" "$FOLD $CLEAN"'
+    clean as $said
+    | $begin + $said | fold' || die "cannot show what AWS said"
+}
+
+# check_policy REGION FILE: has AWS look for mistakes in the policy (a free
+# call that changes nothing). An error stops the script. If the call fails, the
+# person decides without it.
+check_policy() {
+  local out found finding
+  if ! out=$(aws accessanalyzer validate-policy --region "$1" --policy-type IDENTITY_POLICY \
+    --policy-document "file://$2" --output json 2>&1); then
+    printf '%s' "$out" | show_aws "  AWS could not check the policy: "
+    return 0
+  fi
+  printf '%s' "$out" | jq -er 'if type == "object" and (.findings | type == "array") then "" else error("no findings") end' >/dev/null 2>&1 ||
+    die "unexpected output from the AWS CLI when it checked the policy"
+  found=$(printf '%s' "$out" | jq -c '.findings[] | select(.findingType != "SUGGESTION") | .findingType + " " + .issueCode + ": " + .findingDetails') ||
+    die "unexpected output from the AWS CLI when it checked the policy"
+  while IFS= read -r finding; do
+    [ -z "$finding" ] || printf '%s' "$finding" | jq -j . | show_aws "  AWS: "
+  done <<<"$found"
+  if printf '%s' "$out" | jq -e 'any(.findings[]?; .findingType == "ERROR")' >/dev/null; then
+    die "AWS finds an error in the permissions: correct the definitions, run rdk apply and commit the result"
+  fi
+}
+
+# approve_permissions REGION ENVIRONMENT STACK: shows what the repository's own
+# Terraform may do and asks, when that is not what the stack has.
+approve_permissions() {
+  local wanted='' template ids values new gone same=no
+  DEPLOYED_IDS=
+  if [ "$STACK_STATE" = present ]; then
+    deployed_permissions "$1" "$3"
+  fi
+  template=$(sed -n '/^  Permissions[0-9][0-9]*:$/{n;s/^ *Value: //p;}' roles.yaml | tr '\n' ' ')
+  if [ -f "$PERMISSIONS" ]; then
+    wanted=$(jq -er '[.grants[].id | select(test("^[A-Za-z0-9]+\\z"))] | sort | map(. + " ") | add // ""' "$PERMISSIONS") ||
+      die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
+  fi
+  [ "$wanted" = "$template" ] ||
+    die "roles.yaml and permissions.json do not have the same permissions: run rdk apply and commit the result"
+  if [ -z "$wanted" ] && [ -z "$DEPLOYED_IDS" ]; then
+    return 0
+  fi
+  ids=$(jq -rn --arg have "$DEPLOYED_IDS" --arg want "$wanted" '
+    def ids: split(" ") | map(select(. != ""));
+    "\(($want | ids) - ($have | ids) | length) \(($have | ids) - ($want | ids) | length)"') ||
+    die "cannot compare the permissions"
+  read -r new gone <<<"$ids"
+  if [ "$new" = 0 ] && [ "$gone" = 0 ]; then
+    log "$3: the permissions of the repository's own Terraform are as deployed"
+    if as_deployed "$1" "$3" TemplateSha256; then
+      return 0
+    fi
+    same=yes
+  fi
+  values=$(jq -ce --arg e "$2" --arg r "$1" --arg n "$ACCOUNT" --arg p "$PROJECT" --arg s "$3" -n '
+    {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $n, region: $r, stack: $s,
+     partition: ($r | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)}') ||
+    die "cannot fill in the permissions"
+  terminal_width
+  log ""
+  if [ -n "$wanted" ] && [ "$(jq -r .rdk_version ../../manifest.json 2>/dev/null)" = dev ]; then
+    log "WARNING: a development build of rdk made these files, so the pipeline did not compare them with"
+    log "what rdk generates. Run rdk apply yourself on this branch, and see that nothing changes."
+    log ""
+  fi
+  if [ "$same" = yes ]; then
+    log "Something else in the template is not as deployed. It can be a reason, or which definition"
+    log "asks. Nothing below is allowed that was not, so this is only for you to read."
+    as_deployed "$1" "$3" BaseSha256 ||
+      log "(rdk's own part of the template differs too, so it can also be just another version of rdk.)"
+    log ""
+  fi
+  log "$3: what the repository's own Terraform may do in environment $2"
+  DEPLOYED_POLICY=null
+  if [ "$gone" != 0 ]; then
+    deployed_statements "$1" "$3"
+  fi
+  if [ -f "$PERMISSIONS" ]; then
+    jq -r --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" --argjson deployed "$DEPLOYED_POLICY" "$FILL $FOLD $CLEAN $SHOW | fold" "$PERMISSIONS" ||
+      die "cannot show the permissions"
+    if [ "$same" = yes ]; then
+      log ""
+      return 0
+    fi
+    jq --argjson values "$values" "$FILL"' .policy | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$PARAMS_DIR/permissions-$2.json" ||
+      die "cannot write the permissions' policy"
+    log ""
+    check_policy "$1" "$PARAMS_DIR/permissions-$2.json"
+  else
+    jq -rn --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" --argjson deployed "$DEPLOYED_POLICY" "$FILL $FOLD $CLEAN"' {grants: [], added: []} | '"$SHOW | fold" ||
+      die "cannot show the permissions"
+    log ""
+  fi
+  if [ "$new" != 0 ] && [ "$gone" != 0 ]; then
+    log "This adds and takes away at once. If a statement was only changed, and the new one allows"
+    log "what the old one did, that is right. If another branch was bootstrapped with what has a -, see"
+    log "\"Two branches that each add one\" in the README.md beside this script. If this branch removes"
+    log "it, and what was made with it is still there, no deployment could remove that: make this two"
+    log "pull requests: add first, then remove. See \"To add and remove\" there."
+    log ""
+  fi
+  if [ "$new" != 0 ]; then
+    ask "Allow what is marked + in the account $ACCOUNT_NAME ($ACCOUNT)?" "$ALLOW_NEW" --allow-new
+  fi
+  if [ "$gone" != 0 ]; then
+    ask "Take away what is marked -? Another branch may have been bootstrapped with it, and what was made with it must be destroyed first." "$ALLOW_REMOVAL" --allow-removal
+  fi
+}
+
 # roles_stack REGION ENVIRONMENT STACK: one environment's plan and apply roles.
 roles_stack() {
   stack_state "$1" "$3"
@@ -468,6 +743,7 @@ roles_stack() {
     [ "$STACK_REPOSITORY_ID" = "$REPOSITORY_ID" ] ||
       die "$3 in $1 is deployed for the repository with id $STACK_REPOSITORY_ID, not $REPOSITORY (id $REPOSITORY_ID): another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for $REPOSITORY, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
   fi
+  approve_permissions "$1" "$2" "$3"
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \
@@ -476,8 +752,17 @@ roles_stack() {
     --no-fail-on-empty-changeset
 }
 
-[ "$#" -le 1 ] || die "usage: ./bootstrap.sh [<host>/<owner>/<repo>]"
-select_deployment "$@"
+arguments=()
+for argument in "$@"; do
+  case $argument in
+    --allow-new) ALLOW_NEW=yes ;;
+    --allow-removal) ALLOW_REMOVAL=yes ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+[ "${#arguments[@]}" -le 1 ] || die "usage: ./bootstrap.sh [--allow-new] [--allow-removal] [<host>/<owner>/<repo>]"
+select_deployment ${arguments[@]+"${arguments[@]}"}
+check_files
 load_deployment
 check_not_shared
 note_shared_number

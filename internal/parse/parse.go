@@ -45,6 +45,9 @@ type Definition struct {
 	// by target. Only the shape has been checked: the resolver looks up each
 	// target and validates the settings against its offer.
 	Connections []Connection
+
+	// Warnings are about this definition alone. Dir returns them with its own.
+	Warnings []diag.Diagnostic
 }
 
 // Connection is one `connections:` entry: a target name and the raw settings
@@ -168,6 +171,7 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 			seen[def.Name] = name
 		}
 		defs = append(defs, def)
+		warnings = append(warnings, def.Warnings...)
 	}
 	if len(moved) == 1 {
 		return nil, nil, moved[0]
@@ -206,6 +210,7 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 			Code:    diag.CodeInvalidYAML,
 			File:    name,
 			Summary: "invalid YAML",
+			Hint:    yamlHint(raw),
 		})
 	}
 	var next map[string]any
@@ -291,13 +296,20 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 		doc = rest
 	}
 
+	doc, warnings, statementErrs, err := withStatements(name, k, raw, doc)
+	if err != nil {
+		return Definition{}, err
+	}
 	attrs, err := validateFields(name, kindVal, k, doc)
 	if err != nil {
 		return Definition{}, err
 	}
+	if len(statementErrs) > 0 {
+		return Definition{}, errors.Join(statementErrs...)
+	}
 
 	defName, _ := attrs["name"].(string)
-	def := Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs}
+	def := Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs, Warnings: warnings}
 	if hasConns {
 		def.Connections, err = parseConnections(name, defName, rawConns, connectionLines(raw))
 		if err != nil {

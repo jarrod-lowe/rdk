@@ -214,7 +214,7 @@ func TestRunRefusesWhatARawDefinitionMayNotSay(t *testing.T) {
 		code  string
 		field string
 	}{
-		"permissions":               {"permissions: [sqs]\n", diag.CodeNotSupportedYet, "permissions"},
+		"permissions":               {"permissions: [sqs]\n", diag.CodePermissionBadStatement, "permissions[0]"},
 		"access offered":            {"access: { read: { description: d } }\n", diag.CodeNotSupportedYet, "access"},
 		"access":                    {conn(good + ", access: [read]"), diag.CodeNotSupportedYet, "connections.fn[0].access"},
 		"poll as it will be":        {conn("profile: poll, access: consume, source: queue_arn"), diag.CodeNotSupportedYet, "connections.fn[0].access"},

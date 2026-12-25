@@ -1,0 +1,156 @@
+{
+  "grants": [
+    {
+      "id": "Apigatewaya2e676fd392ad0c31084611753ecfad3cef9ab94a8d269559f2f555bdcdaa214",
+      "label": "Apigatewaya2e676fd",
+      "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
+      "lines": [
+        "adds a stage to any HTTP API in this account, another project's included",
+        "for web-api: \"The API needs its own throttling, so the module makes the stage\""
+      ]
+    },
+    {
+      "id": "Sns0fa926c4463b20305ade380fda5f566654547ab91f3eb2705c7392ecc955eb46",
+      "label": "Sns0fa926c4",
+      "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
+      "lines": [
+        "sns:Subscribe   (NOT tried by rdk)",
+        "on arn:aws:sns:${region}:${account}:platform-alerts",
+        "only if StringEquals \"sns:Protocol\" = \"sqs\"",
+        "only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\"",
+        "whoever's it is: this project's tags are not required",
+        "for alerts: \"The platform team owns the alerts topic. We subscribe our queue to it\""
+      ]
+    },
+    {
+      "id": "Sns4afa0b1f8c9332d0646d1b1c1c104547cb49f8a9bb7323c8102a6b5dd55cb09a",
+      "label": "Sns4afa0b1f",
+      "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
+      "lines": [
+        "sns:Unsubscribe   (NOT tried by rdk)",
+        "on arn:aws:sns:${region}:${account}:platform-alerts",
+        "whoever's it is: this project's tags are not required",
+        "for alerts: \"Removes our subscription. SNS has no condition to hold this to ours\""
+      ]
+    },
+    {
+      "id": "Apigatewayc7a8c175c6b9f7d263fcc04a9cea85a99f3526c7018388eeb246375081c6a76c",
+      "label": "Apigatewayc7a8c175",
+      "group": "THIS PROJECT'S TAGS",
+      "lines": [
+        "apigateway:*   (tried by rdk)",
+        "on arn:aws:apigateway:*::/apis",
+        "and on arn:aws:apigateway:*::/apis/*",
+        "for web-api"
+      ]
+    },
+    {
+      "id": "Events83f6668c5f402d296a8e644b62a9177a238e76c20e89ae19c7070c9eb4090726",
+      "label": "Events83f6668c",
+      "group": "THIS PROJECT'S TAGS AND NAMES",
+      "lines": [
+        "events:*   (tried by rdk)",
+        "on arn:aws:events:*:*:rule/${prefix}-*",
+        "for nightly"
+      ]
+    },
+    {
+      "id": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
+      "label": "Sqs2d5ea5c1",
+      "group": "THIS PROJECT'S TAGS AND NAMES",
+      "lines": [
+        "sqs:*   (tried by rdk)",
+        "on arn:aws:sqs:*:*:${prefix}-*",
+        "for jobs",
+        "for nightly (Queue)"
+      ]
+    }
+  ],
+  "added": [
+    "ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.",
+    "KeepPermissions: The apply role may read this policy and never change it."
+  ],
+  "policy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "Apigatewayc7a8c175",
+        "Effect": "Allow",
+        "Action": "apigateway:*",
+        "Resource": [
+          "arn:aws:apigateway:*::/apis",
+          "arn:aws:apigateway:*::/apis/*"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      },
+      {
+        "Sid": "Events83f6668c",
+        "Effect": "Allow",
+        "Action": "events:*",
+        "Resource": "arn:aws:events:*:*:rule/${prefix}-*",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      },
+      {
+        "Sid": "Sns0fa926c4",
+        "Effect": "Allow",
+        "Action": "sns:Subscribe",
+        "Resource": "arn:aws:sns:${region}:${account}:platform-alerts",
+        "Condition": {
+          "StringEquals": {
+            "sns:Protocol": "sqs"
+          },
+          "StringLike": {
+            "sns:Endpoint": "arn:aws:sqs:${region}:${account}:${prefix}-*"
+          }
+        }
+      },
+      {
+        "Sid": "Sns4afa0b1f",
+        "Effect": "Allow",
+        "Action": "sns:Unsubscribe",
+        "Resource": "arn:aws:sns:${region}:${account}:platform-alerts"
+      },
+      {
+        "Sid": "Sqs2d5ea5c1",
+        "Effect": "Allow",
+        "Action": "sqs:*",
+        "Resource": "arn:aws:sqs:*:*:${prefix}-*",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      },
+      {
+        "Sid": "ApiTags",
+        "Effect": "Allow",
+        "Action": [
+          "apigateway:DELETE",
+          "apigateway:POST",
+          "apigateway:PUT"
+        ],
+        "Resource": "arn:${partition}:apigateway:*:*:/tags/*"
+      },
+      {
+        "Sid": "KeepPermissions",
+        "Effect": "Deny",
+        "NotAction": [
+          "iam:Get*",
+          "iam:List*"
+        ],
+        "Resource": "arn:${partition}:iam::${account}:policy/${stack}-Permissions-*"
+      }
+    ]
+  }
+}

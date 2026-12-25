@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -43,6 +44,30 @@ var static embed.FS
 // GitHub's expressions.
 const terraformPlaceholder = "@TERRAFORM_VERSION@"
 
+// refusedPlaceholder is where lib.sh has the actions that rdk refuses in a definition, so
+// that its advice does not say to ask for one.
+const refusedPlaceholder = "@REFUSED@"
+
+// refusedLines is those actions, on lines of about 100 characters.
+func refusedLines() string {
+	var b strings.Builder
+	width := 0
+	for i, a := range perm.Refused() {
+		switch {
+		case i == 0:
+		case width+1+len(a) > 100:
+			b.WriteByte('\n')
+			width = 0
+		default:
+			b.WriteByte(' ')
+			width++
+		}
+		b.WriteString(a)
+		width += len(a)
+	}
+	return b.String()
+}
+
 // Environment is one environment's definition as the pipeline needs it. Where
 // it runs (account, region, role ARNs, state bucket, reviewers) is data of a
 // deployment, which the pipeline reads at run time from the JSON file for the
@@ -55,6 +80,9 @@ type Environment struct {
 	// hash of the roles template this rdk generates (the bootstrap check
 	// compares it with the one the deployed stack reports).
 	Stack, RolesTemplateSHA256 string
+	// RolesBaseSHA256 is the hash of the same template without this repository's
+	// permissions, and empty if it has none, as it is then the other one.
+	RolesBaseSHA256 string
 	// RolesVersion is the version of that template: an apply refuses
 	// to use a deployed stack with a lower one.
 	RolesVersion int
@@ -71,6 +99,16 @@ type Environment struct {
 type Spec struct {
 	Project      string
 	Environments []Environment
+	// Permissions is what the definitions need the deployed roles to allow beyond
+	// what every repository's do, sorted by id.
+	Permissions []Permission
+}
+
+// Permission is one statement that the deployed roles must have, by its id in the
+// roles stack's outputs, and the definitions that ask for it.
+type Permission struct {
+	ID          string   `json:"id"`
+	Definitions []string `json:"definitions"`
 }
 
 // Add writes the pipeline into set: the workflow (outside the managed dir) and
@@ -108,6 +146,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			content = []byte(strings.ReplaceAll(string(content), terraformPlaceholder, TerraformVersion))
 			return set.Bytes(target, content)
 		case path.Base(rel) == "lib.sh": // sourced, not run
+			content = []byte(strings.Replace(string(content), refusedPlaceholder, refusedLines(), 1))
 			return set.Bytes(target, content)
 		default:
 			return set.Executable(target, content)
@@ -123,6 +162,9 @@ type document struct {
 	All          []string          `json:"all"`
 	FirstWave    []string          `json:"first_wave"`
 	Production   []string          `json:"production"`
+	// Permissions is left out when there are none, so that nothing changes for a
+	// repository without any.
+	Permissions []Permission `json:"permissions,omitempty"`
 }
 
 type environmentJSON struct {
@@ -134,6 +176,7 @@ type environmentJSON struct {
 	// deployed roles stack with.
 	Stack               string `json:"stack"`
 	RolesTemplateSHA256 string `json:"roles_template_sha256"`
+	RolesBaseSHA256     string `json:"roles_base_sha256,omitempty"`
 	RolesVersion        int    `json:"roles_version"`
 	// PlanRole and ApplyRole are the only roles a job may assume.
 	PlanRole  string `json:"plan_role"`
@@ -150,7 +193,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions}
 	for _, e := range envs {
 		switch e.Type {
 		case "development", "stage":
@@ -163,7 +206,7 @@ func environmentsDoc(spec Spec) (document, error) {
 		doc.All = append(doc.All, e.Name)
 		doc.Environments = append(doc.Environments, environmentJSON{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
-			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesVersion: e.RolesVersion,
+			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary,
 		})
 	}
@@ -173,12 +216,16 @@ func environmentsDoc(spec Spec) (document, error) {
 // RoleARN is the ARN of a role in the account, in the partition the region is
 // in, as the roles stack builds it (${AWS::Partition}).
 func RoleARN(region, account, name string) string {
-	partition := "aws"
+	return fmt.Sprintf("arn:%s:iam::%s:role/%s", Partition(region), account, name)
+}
+
+// Partition is the partition that a region is in.
+func Partition(region string) string {
 	switch {
 	case strings.HasPrefix(region, "us-gov-"):
-		partition = "aws-us-gov"
+		return "aws-us-gov"
 	case strings.HasPrefix(region, "cn-"):
-		partition = "aws-cn"
+		return "aws-cn"
 	}
-	return fmt.Sprintf("arn:%s:iam::%s:role/%s", partition, account, name)
+	return "aws"
 }

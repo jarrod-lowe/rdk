@@ -231,6 +231,7 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 			seen[p], seenPresent[p] = nil, false
 			return nil, false, nil
 		}
+		b = manifest.LF(b)
 		seen[p], seenPresent[p] = b, err == nil
 		return b, err == nil, err
 	}

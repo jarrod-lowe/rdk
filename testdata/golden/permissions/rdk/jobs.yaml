@@ -1,0 +1,7 @@
+kind: terraform
+name: jobs
+description: The queue that the workers take jobs from
+permissions:
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"

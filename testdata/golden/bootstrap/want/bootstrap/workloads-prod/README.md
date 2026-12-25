@@ -283,7 +283,8 @@ so what any other way of deploying must keep true:
   rdk's naming policy, and Terraform uses the same ones: an apply with others
   stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
-  reads from the roles stack.
+  reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`
+  and on.
 - **Their trust.** The plan role trusts the GitHub OIDC provider for the
   immutable subject:
   `repo:<owner>@<owner id>/<name>@<repository id>:pull_request`

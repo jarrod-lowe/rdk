@@ -395,17 +395,21 @@ the names to use, the environment, and the path and permissions boundary of any
 IAM role. rdk cannot see what a module creates.
 
 The deployment role limits what a module can create: only what is named for this
-project and environment, and tagged for them, and only these:
+project and environment, and tagged for them. Without `permissions` that is only these:
 
 - Lambda functions, with their permissions and URLs
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
 - IAM roles that Lambda uses, with `rdk`'s path and permissions boundary
 
-It does not cover any other service yet, such as EventBridge, SQS, SNS, API
-Gateway, DynamoDB and CloudWatch alarms, nor Lambda layers and event source
-mappings, nor IAM policies that are not part of a role. A deployment that needs
-one of those fails, and says what was refused; a plan does not.
+For another service, such as SQS or EventBridge, the module's definition asks, in
+`permissions`, with statements as in an IAM policy. Merging that allows nothing: an
+administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
+then the apply stops before it changes anything. Do not add and remove permissions in the
+same pull request: add first, then remove, as the bootstrap README says. Some things cannot be asked for, such as
+Lambda layers and event source mappings, IAM policies that are not part of a role, and
+starting ECS tasks. A deployment that needs what was not asked for fails part way, and
+says what was refused; a plan does not.
 
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call
