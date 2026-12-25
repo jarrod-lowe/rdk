@@ -2293,10 +2293,28 @@ Later rounds, on the same day:
 - **A removal bootstrapped too early**, with nothing added since: the older commit's roles, and the
   deployment run again, destroyed what was left.
 - **The advice in the annotations did not appear** in those two, as Terraform gave no address (*Knowing whether the
-  deployed roles are enough*). The new form was tried with the output of those two runs, and not in a new run in AWS.
-- **Still not tried**: a message through the subscribed topic, the drift check of a release build, a production environment
-  with reviewers, the example statements in the annotations against AWS, and a removal of two modules at once whose
-  roles are gone.
+  deployed roles are enough*). The new form did, in the tests below.
+
+With commit `78921c0`, in the real workflow:
+
+- **Two modules removed at once, after bootstrapping too early**: a queue and an alarm. One annotation named both. Following
+  it worked: the apply waited 305 seconds for IAM and destroyed 3 resources, and the next plan had no changes.
+
+With commit `f8d46eb`, in the real workflow:
+
+- **The only raw module removed, after bootstrapping too early.** The current README then has no steps for it. The `git show`
+  command in the annotation found them, from a fresh clone, also in its subdirectories, in bash and in dash. The recovery
+  worked, after a wait of 306 seconds.
+- **The statements in the annotations**, pasted unchanged, worked after a bootstrap: the one for an SNS topic, beside a
+  second statement for reading, tagging, changing and deleting it, and the one that opens an API's stages.
+  `iam:PassRole` gets no example.
+- **Two branches in turn**: the apply that stopped names that case, and the steps in the README work.
+- **Ordinary deployments** show none of this advice.
+
+**Still not tried in AWS**: a message through the subscribed topic, the drift check of a release build, a production
+environment with reviewers, and the README's second way to recover, for when a permission was added since, as it is
+written now (its steps in an earlier wording worked, as above). Two changes in `f8d46eb` have only tests: a line of a
+provisioner's output that begins with "Error: ", and the form that an account's name must have.
 
 ### What the live test of pull request 1 found
 

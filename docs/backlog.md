@@ -241,13 +241,19 @@ would need them all.
   statements needed (`NoCode`, stages), and the checks would have to know that state.
 - **The list of actions that start code** was checked by hand against AWS's published list. A test that reads that
   list again would find new ones.
-
 - **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
   refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
 - **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.
 - **A rebase merge that drops the permissions in one commit and the definition in a later one**: the command in the
   advice shows the README from between the two, which may not have the steps.
 - **Annotations are slow for very long errors**, as the shell reads them line by line.
+- **The advice for `iam:PassRole`** talks of names, tags and the boundary. The real reason is that rdk cannot let a
+  definition pass a role to another service yet, and it should say that.
+- **A placeholder as a reason**: `rdk apply` accepts `<why the module makes its own stage>`, from the statement in the
+  annotation, as the text of `without_tags`. It should refuse a reason in angle brackets.
+- **The `git show` command fails in a shallow clone.** The advice should say that it needs the full history.
+- **The notice of a "permission that this branch does not ask for"** points to the bootstrap README, which no longer has the
+  section about permissions once the last one is gone.
 
 ## The check job's module check: what is left
 
