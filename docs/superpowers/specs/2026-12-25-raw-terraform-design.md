@@ -236,7 +236,7 @@ variable "report" {
 |---|---|
 | `lambda` | `function_arn`, `function_name` |
 | `s3-bucket` | `bucket_name`, `bucket_arn`, `policy_statements` |
-| `terraform` | the outputs in the profile's `values` (one may not be called `policy_json`), and `policy_json` if it has statements |
+| `terraform` | the outputs in the profile's `values` (none may be called `policy_json` or `policy_statements`), and `policy_json` if it has statements |
 
 - The module declares the attributes it uses. Terraform drops the rest, so rdk can
   add one later.
@@ -413,15 +413,17 @@ check that an output is a queue in this account, with no `*`; the ban on wildcar
 
 #### What is delivered
 
-- **The Lambda's module** gets a variable `access_policies`, a list of finished policy documents, and puts each in
-  the role as it is. There is nothing to translate, so no key can be dropped on the way.
+- **The Lambda's module** gets a variable `access_policies`, one finished policy document for each module that it
+  connects to, by the module's name, and puts each in the role as it is. There is nothing to translate, so no key can
+  be dropped on the way. (By name and not in a list, so that removing one connection does not replace another's policy.)
 - **A raw module** gets the same document as `policy_json`, beside the values: `policy = var.news.policy_json`.
   (Buckets keep `policy_statements`.) If it leaves the document out, its role has no right.
 - One statement for each action, whose `Sid` is the id of the boundary's entry (*Taking access away*). If two
-  connections of a function have the same id, their resources are joined.
+  profiles of a module that a function connects to have the same id, their resources are joined.
 - IAM's `${aws:...}` is written `$${aws:...}` in the generated Terraform.
 - An output's length is not known, so `environment-size-unchecked` would appear on every run. It appears only if 512
-  bytes for each such value would pass the limit.
+  bytes for each such value would pass the limit. This holds for every value of unknown length, a bucket's too when a
+  project has no environment yet.
 
 ### More that a Lambda tells: two outputs
 
@@ -1767,11 +1769,14 @@ names the types that will be deleted or replaced **in a custom module**:
 
 **Types that hold nothing and are often replaced are left out**, so that people go on reading it: those whose names
 end in `_policy`, `_attachment`, `_association`, `_permission`, `_deployment`, `_target`, `_mapping`, `_rule` or
-`_record`, and `terraform_data`. They stay in the list of changes below it. A type that rdk has never heard of is
-named. An S3 bucket has its own warning, which now also speaks of `force_destroy`.
+`_record`, or begin with `random_`, and a list of exact types: `terraform_data`, `null_resource`, roles, functions,
+alarms, the parts of an HTTP API and of a network. They stay in the list of changes below it. A type that rdk has never
+heard of is named. An S3 bucket has its own warning, which now also says if the plan has `force_destroy` for it, with
+which its objects go too.
 
 **A plan does not say what a definition that is gone was.** If all that goes is what rdk's own modules make, by type and
-name, the script takes it for a function or a bucket of rdk's. A custom module with only an `aws_lambda_function.this` and
+name, the script takes it for a function or a bucket of rdk's. The same test is used when the name still exists as a
+definition of another kind. A custom module with only an `aws_lambda_function.this` and
 an `aws_cloudwatch_log_group.this` looks the same, and is not named.
 
 
