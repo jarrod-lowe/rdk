@@ -11,6 +11,11 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
 
+// text is a file being written.
+type text struct{ strings.Builder }
+
+func (t *text) addf(format string, args ...any) { t.WriteString(fmt.Sprintf(format, args...)) }
+
 // Skeleton is the module's first content, by file name: enough for `terraform
 // validate` to accept the call, apart from the outputs, which only the author
 // can write. It is written once, when the module's directory does not exist, so
@@ -27,9 +32,9 @@ func (k Kind) Skeleton(file string, attrs map[string]any, effects []offer.Render
 }
 
 func (k Kind) mainFile(file string, attrs map[string]any, effects []offer.Rendered) []byte {
-	var b strings.Builder
+	var b text
 	name, _ := attrs["name"].(string)
-	fmt.Fprintf(&b, `# This module is yours. rdk wrote these files once, because %[1]s
+	b.addf(`# This module is yours. rdk wrote these files once, because %[1]s
 # did not exist, and never changes them again. rdk-managed/terraform calls the
 # module, with what %[2]s says: when you add an input or a
 # connection there, add its variable here.
@@ -57,7 +62,7 @@ terraform {
 			continue
 		}
 		in := ConnectionInput(t)
-		fmt.Fprintf(&b, `
+		b.addf(`
 # What the connection to %[2]s allows, for a role in this module. Remove these
 # lines if the module has no role.
 #
@@ -106,7 +111,7 @@ func attributes(target string, effects []offer.Rendered) []string {
 }
 
 func (Kind) variablesFile(attrs map[string]any, effects []offer.Rendered) []byte {
-	var b strings.Builder
+	var b text
 	b.WriteString(`# What rdk passes to every module.
 variable "rdk" {
   type = object({
@@ -130,7 +135,7 @@ variable "rdk" {
 				typ = "bool"
 			}
 		}
-		fmt.Fprintf(&b, "\nvariable \"%s\" {\n  type        = %s\n  description = %s\n}\n", in.name, typ, quote(description))
+		b.addf("\nvariable \"%s\" {\n  type        = %s\n  description = %s\n}\n", in.name, typ, quote(description))
 	}
 	for _, t := range targets(effects) {
 		attrs := attributes(t, effects)
@@ -140,15 +145,15 @@ variable "rdk" {
 				width = max(width, len(a))
 			}
 		}
-		fmt.Fprintf(&b, "\nvariable \"%s\" {\n  type = object({\n", ConnectionInput(t))
+		b.addf("\nvariable \"%s\" {\n  type = object({\n", ConnectionInput(t))
 		for _, a := range attrs {
 			if a == statementsAttr {
 				b.WriteString("    policy_statements = list(object({\n      effect    = string\n      actions   = list(string)\n      resources = list(string)\n    }))\n")
 				continue
 			}
-			fmt.Fprintf(&b, "    %-*s = string\n", width, a)
+			b.addf("    %-*s = string\n", width, a)
 		}
-		fmt.Fprintf(&b, "  })\n  description = %s\n}\n", quote("The connection to "+t+"."))
+		b.addf("  })\n  description = %s\n}\n", quote("The connection to "+t+"."))
 	}
 	return []byte(b.String())
 }
@@ -158,16 +163,16 @@ variable "rdk" {
 func quoteless(ref any) string { s, _ := ref.(string); return s + "." }
 
 func (Kind) outputsFile(file string, attrs map[string]any) []byte {
-	var b strings.Builder
+	var b text
 	outs := entries(attrs, "outputs")
 	if len(outs) == 0 {
-		fmt.Fprintf(&b, "# An output that others may use is declared here and under `outputs` in\n# %s.\n", file)
+		b.addf("# An output that others may use is declared here and under `outputs` in\n# %s.\n", file)
 		return []byte(b.String())
 	}
-	fmt.Fprintf(&b, "# The outputs that %s declares. Terraform refuses the call\n# until each exists: say what it is, and remove the comment marks.\n", file)
+	b.addf("# The outputs that %s declares. Terraform refuses the call\n# until each exists: say what it is, and remove the comment marks.\n", file)
 	for _, o := range outs {
 		d, _ := o.fields["description"].(string)
-		fmt.Fprintf(&b, "\n# output \"%s\" {\n#   value       = ...\n#   description = %s\n# }\n", o.name, quote(d))
+		b.addf("\n# output \"%s\" {\n#   value       = ...\n#   description = %s\n# }\n", o.name, quote(d))
 	}
 	return []byte(b.String())
 }
