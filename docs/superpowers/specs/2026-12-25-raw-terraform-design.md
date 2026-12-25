@@ -1,7 +1,8 @@
 # Raw Terraform (`kind: terraform`)
 
-**Status:** DRAFT (2026-12-25), for review. Nothing here is built. The decisions
-for the user are at the end.
+**Status:** agreed (2026-12-25), except what the Sandbox tests may still change:
+questions 1 to 5 of the test plan, for pull requests 2 and 3. The user's decisions are
+at the end, and recorded as DD-23. Pull request 1 is being built; see *Pull requests*.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -578,8 +579,8 @@ without an administrator.
 ## 4. Narrowing the roles for built-in kinds
 
 The backlog says that limiting each repository's roles to the actions of the kinds
-it uses lands in the same pull request. **The recommendation is to split it, and to do
-it later or not at all.**
+it uses lands in the same pull request. **It is split from this work (decision 1), to be done
+later or not at all.**
 
 - Its reason was the order: narrow roles must not arrive before there is a way to
   widen them. Building the way to widen first satisfies that.
@@ -1114,45 +1115,36 @@ written.
   its hint about a missing connection becomes decision 7.
 - **DD-21, DD-22:** the roles template is no longer the same for every repository.
 - **DD-11:** its step 6, docs and diagrams, is unchanged. The edges above are its input.
-- **Backlog:** the narrowing item loses "in the same PR", if decision 1 is agreed.
+- **Backlog:** the narrowing item is no longer tied to this work (decision 1).
 
-## Decisions for the user
+## Decisions
 
-The first five are from the first draft, and none is answered. The connections in
-section 2 change no recommendation. They make 4 a little cheaper to reverse, as a module
-with a role of its own now receives the statements for it.
+All seven are the user's, made on 2026-12-25. Each took the recommendation of the draft.
 
-1. **Split the narrowing out?**
-   *Recommended: split it, and leave it in the backlog.* Consequence: the deploy role
-   keeps every Lambda, log and bucket action on the project's own resources.
-   Keeping it in this work delays first use and makes every new kind need a bootstrap.
-2. **A roles template for each repository, approved by running the bootstrap?**
-   *Recommended: yes.* Consequence: whoever runs the bootstrap must read the
-   additions, and each new permission is a manual step. The alternative is one
-   broad template for everyone, which has no such step and gives every repository
+1. **The narrowing is split out**, and stays in the backlog. The deploy role keeps every
+   Lambda, log and bucket action on the project's own resources. Keeping it in this
+   work would have delayed first use and made every new kind need a bootstrap.
+2. **Each repository has its own roles template, approved by running the bootstrap.**
+   Whoever runs it must read the additions, and each new permission is a manual step.
+   One broad template for everyone has no such step, but gives every repository
    services it does not use.
-3. **Allow entries without the tag limit?**
-   *Recommended: yes, with a written reason that the bootstrap shows.* Consequence:
-   such an entry can reach other projects in the account. Refusing them is safer,
-   but rules out some services completely, and perhaps HTTP APIs.
-4. **Leave out services that need their own role, for now?**
-   *Recommended: yes.* Consequence: schedules use EventBridge rules, which AWS calls
-   legacy, and Step Functions must wait. Including them adds two fields and a
-   wider boundary to the third pull request.
-5. **Only the AWS provider, for now?**
-   *Recommended: yes.* Consequence: a module cannot use `random`, `cloudflare` or
+3. **Entries without the tag limit are allowed**, with a written reason that the
+   bootstrap shows. Such an entry can reach other projects in the account. Refusing
+   them is safer, but rules out some services completely, and perhaps HTTP APIs.
+4. **Services that need their own role are left out, for now.** Schedules use
+   EventBridge rules, which AWS calls legacy, and Step Functions must wait. Including
+   them would add two fields and a wider boundary to the third pull request.
+5. **Only the AWS provider, for now.** A module cannot use `random`, `cloudflare` or
    others. Including them means the user supplying lock-file hashes by hand.
-6. **Which file declares a trigger?**
-   *Recommended: the source's: the schedule, API or queue names the function.* It is one
-   rule for every trigger, and the module needs the function's ARN anyway. Consequence: a
-   function's own file does not say what calls it; the README does. The
-   alternative, the function naming its triggers, keeps that in one file, but rdk must
-   then pass the function's ARN backwards to a module that does not know its
-   name, and each `access` profile must say which way the work flows. Built-in triggers
-   (a bucket's notifications) should follow the same answer, so it is hard to change later.
-7. **A reference with no connection: allow, warn or refuse?**
-   *Recommended: allow it, and list it as undescribed.* Some uses are not connections: a
-   dashboard needs a function's name. Consequence: someone can still wire a trigger by
-   reference, and rdk will neither create the permission nor test it. A warning would
-   catch that, but would repeat on every `rdk apply` for the honest cases too, unless
-   a way to silence it is added. Refusing would rule those cases out.
+6. **A trigger is declared by its source**: the schedule, API or queue names the
+   function. It is one rule for every trigger, and the module needs the function's ARN
+   anyway. A function's own file does not say what calls it; the README does. Built-in
+   triggers (a bucket's notifications) follow the same rule, so it is hard to change later.
+   The alternative was the function naming its triggers. rdk would then pass the
+   function's ARN backwards to a module that does not know its name, and each `access`
+   profile would have to say which way the work flows.
+7. **A reference with no connection is allowed, and listed as undescribed.** Some uses are
+   not connections: a dashboard needs a function's name. Someone can still wire a
+   trigger by reference, and rdk will neither create the permission nor test it. A
+   warning would repeat on every `rdk apply` for the honest cases too, and refusing
+   would rule those cases out.

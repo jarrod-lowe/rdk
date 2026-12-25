@@ -34,20 +34,22 @@ repository, and both roles read the whole account (`ReadOnlyAccess`). rdk knows
 which kinds a repo uses, so it could generate roles that allow only the actions
 those kinds' modules need.
 
-**Scope, agreed.** Restrict the roles to the services and actions of the kinds
-rdk understands, and let a definition declare additional permissions for what
-rdk does not model. That second part belongs with generic Terraform support
-(the `kind: terraform` escape hatch, DD-5), whose modules can create anything:
-the narrowing lands in the same PR as generic Terraform support, so the escape
-hatch is never blocked by a role that cannot deploy it.
+**Scope, agreed.** Restrict the roles to the services and actions of the kinds a
+repository uses. This is separate from raw Terraform (the user's decision, 2026-12-25;
+DD-23), which it was once tied to. Do it after a raw definition can declare extra
+permissions, so that the escape hatch is never blocked by a role that cannot deploy it.
+
+**What is left to gain.** Little: a service without a kind is refused already (DD-21).
+What remains is limiting `lambda:*`, `logs:*` and `s3:*` on resources that carry the
+project's names and tags. It costs policy size, a provider upgrade can need a new action
+and break a deploy, and each first use of a kind would need another bootstrap. The part
+most worth having is a repository with no buckets losing `s3:*`.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
 could need;
-an action list per kind kept beside each kind's module; a definition field for
-extra permissions (validated, and shown in the README, since it widens the
-deploy role); and re-bootstrap when a repo starts using a new kind or adds
-permissions (the pipeline should detect a role that is too narrow and say so,
+an action list per kind kept beside each kind's module; and re-bootstrap when a
+repo starts using a new kind (the pipeline should detect a role that is too narrow and say so,
 rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for the
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.

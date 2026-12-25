@@ -173,6 +173,9 @@ skeleton — `variables.tf` / `main.tf` / `outputs.tf`) and generates the thin J
 `module` call that invokes it with the values specified in the definition. The
 module *body* is the developer's; the *call* is rdk-managed.
 
+**Settled 2026-12-25 (DD-23):** the contract is `inputs`, `outputs` and `connections` in
+the definition; the AWS provider only, at rdk's version.
+
 **Why.**
 
 - Gives the SAM-style "drop to raw IaC" escape valve the plan was missing
@@ -187,20 +190,15 @@ module *body* is the developer's; the *call* is rdk-managed.
 
 **Residual risk / still open.**
 
-- **The raw module is opaque to rdk — this is where connections (fault #9) and
-  the auto-diagram get hard.** rdk can't see inside to know what it creates or
-  what IAM it needs. To participate in connections it must **declare its inputs
-  and outputs** in the definition (e.g. "exposes output `bucket_arn`", "consumes
-  input `queue_url`") so rdk can wire edges. Absent that contract, a raw resource
-  is an opaque node in the graph carrying only its description.
+- **The raw module is opaque to rdk.** The definition declares its inputs, outputs and
+  connections (DD-23), and rdk creates the permissions it can. What it declares is still
+  only the author's claim: a module can add a policy or a permission that no
+  definition mentions, so the list of connections is complete only if authors are honest.
 - **The escape hatch is where policy guarantees end.** Naming/sizing/OTel
   policies can't be enforced inside an opaque module. The best rdk can do is
   *pass policy-derived values as inputs* (computed name prefix, memory size, otel
   flag) and trust the module to honor them — it cannot guarantee compliance. Name
   this limit explicitly.
-- **Provider/version reconciliation.** A raw module may pull its own providers or
-  version constraints that conflict with rdk-shipped modules at `terraform init`.
-  Decide how providers are passed to / constrained for user modules.
 - Improved-Defaults version pinning (DD-2) does **not** apply — it's user code,
   not an rdk-shipped module, so upgrade and `moved`-block discipline fall to the
   developer.
@@ -218,7 +216,9 @@ global catalogue of typed connections to offers owned by kinds (spec:
   types: S3 offers `profile: read-only | write-only | read-write`; another kind
   offers what makes sense for it.
 - **Declared exactly once, always by the consumer**, the resource that uses the
-  target. One rule, so readers always know where to look:
+  target. **For a trigger that is its source** (the user's decision, 2026-12-25):
+  the schedule, API, bucket or queue that starts the work names the function, as it is
+  the one that needs the function's ARN. One rule, so readers always know where to look:
 
   ```yaml
   connections:
@@ -269,9 +269,11 @@ global catalogue of typed connections to offers owned by kinds (spec:
   Lambda's IAM, you must find every connection it declares, and to know who
   reaches a bucket, every connection pointing at it. The generated README lists
   connections in and out until `rdk explain` exists (ties to #4/#5/#12).
-- **Triggers.** An event notification (S3 invokes a Lambda) fits as an offer
-  whose effects include a notification on the target and an invoke permission on
-  the consumer. It will be the first case needing several entries per target.
+- **Built-in triggers.** Only raw Terraform can start a function (DD-23). A bucket's
+  notification, when built in, is declared by the bucket, which takes up the Lambda's
+  `invoke` offer. A bucket that calls one function for two prefixes will need several
+  entries for one target.
+- **The function's file does not say what calls it.** The generated README does.
 - **Per-caller scoping** (each end user only their own prefix) cannot be a
   static policy on a consumer's role; it needs scoped credentials per request or
   checks in user code, and belongs with a future identity resource.
@@ -728,13 +730,19 @@ deliberately contained:
   use a ref when a field just needs a value. Risk: users reach for a ref, get an
   access-denied at runtime because no IAM came with it — diagnostics should
   notice "ref to a resource with no connection" and hint when the target type
-  usually needs one.
+  usually needs one. **Settled 2026-12-25 (the user's decision):** a reference with no
+  connection is allowed, and is listed as a use whose purpose is not declared.
 - Refs to **policy-resolved or environment values** (not just resource outputs)
   will be wanted (e.g. a raw module needing the env's name prefix). Extend the
   ref namespace deliberately (`ref: env.name`, `ref: policy.x`) rather than ad
   hoc.
-- Cycle detection must include ref edges (DD-6 validation already requires
-  acyclicity; refs join that check).
+- **Cycles are left to Terraform (2026-12-25).** This said that rdk must look for them,
+  refs included. But two modules may correctly use each other's outputs, since Terraform
+  orders single resources, and rdk cannot see inside a raw module to tell that from a real
+  cycle. Terraform reports a real one at `validate`.
+- **Built for a raw definition's `inputs` first**, as a mapping with exactly one of
+  `value` and `ref`, and not as the scalar-or-mapping union above, so that more fields
+  can be added to an input. Fields of the built-in kinds do not take a ref yet.
 
 ## DD-13 — The blank page is rdk's problem: authoring aids, all projected from one schema source
 
@@ -1478,6 +1486,46 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
   [pull request 14](https://github.com/jarrod-lowe/rdk/pull/14) records the
   results.
 
+## DD-23 — Raw Terraform declares what it does to the rest of the project
+
+**Decision (the user's, 2026-12-25).** `kind: terraform` (DD-5) takes part in the model as
+any resource does. Its definition says what goes in, what comes out, and what it does to
+other resources, and rdk writes everything that follows from that. The seven parts:
+
+1. **Limiting the deploy roles to the kinds a repository uses is separate work** and stays
+   in the backlog.
+2. **What a module needs beyond the deploy role is declared in its definition**, goes into
+   that repository's own roles template, and is approved by an administrator who runs the
+   bootstrap. The pipeline cannot grant it. (Not built.)
+3. **A permission that cannot be limited to the project's tags is allowed**, with a written
+   reason that the bootstrap shows. (Not built.)
+4. **Services that need a role passed to them are left out for now.**
+5. **Only the AWS provider for now**, at the version rdk pins.
+6. **A trigger is declared by its source.** The schedule or API names the function, and rdk
+   creates the function's permission (DD-6).
+7. **A value may be used without a connection**, and is then listed as a use whose purpose
+   is not declared (DD-12).
+
+**Why.**
+
+- rdk cannot see inside the module, so what is not declared cannot be documented, drawn or
+  tested. Declaring it costs a few lines and saves writing the permission.
+- An administrator reading each addition is what keeps the escape hatch from quietly
+  becoming a way around DD-21 and DD-22.
+- Every mapping in the definition has room for more fields, which the user plans for
+  documentation.
+
+**Spec:** `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, with what is built
+and what is not.
+
+**Residual risk / still open.**
+
+- The declarations are the author's claims; see DD-5.
+- A module can create something in one environment only, which breaks DD-9 where rdk cannot
+  see it.
+- What tags on SQS queues, EventBridge rules, HTTP APIs and event source mappings do for
+  the deploy role is being tested. The answers may change parts 2 and 3.
+
 ---
 
 ### Fault scorecard (see `alternatives.md`)
@@ -1487,7 +1535,7 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 | #3 Delete-and-rewrite over stateful infra | Mitigated by DD-1/DD-2; residual: address stability (evolution tests + `plan` gate) |
 | #6 Managed-vs-editable code boundary | Addressed by DD-3; residual: interface-based contract, orphan handling |
 | Copier-style merge conflicts | Closed by DD-3 + DD-4; residual: manifest/hash guard for outside-managed files |
-| #7 Extension / escape hatch (the 20%) | Addressed by DD-5; residual: connection contract + policy boundary for opaque modules |
+| #7 Extension / escape hatch (the 20%) | Addressed by DD-5 and DD-23; residual: what a module does is its author's claim |
 | #9 Connections model / consistency / diagram | Addressed by DD-6; residual: non-local readability (`rdk explain`), provider-constraint validation |
 | #4 Policy precedence matrix | Addressed by DD-7 (single ordered stack); residual: intra-layer policy conflicts |
 | #5 Improved Defaults layer | Addressed by DD-7 (pins bounded to "default was winning"); residual: overlap with DD-2 module-version pinning |
