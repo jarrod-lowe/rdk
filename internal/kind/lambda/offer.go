@@ -14,7 +14,10 @@ const (
 	outputARN  = "function_arn"
 	outputName = "function_name"
 
-	profilePoll = "poll"
+	// Who the function is. Both are ready before its role has any policy, so a module
+	// can use them for the very thing that the function gets access to.
+	outputRoleARN  = "role_arn"
+	outputRoleName = "role_name"
 
 	// s3Services is how every principal of S3 starts: s3.amazonaws.com, a
 	// region's and China's. It needs the account beside the source, because a
@@ -24,7 +27,9 @@ const (
 )
 
 // Outputs lists what other definitions may refer to.
-func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputName} }
+func (Kind) Outputs(map[string]any) []string {
+	return []string{outputARN, outputName, outputRoleARN, outputRoleName}
+}
 
 // Offer is what a module that starts the function may ask for (DD-23): that an
 // AWS service may call it, for one thing the module creates. The connection is
@@ -36,7 +41,7 @@ func (Kind) Offer() offer.Offer {
 		Description: "Being called by an AWS service, for a schedule, an API or a notification that a Terraform module creates; and the function's ARN and name.",
 		Requires:    []offer.Capability{offer.Service},
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType, Required: true, Choices: []string{profileInvoke}, PlannedChoices: []string{profilePoll},
+			{Name: "profile", Type: schema.StringType, Required: true, Choices: []string{profileInvoke},
 				Description: "invoke: an AWS service calls the function. rdk creates the permission for it.",
 				Example:     "invoke"},
 			{Name: "service", Type: schema.StringType, Required: true,
@@ -53,9 +58,6 @@ func (Kind) Offer() offer.Offer {
 				Description: "Whether the module gets the function's ARN only once the permission exists, so that nothing is refused at first. " +
 					"Set it to false if the source is made from the function's ARN or name, as an alarm or a Cognito user pool is: waiting is then a cycle, which Terraform refuses.",
 				Example: "false"},
-			{Name: "access", Type: schema.StringType, Planned: true,
-				Description: "What the function may do with the module's own resources, as one of the module's `access` profiles.",
-				Example:     "consume"},
 		},
 	}
 }
