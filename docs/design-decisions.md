@@ -1515,6 +1515,9 @@ other resources, and rdk writes everything that follows from that. The seven par
 - Every mapping in the definition has room for more fields, which the user plans for
   documentation.
 
+**Built so far:** the kind, its inputs and outputs, references, and connections to
+functions and buckets. The live test in AWS is still to come.
+
 **Spec:** `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, with what is built
 and what is not.
 

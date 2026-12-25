@@ -2,7 +2,8 @@
 
 **Status:** agreed (2026-12-25), except what the Sandbox tests may still change:
 questions 1 to 5 of the test plan, for pull requests 2 and 3. The user's decisions are
-at the end, and recorded as DD-23. Pull request 1 is being built; see *Pull requests*.
+at the end, and recorded as DD-23. Pull request 1 is built, and not yet tested in AWS;
+see *What pull request 1 has*.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -146,7 +147,9 @@ terraform/jobs/
 - **Where.** At the repository's root, beside `handlers/`. The generated call uses
   `source: ../../terraform/jobs`.
 - **Owner.** The user, as for handlers (DD-3). rdk writes the three files when the
-  directory is absent, and never again.
+  directory is absent, and never again. They appear together or not at all, so an
+  interrupted run cannot leave half a module that a later one takes for the user's. A
+  symbolic link in the directory's place is refused, as is a directory with no Terraform.
 - **Later changes.** An input or connection added to the definition must be added to
   `variables.tf` by hand. Forgetting is an error at `init`.
 - **Outputs.** Each declared output also becomes an output of the root module,
@@ -160,8 +163,9 @@ terraform/jobs/
   kind today. The user must also rename the directory; otherwise rdk writes a new
   skeleton and warns about the old one. Support for moving state is not in this
   design.
-- A repository that already has an unrelated `terraform/` directory gets an
-  orphan warning for each directory in it.
+- A repository that already has an unrelated `terraform/` directory gets no warning.
+  Only a directory whose Terraform declares the `rdk` variable counts as a module that
+  was written for rdk.
 
 ## 2. Connections
 
@@ -334,8 +338,9 @@ project's names and both of its tags. It has no other service (DD-21). Its denia
 apply to every service: no one can remove or change rdk's tags, or touch the
 roles, the boundary, the state bucket or any CloudFormation stack.
 
-So a raw module can add a permission or a function URL to a Lambda today, and can
-make nothing else that is new.
+So a raw module can add a bucket's notifications or a function URL today, and make
+functions, log groups, buckets and roles of its own. It can use no other service: no
+event source mapping, rule, API, queue, topic, table or alarm.
 
 ### Declaring more
 
@@ -1097,6 +1102,23 @@ add example C, and check that nothing was replaced.
    the questions 1 to 4.
 3. **Access.** Offers from a raw definition, `poll`, and the boundary. Live test: example
    C, question 5 and the upgrade.
+
+### What pull request 1 has
+
+Everything in it as above, and these changes to the design:
+
+- **An unbuilt part is refused, not ignored.** `permissions` and `access` are unknown fields,
+  `poll` is not one of the offer's profiles, and a raw definition offers no connections.
+- **The orphan warning is narrower**, and a new module's files appear together: see *The
+  module directory*.
+- **A connection has no `description` field yet**, but no offer may have a setting of that
+  name, so it stays free.
+- **References and outputs are checked where connections are resolved**, so the graph holds
+  them and the README lists them from both ends.
+- **A Lambda that connects to a Lambda gets another error**, `connection-capability-missing`
+  and not `connection-target-no-offer`, as a Lambda now has an offer that only a raw
+  definition can take up.
+- An input's value may not be a number with a decimal point, unless quoted.
 
 Questions 1 to 4 need no rdk code. They should be answered before pull request 2 is
 written.
