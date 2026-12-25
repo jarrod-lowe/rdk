@@ -108,14 +108,28 @@ terraform_error() {
 
 # refusal_advice <error> <address> says what to do when AWS refuses a role
 # something for a module of the repository's own (terraform/<name>/), and nothing
-# for any other error. rdk's own modules need only what the roles always allow.
+# for any other error. rdk's own modules need only what the roles always allow. A
+# module that the Terraform no longer calls is being destroyed, and its definition,
+# which asked for its permissions, is gone.
 terraform_command=
 refusal_advice() {
-  local action name
+  local action name called
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
   [[ $2 =~ ^module\.([a-z][a-z0-9-]*)\. ]] || return 0
   name=${BASH_REMATCH[1]}
+  called=$(jq -r --arg n "$name" '.module // {} | has($n)' "$repo_root/rdk-managed/terraform/main.tf.json" 2>/dev/null) || called=
+  if [ "$called" = false ]; then
+    [ "$terraform_command" = apply ] || return 0
+    case $1 in
+      *"explicit deny"*) return 0 ;;
+      *"because no identity-based policy allows"*) ;;
+      *"because no "*) return 0 ;;
+      *) ;;
+    esac
+    printf ' -- The definition %s is gone, so this deployment destroys what it made. If that was a kind: terraform definition with permissions, its permission for %s was probably taken away before that. Run bootstrap.sh from the last commit that had it, then run the deployment again. If other permissions were added since, that would take them away: follow "To add and remove" in the bootstrap README of the account. If the permission is still there, the resource may not have this project'"'"'s tags or names.' "$name" "$action"
+    return 0
+  fi
   [ -d "$repo_root/terraform/$name" ] || return 0
   if [ "$terraform_command" = plan ]; then
     printf ' -- The plan role may not do %s, and permissions in a definition are for the apply role only: this cannot be allowed yet.' "$action"

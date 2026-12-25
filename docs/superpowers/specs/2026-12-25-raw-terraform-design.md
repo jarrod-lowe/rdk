@@ -5,7 +5,7 @@ Pull request 1 is built and merged; see *What pull request 1 has*. **Section 3 i
 of pull request 2. The user has approved it**, its exception to philosophy rule 9 included. An
 independent review then made it stricter (*What the review changed*). It is built. Its permissions were
 tried in the Sandbox account, first written by hand (*What the Sandbox tests found*) and then as rdk writes
-them (*What the live test of pull request 2 has found so far*). The full live test is still to come.
+them (*What the live test of pull request 2 found*). What was not tried is listed there.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -397,7 +397,7 @@ one target; built-in triggers.
 
 **Built in pull request 2**, except where it says pull request 3.
 The statements come from policies tried by hand in the Sandbox. The text that rdk writes was then
-tried there too; see *What the live test of pull request 2 has found so far*.
+tried there too; see *What the live test of pull request 2 found*.
 
 ### What the deploy role has today
 
@@ -681,10 +681,9 @@ permissions:
 - `codebuild:CreateReportGroup` is the same, with `report-group/${prefix}-*`. `rdk apply` warns of a statement
   for either action, `cloudwatch:*` on alarms included, when no statement of any definition allows the
   creation of what it names (`permission-cannot-create`), and of one that asks for a tag in the request. It knows only these two, from measurement.
-- **Not tried: this pair together, with Terraform.** AWS documents that creating an alarm with tags also needs
-  `cloudwatch:TagResource`, and rdk's provider always sends tags. The second statement allows it only if AWS
-  counts the new alarm's tags for that action. If it does not, a module cannot make an alarm yet, as
-  `TagResource` is refused with `without_tags`. That would need a decision.
+- **This pair works through Terraform** (measured): an alarm was created, changed, given another tag and destroyed,
+  and it had both of rdk's tags. AWS documents that creating one with tags also needs `cloudwatch:TagResource`;
+  the second statement allows that.
 - A condition on the request's tags does not help: AWS does not send them for `PutMetricAlarm` (measured).
 
 #### A permission with no names or tags
@@ -1187,7 +1186,9 @@ acme-dev-rdk-bootstrap: what the repository's own Terraform may do in environmen
     KeepPermissions: The apply role may read this policy and never change it.
 
   NO LONGER ASKED FOR
-  - Events83f6668c  if anything still uses it, the next deployment cannot remove it
+  - Events83f6668c  events:*
+      on arn:aws:events:*:*:rule/acme-dev-*
+      if anything still uses it, the next deployment cannot remove it
 
 Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
 ```
@@ -1206,7 +1207,10 @@ Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
   statement would then be shown as `=`.
 - What rdk adds (`ApiTags`, the denials) is listed below the rest, in words.
 - **A removal has a question of its own**, because it can also mean that the branch is behind
-  another one that was bootstrapped first (below).
+  another one that was bootstrapped first (below). Its action and resource come from the deployed policy, as
+  the branch no longer has them, and are cleaned and folded like the rest. If AWS does not show the policy,
+  the script says so and shows the ids.
+- **With both an addition and a removal**, it says first that they may have to be two pull requests (below).
 - With nothing new and nothing gone it does not ask. A repository with no `permissions` never
   sees any of this.
 - Without a terminal it stops, unless it is given `--allow-new`, and `--allow-removal` for the
@@ -1266,6 +1270,33 @@ is bootstrapped after the other, it would take the first one's permission away. 
 shows that as a removal and asks. If the answer is yes, the first pull request's apply stops
 before Terraform and says why. Merging the first, and updating the second from `main`,
 avoids it.
+
+**A removal is the other way round: merge, let the apply destroy, then bootstrap from `main`.** The live test
+found three things that went wrong here, and they are changed:
+
+- The plan of such a pull request also warned that the roles were out of date and should be updated. Someone who
+  did that at once would take the permission away before the apply that needs it. While the stack has a permission
+  that the branch does not ask for, no message says to update the roles now, whatever else differs. The one
+  notice says to do it after the merge, from `main`.
+- If it is done too early, the apply shows AWS's refusal. For a module that the Terraform no longer calls,
+  the annotation now says that the permission was probably taken away too early, and to run `bootstrap.sh` from the last commit
+  that had the definition, then the deployment again. It says nothing for a plan, an explicit denial, or a
+  refusal by another sort of policy.
+- The apply now waits for IAM also when the only recent change is a permission given back in that way.
+
+**A pull request that adds one permission and removes another cannot follow either order.** Before the merge, the
+bootstrap takes away what the apply needs to destroy; without it, the apply stops. Going back to the older commit
+takes the new permission away, and the apply stops again. So it is two pull requests: **add first, then remove**.
+The plan's check and `bootstrap.sh` say so when they see both. They cannot refuse it, as a statement that was
+only changed looks the same, and is right if the new one allows what the old one did.
+
+**The way out for someone already there** needs no older commit: put the old statements back, in the `permissions` of a definition
+that remains and beside the new ones, bootstrap from that branch and merge. That apply destroys what is left. Then
+remove them. The id of a statement does not depend on its definition, so this gives back just what was there. The
+bootstrap README has the steps. (Not tried in AWS.)
+
+`bootstrap.sh` does not keep the old statements by itself. It would have to write a template that no
+commit has, with the denials that the old statements needed, such as `NoCode`; see the backlog.
 
 **After a bootstrap, IAM needs a few minutes.** A changed policy took two to three to have its
 effect at API Gateway, and answers changed back and forth meanwhile. So when the stack finished
@@ -2193,10 +2224,21 @@ Also found:
 - The IAM policy simulator agreed with AWS in every case where both were tried; see *Tests
   of IAM*.
 
-### What the live test of pull request 2 has found so far
+### What the live test of pull request 2 found
 
-On 2026-12-25, in the Sandbox, with statements as rdk generates them. These are interim results,
-from a commit before the last changes. **No hole was found in the generated statements.**
+On 2026-12-25, in the Sandbox, with statements as rdk generates them, by hand with the pipeline's scripts and
+through the real workflow. **No hole was found in the generated statements.**
+
+- **The four examples together**, a queue, a schedule, an HTTP API and a topic's subscription, were deployed, and the API
+  answered real requests with 200.
+- **The two statements for an alarm** work through Terraform (*An alarm*).
+- **An upgrade from `main`** changed nothing in AWS.
+- **The cases of the real workflow** worked. Its applies waited 310 and 230 seconds for IAM.
+- **A mistyped condition key** was found in the plan job.
+- **Removing a permission** had messages that led the wrong way, which are changed since (*Knowing whether the
+  deployed roles are enough*).
+- **Not tried**: a message through the subscribed topic, the drift check of a release build, and a production
+  environment with reviewers.
 
 - **CloudFormation accepts `${!*}`, `${!?}` and `${!$}`** in `!Sub`. `KeepPermissions` matches the policy of a stack
   with a name of 90 characters.

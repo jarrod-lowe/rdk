@@ -1524,8 +1524,8 @@ other resources, and rdk writes everything that follows from that. The seven par
   documentation.
 
 **Built so far:** the kind, its inputs and outputs, references, connections to functions and
-buckets, and `permissions`. The permissions that rdk writes were tried in part in AWS, and no hole was
-found; the full live test is still to come. Access that a module offers to a function is not built.
+buckets, and `permissions`. The permissions that rdk writes were tried in AWS, and no hole was
+found. Access that a module offers to a function is not built.
 
 **What `permissions` cannot say**, whatever the reason. An independent review found that the tags do not
 hold every action, since AWS checks some of them on one resource while they act on another:

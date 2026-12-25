@@ -232,7 +232,17 @@ pipeline's check job does the same comparison, but not for a development build o
 - **To add a permission,** deploy the roles from the pull request's branch, then
   merge. An apply stops, before Terraform runs, while one is missing.
 - **To remove one,** merge first and let the apply destroy what used it. Then deploy
-  the roles from the main branch.
+  the roles from the main branch. The other way round, the apply cannot destroy it.
+- **To add and remove,** make two pull requests. The first adds, and still asks for what
+  the second removes. If it deletes a definition, put that one's statements in the
+  `permissions` of one that remains. Deploy the roles from its branch, then merge. The second
+  removes the old statements, as above. A statement that is only changed counts as both. It
+  needs only one pull request if the new one allows what the old one did.
+- **If the roles lack what is needed to destroy something, and also lack something new,** do the
+  same from where you are: put the old statements back, in a definition that remains and
+  beside the new ones, run `rdk apply`, deploy the roles from that branch, and merge. When the
+  apply has destroyed what was left, remove them. Do not go back to an older commit: its
+  roles would lack what is new, and the apply would stop.
 - Two branches that each add one take the other's away. Merge one, then update the
   other from the main branch and deploy the roles again.
 - IAM takes a few minutes to use a changed policy. The apply job waits for it.

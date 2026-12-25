@@ -75,8 +75,9 @@ case $have_version in
 esac
 [ "$have_name" = "$want_name" ] ||
   die "the state bucket $bucket uses the state profile $have_name, but this repository asks for $want_name: see $readme"
+profile_behind=
 if [ "$have_version" -lt "$want_version" ]; then
-  warn "the state bucket $bucket has the profile $tag, behind this rdk's $want_profile: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
+  profile_behind="the state bucket $bucket has the profile $tag, behind this rdk's $want_profile: the bootstrap stacks are out of date"
 elif [ "$have_version" -gt "$want_version" ]; then
   notice "the state bucket $bucket has the profile $tag, newer than this rdk's $want_profile; nothing to do"
 fi
@@ -107,43 +108,9 @@ deployed_repository_id=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Paramete
 [ "$deployed_repository_id" = "$want_repository_id" ] ||
   die "the roles stack $stack in $region is deployed for the repository with id $deployed_repository_id, not $want_repository (id $want_repository_id): another repository with project $(jq -er '.project' "$environments_json") may use this account: see $readme"
 
-# The version goes up only when older roles cannot deploy the generated
-# Terraform, or must no longer be used. A stack from before it existed has no output, and is version 1.
-deployed_roles=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "RolesVersion") | .OutputValue][0] // "1"') ||
-  die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
-[[ $deployed_roles =~ ^[1-9][0-9]{0,8}$ ]] ||
-  die "the roles stack $stack has the malformed roles version $deployed_roles: see $readme"
-# Only a proven match or newer passes: a comparison that fails is "behind".
-if [ "$deployed_roles" -gt "$want_roles" ]; then
-  notice "the roles stack $stack in $region has roles version $deployed_roles, newer than this rdk's $want_roles; nothing to do"
-elif ! [ "$deployed_roles" -eq "$want_roles" ]; then
-  behind="the roles stack $stack in $region has roles version $deployed_roles, and this repository needs $want_roles"
-  [ "$job" = plan ] ||
-    die "$behind: nothing was applied; an administrator must update the bootstrap stacks first (see $readme)"
-  warn "$behind: the apply will fail until an administrator updates the bootstrap stacks (see $readme)"
-fi
-
-# The apply role may create roles only in the path, and with the boundary, that
-# its stack was deployed with. The Terraform uses the ones the naming policy now
-# gives. (Older roles have neither, and the message above has said so.)
-if [ "$deployed_roles" -ge "$want_roles" ]; then
-  for want in "RolePath=$want_path" "BoundaryPolicyName=$want_boundary"; do
-    param=${want%%=*}
-    value=$(printf '%s' "$stack_json" | jq -r --arg p "$param" '[.Stacks[0].Parameters[]? | select(.ParameterKey == $p) | .ParameterValue][0] // ""') ||
-      die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
-    if [ "$value" != "${want#*=}" ]; then
-      behind="the roles stack $stack in $region has $param \"$value\", and this repository's Terraform uses \"${want#*=}\""
-      [ "$job" = plan ] ||
-        die "$behind: nothing was applied; an administrator must update the bootstrap stacks first (see $readme)"
-      warn "$behind: an apply that creates or changes an IAM role will fail until an administrator updates the bootstrap stacks (see $readme)"
-    fi
-  done
-fi
-
-# -- what the repository's own Terraform needs ------------------------------
-# Each statement is known by a SHA-256 of all it says, which the stack lists in
-# its outputs. In a repository without permissions, and a stack without, nothing
-# happens here.
+# -- what the stack allows and this branch does not ask for ------------------
+# bootstrap.sh from this branch would take that away. What was made with it must be
+# destroyed first, so until then no message may tell anyone to run the script now.
 permissions_json=$pipeline_dir/../bootstrap/permissions.json
 want_permissions=$(jq -r '[.permissions[]? | .id | select(type == "string" and test("^[A-Za-z0-9]+\\z"))] | join(" ")' "$environments_json") &&
   [ "$(jq -r '.permissions // [] | length' "$environments_json")" = "$(printf '%s' "$want_permissions" | wc -w | tr -d ' ')" ] ||
@@ -159,13 +126,66 @@ for id in $want_permissions; do
     *) lacking="$lacking $id" ;;
   esac
 done
-extra=0
+extra=
 for id in $have_permissions; do
   case " $want_permissions " in
     *" $id "*) ;;
-    *) extra=$((extra + 1)) ;;
+    *) extra="$extra $id" ;;
   esac
 done
+extra_count=$(printf '%s' "$extra" | wc -w | tr -d ' ')
+extra_labels=
+for id in $extra; do
+  [ "${#id}" -le 64 ] || id=${id:0:${#id}-56}
+  extra_labels="$extra_labels${extra_labels:+, }$id"
+done
+update="an administrator should update them (see $readme)"
+together=
+if [ -n "$extra" ]; then
+  update="an administrator should update them with bootstrap.sh from the main branch, after this is merged and deployed (see $readme)"
+  together=" bootstrap.sh from this branch would also take away $extra_count permissions that the branch does not ask for ($extra_labels). If anything was made with them, ask for them again, have the roles updated, and remove them in a later pull request."
+fi
+if [ -n "$profile_behind" ]; then
+  warn "$profile_behind, so $update"
+fi
+
+# The version goes up only when older roles cannot deploy the generated
+# Terraform, or must no longer be used. A stack from before it existed has no output, and is version 1.
+deployed_roles=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "RolesVersion") | .OutputValue][0] // "1"') ||
+  die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
+[[ $deployed_roles =~ ^[1-9][0-9]{0,8}$ ]] ||
+  die "the roles stack $stack has the malformed roles version $deployed_roles: see $readme"
+# Only a proven match or newer passes: a comparison that fails is "behind".
+if [ "$deployed_roles" -gt "$want_roles" ]; then
+  notice "the roles stack $stack in $region has roles version $deployed_roles, newer than this rdk's $want_roles; nothing to do"
+elif ! [ "$deployed_roles" -eq "$want_roles" ]; then
+  behind="the roles stack $stack in $region has roles version $deployed_roles, and this repository needs $want_roles"
+  [ "$job" = plan ] ||
+    die "$behind: nothing was applied; an administrator must update the bootstrap stacks first (see $readme).$together"
+  warn "$behind: the apply will fail until an administrator updates the bootstrap stacks (see $readme).$together"
+fi
+
+# The apply role may create roles only in the path, and with the boundary, that
+# its stack was deployed with. The Terraform uses the ones the naming policy now
+# gives. (Older roles have neither, and the message above has said so.)
+if [ "$deployed_roles" -ge "$want_roles" ]; then
+  for want in "RolePath=$want_path" "BoundaryPolicyName=$want_boundary"; do
+    param=${want%%=*}
+    value=$(printf '%s' "$stack_json" | jq -r --arg p "$param" '[.Stacks[0].Parameters[]? | select(.ParameterKey == $p) | .ParameterValue][0] // ""') ||
+      die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
+    if [ "$value" != "${want#*=}" ]; then
+      behind="the roles stack $stack in $region has $param \"$value\", and this repository's Terraform uses \"${want#*=}\""
+      [ "$job" = plan ] ||
+        die "$behind: nothing was applied; an administrator must update the bootstrap stacks first (see $readme).$together"
+      warn "$behind: an apply that creates or changes an IAM role will fail until an administrator updates the bootstrap stacks (see $readme).$together"
+    fi
+  done
+fi
+
+# -- what the repository's own Terraform needs ------------------------------
+# Each statement is known by a SHA-256 of all it says, which the stack lists in
+# its outputs. In a repository without permissions, and a stack without, nothing
+# happens here. $lacking and $extra are from above.
 if [ -n "$want_permissions" ]; then
   [ -f "$permissions_json" ] ||
     die "rdk-managed/bootstrap/permissions.json is missing: run rdk apply and commit the result"
@@ -177,12 +197,17 @@ if [ -n "$lacking" ]; then
       | (.definitions | join(" and ")) + " needs " + ([$shown[0].grants[] | select(.id == $p.id) | .label + ", " + .lines[0]][0] // $p.id)]
     | join("; ")' "$environments_json") || die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
   behind="the roles stack $stack in $region does not allow all that this repository's own Terraform asks for: $missing"
-  [ "$job" = plan ] ||
-    die "$behind. Nothing was applied: an administrator must review it and run rdk-managed/bootstrap/$account_name/bootstrap.sh first, then run this job again (see $readme)"
-  warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
-fi
-if [ "$extra" -gt 0 ]; then
-  notice "the roles stack $stack in $region allows $extra permissions that this branch does not ask for: another branch may need them, or an administrator can take them away with bootstrap.sh from the main branch (see $readme)"
+  if [ -n "$extra" ]; then
+    [ "$job" = plan ] ||
+      die "$behind. Nothing was applied: an administrator must run rdk-managed/bootstrap/$account_name/bootstrap.sh first, but that also takes away $extra_count permissions that this commit does not ask for ($extra_labels). If a statement was only changed, and the new one allows what the old one did, run it, then this job again. Otherwise follow \"To add and remove\" in $readme"
+    warn "$behind. It also has $extra_count permissions that this branch does not ask for ($extra_labels), and bootstrap.sh from this branch takes them away. If this removes what was made with them, make this two pull requests: add first, then remove (\"To add and remove\" in $readme). If a statement was only changed, and the new one allows what the old one did, an administrator can run bootstrap.sh from this branch before the merge"
+  else
+    [ "$job" = plan ] ||
+      die "$behind. Nothing was applied: an administrator must review it and run rdk-managed/bootstrap/$account_name/bootstrap.sh first, then run this job again (see $readme)"
+    warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
+  fi
+elif [ -n "$extra" ]; then
+  notice "the roles stack $stack in $region allows $extra_count permissions that this branch does not ask for ($extra_labels). If no other branch needs them, an administrator should run bootstrap.sh from the main branch, after this is merged and deployed, which takes them away and brings the roles up to date. Not before, as what was made with them must be destroyed first (see $readme)"
 fi
 
 # AWS's own check of the policy, which is free and changes nothing.
@@ -214,7 +239,7 @@ fi
 # go back and forth meanwhile. The stack says when its last change began, which
 # is a minute or so before it ended.
 settle=360
-if [ "$job" = apply ] && [ -n "$want_permissions" ]; then
+if [ "$job" = apply ] && [ -n "$want_permissions$extra" ]; then
   age=$(printf '%s' "$stack_json" | jq -r '.Stacks[0] | (.LastUpdatedTime // .CreationTime // "") | try ((.[0:19] + "Z") | fromdate | now - . | floor) catch ""') || age=
   if ! [[ $age =~ ^[0-9]{1,10}$ ]]; then
     notice "cannot tell when the roles stack $stack last changed (the CLI's answer has no time, or one in the future): waiting $settle seconds, in case IAM does not use its permissions yet"
@@ -229,11 +254,11 @@ fi
 # CloudFormation does not return a template as it was sent, so the text cannot
 # be compared. A stack from before the hash existed has no output, and is out of
 # date by definition. With another version the template differs, and the
-# message above has said so.
+# message above has said so. So it does with permissions to add or to take away.
 deployed_hash=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "TemplateSha256") | .OutputValue][0] // ""') ||
   die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
-if [ "$deployed_roles" -eq "$want_roles" ] && [ "$deployed_hash" != "$want_hash" ] && [ -z "$lacking" ]; then
-  warn "the roles stack $stack was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
+if [ "$deployed_roles" -eq "$want_roles" ] && [ "$deployed_hash" != "$want_hash" ] && [ -z "$lacking$extra" ]; then
+  warn "the roles stack $stack was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so $update"
 fi
 
 # Parameters: exact, as sorted key/value pairs (the order is not significant).
@@ -245,7 +270,7 @@ expected=$(jq -S --arg e "$name" '.environments[$e].stack_parameters
 deployed=$(printf '%s' "$stack_json" | jq -S '[.Stacks[0].Parameters[]? | {(.ParameterKey): .ParameterValue}] | add // {}') ||
   die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
 if [ "$expected" != "$deployed" ]; then
-  warn "the roles stack $stack was deployed with different parameters than $params_rel: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
+  warn "the roles stack $stack was deployed with different parameters than $params_rel: the bootstrap stacks are out of date, so $update"
 fi
 
 printf 'bootstrap check for %s: the state bucket and the roles stack exist and are for this repository\n' "$name"

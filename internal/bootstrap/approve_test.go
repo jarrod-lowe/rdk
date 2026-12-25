@@ -146,6 +146,77 @@ func TestTheHashesOnMacOS(t *testing.T) {
 	}
 }
 
+// What would be taken away is shown from the deployed policy, as the branch no longer
+// says what it was.
+func TestWhatIsTakenAway(t *testing.T) {
+	queue, both := policyOf(t, queueGrant), policyOf(t, queueGrant, topicGrant)
+	var topic string
+	for _, id := range both.IDs() {
+		if strings.HasPrefix(id, "Sns") {
+			topic = id
+		}
+	}
+	label := perm.Short(topic)
+	stack := func(ids string, more ...rule) []rule {
+		return append(more, rule{match: devStatus, out: "CREATE_COMPLETE"}, rule{match: stagStatus, out: "CREATE_COMPLETE"}, rule{match: devIDs, out: ids}, rule{match: stagIDs, out: ids})
+	}
+	deployed := func(statement string) []rule {
+		return []rule{
+			{match: "describe-stack-resource --region ap-southeast-2 --stack-name acme-dev-rdk-bootstrap --logical-resource-id Permissions", out: "arn:aws:iam::111111111111:policy/x"},
+			{match: "iam get-policy --region ap-southeast-2 --policy-arn arn:aws:iam::111111111111:policy/x", out: "v7"},
+			{match: "iam get-policy-version --region ap-southeast-2 --policy-arn arn:aws:iam::111111111111:policy/x --version-id v7", out: `{"Version": "2012-10-17", "Statement": [` + statement + `, {"Sid": "NoCode", "Effect": "Deny", "Action": "ecs:RunTask", "Resource": "*"}]}`},
+		}
+	}
+	removal := options{permissions: queue, args: []string{"--allow-removal"}}
+	ids := strings.Join(both.IDs(), " ")
+	for name, c := range map[string]struct {
+		o      options
+		rules  []rule
+		says   []string
+		silent []string
+	}{
+		"one resource": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:Subscribe", "Resource": "arn:aws:sns:r:1:alerts"}`)...),
+			[]string{"NO LONGER ASKED FOR\n  - " + label + "  sns:Subscribe\n      on arn:aws:sns:r:1:alerts\n      if anything still uses it"}, []string{"ecs:RunTask", "take away at once"}},
+		"lists": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": ["sns:A", "sns:B"], "Resource": ["arn:a", "arn:b"]}`)...),
+			[]string{"  - " + label + "  sns:A, sns:B\n      on arn:a\n      and on arn:b\n"}, nil},
+		"none left": {options{args: []string{"--allow-removal"}}, stack(topic, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:Subscribe", "Resource": "arn:x"}`)...),
+			[]string{"  - " + label + "  sns:Subscribe\n      on arn:x\n"}, nil},
+		"text that is not a line": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:A\n  = Sqs2d5ea5c1  sqs:*\u001b[2J\u202e", "Resource": "`+strings.Repeat("y ", 80)+`"}`)...),
+			[]string{"  - " + label + "  sns:A = Sqs2d5ea5c1 sqs:* [2J\n", "\n        | y"}, []string{"\x1b", "\u202e"}},
+		"no statement of its own": {removal, stack(ids, deployed(`{"Sid": "Other", "Effect": "Allow", "Action": "sns:A", "Resource": "*"}`)...),
+			[]string{"  - " + label + "  has no statement in the deployed policy"}, nil},
+		"AWS refuses": {removal, stack(ids, rule{match: "describe-stack-resource", err: "AccessDenied\n  = x", rc: 254}),
+			[]string{"AWS could not show the deployed policy: AccessDenied = x", "  - " + label + "  if anything still uses it"}, nil},
+		"nonsense": {removal, stack(ids, append([]rule{{match: "get-policy-version", out: "<html>"}}, deployed("")...)...),
+			[]string{"  - " + label + "  if anything still uses it"}, nil},
+		"adding and taking away": {options{permissions: queue, args: []string{"--allow-new", "--allow-removal"}}, stack(topic),
+			[]string{"adds and takes away at once", "two pull requests: add first, then remove", "only changed", "To add and remove"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runWith(t, c.o, c.rules...)
+			out := r.stdout + r.stderr
+			if r.code != 0 || strings.Count(r.calls, "--template-file roles.yaml") != 2 {
+				t.Errorf("exit %d:\n%s", r.code, out)
+			}
+			flat := strings.ReplaceAll(out, "\n", " ")
+			for _, want := range c.says {
+				if !strings.Contains(out, want) && !strings.Contains(flat, want) {
+					t.Errorf("no %q in:\n%s", want, out)
+				}
+			}
+			for _, not := range c.silent {
+				if strings.Contains(out, not) {
+					t.Errorf("%q in:\n%s", not, out)
+				}
+			}
+		})
+	}
+	// With nothing to take away nobody needs to read it.
+	if r := runWith(t, options{permissions: both, args: []string{"--allow-new"}}, stack(queue.IDs()[0])...); strings.Contains(r.calls, "get-policy") {
+		t.Errorf("it reads the deployed policy:\n%s", r.calls)
+	}
+}
+
 // Whatever the author writes, no line that people see is the author's: each begins
 // with rdk's words or the mark, also where a terminal would break a long one.
 func TestNoTextCanLookLikeALine(t *testing.T) {

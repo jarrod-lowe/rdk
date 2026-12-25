@@ -236,6 +236,9 @@ would need them all.
 - **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
   `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.
 - **What the plan role may read** cannot be widened.
+- **Adding and removing in one pull request** cannot be deployed; it takes two. `bootstrap.sh` could keep the old
+  statements while it adds the new ones. It would have to write a template that no commit has, with the denials that the old
+  statements needed (`NoCode`, stages), and the checks would have to know that state.
 - **The list of actions that start code** was checked by hand against AWS's published list. A test that reads that
   list again would find new ones.
 

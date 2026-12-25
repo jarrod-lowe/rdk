@@ -484,12 +484,29 @@ deployed_permissions() {
   DEPLOYED_IDS=$(printf '%s' "$value" | tr -s '[:space:]' ' ')
 }
 
+# deployed_statements REGION STACK: sets DEPLOYED_POLICY to the policy that the stack
+# has now, or to null when AWS does not show it.
+deployed_statements() {
+  local out='' arn version
+  DEPLOYED_POLICY=null
+  if arn=$(aws cloudformation describe-stack-resource --region "$1" --stack-name "$2" --logical-resource-id Permissions \
+    --query StackResourceDetail.PhysicalResourceId --output text 2>&1) &&
+    version=$(aws iam get-policy --region "$1" --policy-arn "$arn" --query Policy.DefaultVersionId --output text 2>&1) &&
+    out=$(aws iam get-policy-version --region "$1" --policy-arn "$arn" --version-id "$version" --query PolicyVersion.Document --output json 2>&1) &&
+    printf '%s' "$out" | jq -e 'type == "object" and has("Statement")' >/dev/null 2>&1; then
+    DEPLOYED_POLICY=$out
+    return 0
+  fi
+  printf '%s' "${out:-${version:-${arn-}}}" | show_aws "  AWS could not show the deployed policy: "
+}
+
 # FILL puts one environment's values in place of the placeholders, which
 # are not CloudFormation's.
 FILL='def fill: reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value));'
 # SHOW prints every statement by group: + is new, = is there already, and - is
 # there and no longer asked for. It compares ids, which are a SHA-256 of the
-# whole statement; the short label is only for people.
+# whole statement; the short label is only for people. What would go is described
+# from the deployed policy, whose Sids are the labels.
 SHOW='
 ($have | split(" ") | map(select(. != ""))) as $have
 | ([.grants[].id]) as $want
@@ -503,7 +520,18 @@ SHOW='
   (select((.added | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
   (($have - $want) | select(length > 0)
     | "", "  NO LONGER ASKED FOR",
-      (.[] | "  - " + (if length > 64 then .[0:-56] else . end) + "  if anything still uses it, the next deployment cannot remove it")))'
+      (.[] | (if length > 64 then .[0:-56] else . end) as $label
+        | def texts: [if type == "array" then .[] else . end | strings | clean];
+          "if anything still uses it, the next deployment cannot remove it" as $warning
+        | if $deployed == null then "  - " + $label + "  " + $warning
+          else ([$deployed.Statement | if type == "array" then .[] else . end | objects | select(.Sid == $label)][0]) as $s
+            | if $s == null then "  - " + $label + "  has no statement in the deployed policy: it opened the stages of APIs, or the policy was changed by hand"
+              else "  - " + $label + "  " + ($s.Action | texts | join(", ")),
+                ($s.Resource | texts | to_entries[] | "      " + (if .key > 0 then "and " else "" end) + "on " + .value) end,
+              "      " + $warning end)))'
+
+# CLEAN makes a text one line of visible characters.
+CLEAN='def clean: gsub("[\\p{C}\\p{Z}\\p{M}\u115f\u1160\u2800\u3164\uffa0]+"; " ") | sub("^ "; "") | sub(" $"; "");'
 
 # FOLD prints a line in the terminal's width. What does not fit goes on after a
 # mark, so that no part of a long text can look like a line of its own.
@@ -579,8 +607,8 @@ ask() {
 # show_aws BEGINNING: prints what AWS or its CLI said, from standard input, after the
 # beginning. It is made one line of visible characters, and folded as the rest is.
 show_aws() {
-  jq -rRs --argjson width "$WIDTH" --arg begin "$1" "$FOLD"'
-    (gsub("[\\p{C}\\p{Z}\\p{M}\u115f\u1160\u2800\u3164\uffa0]+"; " ") | sub("^ "; "") | sub(" $"; "")) as $said
+  jq -rRs --argjson width "$WIDTH" --arg begin "$1" "$FOLD $CLEAN"'
+    clean as $said
     | $begin + $said | fold' || die "cannot show what AWS said"
 }
 
@@ -645,16 +673,27 @@ approve_permissions() {
     log ""
   fi
   log "$3: what the repository's own Terraform may do in environment $2"
+  DEPLOYED_POLICY=null
+  if [ "$gone" != 0 ]; then
+    deployed_statements "$1" "$3"
+  fi
   if [ -f "$PERMISSIONS" ]; then
-    jq -r --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" "$FILL $FOLD $SHOW | fold" "$PERMISSIONS" ||
+    jq -r --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" --argjson deployed "$DEPLOYED_POLICY" "$FILL $FOLD $CLEAN $SHOW | fold" "$PERMISSIONS" ||
       die "cannot show the permissions"
     jq --argjson values "$values" "$FILL"' .policy | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$PARAMS_DIR/permissions-$2.json" ||
       die "cannot write the permissions' policy"
     log ""
     check_policy "$1" "$PARAMS_DIR/permissions-$2.json"
   else
-    jq -rn --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" "$FILL $FOLD"' {grants: [], added: []} | '"$SHOW | fold" ||
+    jq -rn --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" --argjson deployed "$DEPLOYED_POLICY" "$FILL $FOLD $CLEAN"' {grants: [], added: []} | '"$SHOW | fold" ||
       die "cannot show the permissions"
+    log ""
+  fi
+  if [ "$new" != 0 ] && [ "$gone" != 0 ]; then
+    log "This adds and takes away at once. If a statement was only changed, and the new one allows"
+    log "what the old one did, that is right. If what was made with a - is still there, no"
+    log "deployment could remove it: make this two pull requests: add first, then remove. See"
+    log "\"To add and remove\" in the README.md beside this script."
     log ""
   fi
   if [ "$new" != 0 ]; then

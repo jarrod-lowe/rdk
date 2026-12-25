@@ -61,16 +61,19 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		"all there":                    {[]string{idA + " " + idB}, day, "apply", 0, nil, []string{"::"}},
-		"all there, in two outputs":    {[]string{idA, idB}, day, "apply", 0, nil, []string{"::"}},
-		"one missing stops an apply":   {[]string{idA}, day, "apply", 1, []string{"::error::", "alerts and jobs needs Snsbbbbbbbb, sns:Subscribe", "Nothing was applied", "rdk-managed/bootstrap/workloads-dev/bootstrap.sh"}, []string{"Sqsaaaaaaaa"}},
-		"one missing warns a plan":     {[]string{idA}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "The apply will stop"}, []string{"::error::"}},
-		"none there":                   {nil, day, "apply", 1, []string{"Snsbbbbbbbb", "Sqsaaaaaaaa"}, nil},
-		"the label is not what counts": {[]string{idC + " " + idB}, day, "apply", 1, []string{"jobs needs Sqsaaaaaaaa"}, nil},
-		"more than is needed":          {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permissions"}, []string{"::error::", "::warning::"}},
-		"a malformed list":             {[]string{"a;b"}, day, "apply", 1, []string{"malformed list"}, nil},
-		"changed just now":             {[]string{idA + " " + idB}, time.Minute, "apply", 0, []string{"::notice::", "seconds ago: waiting"}, nil},
-		"changed just now, in a plan":  {[]string{idA + " " + idB}, time.Minute, "plan", 0, nil, []string{"waiting"}},
+		"all there":                               {[]string{idA + " " + idB}, day, "apply", 0, nil, []string{"::"}},
+		"all there, in two outputs":               {[]string{idA, idB}, day, "apply", 0, nil, []string{"::"}},
+		"one missing stops an apply":              {[]string{idA}, day, "apply", 1, []string{"::error::", "alerts and jobs needs Snsbbbbbbbb, sns:Subscribe", "Nothing was applied", "rdk-managed/bootstrap/workloads-dev/bootstrap.sh"}, []string{"Sqsaaaaaaaa"}},
+		"one missing warns a plan":                {[]string{idA}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "The apply will stop"}, []string{"::error::"}},
+		"none there":                              {nil, day, "apply", 1, []string{"Snsbbbbbbbb", "Sqsaaaaaaaa"}, nil},
+		"the label is not what counts":            {[]string{idC + " " + idB}, day, "apply", 1, []string{"jobs needs Sqsaaaaaaaa"}, nil},
+		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permissions", "Sqsaaaaaaaa", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
+		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
+		"one to add and one to remove, in a plan": {[]string{idA + " " + idC}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "make this two pull requests", "add first, then remove", "only changed"}, []string{"::error::", "::notice::"}},
+		"one to add and one to remove":            {[]string{idA + " " + idC}, day, "apply", 1, []string{"::error::", "Nothing was applied", "To add and remove"}, []string{"from the main branch"}},
+		"a malformed list":                        {[]string{"a;b"}, day, "apply", 1, []string{"malformed list"}, nil},
+		"changed just now":                        {[]string{idA + " " + idB}, time.Minute, "apply", 0, []string{"::notice::", "seconds ago: waiting"}, nil},
+		"changed just now, in a plan":             {[]string{idA + " " + idB}, time.Minute, "plan", 0, nil, []string{"waiting"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := permitted(t, c.have, c.ago)
@@ -94,6 +97,44 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 	}
 }
 
+// A removal is merged before the roles are deployed again, so nothing may tell an
+// administrator to do that now, whatever else is out of date.
+func TestBootstrapCheckOfARemoval(t *testing.T) {
+	const early = "so an administrator should update them (see"
+	for name, change := range map[string]func(string) string{
+		"nothing else":     func(s string) string { return s },
+		"another template": func(s string) string { return strings.ReplaceAll(s, testRolesHash, strings.Repeat("0", 64)) },
+		"another parameter": func(s string) string {
+			return strings.ReplaceAll(s, `"ParameterValue":"Acme-Org"`, `"ParameterValue":"Old-Org"`)
+		},
+	} {
+		for _, extra := range []string{"", " " + idC} {
+			s := permitted(t, nil, 0)
+			before := permittedStack(t, []string{idA + " " + idB + extra}, "2020-01-01T00:00:00.000000+00:00")
+			after := change(before)
+			if name != "nothing else" && before == after {
+				t.Fatalf("%s: nothing changed in %s", name, before)
+			}
+			s.setStack(after)
+			for _, job := range []string{"plan", "apply"} {
+				code, out := s.run("check-bootstrap.sh", "dev", job)
+				if code != 0 || strings.Contains(out, early) != (extra == "" && name != "nothing else") {
+					t.Errorf("%s, %s, extra %q: exit %d:\n%s", name, job, extra, code, out)
+				}
+				if extra != "" && (!strings.Contains(out, "after this is merged and deployed") || strings.Contains(out, "different roles template")) {
+					t.Errorf("%s, %s:\n%s", name, job, out)
+				}
+			}
+		}
+	}
+	// Roles that are too old have to be updated first, which would take them away.
+	s := permitted(t, nil, 0)
+	s.setStack(strings.Replace(permittedStack(t, []string{idA + " " + idB + " " + idC}, ""), `"OutputKey":"RolesVersion","OutputValue":"`, `"OutputKey":"RolesVersion","OutputValue":"1","x":"`, 1))
+	if code, out := s.run("check-bootstrap.sh", "dev", "plan"); code != 0 || !strings.Contains(out, "roles version 1") || !strings.Contains(out, "remove them in a later pull request") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
 // A stack that was never updated says only when it was created.
 func TestBootstrapCheckWaitsAfterACreation(t *testing.T) {
 	s := permitted(t, nil, 0)
@@ -113,6 +154,19 @@ func TestBootstrapCheckWaitsWhenItCannotTell(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "::notice::cannot tell when") || !strings.Contains(s.log(), "sleep 360") {
 			t.Errorf("%s: exit %d:\n%s\n%s", changed, code, out, s.log())
 		}
+	}
+}
+
+// Someone who took a last permission away too early gives it back, and the deployment
+// that destroys what it made must wait for IAM as well.
+func TestBootstrapCheckWaitsForWhatIsToBeRemoved(t *testing.T) {
+	s := checkBootstrap(t, nil)
+	if err := os.WriteFile(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.setStack(permittedStack(t, []string{idA}, time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")))
+	if code, out := s.run("check-bootstrap.sh", "dev", "apply"); code != 0 || !strings.Contains(s.log(), "sleep 3") {
+		t.Errorf("exit %d:\n%s\n%s", code, out, s.log())
 	}
 }
 
@@ -181,6 +235,49 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 		if code == 0 || !strings.Contains(out, c.want) || c.not != "" && strings.Contains(out, c.not) {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
+	}
+}
+
+// The deployment destroys what a module made when its definition is gone. If the roles
+// were deployed too early, the definition that asked for the permission is no help.
+func TestAccessErrorsOfARemovedModule(t *testing.T) {
+	const refused = "Error: deleting EventBridge Target (x): AccessDeniedException: User: u is not authorized to perform: events:RemoveTargets on resource: arn:aws:events:r:1:rule/x %s\n\n  with module.nightly.aws_cloudwatch_event_target.this,\n"
+	const none, gone = "because no identity-based policy allows the events:RemoveTargets action", "taken away before"
+	for name, c := range map[string]struct {
+		why, command, module string
+		directory            bool
+		want, not            string
+	}{
+		"its directory is gone":     {none, "apply", "", false, gone, "add it to permissions"},
+		"its directory is left":     {none, "apply", "", true, gone, "add it to permissions"},
+		"without a reason":          {"", "apply", "", false, gone, "add it to permissions"},
+		"it is still called":        {none, "apply", `"nightly": {"source": "../../terraform/nightly"}`, true, "add it to permissions in the definition nightly", gone},
+		"one of rdk's":              {none, "apply", `"nightly": {"source": "./modules/s3-bucket"}`, false, "RemoveTargets", " -- "},
+		"in a plan":                 {none, "plan", "", false, "RemoveTargets", " -- "},
+		"an explicit deny":          {"with an explicit deny in an identity-based policy", "apply", "", false, "RemoveTargets", " -- "},
+		"the organisation's policy": {"because no service control policy allows the events:RemoveTargets action", "apply", "", false, "RemoveTargets", " -- "},
+		"the boundary":              {"because no permissions boundary allows the events:RemoveTargets action", "apply", "", false, "RemoveTargets", " -- "},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {`+c.module+`}}`)
+		if c.directory {
+			s.write("terraform/nightly/main.tf", "")
+		}
+		s.set("FAKE_TF_FAIL="+c.command, "FAKE_TF_STDERR="+s.write("stderr", strings.Replace(refused, "%s", c.why, 1)), "FAKE_LIST=exact")
+		code, out := s.run(c.command+".sh", "dev")
+		if code == 0 || !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+		if c.want == gone {
+			mustContain(t, name, out, "events:RemoveTargets", "definition nightly", "bootstrap.sh from the last commit that had it", "run the deployment again")
+		}
+	}
+	// The last module of all: the file has no modules.
+	s := newSandbox(t, sample())
+	s.write("rdk-managed/terraform/main.tf.json", `{"terraform": {}}`)
+	s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", strings.Replace(refused, "%s", none, 1)), "FAKE_LIST=exact")
+	if _, out := s.run("apply.sh", "dev"); !strings.Contains(out, gone) {
+		t.Errorf("without any module:\n%s", out)
 	}
 }
 
