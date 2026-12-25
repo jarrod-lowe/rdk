@@ -54,12 +54,32 @@ run "without_an_account" {
   }
 }
 
+run "a_name_with_spaces" {
+  command = plan
+  variables {
+    service    = "lambda.alarms.cloudwatch.amazonaws.com"
+    source_arn = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:Too many errors (5xx)"
+  }
+  assert {
+    condition     = aws_lambda_permission.this.source_arn == var.source_arn
+    error_message = "the ARN changed"
+  }
+}
+
+run "a_space_before_the_account" {
+  command = plan
+  variables {
+    source_arn = "arn:aws:events:us-east-1: 123456789012:rule/x"
+  }
+  expect_failures = [aws_lambda_permission.this]
+}
+
 run "null" {
   command = plan
   variables {
     source_arn = null
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "null_with_an_account" {
@@ -68,7 +88,7 @@ run "null_with_an_account" {
     source_arn     = null
     source_account = "123456789012"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "empty" {
@@ -76,7 +96,7 @@ run "empty" {
   variables {
     source_arn = ""
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "only_an_ending" {
@@ -84,7 +104,7 @@ run "only_an_ending" {
   variables {
     source_arn = "/*/*"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "any" {
@@ -92,7 +112,7 @@ run "any" {
   variables {
     source_arn = "*"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "not_an_arn" {
@@ -100,7 +120,7 @@ run "not_an_arn" {
   variables {
     source_arn = "demo-dev-photos"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "no_account" {
@@ -108,7 +128,7 @@ run "no_account" {
   variables {
     source_arn = "arn:aws:s3:::demo-dev-photos"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "any_account" {
@@ -116,7 +136,7 @@ run "any_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1:*:rule/x"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "part_of_an_account" {
@@ -124,7 +144,7 @@ run "part_of_an_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1:12345678901*:rule/x"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "any_service" {
@@ -133,7 +153,7 @@ run "any_service" {
     source_arn     = "arn:aws:*:::x"
     source_account = "123456789012"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "nothing_after_the_account" {
@@ -141,7 +161,7 @@ run "nothing_after_the_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1:123456789012:"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "two_lines" {
@@ -149,7 +169,7 @@ run "two_lines" {
   variables {
     source_arn = "arn:aws:events:us-east-1:123456789012:rule/x\narn:aws:s3:::y"
   }
-  expect_failures = [var.source_arn]
+  expect_failures = [aws_lambda_permission.this]
 }
 
 run "a_bad_account" {
@@ -157,7 +177,7 @@ run "a_bad_account" {
   variables {
     source_account = "*"
   }
-  expect_failures = [var.source_account]
+  expect_failures = [aws_lambda_permission.this]
 }
 `,
 }

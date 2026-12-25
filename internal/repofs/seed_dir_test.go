@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -214,5 +215,72 @@ func TestSeedDirRefusesBadPathsAndConflicts(t *testing.T) {
 	set.AllowOutside("terraform/x/y")
 	if err := set.checkOutside(); err == nil {
 		t.Error("an outside file inside a directory seed was accepted")
+	}
+}
+
+// What interrupted runs left is removed by a run that has the lock, and nothing
+// else in the scratch directory is.
+func TestLeftoverSeedDirectoriesAreRemoved(t *testing.T) {
+	s, root := newTestStore(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "theirs"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(root, ScratchDir)
+	left := []string{"seed-dir.0123456789abcdef.tmp", "seed-dir.fedcba9876543210.tmp"}
+	kept := []string{"seed-dir.tmp", "seed-dir.0123456789ABCDEF.tmp", "seed-dir.0123456789abcdef.tmp.x", "build", "my.seed-dir.0123456789abcdef.tmp"}
+	for _, n := range append(slices.Clone(left), kept...) {
+		if err := errors.Join(os.MkdirAll(filepath.Join(scratch, n, "sub"), 0o755), os.WriteFile(filepath.Join(scratch, n, "main.tf"), []byte("h"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(scratch, "seed-dir.aaaaaaaaaaaaaaaa.tmp")); err != nil {
+		t.Fatal(err)
+	}
+	set := managedSet(t, "new")
+	addSeedDir(t, set, "terraform/x", map[string]string{"main.tf": "m"})
+	if err := s.Materialize("managed", set); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range left {
+		if _, err := os.Lstat(filepath.Join(scratch, n)); !os.IsNotExist(err) {
+			t.Errorf("%s was left: %v", n, err)
+		}
+	}
+	for _, n := range kept {
+		if _, err := os.Lstat(filepath.Join(scratch, n, "main.tf")); err != nil {
+			t.Errorf("%s was removed: %v", n, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "theirs")); err != nil {
+		t.Errorf("removed through a link: %v", err)
+	}
+}
+
+// A run that lost its lock to --break-lock may still be about to rename its
+// directory into place. Another run may take that directory, but only whole: a
+// half-removed one must never become the user's module.
+func TestALeftoverIsTakenWholeOrNotAtAll(t *testing.T) {
+	s, root := newTestStore(t)
+	name := "seed-dir.0123456789abcdef.tmp"
+	staged := filepath.Join(root, ScratchDir, name)
+	if err := errors.Join(os.MkdirAll(staged, 0o755), os.WriteFile(filepath.Join(staged, "main.tf"), nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	beforeSeedDirRemoved = func() {
+		called = true
+		if _, err := os.Lstat(staged); !os.IsNotExist(err) {
+			t.Errorf("its owner could still rename it while it is being removed: %v", err)
+		}
+	}
+	t.Cleanup(func() { beforeSeedDirRemoved = nil })
+	set := managedSet(t, "new")
+	addSeedDir(t, set, "terraform/x", map[string]string{"main.tf": "m"})
+	if err := s.Materialize("managed", set); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Error("nothing was removed")
 	}
 }

@@ -220,3 +220,7 @@ var memAfterPublish func(m *Mem)
 // immediately preceding that file's write, so a test can change the file in
 // that gap on demand rather than by racing goroutines.
 var beforeOutsideWrite func(name string)
+
+// beforeSeedDirRemoved is a test seam, nil in production: it runs when a leftover
+// staging directory has been claimed and before anything in it is removed.
+var beforeSeedDirRemoved func()

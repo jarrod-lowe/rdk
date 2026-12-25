@@ -997,6 +997,9 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 			return &seedPathError{path: p, err: err}
 		}
 	}
+	if len(set.seedDirs) > 0 {
+		s.removeStagedSeedDirs()
+	}
 	for _, p := range sortedNames(set.seedDirs) {
 		if err := s.seedDir(p, set.seedDirs[p]); errors.Is(err, ErrLockLost) {
 			return err // not this directory's failure
@@ -2412,15 +2415,16 @@ func (s *osStore) seedDir(dir string, files map[string][]byte) error {
 		return err
 	}
 	// Its own name, as for writeScratchTemp: after --break-lock on an apply that is
-	// still running, two may be here. What an interrupted run leaves is not removed,
-	// for the same reason; the scratch directory is not committed.
-	suffix := make([]byte, 8)
-	if _, err := rand.Read(suffix); err != nil {
+	// still running, two may be here.
+	staged, err := newStagedName()
+	if err != nil {
 		return err
 	}
-	staged := scratchSeedDir + "." + hex.EncodeToString(suffix) + ".tmp"
 	if err := s.stageSeedDir(staged, files); err != nil {
 		_ = s.root.RemoveAll(staged)
+		if lost := s.checkStillLockedBeforePublish(); errors.Is(lost, ErrLockLost) {
+			return lost // so another run may have taken it: see removeStagedSeedDirs
+		}
 		return err
 	}
 	if err := s.checkStillLockedBeforePublish(); err != nil {
@@ -2435,6 +2439,44 @@ func (s *osStore) seedDir(dir string, files map[string][]byte) error {
 		return err
 	}
 	return nil
+}
+
+func newStagedName() (string, error) {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", err
+	}
+	return scratchSeedDir + "." + hex.EncodeToString(suffix) + ".tmp", nil
+}
+
+// removeStagedSeedDirs removes what interrupted runs left of seedDir's staging.
+// It is called with the lock, but the owner of one may still be running, if its
+// lock was broken, and about to rename it into place as the user's module. So each
+// is first renamed, which either takes it whole or finds it gone. The owner's own
+// rename then fails: a module can never be made from a directory that is being
+// removed. Best effort, as for removeOutsideTemps: a leftover does no harm.
+func (s *osStore) removeStagedSeedDirs() {
+	entries, err := fs.ReadDir(s.root.FS(), ScratchDir)
+	if err != nil {
+		return
+	}
+	re := outsideTempPattern(path.Base(scratchSeedDir))
+	for _, e := range entries {
+		if !e.IsDir() || !re.MatchString(e.Name()) {
+			continue
+		}
+		mine, err := newStagedName()
+		if err != nil {
+			return
+		}
+		if err := s.root.Rename(path.Join(ScratchDir, e.Name()), mine); err != nil {
+			continue
+		}
+		if beforeSeedDirRemoved != nil {
+			beforeSeedDirRemoved()
+		}
+		_ = s.root.RemoveAll(mine)
+	}
 }
 
 func (s *osStore) stageSeedDir(staged string, files map[string][]byte) error {

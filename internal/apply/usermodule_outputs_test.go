@@ -50,7 +50,8 @@ func TestRunNamesAnOutputTheModuleLacks(t *testing.T) {
 		"where Terraform looks not":  {map[string]string{"main.tf": rule, ".hidden.tf": "output \"topic_arn\" {}\n", "sub/main.tf": "output \"topic_arn\" {}\n", "x.tf.bak": "output \"topic_arn\" {}\n"}, []string{"topic_arn"}},
 		// Terraform merges an override into a block that exists and refuses it alone.
 		"only in overrides": {map[string]string{"main.tf": rule, "override.tf": "output \"topic_arn\" {}\n", "x_override.tf.json": `{"output":{"topic_arn":{}}}`}, []string{"topic_arn"}},
-		"OpenTofu's own":    {map[string]string{"main.tf": rule, "o.tofu": "output \"topic_arn\" { value = 1 }\n"}, nil},
+		// The pipeline runs Terraform, which does not read them.
+		"OpenTofu's own": {map[string]string{"main.tf": rule, "o.tofu": "output \"topic_arn\" { value = 1 }\n", "o.tofu.json": `{"output":{"topic_arn":{}}}`}, []string{"topic_arn"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := map[string]string{}
@@ -151,7 +152,7 @@ func TestALostModuleIsNotReplacedByASkeleton(t *testing.T) {
 	}
 	// The way to start again, which the hint gives.
 	var d *diag.Error
-	if !errors.As(err, &d) || d.File != "terraform/nightly/" || !strings.Contains(d.Hint, "rdk-managed/terraform/main.tf.json") {
+	if !errors.As(err, &d) || d.File != "terraform/nightly/" || !strings.Contains(d.Hint, "rdk-managed/terraform/main.tf.json") || !strings.Contains(d.Hint, "commit") {
 		t.Fatalf("error = %+v", d)
 	}
 	delete(m.Files(), "rdk-managed/terraform/main.tf.json")
@@ -164,11 +165,10 @@ func TestALostModuleIsNotReplacedByASkeleton(t *testing.T) {
 // module: a broken or unrelated file must not stop a new definition.
 func TestANewModuleIsNotTakenForALostOne(t *testing.T) {
 	for name, text := range map[string]string{
-		"not JSON":       "{",
 		"no modules":     `{"terraform":{}}`,
 		"another module": `{"module":{"other":{"source":"../../terraform/other"}}}`,
 		"not a raw one":  `{"module":{"nightly":{"source":"./modules/lambda"}}}`,
-		"another shape":  `{"module":[1]}`,
+		"an empty file":  "{}",
 	} {
 		if res, err := Run(rawRepo(t, "", map[string]string{"rdk-managed/terraform/main.tf.json": text}), "v"); err != nil || len(res.Created) != 1 {
 			t.Errorf("%s: err = %v, created = %+v", name, err, res.Created)
@@ -183,7 +183,7 @@ func TestRunRefusesADirectoryThatDiffersInCase(t *testing.T) {
 		_, err := Run(rawRepo(t, "", map[string]string{dir + "/main.tf": ""}), "v")
 		wantCodes(t, err, diag.CodeModuleDirUnusable)
 		var d *diag.Error
-		if errors.As(err, &d); d.File != want || !strings.Contains(d.Summary, "case") {
+		if errors.As(err, &d); d.File != want || !strings.Contains(d.Summary, "case") || !strings.Contains(d.Hint, "or to something else") {
 			t.Errorf("%s: %+v", dir, d.Diagnostic)
 		}
 	}
@@ -214,5 +214,69 @@ func TestAModuleFileThatCannotBeReadIsNotCheckedAndSaysSo(t *testing.T) {
 	}
 	if got := warningsOf(res, diag.CodeModuleOutputsUnchecked); !slices.Equal(got, []string{"terraform/nightly/x.tf"}) {
 		t.Errorf("warnings = %v", got)
+	}
+}
+
+// If what the last apply generated cannot be read, a missing directory may be new
+// or lost, and only the user knows. When none is missing there is no question, and
+// the apply writes the file again: that is how a conflict in it is resolved.
+func TestAnUnreadableLastApplyStopsOnlyANewSkeleton(t *testing.T) {
+	const conflict = "<<<<<<< HEAD\n{\"module\":{}}\n=======\n{}\n>>>>>>> other\n"
+	for name, text := range map[string]string{"a conflict": conflict, "empty": "", "cut short": "{", "another shape": `{"module":[1]}`} {
+		m := rawRepo(t, "", map[string]string{publishedRoot: text})
+		_, err := Run(m, "v")
+		wantCodes(t, err, diag.CodeModuleDirMissing)
+		var d *diag.Error
+		if errors.As(err, &d); !strings.Contains(d.Summary, publishedRoot) || !strings.Contains(d.Hint, "delete "+publishedRoot) {
+			t.Errorf("%s: %+v", name, d.Diagnostic)
+		}
+		if len(moduleFiles(m)) != 0 {
+			t.Errorf("%s: a skeleton was made", name)
+		}
+
+		m.Files()["terraform/nightly/main.tf"] = []byte("locals {}\n")
+		if _, err := Run(m, "v"); err != nil {
+			t.Errorf("%s, with nothing missing: %v", name, err)
+		}
+		if got, _ := m.ReadFile(publishedRoot); !strings.Contains(string(got), "../../terraform/nightly") {
+			t.Errorf("%s: the file was not written again: %s", name, got)
+		}
+	}
+	// It cannot be opened at all.
+	m := rawRepo(t, "", nil)
+	_, err := Run(readFileErrStore{m, publishedRoot}, "v")
+	wantCodes(t, err, diag.CodeModuleDirMissing)
+}
+
+type readFileErrStore struct {
+	repofs.Store
+	path string
+}
+
+func (s readFileErrStore) ReadFile(p string) ([]byte, error) {
+	if p == s.path {
+		return nil, errors.New("permission denied")
+	}
+	return s.Store.ReadFile(p)
+}
+
+// An emptied directory was a module if the last apply called it. Removing it to
+// have a skeleton would then only lead to the next error.
+func TestAnEmptiedModuleIsNotSentToTheNextError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		published string
+		want      string
+		wantNot   string
+	}{
+		"called before":  {`{"module":{"nightly":{"source":"../../terraform/nightly"}}}`, "git restore terraform/nightly", "remove the directory and re-run"},
+		"cannot be told": {"<<<<<<<", "git restore terraform/nightly", "remove the directory and re-run"},
+		"never called":   {`{"module":{}}`, "remove the directory and re-run", "git restore"},
+	} {
+		_, err := Run(rawRepo(t, "", map[string]string{publishedRoot: tc.published, "terraform/nightly/README.md": ""}), "v")
+		wantCodes(t, err, diag.CodeModuleDirUnusable)
+		var d *diag.Error
+		if errors.As(err, &d); !strings.Contains(d.Hint, tc.want) || strings.Contains(d.Hint, tc.wantNot) {
+			t.Errorf("%s: hint = %s", name, d.Hint)
+		}
 	}
 }

@@ -23,8 +23,8 @@ func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 		t.Fatalf("found %d outputs, want 3", len(blocks))
 	}
 	for _, m := range blocks {
-		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this\]$`).MatchString(m[2]) {
-			t.Errorf("output %s does not wait for aws_s3_bucket_abac", m[1])
+		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this\]$`).MatchString(m[2]) {
+			t.Errorf("output %s does not wait for the settings", m[1])
 		}
 	}
 }

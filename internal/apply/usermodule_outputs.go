@@ -72,12 +72,12 @@ func checkOutputs(store repofs.Store, u kind.UserModule, d parse.Definition, dir
 
 // holdsBlocks reports whether a file of this name can have an output's block. An
 // override file cannot: Terraform only merges it into blocks that others have.
-// OpenTofu's own extensions count, as rdk's output runs under either.
+// Nor does a .tofu file count: the pipeline runs Terraform, which ignores it.
 func holdsBlocks(name string) bool {
 	if strings.HasPrefix(name, ".") {
 		return false
 	}
-	for _, ext := range []string{".tf", ".tf.json", ".tofu", ".tofu.json"} {
+	for _, ext := range []string{".tf", ".tf.json"} {
 		if base, ok := strings.CutSuffix(name, ext); ok {
 			return base != "override" && !strings.HasSuffix(base, "_override")
 		}

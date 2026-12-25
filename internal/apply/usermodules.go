@@ -47,7 +47,9 @@ func userModuleDirs(defs []parse.Definition) map[string]string {
 // newModules says so. It is an error if the Terraform that the last apply
 // published calls it, because it was there then: an empty module in its place
 // would make the next deployment destroy what the lost one had made. That file is
-// committed, so the answer is the same in every clone.
+// committed, so the answer is the same in every clone. If it is there and cannot be
+// read, that is an error too, but only when a directory is missing: otherwise this
+// apply just writes it again.
 //
 // It also checks that each module has the outputs its definition declares.
 //
@@ -66,7 +68,7 @@ func checkUserModules(store repofs.Store, defs []parse.Definition) (ds []diag.Di
 	}
 	misnamed := func(found, dir string) diag.Diagnostic {
 		return unusable(found, fmt.Sprintf("its name differs from %s only in case, so it is the module on some computers and not on others, such as the pipeline's", dir),
-			"rename it to "+dir)
+			fmt.Sprintf("rename it to %s if it holds what the definitions name, or to something else if it does not", dir))
 	}
 	above, found, err := entry(store, ".", rawterraform.Dir)
 	if err != nil {
@@ -78,10 +80,7 @@ func checkUserModules(store repofs.Store, defs []parse.Definition) (ds []diag.Di
 	case other:
 		return []diag.Diagnostic{notADirectory(rawterraform.Dir)}, nil, nil
 	}
-	published, err := store.ReadFile(publishedRoot)
-	if err != nil {
-		published = nil // no earlier apply, or none that says anything
-	}
+	calledBefore := lastCalls(store)
 	for _, d := range defs { // the caller sorts
 		u, ok := userModule(d)
 		if !ok {
@@ -95,21 +94,33 @@ func checkUserModules(store repofs.Store, defs []parse.Definition) (ds []diag.Di
 			ds = append(ds, notADirectory(dir))
 		case is == otherCase:
 			ds = append(ds, misnamed(pathpkg.Join(rawterraform.Dir, found), dir))
-		case is == absent && generate.CallsUserModule(published, dir):
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeModuleDirMissing, File: dir + "/",
-				Summary: fmt.Sprintf("the module that %s names is gone. The last rdk apply used it, and an empty one in its place would make the next deployment destroy what it created", d.File),
-				Hint: fmt.Sprintf("restore it, for example with git restore %s; or remove the definition, if the module should go; or, to start again from a skeleton, delete %s and re-run",
-					dir, publishedRoot)})
 		case is == absent:
-			created = append(created, newModule(u, d, dir))
+			switch calledBefore(dir) {
+			case yes:
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeModuleDirMissing, File: dir + "/",
+					Summary: fmt.Sprintf("the module that %s names is not here. The last rdk apply used it, perhaps on another computer, and an empty one in its place would make the next deployment destroy what it created", d.File),
+					Hint: fmt.Sprintf("restore it, for example with git restore %[1]s; or, if it was never committed, commit it from the computer that has it; or remove the definition, if the module should go. To start again from a skeleton, delete %[2]s and re-run",
+						dir, publishedRoot)})
+			case unknown:
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeModuleDirMissing, File: dir + "/",
+					Summary: fmt.Sprintf("the module that %s names is not here, and rdk cannot tell whether it is new or lost, because it cannot read %s, which the last rdk apply wrote (is there a merge conflict in it?)", d.File, publishedRoot),
+					Hint: fmt.Sprintf("if the module is lost, restore it, for example with git restore %s; if it is new, delete %s and re-run, which makes both",
+						dir, publishedRoot)})
+			default:
+				created = append(created, newModule(u, d, dir))
+			}
 		case is == directory:
 			files, err := store.ReadDir(dir)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, nil, cannotRead(dir, err)
 			}
 			if !hasTerraform(files) {
-				ds = append(ds, unusable(dir, "it has no .tf or .tf.json file, so there is no module to call; rdk writes a skeleton only when the directory does not exist",
-					"add the module's files, or remove the directory and re-run to have the skeleton"))
+				hint := "add the module's files, or remove the directory and re-run to have the skeleton"
+				if calledBefore(dir) != no {
+					hint = fmt.Sprintf("restore the module's files, for example with git restore %s; or, if they were never committed, commit them from the computer that has them. To start again from a skeleton, which makes the next deployment destroy what the module created, delete both the directory and %s and re-run",
+						dir, publishedRoot)
+				}
+				ds = append(ds, unusable(dir, "it has no .tf or .tf.json file, so there is no module to call; rdk writes a skeleton only when the directory does not exist", hint))
 				continue
 			}
 			ds = append(ds, checkOutputs(store, u, d, dir, files)...)
@@ -120,6 +131,33 @@ func checkUserModules(store repofs.Store, defs []parse.Definition) (ds []diag.Di
 
 // publishedRoot is the Terraform that the last apply published.
 const publishedRoot = ManagedDir + "/" + generate.RootModule
+
+type answer int
+
+const (
+	no answer = iota
+	yes
+	unknown
+)
+
+// lastCalls returns whether the last apply's Terraform calls the module in a
+// directory. It is unknown if there is such a file and it cannot be read.
+func lastCalls(store repofs.Store) func(dir string) answer {
+	root, readErr := store.ReadFile(publishedRoot)
+	return func(dir string) answer {
+		if errors.Is(readErr, fs.ErrNotExist) {
+			return no
+		}
+		calls, err := generate.CallsUserModule(root, dir)
+		switch {
+		case readErr != nil || err != nil:
+			return unknown
+		case calls:
+			return yes
+		}
+		return no
+	}
+}
 
 // newModule is the notice that rdk made a module's directory: it is the one time
 // that rdk writes there, and what it wrote is not finished.

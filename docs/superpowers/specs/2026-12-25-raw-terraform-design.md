@@ -155,7 +155,8 @@ terraform/jobs/
 - **A lost directory is an error**, not a new skeleton. An empty module would make the next
   deployment destroy what the lost one made. rdk can tell the two apart because the
   `rdk-managed/terraform/main.tf.json` of the last apply, which is committed, calls the
-  module. To start again on purpose, delete that file first.
+  module. If that file is there and cannot be read, as after a merge conflict, a missing
+  directory is an error too. To start again on purpose, delete that file first.
 - **Later changes.** An input or connection added to the definition must be added to
   `variables.tf` by hand. Forgetting is an error at `init`.
 - **Outputs.** Each declared output also becomes an output of the root module,
@@ -266,7 +267,9 @@ production, with an output of `one(...[*].arn)`, does exactly that elsewhere. So
 permission's module refuses a source that is null, empty, not an ARN, or without an
 account, before anything is made or, if the value is not known until then, during the
 deployment. A `*` in the fixed ending cannot reach another account, because IAM compares
-an ARN part by part.
+an ARN part by part. These checks are preconditions of the permission and not validations
+of the variables, which Terraform repeats when it destroys: a deployment that a bad source
+stopped half way could then not be removed.
 
 **To call the function only in production**, make the source everywhere and turn it off
 where it should not run: a rule has a `state`, which `var.rdk.environment_type` can

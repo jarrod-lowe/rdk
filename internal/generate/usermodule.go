@@ -43,23 +43,23 @@ func userModule(d parse.Definition) (kind.UserModule, bool) {
 const RootModule = "terraform/main.tf.json"
 
 // CallsUserModule reports whether root, a RootModule that an earlier apply
-// published, calls the module of the user's in dir. A root that cannot be read as
-// one calls nothing.
-func CallsUserModule(root []byte, dir string) bool {
+// published, calls the module of the user's in dir. It is an error if root cannot be
+// read as one, such as when a merge left conflict markers in it.
+func CallsUserModule(root []byte, dir string) (bool, error) {
 	var doc struct {
 		Module map[string]struct {
 			Source string `json:"source"`
 		} `json:"module"`
 	}
 	if err := json.Unmarshal(root, &doc); err != nil {
-		return false
+		return false, err
 	}
 	for _, call := range doc.Module {
 		if call.Source == userModuleSource(dir) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func userModuleSource(dir string) string { return rootToRepo + "/" + dir }
