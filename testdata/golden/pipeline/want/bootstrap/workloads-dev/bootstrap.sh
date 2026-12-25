@@ -51,7 +51,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 # The parameters, and copies of the files, are in a private temporary directory,
 # removed however the script ends.
-# shellcheck disable=SC2329 # the trap runs it
+# shellcheck disable=SC2317,SC2329 # the trap runs it (its name in older versions, and in newer)
 cleanup() {
   if [ -n "$PARAMS_DIR" ]; then
     cd /
@@ -685,6 +685,7 @@ LOST='def parts: [.Statement | items | objects | select((.Sid | type) == "string
 # of the account, in one call. (The CLI joins the pages.)
 read_roles() {
   local said
+  log "  reading the account's roles, to see whether one still needs what would go"
   if ! said=$(aws iam get-account-authorization-details --region "$1" --filter Role LocalManagedPolicy --output json 2>&1 >account-roles.json); then
     printf '%s' "$said" | show_aws "  AWS: "
     die "cannot read the account's roles, to see whether one still needs what would go: nothing was changed"
@@ -702,19 +703,24 @@ roles() {
     die "cannot read what the account's roles have: nothing was changed"
 }
 
-# stop_if_used ENVIRONMENT BOUNDARY GONE: stops if a deployed role has a statement that
-# rdk wrote for what goes. AWS would refuse its calls, and nothing would report it.
+# stop_if_used ENVIRONMENT BOUNDARY GONE NEW: stops if a deployed role has a statement that
+# rdk wrote for what goes. NEW is how many entries are asked for that the stack lacks. AWS would refuse its calls, and nothing would report it.
 stop_if_used() {
-  local used
+  local used way
   used=$(roles "$USED" "$2" "$3") || exit 1
   [ -n "$used" ] || return 0
   log ""
   log "  DEPLOYED ROLES that still use what would go:"
   printf '%s\n' "$used"
-  die "roles of environment $1 still use what this takes out of the boundary. Their calls would be refused, and nothing would report that, so nothing was changed, and no option passes this. If the main branch still asks for it, merge the main branch into this one. If this branch removes it, merge that and see it deployed to every environment in this account, then run this from the main branch. If a statement was changed, keep the old one beside the new one until that is deployed"
+  if [ "$4" = 0 ]; then
+    way="If this branch removes it, merge that and see it deployed to every environment in this account, then run this from the main branch"
+  else
+    way="If not: this asks for something new too, and nothing is deployed until the roles have that, so the old statement cannot go first. Put the old statement back beside the new one, in the access of a raw definition that remains, run this and deploy to every environment in this account. Then remove it in another pull request. See \"Taking access away\" in the README.md beside this script"
+  fi
+  die "roles of environment $1 still use what this takes out of the boundary. Their calls would be refused, and nothing would report that, so nothing was changed, and no option passes this. If the main branch still asks for it, merge the main branch into this one. $way. If a role is only left from a destroy that failed, no deployment changes it: an administrator must delete it"
 }
 
-# check_access_removal REGION ENVIRONMENT STACK GONE WANT: stops if a deployed role uses
+# check_access_removal REGION ENVIRONMENT STACK GONE WANT NEW: stops if a deployed role uses
 # access that goes, and says which others may. What it found out is looked at again
 # before anything is changed: the question can be open for long.
 GOING=()
@@ -724,7 +730,7 @@ check_access_removal() {
     --query StackResourceDetail.PhysicalResourceId --output text) ||
     die "cannot find the permissions boundary of the stack $3 in $1, to see whether a role still needs what would go: nothing was changed"
   [ -e account-roles.json ] || read_roles "$1"
-  stop_if_used "$2" "$boundary" "$4"
+  stop_if_used "$2" "$boundary" "$4" "$6"
   arns=$(roles "$OTHERS" "$boundary" "$4") || exit 1
   for arn in $arns; do
     if ! { version=$(aws iam get-policy --region "$1" --policy-arn "$arn" --query Policy.DefaultVersionId --output text 2>/dev/null) &&
@@ -741,18 +747,18 @@ check_access_removal() {
   else
     roles "$LOST" "$boundary" "$4" "$5"
   fi
-  GOING+=("$1 $2 $boundary $4")
+  GOING+=("$1 $2 $boundary $6 $4")
 }
 
 # check_access_again: as the first check, with the roles as they are now.
 check_access_again() {
-  local entry region env boundary gone
+  local entry region env boundary new gone
   [ "${#GOING[@]}" -gt 0 ] || return 0
-  read -r region env boundary gone <<<"${GOING[0]}"
+  read -r region env boundary new gone <<<"${GOING[0]}"
   read_roles "$region"
   for entry in "${GOING[@]}"; do
-    read -r region env boundary gone <<<"$entry"
-    stop_if_used "$env" "$boundary" "$gone"
+    read -r region env boundary new gone <<<"$entry"
+    stop_if_used "$env" "$boundary" "$gone" "$new"
   done
 }
 
@@ -946,7 +952,7 @@ approve_permissions() {
     log ""
   fi
   if [ -n "$access_gone" ]; then
-    check_access_removal "$1" "$2" "$3" "$access_gone" "$access_kept"
+    check_access_removal "$1" "$2" "$3" "$access_gone" "$access_kept" "$new"
     log ""
   fi
   if [ "$new" != 0 ] && [ "$gone" != 0 ]; then

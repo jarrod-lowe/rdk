@@ -1732,7 +1732,7 @@ The same script, list and question as for `permissions`, with a group of its own
   WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
   Later merges can use this without asking you: for other functions, or for a role that someone
   outside this account may use.
-  + AccessSns3f9a1c20      sns:Publish   (NOT tried by rdk)
+  + AccessSns3f9a1c20      sns:Publish   (tried by rdk)
       on anything with this project's and environment's tags
       for news, publish: "Announce something"
   + AccessBedrock77b0e4d1  bedrock:InvokeModel   (NOT tried by rdk)
@@ -1741,6 +1741,8 @@ The same script, list and question as for `permissions`, with a group of its own
       for models, summarise: "Summarise a text"
       without the tags, because: "Models are AWS's, and have no tags"
 ```
+
+"Tried" is for SNS, SQS, SSM and DynamoDB, where the tags were seen to hold a role by its boundary.
 
 **It is wide, and it lasts.** The apply role can make a role only with the boundary and in the path, but nothing
 checks who may use the role: IAM has no condition for that. A merged module can make a role that another account may
@@ -1785,6 +1787,16 @@ emergency.
 **A changed statement is a new entry and an old one that goes.** For a condition or a resource by hand, that takes
 two changes, as for `permissions`: add the new statement beside the old, bootstrap and deploy. Then remove the old, and
 bootstrap again once that is deployed to every environment in the account.
+
+**One change that removes an entry in use and adds another has the same way out, and no other.** "Merge the removal
+and let it deploy" cannot work there: every apply stops, as the roles lack the new entry, so the old one never leaves
+the functions' roles. Two merges are the same while production still waits for the first. So when something is also
+new, the script says to declare the old statement again beside the new one, in the `access` of a raw definition that
+remains: the entry's id does not depend on the definition, the profile or the output, so `Resource: "*"` with the same
+action and condition is the same entry. Then bootstrap, deploy, and remove it in another pull request.
+
+**A role left by a destroy that failed** keeps the stop, and no deployment changes it any more. An administrator must
+delete it. The message and the README say so.
 
 ### In the wrong order
 
@@ -1838,6 +1850,10 @@ Every message names the file and the field. An error stops before anything is wr
 | `${outputs…}` with `without_tags`, in a `Condition`, or in `permissions` | `permission-bad-placeholder` | `… : the administrator could not see what it stands for`. Hint: write the ARN by hand, as in … |
 | What is refused | `permission-refused` | as for `permissions`, with the harm from the table above |
 | Too much for the boundary | `permissions-too-large` | as for `permissions` |
+| Too much for one consumer | `permissions-too-large` | IAM takes 10,240 characters in all of a role's own policies, and there each action has a statement, about 200 characters. For a function, all of its connections count together, rdk's own too. For a module, each `policy_json` alone, as each may be for another role. An output counts as 120. Hint: a wildcard in the action |
+
+An output that a policy names has a precondition in the root module: if it is null or empty, the plan, or the apply
+when it is known only then, names the output and the module. AWS would only refuse `"Resource": null`.
 
 In the plan job, AWS's free `ValidatePolicy` gets the boundary too, and finds a mistyped action or key.
 

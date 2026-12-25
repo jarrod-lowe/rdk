@@ -79,6 +79,12 @@
   "output": {
     "jobs_queue_arn": {
       "description": "ARN of the queue",
+      "precondition": [
+        {
+          "condition": "${module.jobs.queue_arn != null \u0026\u0026 module.jobs.queue_arn != \"\"}",
+          "error_message": "The output queue_arn of the module jobs is null or empty, and the policy of what connects to jobs needs its ARN: give the output a value in every environment."
+        }
+      ],
       "value": "${module.jobs.queue_arn}"
     },
     "jobs_queue_url": {

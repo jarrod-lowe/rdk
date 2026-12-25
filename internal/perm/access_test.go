@@ -1,6 +1,7 @@
 package perm
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -291,5 +292,52 @@ func TestALimitToFunctions(t *testing.T) {
 	}
 	if _, problems := Parse(n); !slices.ContainsFunc(problems, func(p Problem) bool { return p.Code == diag.CodePermissionServiceMismatch }) {
 		t.Errorf("permissions says nothing: %+v", problems)
+	}
+}
+
+// With one of these in the boundary, what an administrator approves would limit nothing.
+func TestServicesThatNoRoleMayHave(t *testing.T) {
+	want := strings.Fields("account cloudformation controltower iam identity-sync identitystore identitystore-auth organizations rolesanywhere servicecatalog signin sso sso-directory sso-oauth")
+	if got := slices.Sorted(maps.Keys(accessRefuses)); !slices.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+	for _, svc := range want {
+		for _, action := range []string{svc + ":CreateThing", svc + ":*", strings.ToUpper(svc) + ":Put*"} {
+			_, problems := accessOf(t, allow("\""+action+"\"", `"*"`))
+			if errs, _ := split(problems); !slices.Contains(errs, diag.CodePermissionRefused) {
+				t.Errorf("%s: %+v", action, problems)
+			}
+		}
+	}
+}
+
+// The tags were seen to hold in a boundary for four services.
+func TestWhatIsTriedInTheBoundary(t *testing.T) {
+	for item, want := range map[string]bool{
+		allow("sns:Publish", byOutput): true, allow("dynamodb:Query", byOutput): true, allow("ssm:GetParameter", byOutput): true, allow(`"sqs:*"`, byOutput): true,
+		allow("states:DescribeExecution", byOutput):                               false,
+		allow("ssm:StartSession", byOutput):                                       false, // starts something, whatever its tags
+		allow("sns:Publish", `"*"`, "without_tags: a reason that is long enough"): false,
+	} {
+		if g := buildAccess(t, access(t, "x", item)).Grants[0]; g.Tried != want {
+			t.Errorf("%s\ntried: %v", item, g.Tried)
+		}
+	}
+}
+
+// The length of a consumer's policy, with something for each output.
+func TestTheLengthOfAConsumersPolicy(t *testing.T) {
+	s := goodAccess(t, allow("sns:Publish", byOutput), allow("dynamodb:Query", `["${outputs.t}", "${outputs.t}/index/*"]`))
+	policy, err := ConsumerPolicy(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Document(policy, same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := len(doc) - len("${outputs.topic_arn}") - 2*len("${outputs.t}") + 3*OutputLength
+	if got, err := InlineSize(s); err != nil || got != want {
+		t.Errorf("%d, %v, want %d", got, err, want)
 	}
 }

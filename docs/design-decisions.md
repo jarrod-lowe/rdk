@@ -1547,7 +1547,8 @@ policies that a module writes itself.
   project's two tags hold it. An administrator approves each action once, for **any role that a
   deployment makes**, and it lasts. Another function that connects needs no approval.
 - **Taking an entry away stops while a deployed role still has it.** The function's calls would be
-  refused, and nothing would report it. No option passes the stop.
+  refused, and nothing would report it. No option passes the stop. When something new is asked for
+  at the same time, the old statement has to stay declared until the new one is deployed.
 - **rdk does not limit an entry to functions by itself.** `lambda:SourceFunctionArn` would, and it
   breaks event source mappings and roles for other services. An author can add it as a condition.
 - *Not tested live yet:* the whole of it, as rdk writes it. The boundary's tags, the time that a

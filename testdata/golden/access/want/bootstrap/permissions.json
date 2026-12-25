@@ -28,7 +28,7 @@
       "label": "AccessSqs05813def",
       "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
       "lines": [
-        "sqs:GetQueueAttributes   (NOT tried by rdk)",
+        "sqs:GetQueueAttributes   (tried by rdk)",
         "on anything with this project's and environment's tags",
         "for jobs, take: \"Take jobs\""
       ]
@@ -38,7 +38,7 @@
       "label": "AccessSqs11298e43",
       "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
       "lines": [
-        "sqs:SendMessage   (NOT tried by rdk)",
+        "sqs:SendMessage   (tried by rdk)",
         "on anything with this project's and environment's tags",
         "for jobs, send: \"Add a job\""
       ]
@@ -48,7 +48,7 @@
       "label": "AccessSqs1cb77a44",
       "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
       "lines": [
-        "sqs:DeleteMessage   (NOT tried by rdk)",
+        "sqs:DeleteMessage   (tried by rdk)",
         "on anything with this project's and environment's tags",
         "for jobs, take: \"Take jobs\""
       ]
@@ -58,7 +58,7 @@
       "label": "AccessSqs2820d818",
       "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
       "lines": [
-        "sqs:ReceiveMessage   (NOT tried by rdk)",
+        "sqs:ReceiveMessage   (tried by rdk)",
         "on anything with this project's and environment's tags",
         "for jobs, take: \"Take jobs\""
       ]

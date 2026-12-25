@@ -181,7 +181,9 @@ func (s Statement) before(o Statement) bool {
 
 // idForm is raised only if statements with the older form's ids would no longer
 // work, as bootstrap.RolesVersion is for the template: every repository with
-// permissions would then have to be bootstrapped again.
+// permissions would then have to be bootstrapped again. It would change every id of
+// `access` too, and block the projects that have it: bootstrap.sh would find every
+// deployed role still using an old id, and stop.
 const idForm = 1
 
 // form is what a statement asks for, in one way of writing it: lists sorted, and

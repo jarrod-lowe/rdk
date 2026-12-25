@@ -91,7 +91,7 @@ func TestApprovingAccess(t *testing.T) {
 		deployed int
 	}{
 		"new, and no one to ask": {options{permissions: news}, nil, 1,
-			[]string{"WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON", "without asking you", "outside this account may use", "+ AccessSns", "sns:Publish   (NOT tried by rdk)", "on anything with this project's and environment's tags", `for news, publish: "Announce something"`, "There is no terminal", "--allow-new"},
+			[]string{"WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON", "without asking you", "outside this account may use", "+ AccessSns", "sns:Publish   (tried by rdk)", "on anything with this project's and environment's tags", `for news, publish: "Announce something"`, "There is no terminal", "--allow-new"},
 			[]string{"RDK ADDS", "${", "null", "THIS PROJECT'S TAGS\n"}, 0},
 		"new, allowed":           {options{permissions: news, args: []string{"--allow-new"}}, nil, 0, nil, nil, 2},
 		"with permissions":       {options{permissions: withAccess(t, policyOf(t, queueGrant), publish), args: []string{"--allow-new"}}, nil, 0, []string{"+ Sqs2d5ea5c1", "+ AccessSns", "RDK ADDS"}, nil, 2},
@@ -227,9 +227,14 @@ func TestAccessThatIsUsedWhileTheQuestionIsOpen(t *testing.T) {
 			later[i].do = `[ "$(grep -c -- '` + readRoles + `' "$AWS_CALLS")" = 2 ] || { printf '%s\n' ` + shq(first.out) + `; exit 0; }`
 		}
 	}
-	r := runWith(t, options{permissions: news, args: []string{"--allow-removal"}}, later...)
-	if r.code == 0 || strings.Contains(r.calls, "deploy --region") || !strings.Contains(r.stdout, "fn-role has "+start) {
-		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	for name, c := range map[string]struct {
+		now  perm.Policy
+		says string
+	}{"it only removes": {news, "merge that and see it deployed"}, "it adds too": {withAccess(t, perm.Policy{}, publish, model), "beside the new one"}} {
+		r := runWith(t, options{permissions: c.now, args: []string{"--allow-new", "--allow-removal"}}, later...)
+		if r.code == 0 || strings.Contains(r.calls, "deploy --region") || !strings.Contains(r.stdout, "fn-role has "+start) || !strings.Contains(r.stderr, c.says) {
+			t.Errorf("%s: exit %d:\n%s%s", name, r.code, r.stdout, r.stderr)
+		}
 	}
 }
 
@@ -240,5 +245,104 @@ func TestAPermissionThatIsNamedLikeAccess(t *testing.T) {
 	r := runWith(t, options{args: []string{"--allow-removal"}}, rule{match: devStatus, out: "CREATE_COMPLETE"}, rule{match: stagStatus, out: "CREATE_COMPLETE"}, rule{match: devIDs, out: ids}, rule{match: stagIDs, out: ids})
 	if r.code != 0 || strings.Contains(r.calls, readRoles) || !strings.Contains(r.stdout, "- Accessanalyzer") {
 		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+}
+
+func labelOf(t *testing.T, p perm.Policy, prefix string) string {
+	t.Helper()
+	for _, id := range p.IDs() {
+		if strings.HasPrefix(id, prefix) {
+			return perm.Short(id)
+		}
+	}
+	t.Fatal("no " + prefix)
+	return ""
+}
+
+// The first look comes before any question, so that nobody approves what cannot be done.
+func TestTheRolesAreLookedAtBeforeTheQuestion(t *testing.T) {
+	both, news := withAccess(t, perm.Policy{}, publish, startAny), withAccess(t, perm.Policy{}, publish)
+	roles := []obj{aRole("fn-role", devBoundary, policyDoc(allows(labelOf(t, both, "AccessStates"), "states:StartExecution")))}
+	r := runWith(t, options{permissions: news, args: []string{"--allow-removal"}}, deployedWith(t, both.Access, roles)...)
+	out := r.stdout + r.stderr
+	if r.code == 0 || !strings.Contains(out, "still use what would go") || strings.Contains(out, "Take away what is marked -") || strings.Count(r.calls, readRoles) != 1 {
+		t.Errorf("exit %d:\n%s\n%s", r.code, out, r.calls)
+	}
+	if !strings.Contains(out, "reading the account's roles") {
+		t.Errorf("it does not say what it reads:\n%s", out)
+	}
+}
+
+func TestWhatTheBoundaryLoses(t *testing.T) {
+	const startOne = "  - Effect: Allow\n    Action: \"states:StartExecution\"\n    Resource: \"${outputs.machine_arn}\"\n"
+	const lost, may = "THE BOUNDARY WOULD NO LONGER ALLOW", "may still need it"
+	all, some := withAccess(t, perm.Policy{}, publish, startAny, startOne), withAccess(t, perm.Policy{}, publish, startOne)
+	kept := ""
+	for _, g := range some.Access.Grants {
+		if g.Statement.Actions[0] == "states:StartExecution" {
+			kept = perm.Short(g.ID)
+		}
+	}
+	for name, c := range map[string]struct {
+		now   perm.Policy
+		role  obj
+		says  []string
+		quiet string
+	}{
+		"all of it goes":         {perm.Policy{}, nil, []string{lost, "- sns:Publish on *", "- states:Start* on *", "with the tags of this project and environment"}, ""},
+		"an entry that stays":    {some, policyDoc(allows(kept, "states:StartExecution")), []string{lost, "- states:Start* on *", "No deployed role has a policy that may need it."}, may},
+		"the same, by hand":      {some, policyDoc(allows("Mine", "states:StartExecution")), []string{may, "fn-role: own"}, ""},
+		"a wider wildcard":       {some, policyDoc(allows("Mine", "states:*Execution")), []string{may, "fn-role: own"}, ""},
+		"a narrower wildcard":    {some, policyDoc(allows("Mine", "states:StartS*")), []string{may, "fn-role: own"}, ""},
+		"wildcards that differ":  {some, policyDoc(allows("Mine", "states:Stop*")), []string{lost}, may},
+		"a wildcard, other case": {some, policyDoc(allows("Mine", "STATES:start?*")), []string{may, "fn-role: own"}, ""},
+	} {
+		var roles []obj
+		if c.role != nil {
+			roles = []obj{aRole("fn-role", devBoundary, c.role)}
+		}
+		r := runWith(t, options{permissions: c.now, args: []string{"--allow-removal"}}, deployedWith(t, all.Access, roles)...)
+		out := strings.ReplaceAll(r.stdout+r.stderr, "\n"+foldMark, " ")
+		if r.code != 0 || c.quiet != "" && strings.Contains(out, c.quiet) {
+			t.Errorf("%s: exit %d:\n%s", name, r.code, out)
+		}
+		for _, want := range c.says {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in:\n%s", name, want, out)
+			}
+		}
+	}
+}
+
+// When something is new too, the removal cannot be deployed first: every apply stops for
+// lack of the new entry, so the roles would keep the old one for ever.
+func TestTheWayOutWhenAccessIsStillInUse(t *testing.T) {
+	old, changed := withAccess(t, perm.Policy{}, startAny), withAccess(t, perm.Policy{}, publish)
+	role := []obj{aRole("fn-role", devBoundary, policyDoc(allows(labelOf(t, old, "AccessStates"), "states:StartExecution")))}
+	const back, wait = "Put the old statement back beside the new one", "merge that and see it deployed"
+	const orphan = "an administrator must delete it"
+	for name, c := range map[string]struct {
+		now       perm.Policy
+		says, not string
+	}{
+		"it only removes": {perm.Policy{}, wait, back},
+		"it adds too":     {changed, back, wait},
+		"a permission":    {policyOf(t, queueGrant), back, wait},
+	} {
+		r := runWith(t, options{permissions: c.now, args: []string{"--allow-new", "--allow-removal"}}, deployedWith(t, old.Access, role)...)
+		if r.code == 0 || !strings.Contains(r.stderr, c.says) || strings.Contains(r.stderr, c.not) || !strings.Contains(r.stderr, orphan) || strings.Contains(r.calls, "deploy --region") {
+			t.Errorf("%s: exit %d:\n%s", name, r.code, r.stderr)
+		}
+	}
+	// What the advice says to write is the entry that was there.
+	star := withAccess(t, perm.Policy{}, strings.Replace(startAny, "${outputs.machine_arn}", "*", 1))
+	if strings.Join(star.IDs(), " ") != strings.Join(old.IDs(), " ") {
+		t.Errorf("%v is not %v", star.IDs(), old.IDs())
+	}
+	text := file(t, render(t, func() Spec { s := sample(); s.Permissions = changed; return s }()), "workloads-dev/README.md")
+	for _, want := range []string{"put it in the `access` of one that remains", "`Resource: \"*\"`", "must delete it"} {
+		if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
+			t.Errorf("the README has no %q", want)
+		}
 	}
 }
