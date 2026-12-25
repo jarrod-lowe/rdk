@@ -38,8 +38,13 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_public_access_block.this"];
-  # These hold nothing, and some are replaced often. They are only in the list of changes.
-  def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or . == "terraform_data";
+  # These hold no data, and some are replaced often. They are only in the list of changes.
+  # A type belongs here only if that is certain.
+  def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or IN(
+    "terraform_data", "aws_iam_role", "aws_iam_instance_profile", "aws_lambda_function", "aws_lambda_alias",
+    "aws_lambda_layer_version", "aws_cloudwatch_metric_alarm", "aws_apigatewayv2_integration",
+    "aws_apigatewayv2_route", "aws_apigatewayv2_stage", "aws_security_group", "aws_vpc", "aws_subnet",
+    "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint");
   # The resources that a custom module makes, and that are deleted or replaced.
   def own_deleted:
     [.resource_changes[]? | select(.change.actions | index("delete"))

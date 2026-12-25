@@ -31,7 +31,7 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 		"two of one type, and another": {[]change{{"module.news.aws_kms_key.a", "aws_kms_key", destroy}, {"module.news.aws_kms_key.b", "aws_kms_key", replace}, {`module.news.module.deep["a.b"].aws_db_instance.x[0]`, "aws_db_instance", destroy}}, []string{"aws_db_instance", "aws_kms_key"}, false},
 		"a type nobody has heard of":   {[]change{{"module.news.acme_box.this", "acme_box", destroy}}, []string{"acme_box"}, false},
 		"the definition is gone":       {[]change{{"module.gone.aws_sqs_queue.this", "aws_sqs_queue", destroy}, {"module.gone.aws_sqs_queue_policy.this", "aws_sqs_queue_policy", destroy}}, []string{"aws_sqs_queue"}, false},
-		"gone, with a function":        {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}}, []string{"aws_dynamodb_table", "aws_lambda_function"}, false},
+		"gone, with a function":        {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}}, []string{"aws_dynamodb_table"}, false},
 		"gone, with only a log group":  {[]change{{"module.gone.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}}, []string{"aws_cloudwatch_log_group"}, false},
 		"created":                      {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create"`}}, nil, false},
 		"updated":                      {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"update"`}}, nil, false},
@@ -48,6 +48,14 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 			{"module.news.aws_lambda_event_source_mapping.a", "aws_lambda_event_source_mapping", replace}, {"module.news.aws_cloudwatch_event_rule.a", "aws_cloudwatch_event_rule", replace},
 			{"module.news.aws_route53_record.a", "aws_route53_record", replace}, {"module.news.terraform_data.a", "terraform_data", replace},
 		}, nil, false},
+		"what cannot hold data": {[]change{
+			{"module.news.aws_iam_role.a", "aws_iam_role", replace}, {"module.news.aws_security_group.a", "aws_security_group", replace},
+			{"module.news.aws_vpc_security_group_ingress_rule.a", "aws_vpc_security_group_ingress_rule", replace}, {"module.news.aws_lambda_function.a", "aws_lambda_function", replace},
+			{"module.news.aws_cloudwatch_metric_alarm.a", "aws_cloudwatch_metric_alarm", replace}, {"module.news.aws_route_table.a", "aws_route_table", destroy},
+			{"module.news.aws_apigatewayv2_integration.a", "aws_apigatewayv2_integration", replace},
+		}, nil, false},
+		"in doubt it is named": {[]change{{"module.news.aws_sns_topic.a", "aws_sns_topic", replace}, {"module.news.aws_instance.a", "aws_instance", replace}, {"module.news.aws_iam_role.a", "aws_iam_role", replace},
+			{"module.news.aws_iam_role_x.a", "aws_iam_role_x", replace}}, []string{"aws_iam_role_x", "aws_instance", "aws_sns_topic"}, false},
 		"a type that is not one": {[]change{{"module.news.x.y", "a`\\n**b** <c>", destroy}}, []string{"abc"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
