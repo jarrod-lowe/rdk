@@ -280,10 +280,10 @@ func TestNoTextCanLookLikeALine(t *testing.T) {
 }
 
 // Each environment is asked about on its own, and what AWS checks is the policy
-// that environment gets.
+// that environment gets. A "no" to one changes neither.
 func TestApprovalIsForOneEnvironment(t *testing.T) {
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), answers: "yes\nno\n"})
-	if r.code == 0 || strings.Count(r.calls, "--template-file roles.yaml") != 1 {
+	if r.code == 0 || strings.Contains(r.calls, "--template-file") {
 		t.Errorf("exit %d; calls:\n%s", r.code, r.calls)
 	}
 	dev := r.params["permissions-dev.json"]

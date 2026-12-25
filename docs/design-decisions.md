@@ -1365,7 +1365,8 @@ replaced. The bucket's public access block has `skip_destroy`, because the live
 test showed that such a failure otherwise leaves the bucket without it until the
 next successful apply (it was not public even then). A bucket deployed earlier
 is protected once an apply has stored that setting. The field's documentation says so, and the pull request's plan comment
-warns whenever a bucket is replaced or destroyed.
+warns whenever a bucket is replaced or destroyed. For what a custom module makes, it names the types that are
+deleted or replaced, as rdk does not know which of them hold data (DD-23).
 
 **No migration.** The default changed without a pin (DD-7) because nobody had
 buckets to keep.

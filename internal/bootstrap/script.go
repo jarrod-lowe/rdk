@@ -451,13 +451,16 @@ bucket_profile() {
   BUCKET_PROFILE=$out
 }
 
-# account_stack REGION: deploys the account stack unless the bucket's profile
-# says otherwise. Whether the stack creates the OIDC provider is chosen by
+# check_account_stack REGION: sets ACCOUNT_PARAMS to the parameters file to deploy
+# the account stack with, or to - when the bucket's profile says not to. It changes
+# nothing. Whether the stack creates the OIDC provider is chosen by
 # which of two parameters files it is given (the CLI cannot mix a file with
 # other overrides). The profile is read from the bucket's own tag, which is what
-# a person would change by hand.
-account_stack() {
-  local region=$1 stack=$STATE_PREFIX params=account-$1 skip=false
+# a person would change by hand. The account has one provider for all regions, so
+# once one region's stack is to create it, the next ones use that.
+PROVIDER_PLANNED=no
+check_account_stack() {
+  local region=$1 stack=$STATE_PREFIX params=account-$1
   local bucket="$STATE_PREFIX-$ACCOUNT-$region-an" tag name version
   stack_state "$region" "$stack"
   if [ "$STACK_STATE" = present ]; then
@@ -474,7 +477,8 @@ account_stack() {
     esac
     if [ "$version" -gt "$PROFILE_VERSION" ]; then
       log "$stack: the bucket's profile $name@$version is newer than this repository's $name@$PROFILE_VERSION; leaving it as it is (never downgraded)"
-      skip=true
+      ACCOUNT_PARAMS=-
+      return 0
     fi
     # A provider this stack created stays in it; leaving it out would drop it
     # from the stack (it is retained, but no longer managed).
@@ -486,11 +490,20 @@ account_stack() {
     find_oidc_provider "$region"
     if [ "$OIDC_FOUND" = true ]; then
       log "$stack: the account already has a GitHub OIDC provider; using it"
+    elif [ "$PROVIDER_PLANNED" = yes ]; then
+      log "$stack: an earlier region's account stack creates the GitHub OIDC provider; using it"
     else
       params=$params-oidc
+      PROVIDER_PLANNED=yes
     fi
   fi
-  if [ "$skip" = false ]; then
+  ACCOUNT_PARAMS=$params
+}
+
+# deploy_account_stack REGION PARAMS: as check_account_stack found.
+deploy_account_stack() {
+  local region=$1 params=$2 stack=$STATE_PREFIX
+  if [ "$params" != - ]; then
     log "$stack: deploying the account stack in $region (parameters: $params.json)"
     aws cloudformation deploy --region "$region" --stack-name "$stack" \
       --template-file account.yaml \
@@ -670,7 +683,7 @@ ask() {
   [ -t 0 ] || die "$1 There is no terminal to ask on: run this in one, or give $3 when a person has read the list and approved it"
   printf '%s Type yes: ' "$1"
   read -r answer || true
-  [ "$answer" = yes ] || die "not approved, so this roles stack was not changed"
+  [ "$answer" = yes ] || die "not approved, so nothing was changed"
 }
 
 # show_aws BEGINNING: prints what AWS or its CLI said, from standard input, after the
@@ -788,8 +801,10 @@ approve_permissions() {
   fi
 }
 
-# roles_stack REGION ENVIRONMENT STACK: one environment's plan and apply roles.
-roles_stack() {
+# check_roles_stack REGION ENVIRONMENT STACK: stops unless the stack of one environment's
+# plan and apply roles can be deployed, and the person approves what it allows. It
+# changes nothing.
+check_roles_stack() {
   stack_state "$1" "$3"
   if [ "$STACK_STATE" = present ]; then
     stack_repository_id "$1" "$3"
@@ -799,6 +814,10 @@ roles_stack() {
       die "$3 in $1 is deployed for the repository with id $STACK_REPOSITORY_ID, not $REPOSITORY (id $REPOSITORY_ID): another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for $REPOSITORY, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
   fi
   approve_permissions "$1" "$2" "$3"
+}
+
+# deploy_roles_stack REGION ENVIRONMENT STACK: after check_roles_stack.
+deploy_roles_stack() {
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \
@@ -827,17 +846,36 @@ say_trust
 check_caller "${REGION_LIST[0]}"
 write_parameters
 
-for region in "${REGION_LIST[@]}"; do
-  log ""
-  log "== $region =="
-  account_stack "$region"
+# for_roles REGION COMMAND: runs it for each environment in the region.
+for_roles() {
+  local entry env stack
   for entry in "${ROLES[@]}"; do
     read -r env stack <<<"$entry"
     deployment_value --arg e "$env" '.environments[$e].region'
-    if [ "$VALUE" = "$region" ]; then
-      roles_stack "$region" "$env" "$stack"
+    if [ "$VALUE" = "$1" ]; then
+      "$2" "$1" "$env" "$stack"
     fi
   done
+}
+
+# Every stack is checked, and every question asked, before any is changed: a "no" or
+# a problem at the last one must not leave the first ones changed.
+ACCOUNT_STEPS=()
+for region in "${REGION_LIST[@]}"; do
+  log ""
+  log "== $region: checking =="
+  check_account_stack "$region"
+  ACCOUNT_STEPS+=("$region $ACCOUNT_PARAMS")
+  for_roles "$region" check_roles_stack
+done
+log ""
+log "Every stack is checked, and nothing was changed until now."
+for step in "${ACCOUNT_STEPS[@]}"; do
+  read -r region params <<<"$step"
+  log ""
+  log "== $region: deploying =="
+  deploy_account_stack "$region" "$params"
+  for_roles "$region" deploy_roles_stack
 done
 
 log ""

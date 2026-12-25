@@ -10,7 +10,14 @@ name=${1:?usage: plan-summary.sh <environment> <first-plan> <plan.json>}
 first=${2:?usage: plan-summary.sh <environment> <first-plan> <plan.json>}
 plan=${3:?usage: plan-summary.sh <environment> <first-plan> <plan.json>}
 
-jq -r --arg env "$name" --arg first "$first" '
+# The source of each module that the Terraform calls now, which says whose it is.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+sources='{}'
+if [ -f "$here/../terraform/main.tf.json" ]; then
+  sources=$(jq -c '.module // {} | map_values(.source // "")' "$here/../terraform/main.tf.json")
+fi
+
+jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
   def action:
     if (.change.actions | index("delete")) and (.change.actions | index("create")) then "replace"
     elif .change.actions == ["create"] then "create"
@@ -23,7 +30,29 @@ jq -r --arg env "$name" --arg first "$first" '
     reduce .[] as $l ({out: [], n: 0, full: false};
       if .full or (.n + ($l | length) + 1 > budget) then .full = true
       else .out += [$l] | .n += ($l | length) + 1 end) | .out;
-  [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
+  # All that the modules of rdk itself make. A plan does not say what a definition that is
+  # gone was, so a module with nothing else is taken for one of these, unless it has only
+  # a log group.
+  def rdks: [
+    "aws_cloudwatch_log_group.this", "aws_iam_role.this", "aws_iam_role_policy.connections",
+    "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
+    "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
+    "aws_s3_bucket_public_access_block.this"];
+  # These hold nothing, and some are replaced often. They are only in the list of changes.
+  def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or . == "terraform_data";
+  # The resources that a custom module makes, and that are deleted or replaced.
+  def own_deleted:
+    [.resource_changes[]? | select(.change.actions | index("delete"))
+      | (.address | capture("^module\\.(?<module>[^.\\[]+)\\.(?<rest>.*)$"; "p")) + {type: (.type // "")}]
+    | group_by(.module)
+    | map(select(.[0].module as $m
+        | if $sources | has($m) then $sources[$m] | startswith("../../terraform/")
+          else (map(.rest | sub("\\[.*$"; ""; "p")) | unique) as $made
+            | ($made - rdks | length) > 0 or $made == ["aws_cloudwatch_log_group.this"] end))
+    | add // [];
+  own_deleted as $own
+  | ([$own[].type | select(holds_nothing or . == "aws_s3_bucket" | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | gsub("[`\r\n]"; "") | .[:300]), action: action}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
   | ($changes | map(select(.action == "update")) | length) as $change
@@ -36,7 +65,8 @@ jq -r --arg env "$name" --arg first "$first" '
     (if $first == "true" then "This is the first plan for this environment: no state exists yet, so it shows everything the first apply will create.\n" else empty end),
     (if ($changes | length) == 0 then "No changes."
      else "Plan: \($add) to add, \($change) to change, \($destroy) to destroy.\n",
-          (if $bucket then "**Warning:** this deletes an S3 bucket. An empty bucket is deleted; one that holds any objects, old versions included, makes the apply fail. Objects are never moved.\n" else empty end),
+          (if $bucket then "**Warning:** this deletes an S3 bucket. An empty bucket is deleted; one that holds any objects, old versions included, makes the apply fail. Objects are never moved.\(if $own | any(.type == "aws_s3_bucket") then " If your own Terraform sets `force_destroy` on it, the objects are deleted too." else "" end)\n" else empty end),
+          (if ($types | length) > 0 then "**Warning:** this deletes or replaces resources of your own Terraform: \([$types[:20][] | "`\(.)`"] | join(", "))\(if ($types | length) > 20 then " and \(($types | length) - 20) more types" else "" end). If they hold data, it is lost unless you have moved it.\n" else empty end),
           ($shown[]),
           (if ($changes | length) > ($shown | length) then "- and \(($changes | length) - ($shown | length)) more" else empty end)
      end),
