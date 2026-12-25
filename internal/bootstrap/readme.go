@@ -298,7 +298,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  - change and delete those that already carry both tags and, for roles, the\n")
 	w("    boundary;\n")
 	w("  - pass such roles to Lambda, and to nothing else.\n\n")
-	if permissions == "" {
+	if len(spec.Permissions.Grants) == 0 {
 		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
 	} else {
 		w("  It can also do what the definitions ask for, listed under \"What this repository's\n")

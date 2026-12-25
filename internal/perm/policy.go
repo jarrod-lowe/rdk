@@ -82,16 +82,28 @@ func (s Statement) tried() bool {
 	})
 }
 
-// Policy is what every definition of a repository asks for.
-type Policy struct{ Grants []Grant }
+// Policy is what every definition of a repository asks for: Grants are for the deploy
+// role, and Access is for the boundary of the roles that it makes. An administrator
+// approves both at once.
+type Policy struct {
+	Grants []Grant
+	Access Access
+}
 
 // Empty says that nothing is asked for, so that nothing is generated.
-func (p Policy) Empty() bool { return len(p.Grants) == 0 }
+func (p Policy) Empty() bool { return len(p.Grants) == 0 && p.Access.Empty() }
 
-// IDs is the grants' ids, sorted.
+// All is the grants of both sorts, in the order of their ids.
+func (p Policy) All() []Grant {
+	out := slices.Concat(p.Grants, p.Access.Grants)
+	slices.SortFunc(out, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// IDs is the ids of all the grants, sorted.
 func (p Policy) IDs() []string {
 	var out []string
-	for _, g := range p.Grants {
+	for _, g := range p.All() {
 		out = append(out, g.ID)
 	}
 	return out
@@ -112,7 +124,7 @@ func Build(declared []Declared) (Policy, error) {
 			}
 		}
 	}
-	return j.policy(), nil
+	return Policy{Grants: j.grants()}, nil
 }
 
 // joiner collects grants by their ids.
@@ -139,8 +151,8 @@ func (j joiner) add(id string, s Statement, by Asker) error {
 	return nil
 }
 
-func (j joiner) policy() Policy {
-	var p Policy
+func (j joiner) grants() []Grant {
+	var out []Grant
 	for _, g := range j {
 		slices.SortFunc(g.Askers, func(a, b Asker) int {
 			key := func(a Asker) string {
@@ -149,10 +161,10 @@ func (j joiner) policy() Policy {
 			return strings.Compare(key(a), key(b))
 		})
 		g.Askers = slices.Compact(g.Askers)
-		p.Grants = append(p.Grants, *g)
+		out = append(out, *g)
 	}
-	slices.SortFunc(p.Grants, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
-	return p
+	slices.SortFunc(out, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
+	return out
 }
 
 // bare is the statement without what its id leaves out.
@@ -222,7 +234,7 @@ type Out struct {
 // IAM from the stack's, this, and an ending of its own.
 const PolicyName = "Permissions"
 
-// Statements is the whole policy: each grant's statement, then rdk's own.
+// Statements is the whole policy of the deploy role: each grant's statement, then rdk's own.
 func (p Policy) Statements() []Out {
 	var out []Out
 	opened, needsDenial := map[string]bool{}, map[string]bool{}

@@ -3,6 +3,7 @@ package apply
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -226,5 +227,67 @@ func TestAccessIsCheckedAgainstTheEnvironments(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"nightly.yaml access.x.statements[0].Resource"}) {
 		t.Errorf("warnings = %v", got)
+	}
+}
+
+// The boundary is one policy, and rdk's own statements are in it already.
+func TestTooMuchAccess(t *testing.T) {
+	module := func(name string, statements int, reason string) string {
+		var b strings.Builder
+		b.WriteString("kind: terraform\nname: " + name + "\ndescription: d\naccess:\n  x:\n    description: d\n    statements:\n")
+		for i := range statements {
+			fmt.Fprintf(&b, "      - { Effect: Allow, Action: \"dynamodb:Get%d*\", Resource: \"arn:aws:dynamodb:*:*:table/${prefix}-%s-%d\"%s }\n", i, name, i, reason)
+		}
+		return b.String()
+	}
+	// Together they are too much, and most of it is from big.
+	files := map[string]string{"rdk/big.yaml": module("big", 18, ""), "rdk/small.yaml": module("small", 2, "")}
+	_, err := Run(rawRepo(t, "", files), "v")
+	wantCodes(t, err, diag.CodePermissionsTooLarge)
+	var d *diag.Error
+	if !errors.As(err, &d) || d.File != "big.yaml" || d.Field != "access" || !strings.Contains(d.Summary, "6144") || !strings.Contains(d.Summary, "big (") || !strings.Contains(d.Summary, "small (") || strings.Index(d.Summary, "big (") > strings.Index(d.Summary, "small (") {
+		t.Errorf("%+v", err)
+	}
+	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 15, "")}), "v"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheRepositoryAsksForApproval(t *testing.T) {
+	m := rawRepo(t, "", accessRepo("connections:\n  news: [{ profile: publish }]\n", ""))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	var environments struct {
+		Permissions []struct {
+			ID          string
+			Definitions []string
+		}
+		Environments []map[string]any
+	}
+	var list struct{ Grants []struct{ ID, Label string } }
+	for file, into := range map[string]any{"rdk-managed/pipeline/environments.json": &environments, "rdk-managed/bootstrap/permissions.json": &list} {
+		raw, err := m.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(environments.Permissions) != 3 || len(list.Grants) != 3 || environments.Environments[0]["roles_base_sha256"] == nil {
+		t.Fatalf("%+v\n%+v", environments, list)
+	}
+	policy, _ := moduleInputs(t, m.ReadFile, "fn")["access_policies"].(map[string]any)
+	found := false
+	for i, p := range environments.Permissions {
+		if p.ID != list.Grants[i].ID || !strings.HasPrefix(p.ID, "Access") || !slices.Equal(p.Definitions, []string{"news"}) {
+			t.Errorf("%+v", p)
+		}
+		// By this bootstrap.sh finds the roles that still need an entry.
+		found = found || strings.Contains(policy["news"].(string), `"Sid"="`+list.Grants[i].Label+`"`)
+	}
+	if !found {
+		t.Errorf("no id of the boundary is in %v", policy)
 	}
 }

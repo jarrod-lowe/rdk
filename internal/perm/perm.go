@@ -298,6 +298,9 @@ func (c *checker) mismatches(field string, s Statement) {
 	}
 	for _, op := range s.Condition {
 		for _, k := range op.Keys {
+			if c.rules.access && strings.EqualFold(k.Name, functionKey) {
+				continue
+			}
 			svc, _, _ := strings.Cut(strings.ToLower(k.Name), ":")
 			if svc != "aws" && !services[svc] {
 				c.add(diag.CodePermissionServiceMismatch, field+".Condition."+op.Name, fmt.Sprintf("%s has the condition key %s, and its actions are of %s", field, k.Name, list), "check it: with a few exceptions, a service sends only its own keys, and the statement would never match")

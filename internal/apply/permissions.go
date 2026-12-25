@@ -55,60 +55,110 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 			ds = append(ds, diag.Diagnostic{Code: p.Code, File: d.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
 		}
 	}
-	if len(declared) == 0 {
-		return ds, nil
-	}
 	for _, p := range perm.Creations(declared) {
 		ds = append(ds, diag.Diagnostic{Code: p.Code, File: p.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
 	}
-	size, err := permissionsSize(declared)
-	if err != nil {
-		return nil, err
-	}
-	if size <= perm.MaxSize {
-		policy, err := perm.Build(declared)
-		if err != nil {
-			return nil, err
-		}
-		roles, err := bootstrap.RolesTemplate(policy)
-		if err != nil {
-			return nil, err
-		}
-		if len(roles) > bootstrap.MaxTemplate {
-			ds = append(ds, diag.Diagnostic{
-				Code:    diag.CodePermissionsTooLarge,
-				File:    declared[0].File,
-				Field:   perm.Field,
-				Summary: fmt.Sprintf("with the definitions' permissions, and who asks for each and why, the roles' CloudFormation template is %d bytes, and CloudFormation takes %d", len(roles), bootstrap.MaxTemplate),
-				Hint:    "shorten the reasons in without_tags",
-			})
-		}
-		return ds, nil
-	}
-	type part struct {
-		perm.Declared
-		size int
-	}
-	var parts []part
+	var own, access []part
 	for _, d := range declared {
 		n, err := permissionsSize([]perm.Declared{d})
 		if err != nil {
 			return nil, err
 		}
-		parts = append(parts, part{d, n})
+		own = append(own, part{d.Definition, d.File, n})
 	}
-	slices.SortFunc(parts, func(a, b part) int { return cmp.Or(b.size-a.size, strings.Compare(a.Definition, b.Definition)) })
-	var list []string
+	for i, d := range profiles {
+		if i > 0 && profiles[i-1].Definition == d.Definition {
+			continue
+		}
+		var of []perm.Profile
+		for _, p := range profiles {
+			if p.Definition == d.Definition {
+				of = append(of, p)
+			}
+		}
+		n, err := boundarySize(of)
+		if err != nil {
+			return nil, err
+		}
+		access = append(access, part{d.Definition, d.File, n - bootstrap.BoundaryOwn})
+	}
+	size, err := permissionsSize(declared)
+	if err != nil {
+		return nil, err
+	}
+	boundary, err := boundarySize(profiles)
+	if err != nil {
+		return nil, err
+	}
+	const hint = "use fewer or shorter statements: a wildcard in the action, or one statement with several resources"
+	fits := true
+	if len(own) > 0 && size > perm.MaxSize {
+		fits = false
+		file, list := largest(own)
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodePermissionsTooLarge,
+			File:    file,
+			Field:   perm.Field,
+			Summary: fmt.Sprintf("the definitions' permissions are %d characters together, and IAM takes %d in the one policy that holds them; each alone, with what rdk adds, largest first: %s", size, perm.MaxSize, list),
+			Hint:    hint,
+		})
+	}
+	if boundary > perm.MaxSize {
+		fits = false
+		file, list := largest(access)
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodePermissionsTooLarge,
+			File:    file,
+			Field:   "access",
+			Summary: fmt.Sprintf("with the definitions' access, the permissions boundary is %d characters, and IAM takes %d; rdk's own part is %d, and each definition alone adds, largest first: %s", boundary, perm.MaxSize, bootstrap.BoundaryOwn, list),
+			Hint:    hint + ", or resources by their outputs, which take the least",
+		})
+	}
+	if !fits {
+		return ds, nil
+	}
+	policy, err := generate.Permissions(defs)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := bootstrap.RolesTemplate(policy)
+	if err != nil {
+		return nil, err
+	}
+	if len(roles) > bootstrap.MaxTemplate {
+		file, field, hint := "", perm.Field, "shorten the reasons in without_tags"
+		if len(own) > 0 {
+			file = own[0].file
+		} else {
+			file, field, hint = access[0].file, "access", "use fewer or shorter statements"
+		}
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodePermissionsTooLarge,
+			File:    file,
+			Field:   field,
+			Summary: fmt.Sprintf("with the definitions' permissions, and who asks for each and why, the roles' CloudFormation template is %d bytes, and CloudFormation takes %d", len(roles), bootstrap.MaxTemplate),
+			Hint:    hint,
+		})
+	}
+	return ds, nil
+}
+
+// part is what one definition adds to a policy.
+type part struct {
+	definition, file string
+	size             int
+}
+
+// largest gives the file of the largest, and all of them in words.
+func largest(parts []part) (file, list string) {
+	slices.SortFunc(parts, func(a, b part) int {
+		return cmp.Or(b.size-a.size, strings.Compare(a.definition, b.definition))
+	})
+	var words []string
 	for _, p := range parts {
-		list = append(list, fmt.Sprintf("%s (%d)", p.Definition, p.size))
+		words = append(words, fmt.Sprintf("%s (%d)", p.definition, p.size))
 	}
-	return append(ds, diag.Diagnostic{
-		Code:    diag.CodePermissionsTooLarge,
-		File:    parts[0].File,
-		Field:   perm.Field,
-		Summary: fmt.Sprintf("the definitions' permissions are %d characters together, and IAM takes %d in the one policy that holds them; each alone, with what rdk adds, largest first: %s", size, perm.MaxSize, strings.Join(list, ", ")),
-		Hint:    "use fewer or shorter statements: a wildcard in the action, or one statement with several resources",
-	}), nil
+	return parts[0].file, strings.Join(words, ", ")
 }
 
 // permissionsSize is the policy's length in the environment with the longest names.
@@ -119,4 +169,13 @@ func permissionsSize(declared []perm.Declared) (int, error) {
 	}
 	doc, err := perm.Document(policy.Statements(), perm.Longest.Fill)
 	return utf8.RuneCount(doc), err
+}
+
+// boundarySize is the same for the boundary, with rdk's own part.
+func boundarySize(profiles []perm.Profile) (int, error) {
+	access, err := perm.BuildAccess(profiles)
+	if err != nil {
+		return 0, err
+	}
+	return bootstrap.BoundarySize(access)
 }

@@ -263,3 +263,33 @@ func TestTheWordsForTheApprover(t *testing.T) {
 		})
 	}
 }
+
+// A function sends its ARN with every call that it makes, to any service. So this is how
+// an entry is limited to functions, for one action or many. Nothing calls as the deploy
+// role from inside a function, so in `permissions` it never fits.
+func TestALimitToFunctions(t *testing.T) {
+	const condition = `Condition: {ArnLike: {"lambda:SourceFunctionArn": "arn:${partition}:lambda:${region}:${account}:function:${prefix}-*"}}`
+	for _, action := range []string{"sns:Publish", "[sns:Publish, dynamodb:PutItem, ssm:GetParameter]", `"sns:*"`} {
+		s, problems := accessOf(t, allow(action, byOutput, condition))
+		if len(problems) != 0 {
+			t.Errorf("%s: %+v", action, problems)
+		}
+		a := buildAccess(t, Profile{Definition: "news", Name: "publish", Statements: s})
+		doc, err := Document(a.Statements(), acme.Fill)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"lambda:SourceFunctionArn":"arn:aws:lambda:ap-southeast-2:`, `:function:acme-dev-*"`, `"aws:ResourceTag/rdk:project":"acme"`} {
+			if !strings.Contains(string(doc), want) {
+				t.Errorf("no %s in %s", want, doc)
+			}
+		}
+	}
+	n, _, err := FromYAML([]byte(list(allow("sns:Publish", `"arn:aws:sns:*:*:${prefix}-x"`, condition))), Field)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, problems := Parse(n); !slices.ContainsFunc(problems, func(p Problem) bool { return p.Code == diag.CodePermissionServiceMismatch }) {
+		t.Errorf("permissions says nothing: %+v", problems)
+	}
+}

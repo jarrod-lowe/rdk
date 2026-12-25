@@ -91,7 +91,7 @@ type Access struct{ Grants []Grant }
 func (a Access) Empty() bool { return len(a.Grants) == 0 }
 
 // IDs is the entries' ids, sorted.
-func (a Access) IDs() []string { return Policy(a).IDs() }
+func (a Access) IDs() []string { return Policy{Access: a}.IDs() }
 
 // BuildAccess joins what the profiles declare. The result does not depend on the order
 // of anything, nor on the names of profiles, definitions and outputs.
@@ -110,7 +110,7 @@ func BuildAccess(profiles []Profile) (Access, error) {
 			}
 		}
 	}
-	return Access(j.policy()), nil
+	return Access{j.grants()}, nil
 }
 
 // Statements is what the boundary gets: entries that differ only in the action are in

@@ -41,5 +41,12 @@ func Profiles(defs []parse.Definition) []perm.Profile {
 	return out
 }
 
-// Permissions is everything the definitions ask for, as one policy.
-func Permissions(defs []parse.Definition) (perm.Policy, error) { return perm.Build(Declared(defs)) }
+// Permissions is everything the definitions ask an administrator to approve.
+func Permissions(defs []parse.Definition) (perm.Policy, error) {
+	policy, err := perm.Build(Declared(defs))
+	if err != nil {
+		return perm.Policy{}, err
+	}
+	policy.Access, err = perm.BuildAccess(Profiles(defs))
+	return policy, err
+}
