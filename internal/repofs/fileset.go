@@ -193,7 +193,7 @@ func (s *FileSet) JSON(p Path, v any) error {
 	if err := p.check(); err != nil {
 		return err
 	}
-	b, err := encodeJSON(v)
+	b, err := EncodeJSON(v)
 	if err != nil {
 		return err
 	}
@@ -202,8 +202,9 @@ func (s *FileSet) JSON(p Path, v any) error {
 	return nil
 }
 
-// encodeJSON is the single owner of the format JSON describes.
-func encodeJSON(v any) ([]byte, error) {
+// EncodeJSON is the text that JSON writes, for a caller that needs its hash. It is the
+// single owner of the format JSON describes.
+func EncodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
@@ -440,7 +441,7 @@ func (s *FileSet) RemoveOutside(p, wantHash string) error {
 // names the files being removed (so a crash before they are gone loses
 // nothing), and this swaps in the final manifest that does not.
 func (s *FileSet) SettleJSON(name string, v any) error {
-	b, err := encodeJSON(v)
+	b, err := EncodeJSON(v)
 	if err != nil {
 		return err
 	}

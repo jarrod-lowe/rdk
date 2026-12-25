@@ -104,6 +104,18 @@ func TestBootstrapCheckWaitsAfterACreation(t *testing.T) {
 	}
 }
 
+// A time that cannot be true or read is no reason to go on at once.
+func TestBootstrapCheckWaitsWhenItCannotTell(t *testing.T) {
+	for _, changed := range []string{"yesterday", "2999-01-01T00:00:00.000000+00:00"} {
+		s := permitted(t, nil, 0)
+		s.setStack(permittedStack(t, []string{idA + " " + idB}, changed))
+		code, out := s.run("check-bootstrap.sh", "dev", "apply")
+		if code != 0 || !strings.Contains(out, "::notice::cannot tell when") || !strings.Contains(s.log(), "sleep 360") {
+			t.Errorf("%s: exit %d:\n%s\n%s", changed, code, out, s.log())
+		}
+	}
+}
+
 // Without permissions in the definitions nothing is asked, waited for or said,
 // but that the stack has some.
 func TestBootstrapCheckWithoutPermissions(t *testing.T) {
@@ -131,6 +143,9 @@ func TestBootstrapCheckValidatesThePolicy(t *testing.T) {
 		"a suggestion":  {`printf '{"findings": [{"findingType":"SUGGESTION","issueCode":"X","findingDetails":"d"}]}'`, 0, ""},
 		"a warning":     {`printf '{"findings": [{"findingType":"WARNING","issueCode":"X","findingDetails":"d"}]}'`, 0, "::warning::AWS on the policy that this repository's permissions make: WARNING X: d"},
 		"an error":      {`printf '{"findings": [{"findingType":"WARNING","issueCode":"X","findingDetails":"d"},{"findingType":"ERROR","issueCode":"Y","findingDetails":"e"}]}'`, 1, "::error::AWS finds an error in the policy that this repository's permissions make: Y: e"},
+		"nonsense":      {`echo '<html>'`, 1, "::error::cannot read what AWS said"},
+		"nothing":       {`true`, 1, "::error::cannot read what AWS said"},
+		"no findings":   {`echo '{}'`, 1, "::error::cannot read what AWS said"},
 		"refused":       {`echo AccessDenied >&2; exit 254`, 0, "::notice::AWS could not check the policy that this repository's permissions make: AccessDenied"},
 	} {
 		s := permitted(t, []string{idA + " " + idB}, 24*time.Hour)

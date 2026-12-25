@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -54,6 +55,10 @@ const (
 	beforeBoundary  = "\n  # The permissions boundary of every role that rdk's modules create:"
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
 )
+
+// listHashComment is before the SHA-256 of permissions.json in roles.yaml, by which
+// bootstrap.sh knows that what it shows was made with the template.
+const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
 
 func rolesSource(policy perm.Policy) ([]byte, error) {
 	if policy.Empty() {
@@ -104,6 +109,11 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 	}
 	text = strings.Replace(text, beforeBoundary, b.String()+beforeBoundary, 1)
 	text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
+	list, err := permissionsFile(policy)
+	if err != nil {
+		return nil, err
+	}
+	text += "  # " + listHashComment + hashOf(list) + "\n"
 	text += "  # What the statements of " + perm.PolicyName + " ask for, with a stage opened if one is. Each is a\n" +
 		"  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.\n"
 	for i, ids := range outputs(policy.IDs()) {
@@ -199,7 +209,9 @@ func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
 	return doc, nil
 }
 
-// grantLines says in full what a statement allows, on what, when, and who asks.
+// grantLines says in full what a statement allows, on what, when, and who asks. Each
+// line begins with rdk's words, and what the author wrote is in quotes, but for
+// actions and ARNs, which have no spaces.
 func grantLines(g perm.Grant) []string {
 	s := g.Statement
 	var lines []string
@@ -210,10 +222,27 @@ func grantLines(g perm.Grant) []string {
 		if !g.Tried {
 			tried = "NOT tried by rdk"
 		}
-		lines = append(lines, strings.Join(s.Actions, ", ")+"   ("+tried+")", "on "+strings.Join(s.Resources, ", "))
+		lines = append(lines, strings.Join(s.Actions, ", ")+"   ("+tried+")")
+		for _, w := range s.Widens() {
+			lines = append(lines, "TAKE CARE: "+w)
+		}
+		for i, r := range s.Resources {
+			on := "on "
+			if i > 0 {
+				on = "and on "
+			}
+			lines = append(lines, on+r)
+		}
 		for _, op := range s.Condition {
 			for _, k := range op.Keys {
-				lines = append(lines, "only if "+op.Name+" "+k.Name+" = "+strings.Join(k.Values, " or "))
+				var values []string
+				for _, v := range k.Values {
+					values = append(values, strconv.Quote(v))
+				}
+				lines = append(lines, "only if "+op.Name+" "+strconv.Quote(k.Name)+" = "+strings.Join(values, " or "))
+				if w := op.Weakness(k); w != "" {
+					lines = append(lines, "THE CONDITION ABOVE "+w)
+				}
 			}
 		}
 		switch {
@@ -226,9 +255,25 @@ func grantLines(g perm.Grant) []string {
 		}
 	}
 	for _, a := range g.Askers {
-		lines = append(lines, "for "+asker(a))
+		line := "for " + a.Definition
+		if a.Label != "" {
+			line += " (" + a.Label + ")"
+		}
+		if a.Reason != "" {
+			line += ": " + strconv.Quote(a.Reason)
+		}
+		lines = append(lines, line)
 	}
 	return lines
+}
+
+// permissionsFile is the text of permissions.json.
+func permissionsFile(policy perm.Policy) ([]byte, error) {
+	doc, err := permissionsJSON(policy)
+	if err != nil {
+		return nil, err
+	}
+	return repofs.EncodeJSON(doc)
 }
 
 // addPermissions writes permissions.json, and returns the README's section, if the
@@ -247,6 +292,37 @@ func addPermissions(set *repofs.FileSet, policy perm.Policy) (section string, er
 	return permissionsReadme(doc)
 }
 
+// readmeWidth is where a line of the README's list is folded. A page scrolls sideways
+// for a longer one, so its end would be easy to miss. foldMark begins what follows,
+// here and in bootstrap.sh, so that no part of a line looks like another line.
+const (
+	readmeWidth = 100
+	foldMark    = "        | "
+)
+
+func fold(line string) string {
+	var out strings.Builder
+	rest := []rune(line)
+	mark := ""
+	for {
+		room := readmeWidth - len(mark)
+		out.WriteString(mark)
+		if len(rest) <= room {
+			out.WriteString(string(rest))
+			return out.String()
+		}
+		cut, next := room, room
+		for i := room; i > room/2; i-- {
+			if rest[i] == ' ' {
+				cut, next = i, i+1
+				break
+			}
+		}
+		out.WriteString(string(rest[:cut]) + "\n")
+		rest, mark = rest[next:], foldMark
+	}
+}
+
 // permissionsReadme is for the person who approves, whichever way they deploy. The
 // author's text is only inside fences, on lines that begin with rdk's own.
 func permissionsReadme(doc permissionsDoc) (string, error) {
@@ -258,7 +334,8 @@ Definitions of ` + "`kind: terraform`" + ` ask for the permissions below, beyond
 repository's apply role has. They are the policy ` + "`" + perm.PolicyName + "`" + ` in ` + "`roles.yaml`" + `.
 **Deploying the roles stack is what allows them**, so read them first. They are
 the same in every environment, with that environment's values for the ` + "`${...}`" + ` names.
-"Tried by rdk" means that the limit was tested in AWS for that service.
+"Tried by rdk" means that the limit was tested in AWS for that service. A line that begins with
+` + "`|`" + ` goes on from the one above.
 
 ` + "```text\n")
 	group := ""
@@ -270,11 +347,14 @@ the same in every environment, with that environment's values for the ` + "`${..
 			group = g.Group
 			b.WriteString(group + "\n")
 		}
-		b.WriteString("  " + g.Label + "  " + strings.Join(g.Lines, "\n      ") + "\n")
+		b.WriteString(fold("  "+g.Label+"  "+g.Lines[0]) + "\n")
+		for _, line := range g.Lines[1:] {
+			b.WriteString(fold("      "+line) + "\n")
+		}
 	}
 	b.WriteString("\nRDK ADDS\n")
 	for _, line := range doc.Added {
-		b.WriteString("  " + line + "\n")
+		b.WriteString(fold("  "+line) + "\n")
 	}
 	b.WriteString("```\n\nThe whole policy:\n\n```json\n")
 	var policy bytes.Buffer
@@ -288,6 +368,11 @@ the policy (a free check), and asks before it deploys. Without a terminal it sto
 unless given ` + "`--allow-new`" + `, or ` + "`--allow-removal`" + ` for what is no longer asked for. If you
 deploy in another way, compare the stack's outputs ` + "`Permissions1`" + ` and on, which list
 what is there.
+
+Nothing in this directory proves itself: a branch can change these files, the scripts and
+the pipeline together. **Before you approve, run ` + "`rdk apply`" + ` on the branch with your own copy of
+rdk,** see that ` + "`git status`" + ` shows no change, and read what the branch changes. The
+pipeline's check job does the same comparison, but not for a development build of rdk.
 
 - **To add a permission,** deploy the roles from the pull request's branch, then
   merge. An apply stops, before Terraform runs, while one is missing.

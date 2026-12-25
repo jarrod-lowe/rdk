@@ -1529,7 +1529,9 @@ hold every action, since AWS checks some of them on one resource while they act 
 
 - anything that starts code, or changes code that is already running, by a list checked against AWS's
   service reference. ECS is on it: no condition was found that keeps a task to this project;
-- changing tags, with `without_tags`: whoever sets the tags can take a thing over;
+- getting another role's credentials;
+- changing tags, with `without_tags`, also in an update that takes tags: whoever sets the tags can take a
+  thing over;
 - the services that rdk itself uses to keep the roles safe, and those for signing in.
 
 Where a wildcard covers such an action, the policy denies it. And a statement that only the tags
@@ -1575,7 +1577,7 @@ take messages.
 
 - Only receiving is refused. A raw module that is given `sqs:*` on its own queues can still purge
   or delete them. That is part of what the administrator approves.
-- `ReadOnlyAccess` was read from a public copy (version 193, 2026-12-09), not from AWS. In it,
+- `ReadOnlyAccess` is version 193 (2026-12-09), read from a public copy and since confirmed in AWS. In it,
   `sqs:Receive*` matches only `ReceiveMessage`. No other action in it is known to take work from a
   consumer. `ec2messages:GetMessages` may (`backlog.md`).
 

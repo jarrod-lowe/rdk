@@ -243,7 +243,7 @@ func (p Policy) Statements() []Out {
 	}
 	if len(code) > 0 {
 		out = append(out, Out{Sid: "NoCode", Deny: true, Actions: sortedSet(code), Resources: []string{"*"},
-			Why: "Nothing may be started that runs code under another role, though an action above with a * includes it."})
+			Why: "Nothing may start code under another role or get its credentials, though an action above with a * includes that."})
 	}
 	return append(out, Out{Sid: "KeepPermissions", Deny: true, NotAction: []string{"iam:Get*", "iam:List*"}, Resources: []string{"arn:" + phPartition + ":iam::" + phAccount + ":policy/" + phStack + "-" + PolicyName + "-*"},
 		Why: "The apply role may read this policy and never change it."})

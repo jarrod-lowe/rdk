@@ -865,7 +865,7 @@ cannot tell the two apart.
 | A service's key whose service is none of the actions' | `rdk apply`: a warning. A few are right |
 | A mistyped service key (`sqs:Protocal`) or action (`sqs:SendMesage`) | **AWS**, below. rdk has no list, and says nothing: a warning on every correct key would teach people to ignore it |
 | A key no action sends, or only some do | The warning above, for the general case |
-| No operator, no key, an empty list, or no value | `rdk apply`: an error |
+| No operator, no key, an empty list, an empty value, or no value | `rdk apply`: an error |
 
 **AWS checks the rest.** IAM Access Analyzer has a policy validator, `ValidatePolicy`, with checks
 for unknown actions, keys, operators and value types. AWS documents it as free of charge, unlike
@@ -918,7 +918,8 @@ quotes". A key called `Null` is read as such, though YAML has another meaning fo
 | `lambda` | Changing another project's function is running code as its role. The role can already do everything to the project's own functions. Event source mappings come with `poll` (pull request 3) |
 | An action that **starts** code under a role that already exists, with a reason or without | The first list below |
 | `without_tags` on an action that **changes** what runs under one | The second list below |
-| `without_tags` on an action that changes tags, or on `apigateway:POST`, `PUT` or `PATCH` (but for opening stages) | It could put this project's tags on someone else's resource, and then every other statement reaches it |
+| An action that gives another role's credentials, or a way into a machine that has a role, with a reason or without | `eks-auth:AssumeRoleForPodIdentity`, `ssm:GetAccessToken` and others found in AWS's list |
+| `without_tags` on an action that changes tags, also in an update that takes tags (`cognito-idp:UpdateUserPool`), or on `apigateway:POST`, `PUT` or `PATCH` (but for opening stages) | It could put this project's tags on someone else's resource, and then every other statement reaches it |
 | `sqs:ReceiveMessage` written out | The role is refused it anyway (DD-24) |
 | `without_tags` with a wildcard in an action | A person must be able to read what it allows |
 
@@ -953,7 +954,13 @@ role of its choice. It could start or change something that already has one. The
   thing that is changed. With the tags required, that is the project's own. So these are refused only
   with `without_tags`.
 
-**A wildcard that fits an action of the first list is allowed, and a denial takes those actions
+**Tags in an update.** Some actions change a thing and its tags in one call. rdk has a table of those that
+begin with `Put`, `Update`, `Modify` or `Alter` and have a condition key for tags in the request, taken from AWS's
+published list of 2026-12-25. Whether each really changes the tags of a thing that exists was not
+tried, so it may refuse too much: `cloudwatch:PutMetricAlarm`, `logs:PutDeliverySource` and
+`ssm:PutParameter` cannot have `without_tags`.
+
+**A wildcard that fits an action of the first list, or one that gives credentials, is allowed, and a denial takes those actions
 out again**: `ssm:*` works for parameters and cannot run a command. The denial, `NoCode`, names each
 action that the repository's statements could reach, and the approver sees it.
 
@@ -1094,35 +1101,40 @@ The person approving runs `bootstrap.sh`, as now. Before it changes a roles stac
 what the stack has with what the branch asks for, and asks:
 
 ```text
-acme-dev-rdk-bootstrap: what raw Terraform may do in environment dev
+acme-dev-rdk-bootstrap: what the repository's own Terraform may do in environment dev
 
   REACHES, OR MAY REACH, PAST THIS PROJECT
-  + Apigatewaya2e676fd  adds a stage to any HTTP API in this account
-      web-api: "The API needs its own throttling, so the module makes the stage"
-
-  + Sns0fa926c4         sns:Subscribe                               NOT tried by rdk
+  + Snse470c826  sns:Subscribe   (NOT tried by rdk)
       on arn:aws:sns:ap-southeast-2:111122223333:platform-alerts
-      only if  StringEquals  sns:Protocol = sqs
-               StringLike    sns:Endpoint = arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*
-      alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
-
-  THIS PROJECT'S TAGS, tried by rdk
-  + Apigatewayc7a8c175  apigateway:*                                tried by rdk
-      on arn:aws:apigateway:*::/apis, arn:aws:apigateway:*::/apis/*
-      web-api
+      only if StringEquals "sns:Protocol" = "sqs"
+      only if StringLikeIfExists "sns:Endpont" =
+        | "arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*"
+      THE CONDITION ABOVE MAY LIMIT NOTHING: a call without the key is allowed too, so all
+        | of them are if the key is mistyped or never sent
+      whoever's it is: this project's tags are not required
+      for alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
 
   THIS PROJECT'S TAGS AND NAMES
-  = Sqs4d723c54         sqs:*                                       tried by rdk
+  = Sqs2d5ea5c1  sqs:*   (tried by rdk)
       on arn:aws:sqs:*:*:acme-dev-*
-      only if  StringEquals  aws:RequestedRegion = ap-southeast-2
-      jobs
+      for jobs
+
+  RDK ADDS
+    KeepPermissions: The apply role may read this policy and never change it.
 
   NO LONGER ASKED FOR
-  - Events83f6668c      if anything still uses it, the next deployment cannot remove it
+  - Events83f6668c  if anything still uses it, the next deployment cannot remove it
 
-Allow this in account workloads-dev? Type yes:
+Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
 ```
 
+- **No line is the author's.** Each begins with rdk's own words, what the author wrote is in quotes, and the
+  script folds long lines itself, with a mark, so that a terminal does not. Two spaces together are refused
+  in every text, and a condition key may have a space or `=` only in the name of a tag.
+- **A condition that may limit nothing has a line that says so**: an operator that also holds without the
+  key, unless every call sends it, and a value that everything fits.
+- **`TAKE CARE`** is before what lets others in: `kms:PutKeyPolicy`, `kms:CreateGrant` and
+  `cognito-identity:SetIdentityPoolRoles`.
 - `+` is new, `=` is there already, `-` would go. What reaches furthest comes first.
 - **What is there already is decided by the whole statement**, through a full SHA-256 of it, and
   never by the short id, which is a label. Eight digits can be made to collide on purpose: a new
@@ -1136,9 +1148,13 @@ Allow this in account workloads-dev? Type yes:
   second. So a script does not approve by accident.
 - The same list, with the statements in full, is in each account's bootstrap README, so the pull request
   shows it. People who deploy `roles.yaml` in another way read it there.
-- The script says to run it only from a branch whose `check` job passed. That job finds a
-  generated file that was changed by hand, such as a list that does not match the template. (It
-  skips that comparison for a development build of rdk. Then run `rdk apply` and look for changes.)
+- **The script checks `roles.yaml` and `permissions.json` against the hashes in `roles.yaml`**, and stops if
+  they differ. That finds a file changed by hand or by a merge. It does not find one that was changed on
+  purpose with its hash.
+- **Nothing in the branch can prove the branch.** It can change the script, the files and the pipeline together. The
+  check job compares the files with what rdk generates, but not for a development build, and the branch
+  can change that job. So the script and the README say what does work: run your own copy of rdk on the
+  branch, see that nothing changes, and read what the branch changes. With a development build it warns.
 
 The pipeline cannot do this itself. It may not touch CloudFormation. **A merged definition
 therefore grants nothing.** Only an administrator does.

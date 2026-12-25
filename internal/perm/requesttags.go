@@ -1,0 +1,64 @@
+package perm
+
+// changesWithTags are actions that change a thing which may exist already, and take
+// tags for it in the same request. The tags are not in the action's name, so
+// changesTags does not find them. Without the project's tags required, one of these
+// could put them on anyone's thing, and so take it over.
+//
+// The table is AWS's service reference of 2026-12-25, reduced to the actions that
+//
+//   - are marked IsWrite, and begin with Put, Update, Modify or Alter;
+//   - have a condition key for tags in the request (aws:RequestTag, aws:TagKeys or a
+//     service's own req-tag), on the action or on a resource of it; and
+//   - are not of a service that is refused altogether, or of API Gateway, which has a
+//     rule of its own (see reaches).
+//
+// Actions that only make a new thing (Create, Copy, Register and others) are not in
+// it: their tags go on the new thing. Whether each service really changes the
+// tags of a thing that exists was not tried.
+var changesWithTags = actionNames(map[string]string{
+	"apiportal":                  "PutDiscoveryConfiguration PutOrganizationDiscoveryConfiguration PutProductSharingPolicy",
+	"aws-marketplace":            "PutDeploymentParameter",
+	"bedrock":                    "PutResourcePolicy",
+	"cassandra":                  "Alter AlterMultiRegionResource",
+	"cleanrooms-ml":              "PutMLConfiguration UpdateConfiguredAudienceModel",
+	"cloudwatch":                 "PutAlarmMuteRule PutCompositeAlarm PutDashboard PutInsightRule PutLogAlarm PutManagedInsightRules PutMetricAlarm PutMetricDataQueryDefinition PutMetricStream",
+	"codebuild":                  "UpdateFleet UpdateProject UpdateProjectVisibility UpdateReportGroup",
+	"codepipeline":               "PutWebhook",
+	"codestar-notifications":     "UpdateNotificationRule",
+	"cognito-idp":                "UpdateUserPool",
+	"config":                     "PutAggregationAuthorization PutConfigRule PutConfigurationAggregator PutConfigurationRecorder PutConnector PutServiceLinkedConfigurationRecorder PutStoredQuery PutThirdPartyServiceLinkedConfigurationRecorder",
+	"cur":                        "PutReportDefinition",
+	"elasticbeanstalk":           "UpdateTagsForResource",
+	"events":                     "PutRule",
+	"fis":                        "UpdateExperimentTemplate",
+	"fms":                        "PutAppsList PutPolicy PutProtocolsList PutResourceSet",
+	"frauddetector":              "PutDetector PutEntityType PutEventType PutExternalModel PutLabel PutOutcome UpdateEventLabel UpdateModelVersion UpdateRuleVersion",
+	"inspector2":                 "UpdateConnector UpdateFilter",
+	"lex":                        "PutBot PutBotAlias",
+	"lightsail":                  "PutAlarm",
+	"logs":                       "PutDeliveryDestination PutDeliverySource PutDestination UpdateDeliveryConfiguration",
+	"macie2":                     "UpdateClassificationJob UpdateFindingsFilter",
+	"medialive":                  "UpdateChannelPlacementGroup UpdateCluster UpdateInputSecurityGroup UpdateNetwork UpdateNode UpdateNodeState UpdateSdiSource",
+	"mediatailor":                "PutFunction PutPlaybackConfiguration",
+	"mobiletargeting":            "UpdateCampaign UpdateEmailTemplate UpdateInAppTemplate UpdateJourney UpdateJourneyState UpdatePushTemplate UpdateSegment UpdateSmsTemplate UpdateVoiceTemplate",
+	"networkmanager":             "UpdateDirectConnectGatewayAttachment UpdateVpcAttachment",
+	"payment-cryptography":       "UpdateAlias",
+	"polly":                      "PutLexicon",
+	"profile":                    "PutDomainObjectType PutIntegration PutIntentDefinition PutProfileObjectType",
+	"purchase-orders":            "ModifyPurchaseOrders UpdatePurchaseOrder",
+	"q":                          "UpdatePlugin",
+	"quicksight":                 "UpdateDataSet UpdateDataSetPermissions UpdateDataSource UpdateDataSourcePermissions UpdateOAuthClientApplication UpdateTopic UpdateTopicPermissions UpdateVPCConnection",
+	"route53-recovery-readiness": "UpdateCell UpdateReadinessCheck UpdateRecoveryGroup UpdateResourceSet",
+	"s3tables":                   "PutStorageLensConfiguration",
+	"sagemaker":                  "UpdateMonitoringSchedule UpdateProject",
+	"signer":                     "PutSigningProfile",
+	"sqlworkbench":               "UpdateChart UpdateConnection UpdateNotebook UpdateNotebookCellContent UpdateNotebookCellLayout UpdateSavedQuery",
+	"ssm":                        "PutParameter",
+	"ssm-incidents":              "UpdateResponsePlan",
+	"states":                     "UpdateStateMachine",
+	"storagegateway":             "UpdateSnapshotSchedule",
+	"synthetics":                 "UpdateCanary",
+	"tnb":                        "UpdateSolNetworkInstance",
+	"vpc-lattice":                "UpdateServiceNetworkVpcAssociation",
+})

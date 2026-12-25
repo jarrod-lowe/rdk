@@ -107,6 +107,10 @@ func (c *checker) visible(field, s string) bool {
 		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s must be one line with no control, invisible or bidirectional character, got %+q", field, s), "write it again on one line")
 		return false
 	}
+	if strings.Contains(s, "  ") {
+		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s has two spaces together, which could make it look like another line to the person who approves it: %s", field, quote(s)), "write one")
+		return false
+	}
 	if strings.Contains(s, "{{") {
 		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s has {{, with which CloudFormation reads a secret into a template: %s", field, quote(s)), "remove it")
 		return false

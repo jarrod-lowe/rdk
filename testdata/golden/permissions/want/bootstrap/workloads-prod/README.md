@@ -91,26 +91,28 @@ Definitions of `kind: terraform` ask for the permissions below, beyond what ever
 repository's apply role has. They are the policy `Permissions` in `roles.yaml`.
 **Deploying the roles stack is what allows them**, so read them first. They are
 the same in every environment, with that environment's values for the `${...}` names.
-"Tried by rdk" means that the limit was tested in AWS for that service.
+"Tried by rdk" means that the limit was tested in AWS for that service. A line that begins with
+`|` goes on from the one above.
 
 ```text
 REACHES, OR MAY REACH, PAST THIS PROJECT
   Apigatewaya2e676fd  adds a stage to any HTTP API in this account, another project's included
-      for web-api: The API needs its own throttling, so the module makes the stage
+      for web-api: "The API needs its own throttling, so the module makes the stage"
   Sns0fa926c4  sns:Subscribe   (NOT tried by rdk)
       on arn:aws:sns:${region}:${account}:platform-alerts
-      only if StringEquals sns:Protocol = sqs
-      only if StringLike sns:Endpoint = arn:aws:sqs:${region}:${account}:${prefix}-*
+      only if StringEquals "sns:Protocol" = "sqs"
+      only if StringLike "sns:Endpoint" = "arn:aws:sqs:${region}:${account}:${prefix}-*"
       whoever's it is: this project's tags are not required
-      for alerts: The platform team owns the alerts topic. We subscribe our queue to it
+      for alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
   Sns4afa0b1f  sns:Unsubscribe   (NOT tried by rdk)
       on arn:aws:sns:${region}:${account}:platform-alerts
       whoever's it is: this project's tags are not required
-      for alerts: Removes our subscription. SNS has no condition to hold this to ours
+      for alerts: "Removes our subscription. SNS has no condition to hold this to ours"
 
 THIS PROJECT'S TAGS
   Apigatewayc7a8c175  apigateway:*   (tried by rdk)
-      on arn:aws:apigateway:*::/apis, arn:aws:apigateway:*::/apis/*
+      on arn:aws:apigateway:*::/apis
+      and on arn:aws:apigateway:*::/apis/*
       for web-api
 
 THIS PROJECT'S TAGS AND NAMES
@@ -123,7 +125,8 @@ THIS PROJECT'S TAGS AND NAMES
       for nightly (Queue)
 
 RDK ADDS
-  ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.
+  ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against
+        | the statement above.
   KeepPermissions: The apply role may read this policy and never change it.
 ```
 
@@ -220,6 +223,11 @@ the policy (a free check), and asks before it deploys. Without a terminal it sto
 unless given `--allow-new`, or `--allow-removal` for what is no longer asked for. If you
 deploy in another way, compare the stack's outputs `Permissions1` and on, which list
 what is there.
+
+Nothing in this directory proves itself: a branch can change these files, the scripts and
+the pipeline together. **Before you approve, run `rdk apply` on the branch with your own copy of
+rdk,** see that `git status` shows no change, and read what the branch changes. The
+pipeline's check job does the same comparison, but not for a development build of rdk.
 
 - **To add a permission,** deploy the roles from the pull request's branch, then
   merge. An apply stops, before Terraform runs, while one is missing.

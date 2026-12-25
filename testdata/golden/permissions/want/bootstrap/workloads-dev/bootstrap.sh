@@ -8,8 +8,11 @@
 # whose changes you have reviewed. It is safe to run again, and it never
 # deletes anything. When the repository's own Terraform needs permissions that a
 # roles stack does not have, or no longer needs some that it has, it shows them
-# and asks. Run it only from a branch whose check job passed: that job finds
-# generated files that were changed by hand.
+# and asks. The branch that this is in could have changed this script and what it
+# shows. So first run your own copy of rdk on the branch (rdk apply), see that
+# no committed file changes, and read what the branch changes. The pipeline's
+# check job makes the same comparison, but not for a development build of rdk,
+# and a branch can change that job too.
 #
 # Which AWS account, which regions and which repository the roles trust come
 # from a deployment's JSON file in ../../deployments/<host>/<owner>/<repo>.json.
@@ -491,7 +494,7 @@ SHOW='
 | ([.grants[].id]) as $want
 | (.grants | group_by(.group) | map({key: .[0].group, value: .}) | from_entries) as $by
 | ([.grants[].group] | reduce .[] as $g ([]; if index([$g]) then . else . + [$g] end)) as $groups
-| ($groups[] as $g
+| (($groups[] as $g
   | "", "  " + $g,
     ($by[$g][] | . as $grant
       | "  " + (if ($have | index([$grant.id])) then "= " else "+ " end) + .label + "  " + (.lines[0] | fill),
@@ -499,7 +502,56 @@ SHOW='
   (select((.added | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
   (($have - $want) | select(length > 0)
     | "", "  NO LONGER ASKED FOR",
-      (.[] | "  - " + (if length > 64 then .[0:-56] else . end) + "  if anything still uses it, the next deployment cannot remove it"))'
+      (.[] | "  - " + (if length > 64 then .[0:-56] else . end) + "  if anything still uses it, the next deployment cannot remove it")))'
+
+# FOLD prints a line in the terminal's width. What does not fit goes on after a
+# mark, so that no part of a long text can look like a line of its own.
+FOLD='
+def wide: if . >= 4352 then 2 else 1 end;
+def fold: ("        | " | explode) as $mark
+  | reduce explode[] as $c ({done: [], line: [], n: 0};
+      if .n + ($c | wide) <= $width then .line += [$c] | .n += ($c | wide)
+      elif $c == 32 then .done += [.line] | .line = $mark | .n = 10
+      else ((.line | indices([32]) | last) // 0) as $at
+        | if $at > ($width / 2) and $at > 10
+          then .done += [.line[:$at]] | .line = $mark + .line[($at + 1):] + [$c]
+          else .done += [.line] | .line = $mark + [$c] end
+        | .n = (.line | map(wide) | add) end)
+  | (.done + [.line])[] | implode;'
+
+# terminal_width: sets WIDTH.
+terminal_width() {
+  local size
+  size=$(stty size 2>/dev/null) || size=
+  WIDTH=${size##* }
+  [[ $WIDTH =~ ^[0-9]{1,4}$ ]] && [ "$WIDTH" -gt 0 ] || WIDTH=80
+  [ "$WIDTH" -ge 40 ] || WIDTH=40
+}
+
+# sha256: of standard input. macOS has shasum.
+sha256() {
+  local sum
+  if command -v sha256sum >/dev/null 2>&1; then
+    sum=$(sha256sum) || return 1
+  else
+    sum=$(shasum -a 256) || return 1
+  fi
+  printf '%s' "${sum%% *}"
+}
+
+# check_files: stops unless roles.yaml and permissions.json are as rdk wrote them,
+# by the hashes in roles.yaml. That finds a file changed by hand or by a merge.
+# It does not find one changed on purpose, with its hash.
+check_files() {
+  local want got again="run rdk apply and commit the result"
+  want=$(sed -n '/^  TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || die "roles.yaml has no hash of itself: $again"
+  got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml: sha256sum or shasum is needed"
+  [ "$got" = "$want" ] || die "roles.yaml is not as rdk wrote it: $again"
+  want=$(sed -n 's/^  # The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
+  got=$(sha256 <"$PERMISSIONS") || die "cannot take the SHA-256 of permissions.json"
+  [ "$got" = "$want" ] || die "permissions.json is not what rdk wrote with roles.yaml: $again"
+}
 
 # ask QUESTION ALLOWED OPTION: goes on only if a person types yes, or gave the
 # option that says one has approved it.
@@ -525,8 +577,9 @@ check_policy() {
     log "  note: AWS could not check the policy: $out"
     return 0
   fi
-  [ -n "$out" ] || return 0
-  printf '%s' "$out" | jq -r '.findings[]? | select(.findingType != "SUGGESTION")
+  printf '%s' "$out" | jq -er 'if type == "object" and (.findings | type == "array") then "" else error("no findings") end' >/dev/null 2>&1 ||
+    die "unexpected output from the AWS CLI when it checked the policy"
+  printf '%s' "$out" | jq -r '.findings[] | select(.findingType != "SUGGESTION")
     | "  AWS: " + .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))' ||
     die "unexpected output from the AWS CLI"
   if printf '%s' "$out" | jq -e 'any(.findings[]?; .findingType == "ERROR")' >/dev/null; then
@@ -552,6 +605,9 @@ approve_permissions() {
   if [ -z "$wanted" ] && [ -z "$DEPLOYED_IDS" ]; then
     return 0
   fi
+  if [ -n "$wanted" ]; then
+    check_files
+  fi
   ids=$(jq -rn --arg have "$DEPLOYED_IDS" --arg want "$wanted" '
     def ids: split(" ") | map(select(. != ""));
     "\(($want | ids) - ($have | ids) | length) \(($have | ids) - ($want | ids) | length)"') ||
@@ -565,17 +621,23 @@ approve_permissions() {
     {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $n, region: $r, stack: $s,
      partition: ($r | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)}') ||
     die "cannot fill in the permissions"
+  terminal_width
   log ""
+  if [ -n "$wanted" ] && [ "$(jq -r .rdk_version ../../manifest.json 2>/dev/null)" = dev ]; then
+    log "WARNING: a development build of rdk made these files, so the pipeline did not compare them with"
+    log "what rdk generates. Run rdk apply yourself on this branch, and see that nothing changes."
+    log ""
+  fi
   log "$3: what the repository's own Terraform may do in environment $2"
   if [ -f "$PERMISSIONS" ]; then
-    jq -r --argjson values "$values" --arg have "$DEPLOYED_IDS" "$FILL $SHOW" "$PERMISSIONS" ||
+    jq -r --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" "$FILL $FOLD $SHOW | fold" "$PERMISSIONS" ||
       die "cannot show the permissions"
     jq --argjson values "$values" "$FILL"' .policy | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$PARAMS_DIR/permissions-$2.json" ||
       die "cannot write the permissions' policy"
     log ""
     check_policy "$1" "$PARAMS_DIR/permissions-$2.json"
   else
-    jq -rn --argjson values "$values" --arg have "$DEPLOYED_IDS" "$FILL"' {grants: [], added: []} | '"$SHOW" ||
+    jq -rn --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" "$FILL $FOLD"' {grants: [], added: []} | '"$SHOW | fold" ||
       die "cannot show the permissions"
     log ""
   fi

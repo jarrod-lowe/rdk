@@ -6,7 +6,7 @@
       "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
       "lines": [
         "adds a stage to any HTTP API in this account, another project's included",
-        "for web-api: The API needs its own throttling, so the module makes the stage"
+        "for web-api: \"The API needs its own throttling, so the module makes the stage\""
       ]
     },
     {
@@ -16,10 +16,10 @@
       "lines": [
         "sns:Subscribe   (NOT tried by rdk)",
         "on arn:aws:sns:${region}:${account}:platform-alerts",
-        "only if StringEquals sns:Protocol = sqs",
-        "only if StringLike sns:Endpoint = arn:aws:sqs:${region}:${account}:${prefix}-*",
+        "only if StringEquals \"sns:Protocol\" = \"sqs\"",
+        "only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\"",
         "whoever's it is: this project's tags are not required",
-        "for alerts: The platform team owns the alerts topic. We subscribe our queue to it"
+        "for alerts: \"The platform team owns the alerts topic. We subscribe our queue to it\""
       ]
     },
     {
@@ -30,7 +30,7 @@
         "sns:Unsubscribe   (NOT tried by rdk)",
         "on arn:aws:sns:${region}:${account}:platform-alerts",
         "whoever's it is: this project's tags are not required",
-        "for alerts: Removes our subscription. SNS has no condition to hold this to ours"
+        "for alerts: \"Removes our subscription. SNS has no condition to hold this to ours\""
       ]
     },
     {
@@ -39,7 +39,8 @@
       "group": "THIS PROJECT'S TAGS",
       "lines": [
         "apigateway:*   (tried by rdk)",
-        "on arn:aws:apigateway:*::/apis, arn:aws:apigateway:*::/apis/*",
+        "on arn:aws:apigateway:*::/apis",
+        "and on arn:aws:apigateway:*::/apis/*",
         "for web-api"
       ]
     },

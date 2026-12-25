@@ -42,6 +42,7 @@ case "$*" in
   nobucket) echo 'An error occurred (NoSuchBucket) when calling the GetBucketTagging operation: The specified bucket does not exist' >&2; exit 254 ;;
   *) echo 'An error occurred (AccessDenied) when calling the GetBucketTagging operation: Access Denied' >&2; exit 254 ;;
   esac ;;
+*accessanalyzer*) echo '{"findings": []}' ;;
 *describe-stacks*)
   case "${FAKE_STACK_ERR:-}" in
   "") cat "$FAKE_STACK" ;;

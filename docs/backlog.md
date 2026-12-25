@@ -49,7 +49,7 @@ There is more to gain in reading: `ReadOnlyAccess` reads every bucket's objects 
 settings. (Taking messages from queues is refused already, DD-24.) It also allows a few actions
 that do more than read. `ec2messages:GetMessages`, with which the SSM agent collects an instance's
 messages, may take work as `sqs:ReceiveMessage` does; that was not established, so it is not
-refused. `logs:StopQuery` can stop another person's query.
+refused. `logs:StopQuery` can stop another person's query, and `logs:StopLiveTail` their live tail.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
@@ -227,6 +227,8 @@ would need them all.
 - **More services tried in AWS.** Only queues, EventBridge rules and HTTP APIs were. Every other statement is
   shown to the administrator as one that may reach past the project, even if its tags do hold.
 - **More than 6,144 characters.** A second policy would hold more.
+- **Updates that take tags** are refused with `without_tags` by a table made from AWS's list. If AWS shows that one
+  does not change the tags of a thing that exists, it can leave the table.
 - **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
   `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.
 - **What the plan role may read** cannot be widened.

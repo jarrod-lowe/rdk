@@ -193,7 +193,8 @@ for a in "$@"; do
 done
 case "$*" in
 `)
-	rules = append(rules, rule{match: "sts get-caller-identity", out: o.caller},
+	rules = append(rules, rule{match: "accessanalyzer validate-policy", out: `{"findings":[]}`},
+		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
 		// Unless a test says otherwise, no stack exists yet.
 		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})

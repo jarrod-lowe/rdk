@@ -215,9 +215,9 @@ func TestTheApprovalsText(t *testing.T) {
 	}
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
-		"PAST THIS PROJECT | Apigatewaya2e676fd | adds a stage to any HTTP API in this account, another project's included | for jobs: The API needs its own throttling",
-		"PAST THIS PROJECT | Kms", "kms:*   (NOT tried by rdk) | on * | may reach past this project: it is held by tags alone",
-		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike sns:Endpoint = arn:aws:sqs:${region}:${account}:${prefix}-* | whoever's it is: this project's tags are not required | for jobs (Subscribe): Another team owns the topic",
+		"PAST THIS PROJECT | Apigatewaya2e676fd | adds a stage to any HTTP API in this account, another project's included | for jobs: \"The API needs its own throttling\"",
+		"PAST THIS PROJECT | Kms", "kms:*   (NOT tried by rdk) | TAKE CARE: kms:CreateGrant can let any role or account use a key | TAKE CARE: kms:PutKeyPolicy can let any role or account use a key, or manage it | on * | may reach past this project: it is held by tags alone",
+		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\" | whoever's it is: this project's tags are not required | for jobs (Subscribe): \"Another team owns the topic\"",
 		"THIS PROJECT'S TAGS | Apigatewayc7a8c175 | apigateway:*   (tried by rdk)",
 		"THIS PROJECT'S TAGS AND NAMES | Sqs2d5ea5c1 | sqs:*   (tried by rdk) | on arn:aws:sqs:*:*:${prefix}-* | for jobs",
 		"THIS PROJECT'S TAGS AND NAMES | Ssm",
@@ -285,7 +285,7 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 	}
 	spec := withPermissions(t, queueGrant, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"*\", without_tags: \"``` <b>x</b> [y](z) ```\"}\n")
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Sns", "      for jobs: ``` <b>x</b> [y](z) ```\n", `"Sid": "Sqs2d5ea5c1"`, "KeepPermissions: "} {
+	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Sns", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs2d5ea5c1"`, "KeepPermissions: "} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q", want)
 		}

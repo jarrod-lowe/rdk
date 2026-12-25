@@ -71,15 +71,57 @@ var startsCode = actionNames(map[string]string{
 	"emr-containers":       "StartJobRun",
 	"emr-serverless":       "StartJobRun StartSession",
 	"fis":                  "StartExperiment",
+	"gameliftstreams":      "CreateStreamSessionAdminShell",
 	"glue":                 "RunStatement StartBlueprintRun StartJobRun StartNotebook StartWorkflowRun",
 	"imagebuilder":         "StartImagePipelineExecution",
 	"kinesisanalytics":     "CreateApplicationPresignedUrl",
 	"opsworks":             "CreateDeployment",
 	"sagemaker":            "CreatePresignedDomainUrl CreatePresignedNotebookInstanceUrl RetryPipelineExecution StartPipelineExecution StartSession",
 	"ssm":                  "CreateAssociation CreateAssociationBatch RegisterTaskWithMaintenanceWindow ResumeSession SendCommand StartAssociationsOnce StartAutomationExecution StartChangeRequestExecution StartSession UpdateAssociation UpdateMaintenanceWindowTask",
+	"ssm-guiconnect":       "StartConnection",
 	"ssm-incidents":        "StartIncident",
 	"states":               "RedriveExecution StartExecution StartSyncExecution",
 })
+
+// givesCredentials are actions that answer with the credentials of another role, or
+// with a way into a machine that has one. They are refused as startsCode is, and
+// for the same reason: what a role may do would no longer be what limits the deploy.
+var givesCredentials = actionNames(map[string]string{
+	"appstream":        "CreateStreamingURL",
+	"cloudwatch":       "AssumeAccessProfile GetSpaceCredentials GetSpaceCredentialsForOrganization",
+	"cognito-identity": "GetCredentialsForIdentity GetOpenIdToken GetOpenIdTokenForDeveloperIdentity",
+	"datazone":         "GetDomainExecutionRoleCredentials GetEnvironmentCredentials",
+	"deadline":         "AssumeFleetRoleForRead AssumeFleetRoleForWorker AssumeQueueRoleForRead AssumeQueueRoleForUser AssumeQueueRoleForWorker",
+	"eks-auth":         "AssumeRoleForPodIdentity",
+	"emr-containers":   "GetManagedEndpointSessionCredentials",
+	"finspace-api":     "GetProgrammaticAccessCredentials",
+	"gamelift":         "GetComputeAccess GetInstanceAccess RequestUploadCredentials",
+	"glue":             "GlueNotebookAuthorize GlueNotebookRefreshCredentials",
+	"iq-permission":    "AssumePermissionRole",
+	"lakeformation":    "GetDataAccess GetTemporaryGlueFunctionCredentials GetTemporaryGluePartitionCredentials GetTemporaryGlueTableCredentials",
+	"lightsail":        "CreateGUISessionAccessDetails DownloadDefaultKeyPair GetInstanceAccessDetails",
+	"opsworks":         "GrantAccess",
+	"ssm":              "GetAccessToken RequestManagedInstanceRoleToken",
+})
+
+// widens are actions that are allowed, and that let someone else do something. The
+// approver sees each in words.
+var widens = []struct{ action, means string }{
+	{"cognito-identity:SetIdentityPoolRoles", "chooses the roles that people who sign in get, or people who do not"},
+	{"kms:CreateGrant", "can let any role or account use a key"},
+	{"kms:PutKeyPolicy", "can let any role or account use a key, or manage it"},
+}
+
+// Widens says what the statement can let others do, in words, for the approver.
+func (s Statement) Widens() []string {
+	var out []string
+	for _, w := range widens {
+		if slices.ContainsFunc(s.Actions, func(a string) bool { return canMatch(a, w.action) }) {
+			out = append(out, w.action+" "+w.means)
+		}
+	}
+	return out
+}
 
 // changesCode are actions that change what runs under such a role. Each is checked
 // on the thing that it changes, so with the project's tags required that is the
@@ -147,10 +189,10 @@ func actionNames(m map[string]string) []string {
 	return names
 }
 
-// startedBy is the actions of startsCode that a pattern fits.
+// startedBy is the actions of startsCode and givesCredentials that a pattern fits.
 func startedBy(pattern string) []string {
 	var out []string
-	for _, a := range startsCode {
+	for _, a := range slices.Concat(startsCode, givesCredentials) {
 		if canMatch(pattern, a) {
 			out = append(out, a)
 		}
@@ -200,6 +242,9 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	if !ok || !servicePattern.MatchString(svc) || !actionPattern.MatchString(name) {
 		return bad(diag.CodePermissionBadStatement, "it is not an IAM action", "write a service, a colon and an action, such as sqs:SendMessage or sqs:*")
 	}
+	if strings.EqualFold(svc+":"+name, "iam:PassRole") {
+		return bad(diag.CodePermissionRefused, "the deploy role can already pass the project's own roles to Lambda, and rdk cannot let it pass a role to another service yet (DD-23)", "remove it; if the module gives a role to another service, deploy that part in another way")
+	}
 	if why := refusedServices[svc]; why != "" {
 		return bad(diag.CodePermissionRefused, fmt.Sprintf("rdk never gives the deploy role %s, whatever the reason: %s", svc, why), "remove it; if the module cannot do without it, deploy that part in another way")
 	}
@@ -215,6 +260,9 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 		}
 		return bad(diag.CodePermissionRefused, "it starts code under another role, which the project's tags do not prevent", "remove it: Terraform makes and changes things, and seldom starts them")
 	}
+	if !wild && has(givesCredentials, action) {
+		return bad(diag.CodePermissionRefused, "it gives the credentials of another role, or a way into a machine that has one", "remove it: Terraform does not need it")
+	}
 	if untagged {
 		if wild {
 			return bad(diag.CodePermissionRefused, "with without_tags, every action must be written in full", "list the actions, so that a person can read what is allowed")
@@ -222,7 +270,7 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 		if has(changesCode, action) {
 			return bad(diag.CodePermissionRefused, "with without_tags it could change code that runs as any role in the account", "remove without_tags, so that it reaches only the project's own things")
 		}
-		if changesTags(name) {
+		if changesTags(name) || has(changesWithTags, action) {
 			return bad(diag.CodePermissionRefused, "with without_tags it could put this project's tags on anyone's resource, and so take it over", "remove without_tags, so that it reaches only the project's own things")
 		}
 	}

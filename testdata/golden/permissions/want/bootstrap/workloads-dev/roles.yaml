@@ -506,7 +506,8 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "25187f55cea4108043813a39928390f300b52956fbcb25e51c77261618d77fcd"
+    Value: "f74a170b73d0298a227b41db814db2b69717f0ea41d76f0d94a7357c21180bc7"
+  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 73a80f64018ac7521292fcb275019c906544371097c4e953a373b0c2e771a136
   # What the statements of Permissions ask for, with a stage opened if one is. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   Permissions1:

@@ -196,14 +196,17 @@ if [ "$job" = plan ] && [ -n "$want_permissions" ]; then
   if ! findings=$(aws accessanalyzer validate-policy --region "$region" --policy-type IDENTITY_POLICY --policy-document "$policy" --output json 2>"$errfile"); then
     notice "AWS could not check the policy that this repository's permissions make: $(<"$errfile")"
   else
+    [ -n "$findings" ] || findings=null
+    findings=$(printf '%s' "$findings" | jq -r '[(.findings // error("no findings"))[] | select(.findingType != "SUGGESTION")] | sort_by(.findingType != "ERROR")[]
+      | .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))') ||
+      die "cannot read what AWS said about the policy that this repository's permissions make: unexpected output from the AWS CLI"
     while IFS= read -r line; do
       case $line in
         ERROR*) die "AWS finds an error in the policy that this repository's permissions make: ${line#ERROR }" ;;
         ?*) warn "AWS on the policy that this repository's permissions make: $line" ;;
         *) ;;
       esac
-    done < <(printf '%s' "$findings" | jq -r '[.findings[]? | select(.findingType != "SUGGESTION")] | sort_by(.findingType != "ERROR")[]
-      | .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))')
+    done <<<"$findings"
   fi
 fi
 
@@ -213,7 +216,10 @@ fi
 settle=360
 if [ "$job" = apply ] && [ -n "$want_permissions" ]; then
   age=$(printf '%s' "$stack_json" | jq -r '.Stacks[0] | (.LastUpdatedTime // .CreationTime // "") | try ((.[0:19] + "Z") | fromdate | now - . | floor) catch ""') || age=
-  if [[ $age =~ ^[0-9]{1,9}$ ]] && [ "$age" -lt "$settle" ]; then
+  if ! [[ $age =~ ^[0-9]{1,10}$ ]]; then
+    notice "cannot tell when the roles stack $stack last changed (the CLI's answer has no time, or one in the future): waiting $settle seconds, in case IAM does not use its permissions yet"
+    sleep "$settle"
+  elif [ "$age" -lt "$settle" ]; then
     notice "the roles stack $stack changed $age seconds ago: waiting $((settle - age)) seconds, as IAM takes some minutes to use its new permissions"
     sleep "$((settle - age))"
   fi

@@ -183,6 +183,7 @@ func TestWhatIsRefused(t *testing.T) {
 		"a reason with a blank":      {item(queue, "without_tags: \"a reason \u3164\u2800 that is long\""), bad, "invisible"},
 		"a reason with escape codes": {item(queue, `without_tags: "a reason \e[31m that is long"`), bad, "control"},
 		"a reason with a secret":     {item(queue, `without_tags: "see {{resolve:secretsmanager:x}} here"`), bad, "secret"},
+		"spaces in a reason":         {item(queue, "without_tags: \"a reason  that is long enough\""), bad, "two spaces"},
 		"a long reason":              {item(queue, "without_tags: "+strings.Repeat("r", 201)), bad, "10 to 200"},
 		"a Sid":                      {item(queue, "Sid: \"a b\""), bad, "letters and digits"},
 
@@ -196,7 +197,10 @@ func TestWhatIsRefused(t *testing.T) {
 		"a secret in an action": {act(`"sqs:{{resolve:ssm:x}}"`), bad, "not an IAM action"},
 		"a placeholder":         {act(`"sqs:${project}"`), ph, "write the action out"},
 		"no actions":            {act("[]"), bad, "empty list"},
-		"IAM":                   {act(`"IAM:PassRole"`), refused, "roles and policies"},
+		"IAM":                   {act(`"IAM:CreateRole"`), refused, "roles and policies"},
+		"passing a role":        {act(`"IAM:passrole"`), refused, "already pass the project's own roles to Lambda"},
+		"another's credentials": {act("eks-auth:AssumeRoleForPodIdentity"), refused, "credentials of another role"},
+		"tags in an update":     {st("cognito-idp:UpdateUserPool", `"*"`, why), refused, "take it over"},
 		"iam among others":      {act(`["sqs:*", "Iam:*"]`), refused, "roles and policies"},
 		"receiving":             {act("SQS:receivemessage"), refused, "DD-24"},
 		"receiving, reason":     {st("sqs:ReceiveMessage", `"*"`, why), refused, "DD-24"},
@@ -226,6 +230,7 @@ func TestWhatIsRefused(t *testing.T) {
 		"a region filled in":   {rsc(`"arn:aws:sqs:${aws:RequestedRegion}:*:x"`), res, "region"},
 		"an account filled in": {rsc(`"arn:aws:sqs:*:${aws:PrincipalAccount}:x"`), res, "account"},
 		"API tags":             {st(`"apigateway:*"`, `"arn:aws:apigateway:*::/tags/*"`, ""), res, "rdk adds"},
+		"spaces in a name":     {rsc(`"arn:aws:sqs:*:*:a  b"`), bad, "two spaces"},
 		"a secret in a name":   {rsc(`"arn:aws:sqs:*:*:{{resolve:ssm:x}}"`), bad, "secret"},
 		"a hidden character":   {rsc("\"arn:aws:sqs:*:*:a\u200bb\""), bad, "invisible"},
 		"another alphabet":     {rsc("\"arn:aws:sqs:*:*:\u0430\""), bad, "does not take"},
@@ -250,6 +255,12 @@ func TestWhatIsRefused(t *testing.T) {
 		"an unknown key":          {con(`{StringEquals: {"aws:RequestRegion": x}}`), cond, "did you mean aws:RequestedRegion"},
 		"no tag name":             {con(`{StringEquals: {"aws:ResourceTag": x}}`), cond, "name of a tag"},
 		"a placeholder in a key":  {con(`{StringEquals: {"aws:ResourceTag/${project}": x}}`), cond, "in a key"},
+		"spaces in a key":         {con(`{StringEquals: {"aws:ResourceTag/a  b": x}}`), bad, "two spaces"},
+		"spaces in a value":       {con(`{StringEquals: {"aws:ResourceTag/a": "x      = Sqs2d5ea5c1"}}`), bad, "two spaces"},
+		"a key with a value":      {con(`{StringEquals: {"sns:Endpoint = arn:aws:sqs:*:*:x": y}}`), cond, "not a condition key"},
+		"a key with a quote":      {con(`{StringEquals: {'aws:ResourceTag/a" = "b': y}}`), cond, "not a condition key"},
+		"an empty value":          {con(`{StringEquals: {"aws:ResourceTag/a": ""}}`), cond, "it is empty"},
+		"an empty value of many":  {con(`{StringLike: {"aws:ResourceTag/a": [x, ""]}}`), cond, "it is empty"},
 		"a secret in a key":       {con(`{StringEquals: {"aws:ResourceTag/{{resolve:ssm:x}}": x}}`), bad, "secret"},
 		"a secret in a value":     {con(`{StringEquals: {"aws:ResourceTag/a": "{{resolve:ssm:x}}"}}`), bad, "secret"},
 		"a key twice":             {con(`{StringEquals: {"aws:ResourceTag/a": x, "AWS:resourcetag/A": y}}`), cond, "one key"},
@@ -304,6 +315,21 @@ func TestEveryRefusal(t *testing.T) {
 			t.Errorf("%s is not refused", a)
 		}
 	}
+	for _, a := range givesCredentials {
+		if !refused(a, "") || !refused(strings.ToUpper(a), why) || has(startsCode, a) {
+			t.Errorf("%s is not refused, or is in two lists", a)
+		}
+	}
+	for _, a := range changesWithTags {
+		if !refused(a, why) || refusedServices[service(a)] != "" {
+			t.Errorf("%s must be refused with a reason, and its service must not be", a)
+		}
+	}
+	for _, a := range []string{"cognito-idp:UpdateUserPool", "codebuild:UpdateReportGroup", "codebuild:UpdateFleet", "mobiletargeting:UpdateSegment", "events:PutRule", "cloudwatch:PutMetricAlarm"} {
+		if !has(changesWithTags, a) {
+			t.Errorf("%s is not in the table", a)
+		}
+	}
 	for _, a := range changesCode {
 		if refused(a, "") || !refused(a, why) || !refused(strings.ToLower(a), why) {
 			t.Errorf("%s must be refused with a reason, and only then", a)
@@ -327,7 +353,7 @@ func TestEveryRefusal(t *testing.T) {
 // A wildcard that includes an action that starts code is allowed, and that action
 // is denied: whatever the wildcard.
 func TestAWildcardCannotStartCode(t *testing.T) {
-	for _, a := range startsCode {
+	for _, a := range slices.Concat(startsCode, givesCredentials) {
 		svc, name, _ := strings.Cut(a, ":")
 		for _, pattern := range []string{"*", name[:3] + "*", "*" + strings.ToUpper(name[2:]), "?" + name[1:]} {
 			out := build(t, "Effect: Allow\nAction: \""+svc+":"+pattern+"\"\nResource: \"*\"").Statements()
@@ -376,6 +402,37 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 	g := build(t, "Effect: Allow\nAction: \"sqs:*\"\nResource: [\"arn:aws:sqs:*:*:${prefix}-*\", \"arn:aws:sqs:*:*:x\"]").Grants[0]
 	if g.Limit != Tags || !g.Reaches() {
 		t.Errorf("one resource hides another: %v", g.Limit)
+	}
+}
+
+// The approver is told of each condition that may hold when its author thinks it
+// does not, and of no other.
+func TestWeakness(t *testing.T) {
+	for _, c := range []struct{ condition, want string }{
+		{`{StringLikeIfExists: {"sns:Endpont": "arn:aws:sqs:*:*:x"}}`, "MAY LIMIT NOTHING"},
+		{`{StringNotEquals: {"sns:Protocol": sqs}}`, "MAY LIMIT NOTHING"},
+		{`{NotIpAddress: {"aws:SourceIp": 10.0.0.0/8}}`, "MAY LIMIT NOTHING"},
+		{`{"ForAllValues:StringEquals": {"aws:TagKeys": [a, b]}}`, "MAY LIMIT NOTHING"},
+		{`{"Null": {"sns:Protocol": true}}`, "MAY LIMIT NOTHING"},
+		{`{"Null": {"sns:Protocol": [true, false]}}`, "LIMITS NOTHING"},
+		{`{StringLike: {"sns:Protocol": "*"}}`, "LIMITS ALMOST NOTHING"},
+		{`{"ForAnyValue:StringLike": {"sns:Protocol": [x, "?*"]}}`, "LIMITS ALMOST NOTHING"},
+		{`{ArnLike: {"aws:SourceArn": "arn:*:*:*:*:*"}}`, "LIMITS ALMOST NOTHING"},
+		{`{IpAddress: {"aws:SourceIp": 0.0.0.0/0}}`, "LIMITS ALMOST NOTHING"},
+		{`{StringLikeIfExists: {"sns:Protocol": "**"}}`, "LIMITS NOTHING"},
+		{`{StringEquals: {"sns:Protocol": sqs}}`, ""},
+		{`{StringEquals: {"sns:Protocol": "*"}}`, ""}, // a star is itself here
+		{`{StringLike: {"sns:Protocol": "?"}}`, ""},
+		{`{StringNotLike: {"aws:PrincipalArn": "*"}}`, ""}, // never holds
+		{`{"Null": {"sns:Protocol": false}}`, ""},
+		{`{StringNotEquals: {"aws:RequestedRegion": x}}`, ""}, // always sent
+		{`{StringEqualsIfExists: {"AWS:requestedregion": x}}`, ""},
+	} {
+		op := good(t, item("Effect: Allow", "Action: sns:Subscribe", `Resource: "*"`+why, "Condition: "+c.condition))[0].Condition[0]
+		got := op.Weakness(op.Keys[0])
+		if c.want == "" && got != "" || !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.condition, got, c.want)
+		}
 	}
 }
 

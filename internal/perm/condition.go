@@ -76,6 +76,45 @@ func matchesMissing(op Operator) bool {
 	return strings.HasPrefix(op.Name, forAll) || strings.HasSuffix(op.Name, ifExists) || strings.Contains(b, "Not")
 }
 
+// fitsAll says whether an operator holds with a value whatever the key has.
+func fitsAll(op, value string) bool {
+	b := base(op)
+	if strings.Contains(b, "Not") {
+		return false
+	}
+	wild := func(s string) bool { return s != "" && strings.Trim(s, "*?") == "" && strings.Contains(s, "*") }
+	switch operators[b] {
+	case text:
+		return b == "StringLike" && wild(value)
+	case arn:
+		p := splitARN(value)
+		return len(p) == 6 && !slices.ContainsFunc(p[1:], func(s string) bool { return !wild(s) })
+	case address:
+		return strings.HasSuffix(value, "/0")
+	}
+	return false
+}
+
+// Weakness says in words, for the approver, how a condition on a key may limit
+// nothing. It is empty if it limits. The key is not in the words: the author wrote it.
+func (op Operator) Weakness(k Key) string {
+	missing := matchesMissing(op) && !alwaysPresent[strings.ToLower(k.Name)]
+	all := slices.IndexFunc(k.Values, func(v string) bool { return fitsAll(op.Name, v) })
+	switch {
+	case all >= 0 && missing:
+		return "LIMITS NOTHING: every value fits, and a call without the key is allowed too"
+	case all >= 0:
+		return "LIMITS ALMOST NOTHING: every value fits, so a call only needs to have the key"
+	case missing && op.Name == "Null" && slices.Contains(k.Values, "false"):
+		return "LIMITS NOTHING: it holds with the key and without it"
+	case missing && op.Name == "Null":
+		return "MAY LIMIT NOTHING: it holds for every call without the key, so for all of them if the key is mistyped or never sent"
+	case missing:
+		return "MAY LIMIT NOTHING: a call without the key is allowed too, so all of them are if the key is mistyped or never sent"
+	}
+	return ""
+}
+
 // globalKeys is AWS's own condition keys, which every service may send. Those
 // that end in a slash are followed by the name of a tag. An unknown one is an
 // error, as under an operator that matches a missing key it would limit nothing.
@@ -100,8 +139,9 @@ var alwaysPresent = lowerSet("aws:RequestedRegion", "aws:CurrentTime", "aws:Epoc
 
 var (
 	// A key is what is before the first colon (a service, or a sign-in provider's
-	// address) and the rest, which can hold the name of a tag.
-	keyPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+:.+$`)
+	// address) and the rest, which can end in the name of a tag,
+	// after a slash. Only there may it have a space or an equals sign, as a tag may.
+	keyPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+:[A-Za-z0-9._:-]+(/[\p{L}\p{N} _.:/=+@-]*)?$`)
 	// rdkTag is the name of one of rdk's own tags in a key, whatever service's.
 	rdkTag = regexp.MustCompile(`(?i)/\s*rdk:`)
 )
@@ -260,6 +300,9 @@ func (c *checker) value(at, op string, v Node) bool {
 	default:
 		return bad("it must be one value or a list of them", "put it in quotes if it is what you mean")
 	}
+	if v.Text == "" {
+		return bad("it is empty", "write the value, or remove the key")
+	}
 	fam := operators[base(op)]
 	if !c.textOK(at, v.Text) || !c.placeholdersOK(at, v.Text, fam == text || fam == arn) {
 		return false
@@ -284,8 +327,8 @@ func (c *checker) value(at, op string, v Node) bool {
 	if !ok {
 		return bad(base(op)+" needs "+want, "write "+want)
 	}
-	if strings.HasSuffix(base(op), "Like") && !strings.Contains(op, "Not") && strings.Trim(v.Text, "*") == "" && v.Text != "" {
-		c.add(diag.CodePermissionNoLimit, at, at+" has the value *, which every value fits: it limits nothing but that the key is there", "write what it must be like, or remove the key")
+	if fitsAll(op, v.Text) {
+		c.add(diag.CodePermissionNoLimit, at, at+" has the value "+v.Text+", which every value fits: it limits nothing but that the key is there", "write what it must be like, or remove the key")
 	}
 	return true
 }

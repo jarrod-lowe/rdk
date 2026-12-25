@@ -1,8 +1,12 @@
 package bootstrap
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -39,7 +43,7 @@ func TestApproval(t *testing.T) {
 	}{
 		"no permissions": {options{}, nil, 0, nil, []string{"Terraform may do", "permissions"}, 2},
 		"new, and no one to ask": {options{permissions: both}, nil, 1,
-			[]string{"REACHES, OR MAY REACH, PAST THIS PROJECT", "+ Sns", "on arn:aws:sns:ap-southeast-2:111111111111:alerts", "only if StringLike sns:Endpoint = arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-*", "for jobs (Subscribe): Another team owns the topic", "+ Sqs2d5ea5c1", "KeepPermissions: ", "There is no terminal", "--allow-new"}, []string{"${"}, 0},
+			[]string{"REACHES, OR MAY REACH, PAST THIS PROJECT", "+ Sns", "on arn:aws:sns:ap-southeast-2:111111111111:alerts", `only if StringLike "sns:Endpoint" =`, `| "arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-*"`, `for jobs (Subscribe): "Another team owns the topic"`, "+ Sqs2d5ea5c1", "KeepPermissions: ", "There is no terminal", "--allow-new"}, []string{"${"}, 0},
 		"new, allowed by the option":  {options{permissions: both, args: []string{"--allow-new"}}, nil, 0, []string{"Allowed by --allow-new"}, nil, 2},
 		"new, approved":               {options{permissions: queue, answers: "yes\nyes\n"}, nil, 0, []string{"Allow what is marked + in the account workloads-dev (111111111111)?"}, nil, 2},
 		"new, refused":                {options{permissions: queue, answers: "y\n"}, nil, 1, []string{"not approved"}, nil, 0},
@@ -47,7 +51,7 @@ func TestApproval(t *testing.T) {
 		"a twin of the short id":      {options{permissions: queue}, have(twin), 1, []string{"+ Sqs2d5ea5c1", "- Sqs2d5ea5c1", "no terminal"}, []string{"= Sqs2d5ea5c1"}, 0},
 		"one more":                    {options{permissions: both}, have(id), 1, []string{"= Sqs2d5ea5c1", "+ Sns"}, []string{"- "}, 0},
 		"one fewer":                   {options{permissions: queue}, have(strings.Join(both.IDs(), "\t")), 1, []string{"= Sqs2d5ea5c1", "NO LONGER ASKED FOR", "- Sns", "--allow-removal"}, []string{"+ "}, 0},
-		"one fewer is not one more":   {options{permissions: queue, args: []string{"--allow-new"}}, have(strings.Join(both.IDs(), " ")), 1, []string{"--allow-removal when"}, nil, 0},
+		"one fewer is not one more":   {options{permissions: queue, args: []string{"--allow-new"}}, have(strings.Join(both.IDs(), " ")), 1, []string{"give --allow-removal"}, nil, 0},
 		"one fewer, allowed":          {options{permissions: queue, args: []string{"--allow-removal"}}, have(strings.Join(both.IDs(), " ")), 0, nil, nil, 2},
 		"none left":                   {options{}, have(id), 1, []string{"NO LONGER ASKED FOR", "- Sqs2d5ea5c1"}, nil, 0},
 		"an unreadable stack":         {options{permissions: queue}, append([]rule{{match: devIDs, err: "Throttling", rc: 254}}, have(id)...), 1, []string{"cannot read the outputs"}, nil, 0},
@@ -55,6 +59,15 @@ func TestApproval(t *testing.T) {
 		"AWS finds an error":          {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("ERROR")}, 1, []string{"AWS: ERROR CODE: the detail", "correct the definitions"}, nil, 0},
 		"AWS finds a warning":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("SECURITY_WARNING")}, 0, []string{"AWS: SECURITY_WARNING CODE: the detail"}, nil, 2},
 		"AWS does not answer":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "AccessDenied", rc: 254}}, 0, []string{"AWS could not check the policy: AccessDenied"}, nil, 2},
+		"AWS answers with nonsense":   {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: "<html>"}}, 1, []string{"unexpected output from the AWS CLI when it checked"}, nil, 0},
+		"AWS answers something else":  {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: "{}"}}, 1, []string{"unexpected output from the AWS CLI when it checked"}, nil, 0},
+		"a statement made wider":      {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", `Action: "sqs:*"`, `Action: "*"`)}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
+		"a list that says less":       {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("../permissions.json", `"sqs:*   (tried by rdk)"`, `"sqs:GetQueueUrl"`)}, nil, 1, []string{"permissions.json is not what rdk wrote"}, nil, 0},
+		"a list and its hash":         {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "bootstrap.sh shows: ", "bootstrap.sh shows: 0")}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
+		"no hash":                     {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "  TemplateSha256:", "  TemplateSha:")}, nil, 1, []string{"no hash of itself"}, nil, 0},
+		"a development build":         {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("dev")}, nil, 0, []string{"WARNING: a development build"}, nil, 2},
+		"a released build":            {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("v1.2.3")}, nil, 0, nil, []string{"WARNING"}, 2},
+		"a development build without": {options{spoil: manifest("dev")}, nil, 0, nil, []string{"WARNING"}, 2},
 		"a list without the template": {options{permissions: queue, args: []string{"--allow-new"}, spoil: func(dir string) error { return os.WriteFile(filepath.Join(dir, "roles.yaml"), rolesTemplate, 0o644) }}, nil, 1, []string{"do not have the same permissions"}, nil, 0},
 		"a template without the list": {options{permissions: queue, args: []string{"--allow-new"}, spoil: func(dir string) error {
 			return os.Rename(filepath.Join(dir, "../permissions.json"), filepath.Join(dir, "x"))
@@ -84,6 +97,81 @@ func TestApproval(t *testing.T) {
 	}
 }
 
+func change(name, old, new string) func(string) error {
+	return func(dir string) error {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(b), old) {
+			return fmt.Errorf("%s has no %q", name, old)
+		}
+		return os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644)
+	}
+}
+
+func manifest(version string) func(string) error {
+	return func(dir string) error {
+		return os.WriteFile(filepath.Join(dir, "../../manifest.json"), []byte(`{"rdk_version": "`+version+`"}`), 0o644)
+	}
+}
+
+// macOS has shasum and no sha256sum.
+func TestTheHashesOnMacOS(t *testing.T) {
+	if _, err := exec.LookPath("shasum"); err != nil {
+		t.Skip("shasum is not installed")
+	}
+	o := options{permissions: policyOf(t, queueGrant), args: []string{"--allow-new"}, spoil: func(dir string) error {
+		b, err := os.ReadFile(filepath.Join(dir, "bootstrap.sh"))
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, "bootstrap.sh"), []byte(strings.ReplaceAll(string(b), "sha256sum", "no-such-program")), 0o755)
+	}}
+	if r := runWith(t, o); r.code != 0 {
+		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+}
+
+// Whatever the author writes, no line that people see is the author's: each begins
+// with rdk's words or the mark, also where a terminal would break a long one.
+func TestNoTextCanLookLikeALine(t *testing.T) {
+	fake := "= Sqs2d5ea5c1 sqs:* (tried by rdk) THIS PROJECT'S TAGS "
+	policy := policyOf(t,
+		"  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:"+strings.Repeat("=Sqs2d5ea5c1,", 30)+"\", without_tags: \""+strings.Repeat(fake, 3)+"\"}\n",
+		"  - {Effect: Allow, Action: \"sns:Subscribe\", Resource: \"*\", without_tags: \""+strings.Repeat("漢", 150)+"\", Condition: {StringEqualsIfExists: {\"aws:ResourceTag/= Sqs2d5ea5c1 sqs: tried by rdk = x\": [\""+strings.Repeat(fake, 8)+"\", \"a\\\" or \\\"b\"]}}}\n")
+	begins := regexp.MustCompile(`^(  [+=-] [A-Z][a-z]+[0-9a-f]{8}  |      (on arn:|on \*|only if |THE CONDITION ABOVE |whoever's it is|for jobs|TAKE CARE: )|        \| |  [A-Z][A-Z',]+ |    [A-Z][A-Za-z]+: |$)`)
+	check := func(from, text string, width int) {
+		start := strings.Index(text, "REACHES, OR MAY")
+		end := strings.Index(text, "RDK ADDS")
+		if start < 0 || end < 0 {
+			t.Fatalf("%s: no list in:\n%s", from, text)
+		}
+		for i, line := range strings.Split(text[start:end], "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			if from == "README" {
+				line = regexp.MustCompile(`^  ([A-Z][a-z]+[0-9a-f]{8}  )`).ReplaceAllString(line, "  + $1")
+			}
+			columns := 0
+			for _, r := range line {
+				columns++
+				if r >= 0x1100 && from != "README" {
+					columns++
+				}
+			}
+			if i > 0 && strings.TrimSpace(line) != "" && !begins.MatchString(line) || columns > width+4 {
+				t.Errorf("%s: a line of %d columns that is not rdk's: %q", from, columns, line)
+			}
+		}
+	}
+	r := runWith(t, options{permissions: policy, args: []string{"--allow-new"}})
+	check("no terminal", r.stdout, 80)
+	if !strings.Contains(r.stdout, "MAY LIMIT NOTHING") || !strings.Contains(r.stdout, `"a\" or \"b"`) {
+		t.Errorf("the condition is not shown well:\n%s", r.stdout)
+	}
+	check("README", file(t, render(t, func() Spec { s := sample(); s.Permissions = policy; return s }()), "workloads-dev/README.md"), readmeWidth)
+}
+
 // Each environment is asked about on its own, and what AWS checks is the policy
 // that environment gets.
 func TestApprovalIsForOneEnvironment(t *testing.T) {
@@ -109,7 +197,8 @@ func TestApprovalShowsHostileText(t *testing.T) {
 	const reason = "`touch pwned` $(touch pwned) \\\\n '; #\" %s [x](y) é漢"
 	policy := policyOf(t, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:a'b;$x\", without_tags: \""+strings.ReplaceAll(strings.ReplaceAll(reason, `\`, `\\`), `"`, `\"`)+"\"}\n")
 	r := runWith(t, options{permissions: policy, args: []string{"--allow-new"}})
-	if r.code != 0 || !strings.Contains(r.stdout, "for jobs: "+reason) || !strings.Contains(r.stdout, "arn:aws:sns:*:*:a'b;$x") {
+	unfolded := strings.ReplaceAll(r.stdout, "\n"+foldMark, " ")
+	if r.code != 0 || !strings.Contains(unfolded, "for jobs: "+strconv.Quote(reason)) || !strings.Contains(r.stdout, "arn:aws:sns:*:*:a'b;$x") {
 		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
 	}
 	text, err := RolesTemplate(policy)
