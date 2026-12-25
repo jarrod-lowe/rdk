@@ -1498,8 +1498,12 @@ other resources, and rdk writes everything that follows from that. The seven par
 2. **What a module needs beyond the deploy role is declared in its definition**, goes into
    that repository's own roles template, and is approved by an administrator who runs the
    bootstrap. The pipeline cannot grant it. (Not built.)
+   It is written as IAM policy statements, `Condition` included. Only `Allow` is taken. rdk adds
+   the project's two tags to each, so a condition can narrow it and never loosen it. Six
+   placeholders (`${prefix}` and others) stand for what differs between environments. That is an
+   exception to DD-12 and philosophy rule 9, for these statements only.
 3. **A permission that cannot be limited to the project's tags is allowed**, with a written
-   reason that the bootstrap shows. (Not built.)
+   reason (`without_tags`, the one key that is not IAM's) that the bootstrap shows. (Not built.)
 4. **Services that need a role passed to them are left out for now.**
 5. **Only the AWS provider for now**, at the version rdk pins.
 6. **A trigger is declared by its source.** The schedule or API names the function, and rdk

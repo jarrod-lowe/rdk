@@ -176,6 +176,8 @@ profiles. The `config` file has none.
 - What to draw for a reference with no connection, and for a raw module's inside, which
   rdk cannot see.
 - One diagram, or several, once there are many resources.
+- How to say a condition in words. `StringEquals aws:RequestedRegion = ap-southeast-2` can be shown
+  as it is; a sentence for the common ones would read better.
 
 ## IAM unit tests
 
@@ -195,6 +197,12 @@ simulator, as can a read-only administrator profile. It applies a boundary, atta
 supplied, and agreed with AWS wherever both were tried. It does not find a resource's tags, so
 a test must supply them, and nearly everything rdk allows depends on tags. A service's call,
 such as EventBridge invoking a function, has to be tested in another way.
+
+**Conditions.** `permissions` and `access` are IAM statements that may have any condition. The
+simulator must be given a value for each key in one, or it answers "refused" for the wrong
+reason. So a test takes the keys from the graph, tries each met, not met and missing, and says
+"not tested" where it cannot make a value. rdk's own evaluator knows a few operators only, and
+would need them all.
 
 **Open questions.**
 

@@ -3,7 +3,9 @@
 **Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23.
 Pull request 1 is built and merged; see *What pull request 1 has*. **Section 3 is the design
 of pull request 2, and waits for the user's review**, with one question in *Still to decide*.
-Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*.
+Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*. The form
+of `permissions`, IAM's own with conditions, is the user's decision; the details of it are not
+yet reviewed.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -67,15 +69,18 @@ outputs:
 access:
   consume:
     description: Take jobs from the queue
-    actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
-    resources: [queue_arn]
+    statements:
+      - Effect: Allow
+        Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+        Resource: "${outputs.queue_arn}"
 connections:
   worker:
     - profile: poll
       access: consume
 permissions:
-  - actions: ["sqs:*"]
-    names: ["*"]
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"
 ```
 
 | Field | Required | Meaning |
@@ -120,11 +125,11 @@ feeds, reads or writes the other resource, use a connection. A reference without
 one is allowed. It is listed in the README, and later drawn, as "uses a value of,
 purpose not declared" (decision 7).
 
-**DD-12 needs one correction.** It says cycle detection must include references.
-The queue example needs both directions (the mapping in `jobs` needs the function,
-and the function's role policy needs the queue) and it is correct: Terraform orders single outputs and
-resources, not modules. rdk cannot see inside the module, so it cannot tell a real
-cycle from this one. Terraform can, and reports it at `validate`.
+**DD-12 needs one correction.** It says cycle detection must include references. The queue example
+needs both directions (the mapping in `jobs` needs the function, and the function's role policy
+needs the queue) and it is correct: Terraform orders single outputs and resources, not modules.
+rdk cannot see inside the module, so it cannot tell a real cycle from this one. Terraform can, and
+reports it at `validate`.
 
 ### Values per environment
 
@@ -304,12 +309,22 @@ Each entry of `access` is a profile that a Lambda or another raw module may ask 
 | Field | Meaning |
 |---|---|
 | `description` | Required. What the access is for |
-| `actions` | IAM actions, each naming its service. `sqs:*` is refused here: a role that runs code should be narrow |
-| `resources` | Declared outputs that hold ARNs. `bucket_arn/*` adds a fixed ending |
+| `statements` | IAM statements, in the form of section 3 with `Condition` and `without_tags`, and the differences below |
 | `values` | Declared outputs to pass. A Lambda gets `queue_url` as `JOBS_QUEUE_URL`; a module gets `var.jobs.queue_url` |
-| `without_tags` | As in section 3 |
 
-`actions` and `resources` go together, and may both be left out. The profile then only
+What differs from `permissions`:
+
+- **`Resource` begins with one of the module's declared outputs:** `"${outputs.queue_arn}"`, or
+  `"${outputs.bucket_arn}/*"` with a fixed ending. An ARN written by hand is refused. The dot keeps
+  this apart from the six placeholders and from IAM's variables. It is allowed only in `access`.
+- **No wildcard in `Action`.** A role that runs code should be narrow.
+- **`Condition` is written into the function's role as it is**, beside the exact ARN. rdk adds no
+  tags there. It adds them in the boundary, and copies the condition there too (section 3).
+- In the generated Terraform, IAM's `${aws:...}` is escaped as `$${aws:...}`. The Lambda module's
+  `policy_statements` has no place for conditions today and gets one, optional, so existing
+  functions do not change.
+
+`statements` may be left out. The profile then only
 passes values, and says that a use exists which IAM does not control, such as calling
 a public address.
 
@@ -389,38 +404,93 @@ no other service: no rule, API, queue, topic, table or alarm.
 
 ### What the user writes
 
-| Field | Meaning |
+`permissions` is a list of IAM policy statements, in IAM's own spelling (the user's decision,
+2026-12-25). What can be written in IAM as a string or a list can be here too. One key is not
+IAM's: `without_tags`.
+
+| Key | Meaning |
 |---|---|
-| `actions` | IAM actions, all of one service: `sqs:*`, `sqs:Get*`, or `sqs:SendMessage` |
-| `names` | Resources the module names. What comes before the final `*` is kept, and the `*` stands for this environment's names: `rule/*` becomes `rule/acme-dev-*` |
-| `ids` | Resources that AWS names, used as written: `/apis/*` |
-| `without_tags` | A reason, in words. Without it, both of the project's tags are required on the resource |
+| `Effect` | `Allow`. Required, as in IAM |
+| `Action` | IAM actions: `sqs:*`, `sqs:Get*`, `[sqs:SendMessage, sns:Publish]` |
+| `Resource` | ARNs, or `"*"` |
+| `Condition` | Optional. IAM's own, with every operator |
+| `Sid` | Optional. A label: rdk shows it to the approver, and writes an id of its own in the policy |
+| `without_tags` | A reason, in words. **Without it, rdk adds both of the project's tags to `Condition`** |
 
-Each entry has `actions`, and `names` or `ids` but not both. The user never writes an ARN, an
-account number or `${...}` (rule 9). The default is the safe form, and the unsafe one has to
-say why.
+These get a clear error, each with what to do instead:
 
-| Entry | What it is limited to |
+| Written | Error says |
 |---|---|
-| `names`, no reason | The environment's names **and** both tags |
-| `ids`, no reason | Both tags |
-| `names`, with a reason | The environment's names only. `acme-dev-*` also fits a project called `acme-dev` |
-| `ids`, with a reason | Nothing but the ids. **It can reach other projects in the account** |
+| `Effect: Deny` | One deny applies to every module and to rdk's own work. Make the `Allow` narrower |
+| `NotAction`, `NotResource` | They allow what no one listed, new AWS services included. List what is needed |
+| `Principal`, `NotPrincipal` | They belong in a policy on a resource. This one is on the deploy role |
+| `Version`, `Statement`, or a mapping in place of the list | Give only the list of statements |
+| `action`, or any other key | The nearest right spelling |
 
-**An entry is for the environment, not for the module.** The deploy role runs all the
+**A statement is for the environment, not for the module.** The deploy role runs all the
 Terraform and the hooks, so what `jobs` declares, `nightly` can use.
+
+#### Placeholders
+
+An ARN and a condition may hold these. The bootstrap stack fills them in for each environment.
+
+| Placeholder | Example | Why it is needed |
+|---|---|---|
+| `${prefix}` | `acme-dev` | This environment's names |
+| `${project}`, `${environment}` | `acme`, `dev` | Conditions on tags, and names that are paths |
+| `${account}`, `${region}` | of the environment | Definitions hold no account number (DD-19), and environments differ in both |
+| `${partition}` | `aws`, `aws-cn` | A project in China or GovCloud. Others write `arn:aws:` |
+
+- **They cannot be confused with IAM's own variables.** Those always have a colon
+  (`${aws:PrincipalTag/team}`) or are one of `${*}`, `${?}` and `${$}`. rdk passes them on as
+  written. In a `Condition` IAM takes them only with the string and ARN operators, so anywhere
+  else is an error.
+- **Any other `${...}` is an error** that lists the six, `${Prefix}` and `$${prefix}` included.
+  None is allowed in `Action`.
+- **After `${prefix}` must come `-`, `/`, `:` or the end.** `${prefix}*` also fits
+  `acme-development-...`, so it is an error.
+- A name written out, such as `acme-dev-*`, is a warning: it means the same thing in production.
+- `arn:aws:` with a deployment in another partition is an error that names the deployment.
+- In the template, CloudFormation reads `${...}` too. So rdk writes IAM's as `${!aws:...}`,
+  which CloudFormation turns back.
+
+This is an exception to philosophy rule 9 and DD-12, which keep `${...}` out of definitions. It is
+narrow: only in these statements, only six names, and each *names* a value. Nothing is computed.
+IAM's language has variables of the same form, so another form would look less like IAM.
+Rule 9 also says that no feature may need `${...}`. Its text is changed when this is built.
+
+#### What limits a statement
+
+rdk works this out from the ARN, not from a setting. A statement with several resources has the
+limit of its weakest.
+
+| Limit | When | The approver sees |
+|---|---|---|
+| Names and tags | No reason, and the resource part starts with `${prefix}`, or has it after a fixed beginning that ends in `/` or `:` | "this project's tags and names" |
+| Tags | No reason, any other resource: `/apis/*`, `key/*`, `"*"` | "this project's tags" |
+| Names | A reason, and a resource as in the first row, with no wildcard as its region or account | "names that fit, whoever owns them" |
+| None | A reason, and anything else | "**reaches past this project**" |
+
+- `Resource: "*"` without a reason is allowed. The tags still hold it, exactly as they hold
+  `/apis/*`. An action that has no resource in AWS then never matches, and needs a reason.
+- A wildcard in the region or account matters in the third row because IAM lets a `*` at the end
+  of a part of an ARN match past the colon. With the tags required it does no harm.
+- An ARN must have six parts, a known partition or `${partition}`, and a service without
+  wildcards. If its service is none of the actions', that is a warning. It is right for a few,
+  such as a web firewall on an API, and otherwise a mistake.
 
 #### A queue
 
 ```yaml
 permissions:
-  - actions: ["sqs:*"]
-    names: ["*"]
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"
 ```
 
 ```json
 {
-  "Sid": "Sqs5dc5faf2",
+  "Sid": "Sqs2d5ea5c1",
   "Effect": "Allow",
   "Action": "sqs:*",
   "Resource": "arn:aws:sqs:*:*:acme-dev-*",
@@ -441,13 +511,14 @@ allow that yet.
 
 ```yaml
 permissions:
-  - actions: ["events:*"]
-    names: ["rule/*"]
+  - Effect: Allow
+    Action: "events:*"
+    Resource: "arn:aws:events:*:*:rule/${prefix}-*"
 ```
 
 ```json
 {
-  "Sid": "Events407853cf",
+  "Sid": "Events83f6668c",
   "Effect": "Allow",
   "Action": "events:*",
   "Resource": "arn:aws:events:*:*:rule/acme-dev-*",
@@ -464,17 +535,20 @@ permissions:
 
 ```yaml
 permissions:
-  - actions: ["apigateway:*"]
-    ids: ["/apis", "/apis/*"]
+  - Effect: Allow
+    Action: "apigateway:*"
+    Resource:
+      - "arn:aws:apigateway:*::/apis"
+      - "arn:aws:apigateway:*::/apis/*"
 ```
 
 ```json
 [
   {
-    "Sid": "Apigateway29e359f7",
+    "Sid": "Apigatewayc7a8c175",
     "Effect": "Allow",
     "Action": "apigateway:*",
-    "Resource": ["arn:aws:apigateway:*:*:/apis", "arn:aws:apigateway:*:*:/apis/*"],
+    "Resource": ["arn:aws:apigateway:*::/apis", "arn:aws:apigateway:*::/apis/*"],
     "Condition": {
       "StringEquals": {
         "aws:ResourceTag/rdk:project": "acme",
@@ -498,40 +572,55 @@ permissions:
 ]
 ```
 
-rdk adds the last two. The user writes neither.
+An API's ARN has no account, so its place is empty (`*::`). The Sandbox tests used `*:*:`, which
+works as well; the shorter form was not tried. rdk adds the last two statements. The user writes
+neither.
 
-- **`ApiTags`: is it safe with no condition?** Yes, as measured. API Gateway checks a change of
+- **`ApiTags`** comes when a statement allows changes to an API. **Is it safe with no condition?**
+  Yes, as measured. API Gateway checks a change of
   tags twice: on `/tags/...` and, as `PATCH`, on the API or stage itself. The second is held to
   the project's tags. Tagging, changing and untagging were refused on the APIs and stages of
   another project, of another environment and of no one, and on a REST API, an API key and a
   client certificate. With a condition here, later changes to the project's own API failed.
-  An entry that names `/tags/*` is refused, with "rdk adds this".
+  A resource that starts with `/tags` is refused, with "rdk adds this".
 - **`NoTaggedStages`** closes the hole in example B: a stage created with tags is judged by its
-  own and not by its API's. The provider tags every stage, so a module cannot make one either. It uses
-  *quick create*, where AWS makes the `$default` stage with the API.
+  own and not by its API's. The provider tags every stage, so a module cannot make one either. It
+  uses *quick create*, where AWS makes the `$default` stage with the API. The denial comes with
+  any statement, tagged or not, whose `Action` can match `apigateway:POST` and whose `Resource`
+  can match a stage's: `"*"`, `apigateway:P*` and `APIGATEWAY:post` do.
+- **The user's `Condition` goes into neither.** In a denial it would *loosen*, by denying less.
+  In `ApiTags` it would break changes of tags, and it is not needed: the second check is made
+  against the user's own statement, with its condition.
 
 **To open stages**, for a module that needs throttling, logs, several stages or a WebSocket API
 (quick create is for HTTP APIs only):
 
 ```yaml
 permissions:
-  - actions: ["apigateway:*"]
-    ids: ["/apis", "/apis/*"]
-  - actions: ["apigateway:POST"]
-    ids: ["/apis/*/stages"]
+  - Effect: Allow
+    Action: "apigateway:*"
+    Resource:
+      - "arn:aws:apigateway:*::/apis"
+      - "arn:aws:apigateway:*::/apis/*"
+  - Effect: Allow
+    Action: "apigateway:POST"
+    Resource: "arn:aws:apigateway:*::/apis/*/stages"
     without_tags: The API needs its own throttling, so the module makes the stage
 ```
 
-This removes `NoTaggedStages` and adds no statement, since the first entry allows the creation
-already. The other two statements stay as they are.
+This removes `NoTaggedStages` and adds no statement, since the first one allows the creation
+already. The other two stay as they are.
 
-- The entry must be exactly that action and that one id, beside a tagged entry in the same
-  definition that reaches `/apis/*`. Anything else that names the id is an error, and a
-  reason on a wider entry does not open stages.
+- The second statement must have exactly that action and that one resource (the region may be `*`
+  or `${region}`, and the account empty or `*`), beside a tagged one in the same definition that
+  reaches `/apis/*`. Any other statement that spells out a path ending in `/stages` is an error. A
+  reason on a wider one does not open stages.
+- **It may have no `Condition`.** It lifts a denial and does not grant, so rdk could not keep to
+  one. That is an error, not something ignored.
 - **It opens stages for the whole environment**, in every module, until the last definition
   that asks for it is removed. The deploy role can then add a stage to any HTTP API in the
   account, and so publish what its owner had not. An account with one project loses nothing.
-- REST APIs (`/restapis`) may have the same hole. It has not been tried, so an entry that
+- REST APIs (`/restapis`) may have the same hole. It has not been tried, so a statement that
   reaches them gets the same denial for `/restapis/*/stages`, with an opening of its own. If the
   live test finds no hole, the denial for them is dropped.
 
@@ -541,13 +630,14 @@ Example B has the module for each form.
 
 ```yaml
 permissions:
-  - actions:
+  - Effect: Allow
+    Action:
       - logs:CreateLogDelivery
       - logs:GetLogDelivery
       - logs:UpdateLogDelivery
       - logs:DeleteLogDelivery
       - logs:ListLogDeliveries
-    ids: ["*"]
+    Resource: "*"
     without_tags: Access logs of the API. AWS has no resource to name for log delivery
 ```
 
@@ -555,24 +645,267 @@ permissions:
 here. What reaches past the project is then a list that a person can read, and that a new
 AWS action does not join by itself.
 
+#### A condition with a reason
+
+Here the condition matters most, as nothing else limits the statement. A module subscribes its own
+queue to a topic that another team owns:
+
+```yaml
+permissions:
+  - Effect: Allow
+    Action: "sns:Subscribe"
+    Resource: "arn:aws:sns:${region}:${account}:platform-alerts"
+    Condition:
+      StringEquals:
+        "sns:Protocol": sqs
+      StringLike:
+        "sns:Endpoint": "arn:aws:sqs:${region}:${account}:${prefix}-*"
+    without_tags: The platform team owns the alerts topic. We subscribe our queue to it
+  - Effect: Allow
+    Action: "sns:Unsubscribe"
+    Resource: "arn:aws:sns:${region}:${account}:platform-alerts"
+    without_tags: Removes our subscription. SNS has no condition to hold this to ours
+```
+
+```json
+[
+  {
+    "Sid": "Sns0fa926c4",
+    "Effect": "Allow",
+    "Action": "sns:Subscribe",
+    "Resource": "arn:aws:sns:ap-southeast-2:111122223333:platform-alerts",
+    "Condition": {
+      "StringEquals": { "sns:Protocol": "sqs" },
+      "StringLike": { "sns:Endpoint": "arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*" }
+    }
+  },
+  {
+    "Sid": "Sns4afa0b1f",
+    "Effect": "Allow",
+    "Action": "sns:Unsubscribe",
+    "Resource": "arn:aws:sns:ap-southeast-2:111122223333:platform-alerts"
+  }
+]
+```
+
+Two statements are needed. AWS's list of keys has `sns:Protocol` and `sns:Endpoint` for
+`Subscribe` only, so in one statement `Unsubscribe` would never be allowed. (Not tried in AWS.)
+
+- **A condition changes nothing about what is refused.** `iam:PassRole` with `iam:PassedToService`,
+  or `ssm:SendCommand` held to a tag, is refused as it is without. rdk cannot judge what a
+  condition leaves open, and one that is wrong would open the most dangerous actions.
+- **Nor does it take the place of a reason**, or allow a wildcard in `Action`.
+- **The approver sees it**, under "only if", and a line that says when it may not limit anything:
+  operators that also match when the key is missing (`...IfExists`, `StringNotEquals` and the
+  other `Not` ones, `ForAllValues`, and `Null` with `true`).
+
+### Conditions
+
+**The syntax is IAM's.** Every operator of the string, numeric, date, boolean, binary, IP address
+and ARN families, `Null`, the ending `IfExists` (not on `Null`), and the beginnings `ForAllValues:`
+and `ForAnyValue:`. A value is one or a list.
+
+**rdk only adds, so a user's condition can narrow and never loosen.** IAM requires every operator,
+and every key in it, to hold. Only the *values of one key* are alternatives. So the danger is one
+place: adding a value to a key that rdk also uses.
+
+1. Without `without_tags`, a key for a tag whose name starts with `rdk:` is an error, whatever the
+   operator: `aws:ResourceTag/rdk:project`, `aws:RequestTag/rdk:environment`, and a service's own
+   (`ec2:ResourceTag/rdk:project`). Letter case is ignored, as IAM does for keys. The error says
+   that rdk adds them.
+2. So the user's keys and rdk's are never the same. rdk puts its two keys in the user's
+   `StringEquals`, or makes one. All other operators are copied as they are.
+3. The same key twice under one operator, in any letter case, is an error, since JSON would keep
+   one of them.
+4. With `without_tags` rdk adds nothing, so there is nothing to clash with, and `rdk:` keys may be
+   used.
+
+What a naive merge would do, and does not happen:
+
+```json
+{ "StringEquals": { "aws:ResourceTag/rdk:project": ["acme", "other"] } }
+```
+
+An example with a condition:
+
+```yaml
+permissions:
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"
+    Condition: { StringEquals: { "aws:RequestedRegion": "ap-southeast-2" } }
+```
+
+```json
+{
+  "Sid": "Sqs4d723c54",
+  "Effect": "Allow",
+  "Action": "sqs:*",
+  "Resource": "arn:aws:sqs:*:*:acme-dev-*",
+  "Condition": {
+    "StringEquals": {
+      "aws:ResourceTag/rdk:project": "acme",
+      "aws:ResourceTag/rdk:environment": "dev",
+      "aws:RequestedRegion": "ap-southeast-2"
+    }
+  }
+}
+```
+
+#### Creating, and changing what exists
+
+**rdk never splits a statement: one in, one out.** The tag condition on the resource is enough for
+both. When a queue, a rule or an API is created, AWS counts the tags in the request as the
+new resource's (measured). A split would need to know which actions create, for every service.
+
+But **a condition of the user's may exist for only some of the actions**. Then the others are
+refused, always and without a word. Tags in the request are the usual case:
+
+```yaml
+# Wrong: DeleteQueue and SetQueueAttributes send no tags, so they are never allowed
+- Effect: Allow
+  Action: [sqs:CreateQueue, sqs:TagQueue, sqs:SetQueueAttributes, sqs:DeleteQueue]
+  Resource: "arn:aws:sqs:*:*:${prefix}-*"
+  Condition: { StringEquals: { "aws:RequestTag/team": [payments, orders] } }
+```
+
+The author splits it, and rdk carries each condition into its own statement:
+
+```yaml
+- Effect: Allow
+  Action: [sqs:CreateQueue, sqs:TagQueue]
+  Resource: "arn:aws:sqs:*:*:${prefix}-*"
+  Condition: { StringEquals: { "aws:RequestTag/team": [payments, orders] } }
+- Effect: Allow
+  Action: [sqs:SetQueueAttributes, sqs:DeleteQueue]
+  Resource: "arn:aws:sqs:*:*:${prefix}-*"
+  Condition: { StringEquals: { "aws:ResourceTag/team": [payments, orders] } }
+```
+
+```json
+[
+  {
+    "Sid": "Sqs686fa804",
+    "Effect": "Allow",
+    "Action": ["sqs:DeleteQueue", "sqs:SetQueueAttributes"],
+    "Resource": "arn:aws:sqs:*:*:acme-dev-*",
+    "Condition": {
+      "StringEquals": {
+        "aws:ResourceTag/rdk:project": "acme",
+        "aws:ResourceTag/rdk:environment": "dev",
+        "aws:ResourceTag/team": ["orders", "payments"]
+      }
+    }
+  },
+  {
+    "Sid": "Sqs68e05d1d",
+    "Effect": "Allow",
+    "Action": ["sqs:CreateQueue", "sqs:TagQueue"],
+    "Resource": "arn:aws:sqs:*:*:acme-dev-*",
+    "Condition": {
+      "StringEquals": {
+        "aws:ResourceTag/rdk:project": "acme",
+        "aws:ResourceTag/rdk:environment": "dev",
+        "aws:RequestTag/team": ["orders", "payments"]
+      }
+    }
+  }
+]
+```
+
+(Reading the queue is in `ReadOnlyAccess`.) `...IfExists` would also make the first form work,
+but it then allows a queue with no `team` tag at all.
+
+**rdk warns** when a key that a call may lack is used with more than one action, or with a
+wildcard, unless the operator matches a missing key. It knows AWS's own `aws:` keys that are
+always there, such as `aws:RequestedRegion` and `aws:CurrentTime`, and treats all others as ones
+that may be missing. It cannot say *which* action lacks the key: that needs AWS's list for every
+service, which is large and changes weekly.
+
+A service that does **not** count a new resource's tags needs the request's tags asked for. Then the
+creating action has a statement of its own, with a reason:
+
+```yaml
+- Effect: Allow
+  Action: "example:CreateThing"
+  Resource: "arn:aws:example:*:*:thing/*"
+  Condition:
+    StringEquals:
+      "aws:RequestTag/rdk:project": "${project}"
+      "aws:RequestTag/rdk:environment": "${environment}"
+  without_tags: This service does not count a new thing's tags, so this asks for them in the request
+```
+
+The approver still sees it as reaching past the project. For a creating action it does not, but
+the same condition on an action that tags would allow taking over someone else's resource, and rdk
+cannot tell the two apart.
+
+#### What is checked, and where
+
+| Mistake | Found by |
+|---|---|
+| An operator that IAM does not have, or in other letter case | `rdk apply`: an error with the nearest one |
+| An unknown `aws:` key | `rdk apply`: an error with the nearest one. rdk has the list, and a new key needs a new rdk |
+| A service's key whose service is none of the actions' | `rdk apply`: a warning. A few are right |
+| A mistyped service key (`sqs:Protocal`) or action (`sqs:SendMesage`) | **AWS**, below. rdk warns only that it did not check it: no list is on hand |
+| A key no action sends, or only some do | The warning above, for the general case |
+| No operator, no key, an empty list, or no value | `rdk apply`: an error |
+
+**AWS checks the rest.** IAM Access Analyzer has a policy validator, `ValidatePolicy`, with checks
+for unknown actions, keys, operators and value types. AWS documents it as free of charge, unlike
+the custom policy checks. It runs in two places, when there are `permissions`: in the plan job,
+where an error fails the job and names the definition; and in `bootstrap.sh`, before it asks,
+where an error stops it. Its warnings are shown. rdk writes the policy with its blanks to
+`rdk-managed/pipeline/permissions.json` for this. **None of this has been tried**, including
+whether the plan role may call it. If it may not, only the bootstrap does.
+
+**A mistyped key usually fails safe**: the statement never matches and the deployment is refused.
+The bad case is an operator that matches a missing key, where the mistake limits nothing. The
+error for unknown `aws:` keys and AWS's check are both for that.
+
+**Values and YAML.** rdk takes the text as written, and writes strings:
+
+| Written | Becomes |
+|---|---|
+| `true`, `false` | `"true"`, `"false"`. With `Bool` and `Null` nothing else is accepted, `yes` included |
+| `10`, `1.10` | `"10"`, `"1.10"`. No digit is lost |
+| `012345678901`, an account id with a leading zero | `"012345678901"` |
+| `2026-12-25T00:00:00Z` | itself |
+| `0x10`, `1_000`, `~`, nothing | an error: put it in quotes if it is meant |
+
+With a numeric, date, IP address or ARN operator, the value must have that form.
+
+**Quotes, in `{...}` and `[...]`.** The YAML parser that rdk uses reads `{aws:SecureTransport:
+true}` as a key `aws` (tried). It also stops at `[${prefix}-x]` and at an unquoted `*`. On lines
+of their own, keys with colons need no quotes. rdk recognises each, and the error says "put it in
+quotes". A key called `Null` is read as such, though YAML has another meaning for the word.
+
 ### What is always refused
 
-`rdk apply` stops, whatever the reason given. No field turns these off.
+`rdk apply` stops, whatever the reason or condition given. No field turns these off.
 
 | Refused | Why |
 |---|---|
-| `*`, `*:*`, `sqs*:Get*`, a wildcard in the middle or at the start of an action, `?` | The service must be written out, in lower case. A `*` may only end an action. IAM ignores case, so `IAM:PassRole` is refused as a form and not only as a service |
+| `Action: "*"`, `*:*`, `sq?:Get`, or a `${...}` in an action | The service must be written out |
 | `iam`, `sts` | Roles, policies, boundaries, the OIDC provider, and becoming another role |
 | `cloudformation`, `servicecatalog` | Stacks, rdk's included. Both can act with a role other than the caller's. Cloud Control's actions are in `cloudformation` too |
 | `organizations`, `account`, `sso`, `sso-directory`, `identitystore`, `controltower` | The whole account or organisation |
 | `s3` | The state is in a bucket, and the role's denials leave reading and writing objects open. The role can already do everything to the project's own buckets |
 | `lambda` | Changing another project's function is running code as its role. The role can already do everything to the project's own functions. Event source mappings come with `poll` (pull request 3) |
 | `without_tags` on an action that runs code under a role that already exists | The list below |
-| `names` without exactly one `*` at the end, after nothing, `/` or `:` | It would not be held to the environment's names |
-| An id with `arn:`, `$`, `?`, a space or a control character. An id of only wildcards without a reason | Not a plain id |
+| `without_tags` with a wildcard in an action | A person must be able to read what it allows |
 
-An entry with `iam:*` is an error on that line, and nothing is written. It is not narrowed to
-what would be safe, because the author would not know.
+**So that nothing slips past:**
+
+- **The service decides, and it cannot be hidden.** It is everything before the first colon,
+  compared in lower case, with no wildcard. So `IAM:PassRole` and `Iam:*` are refused as `iam`.
+  rdk writes it in lower case.
+- After the colon, `*` and `?` may be anywhere, as in IAM. The rules for stages ask whether the
+  pattern *can* match, in any letter case, not whether it is the same text.
+- For those questions a `*` in an ARN may match anything, colons included, and so may an IAM
+  variable. That can add a denial that is not needed. It cannot miss one.
+- One refused action refuses the statement. `[sqs:*, iam:*]` is not narrowed to what would be
+  safe, because the author would not know.
 
 **Code that runs under another role** is the way round every limit here. `iam:PassRole` is
 held to the project's own path and to Lambda, so a module cannot *start* something with a
@@ -588,8 +921,8 @@ works only because such actions are written in full.
 **That list cannot be complete, and the design does not pretend that it is.** AWS has hundreds
 of services. The list is from knowledge of them and was not measured. It is checked
 against AWS's published list of actions when it is built, and grows as cases are found. So for
-an entry with a reason, the approver is the last guard. The direct ways (`iam`, `sts`,
-`cloudformation`, `s3`) are closed completely, because rdk refuses the entry. The denials that
+a statement with a reason, the approver is the last guard. The direct ways (`iam`, `sts`,
+`cloudformation`, `s3`) are closed completely, because rdk refuses the statement. The denials that
 the role has today also still hold, for rdk's own roles, the boundary, the state bucket's
 settings and every stack.
 
@@ -599,9 +932,9 @@ settings and every stack.
   replaces, and its tags are those of the request (measured). Another owner's untagged rule
   called `acme-dev-...` could be lost.
 - **Not every service counts a new resource's tags**, as queues, rules and APIs do. S3 did not
-  (DD-21). For such a service the creation is refused with an ordinary entry, and the
-  creating action needs an entry with a reason. A form that asks for the tags in the request
-  instead would be tighter. It is left until a service needs it; an entry has room for it.
+  (DD-21). For such a service an ordinary statement does not allow the creation. The
+  creating action needs one with a reason, and a condition that asks for the tags in the request;
+  see *Creating, and changing what exists*.
 - **A part of a resource may be judged by its own tags**, as a stage is. rdk knows this only of
   API Gateway. Another service may have the same hole.
 
@@ -631,10 +964,10 @@ repository's additions.
         Version: "2012-10-17"
         Statement:
           # jobs (rdk/jobs.yaml)
-          - Sid: Sqs5dc5faf2
+          - Sid: Sqs2d5ea5c1
             Effect: Allow
             Action: sqs:*
-            Resource: !Sub arn:${AWS::Partition}:sqs:*:*:${Project}-${Environment}-*
+            Resource: !Sub arn:aws:sqs:*:*:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -657,16 +990,19 @@ repository's additions.
 - **The boundary is deleted before this policy**, by one more line under its `DependsOn`.
   Otherwise, deleting the stack too early could take the permissions away while the role that
   must clean up is still there.
-- The region is `*`, so that a resource in `us-east-1` works. The account is `*`, because some
-  services leave it empty. The role cannot reach another account by its own policy alone.
+- **The author chooses the region and account in the ARN.** The examples have `*` for both, so
+  that a resource in `us-east-1` works. The role cannot reach another account by its own policy
+  alone. `${region}` and `${account}` are narrower.
 - Reasons are text from a definition, and end up in a comment, a shell script and a README. They
   must be one line of 10 to 200 printable characters, and each file escapes them. A test tries
   quotes, backticks, `$(...)`, `#` and terminal escape codes.
 
-**Several modules that ask for the same thing** get one statement. Entries are compared after
-sorting, so their order does not matter. The comment names every definition and has every reason.
-Entries that overlap but differ (`sqs:*` in one, `sqs:SendMessage` in another) are both
-written; IAM adds them together. Removing one of two that agree changes no permission.
+**Several modules that ask for the same thing** get one statement. Statements are compared after
+sorting their lists, so order does not matter, nor does one value against a list of one. The
+comment names every definition and has every reason. Statements that overlap but differ (`sqs:*`
+in one, `sqs:SendMessage` in another, or the same with another condition) are both written; IAM
+adds them together. **So a condition in one module does not narrow what another module asks for.**
+Removing one of two that agree changes no permission.
 
 **Several environments and accounts.** A definition has no values per environment (rule 4), so
 every environment asks for the same. The template is one, and the names and tags come from each
@@ -683,22 +1019,25 @@ environment of 8, and the longest partition.
 |---|---|---|
 | A queue | 404 | 481 |
 | A schedule | 418 | 495 |
-| An HTTP API, stages closed | 737 | 814 |
-| An HTTP API, stages open | 558 | 628 |
-| All three, closed | 1,159 | 1,334 |
-| All three, a topic, a table and alarms | 1,819 | 2,141 |
-| Thirteen services | 3,370 | 3,972 |
-| Thirteen, and log delivery | 3,575 | 4,184 |
+| An HTTP API, stages closed | 735 | 812 |
+| An HTTP API, stages open | 556 | 626 |
+| The two for another team's topic | 603 | 673 |
+| Queue, schedule and API, closed | 1,157 | 1,332 |
+| Those, a topic, a table and alarms | 1,817 | 2,139 |
+| Thirteen services | 3,367 | 3,969 |
+| Thirteen, each with a condition on the region | 3,874 | 4,476 |
+| Thirteen with no condition, and log delivery | 3,555 | 4,157 |
 
-`KeepPermissions` is 160 to 190 of each. An entry costs about 200 to 300.
+`KeepPermissions` is 160 to 190 of each. A statement costs about 200 to 300, and a condition on the
+region 39 more. A long condition can cost much more, and rdk sets no limit but the policy's.
 
 | Limit | How near |
 |---|---|
-| 6,144 for a managed policy | About 18 different entries at the longest names: the three above and 15 made up to be long |
+| 6,144 for a managed policy | About 18 different statements at the longest names, or 16 with a condition on the region: the three above, and others made up to be long |
 | 10,240 for the apply role's inline policies | **Not used.** They stay at about 3,600, or 4,610 at the longest. Inline, thirteen services would have left about 1,650 |
-| 51,200 bytes for a template that the CLI sends directly | 21,036 today. Thirteen services with 200-character reasons: 30,344. Twenty long entries: 35,868 |
+| 51,200 bytes for a template that the CLI sends directly | 21,036 today. Thirteen services with 200-character reasons: 30,344. Twenty long ones: 35,868. (Measured before the form changed, without conditions) |
 
-rdk counts at the longest names, and refuses a policy over 6,144 with the size of each entry. A
+rdk counts at the longest names, and refuses a policy over 6,144 with the size of each statement. A
 second policy could hold more; it is not built until someone needs it.
 
 ### Approving it
@@ -710,19 +1049,28 @@ what the stack has with what the branch asks for, and asks:
 acme-dev-rdk-bootstrap: what raw Terraform may do in environment dev
 
   REACHES PAST THIS PROJECT
-  + Apigateway1c0fa97d  adds a stage to any HTTP API in this account
+  + Apigatewaya2e676fd  adds a stage to any HTTP API in this account
       web-api: "The API needs its own throttling, so the module makes the stage"
 
-  HELD TO THIS PROJECT'S TAGS
-  + Apigateway29e359f7  apigateway:* on /apis, /apis/*              tried by rdk
+  + Sns0fa926c4         sns:Subscribe                               NOT tried by rdk
+      on arn:aws:sns:ap-southeast-2:111122223333:platform-alerts
+      only if  StringEquals  sns:Protocol = sqs
+               StringLike    sns:Endpoint = arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*
+      alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
+
+  THIS PROJECT'S TAGS
+  + Apigatewayc7a8c175  apigateway:*                                tried by rdk
+      on arn:aws:apigateway:*::/apis, arn:aws:apigateway:*::/apis/*
       web-api
-  = Sqs5dc5faf2         sqs:* on acme-dev-*                         tried by rdk
+
+  THIS PROJECT'S TAGS AND NAMES
+  = Sqs4d723c54         sqs:*                                       tried by rdk
+      on arn:aws:sqs:*:*:acme-dev-*
+      only if  StringEquals  aws:RequestedRegion = ap-southeast-2
       jobs
-  + Snsbc5a3df8         sns:* on acme-dev-*                         NOT tried by rdk
-      alerts
 
   NO LONGER ASKED FOR
-  - Events407853cf      if anything still uses it, the next deployment cannot remove it
+  - Events83f6668c      if anything still uses it, the next deployment cannot remove it
 
 Allow this in account workloads-dev? Type yes:
 ```
@@ -750,21 +1098,22 @@ Three things are compared, each for one question:
 | What | Question | If not |
 |---|---|---|
 | `RolesVersion` (3, unchanged) | Is the shared base new enough? | Apply stops |
-| `Permissions`, new: the ids of the entries in the deployed stack | Is every entry that this repository needs there? | Apply stops |
+| `Permissions`, new: the ids of the statements in the deployed stack | Is every statement that this repository needs there? | Apply stops |
 | `TemplateSha256`: now the hash of this repository's template | Is anything different at all? | A warning |
 
-**An id** such as `Sqs5dc5faf2` is the service and a hash of what the entry asks for: the
-actions, the names or ids, and whether tags are required. It leaves out the reason, the
-definition's name and the wording of the statement. So a new reason or a renamed definition only
-warns, and a later rdk that words a statement better does not stop anyone's deployment. The hash
-starts with a number for the form, which is raised only if older statements would not work,
-as `RolesVersion` is.
+**An id** such as `Sqs2d5ea5c1` is the service and a hash of what the statement asks for:
+`Action`, `Resource`, `Condition`, and whether the tags are required, with lists sorted and the
+letter case of actions and keys ignored. So a changed condition is a new id, and stops the apply
+until it is approved. It leaves out the reason, the `Sid`, the definition's name and rdk's own
+additions. So a new reason or a renamed definition only warns, and a later rdk that words a policy
+better does not stop anyone's deployment. The hash starts with a number for the form, which is
+raised only if older statements would not work, as `RolesVersion` is.
 
 `environments.json` lists the ids with their definitions. The field is left out when there are
 none.
 
 ```json
-"permissions": [{ "id": "Sqs5dc5faf2", "definitions": ["jobs"] }]
+"permissions": [{ "id": "Sqs2d5ea5c1", "definitions": ["jobs"] }]
 ```
 
 **A pull request that adds a permission before the bootstrap:**
@@ -772,7 +1121,7 @@ none.
 | Step | What happens |
 |---|---|
 | The pull request opens | The plan runs as usual, as it only reads. A warning says that `jobs` needs `sqs:*`, that the deployed roles lack it, and what to run |
-| Merged without the bootstrap | The apply **stops before Terraform**. Nothing is half made. The message names the definition, the entry and `bootstrap.sh` |
+| Merged without the bootstrap | The apply **stops before Terraform**. Nothing is half made. The message names the definition, the statement and `bootstrap.sh` |
 | The bootstrap is run, then the job again | It deploys |
 | The bootstrap is run from the branch, before the merge | No warning on the next run, and the merge deploys. This is the usual order |
 | The pull request is closed without merging | The roles have more than `main` needs. Every run says so, as a notice, until the script is run from `main` |
@@ -785,8 +1134,8 @@ avoids it.
 
 **After a bootstrap, IAM needs a few minutes.** A changed policy took two to three to have its
 effect at API Gateway, and answers changed back and forth meanwhile. So when the stack changed
-less than four minutes ago and the repository has `permissions`, the apply job waits out the rest and
-says so.
+less than four minutes ago and the repository has `permissions`, the apply job waits out the rest
+and says so.
 
 ### When the declaration is too narrow
 
@@ -808,11 +1157,12 @@ link. After a bootstrap, a re-run continues from where it stopped.
 | Add a permission, or a module with one | Open the pull request, run `bootstrap.sh` from it, merge |
 | Remove a permission, or a module with one | Merge, and let the apply destroy the resources. Then run `bootstrap.sh` from `main` |
 | Close stages again | The same as a removal: replace the stage with quick create first, then bootstrap |
-| Swap one entry for another | An addition, then a removal: two changes |
+| Change a statement, such as its condition | Its id is new. Run `bootstrap.sh` from the pull request and merge soon after: until then an apply of `main` stops, before Terraform, as its statement is gone |
+| Swap a statement that the old resources still need for another | An addition, then a removal: two changes |
 | Remove an `access` profile (pull request 3) | As a removal, and **never the bootstrap first**: see *What the boundary must allow* |
 
 If the bootstrap comes first in a removal, the apply cannot destroy the resources and fails part
-way. Nothing is lost: bootstrap again from the commit that had the entry, and re-run.
+way. Nothing is lost: bootstrap again from the commit that had the statement, and re-run.
 
 ### Reading: the plan role
 
@@ -822,7 +1172,7 @@ included. Not measured with the plan role itself: the live test must.
 
 - If a service's read action is not in `ReadOnlyAccess`, the plan of a deployed module fails, and
   the annotation says that this cannot be fixed by `permissions` in v1. A secret's value, read by a
-  data source, is one. A later field on an entry could give it to the plan role as well.
+  data source, is one. A later key on a statement could give it to the plan role as well.
 - The first plan of a new resource reads nothing, so such a gap shows only after the first apply.
 
 **`ReadOnlyAccess` allows too much for queues.** It includes `sqs:Receive*`, so both roles can
@@ -841,7 +1191,7 @@ appears. `roles.yaml` and its hash, `account.yaml`, `environments.json`, the boo
 README and all Terraform are the same, byte for byte, which a golden test holds. Three generated
 scripts have new code that does nothing there: `check-bootstrap.sh`, `lib.sh` and `bootstrap.sh`.
 
-**The first `permissions` entry** needs one bootstrap for each account. The stack is updated in
+**The first `permissions` statement** needs one bootstrap for each account. The stack is updated in
 place, with one new policy. Nothing is replaced.
 
 **An older rdk** refuses the field, as pull request 1's does (`not-supported-yet`), and
@@ -854,7 +1204,7 @@ The graph gets a list of what the deployment may do, beside its nodes and edges:
 | Recorded | For |
 |---|---|
 | The id, and every definition that asks, each with its reason | Documentation: "what may the deployment do, and who asked" |
-| Service, actions, names or ids, and which of the four limits in *What the user writes* applies | Diagrams: a mark on a module that reaches past the project |
+| `Action`, `Resource` and `Condition`, and which of the four limits in *What limits a statement* applies | Diagrams: a mark on a module that reaches past the project |
 | The statements rdk wrote, with the project, environment and account left as named blanks | Tests: the policy as it will be, for any environment |
 | Whether rdk adds or removes a denial for it | The same |
 
@@ -863,16 +1213,20 @@ what the deployment may do. A diagram must not draw it as a connection.
 
 From that list the future tests can make their cases by themselves, for the policy simulator:
 allowed with the project's tags, refused with another project's, another environment's and none.
-The simulator does not look tags up, so the test supplies them, and the record has the keys.
-An entry with a reason cannot be tested as "refused elsewhere". The record says which those are,
-so the test can report them rather than pass in silence.
+The simulator does not look tags up, so the test supplies them. **It must supply every other key
+in a `Condition` too**, with a value that matches, and then leave each out or change it and expect
+a refusal. The record has the keys, operators and values for this. For an operator such as
+`StringLike` or `NumericLessThan` rdk can make a value that fits; for a key that it cannot, the
+test says "not tested" and does not pass. A statement with a reason cannot be tested as "refused
+elsewhere". The record says which those are, so the test can report them rather than pass in
+silence.
 
 ### Guarantees that weaken
 
 | Today | With `permissions` |
 |---|---|
 | Every repository has the same roles, so reading them once is enough | An administrator must read each repository's additions |
-| The apply role has only services that rdk studied and tested | It has any service the repository declares. rdk checked the form of the entry, not how that service behaves |
+| The apply role has only services that rdk studied and tested | It has any service the repository declares. rdk checked the form of the statement, not how that service behaves |
 | Everything it changes has the project's tags | Not with `without_tags`, which can reach other projects |
 | Every execution role can do only what rdk's kinds offer | The boundary also allows what `access` declares (pull request 3) |
 | rdk's connections are the full list of who can reach what | Declared connections are listed too, but a module can write a policy that it does not declare |
@@ -887,7 +1241,8 @@ without an administrator.
 
 | Form | Why not |
 |---|---|
-| Full IAM statements in the YAML | Needs the project's names, account and tags in it, so expressions. Easy to forget the tags |
+| `actions`, with `names` or `ids`, and rdk builds the ARN | The first draft. It had no conditions, and its terms had to be learned. The user chose IAM's form. Its two objections are met: rdk still adds the tags, and the names come from six placeholders |
+| Every IAM element, `Deny` included | A denial is for the whole role, so one module could stop another, or rdk |
 | A policy file the user owns | The same, and rdk could not check it or explain it |
 | A service name only (`sqs`), with patterns kept by rdk | rdk would have to know every service, which the escape hatch exists to avoid |
 | Additions to the apply role's inline policy | It would change the base, and the space is wanted for new kinds |
@@ -910,13 +1265,13 @@ Service-linked roles are not supported in v1: the role cannot create one.
 
 ### Event source mappings (pull request 3)
 
-A queue or stream feeds a Lambda through an event source mapping. Creating one has
-no resource in IAM, but does have the condition `lambda:FunctionArn`. rdk's
-own statements can therefore hold it to the project's functions, which the
-`permissions` form cannot express. **It needs both tags as well**, because names overlap:
-`acme-dev-*` also fits the functions of a project `acme-dev`. With them, another
-project's mapping cannot be changed or deleted. Creating one on such an overlapping
-function probably stays possible, since the new mapping carries this project's tags.
+A queue or stream feeds a Lambda through an event source mapping. Creating one has no resource in
+IAM, but does have the condition `lambda:FunctionArn`. rdk's own statements can therefore hold it
+to the project's functions. A `permissions` statement could say this now, but `lambda` stays
+refused there, so that rdk always has it right. **It needs both tags as well**, because names
+overlap: `acme-dev-*` also fits the functions of a project `acme-dev`. With them, another
+project's mapping cannot be changed or deleted. Creating one on such an overlapping function
+probably stays possible, since the new mapping carries this project's tags.
 
 ```json
 [
@@ -950,14 +1305,14 @@ function probably stays possible, since the new mapping carries this project's t
 ]
 ```
 
-**They come with the first `poll` connection**, and have an id like any entry. A mapping is of
+**They come with the first `poll` connection**, and have an id like any statement. A mapping is of
 no use before that: AWS refuses one whose function may not read the queue, and only `poll` and
 `access` can let it.
 
 ### What the boundary must allow (pull request 3)
 
-An execution role can do only what both its own policy and the boundary allow. So an `access`
-profile with actions adds one statement to the boundary. The queue example adds this:
+An execution role can do only what both its own policy and the boundary allow. So each
+statement of an `access` profile adds one to the boundary. The queue example adds this:
 
 ```json
 {
@@ -974,10 +1329,26 @@ profile with actions adds one statement to the boundary. The queue example adds 
 }
 ```
 
-It says "this project's queues", not which queue. The role's own policy names the
-queue. A service whose data actions do not read tags needs `without_tags` on
-the profile. `invoke` needs nothing in either place, since the apply role can already change the
-permissions of the project's own functions.
+It says "this project's queues", not which queue, because an output's ARN is not known to the
+bootstrap. The role's own policy names the queue. A service whose data actions do not read tags
+needs `without_tags` on the statement.
+
+**A `Condition` is carried into it**, by the same merge as for `permissions`. IAM asks both policies
+about the same call, so what holds in one holds in the other. With this in the profile:
+
+```yaml
+        Condition: { Bool: { "aws:SecureTransport": true } }
+```
+
+the boundary's statement has `"Bool": { "aws:SecureTransport": "true" }` beside the two tags, and
+the role's has it alone. One kind cannot be carried: a value with `${outputs...}`, which the
+bootstrap does not know. That key is left out of the boundary and kept in the role's policy. The
+function can do no more for it, since the role's policy still applies, but the README says so,
+because the boundary is then wider than the profile.
+
+The keys are those of a call by the function. `aws:SourceArn`, for example, is not there. The
+warning about keys that may be missing applies here as well. `invoke` needs nothing in either
+place, since the apply role can already change the permissions of the project's own functions.
 
 **Removing an `access` profile from the boundary too early fails in silence.** When it was
 tried, the function stopped receiving messages after about four minutes, and the event
@@ -1103,7 +1474,7 @@ connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse.
 |---|---|
 | Upgrade rdk, no raw definition | Each function with no connections gets the variable `RDK_CONNECTIONS`, once and in place (*A function's first variables*). No other resource changes. The bucket module's outputs wait for one more thing. The roles template is the same, so no bootstrap |
 | Add a raw definition with no `permissions` and no `access` | Its resources. No bootstrap |
-| Add the first `permissions` entry | One bootstrap for each account. The roles stack is updated in place: a new policy. Existing functions, roles and buckets are not touched |
+| Add the first `permissions` statement | One bootstrap for each account. The roles stack is updated in place: a new policy. Existing functions, roles and buckets are not touched |
 | Add the first `access` profile or `poll` (pull request 3) | The same, and a wider boundary |
 | Connect an existing Lambda to it | Its role policy and environment variables change in place |
 | Change a permission | The managed policy or the boundary gets a new version, in place |
@@ -1128,8 +1499,9 @@ inputs:
   function_arn: { ref: report.function_arn }
   schedule: cron(0 14 * * ? *)
 permissions:
-  - actions: ["events:*"]
-    names: ["rule/*"]
+  - Effect: Allow
+    Action: "events:*"
+    Resource: "arn:aws:events:*:*:rule/${prefix}-*"
 ```
 
 **After:**
@@ -1148,8 +1520,9 @@ connections:
       service: events.amazonaws.com
       source: rule_arn
 permissions:
-  - actions: ["events:*"]
-    names: ["rule/*"]
+  - Effect: Allow
+    Action: "events:*"
+    Resource: "arn:aws:events:*:*:rule/${prefix}-*"
 ```
 
 ```hcl
@@ -1193,8 +1566,9 @@ inputs:
 outputs:
   url: Address of the API
 permissions:
-  - actions: ["apigateway:*"]
-    ids: ["/apis", "/apis/*", "/tags/*"]
+  - Effect: Allow
+    Action: "apigateway:*"
+    Resource: ["arn:aws:apigateway:*::/apis", "arn:aws:apigateway:*::/apis/*"]
 ```
 
 **After, with stages closed.** This is the default. AWS makes the integration, the route and
@@ -1214,8 +1588,9 @@ connections:
       source: execution_arn/*/*
       permission_first: false
 permissions:
-  - actions: ["apigateway:*"]
-    ids: ["/apis", "/apis/*"]
+  - Effect: Allow
+    Action: "apigateway:*"
+    Resource: ["arn:aws:apigateway:*::/apis", "arn:aws:apigateway:*::/apis/*"]
 ```
 
 ```hcl
@@ -1234,7 +1609,7 @@ was tried in the Sandbox: created, updated, planned again with no changes, and d
 test called its address. The module has one route and one stage, with no throttling, logs or
 settings of its own.
 
-**After, with stages opened** by the second entry. The module makes each part itself:
+**After, with stages opened** by the second statement. The module makes each part itself:
 
 ```yaml
 connections:
@@ -1243,10 +1618,12 @@ connections:
       service: apigateway.amazonaws.com
       source: execution_arn/*/*
 permissions:
-  - actions: ["apigateway:*"]
-    ids: ["/apis", "/apis/*"]
-  - actions: ["apigateway:POST"]
-    ids: ["/apis/*/stages"]
+  - Effect: Allow
+    Action: "apigateway:*"
+    Resource: ["arn:aws:apigateway:*::/apis", "arn:aws:apigateway:*::/apis/*"]
+  - Effect: Allow
+    Action: "apigateway:POST"
+    Resource: "arn:aws:apigateway:*::/apis/*/stages"
     without_tags: The API needs its own throttling, so the module makes the stage
 ```
 
@@ -1284,16 +1661,17 @@ output "url" { value = aws_apigatewayv2_api.this.api_endpoint }
 output "execution_arn" { value = aws_apigatewayv2_api.this.execution_arn }
 ```
 
-**Is it better?** The closed form is much shorter than the draft; the open one is about the
-same. `execution_arn/*/*` is the worst part: it means "any stage, any method", and the author has
-to know that. It was the same in Terraform. That the public can call this API is still only in the description.
+**Is it better?** The closed form is much shorter than the draft; the open one is about the same.
+`execution_arn/*/*` is the worst part: it means "any stage, any method", and the author has to
+know that. It was the same in Terraform. That the public can call this API is still only in the
+description.
 
 **Extra permissions:** the three statements in section 3. The boundary does not change.
 
 **This is the awkward one.** AWS chooses an API's id, so names cannot limit it and
 only tags can. Routes, integrations, authorizers and deployments cannot have tags, but
 do count their API's (measured; AWS documents it only for REST APIs). So they need no
-`without_tags` entry.
+`without_tags` statement.
 
 **Stages are the hole.** A stage can have tags, and those in the request to create one
 override the API's. So without a denial the deploy role can create a stage, with the project's
@@ -1303,7 +1681,7 @@ reason.
 
 Also:
 
-- **A function URL** needs no `permissions` entry at all. It belongs to the
+- **A function URL** needs no `permissions` at all. It belongs to the
   function, whose names and tags already limit it. It has no custom domain or
   routes, but is enough for a first real use. It is not a connection: the module
   calls nothing, but changes who may call the function. So it takes the ARN by reference
@@ -1327,11 +1705,14 @@ outputs:
   queue_url: URL of the queue
 access:
   consume:
-    actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
-    resources: [queue_arn]
+    statements:
+      - Effect: Allow
+        Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+        Resource: "${outputs.queue_arn}"
 permissions:
-  - actions: ["sqs:*"]
-    names: ["*"]
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"
 ---
 kind: lambda
 name: worker
@@ -1353,15 +1734,18 @@ outputs:
 access:
   consume:
     description: Take jobs from the queue
-    actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
-    resources: [queue_arn]
+    statements:
+      - Effect: Allow
+        Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+        Resource: "${outputs.queue_arn}"
 connections:
   worker:
     - profile: poll
       access: consume
 permissions:
-  - actions: ["sqs:*"]
-    names: ["*"]
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"
 ```
 
 ```hcl
@@ -1408,8 +1792,10 @@ A function that sends jobs would connect to a second profile, as it would to a b
 access:
   send:
     description: Add a job
-    actions: [sqs:SendMessage]
-    resources: [queue_arn]
+    statements:
+      - Effect: Allow
+        Action: sqs:SendMessage
+        Resource: "${outputs.queue_arn}"
     values: [queue_url]
 ```
 
@@ -1463,7 +1849,7 @@ rdk reads files today:
 | A definition | mapping | yes |
 | A connection entry | mapping of settings | yes, if rdk's own names are kept free of offers' settings |
 | An `access` profile | mapping | yes |
-| A `permissions` entry | mapping | yes |
+| A `permissions` statement | mapping | yes. IAM's keys begin with a capital letter, so a lower-case name such as `description` can never clash with one |
 | An output | was a string | **no. Changed here to a mapping** |
 | An input | was a value or `{ ref: … }` | **no. Changed here to a mapping with `value` or `ref`** |
 | A Lambda's `input` and `output` types | mapping with one key | yes |
@@ -1500,11 +1886,11 @@ Ten roles, with two checks each in three environments, would cost 12 cents a run
 
 **Where they would run.** `rdk apply` stays offline. The pipeline has credentials:
 
-- **On the plan's JSON.** It shows the policies inside a raw module too. But **a policy
-  that names a new resource is not in it**: the ARN is unknown until apply, so the whole
-  policy is. (A bucket of rdk's is the exception, as rdk writes its ARN out.) A test on the plan
-  alone would pass a first deployment without looking, or could only report "not known yet". AWS's own validator for Terraform has the
-  same limit.
+- **On the plan's JSON.** It shows the policies inside a raw module too. But **a policy that names
+  a new resource is not in it**: the ARN is unknown until apply, so the whole policy is. (A bucket
+  of rdk's is the exception, as rdk writes its ARN out.) A test on the plan alone would pass a
+  first deployment without looking, or could only report "not known yet". AWS's own validator for
+  Terraform has the same limit.
 - **After an apply to a development environment.** Everything is known, and every
   environment has the same resources (rule 4), so a fault is found before production.
   This is the one to rely on, with the plan as an earlier warning.
@@ -1546,24 +1932,33 @@ connection is for is unknown; an optional field can say so later.
 - One edge list for the three examples, as in the table above.
 - Errors for each rule above, each with its file and field.
 - The model of IAM in rdk's suite, with the additions: another project's queue, rule or API is
-  refused, and each denial still holds. (Done once by hand for this design, with the closed and
-  open statements beside today's: 21 cases for each, all as expected.) Each new statement is
+  refused, and each denial still holds. (Done by hand for this design: 21 cases each with stages
+  closed and open, for the first form's statements, which say the same; and 12 for conditions, the
+  topic example and the API. All as expected.) Each new statement is
   also removed in turn, and a case must then fail, as for today's.
-- Each refusal in *What is always refused*, with its own error, file and field: upper case,
-  wildcards in each place, every service listed, `/tags/*`, a stage id in a wider entry.
+- Each refusal in *What the user writes* and *What is always refused*, with its own error, file and
+  field: letter case, wildcards in each place, every service listed, `/tags/*`, a stage's path in a
+  wider statement, a condition on the opening.
+- **A condition never loosens.** For many made-up conditions, each call that the statement with
+  the condition allows, the one without it allows too. `rdk:` keys are tried under every operator,
+  in odd letter case, and as a service's own tag key.
+- Every operator with each beginning and ending; every row of *Values and YAML*; the quoting traps.
+- Placeholders beside IAM's variables, with the template put through CloudFormation's rules for
+  `!Sub`, for `aws-cn` and two environments.
+- Whether two patterns can match the same thing, against a slow and simple version of the same.
 - **Nothing changes without `permissions`:** the template's hash is pinned to today's, and golden
   files cover a project with raw definitions and none.
-- Two modules with the same entry in another order give one statement; the ids do not change with a
-  reason, a rename or the order of the files.
+- Two modules with the same statement in another order give one statement; the ids do not change
+  with a reason, a rename or the order of the files.
 - Reasons with quotes, backticks, `$(...)`, `#` and escape codes, in all three files, with the
   script run and the template parsed.
-- `bootstrap.sh` against an imitation of the CLI: new, unchanged and removed entries, the answer
+- `bootstrap.sh` against an imitation of the CLI: new, unchanged and removed statements, the answer
   no, no terminal, and each flag.
-- `cfn-lint` on the template with one entry, thirteen, and the most that fit.
+- `cfn-lint` on the template with one statement, thirteen, and the most that fit.
 - `init`, `validate` and a mock apply of the three examples with rdk's real
   provider lock.
 - Policy sizes at the longest names.
-- The pipeline's scripts against a stack that lacks an entry, has too many, has no `Permissions`
+- The pipeline's scripts against a stack that lacks a statement, has too many, has no `Permissions`
   output, or has a malformed one; and the wait after a recent bootstrap.
 
 ### In the Sandbox account
@@ -1598,13 +1993,18 @@ rule, an HTTP API with a stage, and a REST API, each of a project whose names an
 own; the same with a name that overlaps (`<project>-<environment>-x`); the same of this project
 in another environment; and one of each with no tags.
 
-1. **Policy simulator**, on the deployed apply role: for every entry, each of the cases above with
-   the tags supplied, and the direct ways out: `iam:CreatePolicyVersion` on the new policy,
-   `iam:PassRole`, `cloudformation:UpdateStack`, writing another project's state.
+1. **`ValidatePolicy`** as the plan role and as an administrator: is it allowed, what does it say
+   to rdk's own statements, and does it find a mistyped action, key, operator and value? Then the
+   **policy simulator**, on the deployed apply role: for every statement, each of the cases above
+   with the tags supplied, each condition met, not met and with its key missing, and the direct
+   ways out: `iam:CreatePolicyVersion` on the new policy, `iam:PassRole`,
+   `cloudformation:UpdateStack`, writing another project's state.
 2. **The same calls for real**, as the apply role, against the decoys. The simulator does not
    know which services send a tag. The inventory of decoys must be the same afterwards.
 3. **Use**: a schedule runs a function; an API in each form answers a real request, which has
    not been tried; an object put in a bucket reaches a queue.
+   And conditions: a queue in the wrong region is refused; a subscription to a topic of the
+   decoy project works, and one with another protocol is refused.
 4. **Stages**: refused when closed, made when opened, refused again after closing. A stage of a
    REST API, tagged, on the decoy: does the hole exist there?
 5. Create, plan with no changes **as the plan role**, update, destroy, three times each.
@@ -1612,7 +2012,7 @@ in another environment; and one of each with no tags.
    a change to the role itself while the policy is attached; the policy's generated name fits
    `KeepPermissions`; deleting the stack too early leaves the role with its permissions.
 7. **Upgrade**: a project from pull request 1, with a raw definition and no `permissions`: no
-   warning, and no change. Then its first entry: one policy more, and nothing replaced.
+   warning, and no change. Then its first statement: one policy more, and nothing replaced.
 
 ### What the Sandbox tests found
 
@@ -1696,10 +2096,11 @@ second had the fixes for what the first found.
    filter, and a function URL. Live tests: an object put in a bucket runs a function
    (question 6); a subscription filter; a function URL.
 2. **Deploy permissions.** Everything in section 3 that is not marked for pull request 3. Usable
-   afterwards: schedules and HTTP APIs that call functions, and queues that buckets and rules
-   send to. In the code: a new package with no I/O that turns entries into statements, ids and
-   sizes; the fields in the `terraform` kind; the template, script and README in
-   `internal/bootstrap`; the check in `internal/pipeline`; and the graph's list.
+   afterwards: schedules and HTTP APIs that call functions, and queues that buckets and rules send
+   to. In the code: a new package with no I/O that turns what is declared into statements, ids and
+   sizes, with IAM's operators, the `aws:` keys and the pattern matching; the field in the
+   `terraform` kind; the template, script and README in `internal/bootstrap`; the check in
+   `internal/pipeline`; and the graph's list.
 3. **Access.** Offers from a raw definition, `poll`, the event source statements, and the
    boundary. A Lambda can then read a queue and send to it. Live test: example C, the order for
    removing a profile, and the upgrade.
@@ -1741,6 +2142,9 @@ is for this one.
   now means the definition that starts or feeds the work, so a trigger is declared by
   its source. DD-6 and the connections spec had expected the function to declare a
   bucket's notification (decision 6).
+- **DD-12 and philosophy rule 9:** definitions hold no `${...}`, with one exception, the IAM
+  statements in `permissions` and `access` (*Placeholders*). Rule 9's text is changed when
+  that is built.
 - **DD-12:** built for raw inputs first, as a mapping with `value` or `ref`. Cycles are left
   to Terraform. Its rule for choosing between a reference and a connection stands, and
   its hint about a missing connection becomes decision 7.
@@ -1766,7 +2170,8 @@ entry and a reason. That follows decision 3, so it is no longer a question.
 
 ## Decisions
 
-All seven are the user's, made on 2026-12-25. Each took the recommendation of the draft.
+All are the user's, made on 2026-12-25. The first seven took the recommendation of the draft. The
+eighth changed it.
 
 1. **The narrowing is split out**, and stays in the backlog. The deploy role keeps every
    Lambda, log and bucket action on the project's own resources. Keeping it in this
@@ -1795,3 +2200,6 @@ All seven are the user's, made on 2026-12-25. Each took the recommendation of th
    trigger by reference, and rdk will neither create the permission nor test it. A
    warning would repeat on every `rdk apply` for the honest cases too, and refusing
    would rule those cases out.
+8. **`permissions` look like IAM policy statements, and take conditions.** `without_tags` is the
+   only key that is not IAM's. Anyone who knows IAM can read and write them. The cost is ARNs in
+   the definitions, placeholders for the names, and more for rdk to check.
