@@ -251,6 +251,8 @@ func TestTheWordsForTheApprover(t *testing.T) {
 		"a way into data":    {allow("redshift:GetClusterCredentials", `"*"`, reason), []string{"gives a token or a password for the data of a service"}},
 		"another role":       {allow("sts:AssumeRole", `"arn:aws:iam::111122223333:role/x"`, reason), []string{"acts as another role"}},
 		"all of sts":         {allow(`"sts:*"`, byOutput), []string{"includes AssumeRole, AssumeRoleWithSAML, AssumeRoleWithWebIdentity and AssumeRoot: acts as another role"}},
+		"opening a function": {allow("[lambda:AddPermission, lambda:PutResourcePolicy, lambda:CreateFunctionUrlConfig, lambda:PutFunctionEventInvokeConfig]", `"*"`, reason), slices.Repeat([]string{"can open a function to others, or send its results elsewhere, and it may be another project's"}, 4)},
+		"opening ours":       {allow("lambda:AddPermission", byOutput), nil},
 		"grants":             {allow("kms:CreateGrant", byOutput), []string{"can let any role or account use a key"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -322,6 +324,24 @@ func TestWhatIsTriedInTheBoundary(t *testing.T) {
 		if g := buildAccess(t, access(t, "x", item)).Grants[0]; g.Tried != want {
 			t.Errorf("%s\ntried: %v", item, g.Tried)
 		}
+	}
+}
+
+// What stands in for a name is counted as long as the name can be.
+func TestTheLengthIsForTheLongestNames(t *testing.T) {
+	const arn = "arn:${partition}:sns:${region}:${account}:${prefix}-x"
+	policy := goodAccess(t, allow("sns:Publish", "\""+arn+"\""))
+	short, err := ConsumerPolicy(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Document(short, same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := len(doc) - len(arn) + len("arn:aws-us-gov:sns::"+":-x") + 14 + 12 + 20 + 1 + 8
+	if got, err := InlineSize(policy); err != nil || got != want {
+		t.Errorf("%d, %v, want %d", got, err, want)
 	}
 }
 

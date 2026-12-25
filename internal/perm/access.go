@@ -208,6 +208,7 @@ func InlineSize(statements []Statement) (int, error) {
 var (
 	lambdaStarts  = strings.Fields("lambda:InvokeAsync lambda:InvokeFunction lambda:InvokeFunctionUrl")
 	lambdaChanges = strings.Fields("lambda:CreateEventSourceMapping lambda:UpdateAlias lambda:UpdateEventSourceMapping lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration")
+	lambdaOpens   = strings.Fields("lambda:AddPermission lambda:CreateFunctionUrlConfig lambda:PutFunctionEventInvokeConfig lambda:PutResourcePolicy")
 	becomes       = strings.Fields("sts:AssumeRole sts:AssumeRoleWithSAML sts:AssumeRoleWithWebIdentity sts:AssumeRoot")
 )
 
@@ -242,6 +243,12 @@ func (s Statement) Words() []string {
 			default:
 				out = append(out, w.means)
 			}
+		}
+	}
+	// With the tags, it is the project's own function. Without them, no action has a wildcard.
+	for _, a := range s.Actions {
+		if s.Untagged && has(lambdaOpens, a) {
+			out = append(out, "can open a function to others, or send its results elsewhere, and it may be another project's")
 		}
 	}
 	for _, w := range widens {
