@@ -51,6 +51,10 @@ func init() {
 	}
 }
 
+// changesMappings are the actions that choose the function of an event source mapping.
+// The project's tags are checked on the mapping only (measured).
+var changesMappings = []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"}
+
 // readsOnly are actions of a service that accessRefuses has, and that are allowed.
 var readsOnly = regexp.MustCompile(`(?i)^(iam|cloudformation):(get|list|describe)`)
 
@@ -376,6 +380,9 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	}
 	action := svc + ":" + name
 	lower := strings.ToLower(action)
+	if c.rules.access && slices.ContainsFunc(changesMappings, func(a string) bool { return canMatch(action, a) }) {
+		return bad(diag.CodePermissionRefused, "it could make an event source mapping call another project's function: AWS checks the mapping's tags, and not whose function it calls", "list the other actions, without "+and(changesMappings))
+	}
 	if !c.rules.access && refusedActions[lower] {
 		return bad(diag.CodePermissionRefused, "the deploy role is always refused it (DD-24)", "remove it: Terraform does not need it, and a function reads a queue with its own role")
 	}

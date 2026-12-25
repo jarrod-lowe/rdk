@@ -51,3 +51,11 @@ func TestTheFunctionWaitsForItsAccess(t *testing.T) {
 		t.Error("the function does not wait for aws_iam_role_policy.access")
 	}
 }
+
+// Each policy of a module's `access` is attached as rdk wrote it.
+func TestTheFunctionGetsThePoliciesOfAccess(t *testing.T) {
+	want := `(?s)resource "aws_iam_role_policy" "access" \{\n\s+for_each = var\.access_policies\n\s+name\s+= "access-\$\{each\.key\}"\n\s+role\s+= aws_iam_role\.this\.name\n\s+policy\s+= each\.value\n\}`
+	if !regexp.MustCompile(want).MatchString(moduleFile(t, "main.tf")) {
+		t.Error("aws_iam_role_policy.access does not have var.access_policies")
+	}
+}

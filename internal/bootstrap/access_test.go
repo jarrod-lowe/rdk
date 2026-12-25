@@ -181,8 +181,8 @@ func TestTheApprovalsTextForAccess(t *testing.T) {
 	}
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
-		`sns:Publish   (NOT tried by rdk) | on anything with this project's and environment's tags | for news, publish: "Announce something"`,
-		`ssm:PutParameter   (NOT tried by rdk) | on anything with this project's and environment's tags | only if ArnLike "lambda:SourceFunctionArn" = "arn:${partition}:lambda:${region}:${account}:function:${prefix}-*" | for news`,
+		`sns:Publish   (tried by rdk) | on anything with this project's and environment's tags | for news, publish: "Announce something"`,
+		`ssm:PutParameter   (tried by rdk) | on anything with this project's and environment's tags | only if ArnLike "lambda:SourceFunctionArn" = "arn:${partition}:lambda:${region}:${account}:function:${prefix}-*" | for news`,
 		`bedrock:InvokeModel   (NOT tried by rdk) | on arn:aws:bedrock:eu-west-1::foundation-model/example | whoever's it is: this project's tags are not required | for news, publish: "Announce something" | without the tags, because: "Models are AWS's, and have no tags"`,
 		`states:Start*   (NOT tried by rdk) | TAKE CARE: includes StartExecution and StartSyncExecution: starts something that has a role of its own`,
 	} {
@@ -260,5 +260,31 @@ func TestCfnLintWithAccess(t *testing.T) {
 	}
 	if out, err := exec.Command(lint, "--non-zero-exit-code", "warning", f).CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// How far an entry reaches is said for each: all that has the tags, one thing and only
+// with the tags, or one thing whoever's it is.
+func TestHowFarAnEntryReaches(t *testing.T) {
+	const reason = "    without_tags: \"The address is not a resource of ours\"\n"
+	const tags = "on anything with this project's and environment's tags"
+	for name, c := range map[string]struct {
+		statement string
+		has       []string
+		not       string
+	}{
+		"by the tags alone":      {publish, []string{tags}, "whoever's"},
+		"anything, whoever's":    {"  - Effect: Allow\n    Action: \"ses:SendEmail\"\n    Resource: \"*\"\n" + reason, []string{"on *", "whoever's it is: this project's tags are not required"}, tags},
+		"one by hand, with tags": {"  - Effect: Allow\n    Action: \"sns:Publish\"\n    Resource: \"arn:aws:sns:*:*:x\"\n", []string{"on arn:aws:sns:*:*:x", "only if it has this project's and environment's tags"}, "whoever's"},
+	} {
+		lines := accessLines(profile1(t, c.statement).Grants[0])
+		for _, want := range c.has {
+			if !slices.Contains(lines, want) {
+				t.Errorf("%s: no %q in %q", name, want, lines)
+			}
+		}
+		if strings.Contains(strings.Join(lines, "\n"), c.not) {
+			t.Errorf("%s: %q in %q", name, c.not, lines)
+		}
 	}
 }

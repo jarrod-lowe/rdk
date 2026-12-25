@@ -112,16 +112,16 @@ WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
       whoever's it is: this project's tags are not required
       for jobs, notify: "Tell people that a job failed. For the module's own role"
       without the tags, because: "The address was verified by hand and has no tags"
-  AccessSqs05813def  sqs:GetQueueAttributes   (NOT tried by rdk)
+  AccessSqs05813def  sqs:GetQueueAttributes   (tried by rdk)
       on anything with this project's and environment's tags
       for jobs, take: "Take jobs"
-  AccessSqs11298e43  sqs:SendMessage   (NOT tried by rdk)
+  AccessSqs11298e43  sqs:SendMessage   (tried by rdk)
       on anything with this project's and environment's tags
       for jobs, send: "Add a job"
-  AccessSqs1cb77a44  sqs:DeleteMessage   (NOT tried by rdk)
+  AccessSqs1cb77a44  sqs:DeleteMessage   (tried by rdk)
       on anything with this project's and environment's tags
       for jobs, take: "Take jobs"
-  AccessSqs2820d818  sqs:ReceiveMessage   (NOT tried by rdk)
+  AccessSqs2820d818  sqs:ReceiveMessage   (tried by rdk)
       on anything with this project's and environment's tags
       for jobs, take: "Take jobs"
 
@@ -228,7 +228,8 @@ production that waits for a reviewer.
 Make two pull requests:
 
 1. In the first, add the new statements and keep the old ones. If it deletes the definition
-   that has the old ones, put them in the `permissions` of one that remains.
+   that has the old ones, put them in the `permissions` of one that remains, or, for those
+   whose name begins with `Access`, in its `access`.
 2. Run bootstrap.sh from its branch, then merge it.
 3. In the second, remove the old statements. Merge it, and wait for the apply to destroy
    what used them, in every environment in this account.
@@ -278,16 +279,27 @@ that it is enabled. So before an entry whose name begins with `Access` goes, the
 deployed roles that have the boundary:
 
 - If one has a statement that rdk wrote for the entry, the script stops, names the roles, and
-  changes nothing. No option passes this. Merge the removal, let it deploy to every environment
-  in this account, and run the script then. If the main branch still has the entry, this branch
-  is behind it: merge the main branch into this one.
+  changes nothing. No option passes this. If the main branch still has the entry, this branch
+  is behind it: merge the main branch into this one. If not, and nothing is new, merge the
+  removal, let it deploy to every environment in this account, and run the script then.
+- If something is new as well, no deployment runs until the roles have it, so the removal
+  cannot be deployed first. Declare the old statement again beside the new one, as below.
+- A role that is left from a destroy that failed keeps the script stopped, and no deployment
+  changes it: an administrator must delete it.
 - If one has another policy that may need the entry, such as one that a module writes itself, the
   script names it before it asks.
 
 If you deploy in another way, look for this yourself.
-A statement that is changed is a new entry and one that goes: add the new one beside the old,
-run the script, and deploy. Then remove the old one, and when that is deployed to every
-environment in this account, run the script again.
+A statement that is changed is a new entry and one that goes. So is one removal and one
+addition, in one pull request, or in two while an environment such as production still waits
+for the first. The way is the same for all:
+
+1. Keep the old statement beside the new one. If its definition is gone, put it in the `access` of
+   one that remains, in a profile that nothing connects to: the same action and condition, with
+   `Resource: "*"` where the old one named an output. That is the same entry.
+2. Run the script, merge, and deploy to every environment in this account.
+3. Remove the old statement in another pull request, merge it, and deploy that everywhere too.
+4. Run the script from the main branch.
 
 ## Before you deploy, whichever way
 

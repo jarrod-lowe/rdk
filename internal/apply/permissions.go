@@ -4,14 +4,17 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -160,6 +163,73 @@ func largest(parts []part) (file, list string) {
 	}
 	return parts[0].file, strings.Join(words, ", ")
 }
+
+// checkInlinePolicies finds the consumers that get more by `access` than IAM takes in
+// a role's own policies. The boundary's size says nothing of it: there, the actions of a
+// statement are together, and here each has one of its own. A module of the user's may
+// give each policy to another role, so there each has to fit alone.
+func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.Diagnostic, error) {
+	var ds []diag.Diagnostic
+	for _, d := range defs {
+		node, _ := graph.Node(d.Name)
+		access := map[string][]perm.Statement{}
+		var others []perm.Out
+		for _, r := range node.Rendered() {
+			if statements, ok := r.Access(); ok {
+				access[r.Source()] = append(access[r.Source()], statements...)
+			}
+			if p, ok := r.Policy(); ok {
+				others = append(others, perm.Out{Actions: p.Actions, Resources: p.Resources})
+			}
+		}
+		var parts []part
+		total := 0
+		for _, target := range slices.Sorted(maps.Keys(access)) {
+			n, err := perm.InlineSize(access[target])
+			if err != nil {
+				return nil, err
+			}
+			parts, total = append(parts, part{target, d.File, n}), total+n
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		who, all := "the function's role gets", "for all of a role's own policies together"
+		k, _ := kind.Lookup(d.Kind)
+		if _, ok := k.(kind.UserModule); ok {
+			parts = slices.DeleteFunc(parts, func(p part) bool { return p.size <= perm.MaxInline })
+			who, all = "the module gets a policy_json of", "for a role's own policies"
+			total = 0
+			for _, p := range parts {
+				total = max(total, p.size)
+			}
+		} else if len(others) > 0 {
+			doc, err := perm.Document(others, func(s string) string {
+				return reference.ReplaceAllString(s, strings.Repeat("x", perm.OutputLength))
+			})
+			if err != nil {
+				return nil, err
+			}
+			n := utf8.RuneCount(doc)
+			parts, total = append(parts, part{"rdk's own for the other connections", d.File, n}), total+n
+		}
+		if total <= perm.MaxInline {
+			continue
+		}
+		file, list := largest(parts)
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodePermissionsTooLarge,
+			File:    file,
+			Field:   "connections",
+			Summary: fmt.Sprintf("by its connections, %s about %d characters, and IAM takes %d %s; largest first: %s (an output is counted as %d, as its length is not known yet)", who, total, perm.MaxInline, all, list, perm.OutputLength),
+			Hint:    "each action takes a statement of its own there, so in the access of the largest use a wildcard in the action, such as dynamodb:Get*, in place of several; or connect to fewer profiles",
+		})
+	}
+	return ds, nil
+}
+
+// reference is a value of another module's, in Terraform's form.
+var reference = regexp.MustCompile(`\$\{[^}]*\}`)
 
 // permissionsSize is the policy's length in the environment with the longest names.
 func permissionsSize(declared []perm.Declared) (int, error) {

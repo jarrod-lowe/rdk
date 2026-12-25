@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // The `access` of a raw definition: what a function, or a role of a module's own, may
@@ -107,10 +108,23 @@ func BuildAccess(profiles []Profile) (Access, error) {
 				if err := j.add(id, e, Asker{Definition: p.Definition, File: p.File, Label: s.Label, Reason: s.Reason, Profile: p.Name, Description: p.Description}); err != nil {
 					return Access{}, err
 				}
+				j[id].Tried = j[id].Tried || e.triedInBoundary()
 			}
 		}
 	}
 	return Access{j.grants()}, nil
+}
+
+// tagsHeld are the services for which the project's tags were seen to hold a role by
+// its boundary, in AWS.
+var tagsHeld = lowerSet("dynamodb", "sns", "sqs", "ssm")
+
+// triedInBoundary says whether an entry's limit was tested there. What starts something
+// or gives credentials is not limited by the tags of what it is checked on.
+func (s Statement) triedInBoundary() bool {
+	return !s.Untagged && !slices.ContainsFunc(s.Actions, func(a string) bool {
+		return !tagsHeld[service(a)] || len(startedBy(a)) > 0
+	})
 }
 
 // Statements is what the boundary gets: entries that differ only in the action are in
@@ -164,6 +178,26 @@ func ConsumerPolicy(statements []Statement) ([]Out, error) {
 		out = append(out, *byID[id])
 	}
 	return out, nil
+}
+
+// MaxInline is the most characters that IAM takes in all of a role's inline policies.
+const MaxInline = 10240
+
+// OutputLength is what an output is counted as, in a policy that names it. Its real
+// length is not known before the deployment. Most ARNs with rdk's names are shorter.
+const OutputLength = 120
+
+// InlineSize is the length of the policy that ConsumerPolicy makes, in the environment
+// with the longest names.
+func InlineSize(statements []Statement) (int, error) {
+	policy, err := ConsumerPolicy(statements)
+	if err != nil {
+		return 0, err
+	}
+	doc, err := Document(policy, func(s string) string {
+		return Longest.Fill(outputPattern.ReplaceAllString(s, strings.Repeat("x", OutputLength)))
+	})
+	return utf8.RuneCount(doc), err
 }
 
 // The actions of Lambda that would be in startsCode and changesCode. There they would
