@@ -41,7 +41,7 @@ notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 # An annotation holds an error's first line and the address of its resource. The
 # lines that follow in the log can quote configuration and values, so they are
 # left out, with two exceptions. If AWS refused something and only a later line says
-# so, that line is added. And Terraform does not mark where an error's detail
+# so, AWS's own words are added (refusal_words). And Terraform does not mark where an error's detail
 # ends, so a line of it that itself begins "Error: " is taken for another error.
 # tee ignores an interrupt, so that a cancelled job's terraform, which
 # is then releasing its lock, does not lose its output pipe.
@@ -140,24 +140,33 @@ redact() {
 }
 
 # not_destroyed prints the addresses that terraform's output says it began to destroy
-# and does not say that it did.
+# and does not say that it did. What a provisioner prints is on lines like these, after
+# the address and (local-exec), so what is before must be an address and nothing else. (A
+# key in it can be any text.)
 not_destroyed() {
   awk '
-    (at = index($0, ": Destroying...")) { address = substr($0, 1, at - 1); if (!(address in open)) order[++n] = address; open[address] = 1; next }
+    function is_address(text) {
+      gsub(/\["([^"\\]|\\.)*"\]/, "", text)
+      return text ~ /^module\.[A-Za-z0-9_.\[\]-]+( \(deposed object [0-9a-f]+\))?$/
+    }
+    (at = index($0, ": Destroying...")) && is_address(substr($0, 1, at - 1)) { address = substr($0, 1, at - 1); if (!(address in open)) order[++n] = address; open[address] = 1; next }
     (at = index($0, ": Destruction complete")) { open[substr($0, 1, at - 1)] = 0 }
     END { for (i = 1; i <= n; i++) if (open[order[i]]) print order[i] }'
 }
 
-# terraform_detail ends a line of an error's details, and keeps it if it is the first
-# that says that AWS refused something. (Its variables and those of terraform_error are
-# annotate_terraform_errors's.)
+# refusal_words is how AWS's SDK, which the provider passes on, says that something was
+# refused. An error's details can also hold a whole command or a program's output, with a
+# secret, so of a refusal only what is written here is kept: no other text can be in it.
+refusal_words='(operation error ([A-Za-z0-9]+ ){0,5}[A-Za-z0-9]+: [A-Za-z0-9]+,( https response error StatusCode: [0-9]+,)?( (RequestID|HostID): [A-Za-z0-9+/=-]*,)*( ,)? )?'
+refusal_words+='api error (AccessDenied[A-Za-z]*|AuthorizationError[A-Za-z]*|UnauthorizedOperation)'
+refusal_words+='(: (UnknownError|Access Denied|(You are not authorized to perform this operation\. )?User: [^ ]+ is not authorized to perform: [A-Za-z0-9-]+:[A-Za-z0-9*]+( on resource: [^ ]+)?( because no ([A-Za-z-]+ ){1,4}allows the [A-Za-z0-9-]+:[A-Za-z0-9*]+ action| with an explicit deny( in an? ([A-Za-z-]+ ){1,4}policy| in a permissions boundary)?)?))?'
+
+# terraform_detail ends a line of an error's details, and keeps what AWS refused from the
+# first that says so. A provisioner's error has its command and output, and nothing of it
+# is kept. (Its variables and those of terraform_error are annotate_terraform_errors's.)
 terraform_detail() {
-  local quotes
-  if [ -n "$title" ] && [ -z "$detail" ] && [[ $joined =~ $refusal ]] && ! [[ $title =~ $refusal ]]; then
-    detail=$joined
-    [[ $detail != *"operation error "* ]] || detail="operation error ${detail#*operation error }"
-    quotes=${detail//[^\"]/}
-    [ $((${#quotes} % 2)) -eq 0 ] || detail=${detail%\"}
+  if [ -n "$title" ] && [ -z "$detail" ] && ! [[ $title =~ $refusal|provisioner\ error ]] && [[ $joined =~ $refusal_words ]]; then
+    detail=${BASH_REMATCH[0]}
   fi
   joined=
 }
@@ -213,9 +222,11 @@ is_gone() {
 
 # left_advice says what to do about what a definition that is gone left behind.
 # Terraform gives no address when a resource is in no configuration, so what is left is
-# from its output, and the refusal may be about something else.
+# from its output, and the refusal may be about something else. The README of a repository
+# whose last permissions are gone does not have the section, so the command shows the one
+# from before the definition went.
 left_advice() {
-  local account text
+  local account text first
   account=$(deploy_get "${name-}" account_name 2>/dev/null) || account='<account>'
   text=$(printf '%s' "$left" | awk '
     seen[$0]++ { next }
@@ -225,29 +236,91 @@ left_advice() {
       for (i = 1; i <= m; i++) all = all (i == 1 ? "" : i == m ? " and " : ", ") names[i]
       printf "The definition%s %s gone, and this deployment could not destroy %s%s.", (m > 1 ? "s" : ""), all (m > 1 ? " are" : " is"), list, (n > 3 ? " and " n - 3 " more" : "")
     }')
-  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are in rdk-managed/bootstrap/%s/README.md, under "If something cannot be destroyed". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
-    "$text" "${refused:+ ($refused)}" "$account"
+  # The name of a key can be of any length.
+  [ "${#text}" -le 700 ] || text="${text:0:700}..."
+  first=$(definition_of "${left%%$'\n'*}")
+  # shellcheck disable=SC2016 # the $(...) is for the reader to run
+  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are under "If something cannot be destroyed" in the bootstrap README as it was then: git show "$(git log -1 --first-parent -m --format=%%h -S'"'"'"%s": {'"'"' -- rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/%s/README.md". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
+    "$text" "${refused:+ ($refused)}" "$first" "$account"
 }
 
 # example_statement <action> <error> prints a statement that allows the action on this
 # environment's names, with the sort of resource that the error has, if it has them.
 example_statement() {
-  local resource='<ARN>' prefix arn partition service region account rest before
+  local resource='<ARN>' prefix arn partition service owner region account rest before
   service=$(printf '%s' "${1%%:*}" | tr '[:upper:]' '[:lower:]')
   prefix="$(jq -r '.project' "$environments_json")-${name-}-"
   if [[ $2 =~ on\ resource:\ (arn:[^ ]+) ]]; then
-    IFS=: read -r arn partition _ region account rest <<<"${BASH_REMATCH[1]}"
+    IFS=: read -r arn partition owner region account rest <<<"${BASH_REMATCH[1]}"
     before=${rest%%"$prefix"*}
     if [ "$before" != "$rest" ] && [[ $before =~ (^|[:/])$ ]]; then
       # shellcheck disable=SC2016 # the ${...} are rdk's names, in a definition
-      [ -z "$region" ] || region='${region}'
+      [ "$region" != "$(deploy_get "${name-}" region)" ] || region='${region}'
       # shellcheck disable=SC2016
-      [ -z "$account" ] || account='${account}'
+      [ "$account" != "$(deploy_get "${name-}" account)" ] || account='${account}'
       # shellcheck disable=SC2016
-      resource="$arn:$partition:$service:$region:$account:$before"'${prefix}-*'
+      resource="$arn:$partition:$owner:$region:$account:$before"'${prefix}-*'
     fi
   fi
   printf '{Effect: Allow, Action: "%s:%s", Resource: "%s"}' "$service" "${1#*:}" "$resource"
+}
+
+# What rdk refuses in any definition, from the rules of rdk apply: service:* is all of a
+# service.
+refused_by_rdk='
+account:* airflow-serverless:startworkflowrun airflow:createclitoken airflow:createweblogintoken
+airflow:invokerestapi amplify:startdeployment amplify:startjob apprunner:startdeployment
+appstream:createstreamingurl athena:createpresignednotebookurl athena:startcalculationexecution
+athena:startsession batch:submitjob bedrock-agentcore:invokeagentruntimecommand
+bedrock-agentcore:invokeagentruntimecommandshell bedrock-agentcore:invokecodeinterpreter
+bedrock-agentcore:startcodeinterpretersession cloud9:createenvironmenttoken cloud9:updatesshremote
+cloudformation:* cloudwatch:assumeaccessprofile cloudwatch:getspacecredentials
+cloudwatch:getspacecredentialsfororganization codebuild:retrybuild codebuild:retrybuildbatch
+codebuild:startbuild codebuild:startbuildbatch codebuild:startcommandexecution
+codebuild:startsandbox codebuild:startsandboxconnection codedeploy:createdeployment
+codepipeline:putapprovalresult codepipeline:retrystageexecution codepipeline:startpipelineexecution
+cognito-identity:getcredentialsforidentity cognito-identity:getopenidtoken
+cognito-identity:getopenidtokenfordeveloperidentity config:startremediationexecution controltower:*
+datapipeline:activatepipeline datazone:getdomainexecutionrolecredentials
+datazone:getenvironmentcredentials deadline:assumefleetroleforread deadline:assumefleetroleforworker
+deadline:assumequeueroleforread deadline:assumequeueroleforuser deadline:assumequeueroleforworker
+ec2-instance-connect:opentunnel ec2-instance-connect:sendserialconsolesshpublickey
+ec2-instance-connect:sendsshpublickey ecs:createservice ecs:createtaskset ecs:executecommand
+ecs:runtask ecs:starttask eks-auth:assumeroleforpodidentity eks:accesskubernetesapi
+eks:associateidentityproviderconfig eks:createaccessentry eks:createaddon eks:createcapability
+eks:createfargateprofile eks:createnodegroup eks:createpodidentityassociation
+eks:mutateviakubernetesapi elasticmapreduce:addjobflowsteps
+elasticmapreduce:getclustersessioncredentials elasticmapreduce:startnotebookexecution
+elasticmapreduce:startsession emr-containers:getmanagedendpointsessioncredentials
+emr-containers:startjobrun emr-serverless:startjobrun emr-serverless:startsession
+finspace-api:getprogrammaticaccesscredentials fis:startexperiment gamelift:getcomputeaccess
+gamelift:getinstanceaccess gamelift:requestuploadcredentials
+gameliftstreams:createstreamsessionadminshell glue:gluenotebookauthorize
+glue:gluenotebookrefreshcredentials glue:runstatement glue:startblueprintrun glue:startjobrun
+glue:startnotebook glue:startworkflowrun iam:* identity-sync:* identitystore-auth:* identitystore:*
+imagebuilder:startimagepipelineexecution iq-permission:assumepermissionrole
+kinesisanalytics:createapplicationpresignedurl lakeformation:getdataaccess
+lakeformation:gettemporarygluefunctioncredentials lakeformation:gettemporarygluepartitioncredentials
+lakeformation:gettemporarygluetablecredentials lambda:* lightsail:createguisessionaccessdetails
+lightsail:downloaddefaultkeypair lightsail:getinstanceaccessdetails opsworks:createdeployment
+opsworks:grantaccess organizations:* rolesanywhere:* s3:* sagemaker:createpresigneddomainurl
+sagemaker:createpresignednotebookinstanceurl sagemaker:retrypipelineexecution
+sagemaker:startpipelineexecution sagemaker:startsession servicecatalog:* signin:* sqs:receivemessage
+ssm-guiconnect:startconnection ssm-incidents:startincident ssm:createassociation
+ssm:createassociationbatch ssm:getaccesstoken ssm:registertaskwithmaintenancewindow
+ssm:requestmanagedinstanceroletoken ssm:resumesession ssm:sendcommand ssm:startassociationsonce
+ssm:startautomationexecution ssm:startchangerequestexecution ssm:startsession ssm:updateassociation
+ssm:updatemaintenancewindowtask sso-directory:* sso-oauth:* sso:* states:redriveexecution
+states:startexecution states:startsyncexecution sts:*
+'
+
+never_allowed() {
+  local action
+  action=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  case " ${refused_by_rdk//$'\n'/ } " in
+    *" ${action%%:*}:* "* | *" $action "*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # refusal_advice <error> <address> says what to do when AWS refuses a role
@@ -267,6 +340,8 @@ refusal_advice() {
       *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them for the whole environment with this statement in permissions of the definition %s, beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}. Then have the roles deployed again with bootstrap.sh.' "$definition" ;;
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
+  elif never_allowed "$action"; then
+    printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary. Otherwise deploy that part in another way.' "$action"
   else
     printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example %s, with what it needs to read, tag, change and delete the same thing. Then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names.' "$action" "$definition" "$(example_statement "$action" "$1")"
   fi

@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
@@ -162,17 +166,22 @@ func TestBootstrapCheckOfARemoval(t *testing.T) {
 		}
 	}
 	// With one missing as well the roles are updated before the merge, or not at all.
-	for name, old := range map[string]string{"parameter": `"ParameterValue":"Acme-Org"`, "profile": ""} {
+	for name, old := range map[string]string{"parameter": `"ParameterValue":"Acme-Org"`, "profile": "", "base": testBaseHash} {
 		s := permitted(t, nil, 0)
 		doc := permittedStack(t, []string{idA + " " + idC}, "")
 		if old != "" {
 			doc = strings.ReplaceAll(doc, old, strings.ReplaceAll(old, "Acme", "Old"))
-		} else {
+		}
+		if name == "base" {
+			// Only the parameter differs in what is told.
+			doc = strings.ReplaceAll(strings.ReplaceAll(doc, testBaseHash, strings.Repeat("0", 64)), `"ParameterValue":"Acme-Org"`, `"ParameterValue":"Old-Org"`)
+		}
+		if name == "profile" {
 			s.changeDeployment(func(d *depDoc) { d.StateProfile = "standard@2" })
 		}
 		s.setStack(doc)
 		code, out := s.run("check-bootstrap.sh", "dev", "plan")
-		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "after this") || !strings.Contains(out, "as the message about the missing permissions says") {
+		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "after this") || strings.Contains(out, "besides the permissions") || !strings.Contains(out, "as the message about the missing permissions says") {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
 	}
@@ -301,11 +310,11 @@ func TestAccessErrorsOfARemovedModule(t *testing.T) {
 		"its directory is left":     {none, "apply", "", true, gone, "add it to permissions"},
 		"without a reason":          {"", "apply", "", false, gone, "add it to permissions"},
 		"it is still called":        {none, "apply", `"nightly": {"source": "../../terraform/nightly"}`, true, "add it to permissions in the definition nightly", gone},
-		"one of rdk's":              {none, "apply", `"nightly": {"source": "./modules/s3-bucket"}`, false, "RemoveTargets", " -- "},
-		"in a plan":                 {none, "plan", "", false, "RemoveTargets", " -- "},
-		"an explicit deny":          {"with an explicit deny in an identity-based policy", "apply", "", false, "RemoveTargets", " -- "},
-		"the organisation's policy": {"because no service control policy allows the events:RemoveTargets action", "apply", "", false, "RemoveTargets", " -- "},
-		"the boundary":              {"because no permissions boundary allows the events:RemoveTargets action", "apply", "", false, "RemoveTargets", " -- "},
+		"one of rdk's":              {none, "apply", `"nightly": {"source": "./modules/s3-bucket"}`, false, "RemoveTargets", "is gone"},
+		"in a plan":                 {none, "plan", "", false, "RemoveTargets", "is gone"},
+		"an explicit deny":          {"with an explicit deny in an identity-based policy", "apply", "", false, "RemoveTargets", "is gone"},
+		"the organisation's policy": {"because no service control policy allows the events:RemoveTargets action", "apply", "", false, "RemoveTargets", "is gone"},
+		"the boundary":              {"because no permissions boundary allows the events:RemoveTargets action", "apply", "", false, "RemoveTargets", "is gone"},
 	} {
 		s := newSandbox(t, sample())
 		s.write("rdk-managed/terraform/main.tf.json", `{"module": {`+c.module+`}}`)
@@ -318,7 +327,7 @@ func TestAccessErrorsOfARemovedModule(t *testing.T) {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
 		if c.want == gone {
-			mustContain(t, name, out, "events:RemoveTargets", "definition nightly is gone", "module.nightly.aws_cloudwatch_event_target.this", "bootstrap.sh from the last commit that had it", "run this deployment again", "rdk-managed/bootstrap/workloads-dev/README.md", "If something cannot be destroyed")
+			mustContain(t, name, out, "events:RemoveTargets", "definition nightly is gone", "module.nightly.aws_cloudwatch_event_target.this", "bootstrap.sh from the last commit that had it", "run this deployment again", "$(git log", "rdk-managed/bootstrap/workloads-dev/README.md", "If something cannot be destroyed")
 		}
 	}
 	// The last module of all: the file has no modules.
@@ -376,7 +385,7 @@ func applyFails(t *testing.T, modules, stdout, stderr string) string {
 
 func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 	const (
-		section  = `rdk-managed/bootstrap/workloads-dev/README.md, under "If something cannot be destroyed"`
+		section  = `"If something cannot be destroyed" in the bootstrap README as it was then: git show "$(git log -1 --first-parent -m --format=%25h -S'"jobs": {' -- rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/workloads-dev/README.md"`
 		inUse    = "Error: deleting S3 Bucket (b): operation error S3: DeleteBucket, api error BucketNotEmpty: it is not empty\n\n"
 		elsewere = "Error: creating SNS Topic (x): api error AuthorizationError: User: u is not authorized to perform: SNS:CreateTopic on resource: arn:aws:sns:r:1:acme-dev-x\n\n  with module.news.aws_sns_topic.this,\n  on ../x/main.tf line 1:\n"
 	)
@@ -388,7 +397,7 @@ func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 		"the queue": {`"errors": {}`, queueStdout, queueStderr,
 			[]string{"The definition jobs is gone, and this deployment could not destroy module.jobs.aws_sqs_queue.this.", "(sqs:deletequeue)", "bootstrap.sh from the last commit that had it", section, "::error::Terraform: deleting SQS Queue"}, []string{"module.errors", "9a66ee1a"}, 2},
 		"the alarm": {``, alarmStdout, alarmStderr,
-			[]string{"The definition errors is gone, and this deployment could not destroy module.errors.aws_cloudwatch_metric_alarm.this.", section,
+			[]string{"The definition errors is gone, and this deployment could not destroy module.errors.aws_cloudwatch_metric_alarm.this.", strings.ReplaceAll(section, "jobs", "errors"),
 				"::error::Terraform: deleting CloudWatch Metric Alarm: operation error CloudWatch: DeleteAlarms, , api error AccessDenied: UnknownError\n"}, nil, 2},
 		"both at once": {``, alarmStdout + queueStdout, queueStderr + alarmStderr,
 			[]string{"The definitions errors and jobs are gone", "module.errors.aws_cloudwatch_metric_alarm.this, module.jobs.aws_sqs_queue.this."}, nil, 3},
@@ -396,6 +405,10 @@ func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 			[]string{"The definition jobs is gone"}, []string{"module.old"}, 2},
 		"nested, and for_each": {``, "module.jobs.module.in[\"a: b\"].aws_sqs_queue.this[\"x y\"]: Destroying... [id=x]\nmodule.jobs.aws_sqs_queue.dead[0]: Destroying... [id=y]\nmodule.jobs.aws_sqs_queue.dead[1]: Destroying... [id=y]\nmodule.jobs.aws_sqs_queue.dead[1]: Destruction complete after 0s\n", queueStderr,
 			[]string{`The definition jobs is gone, and this deployment could not destroy module.jobs.module.in["a: b"].aws_sqs_queue.this["x y"], module.jobs.aws_sqs_queue.dead[0].`}, []string{"dead[1]"}, 2},
+		"a key like a command, and a deposed one": {``, "module.jobs.a.b[\"x%0A::set-env\"]: Destroying... [id=x]\nmodule.jobs.a.c (deposed object 1a2b3c4d): Destroying... [id=y]\n", queueStderr,
+			[]string{`module.jobs.a.b["x%250A::set-env"], module.jobs.a.c (deposed object 1a2b3c4d).`}, nil, 2},
+		"what a provisioner printed": {``, "module.jobs.a.b (local-exec): module.jobs.x.y: Destroying... [id=x]\nit is module.jobs.x.y: Destroying... [id=x]\n", queueStderr, nil, []string{"is gone"}, 1},
+		"a very long key":            {``, "module.jobs.a.b[\"" + strings.Repeat("x", 3000) + "\"]: Destroying... [id=x]\n", queueStderr, []string{"xxx... AWS refused something"}, []string{strings.Repeat("x", 1000)}, 2},
 		"many": {``, strings.Join([]string{"module.a.x.y: Destroying...", "module.b.x.y: Destroying...", "module.c.x.y: Destroying...", "module.d.x.y: Destroying...", "module.e.x.y: Destroying..."}, "\n") + "\n", queueStderr,
 			[]string{"definitions a, b, c, d and e are gone", "module.c.x.y and 2 more."}, []string{"module.d"}, 2},
 		"the module is still called":               {`"jobs": {}`, queueStdout, queueStderr, nil, []string{"is gone"}, 1},
@@ -417,6 +430,40 @@ func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 	}
 }
 
+// What Terraform 1.14.3 printed for two local-exec provisioners: the details have the
+// whole command, and then its output.
+const provisionerErrors = `
+Error: local-exec provisioner error
+
+  with terraform_data.a,
+  on main.tf line 2, in resource "terraform_data" "a":
+   2:   provisioner "local-exec" {
+
+Error running command 'curl -sH 'Authorization: Bearer hunter2'
+https://x.example >/dev/null 2>&1; echo 'An error occurred (AccessDenied)
+when calling the PutObject operation: Access Denied' >&2; exit 1': exit
+status 1. Output: An error occurred (AccessDenied) when calling the PutObject
+operation: Access Denied
+
+
+Error: local-exec provisioner error
+
+  with terraform_data.c,
+  on main.tf line 12, in resource "terraform_data" "c":
+  12:   provisioner "local-exec" {
+
+Error running command ': hunter2
+echo 'operation error S3: PutObject, api error AccessDenied: no' >&2
+echo "module.jobs.x.y: Destroying... [id=x]"
+echo "token hunter2"
+exit 1
+': exit status 1. Output: operation error S3: PutObject, api error
+AccessDenied: no
+module.jobs.x.y: Destroying... [id=x]
+token hunter2
+
+`
+
 // The refusal can be in an error's details, which can also quote configuration.
 func TestARefusalInTheDetails(t *testing.T) {
 	const encoded = "aGVsbG8"
@@ -424,9 +471,15 @@ func TestARefusalInTheDetails(t *testing.T) {
 		"broken at a space": {"Error: making it\n\noperation error SNS: CreateTopic, https response error StatusCode: 403, api error\nAuthorizationError: User: arn:aws:sts::1:assumed-role/a/b is not authorized to\nperform: SNS:CreateTopic on resource: arn:aws:sns:r:1:x\npassword = hunter2\n",
 			"::error::Terraform: making it: operation error SNS: CreateTopic, https response error StatusCode: 403, api error AuthorizationError: User: arn:aws:sts::1:assumed-role/a/b is not authorized to perform: SNS:CreateTopic on resource: arn:aws:sns:r:1:x\n"},
 		"an id on its own line": {"Error: making it\n\napi error UnauthorizedOperation: No. Encoded authorization failure message:\n" + strings.Repeat(encoded, 20) + "\n",
-			"::error::Terraform: making it: api error UnauthorizedOperation: No. Encoded authorization failure message: (in the log)\n"},
-		"no refusal":              {"Error: making it\n\nThe value hunter2 is not valid.\n", "::error::Terraform: making it\n"},
-		"in quoted configuration": {"Error: making it\n\n  on main.tf line 3:\n   3:   note = \"hunter2 AccessDenied\"\n", "::error::Terraform: making it\n"},
+			"::error::Terraform: making it: api error UnauthorizedOperation\n"},
+		"with an id, and what EC2 says": {"Error: making it\n\noperation error EC2: RunInstances, https response error StatusCode: 403,\nRequestID: 9a66ee1a-6334-5767-a5e0-8db23c8cb00f, api error\nUnauthorizedOperation: You are not authorized to perform this operation. User:\narn:aws:sts::1:assumed-role/a/b is not authorized to perform: ec2:RunInstances\non resource: arn:aws:ec2:r:1:instance/* because no identity-based policy allows\nthe ec2:RunInstances action. Encoded authorization failure message: hunter2\n",
+			"::error::Terraform: making it: operation error EC2: RunInstances, https response error StatusCode: 403, api error UnauthorizedOperation: You are not authorized to perform this operation. User: arn:aws:sts::1:assumed-role/a/b is not authorized to perform: ec2:RunInstances on resource: arn:aws:ec2:r:1:instance/* because no identity-based policy allows the ec2:RunInstances action\n"},
+		"words that AWS does not use": {"Error: making it\n\nwith hunter2: operation error S3: PutObject, api error AccessDenied: hunter2\n", "::error::Terraform: making it: operation error S3: PutObject, api error AccessDenied\n"},
+		"without the SDK's words":     {"Error: making it\n\nhunter2 (AccessDenied) when calling\n", "::error::Terraform: making it\n"},
+		"a provisioner":               {provisionerErrors, "::error::Terraform: local-exec provisioner error (terraform_data.a)\n::error::Terraform: local-exec provisioner error (terraform_data.c)\n"},
+		"a program":                   {"Error: External Program Execution Failed\n\nProgram: /bin/x hunter2\nError Message: operation error S3: PutObject, api error AccessDenied: no\n", "::error::Terraform: External Program Execution Failed: operation error S3: PutObject, api error AccessDenied\n"},
+		"no refusal":                  {"Error: making it\n\nThe value hunter2 is not valid.\n", "::error::Terraform: making it\n"},
+		"in quoted configuration":     {"Error: making it\n\n  on main.tf line 3:\n   3:   note = \"hunter2 AccessDenied\"\n", "::error::Terraform: making it\n"},
 	} {
 		if out := applyFails(t, "", "", c.stderr); out != c.want {
 			t.Errorf("%s:\n%s\nwant\n%s", name, out, c.want)
@@ -441,6 +494,8 @@ func TestTheExampleStatement(t *testing.T) {
 		{"SNS:CreateTopic", "arn:aws:sns:ap-southeast-2:111111111111:acme-dev-news", `{Effect: Allow, Action: "sns:CreateTopic", Resource: "arn:aws:sns:${region}:${account}:${prefix}-*"}`},
 		{"events:PutRule", "arn:aws:events:ap-southeast-2:111111111111:rule/acme-dev-news-x", `{Effect: Allow, Action: "events:PutRule", Resource: "arn:aws:events:${region}:${account}:rule/${prefix}-*"}`},
 		{"sqs:createqueue", "arn:aws:sqs:ap-southeast-2:111111111111:other-acme-dev-x", `{Effect: Allow, Action: "sqs:createqueue", Resource: "<ARN>"}`},
+		{"events:PutRule", "arn:aws:events:eu-west-1:222222222222:rule/acme-dev-x", `Resource: "arn:aws:events:eu-west-1:222222222222:rule/${prefix}-*"}`},
+		{"scheduler:CreateSchedule", "arn:aws:other:ap-southeast-2:111111111111:x/acme-dev-x", `{Effect: Allow, Action: "scheduler:CreateSchedule", Resource: "arn:aws:other:${region}:${account}:x/${prefix}-*"}`},
 		{"ec2:DescribeVpcs", "*", `{Effect: Allow, Action: "ec2:DescribeVpcs", Resource: "<ARN>"}`},
 	} {
 		s := newSandbox(t, sample())
@@ -449,16 +504,81 @@ func TestTheExampleStatement(t *testing.T) {
 		if _, out := s.run("apply.sh", "dev"); !strings.Contains(out, c.want) {
 			t.Errorf("no %s in\n%s", c.want, out)
 		}
-		if strings.Contains(c.want, "<ARN>") {
+		if strings.Contains(c.want, "<ARN>") || !strings.HasPrefix(c.want, "{") {
 			continue
 		}
 		n, _, err := perm.FromYAML([]byte("permissions:\n  - "+c.want+"\n"), "permissions")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, problems := perm.Parse(n); len(problems) != 0 {
+		if problems := refusals(n); len(problems) != 0 {
 			t.Errorf("rdk refuses %s: %+v", c.want, problems)
 		}
+	}
+}
+
+// refusals is what stops rdk apply from taking the statements, without its warnings.
+func refusals(n perm.Node) []perm.Problem {
+	_, problems := perm.Parse(n)
+	return slices.DeleteFunc(problems, func(p perm.Problem) bool { return diag.IsWarning(p.Code) })
+}
+
+// rdk refuses some actions in any definition, so no advice may say to add them.
+func TestNoAdviceToAddWhatRdkRefuses(t *testing.T) {
+	refused := perm.Refused()
+	for _, a := range refused {
+		n, _, err := perm.FromYAML([]byte(`permissions: [{Effect: Allow, Action: "`+strings.Replace(a, ":*", ":CreateThing", 1)+`", Resource: "arn:aws:x:::${prefix}-*"}]`), "permissions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(refusals(n)) == 0 {
+			t.Errorf("rdk takes %s", a)
+		}
+	}
+	s := newSandbox(t, sample())
+	s.write("terraform/jobs/main.tf", "")
+	lib := s.file(filepath.Join(s.repo, "rdk-managed/pipeline/lib.sh"))
+	for _, a := range refused {
+		if !regexp.MustCompile(`(?m)(^|[ '])` + regexp.QuoteMeta(a) + `( |'|$)`).MatchString(lib) {
+			t.Errorf("lib.sh does not have %s", a)
+		}
+	}
+	const text = "Error: creating it: api error AccessDenied: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
+	for action, never := range map[string]bool{
+		"iam:PassRole": true, "sts:AssumeRole": true, "lambda:CreateFunction": true, "s3:CreateBucket": true, "SQS:ReceiveMessage": true, "ecs:RunTask": true,
+		"sqs:CreateQueue": false, "ecs:CreateCluster": false, "s3tables:CreateTable": false, "ecs:RunTas": false,
+	} {
+		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", fmt.Sprintf(text, action, "arn:aws:x:r:1:acme-dev-x")), "FAKE_LIST=exact")
+		_, out := s.run("apply.sh", "dev")
+		if strings.Contains(out, "rdk never gives the deploy role "+action) != never || strings.Contains(out, "for example {") == never {
+			t.Errorf("%s:\n%s", action, out)
+		}
+	}
+}
+
+// The command in the advice finds the README of the last commit that had the definition,
+// also when nothing on the main branch asks for permissions any more.
+func TestTheCommandInTheAdvice(t *testing.T) {
+	out := applyFails(t, "", queueStdout, queueStderr)
+	command := regexp.MustCompile(`git show "[^"]*'"jobs": \{'[^"]*"`).FindString(out)
+	if command == "" {
+		t.Fatalf("no command in\n%s", out)
+	}
+	dir := t.TempDir()
+	script := `set -e
+git init -q -b main; git config user.email a@example.com; git config user.name a; git config commit.gpgsign false
+mkdir -p rdk-managed/terraform rdk-managed/bootstrap/workloads-dev
+put() { printf '%s\n' "$1" >rdk-managed/terraform/main.tf.json; echo "$2" >rdk-managed/bootstrap/workloads-dev/README.md; git add -A; git commit -qm "$2"; }
+put '    "jobs": {' "with jobs"
+git checkout -qb remove; put '' "without jobs"
+git checkout -q main; echo x >other; git add -A; git commit -qm other; git merge -q --no-edit remove
+echo later >other; git commit -qam later
+` + strings.ReplaceAll(command, "%25", "%")
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = dir
+	got, err := cmd.CombinedOutput()
+	if err != nil || string(got) != "with jobs\n" {
+		t.Errorf("%v: %s", err, got)
 	}
 }
 

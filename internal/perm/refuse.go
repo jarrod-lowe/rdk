@@ -2,6 +2,7 @@ package perm
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,20 @@ var refusedServices = map[string]string{
 
 	"s3":     "Terraform's state is in a bucket, and the role can already do everything to the project's own buckets",
 	"lambda": "changing another project's function is running code as its role, and the role can already do everything to the project's own functions",
+}
+
+// Refused is every action that no definition may ask for, in lower case and sorted: a
+// service's as service:*. The pipeline's advice leaves them out.
+func Refused() []string {
+	out := append(slices.Concat(startsCode, givesCredentials), slices.Collect(maps.Keys(refusedActions))...)
+	for svc := range refusedServices {
+		out = append(out, svc+":*")
+	}
+	for i := range out {
+		out[i] = strings.ToLower(out[i])
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // refusedActions are single actions of services that are otherwise allowed.

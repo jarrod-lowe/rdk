@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -42,6 +43,30 @@ var static embed.FS
 // A plain replacement, not text/template, which would fight the ${{ }} of
 // GitHub's expressions.
 const terraformPlaceholder = "@TERRAFORM_VERSION@"
+
+// refusedPlaceholder is where lib.sh has the actions that rdk refuses in a definition, so
+// that its advice does not say to ask for one.
+const refusedPlaceholder = "@REFUSED@"
+
+// refusedLines is those actions, on lines of about 100 characters.
+func refusedLines() string {
+	var b strings.Builder
+	width := 0
+	for i, a := range perm.Refused() {
+		switch {
+		case i == 0:
+		case width+1+len(a) > 100:
+			b.WriteByte('\n')
+			width = 0
+		default:
+			b.WriteByte(' ')
+			width++
+		}
+		b.WriteString(a)
+		width += len(a)
+	}
+	return b.String()
+}
 
 // Environment is one environment's definition as the pipeline needs it. Where
 // it runs (account, region, role ARNs, state bucket, reviewers) is data of a
@@ -121,6 +146,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			content = []byte(strings.ReplaceAll(string(content), terraformPlaceholder, TerraformVersion))
 			return set.Bytes(target, content)
 		case path.Base(rel) == "lib.sh": // sourced, not run
+			content = []byte(strings.Replace(string(content), refusedPlaceholder, refusedLines(), 1))
 			return set.Bytes(target, content)
 		default:
 			return set.Executable(target, content)

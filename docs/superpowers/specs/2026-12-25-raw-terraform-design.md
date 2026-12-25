@@ -1289,7 +1289,11 @@ found three things that went wrong here, and they are changed:
   The refusal can still be about something else, so it says "if". It says nothing for a plan, an explicit
   denial, or a refusal by another sort of policy.
 - CloudWatch's refusal is in the error's details ("api error AccessDenied: UnknownError") and names no action. The
-  annotation now has that line as well. The other details stay out, as they can quote values.
+  annotation now has AWS's own words from there. Only text in the form that AWS's SDK writes is kept, as the details
+  can hold a value, or all of a provisioner's command with a secret in it.
+- **The README of a repository without permissions has no steps for this**, and the last definition that had some may
+  be the one that is gone. So the annotation has a `git show` command for the README from before it went. The other
+  way, the steps in every README, would change files in projects that never had permissions.
 - The apply now waits for IAM also when the only recent change is a permission given back in that way.
 
 **A pull request that adds one permission and removes another cannot follow either order.** Before the merge, the
@@ -1328,7 +1332,8 @@ module, the annotation will also say:
 > The deploy role may not do `sqs:TagQueue`. If the module needs it, add it to
 > `permissions` in the definition `jobs`, for example (a statement to copy), then bootstrap again.
 
-The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
+For what rdk refuses in any definition, such as `iam:PassRole`, it says so instead, from the same lists that
+`rdk apply` uses. The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
 place for the ARN.
 
 When the plan role is refused something, the annotation says that `permissions` cannot help, as

@@ -483,14 +483,15 @@ deployed_permissions() {
   DEPLOYED_IDS=$(printf '%s' "$value" | tr -s '[:space:]' ' ')
 }
 
-# as_deployed REGION STACK: whether the stack says that it has this very template. A stack
-# that cannot say so is taken for one that has: this is only for information.
+# as_deployed REGION STACK OUTPUT: whether the stack says that it has the hash in this
+# output of roles.yaml: TemplateSha256 is of all of it, and BaseSha256 of rdk's own part. A
+# stack that cannot say so is taken for one that has: this is only for information.
 as_deployed() {
   local value
   value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
-    --query "Stacks[0].Outputs[?OutputKey=='TemplateSha256'].OutputValue | [0]" --output text 2>/dev/null) || return 0
+    --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue | [0]" --output text 2>/dev/null) || return 0
   [[ $value =~ ^[0-9a-f]{64}$ ]] || return 0
-  grep -q "^    Value: \"$value\"\$" roles.yaml
+  [ "$(sed -n "/^  $3:\$/{n;s/^ *Value: \"\([0-9a-f]*\)\"\$/\1/p;}" roles.yaml)" = "$value" ]
 }
 
 # deployed_statements REGION STACK: sets DEPLOYED_POLICY to the policy that the stack
@@ -672,7 +673,7 @@ approve_permissions() {
   read -r new gone <<<"$ids"
   if [ "$new" = 0 ] && [ "$gone" = 0 ]; then
     log "$3: the permissions of the repository's own Terraform are as deployed"
-    if as_deployed "$1" "$3"; then
+    if as_deployed "$1" "$3" TemplateSha256; then
       return 0
     fi
     same=yes
@@ -691,6 +692,8 @@ approve_permissions() {
   if [ "$same" = yes ]; then
     log "Something else in the template is not as deployed. It can be a reason, or which definition"
     log "asks. Nothing below is allowed that was not, so this is only for you to read."
+    as_deployed "$1" "$3" BaseSha256 ||
+      log "(rdk's own part of the template differs too, so it can also be just another version of rdk.)"
     log ""
   fi
   log "$3: what the repository's own Terraform may do in environment $2"

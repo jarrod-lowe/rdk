@@ -418,7 +418,7 @@ one allows what the old one did.
 The roles were deployed without the permissions before the apply that needed them. If no
 permission was added since:
 
-1. Run bootstrap.sh from the last commit that had the definition.
+1. Run bootstrap.sh from the last commit that had the statement.
 2. Run the deployment that failed again.
 3. When it has destroyed what was left, run bootstrap.sh from the main branch.
 

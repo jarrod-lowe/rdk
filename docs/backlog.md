@@ -242,6 +242,10 @@ would need them all.
 - **The list of actions that start code** was checked by hand against AWS's published list. A test that reads that
   list again would find new ones.
 
+- **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
+  refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
+- **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.
+
 ## The check job's module check: what is left
 
 `check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it
