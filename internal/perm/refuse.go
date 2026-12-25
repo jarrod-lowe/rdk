@@ -34,8 +34,7 @@ var refusedServices = map[string]string{
 	"identity-sync":      "it gives people access to accounts",
 	"signin":             "it gives people access to accounts",
 
-	"s3":     "Terraform's state is in a bucket, and the role can already do everything to the project's own buckets",
-	"lambda": "changing another project's function is running code as its role, and the role can already do everything to the project's own functions",
+	"s3": "Terraform's state is in a bucket, and the role can already do everything to the project's own buckets",
 }
 
 // accessRefuses is of those, the services that no role of the environment may have: with
@@ -120,6 +119,7 @@ var startsCode = actionNames(map[string]string{
 	"glue":                 "RunStatement StartBlueprintRun StartJobRun StartNotebook StartWorkflowRun",
 	"imagebuilder":         "StartImagePipelineExecution",
 	"kinesisanalytics":     "CreateApplicationPresignedUrl",
+	"lambda":               "ConnectMicrovm ResumeMicrovm RunMicrovm",
 	"opsworks":             "CreateDeployment",
 	"sagemaker":            "CreatePresignedDomainUrl CreatePresignedNotebookInstanceUrl RetryPipelineExecution StartPipelineExecution StartSession",
 	"ssm":                  "CreateAssociation CreateAssociationBatch RegisterTaskWithMaintenanceWindow ResumeSession SendCommand StartAssociationsOnce StartAutomationExecution StartChangeRequestExecution StartSession UpdateAssociation UpdateMaintenanceWindowTask",
@@ -143,6 +143,7 @@ var givesCredentials = actionNames(map[string]string{
 	"gamelift":         "GetComputeAccess GetInstanceAccess RequestUploadCredentials",
 	"glue":             "GlueNotebookAuthorize GlueNotebookRefreshCredentials",
 	"iq-permission":    "AssumePermissionRole",
+	"lambda":           "CreateMicrovmAuthToken CreateMicrovmShellAuthToken",
 	"lakeformation":    "GetDataAccess GetTemporaryGlueFunctionCredentials GetTemporaryGluePartitionCredentials GetTemporaryGlueTableCredentials",
 	"lightsail":        "CreateGUISessionAccessDetails DownloadDefaultKeyPair GetInstanceAccessDetails",
 	"opsworks":         "GrantAccess",
@@ -388,6 +389,9 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	}
 	if !c.rules.access && !wild && has(givesCredentials, action) {
 		return bad(diag.CodePermissionRefused, "it gives the credentials of another role, or a way into a machine that has one", "remove it: Terraform does not need it")
+	}
+	if untagged && svc == "lambda" && !c.rules.access {
+		return bad(diag.CodePermissionRefused, "with without_tags it could change another project's function, which is running code as its role", "remove without_tags, so that it reaches only the project's own things")
 	}
 	if untagged {
 		if wild {

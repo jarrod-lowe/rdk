@@ -84,6 +84,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !present || slices.Contains(want, have[0])
 			case "StringNotEquals": // true when the key is missing
 				ok = !present || !slices.Contains(want, have[0])
+			case "ArnNotLike": // true when the key is missing
+				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "Null":
 				ok = want[0] == map[bool]string{true: "false", false: "true"}[present]
 			case "ForAnyValue:StringEqualsIgnoreCase":

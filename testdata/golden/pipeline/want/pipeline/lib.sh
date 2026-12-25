@@ -311,15 +311,17 @@ glue:startnotebook glue:startworkflowrun iam:* identity-sync:* identitystore-aut
 imagebuilder:startimagepipelineexecution iq-permission:assumepermissionrole
 kinesisanalytics:createapplicationpresignedurl lakeformation:getdataaccess
 lakeformation:gettemporarygluefunctioncredentials lakeformation:gettemporarygluepartitioncredentials
-lakeformation:gettemporarygluetablecredentials lambda:* lightsail:createguisessionaccessdetails
-lightsail:downloaddefaultkeypair lightsail:getinstanceaccessdetails opsworks:createdeployment
-opsworks:grantaccess organizations:* rolesanywhere:* s3:* sagemaker:createpresigneddomainurl
-sagemaker:createpresignednotebookinstanceurl sagemaker:retrypipelineexecution
-sagemaker:startpipelineexecution sagemaker:startsession servicecatalog:* signin:* sqs:receivemessage
-ssm-guiconnect:startconnection ssm-incidents:startincident ssm:createassociation
-ssm:createassociationbatch ssm:getaccesstoken ssm:registertaskwithmaintenancewindow
-ssm:requestmanagedinstanceroletoken ssm:resumesession ssm:sendcommand ssm:startassociationsonce
-ssm:startautomationexecution ssm:startchangerequestexecution ssm:startsession ssm:updateassociation
+lakeformation:gettemporarygluetablecredentials lambda:connectmicrovm lambda:createmicrovmauthtoken
+lambda:createmicrovmshellauthtoken lambda:resumemicrovm lambda:runmicrovm
+lightsail:createguisessionaccessdetails lightsail:downloaddefaultkeypair
+lightsail:getinstanceaccessdetails opsworks:createdeployment opsworks:grantaccess organizations:*
+rolesanywhere:* s3:* sagemaker:createpresigneddomainurl sagemaker:createpresignednotebookinstanceurl
+sagemaker:retrypipelineexecution sagemaker:startpipelineexecution sagemaker:startsession
+servicecatalog:* signin:* sqs:receivemessage ssm-guiconnect:startconnection
+ssm-incidents:startincident ssm:createassociation ssm:createassociationbatch ssm:getaccesstoken
+ssm:registertaskwithmaintenancewindow ssm:requestmanagedinstanceroletoken ssm:resumesession
+ssm:sendcommand ssm:startassociationsonce ssm:startautomationexecution
+ssm:startchangerequestexecution ssm:startsession ssm:updateassociation
 ssm:updatemaintenancewindowtask sso-directory:* sso-oauth:* sso:* states:redriveexecution
 states:startexecution states:startsyncexecution sts:*
 '
@@ -338,7 +340,7 @@ never_allowed() {
 # for any other error. rdk's own modules need only what the roles always allow.
 # left_advice has what to do for a module that the Terraform no longer calls.
 refusal_advice() {
-  local action definition
+  local action definition mapping='["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]'
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
   definition=$(definition_of "$2")
@@ -347,11 +349,17 @@ refusal_advice() {
     printf ' -- The plan role may not do %s, and permissions in a definition are for the apply role only: this cannot be allowed yet.' "$action"
   elif [[ $1 == *"explicit deny"* ]]; then
     case $1 in
+      *"to perform: "[Ll]ambda:[Cc]reate[Ee]vent[Ss]ource[Mm]apping*) printf ' -- An event source mapping may be made only to a function of this environment: one that rdk makes, by a ref to its function_arn, or one of the module'"'"'s own with a name that begins with var.rdk.name.' ;;
+      *"to perform: "[Ll]ambda:[Uu]pdate[Ee]vent[Ss]ource[Mm]apping*) printf ' -- rdk lets a deployment make and delete an event source mapping, and not change one yet, so Terraform must replace it. First put back the settings that it had. Give the mapping a lifecycle with replace_triggered_by = [terraform_data.x], where x has all of its settings as input, and deploy that. Then change the settings, which replaces the mapping. The new mapping of a stream begins at its starting_position, not where the old one was.' ;;
       *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them for the whole environment with this statement in permissions of the definition %s, beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}. Then have the roles deployed again with bootstrap.sh.' "$definition" ;;
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
   elif [ "$action" = iam:PassRole ]; then
     printf ' -- The deploy role may pass a role only to Lambda, and rdk cannot let a definition pass one to another service yet, so do not add it to permissions. If this role is for a function, see that it has the path var.rdk.role_path and a name that begins with var.rdk.name. Otherwise deploy that part in another way.'
+  elif [[ $action == [Ll]ambda:* && $1 == *"on resource: arn:"*":function:"* ]]; then
+    printf ' -- The deploy role can already do everything to this project'"'"'s own functions. See that this one has a name that begins with var.rdk.name, and the project'"'"'s tags.'
+  elif [[ $action == [Ll]ambda:*[Ee]vent[Ss]ource[Mm]apping ]]; then
+    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example {Effect: Allow, Action: %s, Resource: "*"}. Then have the roles deployed again with bootstrap.sh. If it is there already, the mapping may not have this project'"'"'s tags.' "$action" "$definition" "$mapping"
   elif never_allowed "$action"; then
     printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary. Otherwise deploy that part in another way.' "$action"
   else
