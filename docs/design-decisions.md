@@ -1530,8 +1530,8 @@ and what is not.
   an ARN that names an account, or the service could call the function for anyone.
 - Tags on SQS queues, EventBridge rules, event source mappings and HTTP APIs limit the deploy
   role as intended, with two exceptions, both measured. A stage can be added to anyone's HTTP
-  API; whether to close that by default is still for the user to decide (the spec
-  recommends it). And a rule without tags, whose name fits, can be overwritten.
+  API, so that will be closed unless a definition opens it with a reason (part 3 above). And a
+  rule without tags, whose name fits, can be overwritten.
 
 ---
 
