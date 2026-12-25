@@ -2,11 +2,14 @@ package pipeline
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 var (
@@ -77,8 +80,8 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permission that", "Sqsaaaaaaaa", "after this deployment", "from the main branch"}, []string{"::error::", "::warning::", "merged"}},
 		"two more than are needed":                {[]string{idA + " " + idB + " " + idC + " Sns" + strings.Repeat("d", 64)}, day, "plan", 0, []string{"allows 2 permissions that"}, nil},
 		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
-		"one to add and one to remove, in a plan": {[]string{idA + " " + idC}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "make this two pull requests", "add first, then remove", "only changed"}, []string{"::error::", "::notice::"}},
-		"one to add and one to remove":            {[]string{idA + " " + idC}, day, "apply", 1, []string{"::error::", "Nothing was applied", "To add and remove"}, []string{"from the main branch"}},
+		"one to add and one to remove, in a plan": {[]string{idA + " " + idC}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "make this two pull requests", "add first, then remove", "only changed", "Two branches that each add one", "bootstrap.sh from this branch takes it away"}, []string{"::error::", "::notice::"}},
+		"one to add and one to remove":            {[]string{idA + " " + idC}, day, "apply", 1, []string{"::error::", "Nothing was applied", "To add and remove", "Two branches that each add one", "takes away 1 permission that this commit does not ask for"}, []string{"takes them away"}},
 		"a malformed list":                        {[]string{"a;b"}, day, "apply", 1, []string{"malformed list"}, nil},
 		"changed just now":                        {[]string{idA + " " + idB}, time.Minute, "apply", 0, []string{"::notice::", "seconds ago: waiting"}, nil},
 		"changed just now, in a plan":             {[]string{idA + " " + idB}, time.Minute, "plan", 0, nil, []string{"waiting"}},
@@ -176,7 +179,7 @@ func TestBootstrapCheckOfARemoval(t *testing.T) {
 	// Roles that are too old have to be updated first, which would take them away.
 	s := permitted(t, nil, 0)
 	s.setStack(strings.Replace(permittedStack(t, []string{idA + " " + idB + " " + idC}, ""), `"OutputKey":"RolesVersion","OutputValue":"`, `"OutputKey":"RolesVersion","OutputValue":"1","x":"`, 1))
-	if code, out := s.run("check-bootstrap.sh", "dev", "plan"); code != 0 || !strings.Contains(out, "roles version 1") || !strings.Contains(out, "remove them in a later pull request") {
+	if code, out := s.run("check-bootstrap.sh", "dev", "plan"); code != 0 || !strings.Contains(out, "roles version 1") || !strings.Contains(out, "remove it in a later pull request") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }
@@ -267,10 +270,10 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 		text, command string
 		want, not     string
 	}{
-		"a raw module":    {strings.Replace(refused, "%s", "jobs", 1), "apply", "The deploy role may not do sqs:createqueue here. If the module needs it, add it to permissions in the definition jobs", ""},
+		"a raw module":    {strings.Replace(refused, "%s", "jobs", 1), "apply", "The deploy role may not do sqs:createqueue here. If the module needs it, add it to permissions in the definition jobs", " as docs/"},
 		"one of rdk's":    {strings.Replace(refused, "%s", "photos", 1), "apply", "(module.photos.aws_sqs_queue.this)\n", "permissions in the definition"},
 		"in a plan":       {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue", "add it"},
-		"a closed stage":  {stage, "apply", "Stages of an API are closed", "add it"},
+		"a closed stage":  {stage, "apply", `beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}`, "docs/"},
 		"what rdk denies": {strings.Replace(stage, "/stages", "/x", 1), "apply", "rdk denies the deploy role apigateway:POST", "add it"},
 		"another error":   {"Error: no such thing\n\n  with module.jobs.x.y,\n", "apply", "no such thing (module.jobs.x.y)\n", " -- "},
 	} {
@@ -288,7 +291,7 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 // were deployed too early, the definition that asked for the permission is no help.
 func TestAccessErrorsOfARemovedModule(t *testing.T) {
 	const refused = "Error: deleting EventBridge Target (x): AccessDeniedException: User: u is not authorized to perform: events:RemoveTargets on resource: arn:aws:events:r:1:rule/x %s\n\n  with module.nightly.aws_cloudwatch_event_target.this,\n"
-	const none, gone = "because no identity-based policy allows the events:RemoveTargets action", "taken away before"
+	const none, gone = "because no identity-based policy allows the events:RemoveTargets action", "taken away too early"
 	for name, c := range map[string]struct {
 		why, command, module string
 		directory            bool
@@ -315,7 +318,7 @@ func TestAccessErrorsOfARemovedModule(t *testing.T) {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
 		if c.want == gone {
-			mustContain(t, name, out, "events:RemoveTargets", "definition nightly", "bootstrap.sh from the last commit that had it", "run the deployment again")
+			mustContain(t, name, out, "events:RemoveTargets", "definition nightly is gone", "module.nightly.aws_cloudwatch_event_target.this", "bootstrap.sh from the last commit that had it", "run this deployment again", "rdk-managed/bootstrap/workloads-dev/README.md", "If something cannot be destroyed")
 		}
 	}
 	// The last module of all: the file has no modules.
@@ -324,6 +327,138 @@ func TestAccessErrorsOfARemovedModule(t *testing.T) {
 	s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", strings.Replace(refused, "%s", none, 1)), "FAKE_LIST=exact")
 	if _, out := s.run("apply.sh", "dev"); !strings.Contains(out, gone) {
 		t.Errorf("without any module:\n%s", out)
+	}
+}
+
+// What a real apply printed (with other names and account), when the roles had lost
+// their permissions too early. Terraform gives no address when the resource is in no
+// configuration, and breaks the details of an error at 78 columns.
+const (
+	queueStdout = `module.jobs.aws_sqs_queue.this: Destroying... [id=https://sqs.ap-southeast-2.amazonaws.com/111111111111/acme-dev-jobs]
+module.errors.aws_cloudwatch_metric_alarm.this: Creating...
+module.errors.aws_cloudwatch_metric_alarm.this: Creation complete after 1s [id=acme-dev-errors]
+`
+	queueStderr = `
+Error: deleting SQS Queue (https://sqs.ap-southeast-2.amazonaws.com/111111111111/acme-dev-jobs): operation error SQS: DeleteQueue, https response error StatusCode: 403, RequestID: 9a66ee1a-6334-5767-a5e0-8db23c8cb00f, api error AccessDenied: User: arn:aws:sts::111111111111:assumed-role/acme-dev-rdk-apply/rdk-apply is not authorized to perform: sqs:deletequeue on resource: arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-jobs because no identity-based policy allows the sqs:deletequeue action
+
+`
+	alarmStdout = `module.errors.aws_cloudwatch_metric_alarm.this: Destroying... [id=acme-dev-errors]
+`
+	alarmStderr = `
+Error: deleting CloudWatch Metric Alarm
+
+ID: acme-dev-errors
+Cause: operation error CloudWatch: DeleteAlarms, , api error AccessDenied:
+UnknownError"
+
+`
+)
+
+// applyFails runs an apply that fails with this output, with modules in the Terraform,
+// and returns only the annotations.
+func applyFails(t *testing.T, modules, stdout, stderr string) string {
+	t.Helper()
+	s := newSandbox(t, sample())
+	s.write("rdk-managed/terraform/main.tf.json", `{"module": {`+modules+`}}`)
+	s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDOUT="+s.write("stdout", stdout), "FAKE_TF_STDERR="+s.write("stderr", stderr), "FAKE_LIST=exact")
+	code, out := s.run("apply.sh", "dev")
+	if code != 1 || !strings.Contains(out, stdout) || !strings.Contains(out, stderr) {
+		t.Errorf("exit %d, or terraform's output is not whole:\n%s", code, out)
+	}
+	var notes []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "::") {
+			notes = append(notes, line)
+		}
+	}
+	return strings.Join(notes, "\n") + "\n"
+}
+
+func TestWhatIsLeftOfARemovedModule(t *testing.T) {
+	const (
+		section  = `rdk-managed/bootstrap/workloads-dev/README.md, under "If something cannot be destroyed"`
+		inUse    = "Error: deleting S3 Bucket (b): operation error S3: DeleteBucket, api error BucketNotEmpty: it is not empty\n\n"
+		elsewere = "Error: creating SNS Topic (x): api error AuthorizationError: User: u is not authorized to perform: SNS:CreateTopic on resource: arn:aws:sns:r:1:acme-dev-x\n\n  with module.news.aws_sns_topic.this,\n  on ../x/main.tf line 1:\n"
+	)
+	for name, c := range map[string]struct {
+		modules, stdout, stderr string
+		want, not               []string
+		count                   int
+	}{
+		"the queue": {`"errors": {}`, queueStdout, queueStderr,
+			[]string{"The definition jobs is gone, and this deployment could not destroy module.jobs.aws_sqs_queue.this.", "(sqs:deletequeue)", "bootstrap.sh from the last commit that had it", section, "::error::Terraform: deleting SQS Queue"}, []string{"module.errors", "9a66ee1a"}, 2},
+		"the alarm": {``, alarmStdout, alarmStderr,
+			[]string{"The definition errors is gone, and this deployment could not destroy module.errors.aws_cloudwatch_metric_alarm.this.", section,
+				"::error::Terraform: deleting CloudWatch Metric Alarm: operation error CloudWatch: DeleteAlarms, , api error AccessDenied: UnknownError\n"}, nil, 2},
+		"both at once": {``, alarmStdout + queueStdout, queueStderr + alarmStderr,
+			[]string{"The definitions errors and jobs are gone", "module.errors.aws_cloudwatch_metric_alarm.this, module.jobs.aws_sqs_queue.this."}, nil, 3},
+		"others were destroyed": {``, "module.old.a.b: Destroying... [id=x]\n" + queueStdout + "module.old.a.b: Still destroying... [id=x, 00m10s elapsed]\nmodule.old.a.b: Destruction complete after 11s\n", queueStderr,
+			[]string{"The definition jobs is gone"}, []string{"module.old"}, 2},
+		"nested, and for_each": {``, "module.jobs.module.in[\"a: b\"].aws_sqs_queue.this[\"x y\"]: Destroying... [id=x]\nmodule.jobs.aws_sqs_queue.dead[0]: Destroying... [id=y]\nmodule.jobs.aws_sqs_queue.dead[1]: Destroying... [id=y]\nmodule.jobs.aws_sqs_queue.dead[1]: Destruction complete after 0s\n", queueStderr,
+			[]string{`The definition jobs is gone, and this deployment could not destroy module.jobs.module.in["a: b"].aws_sqs_queue.this["x y"], module.jobs.aws_sqs_queue.dead[0].`}, []string{"dead[1]"}, 2},
+		"many": {``, strings.Join([]string{"module.a.x.y: Destroying...", "module.b.x.y: Destroying...", "module.c.x.y: Destroying...", "module.d.x.y: Destroying...", "module.e.x.y: Destroying..."}, "\n") + "\n", queueStderr,
+			[]string{"definitions a, b, c, d and e are gone", "module.c.x.y and 2 more."}, []string{"module.d"}, 2},
+		"the module is still called":               {`"jobs": {}`, queueStdout, queueStderr, nil, []string{"is gone"}, 1},
+		"one of rdk's own modules":                 {``, "module.rdk_invoke_a_b.x.y: Destroying... [id=x]\n", queueStderr, nil, []string{"gone"}, 1},
+		"not refused":                              {``, queueStdout, inUse, nil, []string{"gone"}, 1},
+		"refused elsewhere, which has its address": {`"news": {}`, queueStdout, inUse + elsewere, nil, []string{"gone"}, 2},
+		"refused in both":                          {`"news": {}`, queueStdout, queueStderr + elsewere, []string{"The definition jobs is gone", "(sqs:deletequeue)"}, []string{"destroy module.news"}, 3},
+		"with an address and without": {``, queueStdout + alarmStdout, queueStderr + strings.ReplaceAll(strings.ReplaceAll(elsewere, "news", "jobs"), "aws_sns_topic", "aws_sqs_queue"),
+			[]string{"(sqs:deletequeue, SNS:CreateTopic)"}, nil, 3},
+		"an explicit deny": {``, queueStdout, strings.ReplaceAll(queueStderr, "because no identity-based policy allows the sqs:deletequeue action", "with an explicit deny in a service control policy"), nil, []string{"gone"}, 1},
+		"twelve errors":    {``, queueStdout, strings.Repeat(queueStderr, 12), []string{"The definition jobs is gone"}, nil, 10},
+	} {
+		out := applyFails(t, c.modules, c.stdout, c.stderr)
+		if n := strings.Count(out, "::error::"); n != c.count {
+			t.Errorf("%s: %d annotations, want %d", name, n, c.count)
+		}
+		mustContain(t, name, out, c.want...)
+		mustNotContain(t, name, out, c.not...)
+	}
+}
+
+// The refusal can be in an error's details, which can also quote configuration.
+func TestARefusalInTheDetails(t *testing.T) {
+	const encoded = "aGVsbG8"
+	for name, c := range map[string]struct{ stderr, want string }{
+		"broken at a space": {"Error: making it\n\noperation error SNS: CreateTopic, https response error StatusCode: 403, api error\nAuthorizationError: User: arn:aws:sts::1:assumed-role/a/b is not authorized to\nperform: SNS:CreateTopic on resource: arn:aws:sns:r:1:x\npassword = hunter2\n",
+			"::error::Terraform: making it: operation error SNS: CreateTopic, https response error StatusCode: 403, api error AuthorizationError: User: arn:aws:sts::1:assumed-role/a/b is not authorized to perform: SNS:CreateTopic on resource: arn:aws:sns:r:1:x\n"},
+		"an id on its own line": {"Error: making it\n\napi error UnauthorizedOperation: No. Encoded authorization failure message:\n" + strings.Repeat(encoded, 20) + "\n",
+			"::error::Terraform: making it: api error UnauthorizedOperation: No. Encoded authorization failure message: (in the log)\n"},
+		"no refusal":              {"Error: making it\n\nThe value hunter2 is not valid.\n", "::error::Terraform: making it\n"},
+		"in quoted configuration": {"Error: making it\n\n  on main.tf line 3:\n   3:   note = \"hunter2 AccessDenied\"\n", "::error::Terraform: making it\n"},
+	} {
+		if out := applyFails(t, "", "", c.stderr); out != c.want {
+			t.Errorf("%s:\n%s\nwant\n%s", name, out, c.want)
+		}
+	}
+}
+
+// The advice has a statement to copy, and rdk takes it.
+func TestTheExampleStatement(t *testing.T) {
+	const refused = "Error: creating it: api error AuthorizationError: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
+	for _, c := range []struct{ action, resource, want string }{
+		{"SNS:CreateTopic", "arn:aws:sns:ap-southeast-2:111111111111:acme-dev-news", `{Effect: Allow, Action: "sns:CreateTopic", Resource: "arn:aws:sns:${region}:${account}:${prefix}-*"}`},
+		{"events:PutRule", "arn:aws:events:ap-southeast-2:111111111111:rule/acme-dev-news-x", `{Effect: Allow, Action: "events:PutRule", Resource: "arn:aws:events:${region}:${account}:rule/${prefix}-*"}`},
+		{"sqs:createqueue", "arn:aws:sqs:ap-southeast-2:111111111111:other-acme-dev-x", `{Effect: Allow, Action: "sqs:createqueue", Resource: "<ARN>"}`},
+		{"ec2:DescribeVpcs", "*", `{Effect: Allow, Action: "ec2:DescribeVpcs", Resource: "<ARN>"}`},
+	} {
+		s := newSandbox(t, sample())
+		s.write("terraform/jobs/main.tf", "")
+		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", fmt.Sprintf(refused, c.action, c.resource)), "FAKE_LIST=exact")
+		if _, out := s.run("apply.sh", "dev"); !strings.Contains(out, c.want) {
+			t.Errorf("no %s in\n%s", c.want, out)
+		}
+		if strings.Contains(c.want, "<ARN>") {
+			continue
+		}
+		n, _, err := perm.FromYAML([]byte("permissions:\n  - "+c.want+"\n"), "permissions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, problems := perm.Parse(n); len(problems) != 0 {
+			t.Errorf("rdk refuses %s: %+v", c.want, problems)
+		}
 	}
 }
 

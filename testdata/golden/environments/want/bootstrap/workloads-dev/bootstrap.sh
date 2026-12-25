@@ -484,6 +484,16 @@ deployed_permissions() {
   DEPLOYED_IDS=$(printf '%s' "$value" | tr -s '[:space:]' ' ')
 }
 
+# as_deployed REGION STACK: whether the stack says that it has this very template. A stack
+# that cannot say so is taken for one that has: this is only for information.
+as_deployed() {
+  local value
+  value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query "Stacks[0].Outputs[?OutputKey=='TemplateSha256'].OutputValue | [0]" --output text 2>/dev/null) || return 0
+  [[ $value =~ ^[0-9a-f]{64}$ ]] || return 0
+  grep -q "^    Value: \"$value\"\$" roles.yaml
+}
+
 # deployed_statements REGION STACK: sets DEPLOYED_POLICY to the policy that the stack
 # has now, or to null when AWS does not show it.
 deployed_statements() {
@@ -641,7 +651,7 @@ check_policy() {
 # approve_permissions REGION ENVIRONMENT STACK: shows what the repository's own
 # Terraform may do and asks, when that is not what the stack has.
 approve_permissions() {
-  local wanted='' template ids values new gone
+  local wanted='' template ids values new gone same=no
   DEPLOYED_IDS=
   if [ "$STACK_STATE" = present ]; then
     deployed_permissions "$1" "$3"
@@ -663,7 +673,10 @@ approve_permissions() {
   read -r new gone <<<"$ids"
   if [ "$new" = 0 ] && [ "$gone" = 0 ]; then
     log "$3: the permissions of the repository's own Terraform are as deployed"
-    return 0
+    if as_deployed "$1" "$3"; then
+      return 0
+    fi
+    same=yes
   fi
   values=$(jq -ce --arg e "$2" --arg r "$1" --arg n "$ACCOUNT" --arg p "$PROJECT" --arg s "$3" -n '
     {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $n, region: $r, stack: $s,
@@ -676,6 +689,11 @@ approve_permissions() {
     log "what rdk generates. Run rdk apply yourself on this branch, and see that nothing changes."
     log ""
   fi
+  if [ "$same" = yes ]; then
+    log "Something else in the template is not as deployed. It can be a reason, or which definition"
+    log "asks. Nothing below is allowed that was not, so this is only for you to read."
+    log ""
+  fi
   log "$3: what the repository's own Terraform may do in environment $2"
   DEPLOYED_POLICY=null
   if [ "$gone" != 0 ]; then
@@ -684,6 +702,10 @@ approve_permissions() {
   if [ -f "$PERMISSIONS" ]; then
     jq -r --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" --argjson deployed "$DEPLOYED_POLICY" "$FILL $FOLD $CLEAN $SHOW | fold" "$PERMISSIONS" ||
       die "cannot show the permissions"
+    if [ "$same" = yes ]; then
+      log ""
+      return 0
+    fi
     jq --argjson values "$values" "$FILL"' .policy | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$PARAMS_DIR/permissions-$2.json" ||
       die "cannot write the permissions' policy"
     log ""
@@ -695,9 +717,10 @@ approve_permissions() {
   fi
   if [ "$new" != 0 ] && [ "$gone" != 0 ]; then
     log "This adds and takes away at once. If a statement was only changed, and the new one allows"
-    log "what the old one did, that is right. If what was made with a - is still there, no"
-    log "deployment could remove it: make this two pull requests: add first, then remove. See"
-    log "\"To add and remove\" in the README.md beside this script."
+    log "what the old one did, that is right. If another branch was bootstrapped with what has a -, see"
+    log "\"Two branches that each add one\" in the README.md beside this script. If this branch removes"
+    log "it, and what was made with it is still there, no deployment could remove that: make this two"
+    log "pull requests: add first, then remove. See \"To add and remove\" there."
     log ""
   fi
   if [ "$new" != 0 ]; then

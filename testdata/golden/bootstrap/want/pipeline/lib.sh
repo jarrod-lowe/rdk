@@ -36,17 +36,18 @@ notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 # run_terraform <arguments> runs terraform, and when it fails prints an error
 # annotation for each error it reported, so that a failed job says more than its
 # exit code. The status is terraform's. Its output is passed on as it comes, each
-# stream on its own; a copy of standard error, where the errors are, is read
-# afterwards.
+# stream on its own; a copy of each is read afterwards.
 #
 # An annotation holds an error's first line and the address of its resource. The
 # lines that follow in the log can quote configuration and values, so they are
-# left out, with one exception: Terraform does not mark where an error's detail
+# left out, with two exceptions. If AWS refused something and only a later line says
+# so, that line is added. And Terraform does not mark where an error's detail
 # ends, so a line of it that itself begins "Error: " is taken for another error.
 # tee ignores an interrupt, so that a cancelled job's terraform, which
 # is then releasing its lock, does not lose its output pipe.
+terraform_command=
 run_terraform() {
-  local copy status=0 argument
+  local errors output status=0 argument
   terraform_command=
   for argument in "$@"; do
     case $argument in
@@ -54,92 +55,220 @@ run_terraform() {
       *) terraform_command=$argument; break ;;
     esac
   done
-  copy=$(mktemp) || die "could not create a temporary file"
-  { terraform "$@" 2>&1 1>&3 3>&- | { tee -i -- "$copy" >&2 || true; } 3>&-; } 3>&1 || status=$?
+  errors=$(mktemp) || die "could not create a temporary file"
+  output=$(mktemp) || die "could not create a temporary file"
+  {
+    { terraform "$@" 2>&1 1>&3 3>&- | { tee -i -- "$errors" >&2 || true; } 3>&-; } 3>&1 |
+      { tee -i -- "$output" || true; }
+  } || status=$?
   if [ "$status" -ne 0 ]; then
-    annotate_terraform_errors "$copy" || true
+    annotate_terraform_errors "$errors" "$output" || true
   fi
-  rm -f -- "$copy"
+  rm -f -- "$errors" "$output"
   return "$status"
 }
 
-# annotate_terraform_errors <file> prints the annotations for run_terraform, at
-# most ten (what GitHub shows for a step), each cut to 1000 characters. Some
-# commands colour their errors and draw a line beside them. AWS's request ids,
-# encoded messages and links to the details of a refusal are of no use without the
-# log, and could fill the annotation. The last two expressions are for such a link
-# or id in other words than today's.
+# How AWS's services say that a role may not do something.
+refusal='AccessDenied|AuthorizationError|UnauthorizedOperation|not authorized to perform'
+
+# annotate_terraform_errors <errors> <output> prints the annotations for
+# run_terraform, at most ten (what GitHub shows for a step), each cut to 1000
+# characters and its advice. Some commands colour their errors and draw a line beside
+# them. Terraform breaks an error's details at 78 columns, and those lines are joined
+# again here.
 annotate_terraform_errors() {
-  local line title='' address='' count=0
+  local line title='' address='' detail='' joined='' last='' word count=0 limit=10
+  annotations= # one on each line
+  left=        # the addresses that are not destroyed, one on each line
+  refused=     # what AWS refused for them
+  unplaced=    # whether it refused something without an address
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line#"│ "}
     case $line in
-      "Error: "*)
-        terraform_error "$title" "$address"
-        title=${line#Error: }
-        address=
-        count=$((count + 1))
-        if [ "$count" -gt 10 ]; then
-          title=
-          break
-        fi
+      "Error: "* | ' '* | '' | "╵"* | "╷"*)
+        terraform_detail
+        case $line in
+          "Error: "*)
+            terraform_error
+            title=${line#Error: }
+            address=
+            detail=
+            count=$((count + 1))
+            ;;
+          "  with "*,) [ -n "$address" ] || { address=${line#"  with "} && address=${address%,}; } ;;
+          *) ;;
+        esac
+        [ "$count" -le "$limit" ] || { title= && break; }
         ;;
-      "  with "*,) [ -n "$address" ] || address=${line#"  with "} ;;
-      *) ;;
+      *)
+        word=${line%% *}
+        if [ -n "$joined" ] && [ $((${#last} + 1 + ${#word})) -gt 78 ]; then
+          joined="$joined $line"
+        else
+          terraform_detail
+          joined=$line
+        fi
+        last=$line
+        ;;
     esac
-  done < <(sed -E -e $'s/\x1b\\[[0-9;]*m//g' \
-    -e 's/, (RequestID|HostID): [A-Za-z0-9+/=-]*//g' \
+  done < <(uncoloured "$1")
+  terraform_detail
+  terraform_error
+  if [ -n "$unplaced" ]; then
+    while IFS= read -r line; do
+      [ -z "$line" ] || ! is_gone "$line" || left="$left$line"$'\n'
+    done < <(uncoloured "$2" | not_destroyed)
+  fi
+  if [ -n "$left" ]; then
+    printf '::error::%s\n' "$(annotation_escape "$(left_advice)")"
+    limit=$((limit - 1))
+  fi
+  printf '%s' "$annotations" | sed -n "1,${limit}p"
+}
+
+uncoloured() { sed -E $'s/\x1b\\[[0-9;]*m//g' "$1"; }
+
+# redact leaves out AWS's request ids, encoded messages and links to the details of a
+# refusal, which are of no use without the log, and could fill the annotation. The last
+# two expressions are for such a link or id in other words than today's.
+redact() {
+  sed -E -e 's/, (RequestID|HostID): [A-Za-z0-9+/=-]*//g' \
     -e 's/(Encoded authorization failure message: )[A-Za-z0-9_=-]+/\1(in the log)/g' \
     -e 's#,? Go to https?://[^ ]*authorization-details[^ ]*( for complete details)?(, or call the [A-Za-z]+ API with the following authorization id: [^ ,]+)?##g' \
     -e 's#https?://[^ ]*authorization-details[^ ]*#(link in the log)#g' \
-    -e 's/([Aa]uthorization [Ii][Dd]: )[^ ,]+/\1(in the log)/g' "$1")
-  terraform_error "$title" "$address"
+    -e 's/([Aa]uthorization [Ii][Dd]: )[^ ,]+/\1(in the log)/g' <<<"$1"
 }
 
+# not_destroyed prints the addresses that terraform's output says it began to destroy
+# and does not say that it did.
+not_destroyed() {
+  awk '
+    (at = index($0, ": Destroying...")) { address = substr($0, 1, at - 1); if (!(address in open)) order[++n] = address; open[address] = 1; next }
+    (at = index($0, ": Destruction complete")) { open[substr($0, 1, at - 1)] = 0 }
+    END { for (i = 1; i <= n; i++) if (open[order[i]]) print order[i] }'
+}
+
+# terraform_detail ends a line of an error's details, and keeps it if it is the first
+# that says that AWS refused something. (Its variables and those of terraform_error are
+# annotate_terraform_errors's.)
+terraform_detail() {
+  local quotes
+  if [ -n "$title" ] && [ -z "$detail" ] && [[ $joined =~ $refusal ]] && ! [[ $title =~ $refusal ]]; then
+    detail=$joined
+    [[ $detail != *"operation error "* ]] || detail="operation error ${detail#*operation error }"
+    quotes=${detail//[^\"]/}
+    [ $((${#quotes} % 2)) -eq 0 ] || detail=${detail%\"}
+  fi
+  joined=
+}
+
+# terraform_error ends an error: it adds its annotation, and notes what it says about
+# a definition that is gone.
 terraform_error() {
-  [ -n "$1" ] || return 0
-  local text="Terraform: $1"
-  [ -z "$2" ] || text="$text (${2%,})"
+  local text said
+  [ -n "$title" ] || return 0
+  said=$(redact "$title${detail:+: $detail}")
+  text="Terraform: $said"
+  [ -z "$address" ] || text="$text ($address)"
   if [ "${#text}" -gt 1000 ]; then
     text="${text:0:1000}..."
   fi
-  printf '::error::%s\n' "$(annotation_escape "$text$(refusal_advice "$1" "$2")")"
+  annotations="$annotations::error::$(annotation_escape "$text$(refusal_advice "$said" "$address")")"$'\n'
+  # What a definition allowed is not the reason if another sort of policy refuses.
+  [ "$terraform_command" = apply ] && [[ $said =~ $refusal ]] || return 0
+  case $said in
+    *"explicit deny"*) return 0 ;;
+    *"because no identity-based policy allows"*) ;;
+    *"because no "*) return 0 ;;
+    *) ;;
+  esac
+  if [ -z "$address" ]; then
+    unplaced=yes
+  elif is_gone "$address"; then
+    left="$left$address"$'\n'
+  else
+    return 0
+  fi
+  if [[ $said =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] && [[ ", $refused," != *", ${BASH_REMATCH[1]},"* ]]; then
+    refused="$refused${refused:+, }${BASH_REMATCH[1]}"
+  fi
+}
+
+# definition_of <address> prints the name of the definition whose module has it. (Those
+# that rdk adds have a _ in their names, and no definition.)
+definition_of() {
+  if [[ $1 =~ ^module\.([a-z][a-z0-9-]*)\. ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  fi
+}
+
+# is_gone <address> says whether the Terraform no longer calls the module: this
+# deployment destroys what is in it, and the definition is gone.
+is_gone() {
+  local definition
+  definition=$(definition_of "$1")
+  [ -n "$definition" ] &&
+    [ "$(jq -r --arg n "$definition" '.module // {} | has($n)' "$repo_root/rdk-managed/terraform/main.tf.json" 2>/dev/null)" = false ]
+}
+
+# left_advice says what to do about what a definition that is gone left behind.
+# Terraform gives no address when a resource is in no configuration, so what is left is
+# from its output, and the refusal may be about something else.
+left_advice() {
+  local account text
+  account=$(deploy_get "${name-}" account_name 2>/dev/null) || account='<account>'
+  text=$(printf '%s' "$left" | awk '
+    seen[$0]++ { next }
+    { n++; if (n <= 3) list = list (n > 1 ? ", " : "") $0
+      split($0, part, "."); if (!(part[2] in known)) { known[part[2]] = 1; names[++m] = part[2] } }
+    END {
+      for (i = 1; i <= m; i++) all = all (i == 1 ? "" : i == m ? " and " : ", ") names[i]
+      printf "The definition%s %s gone, and this deployment could not destroy %s%s.", (m > 1 ? "s" : ""), all (m > 1 ? " are" : " is"), list, (n > 3 ? " and " n - 3 " more" : "")
+    }')
+  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are in rdk-managed/bootstrap/%s/README.md, under "If something cannot be destroyed". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
+    "$text" "${refused:+ ($refused)}" "$account"
+}
+
+# example_statement <action> <error> prints a statement that allows the action on this
+# environment's names, with the sort of resource that the error has, if it has them.
+example_statement() {
+  local resource='<ARN>' prefix arn partition service region account rest before
+  service=$(printf '%s' "${1%%:*}" | tr '[:upper:]' '[:lower:]')
+  prefix="$(jq -r '.project' "$environments_json")-${name-}-"
+  if [[ $2 =~ on\ resource:\ (arn:[^ ]+) ]]; then
+    IFS=: read -r arn partition _ region account rest <<<"${BASH_REMATCH[1]}"
+    before=${rest%%"$prefix"*}
+    if [ "$before" != "$rest" ] && [[ $before =~ (^|[:/])$ ]]; then
+      # shellcheck disable=SC2016 # the ${...} are rdk's names, in a definition
+      [ -z "$region" ] || region='${region}'
+      # shellcheck disable=SC2016
+      [ -z "$account" ] || account='${account}'
+      # shellcheck disable=SC2016
+      resource="$arn:$partition:$service:$region:$account:$before"'${prefix}-*'
+    fi
+  fi
+  printf '{Effect: Allow, Action: "%s:%s", Resource: "%s"}' "$service" "${1#*:}" "$resource"
 }
 
 # refusal_advice <error> <address> says what to do when AWS refuses a role
 # something for a module of the repository's own (terraform/<name>/), and nothing
-# for any other error. rdk's own modules need only what the roles always allow. A
-# module that the Terraform no longer calls is being destroyed, and its definition,
-# which asked for its permissions, is gone.
-terraform_command=
+# for any other error. rdk's own modules need only what the roles always allow.
+# left_advice has what to do for a module that the Terraform no longer calls.
 refusal_advice() {
-  local action name called
+  local action definition
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
-  [[ $2 =~ ^module\.([a-z][a-z0-9-]*)\. ]] || return 0
-  name=${BASH_REMATCH[1]}
-  called=$(jq -r --arg n "$name" '.module // {} | has($n)' "$repo_root/rdk-managed/terraform/main.tf.json" 2>/dev/null) || called=
-  if [ "$called" = false ]; then
-    [ "$terraform_command" = apply ] || return 0
-    case $1 in
-      *"explicit deny"*) return 0 ;;
-      *"because no identity-based policy allows"*) ;;
-      *"because no "*) return 0 ;;
-      *) ;;
-    esac
-    printf ' -- The definition %s is gone, so this deployment destroys what it made. If that was a kind: terraform definition with permissions, its permission for %s was probably taken away before that. Run bootstrap.sh from the last commit that had it, then run the deployment again. If other permissions were added since, that would take them away: follow "To add and remove" in the bootstrap README of the account. If the permission is still there, the resource may not have this project'"'"'s tags or names.' "$name" "$action"
-    return 0
-  fi
-  [ -d "$repo_root/terraform/$name" ] || return 0
+  definition=$(definition_of "$2")
+  [ -n "$definition" ] && ! is_gone "$2" && [ -d "$repo_root/terraform/$definition" ] || return 0
   if [ "$terraform_command" = plan ]; then
     printf ' -- The plan role may not do %s, and permissions in a definition are for the apply role only: this cannot be allowed yet.' "$action"
   elif [[ $1 == *"explicit deny"* ]]; then
     case $1 in
-      *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them with a statement in permissions of the definition %s, as docs/errors.md says under permission-stages.' "$name" ;;
+      *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them for the whole environment with this statement in permissions of the definition %s, beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}. Then have the roles deployed again with bootstrap.sh.' "$definition" ;;
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
   else
-    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names.' "$action" "$name"
+    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example %s, with what it needs to read, tag, change and delete the same thing. Then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names.' "$action" "$definition" "$(example_statement "$action" "$1")"
   fi
 }
 

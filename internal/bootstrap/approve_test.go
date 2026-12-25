@@ -32,6 +32,10 @@ func TestApproval(t *testing.T) {
 	if strings.HasSuffix(id, "x") {
 		twin = id[:len(id)-1] + "y"
 	}
+	bothHash, err := RolesTemplateSHA256(both)
+	if err != nil {
+		t.Fatal(err)
+	}
 	oneFinding := func(kind string) rule {
 		return rule{match: validator, out: `{"findings":[{"findingType":"` + kind + `","issueCode":"CODE","findingDetails":"the detail"}]}`}
 	}
@@ -50,6 +54,10 @@ func TestApproval(t *testing.T) {
 		"new, approved":              {options{permissions: queue, answers: "yes\nyes\n"}, nil, 0, []string{"Allow what is marked + in the account workloads-dev (111111111111)?"}, nil, 2},
 		"new, refused":               {options{permissions: queue, answers: "y\n"}, nil, 1, []string{"not approved"}, nil, 0},
 		"as deployed":                {options{permissions: queue}, have(id), 0, []string{"are as deployed"}, []string{"Type yes", "+ "}, 2},
+		"another reason": {options{permissions: both}, append(have(strings.Join(both.IDs(), " ")), rule{match: "OutputKey=='TemplateSha256'", out: strings.Repeat("0", 64)}), 0,
+			[]string{"are as deployed", "a reason", "  = Sns", `for jobs (Subscribe): "Another team owns the topic"`}, []string{"Type yes", "+ ", "- ", "AWS: "}, 2},
+		"the same reason": {options{permissions: both}, append(have(strings.Join(both.IDs(), " ")), rule{match: "OutputKey=='TemplateSha256'", out: bothHash}), 0,
+			[]string{"are as deployed"}, []string{"a reason", "= Sns"}, 2},
 		"a twin of the short id":     {options{permissions: queue}, have(twin), 1, []string{"+ Sqs2d5ea5c1", "- Sqs2d5ea5c1", "no terminal"}, []string{"= Sqs2d5ea5c1"}, 0},
 		"one more":                   {options{permissions: both}, have(id), 1, []string{"= Sqs2d5ea5c1", "+ Sns"}, []string{"- "}, 0},
 		"one fewer":                  {options{permissions: queue}, have(strings.Join(both.IDs(), "\t")), 1, []string{"= Sqs2d5ea5c1", "NO LONGER ASKED FOR", "- Sns", "--allow-removal"}, []string{"+ "}, 0},
@@ -200,7 +208,7 @@ func TestWhatIsTakenAway(t *testing.T) {
 		"nonsense": {removal, stack(ids, append([]rule{{match: "get-policy-version", out: "<html>"}}, deployed("")...)...),
 			[]string{"  - " + label + "  if anything still uses it"}, nil},
 		"adding and taking away": {options{permissions: queue, args: []string{"--allow-new", "--allow-removal"}}, stack(topic),
-			[]string{"adds and takes away at once", "two pull requests: add first, then remove", "only changed", "To add and remove"}, nil},
+			[]string{"adds and takes away at once", "two pull requests: add first, then remove", "only changed", "To add and remove", "Two branches that each add one"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := runWith(t, c.o, c.rules...)

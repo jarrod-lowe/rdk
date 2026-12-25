@@ -230,23 +230,61 @@ rdk,** see that `git status` (or, where git changes line endings, `git diff`) sh
 change, and read what the branch changes. The pipeline's check job does the same
 comparison, but not for a development build of rdk.
 
-- **To add a permission,** deploy the roles from the pull request's branch, then
-  merge. An apply stops, before Terraform runs, while one is missing.
-- **To remove one,** merge first and let the apply destroy what used it. Then deploy
-  the roles from the main branch. The other way round, the apply cannot destroy it.
-- **To add and remove,** make two pull requests. The first adds, and still asks for what
-  the second removes. If it deletes a definition, put that one's statements in the
-  `permissions` of one that remains. Deploy the roles from its branch, then merge. The second
-  removes the old statements, as above. A statement that is only changed counts as both. It
-  needs only one pull request if the new one allows what the old one did.
-- **If the roles lack what is needed to destroy something, and also lack something new,** do the
-  same from where you are: put the old statements back, in a definition that remains and
-  beside the new ones, run `rdk apply`, deploy the roles from that branch, and merge. When the
-  apply has destroyed what was left, remove them. Do not go back to an older commit: its
-  roles would lack what is new, and the apply would stop.
-- Two branches that each add one take the other's away. Merge one, then update the
-  other from the main branch and deploy the roles again.
-- IAM takes a few minutes to use a changed policy. The apply job waits for it.
+### To add a permission
+
+Deploy the roles from the pull request's branch, then merge. An apply stops, before
+Terraform runs, while one is missing. IAM takes a few minutes to use a changed policy, and
+the apply job waits for it.
+
+### To remove one
+
+Merge first, and let the apply destroy what used it. Then deploy the roles from the main
+branch. The other way round, the apply cannot destroy it.
+
+### To add and remove
+
+Make two pull requests:
+
+1. In the first, add the new statements and keep the old ones. If it deletes the definition
+   that has the old ones, put them in the `permissions` of one that remains.
+2. Run bootstrap.sh from its branch, then merge it.
+3. In the second, remove the old statements. Merge it, and wait for the apply to destroy
+   what used them.
+4. Then run bootstrap.sh from the main branch.
+
+A statement that is only changed counts as both. It needs only one pull request if the new
+one allows what the old one did.
+
+### If something cannot be destroyed
+
+The roles were deployed without the permissions before the apply that needed them. If no
+permission was added since:
+
+1. Run bootstrap.sh from the last commit that had the definition.
+2. Run the deployment that failed again.
+3. When it has destroyed what was left, run bootstrap.sh from the main branch.
+
+If one was, the older commit's roles would lack it, and the apply would stop. So go on from
+where you are:
+
+1. Find the old statements. `git show <merge>~1:rdk/<name>.yaml` shows the definition as it
+   was, where `<merge>` is the commit on the main branch that removed it.
+2. On a new branch, put them in the `permissions` of a definition that remains, beside the
+   new ones. Run `rdk apply` and commit the result.
+3. Run bootstrap.sh from that branch, then merge it. The apply destroys what was left.
+4. Remove the old statements in another pull request, and merge it.
+5. Then run bootstrap.sh from the main branch.
+
+### Two branches that each add one
+
+The roles from each take away the other's permission. The apply of the first one merged stops
+if the other was bootstrapped after it.
+
+1. Merge one.
+2. Merge the main branch into the other. For conflicts in `rdk-managed`, run `rdk apply`,
+   which writes its files again. Commit the result.
+3. Run bootstrap.sh from that branch, which now asks for both.
+4. If the first one's apply stopped, run it again. Then merge the other.
 
 ## Before you deploy, whichever way
 

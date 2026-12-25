@@ -139,6 +139,8 @@ for id in $extra; do
   [ "${#id}" -le 64 ] || id=${id:0:${#id}-56}
   extra_labels="$extra_labels${extra_labels:+, }$id"
 done
+them=them
+[ "$extra_count" != 1 ] || them=it
 extra_count="$extra_count permission$([ "$extra_count" = 1 ] || echo s)"
 after="after this is merged and deployed"
 [ "$job" = plan ] || after="after this deployment"
@@ -149,7 +151,7 @@ if [ -n "$extra" ]; then
   update="an administrator should update them as the message about the missing permissions says"
   [ -n "$lacking" ] ||
     update="an administrator should update them with bootstrap.sh from the main branch, $after (see $readme)"
-  together=" bootstrap.sh from this branch would also take away $extra_count that the branch does not ask for ($extra_labels). If anything was made with them, ask for them again, have the roles updated, and remove them in a later pull request."
+  together=" bootstrap.sh from this branch would also take away $extra_count that the branch does not ask for ($extra_labels). If anything was made with $them, ask for $them again, have the roles updated, and remove $them in a later pull request."
 fi
 if [ -n "$profile_behind" ]; then
   warn "$profile_behind, so $update"
@@ -205,15 +207,15 @@ if [ -n "$lacking" ]; then
   behind="the roles stack $stack in $region does not allow all that this repository's own Terraform asks for: $missing"
   if [ -n "$extra" ]; then
     [ "$job" = plan ] ||
-      die "$behind. Nothing was applied: an administrator must run rdk-managed/bootstrap/$account_name/bootstrap.sh first, but that also takes away $extra_count that this commit does not ask for ($extra_labels). If a statement was only changed, and the new one allows what the old one did, run it, then this job again. Otherwise follow \"To add and remove\" in $readme"
-    warn "$behind. It also has $extra_count that this branch does not ask for ($extra_labels), and bootstrap.sh from this branch takes them away. If this removes what was made with them, make this two pull requests: add first, then remove (\"To add and remove\" in $readme). If a statement was only changed, and the new one allows what the old one did, an administrator can run bootstrap.sh from this branch before the merge"
+      die "$behind. Nothing was applied: an administrator must run rdk-managed/bootstrap/$account_name/bootstrap.sh first, but that also takes away $extra_count that this commit does not ask for ($extra_labels). If a statement was only changed, and the new one allows what the old one did, run it, then this job again. If another branch was bootstrapped with $them after this one, follow \"Two branches that each add one\" in $readme, and if this commit no longer asks for $them, \"To add and remove\" or \"If something cannot be destroyed\""
+    warn "$behind. It also has $extra_count that this branch does not ask for ($extra_labels), and bootstrap.sh from this branch takes $them away. If another branch was bootstrapped with $them, follow \"Two branches that each add one\" in $readme. If this one removes what was made with $them, make this two pull requests: add first, then remove (\"To add and remove\" there). If a statement was only changed, and the new one allows what the old one did, an administrator can run bootstrap.sh from this branch before the merge"
   else
     [ "$job" = plan ] ||
       die "$behind. Nothing was applied: an administrator must review it and run rdk-managed/bootstrap/$account_name/bootstrap.sh first, then run this job again (see $readme)"
     warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
   fi
 elif [ -n "$extra" ]; then
-  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs them, an administrator should run bootstrap.sh from the main branch, $after, which takes them away and brings the roles up to date. Not before, as what was made with them must be destroyed first (see $readme)"
+  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before, as what was made with $them must be destroyed first (see $readme)"
 fi
 
 # AWS's own check of the policy, which is free and changes nothing.

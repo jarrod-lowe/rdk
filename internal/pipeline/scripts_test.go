@@ -65,6 +65,7 @@ for a in "$@"; do
 done
 if [ "$1" = "$FAKE_TF_FAIL" ]; then
   echo "some progress"
+  [ -z "${FAKE_TF_STDOUT:-}" ] || cat "$FAKE_TF_STDOUT"
   cat "$FAKE_TF_STDERR" >&2
   exit "${FAKE_TF_STATUS:-1}"
 fi

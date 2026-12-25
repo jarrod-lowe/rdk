@@ -1245,7 +1245,8 @@ digits, as in `Sqs2d5ea5c1`; the stack, `environments.json` and every comparison
 letter case of actions and keys ignored. So a changed condition is a new id, and stops the apply
 until it is approved. It leaves out the reason, the `Sid`, the definition's name and rdk's own
 additions. So a new reason or a renamed definition only warns, and a later rdk that words a policy
-better does not stop anyone's deployment. The hash starts with a number for the form, which is
+better does not stop anyone's deployment. `bootstrap.sh` then prints the list without asking, and says that a
+reason may be new: the stack's hash tells it that something is, but not what. The hash starts with a number for the form, which is
 raised only if older statements would not work, as `RolesVersion` is. An output holds at most 1,024
 characters, so the ids are in as many as they need: `Permissions1`, `Permissions2` and so on.
 
@@ -1281,22 +1282,27 @@ found three things that went wrong here, and they are changed:
   notice says to do it after the merge, from `main`. If the rest of the template is out of date too
   (`BaseSha256`), a warning says that, with the same time to do it. If the stack also lacks a permission, the
   message about that one says when, and the others point to it.
-- If it is done too early, the apply shows AWS's refusal. For a module that the Terraform no longer calls,
-  the annotation now says that the permission was probably taken away too early, and to run `bootstrap.sh` from the last commit
-  that had the definition, then the deployment again. It says nothing for a plan, an explicit denial, or a
-  refusal by another sort of policy.
+- If it is done too early, the apply shows AWS's refusal. An annotation now says that the permissions were probably
+  taken away too early, and what to do. **Terraform gives no address** for a resource that is in no configuration, so
+  the first form of this, which looked for one, never appeared in AWS. It now takes what Terraform began to destroy and did
+  not finish, in modules that the Terraform no longer calls, and only if AWS refused something without an address.
+  The refusal can still be about something else, so it says "if". It says nothing for a plan, an explicit
+  denial, or a refusal by another sort of policy.
+- CloudWatch's refusal is in the error's details ("api error AccessDenied: UnknownError") and names no action. The
+  annotation now has that line as well. The other details stay out, as they can quote values.
 - The apply now waits for IAM also when the only recent change is a permission given back in that way.
 
 **A pull request that adds one permission and removes another cannot follow either order.** Before the merge, the
 bootstrap takes away what the apply needs to destroy; without it, the apply stops. Going back to the older commit
 takes the new permission away, and the apply stops again. So it is two pull requests: **add first, then remove**.
 The plan's check and `bootstrap.sh` say so when they see both. They cannot refuse it, as a statement that was
-only changed looks the same, and is right if the new one allows what the old one did.
+only changed looks the same, and is right if the new one allows what the old one did. A branch that was bootstrapped
+after another looks the same too, so they name all three.
 
 **The way out for someone already there** needs no older commit: put the old statements back, in the `permissions` of a definition
 that remains and beside the new ones, bootstrap from that branch and merge. That apply destroys what is left. Then
 remove them. The id of a statement does not depend on its definition, so this gives back just what was there. The
-bootstrap README has the steps. (Not tried in AWS.)
+bootstrap README has the steps, and they worked in AWS.
 
 `bootstrap.sh` does not keep the old statements by itself. It would have to write a template that no
 commit has, with the denials that the old statements needed, such as `NoCode`; see the backlog.
@@ -1320,13 +1326,16 @@ an annotation with the resource's address. For an access error under a raw
 module, the annotation will also say:
 
 > The deploy role may not do `sqs:TagQueue`. If the module needs it, add it to
-> `permissions` in the definition `jobs`, then bootstrap again.
+> `permissions` in the definition `jobs`, for example (a statement to copy), then bootstrap again.
+
+The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
+place for the ARN.
 
 When the plan role is refused something, the annotation says that `permissions` cannot help, as
 they are for the apply role only. When rdk denies the action, it says that too.
 
-A refused stage gets its own: "Stages are closed. Use `target` on the API, or open them", with a
-link. After a bootstrap, a re-run continues from where it stopped.
+A refused stage gets its own: "Stages are closed. Use `target` on the API, or open them", with the
+statement that opens them. After a bootstrap, a re-run continues from where it stopped.
 
 ### Order of changes
 
@@ -2264,6 +2273,25 @@ through the real workflow. **No hole was found in the generated statements.**
 - **`events:PutRule` changes an untagged rule whose name fits**: its schedule went from `rate(2 days)` to
   `rate(9 days)`, and it stayed untagged. Untagged rules with other names were refused.
 - **The plan role's plan** over 20 resources had no changes.
+
+Later rounds, on the same day:
+
+- **A bucket that tells a queue about uploads**: the module `uploads` wrote the queue's policy and the bucket's
+  notification itself, and an upload arrived in the queue.
+- **An API with its own stage**, opened by a statement, answered requests with 200. The stage had the throttling that the
+  module gave it. (That it limits requests was not tried.)
+- **Two branches in turn**: each was bootstrapped, and the second took the first's permission away. The first one's
+  apply stopped before Terraform ran. With the main branch merged into the second and the roles deployed from it, both
+  were there, and its apply worked.
+- **Adding and removing at once**: the apply was refused `sqs:deletequeue`. The steps of the bootstrap README then
+  worked: the old statement put back beside the new one, bootstrap, merge, and later its removal.
+- **A removal bootstrapped too early**, with nothing added since: the older commit's roles, and the
+  deployment run again, destroyed what was left.
+- **The advice in the annotations did not appear** in those two, as Terraform gave no address (*Knowing whether the
+  deployed roles are enough*). The new form was tried with the output of those two runs, and not in a new run in AWS.
+- **Still not tried**: a message through the subscribed topic, the drift check of a release build, a production environment
+  with reviewers, the example statements in the annotations against AWS, and a removal of two modules at once whose
+  roles are gone.
 
 ### What the live test of pull request 1 found
 
