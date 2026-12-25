@@ -750,11 +750,12 @@ the variable `RDK_CONNECTIONS`, with the value `none`; one with connections has 
 Upgrading **changes each deployed function that has no connections once, in place**. One that
 has connections is not changed, and nothing is replaced.
 
-One case is left. If a function without connections was last deployed by an older rdk, and
-its first connection comes in the same deployment as the upgrade, the variables may still be
-hidden, and a second apply is needed. It does not happen for a bucket, as its ARN is
-now known in the plan. For a value from a raw module, deploy the rdk upgrade first, then
-add connections. `docs/errors.md` has both signs of it.
+One case is left, and **it cannot be met yet**. If a function without connections was last
+deployed by an older rdk, and its first connection comes in the same deployment as the
+upgrade, a value that is not known until the apply would still hide the variables. But a
+Lambda can connect only to a bucket today, whose name and ARN are both known in the plan.
+Once it can connect to a raw module (`access`), the advice is to deploy the rdk upgrade
+first, then add such connections. `docs/errors.md` has both signs of it.
 
 **When a definition can set variables itself** (the future `environment:` field), those count
 as some variables: a function that has any needs no `RDK_CONNECTIONS`, whether or not it has
@@ -1260,27 +1261,39 @@ Also found:
 ### What the live test of pull request 1 found
 
 On 2026-12-25, in the Sandbox, with the roles as rdk makes them: by hand with the
-pipeline's own scripts, and then through the real workflow.
+pipeline's own scripts, and then through the real workflow. There were two rounds: the
+second had the fixes for what the first found.
 
 - **It works end to end.** An object put in a bucket ran the function. Creating and
-  destroying everything worked five times in a row, and so did replacing the bucket, each
-  time in one apply. A plan afterwards had no changes.
+  destroying everything worked five times in a row. A plan afterwards had no changes.
+- **Replacing the bucket** worked five times in five in each round, and in the second an
+  upload ran the function after each. One replacement needed a second apply, only because the
+  test had left an object in the bucket, and a bucket that holds objects is never deleted.
+- **One upload was never delivered.** It came about four seconds after a replacement, and there
+  was no invocation, error or throttle. Later uploads all ran, 30 of 30 in the first
+  minute after the last three replacements. The cause is not proven; S3 may need a moment
+  before a new notification takes effect. `docs/errors.md` tells users.
 - **A CloudWatch Logs subscription filter** that calls a function was deployed with the apply
   role, as a bucket's notifications were.
-- **An upgrade in place** of a deployed project replaced nothing.
+- **An upgrade in place** of a deployed project, from the rdk before raw Terraform, made one
+  change: the function without connections got its variable. Nothing was replaced, and the
+  next plan had no changes.
 - **A bad source is refused**: a null one, one that is not an ARN, one with no account, and
   one that is null only once it is applied. Each stack could then be destroyed, or
   corrected and applied.
 - **A role without the boundary is refused** by IAM.
 - **AWS does refuse a second permission with the same statement id.** With the fixed id that
-  rdk had, and `create_before_destroy`, three applies in a row failed. With an id that
-  differed they worked. That was the version with a hash; the ending that the provider makes
-  was tested only against an imitation of the API.
-- **A function's first variables were lost.** See *A function's first variables*. The fix was
-  tested only against an imitation of the API, except for the bucket's ARN, which was tried live.
-- **A module that was not committed** passed the `check` job when rdk was a development
-  build, and the plan then failed with only "Unreadable module directory". The job now
-  names the missing modules.
+  rdk had, and `create_before_destroy`, three applies in a row failed. With the ending that
+  the provider makes, a change of the source, of the service, and of both each worked the
+  first time.
+- **A function's first variables were lost** in the first round (*A function's first
+  variables*). With the fix, a first connection to a new bucket set them in one apply: alone,
+  together with new code, and in the same deployment as the upgrade. So did a value from a
+  raw module that was not known until the apply. No definition can make such a connection
+  yet, so for that the test edited `connection_values` in the generated `main.tf.json`.
+- **A module that was not committed** passed the `check` job in the first round, as rdk was a
+  development build, and the plan then failed with only "Unreadable module directory". In
+  the second the check job failed, and named the module.
 
 ### Through the workflow
 
