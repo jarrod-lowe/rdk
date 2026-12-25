@@ -1561,7 +1561,12 @@ hold every action, since AWS checks some of them on one resource while they act 
 - getting another role's credentials;
 - changing tags, with `without_tags`: whoever sets the tags can take a thing over. An update that takes tags
   may have `without_tags` if every resource has the environment's names;
-- the services that rdk itself uses to keep the roles safe, and those for signing in.
+- the services that rdk itself uses to keep the roles safe, and those for signing in;
+- Lambda, with `without_tags`: another project's function would run code as its role.
+
+**Event source mappings are only to the environment's own functions.** IAM checks a mapping's tags and not whose
+function it calls, so rdk adds a denial, in the policy and in the boundary. No mapping can be changed yet, only made and
+deleted: whether AWS tells IAM the function that an update moves it to is not measured. *Not tested live yet.*
 
 Where a wildcard covers such an action, the policy denies it. And a statement that only the tags
 hold is shown to the administrator as one that **may reach past this project**, unless rdk has tried
