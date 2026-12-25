@@ -255,6 +255,23 @@ would need them all.
 - **The notice of a "permission that this branch does not ask for"** points to the bootstrap README, which no longer has the
   section about permissions once the last one is gone.
 
+## Roles that someone outside the account may use
+
+**Why.** A raw module can make an IAM role, and the apply role can hold it only to the path, the names and the
+boundary. IAM has no condition on who may use a role that is being made. So a merged module can let another AWS account
+use one, and with it do whatever the boundary allows: today, read and write the objects in the project's buckets. The
+review of the pull request is what guards this.
+
+**Two separate items:**
+
+- **A warning in the plan** of a role whose trust names anything but Lambda. The pipeline already reads the plan as
+  JSON for its comment. It would print the role's address and nothing of the policy, and say so if the trust is not
+  known yet. It finds mistakes, and does not stop anyone: a branch can change the pipeline too.
+- **Bucket objects only for functions**, by the condition `lambda:SourceFunctionArn` in the boundary. It changes the
+  shared base, so every project would be asked for a bootstrap. It would also stop a module's role that is used in another
+  way on purpose. The measurements for the design of `access` show first whether AWS sends that key in every
+  case (`docs/superpowers/specs/2026-12-25-raw-terraform-design.md`).
+
 ## The check job's module check: what is left
 
 `check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it
