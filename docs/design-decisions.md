@@ -226,9 +226,12 @@ global catalogue of typed connections to offers owned by kinds (spec:
       - profile: read-only   # settings from the target's offer
   ```
 
-  Each target maps to a list of entries. One entry per target is supported for
-  now; the list keeps room for several (read on one prefix, write on another;
+  Each target maps to a list of entries. A raw module takes several, one for each
+  of its `access` profiles, and each is an edge of the graph. Any other target takes
+  one; the list keeps room for several (read on one prefix, write on another;
   triggers) without a breaking change.
+- **An offer may differ by definition.** A kind's offer is the same for all its
+  definitions, but a raw module's is the profiles that its own definition declares.
 - **Effects land on either end, through the consumer's capabilities.** The
   consumer's kind declares what it can receive: an IAM principal, key-value data
   (short string pairs), and later more. An offer produces effects only through
@@ -242,8 +245,10 @@ global catalogue of typed connections to offers owned by kinds (spec:
   the diagram and `rdk explain`).
 - **Wiring runs over the DD-5 input/output contract.** Effects reach Terraform as
   structured module inputs; names and ARNs cross between modules as Terraform
-  references to declared outputs (DD-12). rdk never writes IAM JSON: modules
-  build policies with `aws_iam_policy_document`.
+  references to declared outputs (DD-12). rdk's own statements reach a module as data,
+  and it builds the policy with `aws_iam_policy_document`. What a raw module's `access`
+  gives is a finished policy, made with `jsonencode`: it may have any condition, and
+  nothing between the definition and IAM should have to know them all.
 - **The graph is validated:** the target exists and makes an offer, the
   consumer has the capabilities it needs, settings are valid against the offer,
   no resource connects to itself, and key names do not collide.
@@ -1526,7 +1531,16 @@ other resources, and rdk writes everything that follows from that. The seven par
 
 **Built so far:** the kind, its inputs and outputs, references, connections to functions and
 buckets, and `permissions`. The permissions that rdk writes were tried in AWS, and no hole was
-found. Access that a module offers to a function is not built.
+found.
+
+**`access`, being built.** A module declares, in named profiles, what functions and its own
+roles may do in AWS when they run: IAM statements as in `permissions`, whose resources can be
+the module's outputs, and values to pass. A profile that something connects to gives it a
+policy on the real resource. There is one mechanism, and rdk knows no service in it: raw
+Terraform is for what rdk has not thought of. A Lambda also tells its role's ARN and name, for
+policies that a module writes itself. *Not built yet:* the boundary (DD-22) does not have the
+statements, and the bootstrap does not show them. Until then IAM refuses whatever a profile
+gives beyond logs, traces and buckets.
 
 **What `permissions` cannot say**, whatever the reason. An independent review found that the tags do not
 hold every action, since AWS checks some of them on one resource while they act on another:

@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 )
@@ -42,6 +44,9 @@ func connectionsSection(g connect.Graph) string {
 				sort.Strings(keys)
 				if len(keys) > 0 {
 					b.WriteString(fmt.Sprintf("  - Receives: %s\n", strings.Join(keys, ", ")))
+				}
+				if l.Edge.Data == offer.DataNotSaid { // a module's profile, in its author's words
+					b.WriteString("  - For: " + escapeNewlines(escapeMarkdown(l.Edge.Description)) + "\n")
 				}
 				writeGrants(&b, l)
 			}
@@ -76,10 +81,35 @@ func writeGrants(b *strings.Builder, l connect.Link) {
 				account = ", if this deployment's account owns it"
 			}
 			b.WriteString(fmt.Sprintf("  - Permission, created by rdk: %s may %s, for %s%s\n", codeSpan(g.Holder), strings.Join(actions, ", "), codeSpan(source), account))
+		case g.Approved != "":
+			who := "Allows"
+			if !g.ByRdk {
+				who = "Policy statement, for the module to use"
+			}
+			b.WriteString(fmt.Sprintf("  - %s: %s on %s%s\n", who, strings.Join(actions, ", "), resourceList(g.Resources), withCondition(len(g.Condition) > 0)))
 		case !g.ByRdk:
 			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s\n", strings.Join(actions, ", ")))
 		}
 	}
+}
+
+// resourceList is resources as code. A reference to an output reads as what it refers
+// to, without its braces.
+func resourceList(resources []string) string {
+	var out []string
+	for _, r := range resources {
+		out = append(out, codeSpan(moduleOutput.ReplaceAllString(r, "$1")))
+	}
+	return strings.Join(out, " and ")
+}
+
+var moduleOutput = regexp.MustCompile(`^\$\{(module\.[^{}]*)\}`)
+
+func withCondition(has bool) string {
+	if has {
+		return ", with a condition"
+	}
+	return ""
 }
 
 // writeReferences lists the values a resource takes by reference and those taken
@@ -110,7 +140,7 @@ func writeReferences(b *strings.Builder, n connect.Node) {
 // userModulesSection lists the modules that are the user's own, with what their
 // definitions say of them, and what rdk does and does not do with them. Empty
 // when there are none.
-func userModulesSection(defs []parse.Definition, asked []perm.Declared) string {
+func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles []perm.Profile, graph connect.Graph) string {
 	var b strings.Builder
 	sorted := slices.Clone(defs)
 	slices.SortFunc(sorted, func(x, y parse.Definition) int { return strings.Compare(x.Name, y.Name) })
@@ -140,6 +170,13 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared) string {
 			b.WriteString("Lambda layers and event source mappings, IAM policies that are not part of a role, and\n")
 			b.WriteString("starting ECS tasks. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
+			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
+			b.WriteString("traces and the project's buckets. For more, a module's definition declares profiles in\n")
+			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
+			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
+			b.WriteString("module writes that role's policy. To give a policy to a function for something that is itself\n")
+			b.WriteString("made from the function's ARN, as a Cognito user pool is, do not connect the two, which would\n")
+			b.WriteString("be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.\n\n")
 			b.WriteString("A connection's `source` is the ARN of what calls the function, and the module\n")
 			b.WriteString("must make that in every environment. Without an ARN there, a service could call\n")
 			b.WriteString("the function for any account, so the deployment stops. To have the function\n")
@@ -172,8 +209,30 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared) string {
 				b.WriteString(line + "\n")
 			}
 		}
+		for _, p := range profiles {
+			if p.Definition == d.Name {
+				writeProfile(&b, p, graph)
+			}
+		}
 	}
 	return b.String()
+}
+
+// writeProfile lists one profile of a module's `access`, and whether anything uses it.
+func writeProfile(b *strings.Builder, p perm.Profile, graph connect.Graph) {
+	line := "- Access " + codeSpan(p.Name) + ": " + escapeNewlines(escapeMarkdown(p.Description))
+	node, _ := graph.Node(p.Definition)
+	if !slices.ContainsFunc(node.In, func(in connect.Incoming) bool { return in.Settings["profile"] == p.Name }) {
+		line += ". Nothing connects to it"
+	}
+	b.WriteString(line + "\n")
+	for _, s := range p.Statements {
+		line := "  - " + codeSpan(strings.Join(s.Actions, ", ")) + " on " + resourceList(s.Resources) + withCondition(len(s.Condition) > 0)
+		if s.Untagged {
+			line += ", whoever's it is: " + escapeMarkdown(s.Reason)
+		}
+		b.WriteString(line + "\n")
+	}
 }
 
 // writeSettings writes the settings as `key: value` code spans, sorted by key.

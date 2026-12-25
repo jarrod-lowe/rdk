@@ -17,11 +17,11 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
 )
 
-// checkPermissions compares what the definitions ask the deployment to be allowed
-// with where it runs, and with the size of one policy. An error is an rdk bug.
+// checkPermissions compares what the definitions ask the deployment, and in their
+// access the roles of the environment, to be allowed with where it runs, and with the size of one policy. An error is an rdk bug.
 func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]diag.Diagnostic, error) {
-	declared := generate.Declared(defs)
-	if len(declared) == 0 {
+	declared, profiles := generate.Declared(defs), generate.Profiles(defs)
+	if len(declared) == 0 && len(profiles) == 0 {
 		return nil, nil
 	}
 	project := ""
@@ -49,6 +49,14 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 		for _, p := range perm.Check(d.Statements, project, where) {
 			ds = append(ds, diag.Diagnostic{Code: p.Code, File: d.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
 		}
+	}
+	for _, d := range profiles {
+		for _, p := range perm.Check(d.Statements, project, where) {
+			ds = append(ds, diag.Diagnostic{Code: p.Code, File: d.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
+		}
+	}
+	if len(declared) == 0 {
+		return ds, nil
 	}
 	for _, p := range perm.Creations(declared) {
 		ds = append(ds, diag.Diagnostic{Code: p.Code, File: p.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})

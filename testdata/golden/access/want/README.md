@@ -405,6 +405,14 @@ Lambda layers and event source mappings, IAM policies that are not part of a rol
 starting ECS tasks. A deployment that needs what was not asked for fails part way, and
 says what was refused; a plan does not.
 
+What a function, or a role that a module makes, may do when it runs has its own limit: logs,
+traces and the project's buckets. For more, a module's definition declares profiles in
+`access`, an administrator approves them in the same way, and a function connects to a
+profile to have it. A role that a module makes needs no connection, only the profile: the
+module writes that role's policy. To give a policy to a function for something that is itself
+made from the function's ARN, as a Cognito user pool is, do not connect the two, which would
+be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.
+
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call
 the function for any account, so the deployment stops. To have the function
@@ -418,6 +426,12 @@ bucket, leave out only the notification: the bucket is there anyway.
 - Output `queue_arn`: ARN of the queue
 - Output `queue_url`: URL of the queue
 - Permission: `sqs:*` on `arn:aws:sqs:*:*:${prefix}-*`
+- Access `notify`: Tell people that a job failed. For the module's own role. Nothing connects to it
+  - `ses:SendEmail` on `arn:${partition}:ses:${region}:${account}:identity/*`, with a condition, whoever's it is: The address was verified by hand and has no tags
+- Access `send`: Add a job
+  - `sqs:SendMessage` on `${outputs.queue_arn}`
+- Access `take`: Take jobs
+  - `sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ReceiveMessage` on `${outputs.queue_arn}`
 
 ### nightly module
 
@@ -449,7 +463,8 @@ Connects to:
 - jobs (terraform)
   - Settings: `profile: send`
   - Receives: `var.jobs.queue_url`
-  - Policy statement, for the module to use: `sqs:SendMessage`
+  - For: Add a job
+  - Policy statement, for the module to use: `sqs:SendMessage` on `module.jobs.queue_arn`
 
 ### worker (lambda)
 
@@ -457,9 +472,15 @@ Connects to:
 
 - jobs (terraform)
   - Settings: `profile: take`
+  - For: Take jobs
+  - Allows: `sqs:GetQueueAttributes` on `module.jobs.queue_arn`
+  - Allows: `sqs:DeleteMessage` on `module.jobs.queue_arn`
+  - Allows: `sqs:ReceiveMessage` on `module.jobs.queue_arn`
 - jobs (terraform)
   - Settings: `profile: send`
   - Receives: `JOBS_QUEUE_URL`
+  - For: Add a job
+  - Allows: `sqs:SendMessage` on `module.jobs.queue_arn`
 
 Values used by:
 

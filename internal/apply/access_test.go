@@ -184,3 +184,47 @@ func TestAProfilesDescriptionIsPlain(t *testing.T) {
 		}
 	}
 }
+
+// The README says who may do what, on what, and which profiles nothing connects to.
+func TestTheReadmeListsAccess(t *testing.T) {
+	m := rawRepo(t, "", accessRepo("connections:\n  news: [{ profile: read }]\n", ""))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := m.ReadFile("rdk-managed/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"  - For: Read old announcements\n",
+		"  - Allows: `dynamodb:Query` on `module.news.table_arn` and `module.news.table_arn/index/*`, with a condition\n",
+		"- Access `publish`: Announce something. Nothing connects to it\n  - `sns:Publish` on `${outputs.topic_arn}`\n",
+		"- Access `read`: Read old announcements\n",
+		"- Access `watch`: Know where the topic is. Nothing connects to it\n",
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the README has no %q", want)
+		}
+	}
+}
+
+// What `permissions` checks against the environments and their deployments holds here
+// too.
+func TestAccessIsCheckedAgainstTheEnvironments(t *testing.T) {
+	statement := func(resource string) string {
+		return "access: { x: { description: d, statements: [{ Effect: Allow, Action: \"sns:Publish\", Resource: \"" + resource + "\" }] } }\n"
+	}
+	res, err := Run(rawRepo(t, "", accessRepo("", statement("arn:aws:sns:*:*:demo-dev-x"))), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range res.Warnings {
+		if w.Code == diag.CodePermissionNameWrittenOut {
+			got = append(got, w.File+" "+w.Field)
+		}
+	}
+	if !slices.Equal(got, []string{"nightly.yaml access.x.statements[0].Resource"}) {
+		t.Errorf("warnings = %v", got)
+	}
+}
