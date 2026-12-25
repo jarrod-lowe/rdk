@@ -22,13 +22,53 @@ type Kind interface {
 	Schema() schema.Kind
 }
 
-// Resource is a kind that becomes a Terraform module and joins the connection
-// graph. Only Resource kinds are vendored and emitted as module calls. Future
-// connection support (DD-6) and the DD-12 output contract attach here.
-type Resource interface {
+// Module is a kind whose definitions each become a call to a Terraform module
+// and join the connection graph. Whose module it is depends on which of the next
+// two the kind is: Resource (rdk's) or UserModule (the user's).
+type Module interface {
 	Kind
-	ModuleFS() fs.FS                                         // embedded HCL subtree, rooted at the module dir
 	ModuleCall(attrs map[string]any) (map[string]any, error) // attrs -> module inputs; home for kind-specific mapping
+}
+
+// Resource is a Module that rdk ships: only these are vendored.
+type Resource interface {
+	Module
+	ModuleFS() fs.FS // embedded HCL subtree, rooted at the module dir
+}
+
+// UserModule is a Module that the user writes, in a directory of their own
+// (DD-5). rdk calls it, passes it the `rdk` input (name, environment, and what an
+// IAM role in it needs), and gives the root an output for each of its own.
+type UserModule interface {
+	Named
+	Consumer
+	Publisher
+	Referrer
+	// ModuleDir is the directory, relative to the repository's root, of the
+	// module of the definition with this name.
+	ModuleDir(name string) string
+	// Skeleton is the module's first content, by file name, which rdk writes
+	// once, when ModuleDir does not exist. file is the definition's path, and
+	// effects what its connections deliver, as for ConnectionInputs.
+	Skeleton(file string, attrs map[string]any, effects []offer.Rendered) map[string][]byte
+	// OutputDescriptions is what each of Outputs holds, in the author's words.
+	OutputDescriptions(attrs map[string]any) map[string]string
+}
+
+// Publisher is an optional capability of a Module: outputs that other
+// definitions may refer to (DD-12). Not every output of the module is one: those
+// listed are a contract, and a test checks that the module has them.
+type Publisher interface {
+	Module
+	Outputs(attrs map[string]any) []string // sorted
+}
+
+// Referrer is an optional capability of a Module: inputs that take another
+// definition's output. The resolver checks each and the spine writes the
+// Terraform.
+type Referrer interface {
+	Module
+	References(attrs map[string]any) []offer.Reference
 }
 
 // CodeGen is an optional capability of a kind: it generates source code in
@@ -51,12 +91,12 @@ type GoRequirer interface {
 	GoRequires() []emit.GoRequire
 }
 
-// Named is an optional capability of a Resource: the physical names it needs.
+// Named is an optional capability of a Module: the physical names it needs.
 // A kind never builds a name; it states what each must satisfy and the naming
 // policy answers. The spine fills in the project, environment and resource, so
 // a kind never sees the project name.
 type Named interface {
-	Resource
+	Module
 	// NameInputs lists the module inputs the names fill, sorted. The root
 	// module wires each to the names variable, and that must be the same in
 	// every environment (a module call cannot differ per environment), which
@@ -115,6 +155,9 @@ type RoleCreator interface {
 type Offerer interface {
 	Kind
 	Offer() offer.Offer
+	// Edge is what a connection with these validated settings means, for the
+	// graph: its type, a description and which way data goes.
+	Edge(settings map[string]any) offer.Edge
 	Effects(target string, targetAttrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error)
 }
 
@@ -136,13 +179,19 @@ type Consumer interface {
 	// check (a code for which diag.IsWarning holds). Nil means all is well.
 	// Every code must be registered (diag.Known), as for Validate.
 	CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError
+	// DeliveredKey is the name this kind receives a value by. key is the
+	// offer's, such as bucket_name, and says nothing of the target: a kind that
+	// puts every connection's values in one place adds the target's name (a
+	// Lambda's environment has PHOTOS_BUCKET_NAME). The resolver calls it on
+	// every pair, so everything after it sees the delivered name.
+	DeliveredKey(target, key string) string
 	// CheckKey reports why the kind cannot receive a key-value pair under
 	// key (its naming grammar, or reserved names), or nil. The resolver calls
-	// it on every generated key, since a target's name is user text.
+	// it on every delivered key, since a target's name is user text.
 	CheckKey(key string) error
 	// ConnectionInputs maps rendered effects, in deterministic order, to extra
 	// module inputs. It returns an error if an input clashes with one
-	// ModuleCall already sets.
+	// ModuleCall already sets. Each effect's Source is its target.
 	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
 }
 

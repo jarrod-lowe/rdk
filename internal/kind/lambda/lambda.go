@@ -434,6 +434,12 @@ var (
 	reservedEnvPrefixes = []string{"AWS_LAMBDA_", "AWS_XRAY_"}
 )
 
+// DeliveredKey names a connection's value as an environment variable. The
+// environment is one flat place, so the target's name goes in front.
+func (Kind) DeliveredKey(target, key string) string {
+	return strings.ToUpper(strings.ReplaceAll(target, "-", "_") + "_" + key)
+}
+
 // CheckKey reports why Lambda cannot take key as an environment variable name.
 // A generated key includes a target's name. Resource names are lowercase ASCII
 // letters, digits and dashes, so a key is normally fine (dashes become

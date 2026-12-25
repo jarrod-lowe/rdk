@@ -28,6 +28,11 @@ type Offer struct {
 	Settings []schema.Field
 }
 
+// reservedSetting is a name no offer may use: a connection entry shares its
+// names with the offer's settings, and this one is kept for documentation that
+// the author writes on the entry. Nothing accepts it yet.
+const reservedSetting = "description"
+
 // Validate reports the first way the offer is unfinished: a missing
 // description or example (DD-13), or two settings with one name.
 func (o Offer) Validate() error {
@@ -49,6 +54,8 @@ func (o Offer) Validate() error {
 		switch {
 		case f.Name == "":
 			return errors.New("setting with no name")
+		case f.Name == reservedSetting:
+			return fmt.Errorf("setting %q is reserved for the author's own words about the connection", f.Name)
 		case seen[f.Name]:
 			return fmt.Errorf("duplicate setting %q", f.Name)
 		case f.Description == "":
@@ -84,12 +91,15 @@ const (
 	// KeyValue: the consumer accepts short key-value data. How it delivers
 	// them (a Lambda uses environment variables) is the consumer's business.
 	KeyValue Capability = "key-value"
+	// Service: the consumer can have an AWS service act for it (a schedule, an
+	// API), and has an output that holds the ARN the service acts for.
+	Service Capability = "service"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue:
+	case Principal, KeyValue, Service:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))
@@ -249,11 +259,60 @@ type KeyValuePair struct {
 	ValueLength Length
 }
 
+// ServicePermission lets an AWS service call the target, for one source: a
+// statement in the target's own policy, which rdk creates.
+type ServicePermission struct {
+	// Output is the target's output with the ARN of what is called.
+	Output string
+	// Action is what the service may do, such as lambda:InvokeFunction.
+	Action string
+	// Service is the principal, such as events.amazonaws.com.
+	Service string
+	// Source refers to an output of the consumer (not of the target, as every
+	// other reference in an effect does) that holds the ARN the service calls
+	// for.
+	Source Value
+	// SourceAccount also holds the source to the deployment's own account, for
+	// an ARN that does not name one.
+	SourceAccount bool
+	// First makes the consumer wait for the permission: Output reaches it only
+	// once the permission exists.
+	First bool
+}
+
 // Effect is one thing a connection does. Exactly one member is set; build
-// with Policy or Pair, and call Valid on anything that crosses a boundary.
+// with Policy, Pair or Permission, and call Valid on anything that crosses a
+// boundary.
 type Effect struct {
-	policy *IdentityPolicy
-	pair   *KeyValuePair
+	policy     *IdentityPolicy
+	pair       *KeyValuePair
+	permission *ServicePermission
+}
+
+// members is how many of an effect's members are set: a valid one has one.
+func (e Effect) members() int {
+	return setCount(e.policy != nil, e.pair != nil, e.permission != nil)
+}
+
+func setCount(set ...bool) int {
+	n := 0
+	for _, s := range set {
+		if s {
+			n++
+		}
+	}
+	return n
+}
+
+// Permission is a service permission effect.
+func Permission(p ServicePermission) Effect { return Effect{permission: &p} }
+
+// Permission returns the service permission, if that is the member set.
+func (e Effect) Permission() (ServicePermission, bool) {
+	if e.permission == nil {
+		return ServicePermission{}, false
+	}
+	return *e.permission, true
 }
 
 // Policy is an identity policy statement effect.
@@ -288,21 +347,25 @@ func (e Effect) Pair() (KeyValuePair, bool) {
 // An invalid Effect needs nothing (the empty Capability).
 func (e Effect) Needs() Capability {
 	switch {
-	case e.policy != nil && e.pair == nil:
+	case e.members() != 1:
+		return ""
+	case e.policy != nil:
 		return Principal
-	case e.pair != nil && e.policy == nil:
+	case e.pair != nil:
 		return KeyValue
 	}
-	return ""
+	return Service
 }
 
 // Valid reports an error unless exactly one member is set and well formed.
 func (e Effect) Valid() error {
 	switch {
-	case e.policy == nil && e.pair == nil:
+	case e.members() == 0:
 		return errors.New("effect has no member set")
-	case e.policy != nil && e.pair != nil:
+	case e.members() > 1:
 		return errors.New("effect has more than one member set")
+	case e.permission != nil:
+		return e.permission.valid()
 	case e.policy != nil:
 		p := e.policy
 		if p.Effect != "Allow" && p.Effect != "Deny" {
@@ -334,11 +397,37 @@ func (e Effect) Valid() error {
 	return nil
 }
 
+func (p ServicePermission) valid() error {
+	switch {
+	case p.Output == "":
+		return errors.New("permission names no output of the target")
+	case p.Service == "" || p.Action == "":
+		return errors.New("permission names no service or no action")
+	case !p.Source.IsRef():
+		return errors.New("permission's source is not a reference to an output of the consumer")
+	}
+	return p.Source.Valid()
+}
+
 // Render resolves every Value with refFn, so a consumer sees plain strings
-// and never needs to know about references.
+// and never needs to know about references. It fails for a permission, which
+// also refers to the consumer: see RenderWith.
 func (e Effect) Render(refFn func(output, suffix string) string) (Rendered, error) {
+	return e.RenderWith(refFn, nil)
+}
+
+// RenderWith is Render for any effect: consumer renders a reference to an
+// output of the consumer, as refFn does to one of the target.
+func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (Rendered, error) {
 	if err := e.Valid(); err != nil {
 		return Rendered{}, err
+	}
+	if p := e.permission; p != nil {
+		if consumer == nil {
+			return Rendered{}, errors.New("a permission refers to the consumer, which was not given")
+		}
+		return Rendered{permission: &RenderedPermission{Output: p.Output, TargetARN: refFn(p.Output, ""), Action: p.Action, Service: p.Service,
+			Source: p.Source.Render(consumer), SourceAccount: p.SourceAccount, First: p.First}}, nil
 	}
 	if e.policy != nil {
 		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...)}
@@ -410,8 +499,44 @@ func EnvironmentSize(pairs []RenderedPair) Size {
 	return s
 }
 
-// WithSource returns r with its pair, if any, marked as coming from source.
+// RenderedPermission is ServicePermission with its references as Terraform
+// expressions.
+type RenderedPermission struct {
+	Output        string // the target's output, by name
+	TargetARN     string // and as an expression
+	Action        string
+	Service       string
+	Source        string
+	SourceAccount bool
+	First         bool
+}
+
+// Source is what the effect came from: for a connection, its target. Empty if
+// not set.
+func (r Rendered) Source() string { return r.source }
+
+// Permission returns the rendered permission, if that is the member set.
+func (r Rendered) Permission() (RenderedPermission, bool) {
+	if r.permission == nil {
+		return RenderedPermission{}, false
+	}
+	return *r.permission, true
+}
+
+// WithKey returns r with its pair, if any, under another key: the name the
+// consumer receives it by.
+func (r Rendered) WithKey(key string) Rendered {
+	if r.pair != nil {
+		p := *r.pair
+		p.Key = key
+		r.pair = &p
+	}
+	return r
+}
+
+// WithSource returns r marked as coming from source, its pair, if any, too.
 func (r Rendered) WithSource(source string) Rendered {
+	r.source = source
 	if r.pair != nil {
 		p := *r.pair
 		p.Source = source
@@ -423,8 +548,10 @@ func (r Rendered) WithSource(source string) Rendered {
 // Rendered is an Effect after rendering, and what Consumer.ConnectionInputs
 // receives. Exactly one member is set, as for Effect.
 type Rendered struct {
-	policy *RenderedPolicy
-	pair   *RenderedPair
+	policy     *RenderedPolicy
+	pair       *RenderedPair
+	permission *RenderedPermission
+	source     string
 }
 
 // Policy returns the rendered policy, if that is the member set.
@@ -447,7 +574,7 @@ func (r Rendered) Pair() (RenderedPair, bool) {
 
 // Valid reports an error unless exactly one member is set.
 func (r Rendered) Valid() error {
-	if (r.policy == nil) == (r.pair == nil) {
+	if setCount(r.policy != nil, r.pair != nil, r.permission != nil) != 1 {
 		return errors.New("rendered effect must have exactly one member set")
 	}
 	return nil

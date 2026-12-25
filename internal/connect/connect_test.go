@@ -35,6 +35,7 @@ func (f fakeConsumer) CheckReceived(attrs map[string]any, effects []offer.Render
 	}
 	return f.check(attrs, effects)
 }
+func (f fakeConsumer) DeliveredKey(_, key string) string { return key }
 func (f fakeConsumer) CheckKey(k string) error {
 	if f.checkKey == nil {
 		return nil
@@ -64,6 +65,9 @@ func (f fakeTarget) Offer() offer.Offer {
 		Settings: []schema.Field{{Name: "profile", Type: schema.StringType, Choices: []string{"read", "write"},
 			Default: "read", Description: "d", Example: "read"}},
 	}
+}
+func (f fakeTarget) Edge(map[string]any) offer.Edge {
+	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget}
 }
 func (f fakeTarget) Effects(target string, _, settings map[string]any, _ []string, caps []offer.Capability) ([]offer.Effect, error) {
 	if f.called != nil {

@@ -803,10 +803,6 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 			continue
 		}
 		arn := arns[k.Name()]
-		if arn == "" {
-			t.Errorf("no ARN here for a %s: add one, and what it grants to the boundary", k.Name())
-			continue
-		}
 		for _, settings := range everySetting(t, o.Offer().Settings) {
 			effects, err := o.Effects("photos", nil, settings, []string{"acme-dev-photos"}, []offer.Capability{offer.Principal, offer.KeyValue})
 			if err != nil {
@@ -815,7 +811,10 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 			for _, e := range effects {
 				p, ok := e.Policy()
 				if !ok || p.Effect != "Allow" {
-					continue
+					continue // a lambda's permission is in the function's own policy, which no boundary limits
+				}
+				if arn == "" {
+					t.Fatalf("no ARN here for a %s: add one, and what it grants to the boundary", k.Name())
 				}
 				for _, action := range p.Actions {
 					for _, res := range p.Resources {
@@ -839,12 +838,19 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 	t.Helper()
 	out := []map[string]any{{}}
 	for _, f := range fields {
-		if len(f.Choices) == 0 {
-			t.Fatalf("setting %s has no list of choices: say here which values to try", f.Name)
+		var values []any
+		for _, c := range f.Choices {
+			values = append(values, c)
+		}
+		switch {
+		case f.Type == schema.BoolType:
+			values = []any{true, false}
+		case len(values) == 0:
+			values = []any{f.Example}
 		}
 		var next []map[string]any
 		for _, m := range out {
-			for _, c := range f.Choices {
+			for _, c := range values {
 				n := maps.Clone(m)
 				n[f.Name] = c
 				next = append(next, n)

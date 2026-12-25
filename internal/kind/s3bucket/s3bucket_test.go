@@ -217,8 +217,8 @@ func TestEffectsPerProfile(t *testing.T) {
 					return
 				}
 				want := []offer.KeyValuePair{
-					{Key: "PHOTO_STORE_BUCKET_NAME", Value: offer.RefTo("name", ""), ValueLength: offer.Exactly(11)},         // len("photo-store")
-					{Key: "PHOTO_STORE_BUCKET_ARN", Value: offer.RefTo("arn", ""), ValueLength: offer.Between(13+11, 20+11)}, // "arn:aws:s3:::" to "arn:aws-us-gov:s3:::", plus the name
+					{Key: "bucket_name", Value: offer.RefTo("name", ""), ValueLength: offer.Exactly(11)},         // len("photo-store")
+					{Key: "bucket_arn", Value: offer.RefTo("arn", ""), ValueLength: offer.Between(13+11, 20+11)}, // "arn:aws:s3:::" to "arn:aws-us-gov:s3:::", plus the name
 				}
 				if !reflect.DeepEqual(pairs, want) {
 					t.Errorf("pairs = %+v, want %+v", pairs, want)
@@ -264,8 +264,8 @@ func pairsOf(t *testing.T, target string, names []string) map[string]offer.Lengt
 func TestEffectsLengthsSpanThePhysicalNames(t *testing.T) {
 	got := pairsOf(t, "photos", []string{"demo-dev-photos-123456789012", "demo-stage-photos-123456789012"}) // 28 and 30
 	want := map[string]offer.Length{
-		"PHOTOS_BUCKET_NAME": offer.Between(28, 30),
-		"PHOTOS_BUCKET_ARN":  offer.Between(13+28, 20+30),
+		"bucket_name": offer.Between(28, 30),
+		"bucket_arn":  offer.Between(13+28, 20+30),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lengths = %+v, want %+v", got, want)
@@ -279,8 +279,8 @@ func TestEffectsLengthsSpanThePhysicalNames(t *testing.T) {
 func TestEffectsWithoutNamesOnlyKnowTheShapesMinimum(t *testing.T) {
 	got := pairsOf(t, "photos", nil)
 	want := map[string]offer.Length{
-		"PHOTOS_BUCKET_NAME": offer.AtLeast(3),
-		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 3),
+		"bucket_name": offer.AtLeast(3),
+		"bucket_arn":  offer.AtLeast(13 + 3),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lengths = %+v, want %+v", got, want)
@@ -293,8 +293,8 @@ func TestEffectsWithoutNamesOnlyKnowTheShapesMinimum(t *testing.T) {
 func TestEffectsWithAnUnknownNameHaveNoMaximum(t *testing.T) {
 	got := pairsOf(t, "photos", []string{"demo-dev-photos-123456789012", ""})
 	want := map[string]offer.Length{
-		"PHOTOS_BUCKET_NAME": offer.AtLeast(3),
-		"PHOTOS_BUCKET_ARN":  offer.AtLeast(13 + 3),
+		"bucket_name": offer.AtLeast(3),
+		"bucket_arn":  offer.AtLeast(13 + 3),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lengths = %+v, want %+v", got, want)

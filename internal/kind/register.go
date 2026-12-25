@@ -4,6 +4,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
 
@@ -16,4 +17,5 @@ var registry, regErr = buildRegistry(
 	environment.New(),
 	lambda.New(),
 	s3bucket.New(),
+	rawterraform.New(),
 )
