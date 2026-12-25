@@ -116,6 +116,29 @@ var opensData = actionNames(map[string]string{
 	"workmail":            "AssumeImpersonationRole",
 })
 
+// uncounted are actions that create a thing, and that IAM judges without the tags in
+// the request (measured). With the project's tags required they never make one.
+var uncounted = []struct{ action, resource, write string }{
+	{"cloudwatch:PutMetricAlarm", "arn:*:cloudwatch:*:*:alarm:*", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"},
+	{"codebuild:CreateReportGroup", "arn:*:codebuild:*:*:report-group/*", "arn:aws:codebuild:${region}:${account}:report-group/${prefix}-*"},
+}
+
+// creations warns of a statement that cannot create what it seems to. all is the
+// definition's statements: another of them may allow the creation.
+func (c *checker) creations(all []Statement) {
+	for _, u := range uncounted {
+		if slices.ContainsFunc(all, func(s Statement) bool { return s.Untagged && s.canDo(u.action, u.resource) }) {
+			continue
+		}
+		for _, s := range all {
+			if s.canDo(u.action, u.resource) {
+				c.add(diag.CodePermissionCannotCreate, s.field+".Action", fmt.Sprintf("%s.Action allows %s only on what has the project's tags already, and AWS does not count the tags of a new one there: this can never create one", s.field, u.action),
+					fmt.Sprintf("give it a statement of its own, with Action: %q, Resource: %q and without_tags; keep the region and account as they are here, as with a * there the name does not limit it", u.action, u.write))
+			}
+		}
+	}
+}
+
 // widens are actions that are allowed, and that let someone else do something. The
 // approver sees each in words.
 var widens = []struct{ action, means string }{

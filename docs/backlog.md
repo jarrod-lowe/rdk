@@ -227,8 +227,12 @@ would need them all.
 - **More services tried in AWS.** Only queues, EventBridge rules and HTTP APIs were. Every other statement is
   shown to the administrator as one that may reach past the project, even if its tags do hold.
 - **More than 6,144 characters.** A second policy would hold more.
-- **Updates that take tags** are refused with `without_tags`, unless the names hold them, by a table made from AWS's list. If AWS shows that one
-  does not change the tags of a thing that exists, it can leave the table.
+- **Updates that take tags** are refused with `without_tags`, unless the names hold them, by a table made from AWS's list. Six were
+  tried in AWS: four do not change the tags of a thing that exists and have left the table. The others could be tried too.
+- **Which services do not count tags at creation** is known for alarms and report groups, and `rdk apply` warns
+  of those. Others will be found by a deployment that is refused.
+- **Names with a `*` for the region or account** count only for SQS and EventBridge. Another service whose names
+  cannot have a colon could join them.
 - **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
   `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.
 - **What the plan role may read** cannot be widened.

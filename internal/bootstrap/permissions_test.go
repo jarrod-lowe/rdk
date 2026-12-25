@@ -220,7 +220,8 @@ func TestTheApprovalsText(t *testing.T) {
 		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\" | whoever's it is: this project's tags are not required | for jobs (Subscribe): \"Another team owns the topic\"",
 		"THIS PROJECT'S TAGS | Apigatewayc7a8c175 | apigateway:*   (tried by rdk)",
 		"THIS PROJECT'S TAGS AND NAMES | Sqs2d5ea5c1 | sqs:*   (tried by rdk) | on arn:aws:sqs:*:*:${prefix}-* | for jobs",
-		"THIS PROJECT'S TAGS AND NAMES | Ssm",
+		"| on arn:aws:ssm:*:*:parameter/${prefix}-* | may reach past this project: it is held by tags alone, which rdk has not tried for this. The name may be no limit after a * for the region or account",
+		"THIS PROJECT'S TAGS AND NAMES | Sqs",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)

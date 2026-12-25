@@ -122,6 +122,7 @@ func Parse(n Node) ([]Statement, []Problem) {
 	}
 	if !c.failed(0) {
 		c.stages(out)
+		c.creations(out)
 	}
 	return out, c.problems
 }

@@ -171,6 +171,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `permission-service-mismatch` | A statement of `permissions` has an ARN or a condition key of a service that none of its actions is of. A few are right, such as a web firewall on an API; any other never matches. | Check it. |
 | `permission-key-may-be-missing` | A condition key applies to several actions, or to a wildcard, and AWS sends most keys only with some actions. The others are then never allowed. | Put the actions that send the key in a statement of their own. AWS's service authorization reference lists the keys of each action. |
 | `permission-no-limit` | A condition's value is one that every value fits: `*` with a `Like` operator, an ARN of only `*`, or an address range that ends in `/0`. | Write what the value must be like, or remove the key. |
+| `permission-cannot-create` | A statement would let the deployment create an alarm (`cloudwatch:PutMetricAlarm`) or a report group (`codebuild:CreateReportGroup`), and asks for the project's tags. AWS does not look at the tags of a new one for these, so the creation is always refused. | Add the statement from the hint, for that action alone, with `without_tags` and with `${region}:${account}` written in the ARN. Changing and deleting can keep the tags. |
 | `permission-name-written-out` | A statement has this project's prefix for one environment, such as `acme-dev-`, written out. It is the same text in every environment, so production's deployment would reach development's things. | Write `${prefix}-`. |
 
 ## Results

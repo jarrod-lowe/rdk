@@ -216,7 +216,7 @@ func grantLines(g perm.Grant) []string {
 	s := g.Statement
 	var lines []string
 	if g.Opens != "" {
-		lines = append(lines, "adds a stage to any "+g.Opens+" in this account, another project's included")
+		lines = append(lines, "adds a stage to "+g.OpensOn)
 	} else {
 		tried := "tried by rdk"
 		if !g.Tried {
@@ -246,6 +246,10 @@ func grantLines(g perm.Grant) []string {
 			}
 		}
 		switch {
+		case g.Limit == perm.Tags && !g.Tried && s.LooseNames():
+			lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this. The name may be no limit after a * for the region or account")
+		case g.Limit == perm.Unlimited && s.LooseNames():
+			lines = append(lines, "whoever's it is: this project's tags are not required, and the name may be no limit after a * for the region or account")
 		case g.Limit == perm.Tags && !g.Tried:
 			lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this")
 		case g.Limit == perm.Names:

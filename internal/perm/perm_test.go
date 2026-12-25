@@ -339,9 +339,14 @@ func TestEveryRefusal(t *testing.T) {
 			t.Errorf("%s must be refused with a reason and no names, and only then", a)
 		}
 	}
-	for _, a := range []string{"cognito-idp:UpdateUserPool", "codebuild:UpdateReportGroup", "codebuild:UpdateFleet", "mobiletargeting:UpdateSegment", "events:PutRule", "cloudwatch:PutMetricAlarm"} {
+	for _, a := range []string{"cognito-idp:UpdateUserPool", "codebuild:UpdateReportGroup", "codebuild:UpdateFleet", "mobiletargeting:UpdateSegment", "cloudwatch:PutDashboard"} {
 		if !has(changesWithTags, a) {
 			t.Errorf("%s is not in the table", a)
+		}
+	}
+	for _, a := range []string{"cloudwatch:PutMetricAlarm", "ssm:PutParameter", "logs:PutDeliverySource", "events:PutRule"} {
+		if has(changesWithTags, a) || refused(a, why) {
+			t.Errorf("%s is refused, and was measured not to change tags", a)
 		}
 	}
 	for _, a := range changesCode {
@@ -395,10 +400,16 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 		{"sqs:*", "arn:aws:sqs:*:*:x-${prefix}-*", "", Tags, true},
 		{"sqs:*", "arn:aws:sqs:*:*:*", "", Tags, true},
 		{"sqs:*", "*", "", Tags, true},
-		{"dynamodb:*", "arn:aws:dynamodb:*:*:table/${prefix}-*", "", TagsAndNames, false},
+		{"dynamodb:*", "arn:aws:dynamodb:*:*:table/${prefix}-*", "", Tags, true},
+		{"dynamodb:*", "arn:aws:dynamodb:${region}:${account}:table/${prefix}-*", "", TagsAndNames, false},
+		{"events:*", "arn:aws:events:*:*:rule/${prefix}-*", "", TagsAndNames, false},
+		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", why, Unlimited, true},
+		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:${account}:alarm:${prefix}-*", why, Unlimited, true},
+		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", why, Names, false},
 		{"dynamodb:*", "arn:aws:dynamodb:*:*:table/*", "", Tags, true},
 		{"kms:*", "arn:aws:kms:*:*:key/*", "", Tags, true},
-		{"cloudwatch:*", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", "", TagsAndNames, false},
+		{"cloudwatch:*", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", "", Tags, true},
+		{"cloudwatch:*", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", "", TagsAndNames, false},
 		{"apigateway:*", "arn:aws:apigateway:*::/apis/*", "", Tags, false},
 		{"apigateway:*", "arn:aws:apigateway:*::/restapis/*", "", Tags, true},
 		{"apigateway:*", "arn:aws:apigateway:*::/*", "", Tags, true},
@@ -419,16 +430,48 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 	}
 }
 
+// AWS does not count the tags of a new alarm or report group.
+func TestWhatCannotBeCreated(t *testing.T) {
+	const named = "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
+	st := func(action, resource, more string) string {
+		return "Effect: Allow\nAction: \"" + action + "\"\nResource: \"" + resource + "\"" + more
+	}
+	for name, c := range map[string]struct {
+		items []string
+		says  string
+	}{
+		"an alarm":                    {[]string{st("cloudwatch:PutMetricAlarm", named, "")}, named},
+		"every action":                {[]string{st("cloudwatch:*", named, "")}, "without_tags"},
+		"every action on anything":    {[]string{st("cloudwatch:Put*", "*", "")}, "without_tags"},
+		"a report group":              {[]string{st("codebuild:Create*", "arn:aws:codebuild:*:*:report-group/${prefix}-*", "")}, "report-group/${prefix}-*"},
+		"as the hint says":            {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, why)}, ""},
+		"not alarms":                  {[]string{st("cloudwatch:*", "arn:aws:cloudwatch::${account}:dashboard/${prefix}-*", "")}, ""},
+		"only deleting":               {[]string{st("cloudwatch:DeleteAlarms", named, "")}, ""},
+		"another project of its kind": {[]string{st("codebuild:*", "arn:aws:codebuild:${region}:${account}:project/${prefix}-*", "")}, ""},
+	} {
+		_, problems := parse(t, list(c.items...))
+		got := ""
+		for _, p := range problems {
+			if p.Code == diag.CodePermissionCannotCreate {
+				got += p.Summary + p.Hint
+			}
+		}
+		if (got == "") != (c.says == "") || !strings.Contains(got, c.says) {
+			t.Errorf("%s: %q, want %q", name, got, c.says)
+		}
+	}
+}
+
 // One resource without the names is enough to refuse, and what is allowed is shown as
 // held by names alone.
 func TestUpdatesWithTagsNeedTheNames(t *testing.T) {
-	const alarm = "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
-	g := build(t, "Effect: Allow\nAction: cloudwatch:PutMetricAlarm\nResource: \""+alarm+"\""+why).Grants[0]
+	const group = "arn:aws:codebuild:${region}:${account}:report-group/${prefix}-*"
+	g := build(t, "Effect: Allow\nAction: codebuild:UpdateReportGroup\nResource: \""+group+"\""+why).Grants[0]
 	if g.Limit != Names || g.Tried || g.Reaches() {
 		t.Errorf("limit %v, tried %v", g.Limit, g.Tried)
 	}
-	for _, other := range []string{"*", "arn:aws:cloudwatch:${region}:${account}:alarm:x"} {
-		_, problems := parse(t, item("Effect: Allow", "Action: [cloudwatch:DeleteAlarms, cloudwatch:PutMetricAlarm]", `Resource: ["`+alarm+`", "`+other+`"]`+why))
+	for _, other := range []string{"*", "arn:aws:codebuild:${region}:${account}:report-group/x"} {
+		_, problems := parse(t, item("Effect: Allow", "Action: [codebuild:DeleteReportGroup, codebuild:UpdateReportGroup]", `Resource: ["`+group+`", "`+other+`"]`+why))
 		if errs, _ := split(problems); !slices.Equal(errs, []string{diag.CodePermissionRefused}) || !strings.Contains(problems[0].Summary+problems[0].Hint, "${region}:${account}") {
 			t.Errorf("beside %s: %+v", other, problems)
 		}

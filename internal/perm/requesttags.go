@@ -17,29 +17,35 @@ package perm
 //     rule of its own (see reaches).
 //
 // Actions that only make a new thing (Create, Copy, Register and others) are not in
-// it: their tags go on the new thing. Whether each service really changes the
-// tags of a thing that exists was not tried.
+// it: their tags go on the new thing.
+//
+// Of these, codebuild:UpdateReportGroup was seen to replace the tags of someone's
+// report group with nothing else allowed, and cognito-idp:UpdateUserPool to do so
+// for a user pool when cognito-idp:TagResource is allowed too. Four that the
+// reference would put here were tried in AWS and do not change the tags of a thing that
+// exists, so they are left out: cloudwatch:PutMetricAlarm and events:PutRule ignore the
+// tags, and ssm:PutParameter and logs:PutDeliverySource refuse the call. The rest
+// were not tried.
 var changesWithTags = actionNames(map[string]string{
 	"apiportal":                  "PutDiscoveryConfiguration PutOrganizationDiscoveryConfiguration PutProductSharingPolicy",
 	"aws-marketplace":            "PutDeploymentParameter",
 	"bedrock":                    "PutResourcePolicy",
 	"cassandra":                  "Alter AlterMultiRegionResource",
 	"cleanrooms-ml":              "PutMLConfiguration UpdateConfiguredAudienceModel",
-	"cloudwatch":                 "PutAlarmMuteRule PutCompositeAlarm PutDashboard PutInsightRule PutLogAlarm PutManagedInsightRules PutMetricAlarm PutMetricDataQueryDefinition PutMetricStream",
+	"cloudwatch":                 "PutAlarmMuteRule PutCompositeAlarm PutDashboard PutInsightRule PutLogAlarm PutManagedInsightRules PutMetricDataQueryDefinition PutMetricStream",
 	"codebuild":                  "UpdateFleet UpdateProject UpdateProjectVisibility UpdateReportGroup",
 	"codepipeline":               "PutWebhook",
 	"codestar-notifications":     "UpdateNotificationRule",
 	"cognito-idp":                "UpdateUserPool",
 	"config":                     "PutAggregationAuthorization PutConfigRule PutConfigurationAggregator PutConfigurationRecorder PutConnector PutServiceLinkedConfigurationRecorder PutStoredQuery PutThirdPartyServiceLinkedConfigurationRecorder",
 	"cur":                        "PutReportDefinition",
-	"events":                     "PutRule",
 	"fis":                        "UpdateExperimentTemplate",
 	"fms":                        "PutAppsList PutPolicy PutProtocolsList PutResourceSet",
 	"frauddetector":              "PutDetector PutEntityType PutEventType PutExternalModel PutLabel PutOutcome UpdateEventLabel UpdateModelVersion UpdateRuleVersion",
 	"inspector2":                 "UpdateConnector UpdateFilter",
 	"lex":                        "PutBot PutBotAlias",
 	"lightsail":                  "PutAlarm",
-	"logs":                       "PutDeliveryDestination PutDeliverySource PutDestination UpdateDeliveryConfiguration",
+	"logs":                       "PutDeliveryDestination PutDestination UpdateDeliveryConfiguration",
 	"macie2":                     "UpdateClassificationJob UpdateFindingsFilter",
 	"medialive":                  "UpdateChannelPlacementGroup UpdateCluster UpdateInputSecurityGroup UpdateNetwork UpdateNode UpdateNodeState UpdateSdiSource",
 	"mediatailor":                "PutFunction PutPlaybackConfiguration",
@@ -56,7 +62,6 @@ var changesWithTags = actionNames(map[string]string{
 	"sagemaker":                  "UpdateMonitoringSchedule UpdateProject",
 	"signer":                     "PutSigningProfile",
 	"sqlworkbench":               "UpdateChart UpdateConnection UpdateNotebook UpdateNotebookCellContent UpdateNotebookCellLayout UpdateSavedQuery",
-	"ssm":                        "PutParameter",
 	"ssm-incidents":              "UpdateResponsePlan",
 	"states":                     "UpdateStateMachine",
 	"storagegateway":             "UpdateSnapshotSchedule",

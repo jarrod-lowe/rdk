@@ -3,8 +3,9 @@
 **Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23.
 Pull request 1 is built and merged; see *What pull request 1 has*. **Section 3 is the design
 of pull request 2. The user has approved it**, its exception to philosophy rule 9 included. An
-independent review then made it stricter (*What the review changed*). It is built, and what was built has
-not been tried in AWS. Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*.
+independent review then made it stricter (*What the review changed*). It is built. Its permissions were
+tried in the Sandbox account, first written by hand (*What the Sandbox tests found*) and then as rdk writes
+them (*What the live test of pull request 2 has found so far*). The full live test is still to come.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -473,7 +474,7 @@ limit of its weakest.
 
 | Limit | When | The approver sees |
 |---|---|---|
-| Names and tags | No reason, and the resource part starts with `${prefix}`, or has it after a fixed beginning that ends in `/` or `:` | "this project's tags and names" |
+| Names and tags | No reason, and the resource part starts with `${prefix}`, or has it after a fixed beginning that ends in `/` or `:`; with no wildcard as its region or account, except for SQS and EventBridge | "this project's tags and names" |
 | Tags | No reason, any other resource: `/apis/*`, `key/*`, `"*"` | "this project's tags" |
 | Names | A reason, and a resource as in the first row, with no wildcard as its region or account | "names that fit, whoever owns them" |
 | None | A reason, and anything else | "**reaches past this project**" |
@@ -484,12 +485,17 @@ limit of its weakest.
   any other service or sort of resource the approver sees "**may reach past this project: held by
   tags alone, not tried**", in the same group as the last row. An action can be judged by the tags in
   its own request, or be checked on one resource and work on another; rdk cannot know which. REST
-  APIs and the other parts of API Gateway are among the ones not tried.
+  APIs, but for their stages, and the other parts of API Gateway are among the ones not tried.
 - **`events` needs `${prefix}` in every resource** when there is no reason. `events:PutRule` on an
-  existing rule without tags is judged by the request's tags, so tags alone would let it replace
+  existing rule without tags is judged by the request's tags, so tags alone would let it change
   anyone's untagged rule.
-- A wildcard in the region or account matters in the third row because IAM lets a `*` at the end
-  of a part of an ARN match past the colon. With the tags required it does no harm.
+- **A wildcard in the region or account can undo the name**, because IAM lets the `*` run on past the
+  colon. Measured: with `arn:aws:cloudwatch:*:*:alarm:${prefix}-*`, the deploy role made an alarm called
+  `other:alarm:acme-dev-x`, and changed and deleted another project's alarm with such a name. So names count
+  only with the region and account written out, as `${region}:${account}`, with the tags or without.
+  The exception is SQS and EventBridge with the tags, whose queue and rule names cannot have a
+  colon. Others are like that too, such as DynamoDB's tables, but rdk has no list of them, and
+  treats them as if the name were no limit.
 - An ARN must have six parts, a known partition or `${partition}`, and a service without
   wildcards. If its service is none of the actions', that is a warning. It is right for a few,
   such as a web firewall on an API, and otherwise a mistake.
@@ -636,11 +642,42 @@ already. The other two stay as they are.
 - **It opens stages for the whole environment**, in every module, until the last definition
   that asks for it is removed. The deploy role can then add a stage to any HTTP API in the
   account, and so publish what its owner had not. An account with one project loses nothing.
-- REST APIs (`/restapis`) may have the same hole. It has not been tried, so a statement that
-  reaches them gets the same denial for `/restapis/*/stages`, with an opening of its own. If the
-  live test finds no hole, the denial for them is dropped.
+- **REST APIs (`/restapis`) have a smaller hole** (measured). With stages open, a tagged stage on
+  another project's REST API is refused, and one on a REST API with no tags is allowed. So a statement
+  that reaches them gets the same denial for `/restapis/*/stages`, with an opening of its own, and the
+  approver reads "any REST API in this account that has no tags, whoever's it is".
 
 Example B has the module for each form.
+
+#### An alarm
+
+AWS does not look at the request's tags when it creates a CloudWatch alarm (measured). A statement
+that requires the tags can change and delete the project's alarms, and never make one. So the
+creation has a statement of its own, held by the name:
+
+```yaml
+permissions:
+  - Effect: Allow
+    Action: "cloudwatch:PutMetricAlarm"
+    Resource: "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
+    without_tags: AWS does not count the tags of a new alarm
+  - Effect: Allow
+    Action: "cloudwatch:*"
+    Resource: "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
+```
+
+- **The region and account must be written out**, as they are here. With `*:*` the name does not hold
+  (*What the limits do not cover*), and the approver is told so.
+- `PutMetricAlarm` also changes an alarm that exists, whoever owns it, if its name fits. It ignores the
+  request's tags then, so it does not take the alarm's tags over (measured).
+- `codebuild:CreateReportGroup` is the same, with `report-group/${prefix}-*`. `rdk apply` warns of a statement
+  for either action, `cloudwatch:*` on alarms included, when no other statement of the definition allows the
+  creation (`permission-cannot-create`). It knows only these two, from measurement.
+- **Not tried: this pair together, with Terraform.** AWS documents that creating an alarm with tags also needs
+  `cloudwatch:TagResource`, and rdk's provider always sends tags. The second statement allows it only if AWS
+  counts the new alarm's tags for that action. If it does not, a module cannot make an alarm yet, as
+  `TagResource` is refused with `without_tags`. That would need a decision.
+- A condition on the request's tags does not help: AWS does not send them for `PutMetricAlarm` (measured).
 
 #### A permission with no names or tags
 
@@ -838,8 +875,8 @@ always there, such as `aws:RequestedRegion` and `aws:CurrentTime`, and treats al
 that may be missing. It cannot say *which* action lacks the key: that needs AWS's list for every
 service, which is large and changes weekly.
 
-A service that does **not** count a new resource's tags needs the request's tags asked for. Then the
-creating action has a statement of its own, with a reason:
+A service that does **not** count a new resource's tags may still send them, as `aws:RequestTag`. (Alarms and
+report groups do not: see *An alarm*.) Then the creating action has a statement of its own, with a reason:
 
 ```yaml
 - Effect: Allow
@@ -873,8 +910,11 @@ the custom policy checks. It runs in two places, when there are `permissions`: i
 where an error fails the job and names the definition; and in `bootstrap.sh`, before it asks,
 where an error stops it. Its warnings are shown. rdk writes the policy with its blanks to
 `rdk-managed/bootstrap/permissions.json` for this, with the list that the approval shows. If the
-call itself fails, both say so and go on. **None of this has been tried**, including
-whether the plan role may call it. If it may not, only the bootstrap does.
+call itself fails, both say so and go on.
+
+Measured: the plan role may call it. It has only suggestions for the policy that rdk writes itself. A mistyped
+service key gives `INVALID_SERVICE_CONDITION_KEY`. **A real key on an action that does not send it is
+not found**, so the warning about missing keys is all there is for that.
 
 **A mistyped key usually fails safe**: the statement never matches and the deployment is refused.
 The bad case is an operator that matches a missing key, where the mistake limits nothing. The
@@ -956,16 +996,28 @@ role of its choice. It could start or change something that already has one. The
 
 **Tags in an update.** Some actions change a thing and its tags in one call. rdk has a table of those that
 begin with `Put`, `Update`, `Modify` or `Alter` and have a condition key for tags in the request, taken from AWS's
-published list of 2026-12-25. With `without_tags` they are refused unless every resource has this
+published list of 2026-12-25, less four that were measured (below). With `without_tags` they are refused unless every resource has this
 environment's names, with the region and account written as placeholders. With the names they are allowed, as a service that does not
-count a new thing's tags would otherwise have no way to make one (`cloudwatch:PutMetricAlarm`). The
+count a new thing's tags would otherwise have no way to make one. The
 approver then sees that names alone hold it, and that they can fit another project: `acme-dev-*` fits a
-project called `acme-dev`. Whether each really changes the tags of a thing that exists was not tried.
+project called `acme-dev`. Whether each really changes the tags of a thing that exists was tried for six:
+
+| Action, on a thing that exists | What it does with the request's tags |
+|---|---|
+| `codebuild:UpdateReportGroup` | Replaces the thing's tags, and needs no other permission: a real takeover. In the table |
+| `cognito-idp:UpdateUserPool` | Replaces them, if `cognito-idp:TagResource` is allowed too. In the table |
+| `cloudwatch:PutMetricAlarm`, `events:PutRule` | Ignores them. Not in the table |
+| `ssm:PutParameter`, with overwrite | Refuses the call (`ValidationException`). Not in the table |
+| `logs:PutDeliverySource` | Refuses the call (`ConflictException`). Not in the table |
+
 Actions that give a way into a service's data, such as `redshift:GetClusterCredentials`, have the same rule.
 
 **A wildcard that fits an action of the first list, or one that gives credentials, is allowed, and a denial takes those actions
 out again**: `ssm:*` works for parameters and cannot run a command. The denial, `NoCode`, names each
-action that the repository's statements could reach, and the approver sees it.
+action that the repository's statements could reach, and the approver sees it. **It matters for ECS**
+(measured): without it, `ecs:CreateService` with the project's tags succeeded on another project's cluster.
+With it, `ecs:ExecuteCommand`, `ssm:UpdateMaintenanceWindowTask`, `ssm:UpdateAssociation` and
+`codebuild:StartBuildBatch` were refused as explicit denials. `ecs:StartTask` and `ecs:CreateTaskSet` were not tried.
 
 **ECS is not supported yet.** Its cluster can be required by name, with the condition `ecs:cluster` on
 `RunTask` and `StartTask`. That was considered and is not enough: AWS's list does not have the key for
@@ -984,15 +1036,15 @@ settings and every stack.
 ### What the limits do not cover
 
 - **A service that does not count a new resource's tags, and wants a second permission to tag it,
-  cannot be used.** The tagging action needs a reason there, and with one it is refused. No service
-  is known to need this but S3, which has a kind.
+  cannot be used.** The tagging action needs a reason there, and with one it is refused. S3 needs this, and
+  has a kind. CloudWatch alarms may (*An alarm*).
 - **A name that fits, without tags, can be overwritten.** `events:PutRule` creates or
-  replaces, and its tags are those of the request (measured). Another owner's untagged rule
-  called `acme-dev-...` could be lost.
-- **Not every service counts a new resource's tags**, as queues, rules and APIs do. S3 did not
-  (DD-21). For such a service an ordinary statement does not allow the creation. The
-  creating action needs one with a reason, and a condition that asks for the tags in the request;
-  see *Creating, and changing what exists*.
+  changes, and is judged by the tags in the request (measured). The schedule of another owner's untagged rule
+  called `acme-dev-...` could be changed. The rule stays untagged.
+- **Not every service counts a new resource's tags**, as queues, rules and APIs do. SSM, ECS, Cognito
+  user pools and log delivery sources do too (measured). S3 did not
+  (DD-21), and CloudWatch alarms and CodeBuild report groups do not (measured). For such a service an ordinary statement
+  does not allow the creation. The creating action needs one with a reason, held by the name; see *An alarm*.
 - **A part of a resource may be judged by its own tags**, as a stage is. rdk knows this only of
   API Gateway. Another service may have the same hole.
 
@@ -1212,6 +1264,10 @@ changing a short while ago and the repository has `permissions`, the apply job w
 The stack tells when its last change **began**, and not when it ended, so the job waits until six minutes
 after that: a change of the roles takes a minute or so. Reading the end would need the stack's
 events. If an update takes longer than that, the wait is too short.
+
+Later, with rdk's own policy, new role sessions had the change within 35 to 41 seconds of the
+update's start. Those are upper limits, as the first try was at about 33 seconds. The slowest case seen was
+105 seconds, in a session from before the change. Six minutes stays, because of the earlier measurement.
 
 ### When the declaration is too narrow
 
@@ -2081,7 +2137,8 @@ in another environment; and one of each with no tags.
 2. **The same calls for real**, as the apply role, against the decoys. The simulator does not
    know which services send a tag. The inventory of decoys must be the same afterwards.
 3. **Use**: a schedule runs a function; an API in each form answers a real request, which has
-   not been tried; an object put in a bucket reaches a queue.
+   not been tried; an object put in a bucket reaches a queue; an alarm is made with the two statements
+   of *An alarm*, and Terraform's next plan has no changes.
    And conditions: a queue in the wrong region is refused; a subscription to a topic of the
    decoy project works, and one with another protocol is refused.
    **Tags in the request**, for each tried service: put this project's tags on a decoy's queue, rule and
@@ -2126,6 +2183,31 @@ Also found:
   (DD-24).
 - The IAM policy simulator agreed with AWS in every case where both were tried; see *Tests
   of IAM*.
+
+### What the live test of pull request 2 has found so far
+
+On 2026-12-25, in the Sandbox, with statements as rdk generates them. These are interim results,
+from a commit before the last changes. **No hole was found in the generated statements.**
+
+- **CloudFormation accepts `${!*}`, `${!?}` and `${!$}`** in `!Sub`. `KeepPermissions` matches the policy of a stack
+  with a name of 90 characters.
+- **IAM used a changed policy within 41 seconds** in most cases, and 105 at the slowest (*After a
+  bootstrap, IAM needs a few minutes*).
+- **`ValidatePolicy`** works for the plan role (*AWS checks the rest*).
+- The ARN form `arn:aws:apigateway:*::/apis` works, and so do conditions that the user writes: allowed when met, refused
+  when not.
+- **Which services count tags at creation**: SSM, ECS, Cognito user pools and delivery sources do. Alarms
+  and report groups do not (*An alarm*).
+  The policy tried for those two asked for the tags in the request.
+- **Which updates change tags**: see *Tags in an update*.
+- **A name after `*:*` is no limit** for alarms (*What limits a statement*, below its table).
+- **Stages of REST APIs** can be added to an API with no tags, and not to another project's.
+- **The denial of code that starts** is needed for ECS, and refused each action that was tried (*What is
+  always refused*). `ecs:StartTask` and `ecs:CreateTaskSet` were not tried.
+- `ecs:CreateCluster` on `"*"`, given the name of an untagged cluster that exists, returns it and changes nothing.
+- **`events:PutRule` changes an untagged rule whose name fits**: its schedule went from `rate(2 days)` to
+  `rate(9 days)`, and it stayed untagged. Untagged rules with other names were refused.
+- **The plan role's plan** over 20 resources had no changes.
 
 ### What the live test of pull request 1 found
 

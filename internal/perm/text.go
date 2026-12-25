@@ -196,21 +196,35 @@ func named(r string) bool {
 	return ok && !strings.ContainsAny(before, "*?$") && (before == "" || strings.HasSuffix(before, "/") || strings.HasSuffix(before, ":"))
 }
 
-// Limit works out what holds the statement: that of its weakest resource. In a
-// region or account, IAM lets a * match past the colon, so without the tags a name
-// after one is no limit.
+// noColons are services whose names cannot have a colon, so that a name after a * in
+// the region or account still holds. (Rule names are the ones that count for events.)
+var noColons = lowerSet("sqs", "events")
+
+// runsOn says whether a resource's region or account has a wildcard that can run on
+// into the name. IAM matches an ARN as one text: with alarm:${prefix}-* after *:*, the
+// deploy role made and changed alarms called other:alarm:<prefix>-x (measured).
+func runsOn(r string) bool {
+	p := splitARN(r)
+	return len(p) == 6 && strings.ContainsAny(p[3]+p[4], "*?")
+}
+
+// LooseNames says that the statement has this environment's names, and that a
+// wildcard in the region or account makes them no limit.
+func (s Statement) LooseNames() bool {
+	return slices.ContainsFunc(s.Resources, func(r string) bool {
+		return named(r) && runsOn(r) && (s.Untagged || !noColons[splitARN(r)[2]])
+	})
+}
+
+// Limit works out what holds the statement: that of its weakest resource. Names do
+// not hold it if a wildcard before them can run on into the name.
 func (s Statement) Limit() Limit {
 	limit := TagsAndNames
 	if s.Untagged {
 		limit = Names
 	}
 	for _, r := range s.Resources {
-		ok := named(r)
-		if ok && s.Untagged {
-			p := splitARN(r)
-			ok = !strings.ContainsAny(p[3]+p[4], "*?")
-		}
-		if !ok {
+		if !named(r) || runsOn(r) && (s.Untagged || !noColons[splitARN(r)[2]]) {
 			return limit + 1
 		}
 	}

@@ -37,6 +37,8 @@ type Grant struct {
 	// Opens is the sort of API whose stages it opens, or "". Such a statement is
 	// not in the policy: it takes a denial out of it.
 	Opens string
+	// OpensOn says on whose APIs it lets a stage be made, for the approver.
+	OpensOn string
 }
 
 // digest is the length of a SHA-256 in an id, and shown what people see of it.
@@ -112,7 +114,7 @@ func Build(declared []Declared) (Policy, error) {
 				short[Short(id)] = id
 				g = &Grant{ID: id, Statement: s.bare(), Limit: s.Limit(), Tried: s.tried()}
 				if f, ok := s.opens(); ok {
-					g.Opens = f.name
+					g.Opens, g.OpensOn = f.name, f.open
 				}
 				byID[id] = g
 			} else if s.before(g.Statement) {

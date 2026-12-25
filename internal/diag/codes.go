@@ -142,6 +142,7 @@ const (
 	CodePermissionServiceMismatch = "permission-service-mismatch"
 	CodePermissionKeyMayBeMissing = "permission-key-may-be-missing"
 	CodePermissionNoLimit         = "permission-no-limit"
+	CodePermissionCannotCreate    = "permission-cannot-create"
 	CodePermissionNameWrittenOut  = "permission-name-written-out"
 )
 
@@ -182,7 +183,7 @@ var all = []string{
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
-	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionStages, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut,
+	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionStages, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionCannotCreate, CodePermissionNameWrittenOut,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -194,7 +195,7 @@ var warnings = map[string]bool{
 	CodeProductionUnreviewed:       true,
 	CodeDeploymentMissingForOrigin: true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
-	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true,
+	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionCannotCreate: true, CodePermissionNameWrittenOut: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

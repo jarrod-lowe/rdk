@@ -35,8 +35,10 @@ func canMatch(a, b string) bool {
 // anything.
 func loose(r string) string { return bracesPattern.ReplaceAllString(r, "*") }
 
-// canReach says whether two resources could be the same. IAM matches an ARN part by
-// part: a * for the region does not run on into the name.
+// canReach says whether two resources could be the same, part by part. IAM matches an
+// ARN as one text, so a * for the region can run on into a name that has a colon. The
+// things this is asked about, API Gateway's paths and the sorts of a few other
+// resources, have no name before the part that tells them apart.
 func canReach(r, pattern string) bool {
 	if r == "*" {
 		return true

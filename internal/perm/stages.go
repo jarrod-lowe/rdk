@@ -19,13 +19,14 @@ type apiFamily struct {
 	path   string // in an ARN
 	denial string // the Sid of the denial of stages
 	name   string // for a person
+	open   string // whose APIs the deploy role can add a stage to when stages are open
 }
 
-// Only HTTP APIs' hole was measured. REST APIs are treated in the same way until
-// a live test finds that they have none.
+// Both sorts were measured. A stage with this project's tags can be made on any HTTP
+// API. On a REST API it can if that has no tags; one with another project's is refused.
 var apiFamilies = []apiFamily{
-	{"/apis", "NoTaggedStages", "HTTP API"},
-	{"/restapis", "NoTaggedRestStages", "REST API"},
+	{"/apis", "NoTaggedStages", "HTTP API", "any HTTP API in this account, another project's included"},
+	{"/restapis", "NoTaggedRestStages", "REST API", "any REST API in this account that has no tags, whoever's it is"},
 }
 
 const createStage = "apigateway:POST"
