@@ -1,0 +1,11 @@
+kind: terraform
+name: on-upload
+description: Calls thumbnailer for each new photo
+inputs:
+  bucket: { ref: photos.name }
+  bucket_arn: { ref: photos.arn }
+  prefix: { value: incoming/ }
+outputs:
+  source_arn: { description: ARN of the bucket that sends the notifications }
+connections:
+  thumbnailer: [{ profile: invoke, service: s3.amazonaws.com, source: source_arn }]

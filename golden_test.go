@@ -295,6 +295,13 @@ func TestGolden(t *testing.T) {
 				t.Errorf("executable outside files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 
+			// A module of the user's must have the outputs its definition declares
+			// before rdk applies again, so the author writes them now.
+			if filled := filepath.Join(caseDir, "filled"); dirExists(filled) {
+				copyDir(t, filled, work)
+				gotSeeds = seedTree(t, work)
+			}
+
 			// Idempotence (DD-1): applying again must change nothing, seeds
 			// included.
 			if _, err := apply.Run(store, "golden"); err != nil {
@@ -399,19 +406,15 @@ func TestGoldenComparesTheExecutableBit(t *testing.T) {
 // not part of the deterministic core suite. It runs over every golden case
 // that produces Terraform modules.
 func TestTerraformValidate(t *testing.T) {
-	tf, err := exec.LookPath("tofu")
-	if err != nil {
-		tf, err = exec.LookPath("terraform")
-	}
-	if err != nil {
-		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it — install OpenTofu or Terraform")
-	}
+	t.Parallel()
+	tf := terraformBinary(t)
 	cases, err := os.ReadDir("testdata/golden")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
 		t.Run(c.Name(), func(t *testing.T) {
+			t.Parallel()
 			work := t.TempDir()
 			os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
 			copyDir(t, filepath.Join("testdata", "golden", c.Name(), "rdk"), filepath.Join(work, "rdk"))
@@ -429,19 +432,29 @@ func TestTerraformValidate(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(tfDir, "main.tf.json")); err != nil {
 				t.Fatalf("no terraform generated: %v", err)
 			}
+			// A module of the user's has its outputs commented out until its
+			// author writes them, so filled/ is what an author would write, over
+			// the skeleton: the skeleton's variables must fit the call as they are.
+			if filled := filepath.Join("testdata", "golden", c.Name(), "filled"); dirExists(filled) {
+				copyDir(t, filled, work)
+				cmd := exec.Command(tf, "fmt", "-check", "-diff", "-recursive", filepath.Join(work, "terraform"))
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Errorf("the skeleton is not formatted: %v\n%s", err, out)
+				}
+			}
 			// Finding (terraform 1.x, checked by hand): validate does not need
 			// the zip. filebase64sha256(var.zip_path) is not evaluated at
 			// validate time, so no placeholder is written; plan and apply do
 			// need the real zip, which the build step provides.
-			for _, args := range [][]string{{"init", "-backend=false"}, {"validate"}} {
-				cmd := exec.Command(tf, args...)
-				cmd.Dir = tfDir
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("%s %v: %v\n%s", tf, args, err, out)
-				}
-			}
+			initTerraform(t, tf, tfDir, "-backend=false")
+			runTerraform(t, tf, tfDir, "validate", "-no-color")
 		})
 	}
+}
+
+func dirExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
 }
 
 // TestTerraformRefusesAMissingOrMalformedDeployment proves the account guard
@@ -455,13 +468,8 @@ func TestTerraformValidate(t *testing.T) {
 // override (plan.sh's backend_override.tf.json) still initialises against the
 // data-free backend block.
 func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
-	tf, err := exec.LookPath("tofu")
-	if err != nil {
-		tf, err = exec.LookPath("terraform")
-	}
-	if err != nil {
-		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
-	}
+	t.Parallel()
+	tf := terraformBinary(t)
 	work := t.TempDir()
 	os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
 	copyDir(t, filepath.Join("testdata", "golden", "environments", "rdk"), filepath.Join(work, "rdk"))
@@ -480,24 +488,14 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	tfDir := filepath.Join(work, apply.ManagedDir, "terraform")
-	run := func(args ...string) (string, error) {
-		cmd := exec.Command(tf, args...)
-		cmd.Dir = tfDir
-		// Nothing here may reach AWS: no credentials, no instance metadata.
-		cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1")
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
 	// The first plan's override, exactly as plan.sh writes it: a local backend
 	// replaces the (empty) s3 block, so nothing reaches the state bucket.
 	if err := os.WriteFile(filepath.Join(tfDir, "backend_override.tf.json"), []byte(`{"terraform":{"backend":{"local":{}}}}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-input=false", "-no-color"}, {"workspace", "select", "-or-create", "dev"}} {
-		if out, err := run(args...); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
-	}
+	initTerraform(t, tf, tfDir)
+	runTerraform(t, tf, tfDir, "workspace", "select", "-or-create", "dev")
+	// From here each case has a copy of the directory, so that they can run at once.
 	deployment := func(account, region string) string {
 		p := filepath.Join(t.TempDir(), "deployment.tfvars.json")
 		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region}})
@@ -523,7 +521,8 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 		{"region with a space", planArgs("-var-file=" + deployment("123456789012", "eu west-1")), "region"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, err := run(c.args...)
+			t.Parallel()
+			out, err := terraformOutput(terraformCommand(tf, cloneTerraform(t, tfDir), c.args...))
 			if err == nil {
 				t.Fatalf("plan succeeded:\n%s", out)
 			}
@@ -542,6 +541,8 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 	// expression is read from the generated main.tf.json, not rewritten here, and
 	// evaluated by terraform with the deployment's account.
 	t.Run("bucket names take the deployment's account and region", func(t *testing.T) {
+		t.Parallel()
+		tfDir := cloneTerraform(t, tfDir)
 		b, err := os.ReadFile(filepath.Join(tfDir, "main.tf.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -561,26 +562,37 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			return strings.TrimSuffix(inner, "}")
 		}
 		for _, d := range []struct{ account, region string }{{"123456789012", "ap-southeast-2"}, {"999999999999", "us-east-1"}} {
-			for module, want := range map[string]string{
-				"photos":  `"demo-dev-photos-` + d.account + "-" + d.region + `-an"`,
-				"archive": `"demo-dev-archive-` + d.account + `"`,
-			} {
-				if got := terraformConsole(t, tf, tfDir, nameOf(module), "environments/dev.tfvars.json", deployment(d.account, d.region)); got != want {
-					t.Errorf("%s in account %s, %s = %s, want %s", module, d.account, d.region, got, want)
-				}
+			modules := []string{"photos", "archive", "thumbnailer"}
+			want := []string{
+				"demo-dev-photos-" + d.account + "-" + d.region + "-an",
+				"demo-dev-archive-" + d.account,
+				"demo-dev-thumbnailer", // it holds no placeholder, so it comes through unchanged
 			}
-		}
-		// A name that holds no placeholder comes through unchanged.
-		fn, _ := doc.Module["thumbnailer"]["name"].(string)
-		fn = strings.TrimSuffix(strings.TrimPrefix(fn, "${"), "}")
-		if got := terraformConsole(t, tf, tfDir, fn, "environments/dev.tfvars.json", deployment("123456789012", "ap-southeast-2")); got != `"demo-dev-thumbnailer"` {
-			t.Errorf("thumbnailer name = %s", got)
+			var exprs []string
+			for _, m := range modules {
+				exprs = append(exprs, nameOf(m))
+			}
+			// One console for all of them. It prints only its last answer when it is
+			// not on a terminal, so they are one expression: a string that holds JSON.
+			out := terraformConsole(t, tf, tfDir, "jsonencode(["+strings.Join(exprs, ", ")+"])", "environments/dev.tfvars.json", deployment(d.account, d.region))
+			var encoded string
+			var got []string
+			if err := json.Unmarshal([]byte(out), &encoded); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if err := json.Unmarshal([]byte(encoded), &got); err != nil {
+				t.Fatalf("%v: %s", err, encoded)
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("the names of %v in account %s, %s (-want +got):\n%s", modules, d.account, d.region, diff)
+			}
 		}
 	})
 	// The README's "Deploying by hand" commands write the deployment variable
 	// file: run them as written, against a fake deployment JSON, and give the
 	// result to terraform. A file without a .json extension is parsed as HCL.
 	t.Run("the README's variable file is one terraform reads", func(t *testing.T) {
+		t.Parallel()
 		jq, err := exec.LookPath("jq")
 		if err != nil {
 			t.Skip("jq is not installed")
@@ -614,17 +626,14 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Fatalf("the README's commands failed: %v\n%s", err, out)
 		}
 		vars := strings.TrimSpace(string(out))
-		if got := terraformConsole(t, tf, tfDir, "var.deployment.account", "environments/dev.tfvars.json", vars); got != `"123456789012"` {
+		if got := terraformConsole(t, tf, cloneTerraform(t, tfDir), "var.deployment.account", "environments/dev.tfvars.json", vars); got != `"123456789012"` {
 			t.Errorf("var.deployment.account = %s", got)
 		}
 	})
 	t.Run("a valid deployment passes the variable", func(t *testing.T) {
-		cmd := exec.Command(tf, "console", "-no-color", "-var-file=environments/dev.tfvars.json", "-var-file="+deployment("123456789012", "ap-southeast-2"))
-		cmd.Dir = tfDir
-		cmd.Stdin = strings.NewReader("var.deployment.account\n")
-		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), `"123456789012"`) {
-			t.Errorf("a valid deployment was refused: %v\n%s", err, out)
+		t.Parallel()
+		if got := terraformConsole(t, tf, cloneTerraform(t, tfDir), "var.deployment.account", "environments/dev.tfvars.json", deployment("123456789012", "ap-southeast-2")); got != `"123456789012"` {
+			t.Errorf("a valid deployment was refused: %s", got)
 		}
 	})
 }
@@ -637,14 +646,13 @@ func terraformConsole(t *testing.T, tf, dir, expr string, varFiles ...string) st
 	for _, f := range varFiles {
 		args = append(args, "-var-file="+f)
 	}
-	cmd := exec.Command(tf, args...)
-	cmd.Dir = dir
+	cmd := terraformCommand(tf, dir, args...)
 	cmd.Stdin = strings.NewReader(expr + "\n")
-	out, err := cmd.CombinedOutput()
+	out, err := terraformOutput(cmd)
 	if err != nil {
 		t.Fatalf("terraform console %q: %v\n%s", expr, err, out)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(out)
 }
 
 // goTool runs the same go that is running this test, in dir, with a
@@ -746,6 +754,7 @@ func awsPairDefs() map[string]string {
 // AWS type pairing in a single temporary module (so tidy downloads once), then
 // tidies, vets and cross-compiles everything for the Lambda target.
 func TestGeneratedLambdaCompiles(t *testing.T) {
+	t.Parallel()
 	defs := awsPairDefs()
 	work := lambdaModule(t, defs)
 
@@ -784,6 +793,7 @@ func mustRead(t *testing.T, path string) []byte {
 // scratch each time, and requires byte-identical zips holding exactly one
 // executable `bootstrap` with the fixed timestamp.
 func TestLambdaBuildIsReproducible(t *testing.T) {
+	t.Parallel()
 	work := lambdaModule(t, nil)
 	mustGo(t, work, nil, "mod", "tidy")
 

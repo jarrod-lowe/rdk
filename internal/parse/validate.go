@@ -108,7 +108,9 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 	names := make([]string, 0, len(fields)) // declaration order, as the kind lists them
 	for _, f := range fields {
 		byName[f.Name] = f
-		names = append(names, f.Name)
+		if !f.Planned {
+			names = append(names, f.Name)
+		}
 	}
 	// Sorted, not map order: with two unknown fields, Go's randomised map
 	// iteration would report a different one each run, so identical input
@@ -124,6 +126,9 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		if key == skip && skip != "" {
 			continue
 		}
+		if byName[key].Planned {
+			return nil, notSupportedYet(file, qualify(key), fmt.Sprintf("field %q", qualify(key)))
+		}
 		if _, ok := byName[key]; !ok {
 			return nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeUnknownField,
@@ -136,6 +141,9 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		attrs[key] = doc[key]
 	}
 	for _, f := range fields {
+		if f.Planned {
+			continue // absent, or refused above
+		}
 		if _, present := attrs[f.Name]; !present && f.Default != nil {
 			attrs[f.Name] = f.Default
 		}
@@ -185,6 +193,12 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 					Hint:    fmt.Sprintf("write %[1]s: true or %[1]s: false, without quotes", orig),
 				})
 			}
+		case schema.ScalarType:
+			s, err := parseScalar(file, f, v)
+			if err != nil {
+				return nil, err
+			}
+			attrs[orig] = s
 		case schema.TypeRefType:
 			ref, err := parseTypeRef(file, f, v)
 			if err != nil {
@@ -234,6 +248,17 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		}
 	}
 	return attrs, nil
+}
+
+// notSupportedYet is the error for what is designed and not built.
+func notSupportedYet(file, field, what string) error {
+	return diag.New(diag.Diagnostic{
+		Code:    diag.CodeNotSupportedYet,
+		File:    file,
+		Field:   field,
+		Summary: what + " is not supported yet",
+		Hint:    "remove it; it is planned for a later version of rdk",
+	})
 }
 
 // hasRequired reports whether any of fields must be given.
@@ -313,8 +338,45 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 	return out, nil
 }
 
+// checkMapKey applies the field's rule for its keys: KeyPattern if it has one,
+// else the resource-name rule. name is the entry's dotted path.
+func checkMapKey(file string, f schema.Field, name, key string) error {
+	if f.KeyPattern == "" {
+		if identifierPattern.MatchString(key) {
+			return nil
+		}
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldNotIdentifier,
+			File:    file,
+			Field:   name,
+			Summary: fmt.Sprintf("the name %q in field %q must be a resource name", key, f.Name),
+			Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. " + nameExample(key, 0),
+		})
+	}
+	re, err := regexp.Compile(f.KeyPattern)
+	if err != nil {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeInternal,
+			File:    file,
+			Field:   name,
+			Summary: fmt.Sprintf("field %q has a key pattern that does not compile: %v", f.Name, err),
+			Hint:    "this is an rdk bug: report it",
+		})
+	}
+	if !re.MatchString(key) {
+		return diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldBadFormat,
+			File:    file,
+			Field:   name,
+			Summary: fmt.Sprintf("the name %q in field %q must be %s", key, f.Name, f.KeyPatternHint),
+			Hint:    "example: " + f.Example,
+		})
+	}
+	return nil
+}
+
 // checkMap validates a MapType value: a mapping whose keys follow the
-// resource-name rule and whose every value follows the field's Item rules (a
+// resource-name rule (or the field's KeyPattern) and whose every value follows the field's Item rules (a
 // string, or an object checked field by field). Entries are named by their
 // dotted path (environments.dev.region). Keys are visited in sorted order, so
 // identical input always reports the same first problem. A map that declares
@@ -351,14 +413,8 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 		if it.Example == "" {
 			it.Example = f.Example
 		}
-		if !identifierPattern.MatchString(key) {
-			return nil, diag.New(diag.Diagnostic{
-				Code:    diag.CodeFieldNotIdentifier,
-				File:    file,
-				Field:   it.Name,
-				Summary: fmt.Sprintf("the name %q in field %q must be a resource name", key, f.Name),
-				Hint:    "use lowercase letters, digits and dashes, starting with a letter and not ending with a dash; e.g. " + nameExample(key, 0),
-			})
+		if err := checkMapKey(file, f, it.Name, key); err != nil {
+			return nil, err
 		}
 		if it.Type == schema.ObjectType {
 			obj, ok := m[key].(map[string]any)
@@ -421,6 +477,9 @@ func checkString(file string, f schema.Field, v any) error {
 			Summary: fmt.Sprintf("field %q must be a string, got %s", f.Name, yamlType(v)),
 			Hint:    "example: " + f.Example,
 		})
+	}
+	if slices.Contains(f.PlannedChoices, s) {
+		return notSupportedYet(file, f.Name, fmt.Sprintf("the value %q of field %q", s, f.Name))
 	}
 	if (f.Type == schema.StringType || f.Type == schema.IdentifierType) && len(f.Choices) > 0 && !slices.Contains(f.Choices, s) {
 		return diag.New(diag.Diagnostic{

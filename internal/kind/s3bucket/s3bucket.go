@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
-	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -181,12 +180,29 @@ func (Kind) Offer() offer.Offer {
 	}
 }
 
+// Outputs lists what other definitions may refer to. The module's `id` is not
+// among them: it is the name again.
+func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
+
+// Edge says what each profile means.
+func (Kind) Edge(settings map[string]any) offer.Edge {
+	profile, _ := settings["profile"].(string)
+	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays}
+	switch profile {
+	case profileReadOnly:
+		e.Description, e.Data = "reads objects in", offer.DataToConsumer
+	case profileWriteOnly:
+		e.Description, e.Data = "writes objects to", offer.DataToTarget
+	}
+	return e
+}
+
 // Effects turns one connection into an IAM policy for the consumer's
 // principal and, if the consumer can receive key-value data, the bucket's name
-// and ARN as <TARGET>_BUCKET_NAME and <TARGET>_BUCKET_ARN. There is one
+// and ARN as bucket_name and bucket_arn. There is one
 // statement per resource shape (the objects, then the bucket itself) so the
 // result is stable and readable.
-func (Kind) Effects(target string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	profile, _ := settings["profile"].(string)
 	var objectActions []string
 	var canList bool
@@ -205,11 +221,10 @@ func (Kind) Effects(target string, _, settings map[string]any, names []string, c
 		effects = append(effects, offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
-		prefix := strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_BUCKET_"
 		nameLen, arnLen := valueLengths(names)
 		effects = append(effects,
-			offer.Pair(prefix+"NAME", offer.RefTo("name", ""), nameLen),
-			offer.Pair(prefix+"ARN", offer.RefTo("arn", ""), arnLen),
+			offer.Pair("bucket_name", offer.RefTo("name", ""), nameLen),
+			offer.Pair("bucket_arn", offer.RefTo("arn", ""), arnLen),
 		)
 	}
 	return effects, nil

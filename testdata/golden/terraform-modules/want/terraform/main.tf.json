@@ -1,0 +1,128 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "exporter": {
+      "days": 14,
+      "photos": {
+        "bucket_arn": "${module.photos.arn}",
+        "bucket_name": "${module.photos.name}",
+        "policy_statements": [
+          {
+            "actions": [
+              "s3:GetObject"
+            ],
+            "effect": "Allow",
+            "resources": [
+              "${module.photos.arn}/*"
+            ]
+          },
+          {
+            "actions": [
+              "s3:ListBucket"
+            ],
+            "effect": "Allow",
+            "resources": [
+              "${module.photos.arn}"
+            ]
+          }
+        ]
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"exporter\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"exporter\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/exporter",
+      "upload_source": "${module.on-upload.source_arn}"
+    },
+    "on-upload": {
+      "bucket": "${module.photos.name}",
+      "bucket_arn": "${module.photos.arn}",
+      "prefix": "incoming/",
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"on-upload\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"on-upload\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/on-upload",
+      "thumbnailer": {
+        "function_arn": "${module.rdk_invoke_on-upload_thumbnailer.function_arn}",
+        "function_name": "${module.thumbnailer.function_name}"
+      }
+    },
+    "photos": {
+      "account_local": true,
+      "description": "Original photos",
+      "name": "${replace(replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "rdk_invoke_on-upload_thumbnailer": {
+      "consumer": "on-upload",
+      "function_arn": "${module.thumbnailer.function_arn}",
+      "service": "s3.amazonaws.com",
+      "source": "./modules/invoke-permission",
+      "source_account": "${var.deployment.account}",
+      "source_arn": "${module.on-upload.source_arn}"
+    },
+    "thumbnailer": {
+      "description": "Makes thumbnails of uploaded images",
+      "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  },
+  "output": {
+    "exporter_log_group": {
+      "description": "Where the exporter writes",
+      "value": "${module.exporter.log_group}"
+    },
+    "exporter_role_arn": {
+      "description": "The exporter's \"role\"",
+      "value": "${module.exporter.role_arn}"
+    },
+    "on-upload_source_arn": {
+      "description": "ARN of the bucket that sends the notifications",
+      "value": "${module.on-upload.source_arn}"
+    }
+  }
+}

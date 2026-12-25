@@ -99,6 +99,10 @@ type FileSet struct {
 	// which caller added it.
 	seeds map[Path][]byte
 
+	// seedDirs are user-owned directories rdk creates once, by repo-relative
+	// path, each with its files by name (see SeedDir).
+	seedDirs map[string]map[string][]byte
+
 	// executable and seedExecutable record which content entries and which
 	// seeds are written 0o755. They are separate maps because content and
 	// seeds are separate namespaces that may come to share a Path (a repo-root
@@ -151,7 +155,7 @@ func (s *FileSet) ExpectManifest(name string, content []byte, present bool) {
 
 // NewFileSet returns an empty FileSet.
 func NewFileSet() *FileSet {
-	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{},
+	return &FileSet{content: map[Path][]byte{}, seeds: map[Path][]byte{}, seedDirs: map[string]map[string][]byte{}, executable: map[Path]bool{}, seedExecutable: map[Path]bool{},
 		outsideAllowed: map[string]bool{}, removals: map[string]string{}, outsideExpect: map[string]outsideState{}}
 }
 
@@ -231,6 +235,11 @@ func (s *FileSet) Seed(p Path, data []byte) error {
 			return fmt.Errorf("repofs: seeds %q and %q conflict: one would have to be a directory of the other", q.p, p.p)
 		}
 	}
+	for dir := range s.seedDirs {
+		if overlap(dir, p.p) {
+			return fmt.Errorf("repofs: seeds %q and %q conflict: one holds the other", dir, p.p)
+		}
+	}
 	s.seeds[p] = data
 	delete(s.seedExecutable, p)
 	return nil
@@ -246,6 +255,55 @@ func (s *FileSet) SeedExecutable(p Path, data []byte) error {
 	}
 	s.seedExecutable[p] = true
 	return nil
+}
+
+// SeedDir adds a user-owned directory, with these files by name, for Materialize
+// to create once. The unit is the directory, not the file: if anything is there,
+// nothing is added to it, because in a directory of the user's a missing file is
+// a decision; and it appears whole or not at all, so a run that is interrupted
+// cannot leave half of it for the next to mistake for the user's.
+func (s *FileSet) SeedDir(p Path, files map[string][]byte) error {
+	if p.root != rootRepo {
+		return fmt.Errorf("repofs: seed %q must be at the repo root, not inside the managed directory", p.p)
+	}
+	if err := p.check(); err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("repofs: seed directory %q has no files", p.p)
+	}
+	for name := range files {
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+			return fmt.Errorf("repofs: %q in the seed directory %q is not a plain name", name, p.p)
+		}
+	}
+	for q := range s.seeds {
+		if overlap(q.p, p.p) {
+			return fmt.Errorf("repofs: seeds %q and %q conflict: one holds the other", q.p, p.p)
+		}
+	}
+	for dir := range s.seedDirs {
+		if overlap(dir, p.p) {
+			return fmt.Errorf("repofs: seeds %q and %q conflict: one holds the other", dir, p.p)
+		}
+	}
+	s.seedDirs[p.p] = files
+	return nil
+}
+
+// overlap reports whether two clean paths are one, or one is inside the other.
+func overlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// sortedNames returns a map's keys in deterministic order.
+func sortedNames[V any](m map[string]V) []string {
+	names := make([]string, 0, len(m))
+	for n := range m {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // isExecutable reports whether the content entry at p was added through
@@ -413,6 +471,11 @@ func (s *FileSet) checkOutside() error {
 		for q := range s.seeds {
 			if q.p == p || strings.HasPrefix(q.p, p+"/") || strings.HasPrefix(p, q.p+"/") {
 				return fmt.Errorf("repofs: %s: an outside file cannot also be, or sit under or over, the seed %s", p, q.p)
+			}
+		}
+		for dir := range s.seedDirs {
+			if overlap(dir, p) {
+				return fmt.Errorf("repofs: %s: an outside file cannot also be, or sit under or over, the seed %s", p, dir)
 			}
 		}
 	}

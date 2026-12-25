@@ -68,6 +68,7 @@ const (
 	CodeHandlersUnreadable = "handlers-unreadable"
 
 	CodeFieldNotInChoices           = "field-not-in-choices"
+	CodeNotSupportedYet             = "not-supported-yet"
 	CodeConnectionsNotAccepted      = "connections-not-accepted"
 	CodeBadConnections              = "bad-connections"
 	CodeConnectionEmpty             = "connection-empty"
@@ -114,6 +115,21 @@ const (
 	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
 	CodeDeploymentIDsMissing         = "deployment-ids-missing"
 	CodeFieldMoved                   = "field-moved"
+
+	CodeFieldNotScalar           = "field-not-scalar"
+	CodeInputValueOrRef          = "input-value-or-ref"
+	CodeInputNameReserved        = "input-name-reserved"
+	CodeInputNameClash           = "input-name-clash"
+	CodeReferenceSelf            = "reference-self"
+	CodeReferenceResourceUnknown = "reference-resource-unknown"
+	CodeReferenceOutputUnknown   = "reference-output-unknown"
+	CodeModuleDirUnusable        = "module-dir-unusable"
+	CodeModuleDirMissing         = "module-dir-missing"
+	CodeModuleOutputMissing      = "module-output-missing"
+	CodeModuleOutputsUnchecked   = "module-outputs-unchecked"
+	CodeModuleCreated            = "module-created"
+	CodeOrphanedModule           = "orphaned-module"
+	CodeModulesUnreadable        = "modules-unreadable"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -135,7 +151,7 @@ var all = []string{
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable,
-	CodeFieldNotInChoices, CodeConnectionsNotAccepted, CodeBadConnections,
+	CodeFieldNotInChoices, CodeNotSupportedYet, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
@@ -150,6 +166,9 @@ var all = []string{
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
+	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
+	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
+	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -160,6 +179,7 @@ var warnings = map[string]bool{
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
 	CodeProductionUnreviewed:       true,
 	CodeDeploymentMissingForOrigin: true,
+	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

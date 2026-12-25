@@ -402,5 +402,6 @@ a workstation as before:
 **Known, and accepted:** on a bucket with access control by tag off, removing an
 unrelated tag, such as `Purpose`, is refused too. rdk's Terraform never does that.
 
-**The workflow** has yet to run with the shorter policies. The pull request that
-added them records the result.
+**The workflow** ran with the shorter policies, with sign-in through OIDC and the
+roles' own trust, and passed.
+[Pull request 14](https://github.com/jarrod-lowe/rdk/pull/14) records the result.

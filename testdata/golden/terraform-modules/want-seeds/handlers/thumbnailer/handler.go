@@ -1,0 +1,28 @@
+package thumbnailer
+
+import (
+	"context"
+	"errors"
+
+	"example.com/golden/rdk-managed/lambdaruntime"
+)
+
+// The compiler checks this line against the types in the rdk definition.
+// If you change input or output there, this is where the error appears.
+var _ lambdaruntime.Handler[S3Event, Result] = (*Handler)(nil)
+
+// Handler is the code behind the thumbnailer function. rdk created this file
+// once; from now on it is yours, and rdk will not touch it again.
+type Handler struct{}
+
+// New runs once per cold start: create SDK clients and read config here.
+func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
+
+// Handle serves one invocation. Log with the invocation's context, as in
+// slog.InfoContext(ctx, ...), so lines carry the request and trace ids. Handle
+// may be called concurrently if the function is configured for concurrency.
+func (h *Handler) Handle(
+	ctx context.Context, in S3Event,
+) (Result, error) {
+	return Result{}, errors.New("thumbnailer: not implemented")
+}

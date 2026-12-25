@@ -153,8 +153,13 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 			return &seedPathError{path: p, err: err}
 		}
 	}
+	for _, p := range sortedNames(set.seedDirs) {
+		if err := m.seedDir(p, set.seedDirs[p]); err != nil {
+			return &seedPathError{path: p, err: err}
+		}
+	}
 	// Mirrors osStore.Materialize's re-check after seeding; see store.go.
-	if len(set.seeds) > 0 {
+	if len(set.seeds)+len(set.seedDirs) > 0 {
 		if err := m.checkStillLocked(); err != nil {
 			return err
 		}
@@ -465,6 +470,34 @@ func (m *Mem) seedOne(name string, data []byte, executable bool) error {
 	}
 	m.files[name] = append([]byte(nil), data...)
 	m.executable[name] = executable
+	return nil
+}
+
+// seedDir mirrors osStore.seedDir: a directory with anything in it is left alone.
+func (m *Mem) seedDir(dir string, files map[string][]byte) error {
+	parts := strings.Split(dir, "/")
+	for i := 1; i < len(parts); i++ {
+		parent := strings.Join(parts[:i], "/")
+		if _, ok := m.files[parent]; ok {
+			return &unsafePathError{err: fmt.Errorf("%s is a file, not a directory", parent)}
+		}
+	}
+	if _, ok := m.files[dir]; ok {
+		return &seedTargetError{err: errors.New("it is a file, not a directory")}
+	}
+	for p := range m.files {
+		if strings.HasPrefix(p, dir+"/") {
+			return nil
+		}
+	}
+	if beforeSeedCreate != nil {
+		if err := beforeSeedCreate(dir); err != nil {
+			return err
+		}
+	}
+	for name, data := range files {
+		m.files[dir+"/"+name] = append([]byte(nil), data...)
+	}
 	return nil
 }
 

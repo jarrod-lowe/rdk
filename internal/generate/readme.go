@@ -42,6 +42,7 @@ func connectionsSection(g connect.Graph) string {
 				if len(keys) > 0 {
 					b.WriteString(fmt.Sprintf("  - Receives: %s\n", strings.Join(keys, ", ")))
 				}
+				writeGrants(&b, l)
 			}
 		}
 		if len(n.In) > 0 {
@@ -50,6 +51,106 @@ func connectionsSection(g connect.Graph) string {
 				b.WriteString(fmt.Sprintf("- %s (%s)\n", in.Consumer, in.ConsumerKind))
 				writeSettings(&b, in.Settings)
 			}
+		}
+		writeReferences(&b, n)
+	}
+	return b.String()
+}
+
+// writeGrants says which permissions a connection makes that the consumer's kind
+// does not already imply: one for an AWS service, and those that are only handed
+// to a module of the user's.
+func writeGrants(b *strings.Builder, l connect.Link) {
+	for _, g := range l.Grants {
+		actions := make([]string, len(g.Actions))
+		for i, a := range g.Actions {
+			actions[i] = codeSpan(a)
+		}
+		switch {
+		case g.Service:
+			// The expression without its braces reads as what it refers to.
+			source := strings.NewReplacer("${", "", "}", "").Replace(g.For)
+			account := ""
+			if g.ForAccount {
+				account = ", if this deployment's account owns it"
+			}
+			b.WriteString(fmt.Sprintf("  - Permission, created by rdk: %s may %s, for %s%s\n", codeSpan(g.Holder), strings.Join(actions, ", "), codeSpan(source), account))
+		case !g.ByRdk:
+			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s\n", strings.Join(actions, ", ")))
+		}
+	}
+}
+
+// writeReferences lists the values a resource takes by reference and those taken
+// from it. A value says nothing of what it is for, so one that no connection
+// explains is marked: a list of what uses what must not look complete when it is
+// not.
+func writeReferences(b *strings.Builder, n connect.Node) {
+	purpose := func(connected bool) string {
+		if connected {
+			return ""
+		}
+		return "; purpose not declared"
+	}
+	if len(n.Uses) > 0 {
+		b.WriteString("\nUses values of:\n\n")
+		for _, u := range n.Uses {
+			b.WriteString(fmt.Sprintf("- %s (%s): %s, as %s%s\n", u.Resource, u.TargetKind, codeSpan(u.Output), codeSpan("var."+u.Input), purpose(u.Connected)))
+		}
+	}
+	if len(n.UsedBy) > 0 {
+		b.WriteString("\nValues used by:\n\n")
+		for _, u := range n.UsedBy {
+			b.WriteString(fmt.Sprintf("- %s (%s): %s%s\n", u.User, u.UserKind, codeSpan(u.Output), purpose(u.Connected)))
+		}
+	}
+}
+
+// userModulesSection lists the modules that are the user's own, with what their
+// definitions say of them, and what rdk does and does not do with them. Empty
+// when there are none.
+func userModulesSection(defs []parse.Definition) string {
+	var b strings.Builder
+	sorted := slices.Clone(defs)
+	slices.SortFunc(sorted, func(x, y parse.Definition) int { return strings.Compare(x.Name, y.Name) })
+	for _, d := range sorted {
+		u, ok := userModule(d)
+		if !ok {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n## Your Terraform modules\n\n")
+			b.WriteString("These modules are yours. rdk wrote each one's first files, when its directory did\n")
+			b.WriteString("not exist, and never changes, adds or deletes a file in it again. The generated\n")
+			b.WriteString("Terraform calls each with its inputs, one input for each connection, and `rdk`:\n")
+			b.WriteString("the names to use, the environment, and the path and permissions boundary of any\n")
+			b.WriteString("IAM role. rdk cannot see what a module creates.\n\n")
+			b.WriteString("The deployment role limits what a module can create: only what is named for this\n")
+			b.WriteString("project and environment, and tagged for them, and only these:\n\n")
+			b.WriteString("- Lambda functions, with their permissions and URLs\n")
+			b.WriteString("- CloudWatch log groups\n")
+			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
+			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
+			b.WriteString("It does not cover any other service yet, such as EventBridge, SQS, SNS, API\n")
+			b.WriteString("Gateway, DynamoDB and CloudWatch alarms, nor Lambda layers and event source\n")
+			b.WriteString("mappings, nor IAM policies that are not part of a role. A deployment that needs\n")
+			b.WriteString("one of those fails, and says what was refused; a plan does not.\n\n")
+			b.WriteString("A connection's `source` is the ARN of what calls the function, and the module\n")
+			b.WriteString("must make that in every environment. Without an ARN there, a service could call\n")
+			b.WriteString("the function for any account, so the deployment stops. To have the function\n")
+			b.WriteString("called only in production, turn the source off elsewhere, by its state. For a\n")
+			b.WriteString("bucket, leave out only the notification: the bucket is there anyway.\n")
+		}
+		description, _ := d.Attrs["description"].(string)
+		b.WriteString(fmt.Sprintf("\n### %s module\n\n- Directory: %s\n- Description: %s\n", d.Name, codeSpan(u.ModuleDir(d.Name)+"/"), escapeNewlines(escapeMarkdown(description))))
+		if values, err := u.ModuleCall(d.Attrs); err == nil { // tfDoc reports an error
+			for _, in := range slices.Sorted(maps.Keys(values)) {
+				b.WriteString(fmt.Sprintf("- Input %s: %s\n", codeSpan(in), codeSpan(settingText(values[in]))))
+			}
+		}
+		descriptions := u.OutputDescriptions(d.Attrs)
+		for _, out := range u.Outputs(d.Attrs) {
+			b.WriteString(fmt.Sprintf("- Output %s: %s\n", codeSpan(out), escapeNewlines(escapeMarkdown(descriptions[out]))))
 		}
 	}
 	return b.String()

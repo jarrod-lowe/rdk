@@ -28,7 +28,8 @@ func (fakeConsumer) Capabilities() []offer.Capability { return nil }
 func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
 	return nil
 }
-func (fakeConsumer) CheckKey(string) error { return nil }
+func (fakeConsumer) DeliveredKey(_, key string) string { return key }
+func (fakeConsumer) CheckKey(string) error             { return nil }
 func (fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
 	return nil, nil
 }
@@ -313,6 +314,13 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 	for _, f := range fields {
 		bad := func(format string, args ...any) {
 			out = append(out, owner+": field "+f.Name+": "+fmt.Sprintf(format, args...))
+		}
+		if f.Planned {
+			// Refused whatever its value, so the rest says nothing yet.
+			if f.Required || f.Default != nil {
+				bad("is Planned, so it can be neither Required nor have a Default")
+			}
+			continue
 		}
 		if f.Name == connectionsField {
 			bad("the name %q is reserved and would be silently stripped", connectionsField)

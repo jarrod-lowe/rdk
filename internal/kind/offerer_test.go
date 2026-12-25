@@ -41,6 +41,9 @@ type fakeOfferer struct {
 func (f fakeOfferer) Name() string        { return f.name }
 func (f fakeOfferer) Schema() schema.Kind { return schema.Kind{Name: f.name} }
 func (f fakeOfferer) Offer() offer.Offer  { return f.offer }
+func (f fakeOfferer) Edge(map[string]any) offer.Edge {
+	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget}
+}
 func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error) {
 	return nil, nil
 }
@@ -73,7 +76,8 @@ func (fakeConsumer) Capabilities() []offer.Capability { return []offer.Capabilit
 func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
 	return nil
 }
-func (fakeConsumer) CheckKey(string) error { return nil }
+func (fakeConsumer) DeliveredKey(_, key string) string { return key }
+func (fakeConsumer) CheckKey(string) error             { return nil }
 func (fakeConsumer) ConnectionInputs([]offer.Rendered) (map[string]any, error) {
 	return nil, nil
 }
@@ -90,7 +94,8 @@ func TestInterfacesAreOptional(t *testing.T) {
 	for name, want := range map[string]struct{ offerer, consumer bool }{
 		"config":    {false, false},
 		"s3-bucket": {true, false},
-		"lambda":    {false, true},
+		"lambda":    {true, true},
+		"terraform": {false, true},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
@@ -145,7 +150,7 @@ func settingCombinations(t *testing.T, o offer.Offer) []map[string]any {
 		case f.Default != nil:
 			vals = append(vals, f.Default)
 		case f.Required:
-			t.Fatalf("setting %q is required and has no choices or default: teach settingCombinations how to enumerate it", f.Name)
+			vals = append(vals, f.Example)
 		default:
 			continue
 		}
@@ -158,6 +163,10 @@ func settingCombinations(t *testing.T, o offer.Offer) []map[string]any {
 				}
 				next = append(next, n)
 			}
+		}
+		if f.Required {
+			combos = next // parse refuses one without it
+			continue
 		}
 		combos = append(combos, next...)
 	}
@@ -188,7 +197,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 			declared[m[1]] = true
 		}
 		for _, settings := range settingCombinations(t, off.Offer()) {
-			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}} {
+			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}, {offer.Principal, offer.KeyValue, offer.Service}} {
 				effects, err := off.Effects("target-x", map[string]any{"name": "target-x"}, withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
 				if err != nil {
 					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
@@ -202,6 +211,9 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 					}
 					if kv, ok := e.Pair(); ok {
 						vals = append(vals, kv.Value)
+					}
+					if p, ok := e.Permission(); ok {
+						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
 					}
 					for _, v := range vals {
 						if out, _, ok := v.Ref(); ok && !declared[out] {

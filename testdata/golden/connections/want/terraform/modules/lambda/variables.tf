@@ -65,5 +65,5 @@ variable "policy_statements" {
 variable "connection_values" {
   type        = map(string)
   default     = {}
-  description = "Environment variables the function receives from its connections; empty means no environment block."
+  description = "Environment variables the function receives from its connections; empty means only RDK_CONNECTIONS, which says that there are none."
 }

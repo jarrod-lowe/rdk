@@ -24,6 +24,14 @@ const (
 	// bool.
 	BoolType FieldType = "bool"
 
+	// ScalarType is one plain value whose type is the author's choice: a string,
+	// a whole number, or true or false. The parsed value is a string, an int or
+	// a bool. It exists for a value that rdk passes on without knowing what it
+	// means, such as an input of a module the user wrote. A fraction is refused
+	// rather than rounded or reprinted: quoted, it is a string, which Terraform
+	// converts.
+	ScalarType FieldType = "scalar"
+
 	// TypeRefType names a Go type: either a known AWS event/response type
 	// (one of Field.Choices) or one of the user's own. It parses to a TypeRef.
 	TypeRefType FieldType = "type-ref"
@@ -52,7 +60,8 @@ const (
 	// MapType is a mapping from names to values that all follow Field.Item's
 	// rules: a value that is a string (StringType, IdentifierType) or an
 	// object (ObjectType, described by Item.Fields). The keys are free, so they
-	// are not fields; each must follow the resource-name rule. It exists for
+	// are not fields; each must follow the resource-name rule, or the field's own
+	// KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
 	// deployment file. The parsed value is a map[string]any holding strings or
 	// map[string]any. Diagnostics name an entry by its dotted path
@@ -104,6 +113,14 @@ type Field struct {
 	// rejects Choices on them.
 	Choices []string
 
+	// Planned marks a field that is designed and not built: giving it is a
+	// not-supported-yet error, whatever its value, and no message lists it. The
+	// author who read of it learns that they are early and not mistaken.
+	Planned bool
+
+	// PlannedChoices are values that Choices will have, refused in the same way.
+	PlannedChoices []string
+
 	// Default is the value used when the field is absent: nil means none. It
 	// must be a value the field would itself accept (for a StringType in
 	// Choices, a string). Parse applies it, so a kind receives the field
@@ -119,6 +136,12 @@ type Field struct {
 	// ignored; an ObjectType item's Fields describe the value's settings). Nil
 	// on a list or a map is a kind bug.
 	Item *Field
+
+	// KeyPattern replaces the resource-name rule for a MapType field's keys (Go
+	// syntax, matched against the whole key, so write the anchors), with
+	// KeyPatternHint saying in words what it accepts. Both or neither.
+	KeyPattern     string
+	KeyPatternHint string
 
 	// Unique, on a ListType field, rejects a value that appears twice.
 	Unique bool

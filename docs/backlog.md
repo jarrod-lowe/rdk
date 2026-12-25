@@ -34,20 +34,26 @@ repository, and both roles read the whole account (`ReadOnlyAccess`). rdk knows
 which kinds a repo uses, so it could generate roles that allow only the actions
 those kinds' modules need.
 
-**Scope, agreed.** Restrict the roles to the services and actions of the kinds
-rdk understands, and let a definition declare additional permissions for what
-rdk does not model. That second part belongs with generic Terraform support
-(the `kind: terraform` escape hatch, DD-5), whose modules can create anything:
-the narrowing lands in the same PR as generic Terraform support, so the escape
-hatch is never blocked by a role that cannot deploy it.
+**Scope, agreed.** Restrict the roles to the services and actions of the kinds a
+repository uses. This is separate from raw Terraform (the user's decision, 2026-12-25;
+DD-23), which it was once tied to. Do it after a raw definition can declare extra
+permissions, so that the escape hatch is never blocked by a role that cannot deploy it.
+
+**What is left to gain.** Little: a service without a kind is refused already (DD-21).
+What remains is limiting `lambda:*`, `logs:*` and `s3:*` on resources that carry the
+project's names and tags. It costs policy size, a provider upgrade can need a new action
+and break a deploy, and each first use of a kind would need another bootstrap. The part
+most worth having is a repository with no buckets losing `s3:*`.
+
+There is more to gain in reading. `ReadOnlyAccess` includes `sqs:Receive*`, so both roles can
+take messages from any queue in the account, which hides them from their consumer for a while
+(measured, 2026-12-25). Denying that needs no list of kinds, and could be done first.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
 could need;
-an action list per kind kept beside each kind's module; a definition field for
-extra permissions (validated, and shown in the README, since it widens the
-deploy role); and re-bootstrap when a repo starts using a new kind or adds
-permissions (the pipeline should detect a role that is too narrow and say so,
+an action list per kind kept beside each kind's module; and re-bootstrap when a
+repo starts using a new kind (the pipeline should detect a role that is too narrow and say so,
 rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for the
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
@@ -141,3 +147,83 @@ given an entry for each registry, the read-only init of each (Terraform 1.17.3,
 OpenTofu 1.13.13) fails with "Provider dependency changes detected". So it is
 likely one choice of tool for the repo, in its definitions, which decides the
 lock file, the pipeline and the README together.
+
+## Automatic documentation, with connection diagrams
+
+**Why.** The definitions already say what each resource is for and how they connect.
+rdk should turn that into documentation and diagrams that cannot go out of date. DD-11
+plans this as its step 6 and asks for a text format such as Mermaid. The user also
+intends to add more documentation fields, like `description`, to every kind.
+
+**What it touches.** The connection graph: raw Terraform's design
+(`docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, "What this must not
+prevent") has each edge record its type, which way data goes and who holds the
+permission. The generated README, which lists connections today. Every kind's schema, for the
+new fields. They must be optional, so that existing files stay valid; an older rdk
+refuses a file that has them (`unknown-field`). `description` is required already on
+`lambda`, `s3-bucket`, `environment` and, in that design, raw definitions with their outputs and `access`
+profiles. The `config` file has none.
+
+**Open questions.**
+
+- Which fields, on what: definitions, connection entries, `access` profiles, inputs,
+  outputs. All are designed as mappings, so there is room. A connection entry shares its
+  names with the offer's settings, so each new name must be kept free of those.
+- A Lambda's `description` is sent to AWS and may have 256 characters, and a bucket's
+  becomes a tag. Longer text needs its own field, or a change to it is a deployment.
+- How to show the public and third parties, which have no definition. A kind that
+  creates nothing is one way.
+- What to draw for a reference with no connection, and for a raw module's inside, which
+  rdk cannot see.
+- One diagram, or several, once there are many resources.
+
+## IAM unit tests
+
+**Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
+a user's repository that the result allows what was meant and refuses the rest.
+
+**What it touches.** The pipeline, not `rdk apply`, which stays offline. The
+connection graph, from which most expected results can come: each declared access is
+allowed, and nothing beyond it. A place for the user's own assertions, above all what must
+be refused. The plan role, if a service needs more than `ReadOnlyAccess`. The comparison
+of ways to decide is in `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, "Tests of IAM":
+Access Analyzer's custom checks suit "nothing beyond this" and cost $0.0020 each; the policy
+simulator suits "this call is allowed", but cannot have an AWS service as the caller; rdk's own evaluator, in its test suite today, is free and offline but is only a model.
+
+**What the Sandbox tests showed (2026-12-25).** The plan and apply roles can call the policy
+simulator, as can a read-only administrator profile. It applies a boundary, attached or
+supplied, and agreed with AWS wherever both were tried. It does not find a resource's tags, so
+a test must supply them, and nearly everything rdk allows depends on tags. A service's call,
+such as EventBridge invoking a function, has to be tested in another way.
+
+**Open questions.**
+
+- When to run. A plan does not show a policy that names a new resource, so a first deployment
+  can be tested only after an apply, in a development environment.
+- Whether a failed test stops the pipeline, and what "not known yet" in a plan means.
+- What the user's assertions look like. They need names for resources, not ARNs, and no
+  expressions (rule 9).
+- Which of a raw module's roles a connection is for, if it has several.
+- Whether rdk's evaluator should become part of the product, and be checked against
+  AWS's answers.
+
+## The check job's module check: what is left
+
+`check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it
+does not do well, all found in review and none urgent:
+
+- **Without `jq`** it says that it cannot read `main.tf.json`, which is misleading.
+  GitHub's runners have `jq`.
+- **On a development build** it passes an empty `main.tf.json`, a module directory with no
+  `.tf` file, and one that is a symbolic link. `rdk apply` refuses the last two, and with a
+  released rdk the check job runs that.
+- **After a merge conflict** in `main.tf.json` its advice is only to run `rdk apply` and
+  commit. If a module is missing too, the conflict must be resolved first, as `rdk apply`
+  says.
+
+## The tests that start Terraform: what is left
+
+- **One provider download serves them all**, and is not tried again, so one network failure
+  fails every one of those tests. It should retry.
+- **The test that replaces a permission fails slowly.** If the ids clash again, the
+  provider retries for five minutes before the test says so.

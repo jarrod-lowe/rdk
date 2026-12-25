@@ -37,6 +37,9 @@ type tfRoot struct {
 	Terraform tfSettings            `json:"terraform"`
 	Resource  map[string]any        `json:"resource"`
 	Module    map[string]moduleCall `json:"module"`
+	// Data and Output are only there for modules of the user's (kind.UserModule).
+	Data   map[string]any `json:"data,omitempty"`
+	Output map[string]any `json:"output,omitempty"`
 }
 
 // tfSettings is the `terraform` block.
@@ -141,13 +144,15 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 // JSON by repofs (DD-1); this function does not encode.
 func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 	modules := map[string]moduleCall{}
+	var data map[string]any
+	outputs := map[string]any{}
 	for _, d := range defs {
-		r, ok, err := resource(d)
+		r, ok, err := module(d)
 		if err != nil {
 			return tfRoot{}, err
 		}
 		if !ok {
-			continue // config and other non-resource kinds produce no module block
+			continue // config and other kinds with no module produce no module block
 		}
 		inputs, err := r.ModuleCall(d.Attrs)
 		if err != nil {
@@ -157,6 +162,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 			node, connected := graph.Node(d.Name)
 			if !connected && len(d.Connections) > 0 {
 				return tfRoot{}, fmt.Errorf("%s: internal error: %q declares connections but the resolved graph has none for it; refusing to generate it without their IAM", d.File, d.Name)
+			}
+			if len(node.Out) < len(d.Connections) {
+				return tfRoot{}, fmt.Errorf("%s: internal error: %q declares %d connections and the resolved graph has %d", d.File, d.Name, len(d.Connections), len(node.Out))
 			}
 			if connected {
 				extra, err := c.ConnectionInputs(node.Rendered())
@@ -168,7 +176,22 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 				}
 			}
 		}
-		if n, isNamed := namedKind(d); isNamed {
+		if u, ok := userModule(d); ok {
+			node, _ := graph.Node(d.Name)
+			if want := len(u.References(d.Attrs)); len(node.Uses) != want {
+				return tfRoot{}, fmt.Errorf("%s: internal error: %q takes %d values by reference and the resolved graph has %d", d.File, d.Name, want, len(node.Uses))
+			}
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, userModuleInputs(d, node)); err != nil {
+				return tfRoot{}, err
+			}
+			calls, err := permissionCalls(node)
+			if err != nil {
+				return tfRoot{}, fmt.Errorf("%s: %w", d.File, err)
+			}
+			maps.Copy(modules, calls)
+			maps.Copy(outputs, rootOutputs(u, d))
+			data = map[string]any{"aws_partition": map[string]any{"current": map[string]any{}}}
+		} else if n, isNamed := namedKind(d); isNamed {
 			if inputs, err = withNameInputs(d.File, d.Name, inputs, n.NameInputs()); err != nil {
 				return tfRoot{}, err
 			}
@@ -178,7 +201,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 				return tfRoot{}, err
 			}
 		}
-		call, err := newModuleCall("./modules/"+d.Kind, inputs)
+		call, err := newModuleCall(moduleSource(d), inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
 		}
@@ -194,6 +217,8 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 		},
 		Resource: workspaceGuard(),
 		Module:   modules,
+		Data:     data,
+		Output:   outputs,
 	}, nil
 }
 
@@ -254,7 +279,7 @@ func mergeInputs(file, name string, base, extra map[string]any) (map[string]any,
 func withNameInputs(file, name string, base map[string]any, inputs []string) (map[string]any, error) {
 	extra := make(map[string]any, len(inputs))
 	for _, in := range inputs {
-		extra[in] = fmt.Sprintf("${replace(replace(var.names[%q][%q], %q, var.deployment.account), %q, var.deployment.region)}", name, in, naming.AccountPlaceholder, naming.RegionPlaceholder)
+		extra[in] = nameExpression(name, in)
 	}
 	out := make(map[string]any, len(base)+len(extra))
 	maps.Copy(out, base)
@@ -265,6 +290,12 @@ func withNameInputs(file, name string, base map[string]any, inputs []string) (ma
 		out[k] = extra[k]
 	}
 	return out, nil
+}
+
+// nameExpression is a reference to one name in the names variable (see
+// withNameInputs).
+func nameExpression(resource, input string) string {
+	return fmt.Sprintf("${replace(replace(var.names[%q][%q], %q, var.deployment.account), %q, var.deployment.region)}", resource, input, naming.AccountPlaceholder, naming.RegionPlaceholder)
 }
 
 // variablesDoc is variables.tf.json: the variables every environment's

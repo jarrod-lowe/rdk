@@ -28,6 +28,9 @@ const ScratchDir = ".rdk"
 const (
 	scratchNew = ScratchDir + "/new"
 	scratchOld = ScratchDir + "/old"
+	// scratchSeedDir begins the name of the directory in which a directory seed is
+	// made before it is renamed into place (see seedDir).
+	scratchSeedDir = ScratchDir + "/seed-dir"
 
 	// scratchLock is the held lock — rdk lock / unlock / --break-lock, long-
 	// lived. scratchApplyLock is the transaction lock — taken by every
@@ -994,6 +997,16 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 			return &seedPathError{path: p, err: err}
 		}
 	}
+	if len(set.seedDirs) > 0 {
+		s.removeStagedSeedDirs()
+	}
+	for _, p := range sortedNames(set.seedDirs) {
+		if err := s.seedDir(p, set.seedDirs[p]); errors.Is(err, ErrLockLost) {
+			return err // not this directory's failure
+		} else if err != nil {
+			return &seedPathError{path: p, err: err}
+		}
+	}
 	// Re-checked after the seeds, because the check above no longer sits
 	// directly before the renames: a --break-lock landing while seeds were
 	// being written would otherwise let both renames run unguarded for as long
@@ -1002,7 +1015,7 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// rather than unconditional: with none, this would be a second read
 	// immediately after the first, and a set without seeds behaves exactly as
 	// it did before seeds existed.
-	if len(set.seeds) > 0 {
+	if len(set.seeds)+len(set.seedDirs) > 0 {
 		if err := s.checkStillLockedBeforePublish(); err != nil {
 			return err
 		}
@@ -2366,6 +2379,115 @@ func (s *osStore) seedNew(name string, data []byte, mode fs.FileMode) error {
 	// is clutter in the gitignored scratch dir, not a reason to tell the
 	// caller the seed itself failed.
 	_ = s.root.Remove(tmp)
+	return nil
+}
+
+// seedDir creates a user-owned directory with its files, once: if a directory is
+// there it is the user's, whatever it holds. It is made in the scratch directory
+// and renamed, so it is never seen half made. A link in the directory's place is
+// refused and not followed, as anything written through one could land outside
+// the repository. The rename replaces nothing: it fails on a file, a link, or a
+// directory with anything in it that appeared since the check.
+func (s *osStore) seedDir(dir string, files map[string][]byte) error {
+	if parent := path.Dir(dir); parent != "." {
+		if err := s.checkPathComponents(parent); err != nil {
+			return err
+		}
+		if err := s.root.MkdirAll(parent, 0o755); err != nil {
+			return err
+		}
+	}
+	switch info, err := s.root.Lstat(dir); {
+	case err == nil && info.IsDir():
+		return nil
+	case err == nil:
+		return &seedTargetError{err: fmt.Errorf("it is a %s, not a directory", modeKind(info.Mode()))}
+	case !os.IsNotExist(err):
+		return err
+	}
+	// Test seam only: see beforeSeedCreate in seams.go.
+	if beforeSeedCreate != nil {
+		if err := beforeSeedCreate(dir); err != nil {
+			return err
+		}
+	}
+	if err := s.ensureScratchDir(); err != nil {
+		return err
+	}
+	// Its own name, as for writeScratchTemp: after --break-lock on an apply that is
+	// still running, two may be here.
+	staged, err := newStagedName()
+	if err != nil {
+		return err
+	}
+	if err := s.stageSeedDir(staged, files); err != nil {
+		_ = s.root.RemoveAll(staged)
+		if lost := s.checkStillLockedBeforePublish(); errors.Is(lost, ErrLockLost) {
+			return lost // so another run may have taken it: see removeStagedSeedDirs
+		}
+		return err
+	}
+	if err := s.checkStillLockedBeforePublish(); err != nil {
+		_ = s.root.RemoveAll(staged)
+		return err
+	}
+	if err := s.root.Rename(staged, dir); err != nil {
+		_ = s.root.RemoveAll(staged)
+		if info, statErr := s.root.Lstat(dir); statErr == nil && info.IsDir() {
+			return nil // someone else made it meanwhile, so it is theirs
+		}
+		return err
+	}
+	return nil
+}
+
+func newStagedName() (string, error) {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", err
+	}
+	return scratchSeedDir + "." + hex.EncodeToString(suffix) + ".tmp", nil
+}
+
+// removeStagedSeedDirs removes what interrupted runs left of seedDir's staging.
+// It is called with the lock, but the owner of one may still be running, if its
+// lock was broken, and about to rename it into place as the user's module. So each
+// is first renamed, which either takes it whole or finds it gone. The owner's own
+// rename then fails: a module can never be made from a directory that is being
+// removed. Best effort, as for removeOutsideTemps: a leftover does no harm.
+func (s *osStore) removeStagedSeedDirs() {
+	entries, err := fs.ReadDir(s.root.FS(), ScratchDir)
+	if err != nil {
+		return
+	}
+	re := outsideTempPattern(path.Base(scratchSeedDir))
+	for _, e := range entries {
+		if !e.IsDir() || !re.MatchString(e.Name()) {
+			continue
+		}
+		mine, err := newStagedName()
+		if err != nil {
+			return
+		}
+		if err := s.root.Rename(path.Join(ScratchDir, e.Name()), mine); err != nil {
+			continue
+		}
+		if beforeSeedDirRemoved != nil {
+			beforeSeedDirRemoved()
+		}
+		_ = s.root.RemoveAll(mine)
+	}
+}
+
+func (s *osStore) stageSeedDir(staged string, files map[string][]byte) error {
+	if err := s.root.Mkdir(staged, 0o755); err != nil {
+		return err
+	}
+	for _, name := range sortedNames(files) {
+		if err := s.root.WriteFile(path.Join(staged, name), files[name], modeFile); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

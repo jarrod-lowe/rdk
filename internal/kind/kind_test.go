@@ -153,10 +153,10 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 	}
 }
 
-func TestOnlyLambdaAndBucketAreNamed(t *testing.T) {
+func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "lambda" || k.Name() == "s3-bucket"; isNamed != want {
+		if want := k.Name() == "lambda" || k.Name() == "s3-bucket" || k.Name() == "terraform"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}

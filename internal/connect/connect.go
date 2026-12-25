@@ -26,11 +26,14 @@ type Graph struct{ nodes []Node }
 
 // Node is one resource's connections: Out are the connections it makes (it is
 // the consumer), In are those made to it (it is the target). Both are sorted
-// by the other end's name.
+// by the other end's name. Uses are the values it takes by reference, and UsedBy
+// those others take from it.
 type Node struct {
 	Name, Kind string
 	Out        []Link
 	In         []Incoming
+	Uses       []Use
+	UsedBy     []UsedBy
 }
 
 // Link is one resolved connection, as seen from the consumer.
@@ -44,14 +47,59 @@ type Link struct {
 	// length, which rendering discards.
 	Effects []offer.Effect
 	// Rendered is Effects with every reference turned into a Terraform
-	// expression, ready for Consumer.ConnectionInputs.
+	// expression, ready for Consumer.ConnectionInputs. Each has the target as its
+	// Source, and each pair the name the consumer receives it by.
 	Rendered []offer.Rendered
+	// Edge is what the connection means, from the target's kind.
+	Edge offer.Edge
+	// Grants are the permissions the connection makes, in Rendered's order.
+	Grants []Grant
+}
+
+// Grant is one permission that a connection makes: who may do what to what, and
+// whether rdk creates it or only hands it to a module of the user's.
+type Grant struct {
+	// Holder is who has the permission: the consumer's name, for its IAM role, or
+	// an AWS service.
+	Holder string
+	// Service says that Holder is an AWS service, which may act only For this:
+	// a reference to the consumer's output that holds the ARN of what it acts for.
+	Service bool
+	For     string
+	// ForAccount says that For must also belong to the deployment's own account,
+	// which its ARN does not name.
+	ForAccount bool
+	// Actions are IAM actions, and Resources what they are allowed on.
+	Actions, Resources []string
+	// Effect is Allow or Deny.
+	Effect string
+	// ByRdk is false when the permission is only handed to the user's module,
+	// which may or may not use it.
+	ByRdk bool
 }
 
 // Incoming is one connection made to a resource, as seen from the target.
 type Incoming struct {
 	Consumer, ConsumerKind string
 	Settings               map[string]any
+}
+
+// Use is one value taken by reference (DD-12).
+type Use struct {
+	offer.Reference
+	TargetKind string
+	// Rendered is the reference as a Terraform expression.
+	Rendered string
+	// Connected is true if a connection joins the two resources, in either
+	// direction. If none does, what the value is for is not declared anywhere.
+	Connected bool
+}
+
+// UsedBy is a Use, as seen from the resource whose output it is.
+type UsedBy struct {
+	User, UserKind string
+	Output         string
+	Connected      bool
 }
 
 // Nodes returns every connected resource, sorted by name.
@@ -181,6 +229,17 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 	}
 
+	for _, d := range consumers {
+		uses, problems := resolveReferences(d, byName, names, lookup)
+		ds = append(ds, problems...)
+		for _, u := range uses {
+			u.Connected = connected(nodes[d.Name], u.Resource) || connected(nodes[u.Resource], d.Name)
+			n, t := node(d), node(byName[u.Resource])
+			n.Uses = append(n.Uses, u)
+			t.UsedBy = append(t.UsedBy, UsedBy{User: d.Name, UserKind: d.Kind, Output: u.Output, Connected: u.Connected})
+		}
+	}
+
 	g := Graph{}
 	for _, n := range nodes {
 		sort.SliceStable(n.In, func(i, j int) bool { return n.In[i].Consumer < n.In[j].Consumer })
@@ -195,6 +254,71 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		return ds[i].Field < ds[j].Field
 	})
 	return g, ds
+}
+
+// connected reports whether n makes a connection to target.
+func connected(n *Node, target string) bool {
+	return n != nil && slices.ContainsFunc(n.Out, func(l Link) bool { return l.Target == target })
+}
+
+// resolveReferences checks each value that d takes by reference: the resource
+// exists, is not d, and publishes the output. A cycle is not looked for: two
+// modules may use each other's outputs, since Terraform orders single resources,
+// and only Terraform can tell that from a real cycle.
+func resolveReferences(d parse.Definition, byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool)) ([]Use, []diag.Diagnostic) {
+	k, _ := lookup(d.Kind)
+	r, ok := k.(kind.Referrer)
+	if !ok {
+		return nil, nil
+	}
+	var uses []Use
+	var ds []diag.Diagnostic
+	for _, ref := range r.References(d.Attrs) {
+		bad := func(code, summary, hint string) {
+			ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: ref.Field, Summary: summary, Hint: hint})
+		}
+		if ref.Resource == d.Name {
+			bad(diag.CodeReferenceSelf, fmt.Sprintf("%q refers to an output of %q itself", ref.Field, d.Name),
+				"use the value inside the module, or refer to another resource")
+			continue
+		}
+		t, ok := byName[ref.Resource]
+		if !ok {
+			hint := "refer to a resource defined in rdk/"
+			if best, near := parse.Nearest(ref.Resource, names); near {
+				hint = fmt.Sprintf("did you mean %q?", best)
+			}
+			bad(diag.CodeReferenceResourceUnknown, fmt.Sprintf("%q refers to %q, which is not a defined resource", ref.Field, ref.Resource), hint)
+			continue
+		}
+		if known, hint := publishes(t, ref.Output, lookup); !known {
+			bad(diag.CodeReferenceOutputUnknown, fmt.Sprintf("%q refers to the output %q of %q (kind %q), which has no such output", ref.Field, ref.Output, t.Name, t.Kind), hint)
+			continue
+		}
+		uses = append(uses, Use{Reference: ref, TargetKind: t.Kind, Rendered: renderRef(ref.Resource, ref.Output, "")})
+	}
+	return uses, ds
+}
+
+// publishes reports whether d's kind lets others refer to output, and if not,
+// what they may refer to.
+func publishes(d parse.Definition, output string, lookup func(string) (kind.Kind, bool)) (bool, string) {
+	var outputs []string
+	k, _ := lookup(d.Kind)
+	if p, ok := k.(kind.Publisher); ok {
+		outputs = p.Outputs(d.Attrs)
+	}
+	if slices.Contains(outputs, output) {
+		return true, ""
+	}
+	if len(outputs) == 0 {
+		return false, fmt.Sprintf("%q has no outputs to refer to", d.Name)
+	}
+	hint := fmt.Sprintf("outputs of %q: %s", d.Name, strings.Join(outputs, ", "))
+	if best, near := parse.Nearest(output, outputs); near {
+		hint = fmt.Sprintf("did you mean %q? %s", best, hint)
+	}
+	return false, hint
 }
 
 // resolveConsumer resolves one definition's connections, collecting one
@@ -234,8 +358,8 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	clashes := map[pairKey][]string{}
 	var order []pairKey
 	for _, l := range links {
-		for _, e := range l.Effects {
-			p, ok := e.Pair()
+		for _, r := range l.Rendered {
+			p, ok := r.Pair()
 			if !ok {
 				continue
 			}
@@ -268,9 +392,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 		// explicit choice winning.
 		var received []offer.Rendered
 		for _, l := range links {
-			for _, r := range l.Rendered {
-				received = append(received, r.WithSource(l.Target))
-			}
+			received = append(received, l.Rendered...)
 		}
 		unnamed := false
 		for _, l := range links {
@@ -305,7 +427,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 		var offerers []string
 		for _, n := range names {
 			if k, ok := lookup(byName[n].Kind); ok && n != c.Name {
-				if _, offers := k.(kind.Offerer); offers {
+				if o, offers := k.(kind.Offerer); offers && !slices.ContainsFunc(o.Offer().Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
 					offerers = append(offerers, n)
 				}
 			}
@@ -360,10 +482,39 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 		r   offer.Rendered
 		key string
 	}
-	refFn := func(output, suffix string) string { return renderRef(cn.Target, output, suffix) }
+	// What a permission is for reaches the consumer through the permission, so
+	// that the consumer waits for it, unless the connection says otherwise.
+	waitFor := ""
+	for _, e := range effects {
+		if p, ok := e.Permission(); ok {
+			output, _, _ := p.Source.Ref()
+			if known, hint := publishes(c, output, lookup); !known {
+				return fail(diag.Diagnostic{
+					Code: diag.CodeReferenceOutputUnknown, File: c.File, Field: field + "[0].source",
+					Summary: fmt.Sprintf("%q names the output %q, which %q does not declare", field+"[0].source", output, c.Name),
+					Hint:    "declare it under outputs; it must hold the ARN of what calls the target. " + hint,
+				})
+			}
+			if p.First {
+				waitFor = p.Output
+			}
+		}
+	}
+	targetRef := func(output, suffix string) string { return renderRef(cn.Target, output, suffix) }
+	refFn := func(output, suffix string) string {
+		if output == waitFor {
+			return renderRef(PermissionModule(c.Name, cn.Target), output, suffix)
+		}
+		return targetRef(output, suffix)
+	}
+	consumerRef := func(output, suffix string) string { return renderRef(c.Name, output, suffix) }
 	pairs := make([]pair, 0, len(effects))
 	for i, e := range effects {
-		r, err := e.Render(refFn) // validates e first
+		ref := refFn
+		if _, ok := e.Permission(); ok {
+			ref = targetRef // the permission itself is on the real thing
+		}
+		r, err := e.RenderWith(ref, consumerRef) // validates e first
 		if err != nil {
 			return fail(internal(field, "kind %q returned an invalid effect (#%d) for %q: %v", t.Kind, i, cn.Target, err))
 		}
@@ -371,7 +522,10 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 			return fail(internal(field, "kind %q returned an effect needing the %q capability, which %q (kind %q) lacks",
 				t.Kind, string(need), c.Name, c.Kind))
 		}
+		r = r.WithSource(cn.Target)
 		if kv, ok := r.Pair(); ok {
+			r = r.WithKey(cons.DeliveredKey(cn.Target, kv.Key))
+			kv, _ = r.Pair()
 			if err := cons.CheckKey(kv.Key); err != nil {
 				return fail(diag.Diagnostic{
 					Code: diag.CodeConnectionBadKey, File: c.File, Field: field,
@@ -384,16 +538,46 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key < pairs[j].key })
 
-	l := Link{Target: cn.Target, TargetKind: t.Kind, Settings: settings}
+	l := Link{Target: cn.Target, TargetKind: t.Kind, Settings: settings, Edge: off.Edge(settings)}
+	if err := l.Edge.Valid(); err != nil {
+		return fail(internal(field, "kind %q does not say what connecting to %q means: %v", t.Kind, cn.Target, err))
+	}
+	_, usersModule := cons.(kind.UserModule)
 	for _, p := range pairs {
 		l.Effects = append(l.Effects, p.e)
 		l.Rendered = append(l.Rendered, p.r)
+		if g, ok := grantOf(p.r, c.Name, usersModule); ok {
+			l.Grants = append(l.Grants, g)
+		}
 	}
 	return l, diag.Diagnostic{}, false
 }
 
-// sortKey orders rendered effects: policies before pairs, then by content.
+// PermissionModule is the root's name for the call that creates the permission of
+// consumer's connection to target. No resource can have it: their names have no
+// underscore, so it also tells the two apart.
+func PermissionModule(consumer, target string) string {
+	return "rdk_invoke_" + consumer + "_" + target
+}
+
+// grantOf is the permission in a rendered effect, if it is one.
+func grantOf(r offer.Rendered, consumer string, usersModule bool) (Grant, bool) {
+	if p, ok := r.Policy(); ok {
+		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, ByRdk: !usersModule}, true
+	}
+	if p, ok := r.Permission(); ok {
+		return Grant{Holder: p.Service, Service: true, For: p.Source, ForAccount: p.SourceAccount, Actions: []string{p.Action},
+			Resources: []string{p.TargetARN}, Effect: "Allow", ByRdk: true}, true
+	}
+	return Grant{}, false
+}
+
+// sortKey orders rendered effects: policies, permissions, then pairs, each by
+// content.
 func sortKey(r offer.Rendered) string {
+	if p, ok := r.Permission(); ok {
+		return "0z\x00" + p.Service + "\x00" + p.Source
+	}
 	if p, ok := r.Policy(); ok {
 		return "0\x00" + p.Effect + "\x00" + strings.Join(p.Actions, "\x01") + "\x00" + strings.Join(p.Resources, "\x01")
 	}

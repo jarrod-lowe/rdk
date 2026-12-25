@@ -1,0 +1,5 @@
+kind: lambda
+name: thumbnailer
+description: Makes thumbnails of uploaded images
+input: { type: S3Event }
+output: { type: Result }

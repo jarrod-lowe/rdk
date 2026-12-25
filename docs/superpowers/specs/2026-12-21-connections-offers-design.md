@@ -94,9 +94,10 @@ returned effect needing a capability the consumer lacks is an rdk bug. Each effe
 | Resource policy statement | target | principal | A statement in the target's resource policy (bucket policy). Not used by the first offer. |
 
 Later effects (event notifications, invoke permissions) are added the same way,
-which is how triggers fit in: S3 could offer `{ trigger: object-created }`, whose
-effects are a bucket notification on the target and an invoke permission on the
-consumer. That is the case that will first need several entries per target.
+which is how triggers fit in. **Changed 2026-12-25 (DD-23):** this said that S3 could offer
+`{ trigger: object-created }` to the function. A trigger is declared by its source
+instead: the Lambda offers `profile: invoke`, and what starts it takes that up. A bucket
+that calls one function for two prefixes will first need several entries per target.
 
 ### How effects reach Terraform
 

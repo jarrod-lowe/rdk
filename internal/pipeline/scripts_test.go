@@ -858,6 +858,56 @@ func TestDriftCheck(t *testing.T) {
 	})
 }
 
+// A module of the user's that was never committed is not in the generated files, so
+// the drift check cannot see it, and Terraform only says that it cannot read a
+// directory. A development build is not compared at all.
+func TestCheckNamesModulesThatAreNotCommitted(t *testing.T) {
+	const calls = `{"module": {
+		"jobs": {"source": "../../terraform/jobs"}, "exporter": {"source": "../../terraform/exporter"}, "site": {"source": "../../terraform/site"},
+		"photos": {"source": "./modules/s3-bucket"}}}`
+	for _, version := range []string{"dev", "v1.2.3"} {
+		t.Run(version, func(t *testing.T) {
+			s := driftSandbox(t, version)
+			s.write("rdk-managed/terraform/main.tf.json", calls)
+			s.write("terraform/site/main.tf", "")
+			code, out := s.run("check.sh")
+			if code == 0 {
+				t.Fatalf("it passed:\n%s", out)
+			}
+			mustContain(t, "output", out, "::error::", "terraform/exporter/ terraform/jobs/", "commit", "git restore", "remove the definition")
+			if strings.Contains(out, "terraform/site") || strings.Contains(out, "s3-bucket") {
+				t.Errorf("it names a module that is there, or rdk's own:\n%s", out)
+			}
+			if s.log() != "" {
+				t.Errorf("a tool ran: %s", s.log())
+			}
+			s.write("terraform/jobs/main.tf", "")
+			s.write("terraform/exporter/main.tf", "")
+			gitIn(t, s.repo, "add", "-A")
+			gitIn(t, s.repo, "commit", "-q", "-m", "x")
+			if code, out := s.run("check.sh"); code != 0 {
+				t.Errorf("with every module there: exit %d\n%s", code, out)
+			}
+		})
+	}
+	t.Run("a file it cannot read", func(t *testing.T) {
+		s := driftSandbox(t, "dev")
+		s.write("rdk-managed/terraform/main.tf.json", "<<<<<<< HEAD\n")
+		code, out := s.run("check.sh")
+		if code == 0 {
+			t.Fatal("it passed")
+		}
+		mustContain(t, "output", out, "::error::", "rdk-managed/terraform/main.tf.json")
+	})
+	t.Run("no modules", func(t *testing.T) {
+		s := driftSandbox(t, "dev")
+		s.write("rdk-managed/terraform/main.tf.json", `{"terraform": {}}`)
+		if code, out := s.run("check.sh"); code != 0 {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+}
+
 func TestBuildScript(t *testing.T) {
 	s := newSandbox(t, sample())
 	if code, out := s.run("build.sh"); code != 0 {
