@@ -11,7 +11,10 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// invokePermissionTests are run against the module that makes a permission.
+// invokePermissionTests are run against the module that makes a permission. A
+// permission whose source is missing, or names no account, would let the service
+// call the function for anyone's resource in any account, so each such source
+// must stop the plan.
 var invokePermissionTests = map[string]string{
 	"permission.tftest.hcl": `
 mock_provider "aws" {}
@@ -39,15 +42,122 @@ run "with_an_account" {
   }
 }
 
-run "without" {
+run "without_an_account" {
   command = plan
   variables {
-    source_account = null
+    service    = "events.amazonaws.com"
+    source_arn = "arn:aws-cn:events:cn-north-1:123456789012:rule/demo-dev-*"
   }
   assert {
-    condition     = aws_lambda_permission.this.source_arn == var.source_arn
-    error_message = "the permission has no source"
+    condition     = aws_lambda_permission.this.source_arn == var.source_arn && aws_lambda_permission.this.source_account == null
+    error_message = "the permission is not limited to the source alone"
   }
+}
+
+run "null" {
+  command = plan
+  variables {
+    source_arn = null
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "null_with_an_account" {
+  command = plan
+  variables {
+    source_arn     = null
+    source_account = "123456789012"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "empty" {
+  command = plan
+  variables {
+    source_arn = ""
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "only_an_ending" {
+  command = plan
+  variables {
+    source_arn = "/*/*"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "any" {
+  command = plan
+  variables {
+    source_arn = "*"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "not_an_arn" {
+  command = plan
+  variables {
+    source_arn = "demo-dev-photos"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "no_account" {
+  command = plan
+  variables {
+    source_arn = "arn:aws:s3:::demo-dev-photos"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "any_account" {
+  command = plan
+  variables {
+    source_arn = "arn:aws:events:us-east-1:*:rule/x"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "part_of_an_account" {
+  command = plan
+  variables {
+    source_arn = "arn:aws:events:us-east-1:12345678901*:rule/x"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "any_service" {
+  command = plan
+  variables {
+    source_arn     = "arn:aws:*:::x"
+    source_account = "123456789012"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "nothing_after_the_account" {
+  command = plan
+  variables {
+    source_arn = "arn:aws:events:us-east-1:123456789012:"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "two_lines" {
+  command = plan
+  variables {
+    source_arn = "arn:aws:events:us-east-1:123456789012:rule/x\narn:aws:s3:::y"
+  }
+  expect_failures = [var.source_arn]
+}
+
+run "a_bad_account" {
+  command = plan
+  variables {
+    source_account = "*"
+  }
+  expect_failures = [var.source_account]
 }
 `,
 }
@@ -96,6 +206,10 @@ run "stack" {
     condition     = output.exporter_role_arn == "arn:aws:iam::111111111111:role/rdk/demo/dev/x"
     error_message = "the exporter's role does not reach the root"
   }
+  assert {
+    condition     = output.exporter_log_group == "/demo/dev/exporter-runs"
+    error_message = "the log group's name does not reach the module"
+  }
 }
 `
 
@@ -126,6 +240,20 @@ func TestWholeStackWithUserModules(t *testing.T) {
 	}
 	copyDir(t, filepath.Join(golden, "filled"), work)
 	dir := filepath.Join(work, apply.ManagedDir, "terraform")
+	// This module was written before rdk passed log_group_name: an attribute that
+	// its type does not list must be ignored, or a new one would break every module.
+	older := filepath.Join(work, "terraform", "on-upload", "variables.tf")
+	vars, err := os.ReadFile(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := regexp.MustCompile(`(?m)^ +log_group_name += string\n`).ReplaceAll(vars, nil)
+	if len(without) == len(vars) {
+		t.Fatal("the skeleton's rdk variable has no log_group_name to remove")
+	}
+	if err := os.WriteFile(older, without, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// A test runs in the default workspace, which the stack refuses.
 	main, err := os.ReadFile(filepath.Join(dir, "main.tf.json"))
 	if err != nil {
@@ -153,5 +281,41 @@ func TestWholeStackWithUserModules(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+// terraformBinary is tofu, or terraform. The suite must not pass without one.
+func terraformBinary(t *testing.T) string {
+	t.Helper()
+	for _, name := range []string{"tofu", "terraform"} {
+		if tf, err := exec.LookPath(name); err == nil {
+			return tf
+		}
+	}
+	t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
+	return ""
+}
+
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, text := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// runTerraform runs it with no credentials that it could use.
+func runTerraform(t *testing.T, tf, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(tf, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
 	}
 }

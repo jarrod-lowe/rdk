@@ -23,8 +23,9 @@ the GitHub deploy roles to what each repo uses".
 - A Lambda connects to a raw resource as it does to a bucket. The definition says
   what access it offers, and rdk writes the role policy, the environment variables
   and the boundary.
-- Adding this to rdk changes nothing for a project that does not use it, and
-  using it replaces nothing that exists.
+- Adding this to rdk changes no resource of a project that does not use it, and
+  using it replaces nothing that exists. One generated file differs for a project with
+  a bucket: see *A bucket's outputs wait*.
 
 ## Why now
 
@@ -149,13 +150,23 @@ terraform/jobs/
 - **Owner.** The user, as for handlers (DD-3). rdk writes the three files when the
   directory is absent, and never again. They appear together or not at all, so an
   interrupted run cannot leave half a module that a later one takes for the user's. A
-  symbolic link in the directory's place is refused, as is a directory with no Terraform.
+  symbolic link in the directory's place is refused, as is a directory with no Terraform,
+  or one whose name differs only in case. `rdk apply` says when it makes a directory.
+- **A lost directory is an error**, not a new skeleton. An empty module would make the next
+  deployment destroy what the lost one made. rdk can tell the two apart because the
+  `rdk-managed/terraform/main.tf.json` of the last apply, which is committed, calls the
+  module. To start again on purpose, delete that file first.
 - **Later changes.** An input or connection added to the definition must be added to
   `variables.tf` by hand. Forgetting is an error at `init`.
 - **Outputs.** Each declared output also becomes an output of the root module,
-  named `<resource>_<output>`. So a missing one fails `validate`, and useful values such
-  as an API's address appear at the end of the apply. An output must not be secret:
-  Terraform refuses a sensitive value there, and logs are not for secrets.
+  named `<resource>_<output>`, so useful values such as an API's address appear at the
+  end of the apply. An output must not be secret: Terraform refuses a sensitive value
+  there, and logs are not for secrets.
+- **A missing output** is named by `rdk apply`. Terraform refuses it too, but often as a
+  cycle that names neither the output nor the module. rdk reads the module's files with
+  HashiCorp's own parser and looks only for `output` blocks, so it needs no provider and
+  evaluates nothing. If a file does not parse, it warns that it could not check. The first
+  apply, which writes the skeleton, succeeds and lists the outputs to write.
 - **Removal.** Remove the definition and Terraform destroys everything the module
   made. The directory stays, with a warning (`orphaned-module`), as for handlers.
 - **Rename.** A rename is a removal and an addition: **everything in the module is
@@ -240,12 +251,28 @@ never waits for another.
 
 `function_arn` arrives **after** the permission exists. S3 refuses a notification for a
 function it may not call yet, and with this order nothing is lost in the first seconds
-of a schedule. It is impossible when the source itself contains the function's ARN,
-as an alarm or a Cognito user pool does: Terraform reports a cycle at `validate`. For
-those, `permission_first: false`.
+of a schedule. It is impossible when the source itself is made from the function's ARN
+**or name**, as an alarm or a Cognito user pool is: Terraform reports a cycle at
+`validate`. The name is one too, since both are in one input. For those,
+`permission_first: false`.
 
-For `s3.amazonaws.com`, rdk also sets the source account, because a bucket's ARN
-does not contain one and a deleted bucket's name can be taken by someone else.
+For S3, in any region or partition, rdk also sets the source account, because a bucket's
+ARN does not contain one and a deleted bucket's name can be taken by someone else.
+
+**The source must be an ARN that names an account**, or a bucket's. A null source is not an
+error to AWS: it makes a permission with no condition, and then the service may call the
+function for a resource in *anyone's* account. A module that makes its rule only in
+production, with an output of `one(...[*].arn)`, does exactly that elsewhere. So the
+permission's module refuses a source that is null, empty, not an ARN, or without an
+account, before anything is made or, if the value is not known until then, during the
+deployment. A `*` in the fixed ending cannot reach another account, because IAM compares
+an ARN part by part.
+
+**To call the function only in production**, make the source everywhere and turn it off
+where it should not run: a rule has a `state`, which `var.rdk.environment_type` can
+decide. For a bucket, leave out only the notification, as the bucket's ARN is always
+there. This also keeps the same resources in every environment (rule 4). A setting on the
+connection for this would be a value per environment, which the definition does not have.
 
 ### What a raw module offers: `access`
 
@@ -630,12 +657,15 @@ One input, `rdk`, always:
 | Field | Example | Use |
 |---|---|---|
 | `name` | `acme-dev-jobs` | From the naming policy. Use it, or add a suffix: `"${var.rdk.name}-failed"` |
+| `log_group_name` | `/acme/dev/jobs` | The same for a log group, whose name is a path and cannot be made from `name` |
 | `environment` | `dev` | |
 | `environment_type` | `development` | For sizes and retention |
 | `role_path` | `/rdk/acme/dev/` | Required on a role the module creates |
 | `permissions_boundary_arn` | `arn:aws:iam::…:policy/acme-dev-rdk-boundary` | The same |
 
-One object, so that rdk can add a field without breaking existing modules. Tags
+One object, so that rdk can add a field without breaking existing modules: Terraform
+drops an attribute that the module's own type does not list. A test runs a module that
+lacks `log_group_name`. Tags
 are not in it, because the provider adds them.
 
 `name` is at most 64 characters, like a Lambda's. A module that adds a suffix must
@@ -643,11 +673,22 @@ watch the service's limit. rdk checks that no two raw definitions share a name. 
 cannot see suffixes: a module `jobs` that makes `acme-dev-jobs-failed` can collide
 with a definition called `jobs-failed`.
 
+### A bucket's outputs wait
+
+S3 ignores a bucket's tags in permission checks until that is turned on
+(`aws_s3_bucket_abac`), and the deploy role may change only what is tagged. A
+notification that a raw module adds could run before, or be removed after it is turned
+off, and be refused at random. So each output of the bucket's module waits for it. This
+changes the vendored `s3-bucket/outputs.tf` of every project with a bucket, and no
+resource: a test plans a deployed bucket, with a policy made from its ARN, and expects
+nothing to change. The Lambda's outputs need nothing: a function has its tags from the
+moment it is created.
+
 ## 7. A project that is already deployed
 
 | Event | Effect |
 |---|---|
-| Upgrade rdk, no raw definition | No resource changes. The roles template is the same, so no bootstrap |
+| Upgrade rdk, no raw definition | No resource changes. The bucket module's outputs wait for one more thing. The roles template is the same, so no bootstrap |
 | Add the first raw definition | The roles stack is updated in place: a new policy, and perhaps a wider boundary. Existing functions, roles and buckets are not touched |
 | Connect an existing Lambda to it | Its role policy and environment variables change in place |
 | Change a permission | The managed policy or the boundary gets a new version, in place |
@@ -1107,8 +1148,13 @@ add example C, and check that nothing was replaced.
 
 Everything in it as above, and these changes to the design:
 
-- **An unbuilt part is refused, not ignored.** `permissions` and `access` are unknown fields,
-  `poll` is not one of the offer's profiles, and a raw definition offers no connections.
+- **An unbuilt part is refused, not ignored.** `permissions`, `access` and `profile: poll` get
+  the error `not-supported-yet`, and a raw definition offers no connections.
+- **The deploy role covers only** Lambda functions, log groups, buckets and roles for Lambda,
+  so `invoke` can be deployed today for a bucket's notifications. The README in
+  `rdk-managed/` lists this.
+- **The checks after review:** a source must be an ARN with an account; a declared output must
+  exist; a lost directory is an error.
 - **The orphan warning is narrower**, and a new module's files appear together: see *The
   module directory*.
 - **A connection has no `description` field yet**, but no offer may have a setting of that
@@ -1118,7 +1164,9 @@ Everything in it as above, and these changes to the design:
 - **A Lambda that connects to a Lambda gets another error**, `connection-capability-missing`
   and not `connection-target-no-offer`, as a Lambda now has an offer that only a raw
   definition can take up.
-- An input's value may not be a number with a decimal point, unless quoted.
+- An input's value may not be a number with a decimal point, unless quoted. It then arrives
+  as text: a variable of type `number` converts it, and one of type `string` keeps it, as a
+  version such as `1.10` needs.
 
 Questions 1 to 4 need no rdk code. They should be answered before pull request 2 is
 written.

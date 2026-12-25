@@ -53,6 +53,7 @@
       "rdk": {
         "environment": "${var.environment.name}",
         "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"exporter\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
         "name": "${replace(replace(var.names[\"exporter\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
         "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
         "role_path": "${var.roles.path}"
@@ -67,6 +68,7 @@
       "rdk": {
         "environment": "${var.environment.name}",
         "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"on-upload\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
         "name": "${replace(replace(var.names[\"on-upload\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
         "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
         "role_path": "${var.roles.path}"
@@ -110,6 +112,10 @@
     }
   },
   "output": {
+    "exporter_log_group": {
+      "description": "Where the exporter writes",
+      "value": "${module.exporter.log_group}"
+    },
     "exporter_role_arn": {
       "description": "The exporter's \"role\"",
       "value": "${module.exporter.role_arn}"

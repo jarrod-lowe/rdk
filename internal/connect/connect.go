@@ -66,6 +66,9 @@ type Grant struct {
 	// a reference to the consumer's output that holds the ARN of what it acts for.
 	Service bool
 	For     string
+	// ForAccount says that For must also belong to the deployment's own account,
+	// which its ARN does not name.
+	ForAccount bool
 	// Actions are IAM actions, and Resources what they are allowed on.
 	Actions, Resources []string
 	// Effect is Allow or Deny.
@@ -563,7 +566,7 @@ func grantOf(r offer.Rendered, consumer string, usersModule bool) (Grant, bool) 
 		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, ByRdk: !usersModule}, true
 	}
 	if p, ok := r.Permission(); ok {
-		return Grant{Holder: p.Service, Service: true, For: p.Source, Actions: []string{p.Action},
+		return Grant{Holder: p.Service, Service: true, For: p.Source, ForAccount: p.SourceAccount, Actions: []string{p.Action},
 			Resources: []string{p.TargetARN}, Effect: "Allow", ByRdk: true}, true
 	}
 	return Grant{}, false

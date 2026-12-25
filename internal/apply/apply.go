@@ -43,6 +43,9 @@ type Result struct {
 	// apply is loud about them, because removing a CI workflow changes deploy
 	// behaviour). Written files come first, then removed ones, each sorted.
 	Outside []diag.Diagnostic
+	// Created names each directory rdk made for a module that the user is to
+	// write, which the CLI reports: what is in it is not finished.
+	Created []diag.Diagnostic
 }
 
 // needsGoModule returns the first definition whose kind generates Go code,
@@ -171,7 +174,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	all := append(append(slices.Clone(nds), cds...), dds...)
 	// Clashes that only a deployment's real account numbers and regions show.
 	all = append(all, NameClashes(defs, deps, policy)...)
-	mds, err := checkUserModules(store, defs)
+	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err
 	}
@@ -195,6 +198,8 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	warnings = append(warnings, connWarnings...)
 	_, deployWarnings := connect.Split(dds)
 	warnings = append(warnings, deployWarnings...)
+	_, moduleWarnings := connect.Split(mds)
+	warnings = append(warnings, moduleWarnings...)
 	if len(envNames) == 0 {
 		warnings = append(warnings, noEnvironments())
 	}
@@ -440,7 +445,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
-	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices()}, nil
+	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created}, nil
 }
 
 // HandlersDir holds user-owned handler code, one directory per lambda.

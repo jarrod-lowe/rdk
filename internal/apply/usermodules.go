@@ -9,19 +9,26 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
+// userModule returns d's kind as a UserModule, if it is one.
+func userModule(d parse.Definition) (kind.UserModule, bool) {
+	k, _ := kind.Lookup(d.Kind)
+	u, ok := k.(kind.UserModule)
+	return u, ok
+}
+
 // userModuleDirs is the directory of each definition whose module is the user's,
 // by the definition's name.
 func userModuleDirs(defs []parse.Definition) map[string]string {
 	dirs := map[string]string{}
 	for _, d := range defs {
-		k, _ := kind.Lookup(d.Kind)
-		if u, ok := k.(kind.UserModule); ok {
+		if u, ok := userModule(d); ok {
 			dirs[d.Name] = u.ModuleDir(d.Name)
 		}
 	}
@@ -32,15 +39,23 @@ func userModuleDirs(defs []parse.Definition) map[string]string {
 // could not use: something that is not a directory in its place, or in that of
 // the directory above, or a directory with no Terraform in it. A symbolic link is
 // refused even when it leads to a directory: rdk does not follow one, and the
-// module could then be outside the repository, where nothing reviews it. A
-// directory that does not exist is right: rdk makes it.
+// module could then be outside the repository, where nothing reviews it. So is a
+// directory whose name differs in case: on a file system that ignores case it
+// would be used, and in the pipeline it would not be found.
+//
+// A directory that does not exist is right for a new definition: rdk makes it, and
+// newModules says so. It is an error if the Terraform that the last apply
+// published calls it, because it was there then: an empty module in its place
+// would make the next deployment destroy what the lost one had made. That file is
+// committed, so the answer is the same in every clone.
+//
+// It also checks that each module has the outputs its definition declares.
 //
 // It runs before anything is written, so that a problem in one module is reported
 // with every other error.
-func checkUserModules(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, error) {
-	dirs := userModuleDirs(defs)
-	if len(dirs) == 0 {
-		return nil, nil
+func checkUserModules(store repofs.Store, defs []parse.Definition) (ds []diag.Diagnostic, created []diag.Diagnostic, err error) {
+	if len(userModuleDirs(defs)) == 0 {
+		return nil, nil, nil
 	}
 	unusable := func(dir, summary, hint string) diag.Diagnostic {
 		return diag.Diagnostic{Code: diag.CodeModuleDirUnusable, File: dir, Summary: summary, Hint: hint}
@@ -49,39 +64,72 @@ func checkUserModules(store repofs.Store, defs []parse.Definition) ([]diag.Diagn
 		return unusable(dir, "it is not a directory (a file, or a symbolic link, which rdk does not follow), so it cannot hold a module",
 			"replace it with a real directory, or remove it and re-run")
 	}
-	above, err := entry(store, ".", rawterraform.Dir)
+	misnamed := func(found, dir string) diag.Diagnostic {
+		return unusable(found, fmt.Sprintf("its name differs from %s only in case, so it is the module on some computers and not on others, such as the pipeline's", dir),
+			"rename it to "+dir)
+	}
+	above, found, err := entry(store, ".", rawterraform.Dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	switch above {
-	case absent:
-		return nil, nil
+	case otherCase:
+		return []diag.Diagnostic{misnamed(found, rawterraform.Dir)}, nil, nil
 	case other:
-		return []diag.Diagnostic{notADirectory(rawterraform.Dir)}, nil
+		return []diag.Diagnostic{notADirectory(rawterraform.Dir)}, nil, nil
 	}
-	var ds []diag.Diagnostic
+	published, err := store.ReadFile(publishedRoot)
+	if err != nil {
+		published = nil // no earlier apply, or none that says anything
+	}
 	for _, d := range defs { // the caller sorts
-		dir, ok := dirs[d.Name]
+		u, ok := userModule(d)
 		if !ok {
 			continue
 		}
-		switch is, err := entry(store, rawterraform.Dir, d.Name); {
+		dir := u.ModuleDir(d.Name)
+		switch is, found, err := entry(store, rawterraform.Dir, d.Name); {
 		case err != nil:
-			return nil, err
+			return nil, nil, err
 		case is == other:
 			ds = append(ds, notADirectory(dir))
+		case is == otherCase:
+			ds = append(ds, misnamed(pathpkg.Join(rawterraform.Dir, found), dir))
+		case is == absent && generate.CallsUserModule(published, dir):
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeModuleDirMissing, File: dir + "/",
+				Summary: fmt.Sprintf("the module that %s names is gone. The last rdk apply used it, and an empty one in its place would make the next deployment destroy what it created", d.File),
+				Hint: fmt.Sprintf("restore it, for example with git restore %s; or remove the definition, if the module should go; or, to start again from a skeleton, delete %s and re-run",
+					dir, publishedRoot)})
+		case is == absent:
+			created = append(created, newModule(u, d, dir))
 		case is == directory:
 			files, err := store.ReadDir(dir)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, cannotRead(dir, err)
+				return nil, nil, cannotRead(dir, err)
 			}
 			if !hasTerraform(files) {
 				ds = append(ds, unusable(dir, "it has no .tf or .tf.json file, so there is no module to call; rdk writes a skeleton only when the directory does not exist",
 					"add the module's files, or remove the directory and re-run to have the skeleton"))
+				continue
 			}
+			ds = append(ds, checkOutputs(store, u, d, dir, files)...)
 		}
 	}
-	return ds, nil
+	return ds, created, nil
+}
+
+// publishedRoot is the Terraform that the last apply published.
+const publishedRoot = ManagedDir + "/" + generate.RootModule
+
+// newModule is the notice that rdk made a module's directory: it is the one time
+// that rdk writes there, and what it wrote is not finished.
+func newModule(u kind.UserModule, d parse.Definition, dir string) diag.Diagnostic {
+	hint := "write the module there and commit it; rdk never changes it again"
+	if outs := u.Outputs(d.Attrs); len(outs) > 0 {
+		hint = fmt.Sprintf("write the module there, with its outputs (%s) in outputs.tf, and commit it: rdk never changes it again, and the next rdk apply and any deployment fail until it has them", strings.Join(outs, ", "))
+	}
+	return diag.Diagnostic{Code: diag.CodeModuleCreated, File: dir + "/",
+		Summary: fmt.Sprintf("created a new Terraform module, which is yours, for %s", d.File), Hint: hint}
 }
 
 type occupant int
@@ -90,27 +138,32 @@ const (
 	absent occupant = iota
 	directory
 	other
+	otherCase // the name is not there, and one that differs only in case is
 )
 
 // entry says what name is in dir, judging a link as itself: a listing does not
-// follow one.
-func entry(store repofs.Store, dir, name string) (occupant, error) {
+// follow one. It also returns the name as it is there. It asks for a listing and
+// not for the name, because a file system that ignores case would say yes.
+func entry(store repofs.Store, dir, name string) (occupant, string, error) {
 	entries, err := store.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return absent, nil
+		return absent, "", nil
 	}
 	if err != nil {
-		return absent, cannotRead(dir, err)
+		return absent, "", cannotRead(dir, err)
 	}
+	is, found := absent, ""
 	for _, e := range entries {
-		if e.Name == name {
-			if e.IsDir {
-				return directory, nil
-			}
-			return other, nil
+		switch {
+		case e.Name == name && e.IsDir:
+			return directory, name, nil
+		case e.Name == name:
+			return other, name, nil
+		case is == absent && strings.EqualFold(e.Name, name):
+			is, found = otherCase, e.Name
 		}
 	}
-	return absent, nil
+	return is, found, nil
 }
 
 func cannotRead(dir string, err error) error {
@@ -146,7 +199,7 @@ func orphanedModules(store repofs.Store, defs []parse.Definition) []diag.Diagnos
 			Summary: "cannot read it, so modules with no definition were not fully checked: " + err.Error(),
 			Hint:    "fix the problem named above, then re-run; the apply itself succeeded"}
 	}
-	switch is, err := entry(store, ".", rawterraform.Dir); {
+	switch is, _, err := entry(store, ".", rawterraform.Dir); {
 	case err != nil:
 		return []diag.Diagnostic{unreadable(rawterraform.Dir, err)}
 	case is != directory:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -27,7 +28,7 @@ func (k Kind) Skeleton(file string, attrs map[string]any, effects []offer.Render
 	return map[string][]byte{
 		"main.tf":      k.mainFile(file, attrs, effects),
 		"variables.tf": k.variablesFile(attrs, effects),
-		"outputs.tf":   k.outputsFile(file, attrs),
+		"outputs.tf":   k.outputsFile(file, attrs, effects),
 	}
 }
 
@@ -42,6 +43,7 @@ func (k Kind) mainFile(file string, attrs map[string]any, effects []offer.Render
 # The deploy role may create only what has this environment's names and tags:
 #
 # - Name everything var.rdk.name, or that with a suffix: "${var.rdk.name}-failed".
+#   A log group is the same with var.rdk.log_group_name, which is a path.
 # - The provider adds the tags. Do not set a tag that starts with rdk:, and do not
 #   add a provider block, which would lose them.
 # - Give every IAM role path = var.rdk.role_path and
@@ -112,30 +114,36 @@ func attributes(target string, effects []offer.Rendered) []string {
 
 func (Kind) variablesFile(attrs map[string]any, effects []offer.Rendered) []byte {
 	var b text
-	b.WriteString(`# What rdk passes to every module.
+	b.WriteString(`# What rdk passes to every module. A later version may pass more: what is not
+# listed here is ignored, so add a line to use it.
 variable "rdk" {
   type = object({
     name                     = string
+    log_group_name           = string
     environment              = string
     environment_type         = string
     role_path                = string
     permissions_boundary_arn = string
   })
-  description = "This environment, and the name, IAM path and permissions boundary to use in it."
+  description = "This environment, and the names, IAM path and permissions boundary to use in it."
 }
 `)
 	for _, in := range entries(attrs, "inputs") {
-		typ, description := "string", "From "+quoteless(in.fields["ref"])
+		typ, note, description := "string", "", "From "+quoteless(in.fields["ref"])
 		if v, ok := in.fields["value"]; ok {
 			description = "The value of this input in the definition."
-			switch v.(type) {
+			switch v := v.(type) {
 			case int:
 				typ = "number"
 			case bool:
 				typ = "bool"
+			case string:
+				if fraction.MatchString(v) {
+					note = "# To have a number, change the type to number: Terraform converts the text.\n"
+				}
 			}
 		}
-		b.addf("\nvariable \"%s\" {\n  type        = %s\n  description = %s\n}\n", in.name, typ, quote(description))
+		b.addf("\n%svariable \"%s\" {\n  type        = %s\n  description = %s\n}\n", note, in.name, typ, quote(description))
 	}
 	for _, t := range targets(effects) {
 		attrs := attributes(t, effects)
@@ -158,18 +166,39 @@ variable "rdk" {
 	return []byte(b.String())
 }
 
+// fraction is text that may be meant as a number. It stays text, because it may
+// also be a version, which 1.10 as a number would change.
+var fraction = regexp.MustCompile(`^-?[0-9]+\.[0-9]+$`)
+
 // quoteless is a ref's text; the schema's pattern allows nothing that needs
 // quoting in it.
 func quoteless(ref any) string { s, _ := ref.(string); return s + "." }
 
-func (Kind) outputsFile(file string, attrs map[string]any) []byte {
+func (Kind) outputsFile(file string, attrs map[string]any, effects []offer.Rendered) []byte {
 	var b text
 	outs := entries(attrs, "outputs")
 	if len(outs) == 0 {
 		b.addf("# An output that others may use is declared here and under `outputs` in\n# %s.\n", file)
 		return []byte(b.String())
 	}
-	b.addf("# The outputs that %s declares. Terraform refuses the call\n# until each exists: say what it is, and remove the comment marks.\n", file)
+	b.addf("# The outputs that %s declares. rdk apply and Terraform refuse the\n# module until each exists: say what it is, and remove the comment marks.\n", file)
+	for _, e := range effects {
+		p, ok := e.Permission()
+		if !ok {
+			continue
+		}
+		b.addf(`#
+# The connection to %[1]s names one of them as its source:
+# %[2]s may call the function for that alone. It must hold an
+# ARN in every environment, so always make what it is the ARN of. To have the
+# function called only in some, turn that off in the others by its state, such as
+#   state = var.rdk.environment_type == "production" ? "ENABLED" : "DISABLED"
+# or, for a bucket, leave out only the notification.
+#
+# If what calls the function is itself made from the function's ARN or name, set
+# permission_first: false on the connection, or Terraform reports a cycle.
+`, e.Source(), p.Service)
+	}
 	for _, o := range outs {
 		d, _ := o.fields["description"].(string)
 		b.addf("\n# output \"%s\" {\n#   value       = ...\n#   description = %s\n# }\n", o.name, quote(d))

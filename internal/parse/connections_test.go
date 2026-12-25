@@ -315,6 +315,13 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		bad := func(format string, args ...any) {
 			out = append(out, owner+": field "+f.Name+": "+fmt.Sprintf(format, args...))
 		}
+		if f.Planned {
+			// Refused whatever its value, so the rest says nothing yet.
+			if f.Required || f.Default != nil {
+				bad("is Planned, so it can be neither Required nor have a Default")
+			}
+			continue
+		}
 		if f.Name == connectionsField {
 			bad("the name %q is reserved and would be silently stripped", connectionsField)
 		}

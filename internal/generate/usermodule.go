@@ -2,6 +2,7 @@ package generate
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"path"
@@ -37,11 +38,37 @@ func userModule(d parse.Definition) (kind.UserModule, bool) {
 	return u, ok
 }
 
+// RootModule is the generated file that calls every module, relative to the
+// managed directory.
+const RootModule = "terraform/main.tf.json"
+
+// CallsUserModule reports whether root, a RootModule that an earlier apply
+// published, calls the module of the user's in dir. A root that cannot be read as
+// one calls nothing.
+func CallsUserModule(root []byte, dir string) bool {
+	var doc struct {
+		Module map[string]struct {
+			Source string `json:"source"`
+		} `json:"module"`
+	}
+	if err := json.Unmarshal(root, &doc); err != nil {
+		return false
+	}
+	for _, call := range doc.Module {
+		if call.Source == userModuleSource(dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func userModuleSource(dir string) string { return rootToRepo + "/" + dir }
+
 // moduleSource is where the root finds d's module: vendored by rdk, or the user's
 // own directory.
 func moduleSource(d parse.Definition) string {
 	if u, ok := userModule(d); ok {
-		return rootToRepo + "/" + u.ModuleDir(d.Name)
+		return userModuleSource(u.ModuleDir(d.Name))
 	}
 	return "./modules/" + d.Kind
 }
@@ -52,6 +79,7 @@ func moduleSource(d parse.Definition) string {
 func rdkInput(name string) map[string]any {
 	return map[string]any{rawterraform.RdkInput: map[string]any{
 		"name":                     nameExpression(name, "name"),
+		"log_group_name":           nameExpression(name, "log_group_name"),
 		"environment":              "${var.environment.name}",
 		"environment_type":         "${var.environment.type}",
 		"role_path":                "${var.roles.path}",

@@ -108,7 +108,9 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 	names := make([]string, 0, len(fields)) // declaration order, as the kind lists them
 	for _, f := range fields {
 		byName[f.Name] = f
-		names = append(names, f.Name)
+		if !f.Planned {
+			names = append(names, f.Name)
+		}
 	}
 	// Sorted, not map order: with two unknown fields, Go's randomised map
 	// iteration would report a different one each run, so identical input
@@ -124,6 +126,9 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		if key == skip && skip != "" {
 			continue
 		}
+		if byName[key].Planned {
+			return nil, notSupportedYet(file, qualify(key), fmt.Sprintf("field %q", qualify(key)))
+		}
 		if _, ok := byName[key]; !ok {
 			return nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeUnknownField,
@@ -136,6 +141,9 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		attrs[key] = doc[key]
 	}
 	for _, f := range fields {
+		if f.Planned {
+			continue // absent, or refused above
+		}
 		if _, present := attrs[f.Name]; !present && f.Default != nil {
 			attrs[f.Name] = f.Default
 		}
@@ -240,6 +248,17 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		}
 	}
 	return attrs, nil
+}
+
+// notSupportedYet is the error for what is designed and not built.
+func notSupportedYet(file, field, what string) error {
+	return diag.New(diag.Diagnostic{
+		Code:    diag.CodeNotSupportedYet,
+		File:    file,
+		Field:   field,
+		Summary: what + " is not supported yet",
+		Hint:    "remove it; it is planned for a later version of rdk",
+	})
 }
 
 // hasRequired reports whether any of fields must be given.
@@ -458,6 +477,9 @@ func checkString(file string, f schema.Field, v any) error {
 			Summary: fmt.Sprintf("field %q must be a string, got %s", f.Name, yamlType(v)),
 			Hint:    "example: " + f.Example,
 		})
+	}
+	if slices.Contains(f.PlannedChoices, s) {
+		return notSupportedYet(file, f.Name, fmt.Sprintf("the value %q of field %q", s, f.Name))
 	}
 	if (f.Type == schema.StringType || f.Type == schema.IdentifierType) && len(f.Choices) > 0 && !slices.Contains(f.Choices, s) {
 		return diag.New(diag.Diagnostic{

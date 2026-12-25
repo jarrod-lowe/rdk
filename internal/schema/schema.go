@@ -113,6 +113,14 @@ type Field struct {
 	// rejects Choices on them.
 	Choices []string
 
+	// Planned marks a field that is designed and not built: giving it is a
+	// not-supported-yet error, whatever its value, and no message lists it. The
+	// author who read of it learns that they are early and not mistaken.
+	Planned bool
+
+	// PlannedChoices are values that Choices will have, refused in the same way.
+	PlannedChoices []string
+
 	// Default is the value used when the field is absent: nil means none. It
 	// must be a value the field would itself accept (for a StringType in
 	// Choices, a string). Parse applies it, so a kind receives the field

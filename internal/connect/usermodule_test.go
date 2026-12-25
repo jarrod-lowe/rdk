@@ -135,3 +135,18 @@ func TestUnknownTargetHintLeavesOutWhatTheConsumerCannotUse(t *testing.T) {
 		t.Errorf("diagnostics = %+v", ds)
 	}
 }
+
+// A source whose ARN names no account is held to the deployment's own, and the
+// graph says so.
+func TestAGrantSaysWhenTheSourcesAccountIsChecked(t *testing.T) {
+	for service, want := range map[string]bool{"s3.amazonaws.com": true, "s3.us-east-1.amazonaws.com": true, "events.amazonaws.com": false} {
+		g, ds := resolve([]parse.Definition{rawDef("cron", nil, []string{"rule_arn"}, invokeOf("report", map[string]any{"service": service})), plainDef("lambda", "report")}, kind.Lookup)
+		if len(ds) != 0 {
+			t.Fatal(ds)
+		}
+		n, _ := g.Node("cron")
+		if gr := n.Out[0].Grants; len(gr) != 1 || gr[0].ForAccount != want {
+			t.Errorf("%s: grants = %+v, want ForAccount %v", service, gr, want)
+		}
+	}
+}

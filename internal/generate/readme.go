@@ -70,7 +70,11 @@ func writeGrants(b *strings.Builder, l connect.Link) {
 		case g.Service:
 			// The expression without its braces reads as what it refers to.
 			source := strings.NewReplacer("${", "", "}", "").Replace(g.For)
-			b.WriteString(fmt.Sprintf("  - Permission, created by rdk: %s may %s, for %s\n", codeSpan(g.Holder), strings.Join(actions, ", "), codeSpan(source)))
+			account := ""
+			if g.ForAccount {
+				account = ", if this deployment's account owns it"
+			}
+			b.WriteString(fmt.Sprintf("  - Permission, created by rdk: %s may %s, for %s%s\n", codeSpan(g.Holder), strings.Join(actions, ", "), codeSpan(source), account))
 		case !g.ByRdk:
 			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s\n", strings.Join(actions, ", ")))
 		}
@@ -119,11 +123,23 @@ func userModulesSection(defs []parse.Definition) string {
 			b.WriteString("These modules are yours. rdk wrote each one's first files, when its directory did\n")
 			b.WriteString("not exist, and never changes, adds or deletes a file in it again. The generated\n")
 			b.WriteString("Terraform calls each with its inputs, one input for each connection, and `rdk`:\n")
-			b.WriteString("the name to use, the environment, and the path and permissions boundary of any\n")
+			b.WriteString("the names to use, the environment, and the path and permissions boundary of any\n")
 			b.WriteString("IAM role. rdk cannot see what a module creates.\n\n")
 			b.WriteString("The deployment role limits what a module can create: only what is named for this\n")
-			b.WriteString("project and environment, and tagged for them, in the services it covers. Each\n")
-			b.WriteString("deployment tells you what is refused; a plan does not.\n")
+			b.WriteString("project and environment, and tagged for them, and only these:\n\n")
+			b.WriteString("- Lambda functions, with their permissions and URLs\n")
+			b.WriteString("- CloudWatch log groups\n")
+			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
+			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
+			b.WriteString("It does not cover any other service yet, such as EventBridge, SQS, SNS, API\n")
+			b.WriteString("Gateway, DynamoDB and CloudWatch alarms, nor Lambda layers and event source\n")
+			b.WriteString("mappings, nor IAM policies that are not part of a role. A deployment that needs\n")
+			b.WriteString("one of those fails, and says what was refused; a plan does not.\n\n")
+			b.WriteString("A connection's `source` is the ARN of what calls the function, and the module\n")
+			b.WriteString("must make that in every environment. Without an ARN there, a service could call\n")
+			b.WriteString("the function for any account, so the deployment stops. To have the function\n")
+			b.WriteString("called only in production, turn the source off elsewhere, by its state. For a\n")
+			b.WriteString("bucket, leave out only the notification: the bucket is there anyway.\n")
 		}
 		description, _ := d.Attrs["description"].(string)
 		b.WriteString(fmt.Sprintf("\n### %s module\n\n- Directory: %s\n- Description: %s\n", d.Name, codeSpan(u.ModuleDir(d.Name)+"/"), escapeNewlines(escapeMarkdown(description))))

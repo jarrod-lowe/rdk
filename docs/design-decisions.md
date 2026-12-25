@@ -1525,7 +1525,8 @@ and what is not.
 
 - The declarations are the author's claims; see DD-5.
 - A module can create something in one environment only, which breaks DD-9 where rdk cannot
-  see it.
+  see it. If the thing calls a function, the deployment stops: a connection's source must be
+  an ARN that names an account, or the service could call the function for anyone.
 - What tags on SQS queues, EventBridge rules, HTTP APIs and event source mappings do for
   the deploy role is being tested. The answers may change parts 2 and 3.
 

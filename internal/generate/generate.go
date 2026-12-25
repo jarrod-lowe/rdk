@@ -57,7 +57,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/main.tf.json"), doc); err != nil {
+	if err := set.JSON(repofs.Managed(RootModule), doc); err != nil {
 		return nil, err
 	}
 

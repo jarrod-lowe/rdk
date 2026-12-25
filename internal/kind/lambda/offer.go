@@ -14,9 +14,13 @@ const (
 	outputARN  = "function_arn"
 	outputName = "function_name"
 
-	// s3Service needs the account beside the source: a bucket's ARN does not
-	// hold one, and anyone may take the name of a bucket that is deleted.
-	s3Service = "s3.amazonaws.com"
+	profilePoll = "poll"
+
+	// s3Services is how every principal of S3 starts: s3.amazonaws.com, a
+	// region's and China's. It needs the account beside the source, because a
+	// bucket's ARN does not hold one, and anyone may take the name of a bucket that
+	// is deleted. The permission's module refuses any other source with no account.
+	s3Services = "s3."
 )
 
 // Outputs lists what other definitions may refer to.
@@ -32,7 +36,7 @@ func (Kind) Offer() offer.Offer {
 		Description: "Being called by an AWS service, for a schedule, an API or a notification that a Terraform module creates; and the function's ARN and name.",
 		Requires:    []offer.Capability{offer.Service},
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType, Required: true, Choices: []string{profileInvoke},
+			{Name: "profile", Type: schema.StringType, Required: true, Choices: []string{profileInvoke}, PlannedChoices: []string{profilePoll},
 				Description: "invoke: an AWS service calls the function. rdk creates the permission for it.",
 				Example:     "invoke"},
 			{Name: "service", Type: schema.StringType, Required: true,
@@ -47,8 +51,11 @@ func (Kind) Offer() offer.Offer {
 				Example:     "rule_arn"},
 			{Name: "permission_first", Type: schema.BoolType, Default: true,
 				Description: "Whether the module gets the function's ARN only once the permission exists, so that nothing is refused at first. " +
-					"Set it to false if the source itself holds the function's ARN, as an alarm or a Cognito user pool does: waiting is then a cycle, which Terraform refuses.",
+					"Set it to false if the source is made from the function's ARN or name, as an alarm or a Cognito user pool is: waiting is then a cycle, which Terraform refuses.",
 				Example: "false"},
+			{Name: "access", Type: schema.StringType, Planned: true,
+				Description: "What the function may do with the module's own resources, as one of the module's `access` profiles.",
+				Example:     "consume"},
 		},
 	}
 }
@@ -75,7 +82,7 @@ func (Kind) Effects(_ string, _, settings map[string]any, _ []string, consumer [
 		output, suffix = source[:i], source[i:]
 	}
 	effects := []offer.Effect{offer.Permission(offer.ServicePermission{
-		Output: outputARN, Action: "lambda:InvokeFunction", Service: service, Source: offer.RefTo(output, suffix), SourceAccount: service == s3Service, First: first,
+		Output: outputARN, Action: "lambda:InvokeFunction", Service: service, Source: offer.RefTo(output, suffix), SourceAccount: strings.HasPrefix(service, s3Services), First: first,
 	})}
 	if offer.Has(consumer, offer.KeyValue) {
 		effects = append(effects,

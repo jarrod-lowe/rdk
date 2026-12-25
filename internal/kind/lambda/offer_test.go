@@ -28,6 +28,10 @@ func TestInvokeEffects(t *testing.T) {
 			offer.ServicePermission{Service: "logs.amazonaws.com", Source: offer.RefTo("log_group_arn", ":*"), First: true}},
 		"a bucket, whose ARN has no account": {invoke("s3.amazonaws.com", "bucket_arn", true),
 			offer.ServicePermission{Service: "s3.amazonaws.com", Source: offer.RefTo("bucket_arn", ""), SourceAccount: true, First: true}},
+		"a bucket, by the region's principal": {invoke("s3.ap-southeast-2.amazonaws.com", "bucket_arn", true),
+			offer.ServicePermission{Service: "s3.ap-southeast-2.amazonaws.com", Source: offer.RefTo("bucket_arn", ""), SourceAccount: true, First: true}},
+		"a bucket, in China": {invoke("s3.amazonaws.com.cn", "bucket_arn", true),
+			offer.ServicePermission{Service: "s3.amazonaws.com.cn", Source: offer.RefTo("bucket_arn", ""), SourceAccount: true, First: true}},
 		"an alarm, not waiting": {invoke("lambda.alarms.cloudwatch.amazonaws.com", "alarm_arn", false),
 			offer.ServicePermission{Service: "lambda.alarms.cloudwatch.amazonaws.com", Source: offer.RefTo("alarm_arn", "")}},
 	} {
@@ -114,7 +118,7 @@ func TestOfferHasOnlyInvoke(t *testing.T) {
 			t.Errorf("permission_first = %+v", f)
 		}
 	}
-	if want := []string{"profile", "service", "source", "permission_first"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"profile", "service", "source", "permission_first", "access"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("settings = %v, want %v", names, want)
 	}
 }

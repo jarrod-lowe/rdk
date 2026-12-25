@@ -183,6 +183,9 @@ func (a *app) applyCmd() *cobra.Command {
 			for _, o := range res.Outside {
 				a.log.Result(o)
 			}
+			for _, c := range res.Created {
+				a.log.Result(c)
+			}
 			d := res.Diagnostic()
 			if brokeLock {
 				d = withBrokeLockNotice(d, brokenLock)

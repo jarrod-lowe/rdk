@@ -295,6 +295,13 @@ func TestGolden(t *testing.T) {
 				t.Errorf("executable outside files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 
+			// A module of the user's must have the outputs its definition declares
+			// before rdk applies again, so the author writes them now.
+			if filled := filepath.Join(caseDir, "filled"); dirExists(filled) {
+				copyDir(t, filled, work)
+				gotSeeds = seedTree(t, work)
+			}
+
 			// Idempotence (DD-1): applying again must change nothing, seeds
 			// included.
 			if _, err := apply.Run(store, "golden"); err != nil {

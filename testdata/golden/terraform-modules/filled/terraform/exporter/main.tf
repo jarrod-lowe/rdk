@@ -40,3 +40,8 @@ resource "aws_iam_role_policy" "photos" {
   role   = aws_iam_role.this.name
   policy = data.aws_iam_policy_document.photos.json
 }
+
+resource "aws_cloudwatch_log_group" "this" {
+  name              = "${var.rdk.log_group_name}-runs"
+  retention_in_days = var.days
+}

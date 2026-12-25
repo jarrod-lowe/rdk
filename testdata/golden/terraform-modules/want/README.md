@@ -125,15 +125,19 @@ A bucket name ending `-{account}-{region}-an` is reserved by S3 for that account
 
 - dev
   - module: `demo-dev-exporter`
+  - log group: `/demo/dev/exporter`
 - stage
   - module: `demo-stage-exporter`
+  - log group: `/demo/stage/exporter`
 
 ### on-upload
 
 - dev
   - module: `demo-dev-on-upload`
+  - log group: `/demo/dev/on-upload`
 - stage
   - module: `demo-stage-on-upload`
+  - log group: `/demo/stage/on-upload`
 
 ### photos
 
@@ -387,18 +391,34 @@ terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 These modules are yours. rdk wrote each one's first files, when its directory did
 not exist, and never changes, adds or deletes a file in it again. The generated
 Terraform calls each with its inputs, one input for each connection, and `rdk`:
-the name to use, the environment, and the path and permissions boundary of any
+the names to use, the environment, and the path and permissions boundary of any
 IAM role. rdk cannot see what a module creates.
 
 The deployment role limits what a module can create: only what is named for this
-project and environment, and tagged for them, in the services it covers. Each
-deployment tells you what is refused; a plan does not.
+project and environment, and tagged for them, and only these:
+
+- Lambda functions, with their permissions and URLs
+- CloudWatch log groups
+- S3 buckets, with their settings, such as notifications
+- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary
+
+It does not cover any other service yet, such as EventBridge, SQS, SNS, API
+Gateway, DynamoDB and CloudWatch alarms, nor Lambda layers and event source
+mappings, nor IAM policies that are not part of a role. A deployment that needs
+one of those fails, and says what was refused; a plan does not.
+
+A connection's `source` is the ARN of what calls the function, and the module
+must make that in every environment. Without an ARN there, a service could call
+the function for any account, so the deployment stops. To have the function
+called only in production, turn the source off elsewhere, by its state. For a
+bucket, leave out only the notification: the bucket is there anyway.
 
 ### exporter module
 
 - Directory: `terraform/exporter/`
 - Description: A role that reads photos
 - Input `days`: `14`
+- Output `log_group`: Where the exporter writes
 - Output `role_arn`: The exporter's "role"
 
 ### on-upload module
@@ -431,7 +451,7 @@ Connects to:
 - thumbnailer (lambda)
   - Settings: `permission_first: true`, `profile: invoke`, `service: s3.amazonaws.com`, `source: source_arn`
   - Receives: `var.thumbnailer.function_arn`, `var.thumbnailer.function_name`
-  - Permission, created by rdk: `s3.amazonaws.com` may `lambda:InvokeFunction`, for `module.on-upload.source_arn`
+  - Permission, created by rdk: `s3.amazonaws.com` may `lambda:InvokeFunction`, for `module.on-upload.source_arn`, if this deployment's account owns it
 
 Uses values of:
 

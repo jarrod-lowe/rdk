@@ -164,8 +164,13 @@ func TestCheckReceived(t *testing.T) {
 
 func TestNameNeeds(t *testing.T) {
 	needs, err := New().NameNeeds(nil, naming.Environment{Name: "dev", Account: "workloads-dev", Region: "ap-southeast-2"})
-	if err != nil || len(needs) != 1 || needs[0].Input != "name" || needs[0].Shape.MaxLength != 64 {
-		t.Errorf("needs = %+v, %v", needs, err)
+	if err != nil || len(needs) != 2 || needs[0].Input != "name" || needs[0].Shape.MaxLength != 64 {
+		t.Fatalf("needs = %+v, %v", needs, err)
+	}
+	// In the same namespace as a function's log group, so two cannot be the same.
+	ns, err := naming.AWS("log-group", "workloads-dev", "ap-southeast-2")
+	if err != nil || needs[1].Input != "log_group_name" || needs[1].Namespace != ns || needs[1].Shape.Style != naming.Path {
+		t.Errorf("log group = %+v, %v", needs[1], err)
 	}
 }
 
@@ -235,5 +240,28 @@ func TestQuote(t *testing.T) {
 		if got := quote(in); got != want {
 			t.Errorf("quote(%q) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+// What the author must know of a trigger is where the source is written.
+func TestSkeletonExplainsATrigger(t *testing.T) {
+	a := attrs(nil, map[string]any{"rule_arn": map[string]any{"description": "The rule"}})
+	text := string(New().Skeleton("nightly.yaml", a, received(t, "report", functionEffects()...))["outputs.tf"])
+	for _, want := range []string{"every environment", "events.amazonaws.com", "report"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("outputs.tf does not say %q:\n%s", want, text)
+		}
+	}
+	if text := string(New().Skeleton("nightly.yaml", a, nil)["outputs.tf"]); strings.Contains(text, "every environment") {
+		t.Errorf("it explains a trigger that is not there:\n%s", text)
+	}
+}
+
+// A fraction is written as text, and the author chooses whether it is a number: a
+// version like 1.10 is not one.
+func TestSkeletonSaysHowAFractionBecomesANumber(t *testing.T) {
+	text := string(New().Skeleton("nightly.yaml", attrs(map[string]any{"ratio": value("0.25"), "name_like": value("x")}, nil), nil)["variables.tf"])
+	if !strings.Contains(text, "# To have a number, change the type to number") || strings.Count(text, "change the type") != 1 {
+		t.Errorf("variables.tf:\n%s", text)
 	}
 }

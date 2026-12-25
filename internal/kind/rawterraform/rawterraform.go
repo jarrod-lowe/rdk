@@ -73,7 +73,7 @@ func (Kind) Schema() schema.Kind {
 					Example:     "{ value: 14 }",
 					Fields: []schema.Field{
 						{Name: "value", Type: schema.ScalarType,
-							Description: "A string, a whole number, or true or false. It is the same in every environment; a module that must differ reads var.rdk.environment_type. Quote a number that starts with 0.",
+							Description: "A string, a whole number, or true or false. It is the same in every environment; a module that must differ reads var.rdk.environment_type. Quote a number that starts with 0, or that has a fraction, and give the variable the type number if it is one.",
 							Example:     "14"},
 						{Name: "ref", Type: schema.StringType,
 							Pattern:     `^[a-z]([a-z0-9-]*[a-z0-9])?\.[a-z][a-z0-9_]*$`,
@@ -93,6 +93,12 @@ func (Kind) Schema() schema.Kind {
 							Description: "What the output holds; rdk cannot work it out.",
 							Example:     "ARN of the schedule's rule"},
 					}}},
+			{Name: "access", Type: schema.MapType, Planned: true,
+				Description: "What others may do to what the module makes, as named profiles that their connections ask for.",
+				Example:     "{ consume: { description: Take jobs from the queue } }"},
+			{Name: "permissions", Type: schema.ListType, Planned: true,
+				Description: "What the deployment needs beyond what rdk's roles allow.",
+				Example:     "[sqs]"},
 		},
 	}
 }
@@ -149,23 +155,31 @@ func reserved(name string) string {
 	return ""
 }
 
-// NameInputs lists the names NameNeeds asks for. The name is not an input of its
-// own: it is in the `rdk` input, which the spine builds.
-func (Kind) NameInputs() []string { return []string{"name"} }
+// NameInputs lists the names NameNeeds asks for. They are not inputs of their
+// own: they are in the `rdk` input, which the spine builds.
+func (Kind) NameInputs() []string { return []string{"log_group_name", "name"} }
 
 // maxName is what the module may use as it is for most services: a function's, a
 // role's and a queue's limits are 64 or more.
 const maxName = 64
 
-// NameNeeds is the one name the module is given. What the module creates with it
-// is unknown, so it need only differ from the other raw modules' names.
+// NameNeeds is the names the module is given: one for most things, and one for a
+// log group, which is a path and so cannot be made from the first. What the module
+// creates with the first is unknown, so it need only differ from the other raw
+// modules' names. The second shares the namespace of the functions' log groups.
 func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
 	ns, err := naming.AWS("terraform-module", env.Account, env.Region)
 	if err != nil {
 		return nil, err
 	}
-	return []naming.Need{{Input: "name", Label: "module", Namespace: ns,
-		Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: maxName}}}, nil
+	logs, err := naming.AWS("log-group", env.Account, env.Region)
+	if err != nil {
+		return nil, err
+	}
+	return []naming.Need{
+		{Input: "name", Label: "module", Namespace: ns, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: maxName}},
+		{Input: "log_group_name", Label: "log group", Namespace: logs, Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}},
+	}, nil
 }
 
 // ModuleDir is where a definition's module is, relative to the repository's

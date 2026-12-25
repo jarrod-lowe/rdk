@@ -143,7 +143,7 @@ func parseScalar(file string, f schema.Field, v any) (any, error) {
 	}
 	hint := "example: " + f.Example
 	if _, fraction := v.(float64); fraction {
-		hint = "write a number with a fraction in quotes; Terraform converts it for a variable of type number"
+		hint = "write a number with a fraction in quotes, and give the module's variable the type number: Terraform then converts it"
 	}
 	return nil, diag.New(diag.Diagnostic{
 		Code:    diag.CodeFieldNotScalar,
