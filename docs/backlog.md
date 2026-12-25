@@ -45,9 +45,11 @@ project's names and tags. It costs policy size, a provider upgrade can need a ne
 and break a deploy, and each first use of a kind would need another bootstrap. The part
 most worth having is a repository with no buckets losing `s3:*`.
 
-There is more to gain in reading. `ReadOnlyAccess` includes `sqs:Receive*`, so both roles can
-take messages from any queue in the account, which hides them from their consumer for a while
-(measured, 2026-12-25). Denying that needs no list of kinds, and could be done first.
+There is more to gain in reading: `ReadOnlyAccess` reads every bucket's objects and every queue's
+settings. (Taking messages from queues is refused already, DD-24.) It also allows a few actions
+that do more than read. `ec2messages:GetMessages`, with which the SSM agent collects an instance's
+messages, may take work as `sqs:ReceiveMessage` does; that was not established, so it is not
+refused. `logs:StopQuery` can stop another person's query.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
@@ -176,6 +178,8 @@ profiles. The `config` file has none.
 - What to draw for a reference with no connection, and for a raw module's inside, which
   rdk cannot see.
 - One diagram, or several, once there are many resources.
+- How to say a condition in words. `StringEquals aws:RequestedRegion = ap-southeast-2` can be shown
+  as it is; a sentence for the common ones would read better.
 
 ## IAM unit tests
 
@@ -195,6 +199,12 @@ simulator, as can a read-only administrator profile. It applies a boundary, atta
 supplied, and agreed with AWS wherever both were tried. It does not find a resource's tags, so
 a test must supply them, and nearly everything rdk allows depends on tags. A service's call,
 such as EventBridge invoking a function, has to be tested in another way.
+
+**Conditions.** `permissions` and `access` are IAM statements that may have any condition. The
+simulator must be given a value for each key in one, or it answers "refused" for the wrong
+reason. So a test takes the keys from the graph, tries each met, not met and missing, and says
+"not tested" where it cannot make a value. rdk's own evaluator knows a few operators only, and
+would need them all.
 
 **Open questions.**
 

@@ -1117,6 +1117,8 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 			want: []string{"::error::" + old + "2, and this repository needs 3: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
 		{name: "missing is 1, plan", job: "plan", change: missing, hash: "deadbeef", want: []string{"::warning::" + old + "1, and"}, not: []string{"::error::"}},
 		{name: "missing is 1, apply", job: "apply", change: missing, hash: "deadbeef", code: 1, want: []string{"::error::" + old + "1, and"}},
+		{name: "same version, other template, plan", job: "plan", change: version("3"), hash: "deadbeef",
+			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
 		{name: "same version, other template, apply", job: "apply", change: version("3"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
 		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 3; nothing to do"}, not: []string{"::error::", "::warning::"}},

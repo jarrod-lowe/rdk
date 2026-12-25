@@ -639,6 +639,7 @@ func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`", "do no more than the boundary allows",
+		"Neither role can take messages from an SQS queue",
 		"not a complete wall", "`DELETE_FAILED`", "`terraform destroy`", "`go run ./rdk-managed/build`", "To recover, build the Lambdas",
 		"`rdk:project` = `acme`", "`acme-<environment>-*`", "`/acme/<environment>/*`", "`RolesVersion`",
 	} {

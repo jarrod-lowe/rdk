@@ -35,13 +35,14 @@ var applyRole = []string{
 	"buckets named and tagged for this project and environment, and the IAM roles",
 	"in its path that have its tags and permissions boundary. It can change",
 	"nothing else: a hook that writes, say, an SSM parameter gets AccessDenied.",
+	"Nor can it receive messages from an SQS queue.",
 }
 
 var hookSpecs = []hookSpec{
 	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", nil},
 	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", nil},
 	{"pre-plan", "in each environment's plan job, after the bootstrap check and before terraform plans", "plan (pull requests)",
-		[]string{"the plan role: read-only (ReadOnlyAccess)."}},
+		[]string{"the plan role: read-only (ReadOnlyAccess). It cannot receive messages from", "an SQS queue."}},
 	{"pre-apply", "in each environment's apply job, after the bootstrap check and before terraform applies", "apply (merges to main)",
 		applyRole},
 	{"post-apply", "in each environment's apply job, after terraform has applied successfully", "apply (merges to main)",

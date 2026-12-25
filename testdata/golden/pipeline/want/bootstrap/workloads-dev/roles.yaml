@@ -58,7 +58,9 @@ Parameters:
 Resources:
   # Assumed by pull-request workflows. It can read the account (as terraform
   # plan needs) and its environment's state file. It writes nothing: plans run
-  # with -lock=false, so they do not take the state's lock.
+  # with -lock=false, so they do not take the state's lock. Nor can it take
+  # messages from queues, which ReadOnlyAccess allows: a message that is received
+  # is hidden from its consumer.
   PlanRole:
     Type: AWS::IAM::Role
     Properties:
@@ -96,6 +98,14 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
+        - PolicyName: guard-rdk
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Never
+                Effect: Deny
+                Action: sqs:ReceiveMessage
+                Resource: "*"
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -279,12 +289,15 @@ Resources:
               # boundary is set when it is created, and nothing needs to set it again,
               # even to the right one. And the provider falls back to PutBucketTagging,
               # an older call, when s3:TagResource is refused: IAM cannot see its tags.
+              # ReadOnlyAccess allows receiving messages, which hides them from their
+              # consumer. Terraform never does, and a function uses its own role.
               - Sid: Never
                 Effect: Deny
                 Action:
                   - iam:*OpenIDConnectProvider*
                   - iam:*PermissionsBoundary
                   - s3:PutBucketTagging
+                  - sqs:ReceiveMessage
                 Resource: "*"
               # The tags, in every action whose service shows them to IAM (aws:RequestTag,
               # and aws:TagKeys for removal). Not all do, so check each new kind's. A tag
@@ -417,4 +430,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "76723cce3c01e94bdcab45cf0b0479b4d0e5bbfaa415093e6c42fc83ca66ec0a"
+    Value: "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
