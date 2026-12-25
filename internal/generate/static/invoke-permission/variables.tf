@@ -1,0 +1,25 @@
+variable "consumer" {
+  type        = string
+  description = "The definition that makes the connection; the statement is named for it."
+}
+
+variable "function_arn" {
+  type        = string
+  description = "ARN of the function that the service may call."
+}
+
+variable "service" {
+  type        = string
+  description = "The AWS service's principal."
+}
+
+variable "source_arn" {
+  type        = string
+  description = "ARN of what the service may call the function for."
+}
+
+variable "source_account" {
+  type        = string
+  default     = null
+  description = "Account that must own the source, for a source whose ARN does not name one."
+}

@@ -1,0 +1,22 @@
+# This module is yours. rdk wrote these files once, because terraform/on-upload/
+# did not exist, and never changes them again. rdk-managed/terraform calls the
+# module, with what rdk/on-upload.yaml says: when you add an input or a
+# connection there, add its variable here.
+#
+# The deploy role may create only what has this environment's names and tags:
+#
+# - Name everything var.rdk.name, or that with a suffix: "${var.rdk.name}-failed".
+# - The provider adds the tags. Do not set a tag that starts with rdk:, and do not
+#   add a provider block, which would lose them.
+# - Give every IAM role path = var.rdk.role_path and
+#   permissions_boundary = var.rdk.permissions_boundary_arn.
+#
+# Only the AWS provider can be used, at the version rdk pins. The bootstrap README
+# in rdk-managed/ says what the deploy role may do.
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+kind: terraform
+name: exporter
+description: A role that reads photos
+inputs:
+  days: { value: 14 }
+  upload_source: { ref: on-upload.source_arn }
+outputs:
+  role_arn: { description: "The exporter's \"role\"" }
+connections:
+  photos: [{ profile: read-only }]

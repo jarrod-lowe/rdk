@@ -189,12 +189,12 @@ func TestRunPublishesNothingOnConnectionErrors(t *testing.T) {
 
 func TestRunReportsEveryConnectionError(t *testing.T) {
 	m := repoOf(t, map[string]string{
-		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n  other: [{}]\n"),
-		"rdk/other.yaml":       lambdaYAMLNamed("other"),
+		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n  dev: [{}]\n"),
+		"rdk/dev.yaml":         devYAML,
 		"go.mod":               goModText,
 	})
 	_, err := Run(m, "v")
-	wantCodes(t, err, diag.CodeConnectionTargetUnknown, diag.CodeConnectionTargetNoOffer)
+	wantCodes(t, err, diag.CodeConnectionTargetNoOffer, diag.CodeConnectionTargetUnknown)
 }
 
 func lambdaYAMLNamed(name string) string {
@@ -216,7 +216,7 @@ func TestRunRejectsAConnectionToALambda(t *testing.T) {
 		"go.mod":               goModText,
 	})
 	_, err := Run(m, "v")
-	wantCodes(t, err, diag.CodeConnectionTargetNoOffer)
+	wantCodes(t, err, diag.CodeConnectionCapabilityMissing)
 }
 
 // A join of connection errors must keep every diagnostic when the interrupted

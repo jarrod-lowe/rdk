@@ -1,0 +1,42 @@
+# This module is yours. rdk wrote these files once, because terraform/exporter/
+# did not exist, and never changes them again. rdk-managed/terraform calls the
+# module, with what rdk/exporter.yaml says: when you add an input or a
+# connection there, add its variable here.
+#
+# The deploy role may create only what has this environment's names and tags:
+#
+# - Name everything var.rdk.name, or that with a suffix: "${var.rdk.name}-failed".
+# - The provider adds the tags. Do not set a tag that starts with rdk:, and do not
+#   add a provider block, which would lose them.
+# - Give every IAM role path = var.rdk.role_path and
+#   permissions_boundary = var.rdk.permissions_boundary_arn.
+#
+# Only the AWS provider can be used, at the version rdk pins. The bootstrap README
+# in rdk-managed/ says what the deploy role may do.
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+  }
+}
+
+# What the connection to photos allows, for a role in this module. Remove these
+# lines if the module has no role.
+#
+# data "aws_iam_policy_document" "photos" {
+#   dynamic "statement" {
+#     for_each = var.photos.policy_statements
+#     content {
+#       effect    = statement.value.effect
+#       actions   = statement.value.actions
+#       resources = statement.value.resources
+#     }
+#   }
+# }
+#
+# resource "aws_iam_role_policy" "photos" {
+#   name   = "photos"
+#   role   = aws_iam_role.this.name
+#   policy = data.aws_iam_policy_document.photos.json
+# }

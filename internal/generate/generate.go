@@ -49,7 +49,7 @@ type Context = emit.Context
 func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	envs := environmentsOf(defs)
 	set := repofs.NewFileSet()
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+bootstrapSection(envs)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+bootstrapSection(envs)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs)+deploySection(envs)+userModulesSection(defs)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -129,6 +129,10 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if err := vendorModule(d.Kind, r.ModuleFS(), set); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := addUserModules(defs, graph, set); err != nil {
+		return nil, err
 	}
 
 	// Code generation runs in definition order (parse sorts by file name), but
@@ -240,6 +244,16 @@ func resource(d parse.Definition) (r kind.Resource, ok bool, err error) {
 	}
 	r, ok = k.(kind.Resource)
 	return r, ok, nil
+}
+
+// module resolves d to its Module kind, as resource does.
+func module(d parse.Definition) (m kind.Module, ok bool, err error) {
+	k, found := kind.Lookup(d.Kind)
+	if !found {
+		return nil, false, fmt.Errorf("%s: unknown kind %q", d.File, d.Kind)
+	}
+	m, ok = k.(kind.Module)
+	return m, ok, nil
 }
 
 // vendorModule copies a resource kind's embedded module (fsys, rooted at the

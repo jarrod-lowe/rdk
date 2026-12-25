@@ -72,6 +72,13 @@ func lambdaYAML(name string, conns string) string {
 	return y
 }
 
+const rawInvokes = "outputs:\n  rule_arn: { description: The rule }\n" +
+	"connections:\n  ingest: [{ profile: invoke, service: events.amazonaws.com, source: rule_arn }]\n  photos: [{ profile: read-only }]\n"
+
+func rawYAML(name, rest string) string {
+	return fmt.Sprintf("kind: terraform\nname: %s\ndescription: Test module %s\n", name, name) + rest
+}
+
 func camel(s string) string {
 	var b strings.Builder
 	for _, p := range strings.Split(s, "-") {
@@ -306,9 +313,16 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	// A third environment in another account, so bootstrap has two
 	// directories, and each deployment two regions, to keep in order.
 	files["prod.yaml"] = envYAML("prod", "production", "workloads-prod")
+	// Two modules of the user's that use each other's outputs, both starting one
+	// function.
+	files["raw-a.yaml"] = rawYAML("raw-a", "inputs:\n  other: { ref: raw-b.rule_arn }\n  bucket: { ref: uploads.name }\n  days: { value: 14 }\n"+rawInvokes)
+	files["raw-b.yaml"] = rawYAML("raw-b", "inputs:\n  other: { ref: raw-a.rule_arn }\n"+rawInvokes)
 	defs := parseSet(t, files)
 
 	want := assertOrderIndependent(t, defs, true)
+	if main := want.files["rdk-managed/terraform/main.tf.json"]; !strings.Contains(main, "rdk_invoke_raw-a_ingest") || !strings.Contains(main, "rdk_invoke_raw-b_ingest") || want.files["terraform/raw-a/main.tf"] == "" {
+		t.Error("the modules of the user's are not in the result")
+	}
 	// Two environments, and names asked for in both.
 	if len(want.names) == 0 || len(want.nameDiags) != 0 {
 		t.Fatalf("names %d, naming diagnostics %q", len(want.names), want.nameDiags)
@@ -383,23 +397,27 @@ func TestConnectionErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 		"aws-lambda-x.yaml": bucketYAML("aws-lambda-x"), // its key is reserved by Lambda
 		"target-fn.yaml":    lambdaYAML("target-fn", ""),
 		"a-unknown.yaml":    lambdaYAML("a-unknown", "  phtos: [{}]\n  nowhere-at-all: [{}]\n"),
-		"b-nooffer.yaml":    lambdaYAML("b-nooffer", "  target-fn: [{}]\n"),
+		"b-nooffer.yaml":    lambdaYAML("b-nooffer", "  dev: [{}]\n  target-fn: [{}]\n"),
 		"c-badsetting.yaml": lambdaYAML("c-badsetting", "  photos: [{ profile: sideways }]\n"),
 		"d-badkey.yaml":     lambdaYAML("d-badkey", "  aws-lambda-x: [{}]\n"),
 		"e-mixed.yaml":      lambdaYAML("e-mixed", "  photos: [{ profile: nonsense }]\n  aws-lambda-x: [{}]\n  gone: [{}]\n"),
 		"z-fine.yaml":       lambdaYAML("z-fine", "  photos: [{}]\n"),
+		"dev.yaml":          envYAML("dev", "development", "workloads-dev"),
+		"raw-bad.yaml": rawYAML("raw-bad", "inputs:\n  a: { ref: gone.x }\n  b: { ref: raw-bad.x }\n  c: { ref: photos.url }\n  photos: { value: 1 }\n"+
+			"connections:\n  photos: [{}]\n  target-fn: [{ profile: invoke, service: events.amazonaws.com, source: rule_arn }]\n"),
 	}
 	defs := parseSet(t, files)
 	want := assertOrderIndependent(t, defs, false)
 
 	joined := strings.Join(want.diagnostics, "\n")
-	for _, code := range []string{diag.CodeConnectionTargetUnknown, diag.CodeConnectionTargetNoOffer, diag.CodeConnectionBadKey} {
+	for _, code := range []string{diag.CodeConnectionTargetUnknown, diag.CodeConnectionTargetNoOffer, diag.CodeConnectionBadKey, diag.CodeConnectionCapabilityMissing,
+		diag.CodeReferenceResourceUnknown, diag.CodeReferenceSelf, diag.CodeReferenceOutputUnknown, diag.CodeInputNameClash} {
 		if !strings.Contains(joined, "code="+code) {
 			t.Errorf("the error set produces no %s diagnostic:\n%s", code, joined)
 		}
 	}
-	if len(want.diagnostics) < 7 {
-		t.Errorf("only %d diagnostics, want at least 7:\n%s", len(want.diagnostics), joined)
+	if len(want.diagnostics) < 13 {
+		t.Errorf("only %d diagnostics, want at least 13:\n%s", len(want.diagnostics), joined)
 	}
 }
 

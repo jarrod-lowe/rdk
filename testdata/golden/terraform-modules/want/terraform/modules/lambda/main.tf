@@ -1,0 +1,139 @@
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+  }
+}
+
+data "aws_region" "current" {}
+data "aws_partition" "current" {}
+data "aws_caller_identity" "current" {}
+
+locals {
+  # The ADOT collector layer is published per region by AWS (account
+  # 901920570463). Version 0-156-0, layer revision 4, was confirmed against the
+  # sandbox account; bump both here, in one place.
+  #
+  # Stated limit: the layer account publishes in commercial regions only, so
+  # the default layer ARN keeps the literal "aws" partition. The managed policy
+  # ARNs below do follow the partition.
+  adot_layer_arn = coalesce(
+    var.adot_layer_arn,
+    "arn:aws:lambda:${data.aws_region.current.region}:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4",
+  )
+}
+
+resource "aws_cloudwatch_log_group" "this" {
+  name              = var.log_group_name
+  retention_in_days = 30
+}
+
+# A policy document rather than an encoded literal: the data source checks the
+# policy's shape at plan time and normalises the JSON, so it never shows a
+# spurious diff.
+data "aws_iam_policy_document" "assume_role" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+# The apply role may create a role only in this path and with this boundary. The
+# boundary is the most the role may do, whatever is attached to it: a new kind of
+# access needs adding there (the roles stack) as well as here.
+resource "aws_iam_role" "this" {
+  name                 = var.role_name
+  path                 = var.role_path
+  permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+}
+
+# This policy also allows logs:CreateLogGroup, on every group. The boundary does
+# not, so the function cannot create its log group again after it is destroyed.
+resource "aws_iam_role_policy_attachment" "basic_execution" {
+  role       = aws_iam_role.this.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy_attachment" "xray" {
+  role       = aws_iam_role.this.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
+}
+
+# Access granted by connections to other resources. Built with a policy
+# document for the same reason as assume_role, and created only when there is
+# something to grant, because an IAM policy cannot have no statements.
+data "aws_iam_policy_document" "connections" {
+  dynamic "statement" {
+    for_each = var.policy_statements
+    content {
+      effect    = statement.value.effect
+      actions   = statement.value.actions
+      resources = statement.value.resources
+    }
+  }
+}
+
+# Stated limit: IAM is eventually consistent, so for a few seconds after this
+# policy is created the function may still see AccessDenied, even though
+# depends_on makes the function wait for the policy resource. Callers that
+# invoke straight after the first apply should retry.
+resource "aws_iam_role_policy" "connections" {
+  count  = length(var.policy_statements) > 0 ? 1 : 0
+  name   = "connections"
+  role   = aws_iam_role.this.name
+  policy = data.aws_iam_policy_document.connections.json
+}
+
+resource "aws_lambda_function" "this" {
+  function_name = var.name
+  description   = var.description
+  role          = aws_iam_role.this.arn
+
+  runtime       = "provided.al2023"
+  architectures = ["arm64"]
+  handler       = "bootstrap"
+
+  filename         = var.zip_path
+  source_code_hash = filebase64sha256(var.zip_path)
+
+  memory_size = var.memory_mb
+  timeout     = var.timeout_seconds
+  layers      = [local.adot_layer_arn]
+
+  # Declares the link to the explicit log group; depends_on only orders creation.
+  logging_config {
+    log_group = aws_cloudwatch_log_group.this.name
+    # Required alongside log_group. JSON because the bootstrap logs with slog's
+    # JSON handler, so Lambda passes those lines through as structured logs.
+    log_format = "JSON"
+  }
+
+  tracing_config {
+    mode = "Active"
+  }
+
+  # Only when there are connection values: an empty environment block would
+  # show as a perpetual diff.
+  dynamic "environment" {
+    for_each = length(var.connection_values) > 0 ? [var.connection_values] : []
+    content {
+      variables = environment.value
+    }
+  }
+
+  # The log group must exist first, or Lambda creates its own unmanaged one
+  # (without our retention) on first invocation.
+  depends_on = [
+    aws_cloudwatch_log_group.this,
+    aws_iam_role_policy_attachment.basic_execution,
+    aws_iam_role_policy_attachment.xray,
+    # So the first invocation already has the access its connections grant.
+    aws_iam_role_policy.connections,
+  ]
+}

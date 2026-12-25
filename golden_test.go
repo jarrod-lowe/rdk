@@ -429,6 +429,16 @@ func TestTerraformValidate(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(tfDir, "main.tf.json")); err != nil {
 				t.Fatalf("no terraform generated: %v", err)
 			}
+			// A module of the user's has its outputs commented out until its
+			// author writes them, so filled/ is what an author would write, over
+			// the skeleton: the skeleton's variables must fit the call as they are.
+			if filled := filepath.Join("testdata", "golden", c.Name(), "filled"); dirExists(filled) {
+				copyDir(t, filled, work)
+				cmd := exec.Command(tf, "fmt", "-check", "-diff", "-recursive", filepath.Join(work, "terraform"))
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Errorf("the skeleton is not formatted: %v\n%s", err, out)
+				}
+			}
 			// Finding (terraform 1.x, checked by hand): validate does not need
 			// the zip. filebase64sha256(var.zip_path) is not evaluated at
 			// validate time, so no placeholder is written; plan and apply do
@@ -442,6 +452,11 @@ func TestTerraformValidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func dirExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
 }
 
 // TestTerraformRefusesAMissingOrMalformedDeployment proves the account guard

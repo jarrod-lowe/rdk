@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	pathpkg "path"
 	"slices"
 	"strings"
@@ -170,6 +171,11 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	all := append(append(slices.Clone(nds), cds...), dds...)
 	// Clashes that only a deployment's real account numbers and regions show.
 	all = append(all, NameClashes(defs, deps, policy)...)
+	mds, err := checkUserModules(store, defs)
+	if err != nil {
+		return Result{}, err
+	}
+	all = append(all, mds...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
 	})
@@ -292,6 +298,9 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 				d.Hint = "remove " + repofs.ScratchDir + ", then re-run"
 			case errors.Is(err, repofs.ErrSeedTarget):
 				d.Code = diag.CodeSeedNotAFile
+				if slices.Contains(slices.Collect(maps.Values(userModuleDirs(defs))), seedPath) {
+					d.Code = diag.CodeModuleDirUnusable // it appeared since checkUserModules looked
+				}
 				d.Hint = "remove or rename it, then re-run; " + ManagedDir + "/ was not changed"
 			default:
 				d.Code = diag.CodeSeedFailed
@@ -430,6 +439,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// the lock already exist by now, so a new lambda's directory is never
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
+	warnings = append(warnings, orphanedModules(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices()}, nil
 }
 
