@@ -45,6 +45,10 @@ project's names and tags. It costs policy size, a provider upgrade can need a ne
 and break a deploy, and each first use of a kind would need another bootstrap. The part
 most worth having is a repository with no buckets losing `s3:*`.
 
+There is more to gain in reading. `ReadOnlyAccess` includes `sqs:Receive*`, so both roles can
+take messages from any queue in the account, which hides them from their consumer for a while
+(measured, 2026-12-25). Denying that needs no list of kinds, and could be done first.
+
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
 could need;
@@ -184,8 +188,13 @@ allowed, and nothing beyond it. A place for the user's own assertions, above all
 be refused. The plan role, if a service needs more than `ReadOnlyAccess`. The comparison
 of ways to decide is in `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, "Tests of IAM":
 Access Analyzer's custom checks suit "nothing beyond this" and cost $0.0020 each; the policy
-simulator suits "this call is allowed", boundary included, but cannot have an AWS service as the
-caller; rdk's own evaluator, in its test suite today, is free and offline but is only a model.
+simulator suits "this call is allowed", but cannot have an AWS service as the caller; rdk's own evaluator, in its test suite today, is free and offline but is only a model.
+
+**What the Sandbox tests showed (2026-12-25).** The plan and apply roles can call the policy
+simulator, as can a read-only administrator profile. It applies a boundary, attached or
+supplied, and agreed with AWS wherever both were tried. It does not find a resource's tags, so
+a test must supply them, and nearly everything rdk allows depends on tags. A service's call,
+such as EventBridge invoking a function, has to be tested in another way.
 
 **Open questions.**
 

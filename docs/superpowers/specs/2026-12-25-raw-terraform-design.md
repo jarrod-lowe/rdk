@@ -1,9 +1,10 @@
 # Raw Terraform (`kind: terraform`)
 
-**Status:** agreed (2026-12-25), except what the Sandbox tests may still change:
-questions 1 to 5 of the test plan, for pull requests 2 and 3. The user's decisions are
-at the end, and recorded as DD-23. Pull request 1 is built, and not yet tested in AWS;
-see *What pull request 1 has*.
+**Status:** agreed (2026-12-25), except one open decision: whether a module may make a
+stage of an HTTP API (*Still to decide*). The user's decisions are at the end, and
+recorded as DD-23. The permissions for pull requests 2 and 3 were tried in the Sandbox
+account; see *What the Sandbox tests found*. Pull request 1 is built; see *What pull
+request 1 has*.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -51,8 +52,7 @@ differ between repositories.
 | An undeclared variable or a missing directory stops the run | `init` fails, naming the module |
 | Which condition keys AWS actions support | the service authorization reference |
 
-What only AWS can settle is under *Test plan*. Two of those answers could change
-the HTTP API example.
+What only AWS could settle is under *What the Sandbox tests found*.
 
 ## 1. The definition
 
@@ -425,6 +425,13 @@ the safe form, and the unsafe form has to say why.
   a wildcard service. These could undo the limits.
 - `names` or `ids` that are missing. An `ids` entry of `*` needs `without_tags`.
 
+### Names that fit, without the tags
+
+`events:PutRule` creates or overwrites. Its tags are those of the request, so it
+**overwrites an existing rule that has no tags, if its name fits** (measured). Another
+owner's rule named `acme-dev-...` could be lost that way. The names limit this to what
+starts with the project's and environment's, and no condition in this form prevents it.
+
 ### Services that cannot be limited
 
 Some actions support neither names nor tags. An entry for one uses
@@ -445,8 +452,11 @@ The denials still hold.
 A queue or stream feeds a Lambda through an event source mapping. Creating one has
 no resource in IAM, but does have the condition `lambda:FunctionArn`. rdk's
 own statements can therefore hold it to the project's functions, which the
-`permissions` form cannot express. These are worth building in, because every queue
-and stream needs them:
+`permissions` form cannot express. **It needs both tags as well**, because names overlap:
+`acme-dev-*` also fits the functions of a project `acme-dev`. With them, another
+project's mapping cannot be changed or deleted. Creating one on such an overlapping
+function probably stays possible, since the new mapping carries this project's tags. These
+are worth building in, because every queue and stream needs them:
 
 ```json
 [
@@ -458,6 +468,10 @@ and stream needs them:
     "Condition": {
       "ArnLike": {
         "lambda:FunctionArn": "arn:aws:lambda:ap-southeast-2:111122223333:function:acme-dev-*"
+      },
+      "StringEquals": {
+        "aws:ResourceTag/rdk:project": "acme",
+        "aws:ResourceTag/rdk:environment": "dev"
       }
     }
   },
@@ -499,8 +513,9 @@ still one template for all environments. That follows from rule 4.
 
 **Why a separate policy.** The apply role's inline policies allow 10,240
 characters and use 3,600 to 5,900. A managed policy has its own 6,144. A
-statement measures 206 to 283 characters, and the event source pair 590 to 667, so
-about 19 entries of the longest kind fit. rdk counts, at the longest possible names, and
+statement measures 206 to 283 characters, and the event source pair 590 to 667 before the
+two tags were added to its first statement, which cost about 100 more. So about 19 entries
+of the longest kind fit; measure again when it is built. rdk counts, at the longest possible names, and
 refuses a policy that is too long. More policies can be attached later.
 
 ### What the boundary must allow
@@ -574,11 +589,22 @@ That gives an order for changes:
 |---|---|
 | Add a permission | open the pull request, run `bootstrap.sh` from it, merge |
 | Remove a permission | merge and let the apply destroy the resources, then run `bootstrap.sh` |
+| Remove an `access` profile | the same, and **never the bootstrap first**: see below |
 | Swap one for another | do it as an addition, then a removal: two changes |
 
 The last is awkward. In one change, bootstrapping first removes the permission to
 destroy the old resource. The apply then fails part way, and restoring the old
 entry fixes it. The bootstrap script says when it is about to remove an addition.
+
+**Removing an `access` profile from the boundary too early fails in silence.** When it was
+tried, the function stopped receiving messages after about four minutes, and the event
+source mapping still said `Enabled`. No deployment fails and nothing reports it; messages
+wait in the queue until they expire. So `bootstrap.sh` must name the functions that
+lose access, and ask, before it removes a profile. The README must give the order.
+
+**After a bootstrap, wait a few minutes.** A changed policy took two to three minutes to
+have its effect at API Gateway. An apply straight after may be refused once; a re-run
+continues from where it stopped. The script should say so when it finishes.
 
 ### When the declaration is too narrow
 
@@ -681,7 +707,10 @@ with a definition called `jobs-failed`.
 S3 ignores a bucket's tags in permission checks until that is turned on
 (`aws_s3_bucket_abac`), and the deploy role may change only what is tagged. A
 notification that a raw module adds could run before, or be removed after it is turned
-off, and be refused at random. So each output of the bucket's module waits for it. This
+off. In the Sandbox, 2 of 4 replacements of a bucket were refused that way, and running
+again did not help. So each output of the bucket's module waits for that setting and for the
+public access block; with both, 12 of 12 succeeded. The recovery for a bucket that is
+stuck is in `docs/errors.md`, under `AccessDenied`. This
 changes the vendored `s3-bucket/outputs.tf` of every project with a bucket, and no
 resource: a test plans a deployed bucket, with a policy made from its ARN, and expects
 nothing to change. The Lambda's outputs need nothing: a function has its tags from the
@@ -837,26 +866,52 @@ output "execution_arn" { value = aws_apigatewayv2_api.this.execution_arn }
 part: it means "any stage, any method", and the author has to know that. It was the same
 in Terraform. That the public can call this API is still only in the description.
 
-**Extra permissions:** `apigateway:*` on `arn:aws:apigateway:*:*:/apis`, `/apis/*`
-and `/tags/*`, with both tags. The boundary does not change.
+**Extra permissions:** `apigateway:*` on `arn:aws:apigateway:*:*:/apis` and `/apis/*`, with
+both tags, and on `/tags/*` **without any condition**. With one there, any later change
+of a tag on the project's own API is refused. Taking over another API by giving it the
+project's tags was still refused without it. rdk should add this statement itself for an
+entry with `/tags/*`, and not ask for a `without_tags` reason, as it opens nothing that was
+found. The boundary does not change.
 
 **This is the awkward one.** AWS chooses an API's id, so names cannot limit it and
-only tags can. A route and an integration cannot have tags. AWS documents that
-child resources take on their API's tags for REST APIs, and does not say so for
-HTTP APIs. If they do not, the example needs a second entry:
+only tags can. Routes, integrations, authorizers and deployments cannot have tags, but
+do count their API's (measured; AWS documents it only for REST APIs). So they need no
+`without_tags` entry.
 
-```yaml
-  - actions: ["apigateway:*"]
-    ids: ["/apis/*/*"]
-    without_tags: Routes and integrations cannot be tagged
+**Stages are the hole.** A stage can have tags, and those in the request to create one
+override the API's. So the deploy role can create a stage, with the project's tags, on
+**any** HTTP API in the account. A stage that deploys automatically can publish an API
+that its owner had not deployed yet.
+
+A denial closes it:
+
+```json
+{
+  "Sid": "NoTaggedStages",
+  "Effect": "Deny",
+  "Action": "apigateway:POST",
+  "Resource": "arn:aws:apigateway:*:*:/apis/*/stages",
+  "Condition": { "Null": { "aws:RequestTag/rdk:project": "false" } }
+}
 ```
 
-The deploy role could then change the routes of **every** HTTP API in that account and
-region, or any other region. It could not delete an API of another project. In an
-account with only one project, this costs nothing.
+The provider puts the tags on every stage, so with this the module above cannot make its
+own either. It must use *quick create*, where AWS makes the integration, the route and the
+stage with the API:
 
-The awkwardness is AWS's and not the form's: a statement written by hand
-has the same choice. Two ways round it:
+```hcl
+resource "aws_apigatewayv2_api" "this" {
+  name          = var.rdk.name
+  protocol_type = "HTTP"
+  target        = var.site.function_arn
+}
+```
+
+The connection then needs `permission_first: false`, since the API is made from the
+function's ARN. The module has no control of the stage: no throttling, logs or settings of
+its own. Which of the two rdk should give is the open decision in *Still to decide*.
+
+Two other ways round it:
 
 - **A function URL** needs no `permissions` entry at all. It belongs to the
   function, whose names and tags already limit it. It has no custom domain or
@@ -1060,8 +1115,10 @@ Ten roles, with two checks each in three environments, would cost 12 cents a run
 - **After an apply to a development environment.** Everything is known, and every
   environment has the same resources (rule 4), so a fault is found before production.
   This is the one to rely on, with the plan as an earlier warning.
-- The plan role's `ReadOnlyAccess` includes the Access Analyzer checks. Whether it
-  includes the simulator was not confirmed.
+- The plan role's `ReadOnlyAccess` includes the Access Analyzer checks and the simulator.
+- **The simulator, as measured.** It applies the boundary, whether attached to the role or
+  given to it, and agreed with AWS wherever both were tried. It does not look up a
+  resource's tags: the test must give them. It cannot act as an AWS service.
 
 **What would be asserted.** Most can come from the connections:
 
@@ -1105,7 +1162,8 @@ connection is for is unknown; an optional field can say so later.
 
 ### In the Sandbox account
 
-These questions come first, because an answer could change the design:
+These questions came first, because an answer could change the design. The next section
+has the answers:
 
 1. Do routes and integrations of an HTTP API count their API's tags?
 2. When a queue, rule, API or event source mapping is created with tags, does
@@ -1120,12 +1178,39 @@ These questions come first, because an answer could change the design:
 5. Do SQS and Lambda respect the boundary when a mapping is created and polled?
 6. Does an S3 notification succeed the first time, with rdk's permission made first?
 
-Then, for each example: create, use it for real, plan again with no changes, update,
+For each example: create, use it for real, plan again with no changes, update,
 destroy, three times; the refused cases; and the account's inventory unchanged at
 the end.
 
 Last, an upgrade in place: deploy a Lambda and a bucket with today's rdk, upgrade,
 add example C, and check that nothing was replaced.
+
+### What the Sandbox tests found
+
+On 2026-12-25, with policies written by hand in the form of section 3.
+
+| Question | Answer |
+|---|---|
+| 1. Do an HTTP API's parts count its tags? | Yes: routes, integrations, authorizers and deployments. Not a stage that is created with tags of its own (example B) |
+| 2. Do tags count when a resource is created? | Yes, for queues, rules and event source mappings. No separate creation statement is needed |
+| 3. Does `*` match the empty account in an API's ARN? | Yes: the policy with `arn:aws:apigateway:*:*:/apis` worked. `/tags/*` must have no condition (example B) |
+| 4. Do the event source statements refuse another project's function? | Only with both tags as well as the function's name |
+| 5. Is the boundary respected when a mapping polls? | Yes: when the entry was removed, polling stopped after about four minutes, in silence |
+| 6. Does a notification succeed the first time? | Yes: 3 of 3 applies, and 10 of 10 tries with the CLI |
+
+Also found:
+
+- **Replacing a bucket that has a notification was refused** in 2 of 4 tries, with
+  `s3:PutBucketNotification`, and stayed so on every re-run. Terraform had turned access by
+  tag off at the same time. See *A bucket's outputs wait*.
+- `events:PutRule` overwrites an untagged rule whose name fits (section 3).
+- A changed policy took two to three minutes to have its effect at API Gateway (section 3).
+- **`ReadOnlyAccess` includes `sqs:Receive*`.** The plan and apply roles can take messages from
+  any queue in the account. That is more than reading: a message that is received is hidden
+  from its consumer for a while, and may end in the queue for failures. This is so today,
+  without raw Terraform.
+- The IAM policy simulator agreed with AWS in every case where both were tried; see *Tests
+  of IAM*.
 
 ### Through the workflow
 
@@ -1142,10 +1227,10 @@ add example C, and check that nothing was replaced.
    deploy role can already do: a bucket's notifications, and a function URL. Live tests:
    an object put in a bucket runs a function (question 6); a function URL.
 2. **Deploy permissions.** The template for each repository, the fingerprints, the event
-   source statements, the README and scripts. Live tests: examples A and B, and
-   the questions 1 to 4.
+   source statements, the README and scripts. Live tests: examples A and B, B with quick
+   create if stages are closed, and the refusals above with the statements rdk writes.
 3. **Access.** Offers from a raw definition, `poll`, and the boundary. Live test: example
-   C, question 5 and the upgrade.
+   C, the order for removing a profile, and the upgrade.
 
 ### What pull request 1 has
 
@@ -1171,8 +1256,8 @@ Everything in it as above, and these changes to the design:
   as text: a variable of type `number` converts it, and one of type `string` keeps it, as a
   version such as `1.10` needs.
 
-Questions 1 to 4 need no rdk code. They should be answered before pull request 2 is
-written.
+The answers to the questions above are for pull requests 2 and 3, except the last, which
+is for this one.
 
 ## Changes to earlier decisions
 
@@ -1190,6 +1275,37 @@ written.
 - **DD-11:** its step 6, docs and diagrams, is unchanged. The edges above are its input.
 - **Backlog:** the narrowing item is no longer tied to this work (decision 1).
 
+## Still to decide
+
+**May a module make a stage of an HTTP API?** (For the user. Needed for pull request 2.)
+
+| | Closed | Open |
+|---|---|---|
+| Another project's API in the account | Safe | The deploy role can add a stage to it, and so publish it |
+| The module | Quick create only: no control of the stage | Anything |
+
+**Recommended: closed by default, and opened by an explicit entry with a written reason.**
+That is what decision 3 does for every other permission that reaches past the project's
+tags. An account with one project loses nothing by opening it.
+
+*Can the form say it?* Yes, with no new field, but with a rule of its own. An entry only
+allows, and cannot lift a denial. So:
+
+- rdk adds the denial whenever an entry's actions and `ids` cover the creation of a stage, as
+  `apigateway:*` on `/apis/*` does.
+- This entry removes the denial, and the reason is shown at the bootstrap like any other:
+
+  ```yaml
+  - actions: ["apigateway:POST"]
+    ids: ["/apis/*/stages"]
+    without_tags: The API needs its own throttling, so the module makes the stage
+  ```
+
+- For this entry alone, rdk should add no statement. The one for `/apis/*` already allows the
+  creation, and an allowance without tags would be wider than needed.
+- The reason must be on an entry with exactly that id. A `without_tags` on a wider one must not
+  open stages by accident.
+
 ## Decisions
 
 All seven are the user's, made on 2026-12-25. Each took the recommendation of the draft.
@@ -1203,7 +1319,7 @@ All seven are the user's, made on 2026-12-25. Each took the recommendation of th
    services it does not use.
 3. **Entries without the tag limit are allowed**, with a written reason that the
    bootstrap shows. Such an entry can reach other projects in the account. Refusing
-   them is safer, but rules out some services completely, and perhaps HTTP APIs.
+   them is safer, but rules out some services completely.
 4. **Services that need their own role are left out, for now.** Schedules use
    EventBridge rules, which AWS calls legacy, and Step Functions must wait. Including
    them would add two fields and a wider boundary to the third pull request.

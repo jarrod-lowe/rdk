@@ -1475,7 +1475,8 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 
 - **Not a complete wall.** The spec lists every route found. The main ones left:
   a bucket with access control by tag off, with a name that fits, can be taken
-  over; and `ReadOnlyAccess` reads secrets kept in state or function settings.
+  over; and `ReadOnlyAccess` reads secrets kept in state or function settings, and
+  can take messages from any SQS queue in the account (`sqs:Receive*`).
 - rdk cannot see other projects in a shared account. It checks only that the
   policy gives a different project a different path.
 - What the boundary allows rests on names and tags, as the apply role does.
@@ -1527,8 +1528,10 @@ and what is not.
 - A module can create something in one environment only, which breaks DD-9 where rdk cannot
   see it. If the thing calls a function, the deployment stops: a connection's source must be
   an ARN that names an account, or the service could call the function for anyone.
-- What tags on SQS queues, EventBridge rules, HTTP APIs and event source mappings do for
-  the deploy role is being tested. The answers may change parts 2 and 3.
+- Tags on SQS queues, EventBridge rules, event source mappings and HTTP APIs limit the deploy
+  role as intended, with two exceptions, both measured. A stage can be added to anyone's HTTP
+  API; whether to close that by default is still for the user to decide (the spec
+  recommends it). And a rule without tags, whose name fits, can be overwritten.
 
 ---
 
