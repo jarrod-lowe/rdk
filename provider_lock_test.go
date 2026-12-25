@@ -24,6 +24,7 @@ func TestTerraformChecksTheProviderLock(t *testing.T) {
 	if err != nil {
 		t.Skip("terraform is not installed; CI installs it")
 	}
+	t.Parallel()
 	setup := func(t *testing.T) (tfDir, lock string) {
 		t.Helper()
 		work := t.TempDir()
@@ -44,8 +45,7 @@ func TestTerraformChecksTheProviderLock(t *testing.T) {
 		// A plugin cache or a CLI config could supply the provider from
 		// somewhere other than the registry.
 		cmd.Env = append(os.Environ(), "TF_PLUGIN_CACHE_DIR=", "TF_CLI_CONFIG_FILE="+os.DevNull, "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
-		out, err := cmd.CombinedOutput()
-		return string(out), err
+		return terraformOutput(cmd)
 	}
 
 	t.Run("the generated lock is accepted unchanged", func(t *testing.T) {

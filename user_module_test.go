@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -183,6 +182,7 @@ run "a_bad_account" {
 }
 
 func TestInvokePermissionModule(t *testing.T) {
+	t.Parallel()
 	testModule(t, os.DirFS("internal/generate/static/invoke-permission"), invokePermissionTests)
 }
 
@@ -234,13 +234,8 @@ run "stack" {
 `
 
 func TestWholeStackWithUserModules(t *testing.T) {
-	tf, err := exec.LookPath("tofu")
-	if err != nil {
-		tf, err = exec.LookPath("terraform")
-	}
-	if err != nil {
-		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
-	}
+	t.Parallel()
+	tf := terraformBinary(t)
 	golden := filepath.Join("testdata", "golden", "terraform-modules")
 	work := t.TempDir()
 	copyDir(t, filepath.Join(golden, "rdk"), filepath.Join(work, "rdk"))
@@ -294,26 +289,8 @@ func TestWholeStackWithUserModules(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"init", "-backend=false", "-input=false", "-no-color"}, {"test", "-no-color", "-var-file=environments/dev.tfvars.json"}} {
-		cmd := exec.Command(tf, args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
-	}
-}
-
-// terraformBinary is tofu, or terraform. The suite must not pass without one.
-func terraformBinary(t *testing.T) string {
-	t.Helper()
-	for _, name := range []string{"tofu", "terraform"} {
-		if tf, err := exec.LookPath(name); err == nil {
-			return tf
-		}
-	}
-	t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
-	return ""
+	initTerraform(t, tf, dir, "-backend=false")
+	runTerraform(t, tf, dir, "test", "-no-color", "-var-file=environments/dev.tfvars.json")
 }
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -326,16 +303,5 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-// runTerraform runs it with no credentials that it could use.
-func runTerraform(t *testing.T, tf, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command(tf, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %v\n%s", args, err, out)
 	}
 }

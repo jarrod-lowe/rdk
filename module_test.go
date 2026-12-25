@@ -3,7 +3,6 @@ package main
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -94,6 +93,7 @@ run "global" {
 // namespace are right, access control by tag is on, and the public access block
 // is kept on destroy.
 func TestS3BucketModule(t *testing.T) {
+	t.Parallel()
 	testModule(t, s3bucket.New().ModuleFS(), s3ModuleTests)
 }
 
@@ -150,18 +150,15 @@ run "role" {
 
 // TestLambdaModule applies the module with a mocked provider: its role has the
 // path and the boundary it is given.
-func TestLambdaModule(t *testing.T) { testModule(t, lambda.New().ModuleFS(), lambdaModuleTests) }
+func TestLambdaModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, lambda.New().ModuleFS(), lambdaModuleTests)
+}
 
 // testModule runs the tests against a module's files.
 func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	t.Helper()
-	tf, err := exec.LookPath("tofu")
-	if err != nil {
-		tf, err = exec.LookPath("terraform")
-	}
-	if err != nil {
-		t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
-	}
+	tf := terraformBinary(t)
 	dir := t.TempDir()
 	files, err := fs.Glob(module, "*.tf")
 	if err != nil {
@@ -178,8 +175,7 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	}
 	// The module leaves the provider's version to the root, so pin it here as
 	// the generated root does.
-	pin := `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}}}`
-	if err := os.WriteFile(filepath.Join(dir, "pin_override.tf.json"), []byte(pin), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "pin_override.tf.json"), []byte(pinnedProvider), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range tests {
@@ -187,12 +183,6 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"init", "-input=false", "-no-color"}, {"test", "-no-color"}} {
-		cmd := exec.Command(tf, args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
-	}
+	initTerraform(t, tf, dir)
+	runTerraform(t, tf, dir, "test", "-no-color")
 }

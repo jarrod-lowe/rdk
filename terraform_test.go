@@ -1,0 +1,114 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+// Running terraform is most of this package's time, so these helpers share what
+// can be shared. The provider is downloaded once (providerMirror), and tests run
+// in parallel, each in a directory of its own.
+
+// terraformSlots bounds how many terraform processes run at once, whatever
+// -parallel says: each starts the AWS provider, which takes a core and a good part
+// of a gigabyte.
+var terraformSlots = make(chan struct{}, 4)
+
+const pinnedProvider = `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}}}`
+
+// terraformBinary is tofu, or terraform. The suite must not pass without one.
+func terraformBinary(t *testing.T) string {
+	t.Helper()
+	for _, name := range []string{"tofu", "terraform"} {
+		if tf, err := exec.LookPath(name); err == nil {
+			return tf
+		}
+	}
+	t.Fatal("neither tofu nor terraform is installed; rdk's suite validates generated Terraform and must not pass without it")
+	return ""
+}
+
+// terraformCommand is a command with no credentials that it could use, and no way
+// to find any.
+func terraformCommand(tf, dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command(tf, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
+	return cmd
+}
+
+// terraformOutput runs cmd when there is a slot for it.
+func terraformOutput(cmd *exec.Cmd) (string, error) {
+	terraformSlots <- struct{}{}
+	defer func() { <-terraformSlots }()
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// runTerraform runs terraform, which must succeed.
+func runTerraform(t *testing.T, tf, dir string, args ...string) {
+	t.Helper()
+	if out, err := terraformOutput(terraformCommand(tf, dir, args...)); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+}
+
+// initTerraform runs init in dir with the shared provider. If dir has a lock file,
+// init still checks the provider against it. That the registry's provider matches
+// the lock that rdk generates is TestTerraformChecksTheProviderLock's to show,
+// which does not use this.
+func initTerraform(t *testing.T, tf, dir string, args ...string) {
+	t.Helper()
+	runTerraform(t, tf, dir, append([]string{"init", "-input=false", "-no-color", "-plugin-dir=" + providerMirror(t, tf)}, args...)...)
+}
+
+// cloneTerraform copies an initialised directory, so that a test can have its own
+// state. The provider in it is a link to the shared one, and stays a link.
+func cloneTerraform(t *testing.T, dir string) string {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "clone")
+	if err := os.CopyFS(clone, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	return clone
+}
+
+var mirror struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
+// providerMirror downloads the pinned provider from the registry, the first time,
+// and returns the directory it is in, for init's -plugin-dir. Nothing writes to it
+// after that, so any number of tests can use it at once.
+func providerMirror(t *testing.T, tf string) string {
+	t.Helper()
+	mirror.once.Do(func() {
+		if mirror.dir, mirror.err = os.MkdirTemp("", "rdk-provider"); mirror.err != nil {
+			return
+		}
+		if mirror.err = os.WriteFile(filepath.Join(mirror.dir, "pin.tf.json"), []byte(pinnedProvider), 0o644); mirror.err != nil {
+			return
+		}
+		if out, err := terraformOutput(terraformCommand(tf, mirror.dir, "init", "-input=false", "-no-color")); err != nil {
+			mirror.err = fmt.Errorf("%w\n%s", err, out)
+		}
+	})
+	if mirror.err != nil {
+		t.Fatalf("cannot get the provider: %v", mirror.err)
+	}
+	return filepath.Join(mirror.dir, ".terraform", "providers")
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if mirror.dir != "" {
+		_ = os.RemoveAll(mirror.dir)
+	}
+	os.Exit(code)
+}

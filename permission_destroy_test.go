@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -97,14 +96,15 @@ resource "terraform_data" "after" { input = module.permission.function_arn }
 // permission, and must not stop the stack from being destroyed: that is the way
 // out of a deployment that failed half way.
 func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
+	t.Parallel()
 	tf := terraformBinary(t)
 	dir := t.TempDir()
 	if err := os.CopyFS(filepath.Join(dir, "permission"), os.DirFS("internal/generate/static/invoke-permission")); err != nil {
 		t.Fatal(err)
 	}
 	writeFiles(t, dir, map[string]string{"main.tf": permissionRoot,
-		"pin.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}}}`})
-	runTerraform(t, tf, dir, "init", "-input=false", "-no-color")
+		"pin.tf.json": pinnedProvider})
+	initTerraform(t, tf, dir)
 	const good = "arn:aws:events:ap-southeast-2:123456789012:rule/demo dev"
 	for name, tc := range map[string]struct {
 		bad      string
@@ -117,6 +117,8 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 		"not an ARN, after": {"x", true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := cloneTerraform(t, dir)
 			api := &fakeLambda{statements: map[string]map[string]any{}}
 			server := httptest.NewServer(api)
 			defer server.Close()
@@ -130,10 +132,8 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 					t.Fatalf("a good source made %d permissions", api.added)
 				}
 			}
-			cmd := exec.Command(tf, append([]string{"apply"}, vars(tc.bad)...)...)
-			cmd.Dir = dir
-			out, err := cmd.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), "The source") {
+			out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"apply"}, vars(tc.bad)...)...))
+			if err == nil || !strings.Contains(out, "The source") {
 				t.Errorf("apply: %v\n%s", err, out)
 			}
 			if api.added != want {

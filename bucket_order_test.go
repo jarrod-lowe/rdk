@@ -92,6 +92,7 @@ resource "aws_iam_role_policy" "consumer" {
 // deployed has nothing to do after an upgrade, not even in the policy that a
 // connection makes from the bucket's ARN. The plan does not ask AWS anything.
 func TestABucketThatIsDeployedHasNothingToChange(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.CopyFS(filepath.Join(dir, "bucket"), s3bucket.New().ModuleFS()); err != nil {
 		t.Fatal(err)
@@ -103,10 +104,10 @@ func TestABucketThatIsDeployedHasNothingToChange(t *testing.T) {
 	}
 	writeFiles(t, dir, map[string]string{
 		"main.tf":           bucketRoot,
-		"pin.tf.json":       `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}}}`,
+		"pin.tf.json":       pinnedProvider,
 		"terraform.tfstate": regexp.MustCompile("PROVIDER").ReplaceAllString(deployedBucket, provider),
 	})
-	runTerraform(t, tf, dir, "init", "-input=false", "-no-color")
+	initTerraform(t, tf, dir)
 	// -detailed-exitcode: any change is a failure.
 	runTerraform(t, tf, dir, "plan", "-refresh=false", "-input=false", "-no-color", "-detailed-exitcode")
 }
