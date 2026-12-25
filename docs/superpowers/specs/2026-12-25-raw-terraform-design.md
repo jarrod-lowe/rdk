@@ -11,7 +11,10 @@ the GitHub deploy roles to what each repo uses".
 - A definition of `kind: terraform` calls a Terraform module that the user owns,
   in `terraform/<name>/`. rdk writes the module's skeleton once and the call to it
   every time.
-- Values cross the boundary as references: `{ ref: worker.function_arn }`.
+- **It declares connections, as a Lambda does**, so rdk knows what it does to the
+  rest of the project. rdk creates the permission that lets an AWS service call a
+  function, and the role policy that lets a function read a queue.
+- Plain values cross the boundary as references: `{ ref: photos.name }`.
 - The definition lists the extra AWS permissions the deploy needs. rdk puts them in
   the repository's own roles template. An administrator reads and deploys them,
   with the bootstrap script that exists already.
@@ -32,9 +35,14 @@ differ between repositories.
 
 | Claim | How |
 |---|---|
-| The three example modules below work with rdk's Lambda module | Terraform 1.17.3, provider 6.75.0: `validate`, and an apply with a mock provider. Not in AWS |
-| A Lambda that connects to a queue whose module refers to that Lambda is not a Terraform cycle | the same run |
-| A field added to the `rdk` input later does not break an older module | the same run passed one more field than the modules declare |
+| The three example modules below work with rdk's Lambda module, with rdk creating the permissions | Terraform 1.14.3, provider 6.75.0: `validate`, and an apply with a mock provider. Not in AWS |
+| So does an S3 notification on one of rdk's buckets | the same run |
+| `jobs` connects to `worker`, whose role policy names the queue in `jobs`: not a Terraform cycle | the same run |
+| Two raw modules that connect to each other are not a cycle | the same |
+| One input holding every connection would make false cycles. One input for each target does not | both tried: the first fails with "Cycle", the second passes |
+| A resource that holds the function's ARN itself cannot wait for its own permission | tried with a CloudWatch alarm: a cycle, and none with `permission_first: false` |
+| A plan does not show a policy that names a new resource | `terraform show -json` of an offline plan: the role's policy and a permission's `source_arn` are unknown |
+| A field added later to the `rdk` input, or to a connection's, does not break an older module | runs that passed one more field than the modules declare |
 | A module may constrain the AWS provider, if 6.75.0 satisfies it | `init -lockfile=readonly` passes and leaves the lock file unchanged |
 | Another provider (`random`) cannot be used | `init -lockfile=readonly` fails: "Provider dependency changes detected" |
 | An undeclared variable or a missing directory stops the run | `init` fails, naming the module |
@@ -50,15 +58,19 @@ kind: terraform
 name: jobs
 description: Queue of jobs for the worker, with a queue for failures
 inputs:
-  function_arn: { ref: worker.function_arn }
-  max_attempts: 5
+  max_attempts: { value: 5 }
 outputs:
-  queue_arn: ARN of the queue
-  queue_url: URL of the queue
+  queue_arn: { description: ARN of the queue }
+  queue_url: { description: URL of the queue }
 access:
   consume:
+    description: Take jobs from the queue
     actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
     resources: [queue_arn]
+connections:
+  worker:
+    - profile: poll
+      access: consume
 permissions:
   - actions: ["sqs:*"]
     names: ["*"]
@@ -67,14 +79,21 @@ permissions:
 | Field | Required | Meaning |
 |---|---|---|
 | `name`, `description` | yes | As for every kind |
-| `inputs` | no | The module's variables. Each value is a string, whole number, boolean or reference |
-| `outputs` | no | The module's outputs that others may use, each with a description |
-| `access` | no | What a connection to this resource may ask for (section 2) |
+| `inputs` | no | The module's own variables. Each has a `value` (string, whole number or boolean) or a `ref` |
+| `outputs` | no | The module's outputs that others may use. Each needs a `description` |
+| `connections` | no | What this module does to other resources (section 2) |
+| `access` | no | What others may do to this module's resources (section 2). Each entry needs a `description` |
 | `permissions` | no | What the deploy needs beyond what rdk's roles have (section 3) |
 
-`inputs` may not use the name `rdk`, nor Terraform's reserved variable names
-(`source`, `version`, `providers`, `count`, `for_each`, `lifecycle`, `depends_on`,
-`locals`).
+**Input names.** Lowercase letters, digits and underscores, beginning with a letter.
+Not `rdk`, not a connection's variable (section 2), and not one of Terraform's reserved
+names (`source`, `version`, `providers`, `count`, `for_each`, `lifecycle`,
+`depends_on`, `locals`).
+
+**Inputs and outputs are mappings so that they can grow.** More documentation fields
+are planned for every kind. `queue_arn: ARN of the queue` has no room for one, and
+nor has `max_attempts: 5`. Accepting both a bare value and a mapping later would be
+a second union, which DD-12 rules out. See *What this must not prevent*.
 
 ### References
 
@@ -93,9 +112,15 @@ publishes:
 An unknown resource or output is an error that names the file and field. So is a
 reference from a definition to itself.
 
+**A reference carries a value and no meaning.** Use it when the module needs a
+name or an address and does nothing that rdk could describe. If the module calls,
+feeds, reads or writes the other resource, use a connection. A reference without
+one is allowed. It is listed in the README, and later drawn, as "uses a value of,
+purpose not declared" (decision 7).
+
 **DD-12 needs one correction.** It says cycle detection must include references.
-The queue example is a cycle between definitions (`worker` connects to `jobs`,
-`jobs` refers to `worker`) and it is correct: Terraform orders single outputs and
+The queue example needs both directions (the mapping in `jobs` needs the function,
+and the function's role policy needs the queue) and it is correct: Terraform orders single outputs and
 resources, not modules. rdk cannot see inside the module, so it cannot tell a real
 cycle from this one. Terraform can, and reports it at `validate`.
 
@@ -113,7 +138,7 @@ rdk cannot see. That breaks rule 4 inside the module.
 ```text
 terraform/jobs/
   main.tf        the provider requirement, and a comment
-  variables.tf   the `rdk` input, and one variable for each of `inputs`
+  variables.tf   the `rdk` input, and one variable for each input and connection
   outputs.tf     one commented-out output for each of `outputs`
 ```
 
@@ -121,7 +146,7 @@ terraform/jobs/
   `source: ../../terraform/jobs`.
 - **Owner.** The user, as for handlers (DD-3). rdk writes the three files when the
   directory is absent, and never again.
-- **Later changes.** An input added to the definition must be added to
+- **Later changes.** An input or connection added to the definition must be added to
   `variables.tf` by hand. Forgetting is an error at `init`.
 - **Outputs.** Each declared output also becomes an output of the root module,
   named `<resource>_<output>`. So a missing one fails `validate`, and useful values such
@@ -139,48 +164,165 @@ terraform/jobs/
 
 ## 2. Connections
 
-There are two directions, and they work differently.
+### The rule
 
-**A raw module acting on a Lambda** needs a reference and nothing else. The module
-takes `function_arn` and creates what it needs: an `aws_lambda_permission`, an
-event source mapping. The deploy role can already add a permission to the
-project's own functions. Referring to `function_arn` also makes the module wait for the
-function's role policy, which an event source mapping needs.
+`connections:` in a raw definition has the shape it has in a Lambda: a target, and
+settings from the target's offer. What a Lambda receives as a role policy and
+environment variables, a module receives as an input. **The definition that starts
+or feeds the work declares the connection.** So the file that has the schedule, the
+API or the queue names the function (decision 6). One declaration covers both ends.
 
-**A Lambda using something a raw module made** needs IAM and environment
-variables, and rdk owns both. It uses a connection, as for a bucket:
+### The Lambda's offer
+
+A Lambda offers nothing today. It gains two profiles:
+
+| | `invoke` | `poll` |
+|---|---|---|
+| Means | An AWS service calls the function: a rule, an API, a bucket | Lambda reads from the module's queue or stream, and calls the function |
+| Settings | `service`: who calls. `source`: the output with the caller's ARN. `permission_first`: below | `access`: which of the module's own `access` profiles the function gets |
+| Permission | On the **function**: this service may call it, for this source | On the **function's role**: it may do what the `access` profile says |
+| rdk creates | An `aws_lambda_permission` | A statement in the role's policy, and one in the boundary |
+| The module creates | The rule, API or notification | The queue and the event source mapping |
+| Work flows | module to function | module to function |
+| Permission is held by | the module's service | **the function** |
+
+`poll` is the case where work and permission run in opposite directions. The profile
+fixes both, so the author writes neither, and one declaration is enough. It has the
+same effect as if the function had connected to the module with that `access` profile,
+and the README and diagram show it once, as "feeds". The module's mapping waits for
+the function, and the function for its role's policy, so the policy is there before the
+first poll.
+
+`service` and `source` are the general way to say "an AWS service does this for me".
+Later offers can use the same two: a bucket read by a CloudFront distribution needs
+exactly them.
+
+### What the module receives
+
+One input for each target, named after it (`web-api` becomes `web_api`):
+
+```hcl
+variable "report" {
+  type = object({
+    function_arn = string
+  })
+}
+```
+
+| Target | Attributes |
+|---|---|
+| `lambda` | `function_arn`, `function_name` |
+| `s3-bucket` | `bucket_name`, `bucket_arn`, `policy_statements` |
+| `terraform` | the outputs in the profile's `values` (one may not be called `policy_statements`), and `policy_statements` |
+
+- The module declares the attributes it uses. Terraform drops the rest, so rdk can
+  add one later.
+- **One input for each target, not one for all.** Terraform makes everything that uses
+  an input wait for everything in it. One input for all targets makes cycles that are
+  not real.
+- `policy_statements` are the same statements that a Lambda's role would get, for a
+  module with a role of its own. The skeleton has the few lines that turn them into
+  a policy. A module without a role ignores them.
+- An input with a target's name is an error, as is connecting to a resource whose
+  name Terraform reserves, or that is called `rdk`.
+
+### Who creates the permission
+
+rdk creates it, not the module. Then the permission is what the definition says, and
+the author has less to write and to get wrong. It is a small module of rdk's, called once
+for each such connection and not from inside the Lambda's module, so that one caller
+never waits for another.
+
+`function_arn` arrives **after** the permission exists. S3 refuses a notification for a
+function it may not call yet, and with this order nothing is lost in the first seconds
+of a schedule. It is impossible when the source itself contains the function's ARN,
+as an alarm or a Cognito user pool does: Terraform reports a cycle at `validate`. For
+those, `permission_first: false`.
+
+For `s3.amazonaws.com`, rdk also sets the source account, because a bucket's ARN
+does not contain one and a deleted bucket's name can be taken by someone else.
+
+### What a raw module offers: `access`
 
 ```yaml
 kind: lambda
-name: worker
+name: site
 # ...
 connections:
   jobs:
-    - profile: consume
+    - profile: send
 ```
 
-The raw definition supplies the offer through `access`. Each entry is a profile:
+Each entry of `access` is a profile that a Lambda or another raw module may ask for:
 
 | Field | Meaning |
 |---|---|
+| `description` | Required. What the access is for |
 | `actions` | IAM actions, each naming its service. `sqs:*` is refused here: a role that runs code should be narrow |
 | `resources` | Declared outputs that hold ARNs. `bucket_arn/*` adds a fixed ending |
-| `environment` | Declared outputs to pass as environment variables: `queue_url` arrives as `JOBS_QUEUE_URL` |
+| `values` | Declared outputs to pass. A Lambda gets `queue_url` as `JOBS_QUEUE_URL`; a module gets `var.jobs.queue_url` |
 | `without_tags` | As in section 3 |
 
-rdk then does what it does for a bucket: a policy statement on the Lambda's role,
+`actions` and `resources` go together, and may both be left out. The profile then only
+passes values, and says that a use exists which IAM does not control, such as calling
+a public address.
+
+rdk does what it does for a bucket: a policy statement on the Lambda's role,
 environment variables, the README's list. It also allows the actions in the boundary
-(section 3). rdk still sees nothing inside the module. It trusts the declared ARN.
+(section 3).
 
-The offer mechanism needs one change. Today an offer is fixed for its kind; here
-it depends on the definition, so an unknown profile must be reported as the
-user's error with the profiles that exist.
+### Raw to raw
 
-**Needed in v1:** both directions above.
+The same shape. The consumer receives the values and statements, and nothing new is
+needed. One case is not covered: an AWS service acting for one module on another, such
+as a topic that delivers to a queue. The permission is then a policy on the queue,
+which only the queue's module can write. In v1 the topic's module connects to the
+queue's (`access` with `values` only), and the queue's module takes the topic's ARN by
+reference and writes its own policy. rdk draws the edge and creates no
+permission. Later, `service` and `source` could be accepted here too, and passed to
+the target.
 
-**Can wait:** references into the built-in kinds' own fields; triggers that rdk
-models itself; several entries for one target; a raw module that connects to
-something for a role of its own.
+### Outside the project
+
+A third-party service, or the public calling an API, has no definition, so no edge.
+Later, a kind that creates nothing (`kind: external`, with a name and a description)
+could be a target with a values-only offer, or a consumer that says `connections:`. It
+needs no change to anything here. Until then, the module's `description` has to say
+that it is public.
+
+### Guaranteed, and claimed
+
+rdk cannot see inside the module.
+
+| Guaranteed by rdk | Only the author's claim |
+|---|---|
+| The target exists and offers this | The module uses what it receives |
+| The function's permission is for this service and this source, and rdk made it | `source` holds the ARN of what really calls, and `service` is right |
+| This connection gives the function's role exactly the declared actions, on the declared outputs | Those outputs hold what their descriptions say |
+| A role made by the module has the boundary, or IAM refuses it | The module's role has exactly `policy_statements`, and no more |
+| Every declared connection is listed | There are no others. A module can add a permission or a policy that it does not declare |
+
+The last line matters most: **the list of connections is complete only if authors are
+honest.** What a plan or the deployed resources can show is under *What this must
+not prevent*.
+
+### What changes in rdk
+
+- An offer is fixed for its kind today; for a raw definition it depends on the definition.
+  An unknown profile is the user's error, reported with the profiles that exist.
+- Two new capabilities, which only raw definitions have: acting through an AWS service,
+  and being read by Lambda.
+- Two new effects: a permission on the target, and a policy statement on the
+  target's role.
+- An offered value is named without its target (`bucket_name`). The Lambda adds the
+  prefix. Its environment variables do not change.
+- The graph records for each edge: its type, a description, which way data goes, who
+  holds the permission, the actions, and whether rdk or the module creates it. Kinds
+  state these in Go. None is a new field for the user.
+
+**Can wait:** references in the built-in kinds' own fields; a Lambda, or a role in a
+module, that calls a Lambda (its boundary does not allow that yet); several entries for
+one target; built-in triggers.
 
 ## 3. Permissions
 
@@ -310,8 +452,11 @@ this repository's additions:
   `<project>-<environment>-rdk-modules`, attached to the apply role. It holds the
   event source statements and one statement for each different `permissions` entry.
   The roles' existing denials also cover this policy.
-- **Any `access` that a Lambda could use:** the boundary gains one statement for each
-  profile.
+- **Any `access` with actions:** the boundary gains one statement for each profile.
+
+Connections add nothing else. The apply role can already change the permissions of
+the project's own functions, so `invoke` needs no addition, and `poll` uses an `access`
+profile.
 
 Everything that varies between environments stays a stack parameter, so there is
 still one template for all environments. That follows from rule 4.
@@ -422,7 +567,7 @@ work in v1.
 | The apply role has only services that rdk studied and tested | It has any service the repository declares. rdk checked the form of the entry, not how that service behaves |
 | Everything it changes has the project's tags | Not with `without_tags`, which can reach other projects |
 | Every execution role can do only what rdk's kinds offer | The boundary also allows what `access` declares |
-| rdk's connections are the full list of who can reach what | A module can write a resource policy that rdk does not list |
+| rdk's connections are the full list of who can reach what | Declared connections are listed too, but a module can write a policy that it does not declare |
 | Names, log retention and similar policy are applied everywhere | Inside a module they are passed in, not enforced (DD-5) |
 | Every environment has the same resources | A module can break this |
 
@@ -511,6 +656,8 @@ even with no `permissions`, because the event source statements arrive then.
 
 ## Example A: a nightly Lambda
 
+**Before** (this document's first draft):
+
 ```yaml
 kind: terraform
 name: nightly
@@ -518,6 +665,26 @@ description: Runs the report at 2am New Zealand standard time
 inputs:
   function_arn: { ref: report.function_arn }
   schedule: cron(0 14 * * ? *)
+permissions:
+  - actions: ["events:*"]
+    names: ["rule/*"]
+```
+
+**After:**
+
+```yaml
+kind: terraform
+name: nightly
+description: Runs the report at 2am New Zealand standard time
+inputs:
+  schedule: { value: "cron(0 14 * * ? *)" }
+outputs:
+  rule_arn: { description: ARN of the schedule's rule }
+connections:
+  report:
+    - profile: invoke
+      service: events.amazonaws.com
+      source: rule_arn
 permissions:
   - actions: ["events:*"]
     names: ["rule/*"]
@@ -531,27 +698,29 @@ resource "aws_cloudwatch_event_rule" "this" {
 
 resource "aws_cloudwatch_event_target" "this" {
   rule = aws_cloudwatch_event_rule.this.name
-  arn  = var.function_arn
+  arn  = var.report.function_arn
 }
 
-resource "aws_lambda_permission" "this" {
-  function_name = var.function_arn
-  action        = "lambda:InvokeFunction"
-  principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.this.arn
-}
+output "rule_arn" { value = aws_cloudwatch_event_rule.this.arn }
 ```
+
+**Is it better?** The YAML is six lines longer. The Terraform loses its permission, also
+six lines, and gains an output. The total is about the same. The gain is that rdk makes the
+permission, and knows that `nightly` runs `report`. The report's own file still does not
+mention the schedule; the README does.
 
 **Extra permissions:** the one statement shown in section 3. Rules support names and
 tags. The boundary does not change: EventBridge calls the function through the
-function's own policy.
+function's own policy, which rdk writes.
 
-**This comes out well, with one catch.** AWS calls scheduled rules a legacy
+**One catch.** AWS calls scheduled rules a legacy
 feature and recommends EventBridge Scheduler. Rules still work, but have no time
 zones. Scheduler fits badly: a schedule has no tags of its own (only its group does), and
 it needs a role passed to it, which v1 does not allow.
 
 ## Example B: an HTTP API
+
+**Before:**
 
 ```yaml
 kind: terraform
@@ -566,6 +735,25 @@ permissions:
     ids: ["/apis", "/apis/*", "/tags/*"]
 ```
 
+**After:**
+
+```yaml
+kind: terraform
+name: web-api
+description: Public HTTP API in front of the site function
+outputs:
+  url: { description: Address of the API }
+  execution_arn: { description: ARN that the API calls functions with }
+connections:
+  site:
+    - profile: invoke
+      service: apigateway.amazonaws.com
+      source: execution_arn/*/*
+permissions:
+  - actions: ["apigateway:*"]
+    ids: ["/apis", "/apis/*", "/tags/*"]
+```
+
 ```hcl
 resource "aws_apigatewayv2_api" "this" {
   name          = var.rdk.name
@@ -575,7 +763,7 @@ resource "aws_apigatewayv2_api" "this" {
 resource "aws_apigatewayv2_integration" "this" {
   api_id                 = aws_apigatewayv2_api.this.id
   integration_type       = "AWS_PROXY"
-  integration_uri        = var.function_arn
+  integration_uri        = var.site.function_arn
   payload_format_version = "2.0"
 }
 
@@ -591,13 +779,13 @@ resource "aws_apigatewayv2_stage" "this" {
   auto_deploy = true
 }
 
-resource "aws_lambda_permission" "this" {
-  function_name = var.function_arn
-  action        = "lambda:InvokeFunction"
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
-}
+output "url" { value = aws_apigatewayv2_api.this.api_endpoint }
+output "execution_arn" { value = aws_apigatewayv2_api.this.execution_arn }
 ```
+
+**Is it better?** Four lines more YAML, five fewer of Terraform. `execution_arn/*/*` is the worst
+part: it means "any stage, any method", and the author has to know that. It was the same
+in Terraform. That the public can call this API is still only in the description.
 
 **Extra permissions:** `apigateway:*` on `arn:aws:apigateway:*:*:/apis`, `/apis/*`
 and `/tags/*`, with both tags. The boundary does not change.
@@ -622,14 +810,64 @@ has the same choice. Two ways round it:
 
 - **A function URL** needs no `permissions` entry at all. It belongs to the
   function, whose names and tags already limit it. It has no custom domain or
-  routes, but is enough for a first real use.
+  routes, but is enough for a first real use. It is not a connection: the module
+  calls nothing, but changes who may call the function. So it takes the ARN by reference
+  and makes its own permission, which rdk cannot describe. If it is used much, it
+  should be a field of the `lambda` kind.
 - **Access logs** on an API need log-delivery permissions on `*`. The example leaves
   them out.
 
 ## Example C: a queue that feeds a Lambda
 
-The definition is in section 1, less `max_attempts`. The Lambda has
-`connections: { jobs: [{ profile: consume }] }`.
+**Before**, in two files, and still with nothing to say that the queue feeds the function:
+
+```yaml
+kind: terraform
+name: jobs
+description: Queue of jobs for the worker, with a queue for failures
+inputs:
+  function_arn: { ref: worker.function_arn }
+outputs:
+  queue_arn: ARN of the queue
+  queue_url: URL of the queue
+access:
+  consume:
+    actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+    resources: [queue_arn]
+permissions:
+  - actions: ["sqs:*"]
+    names: ["*"]
+---
+kind: lambda
+name: worker
+# ...
+connections:
+  jobs:
+    - profile: consume
+```
+
+**After**, in one. `worker` needs no change:
+
+```yaml
+kind: terraform
+name: jobs
+description: Queue of jobs for the worker, with a queue for failures
+outputs:
+  queue_arn: { description: ARN of the queue }
+  queue_url: { description: URL of the queue }
+access:
+  consume:
+    description: Take jobs from the queue
+    actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+    resources: [queue_arn]
+connections:
+  worker:
+    - profile: poll
+      access: consume
+permissions:
+  - actions: ["sqs:*"]
+    names: ["*"]
+```
 
 ```hcl
 resource "aws_sqs_queue" "failed" {
@@ -648,7 +886,7 @@ resource "aws_sqs_queue" "this" {
 
 resource "aws_lambda_event_source_mapping" "this" {
   event_source_arn = aws_sqs_queue.this.arn
-  function_name    = var.function_arn
+  function_name    = var.worker.function_arn
 }
 ```
 
@@ -666,19 +904,138 @@ output "queue_url" { value = aws_sqs_queue.this.url }
 | The Lambda's role | the three `consume` actions, on this queue |
 | Boundary | the three `consume` actions, on queues with both tags |
 
-A function that sends jobs would use a second profile:
+A function that sends jobs would connect to a second profile, as it would to a bucket:
 
 ```yaml
 access:
   send:
+    description: Add a job
     actions: [sqs:SendMessage]
     resources: [queue_arn]
-    environment: [queue_url]
+    values: [queue_url]
 ```
 
-**This comes out well.** Everything is limited by both name and tag. The two
-definitions point at each other, which looks circular, but each line says one
-true thing: the mapping needs the function, and the function may read the queue.
+**Is it better?** Yes. One declaration in place of two that pointed at each other, and
+rdk now knows that jobs flow from the queue to the worker while the permission runs
+the other way. The cost: the worker's file no longer mentions the queue that its role
+may read. The README lists it under the worker.
+
+## What this must not prevent
+
+Two later features are in the backlog: automatic documentation with diagrams, and
+tests of IAM. Neither is built here. This section says what they need from the
+definitions, so that no file has to change for them.
+
+### Documentation and diagrams
+
+From the definitions alone, offline and always in the same order, rdk can list every
+node (each definition, with its required description) and every declared edge. For
+the examples:
+
+| Edge | Type | Data | Permission held by | On | Made by | In words |
+|---|---|---|---|---|---|---|
+| `nightly` → `report` | invoke | to `report` | `events.amazonaws.com`, for `rule_arn` | the function | rdk | nightly calls report through events.amazonaws.com |
+| `web-api` → `site` | invoke | to `site` | `apigateway.amazonaws.com`, for `execution_arn/*/*` | the function | rdk | web-api calls site through apigateway.amazonaws.com |
+| `jobs` → `worker` | poll | to `worker` | the role of `worker` | `queue_arn` | rdk | jobs feeds worker: "Take jobs from the queue" |
+
+Missing, and whether it can wait:
+
+| Missing | Can it be added later? |
+|---|---|
+| Why a connection exists, in the author's words | Yes: an optional `description` on the entry. **Reserve the name now**: no offer may have a setting called `description` |
+| Which way data goes for an `access` profile (`send`, `consume`) | Yes: an optional field on the profile. Until then such an edge is drawn from consumer to target, with no claim about data. For `invoke`, `poll` and buckets, rdk knows |
+| The public, and third parties | Yes: a new kind |
+| What a bare reference is for | Yes: an optional `description` beside `ref`. Until then the edge is drawn as undescribed |
+| What is inside a module | No, by design. It is one node |
+
+### More documentation fields
+
+The user plans more fields like `description` on every kind. This was checked against how
+rdk reads files today:
+
+- **A newer rdk and an older file:** an optional field that is absent changes nothing.
+  So new documentation fields must be optional.
+- **An older rdk and a newer file:** it stops with `unknown-field` (or, in a connection,
+  the same for a setting), names the field, and writes nothing. It does not say that a
+  newer rdk may be needed. It never ignores a field.
+- **Room to grow:**
+
+| Place | Shape | Room? |
+|---|---|---|
+| A definition | mapping | yes |
+| A connection entry | mapping of settings | yes, if rdk's own names are kept free of offers' settings |
+| An `access` profile | mapping | yes |
+| A `permissions` entry | mapping | yes |
+| An output | was a string | **no. Changed here to a mapping** |
+| An input | was a value or `{ ref: … }` | **no. Changed here to a mapping with `value` or `ref`** |
+| A Lambda's `input` and `output` types | mapping with one key | yes |
+
+- `description` exists and is required on `lambda`, `s3-bucket` and `environment`. The
+  `config` file has none. Here it is also required on a raw definition, an output and an
+  `access` profile, because rdk cannot work out what those are, and a required
+  field cannot be added later.
+- **A Lambda's `description` is also sent to AWS**, with a limit of 256 characters, and a
+  bucket's becomes a tag. So longer documentation needs its own field; changing it then
+  deploys nothing.
+- Nothing built so far has to change shape. `outputs` and `inputs` above were only in the
+  draft. rdk's schema can hold a mapping of mappings already, but its keys may not
+  contain `_`, which output names need.
+
+### Tests of IAM
+
+Three ways to decide whether an access is allowed:
+
+| | Access Analyzer custom checks | IAM policy simulator | rdk's own evaluator |
+|---|---|---|---|
+| Question it answers | Does this policy allow **anything** beyond that one? Does it allow these actions on these resources? Does this resource policy allow the public? | Is **this one** call allowed? | the same |
+| Kind of answer | For every possible request | For the request given | For the request given |
+| Can show "allowed" | Not directly: it reports only that a policy *might* allow more | yes | yes |
+| Boundary | Not combined: each call takes one policy (two, to compare) | yes, one | yes |
+| Resource policies | One at a time, by itself | One, with the role's; not for roles. The caller **cannot be an AWS service**, so it cannot test `invoke` | no; it would have to be added |
+| Conditions and tags | Compared as part of the policy, when comparing two. The other check has no way to give a condition's value | The test supplies every value. It does not know which services really send a tag | The same, for the operators it knows |
+| Credentials | yes | yes | none |
+| Network | the Access Analyzer endpoint in a region | the IAM endpoint | none |
+| Cost | $0.0020 a check | none listed | none |
+| Is it AWS's own answer? | yes | yes, but AWS says it can differ from the real thing | no, a model |
+
+Ten roles, with two checks each in three environments, would cost 12 cents a run.
+
+**Where they would run.** `rdk apply` stays offline. The pipeline has credentials:
+
+- **On the plan's JSON.** It shows the policies inside a raw module too. But **a policy
+  that names a new resource is not in it**: the ARN is unknown until apply, so the whole
+  policy is. A test on the plan alone would pass a first deployment without looking, or
+  could only report "not known yet". AWS's own validator for Terraform has the
+  same limit.
+- **After an apply to a development environment.** Everything is known, and every
+  environment has the same resources (rule 4), so a fault is found before production.
+  This is the one to rely on, with the plan as an earlier warning.
+- The plan role's `ReadOnlyAccess` includes the Access Analyzer checks. Whether it
+  includes the simulator was not confirmed.
+
+**What would be asserted.** Most can come from the connections:
+
+- *Allowed:* for each edge, each declared action on the declared resource, with the
+  role's policy and the boundary together.
+- *Refused:* each role's policies allow nothing beyond its declared edges and what its
+  kind always needs. That is one Access Analyzer comparison for each policy, and it also finds a
+  connection that a module did not declare. Another environment's and another
+  project's resources are refused.
+- *Permissions on functions:* only the declared services and sources. The simulator
+  cannot answer this. Access Analyzer can compare a function's policy with an expected
+  one, going by its documentation, but a plan holds the parts of each permission and not
+  the finished policy, so rdk would put it together or check the parts itself.
+- *Written by the user:* what no declaration says, such as "`site` can never delete
+  a photo", so that a later connection which allows it fails a test.
+
+A test derived from the connections cannot find a connection that is itself too
+wide. Only the last kind can.
+
+**What must be recorded now:** for each edge, who holds the permission, the actions, the
+resources, and who made it. The graph in section 2 has them. Declared outputs are also
+outputs of the root module, so the real ARNs can be read after an apply. A module's own
+roles are found in the plan or state by the module's address. If it has several, which one a
+connection is for is unknown; an optional field can say so later.
 
 ## 8. Test plan
 
@@ -686,6 +1043,7 @@ true thing: the mapping needs the function, and the function may read the queue.
 
 - Golden tests: the three examples; a repository without raw definitions, whose
   output must not change at all.
+- One edge list for the three examples, as in the table above.
 - Errors for each rule above, each with its file and field.
 - The model of IAM in rdk's suite, with the additions: another project's queue,
   rule or function is refused, and each denial still holds.
@@ -710,6 +1068,7 @@ These questions come first, because an answer could change the design:
 4. Do the event source statements refuse another project's function, for update and
    delete as well?
 5. Do SQS and Lambda respect the boundary when a mapping is created and polled?
+6. Does an S3 notification succeed the first time, with rdk's permission made first?
 
 Then, for each example: create, use it for real, plan again with no changes, update,
 destroy, three times; the refused cases; and the account's inventory unchanged at
@@ -728,12 +1087,14 @@ add example C, and check that nothing was replaced.
 
 ### Pull requests
 
-1. **The kind.** References, inputs, outputs, the skeleton, the call. Usable for a
-   function URL. Live test: a function URL.
+1. **The kind, and connections to functions and buckets.** References, inputs, outputs, the
+   skeleton, the call, `invoke`, and what the graph records. Usable at once for what the
+   deploy role can already do: a bucket's notifications, and a function URL. Live tests:
+   an object put in a bucket runs a function (question 6); a function URL.
 2. **Deploy permissions.** The template for each repository, the fingerprints, the event
    source statements, the README and scripts. Live tests: examples A and B, and
    the questions 1 to 4.
-3. **Access.** Offers from a raw definition, and the boundary. Live test: example
+3. **Access.** Offers from a raw definition, `poll`, and the boundary. Live test: example
    C, question 5 and the upgrade.
 
 Questions 1 to 4 need no rdk code. They should be answered before pull request 2 is
@@ -741,13 +1102,25 @@ written.
 
 ## Changes to earlier decisions
 
-- **DD-5:** settles its open points on inputs and outputs, and on providers.
-- **DD-6:** an offer can come from a definition, not only from a kind.
-- **DD-12:** built for raw inputs first. Cycles are left to Terraform.
+- **DD-5:** settles its open points on inputs and outputs, and on providers. A raw
+  definition takes part in connections as a consumer and as a target.
+- **DD-6:** an offer can come from a definition, not only from a kind. The Lambda gets
+  an offer. A connection can put a policy statement on the target's role. "Consumer"
+  now means the definition that starts or feeds the work, so a trigger is declared by
+  its source. DD-6 and the connections spec had expected the function to declare a
+  bucket's notification (decision 6).
+- **DD-12:** built for raw inputs first, as a mapping with `value` or `ref`. Cycles are left
+  to Terraform. Its rule for choosing between a reference and a connection stands, and
+  its hint about a missing connection becomes decision 7.
 - **DD-21, DD-22:** the roles template is no longer the same for every repository.
+- **DD-11:** its step 6, docs and diagrams, is unchanged. The edges above are its input.
 - **Backlog:** the narrowing item loses "in the same PR", if decision 1 is agreed.
 
 ## Decisions for the user
+
+The first five are from the first draft, and none is answered. The connections in
+section 2 change no recommendation. They make 4 a little cheaper to reverse, as a module
+with a role of its own now receives the statements for it.
 
 1. **Split the narrowing out?**
    *Recommended: split it, and leave it in the backlog.* Consequence: the deploy role
@@ -769,3 +1142,17 @@ written.
 5. **Only the AWS provider, for now?**
    *Recommended: yes.* Consequence: a module cannot use `random`, `cloudflare` or
    others. Including them means the user supplying lock-file hashes by hand.
+6. **Which file declares a trigger?**
+   *Recommended: the source's: the schedule, API or queue names the function.* It is one
+   rule for every trigger, and the module needs the function's ARN anyway. Consequence: a
+   function's own file does not say what calls it; the README does. The
+   alternative, the function naming its triggers, keeps that in one file, but rdk must
+   then pass the function's ARN backwards to a module that does not know its
+   name, and each `access` profile must say which way the work flows. Built-in triggers
+   (a bucket's notifications) should follow the same answer, so it is hard to change later.
+7. **A reference with no connection: allow, warn or refuse?**
+   *Recommended: allow it, and list it as undescribed.* Some uses are not connections: a
+   dashboard needs a function's name. Consequence: someone can still wire a trigger by
+   reference, and rdk will neither create the permission nor test it. A warning would
+   catch that, but would repeat on every `rdk apply` for the honest cases too, unless
+   a way to silence it is added. Refusing would rule those cases out.

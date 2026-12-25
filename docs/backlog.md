@@ -141,3 +141,57 @@ given an entry for each registry, the read-only init of each (Terraform 1.17.3,
 OpenTofu 1.13.13) fails with "Provider dependency changes detected". So it is
 likely one choice of tool for the repo, in its definitions, which decides the
 lock file, the pipeline and the README together.
+
+## Automatic documentation, with connection diagrams
+
+**Why.** The definitions already say what each resource is for and how they connect.
+rdk should turn that into documentation and diagrams that cannot go out of date. DD-11
+plans this as its step 6 and asks for a text format such as Mermaid. The user also
+intends to add more documentation fields, like `description`, to every kind.
+
+**What it touches.** The connection graph: raw Terraform's design
+(`docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, "What this must not
+prevent") has each edge record its type, which way data goes and who holds the
+permission. The generated README, which lists connections today. Every kind's schema, for the
+new fields. They must be optional, so that existing files stay valid; an older rdk
+refuses a file that has them (`unknown-field`). `description` is required already on
+`lambda`, `s3-bucket`, `environment` and, in that design, raw definitions with their outputs and `access`
+profiles. The `config` file has none.
+
+**Open questions.**
+
+- Which fields, on what: definitions, connection entries, `access` profiles, inputs,
+  outputs. All are designed as mappings, so there is room. A connection entry shares its
+  names with the offer's settings, so each new name must be kept free of those.
+- A Lambda's `description` is sent to AWS and may have 256 characters, and a bucket's
+  becomes a tag. Longer text needs its own field, or a change to it is a deployment.
+- How to show the public and third parties, which have no definition. A kind that
+  creates nothing is one way.
+- What to draw for a reference with no connection, and for a raw module's inside, which
+  rdk cannot see.
+- One diagram, or several, once there are many resources.
+
+## IAM unit tests
+
+**Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
+a user's repository that the result allows what was meant and refuses the rest.
+
+**What it touches.** The pipeline, not `rdk apply`, which stays offline. The
+connection graph, from which most expected results can come: each declared access is
+allowed, and nothing beyond it. A place for the user's own assertions, above all what must
+be refused. The plan role, if a service needs more than `ReadOnlyAccess`. The comparison
+of ways to decide is in `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, "Tests of IAM":
+Access Analyzer's custom checks suit "nothing beyond this" and cost $0.0020 each; the policy
+simulator suits "this call is allowed", boundary included, but cannot have an AWS service as the
+caller; rdk's own evaluator, in its test suite today, is free and offline but is only a model.
+
+**Open questions.**
+
+- When to run. A plan does not show a policy that names a new resource, so a first deployment
+  can be tested only after an apply, in a development environment.
+- Whether a failed test stops the pipeline, and what "not known yet" in a plan means.
+- What the user's assertions look like. They need names for resources, not ARNs, and no
+  expressions (rule 9).
+- Which of a raw module's roles a connection is for, if it has several.
+- Whether rdk's evaluator should become part of the product, and be checked against
+  AWS's answers.
