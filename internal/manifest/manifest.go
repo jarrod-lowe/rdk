@@ -4,6 +4,7 @@
 package manifest
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -54,6 +55,10 @@ func Hash(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
 }
+
+// LF is content with Git's line endings. On Windows Git can check a file out with
+// others, which is not an edit, and which checking it out again does not change.
+func LF(content []byte) []byte { return bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n")) }
 
 // Plan is the outcome of Reconcile: what to write and what to delete.
 type Plan struct {

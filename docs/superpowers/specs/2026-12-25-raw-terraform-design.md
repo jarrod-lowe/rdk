@@ -396,8 +396,8 @@ one target; built-in triggers.
 ## 3. Permissions
 
 **Built in pull request 2**, except where it says pull request 3.
-The statements come from policies tried by hand in the Sandbox. The exact text that rdk
-writes has been checked only offline: sizes, `cfn-lint`, and rdk's own model of IAM.
+The statements come from policies tried by hand in the Sandbox. The text that rdk writes was then
+tried there too; see *What the live test of pull request 2 has found so far*.
 
 ### What the deploy role has today
 
@@ -474,7 +474,7 @@ limit of its weakest.
 
 | Limit | When | The approver sees |
 |---|---|---|
-| Names and tags | No reason, and the resource part starts with `${prefix}`, or has it after a fixed beginning that ends in `/` or `:`; with no wildcard as its region or account, except for SQS and EventBridge | "this project's tags and names" |
+| Names and tags | No reason, and the resource part starts with `${prefix}`, or has it after the sort of thing, as in `table/` or `alarm:`; with no wildcard as its region or account, except for SQS and EventBridge | "this project's tags and names" |
 | Tags | No reason, any other resource: `/apis/*`, `key/*`, `"*"` | "this project's tags" |
 | Names | A reason, and a resource as in the first row, with no wildcard as its region or account | "names that fit, whoever owns them" |
 | None | A reason, and anything else | "**reaches past this project**" |
@@ -489,6 +489,14 @@ limit of its weakest.
 - **`events` needs `${prefix}` in every resource** when there is no reason. `events:PutRule` on an
   existing rule without tags is judged by the request's tags, so tags alone would let it change
   anyone's untagged rule.
+- **A name inside something of another project's is not ours.** `rule/other-bus/${prefix}-*` is a rule on
+  someone else's event bus, and `log-group:shared:log-stream:${prefix}-*` a stream in someone else's log
+  group. So `${prefix}` must be in the name of the first thing, right after its sort. A few names are paths, or have a sort of two
+  words, and count too: `parameter/shared/${prefix}`, `log-group:/aws/lambda/${prefix}-*`,
+  `secret:`, `repository/` (ECR), `alias/` (KMS), `loadbalancer/app/` and the like, and `regional/webacl/`. For
+  anything else rdk cannot tell, and shows that it may reach past the project.
+- **A rule on an event bus that is not this project's is refused**, for the reason above and one more: a
+  new rule there would see that project's events. With a reason it is allowed, and shown as reaching past the project.
 - **A wildcard in the region or account can undo the name**, because IAM lets the `*` run on past the
   colon. Measured: with `arn:aws:cloudwatch:*:*:alarm:${prefix}-*`, the deploy role made an alarm called
   `other:alarm:acme-dev-x`, and changed and deleted another project's alarm with such a name. So names count
@@ -671,8 +679,8 @@ permissions:
 - `PutMetricAlarm` also changes an alarm that exists, whoever owns it, if its name fits. It ignores the
   request's tags then, so it does not take the alarm's tags over (measured).
 - `codebuild:CreateReportGroup` is the same, with `report-group/${prefix}-*`. `rdk apply` warns of a statement
-  for either action, `cloudwatch:*` on alarms included, when no other statement of the definition allows the
-  creation (`permission-cannot-create`). It knows only these two, from measurement.
+  for either action, `cloudwatch:*` on alarms included, when no statement of any definition allows the
+  creation of what it names (`permission-cannot-create`), and of one that asks for a tag in the request. It knows only these two, from measurement.
 - **Not tried: this pair together, with Terraform.** AWS documents that creating an alarm with tags also needs
   `cloudwatch:TagResource`, and rdk's provider always sends tags. The second statement allows it only if AWS
   counts the new alarm's tags for that action. If it does not, a module cannot make an alarm yet, as
@@ -1017,7 +1025,8 @@ out again**: `ssm:*` works for parameters and cannot run a command. The denial, 
 action that the repository's statements could reach, and the approver sees it. **It matters for ECS**
 (measured): without it, `ecs:CreateService` with the project's tags succeeded on another project's cluster.
 With it, `ecs:ExecuteCommand`, `ssm:UpdateMaintenanceWindowTask`, `ssm:UpdateAssociation` and
-`codebuild:StartBuildBatch` were refused as explicit denials. `ecs:StartTask` and `ecs:CreateTaskSet` were not tried.
+`codebuild:StartBuildBatch` were refused as explicit denials, and so were `ecs:StartTask` and
+`ecs:CreateTaskSet`. That policy's `NoCode` had 23 actions: 14 were called, and all refused; 9 were not tried.
 
 **ECS is not supported yet.** Its cluster can be required by name, with the condition `ecs:cluster` on
 `RunTask` and `StartTask`. That was considered and is not enough: AWS's list does not have the key for
@@ -2203,7 +2212,9 @@ from a commit before the last changes. **No hole was found in the generated stat
 - **A name after `*:*` is no limit** for alarms (*What limits a statement*, below its table).
 - **Stages of REST APIs** can be added to an API with no tags, and not to another project's.
 - **The denial of code that starts** is needed for ECS, and refused each action that was tried (*What is
-  always refused*). `ecs:StartTask` and `ecs:CreateTaskSet` were not tried.
+  always refused*): 14 of the 23 in that policy's `NoCode`.
+- **Seven changes of the policy in a row** worked. (IAM keeps five versions.)
+- **Closing the stages again strands nothing.**
 - `ecs:CreateCluster` on `"*"`, given the name of an untagged cluster that exists, returns it and changes nothing.
 - **`events:PutRule` changes an untagged rule whose name fits**: its schedule went from `rate(2 days)` to
   `rate(9 days)`, and it stayed untagged. Untagged rules with other names were refused.

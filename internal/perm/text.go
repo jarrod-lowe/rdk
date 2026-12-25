@@ -185,15 +185,45 @@ func (l Limit) String() string {
 	return [...]string{"this project's tags and names", "this project's tags", "names that fit, whoever owns them", "reaches past this project"}[l]
 }
 
-// named says whether a resource is held to this environment's names: its last part
-// starts with them, or has them after a fixed beginning.
+// oneSort is the beginning of most names in an ARN: the sort of thing, as in table/ or
+// alarm:. More than that could be the name of a parent, as in rule/<bus>/.
+var oneSort = regexp.MustCompile(`^/?[^/:*?$]+[/:]$`)
+
+// sortless are services whose ARNs, or some of them, begin with a name and not with a
+// sort, so that whatever is before a / or : there is a parent.
+var sortless = lowerSet("aws-marketplace", "codecommit", "codepipeline", "execute-api", "mapcredits", "neptune-db", "s3", "servicequotas", "sns", "sqs", "ssm-sap")
+
+// longSorts is what else may come before a name, by service: a sort of two words, or
+// a name that is itself a path. (From AWS's service reference.)
+var longSorts = map[string]*regexp.Regexp{
+	"codepipeline":         regexp.MustCompile(`^webhook:$`),
+	"ecr":                  regexp.MustCompile(`^repository/[^:*?$]+/$`),
+	"elasticloadbalancing": regexp.MustCompile(`^(loadbalancer|listener|listener-rule)/(app|net|gwy)/$`),
+	"kms":                  regexp.MustCompile(`^alias/[^:*?$]+/$`),
+	"logs":                 regexp.MustCompile(`^log-group:[^:*?$]+/$`),
+	"secretsmanager":       regexp.MustCompile(`^secret:[^:*?$]+/$`),
+	"ssm":                  regexp.MustCompile(`^parameter/[^:*?$]+/$`),
+	"wafv2":                regexp.MustCompile(`^(regional|global)/[a-z]+/$`),
+}
+
+// named says whether a resource is held to this environment's names: its name starts
+// with them. The name of a thing inside another project's (a rule on its event bus,
+// a stream in its log group) does not count. Where rdk cannot tell, it says no.
 func named(r string) bool {
 	if r == "*" {
 		return false
 	}
-	name := splitARN(r)[5]
-	before, _, ok := strings.Cut(name, phPrefix)
-	return ok && !strings.ContainsAny(before, "*?$") && (before == "" || strings.HasSuffix(before, "/") || strings.HasSuffix(before, ":"))
+	p := splitARN(r)
+	before, _, ok := strings.Cut(p[5], phPrefix)
+	switch {
+	case !ok:
+		return false
+	case before == "":
+		return true
+	case longSorts[p[2]] != nil && longSorts[p[2]].MatchString(before):
+		return true
+	}
+	return !sortless[p[2]] && oneSort.MatchString(before)
 }
 
 // noColons are services whose names cannot have a colon, so that a name after a * in

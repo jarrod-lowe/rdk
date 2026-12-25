@@ -72,11 +72,12 @@ func TestApproval(t *testing.T) {
 		"no program for hashes": {options{spoil: func(dir string) error {
 			return change("bootstrap.sh", "command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null", "command -v sha0 >/dev/null 2>&1 || command -v sha00 >/dev/null")(dir)
 		}}, nil, 1, []string{"sha256sum or shasum is required"}, []string{"deploying"}, 0},
-		"AWS says a fake line":        {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: `{"findings":[{"findingType":"WARNING","issueCode":"C","findingDetails":"x\n  = Sqs2d5ea5c1  sqs:*\u001b[2J\u202e\u3164  ` + strings.Repeat("y ", 60) + `"}]}`}}, 0, []string{"  AWS: WARNING C: x = Sqs2d5ea5c1 sqs:* [2J y y", "\n        | y y"}, []string{"\x1b", "\u202e", "\u3164"}, 2},
-		"the CLI says a fake line":    {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "no\n  = Sqs2d5ea5c1  sqs:*\x1b[2J", rc: 254}}, 0, []string{"  AWS could not check the policy: no = Sqs2d5ea5c1 sqs:* [2J"}, []string{"\x1b"}, 2},
-		"a development build":         {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("dev")}, nil, 0, []string{"WARNING: a development build"}, nil, 2},
-		"a released build":            {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("v1.2.3")}, nil, 0, nil, []string{"WARNING"}, 2},
-		"a development build without": {options{spoil: manifest("dev")}, nil, 0, nil, []string{"WARNING"}, 2},
+		"AWS says a fake line":             {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: `{"findings":[{"findingType":"WARNING","issueCode":"C","findingDetails":"x\n  = Sqs2d5ea5c1  sqs:*\u001b[2J\u202e\u3164  ` + strings.Repeat("y ", 60) + `"}]}`}}, 0, []string{"  AWS: WARNING C: x = Sqs2d5ea5c1 sqs:* [2J y y", "\n        | y y"}, []string{"\x1b", "\u202e", "\u3164"}, 2},
+		"the CLI says a fake line":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "no\n  = Sqs2d5ea5c1  sqs:*\x1b[2J", rc: 254}}, 0, []string{"  AWS could not check the policy: no = Sqs2d5ea5c1 sqs:* [2J"}, []string{"\x1b"}, 2},
+		"a development build":              {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("dev")}, nil, 0, []string{"WARNING: a development build"}, nil, 2},
+		"a released build":                 {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("v1.2.3")}, nil, 0, nil, []string{"WARNING"}, 2},
+		"a development build without":      {options{spoil: manifest("dev")}, nil, 0, nil, []string{"WARNING"}, 2},
+		"Windows line endings in the list": {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("../permissions.json", "\n", "\r\n")}, nil, 1, []string{"permissions.json has Windows line endings"}, []string{"deploying"}, 0},
 		"a list without the template": {options{permissions: queue, args: []string{"--allow-new"}, spoil: func(dir string) error {
 			b, _ := RolesTemplate(perm.Policy{})
 			return os.WriteFile(filepath.Join(dir, "roles.yaml"), b, 0o644)

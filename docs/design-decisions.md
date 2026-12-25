@@ -925,6 +925,9 @@ since (`outside-file-edited`) or created since (`outside-file-collision`) is
 refused, before the managed tree is touched; a file now holding exactly the
 content to be written, or one that has vanished, is not a conflict.
 
+*Windows line endings are not an edit* (2026-12-25). Git can check the workflow out with them, `rdk-managed/.gitattributes`
+does not cover it, and the root's is the user's. So the file is compared as if it had Git's.
+
 *What the manifest is trusted for.* The manifest is a file in the working tree,
 so it is input, not authority: a hand edit, a merge or a malicious pull request
 can put any path in it. Apply therefore validates every key of `outside_files`

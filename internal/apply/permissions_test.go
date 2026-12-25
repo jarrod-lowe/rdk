@@ -49,6 +49,28 @@ func TestPermissionsAreCheckedAgainstTheProject(t *testing.T) {
 	}
 }
 
+// The deploy role gets one policy, so another definition can allow the creation.
+func TestAlarmsThatCannotBeCreated(t *testing.T) {
+	const alarms = "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
+	raw := "permissions:\n" + statement("cloudwatch:*", alarms, "")
+	res, err := Run(rawRepo(t, raw, nil), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := warningsOf(res, diag.CodePermissionCannotCreate); len(got) != 1 || got[0] != "nightly.yaml" {
+		t.Errorf("no way to create one gives %v", res.Warnings)
+	}
+	other := "kind: terraform\nname: alarms\ndescription: Makes alarms\npermissions:\n" +
+		statement("cloudwatch:PutMetricAlarm", alarms, "    without_tags: AWS does not count the tags of a new alarm\n")
+	res, err = Run(rawRepo(t, raw, map[string]string{"rdk/alarms.yaml": other}), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := warningsOf(res, diag.CodePermissionCannotCreate); len(got) != 0 {
+		t.Errorf("another definition allows it, and still %v", res.Warnings)
+	}
+}
+
 // A template that CloudFormation would refuse is found here and not by the
 // administrator.
 func TestReasonsThatMakeTheTemplateTooLong(t *testing.T) {

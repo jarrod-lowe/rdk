@@ -117,26 +117,69 @@ var opensData = actionNames(map[string]string{
 })
 
 // uncounted are actions that create a thing, and that IAM judges without the tags in
-// the request (measured). With the project's tags required they never make one.
-var uncounted = []struct{ action, resource, write string }{
-	{"cloudwatch:PutMetricAlarm", "arn:*:cloudwatch:*:*:alarm:*", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"},
-	{"codebuild:CreateReportGroup", "arn:*:codebuild:*:*:report-group/*", "arn:aws:codebuild:${region}:${account}:report-group/${prefix}-*"},
+// the request (measured). With the project's tags required they never make one, nor
+// with a condition on the request's tags. name is what a definition should write.
+var uncounted = []struct{ action, resource, name string }{
+	{"cloudwatch:PutMetricAlarm", "arn:*:cloudwatch:*:*:alarm:*", "cloudwatch:${region}:${account}:alarm:${prefix}-*"},
+	{"codebuild:CreateReportGroup", "arn:*:codebuild:*:*:report-group/*", "codebuild:${region}:${account}:report-group/${prefix}-*"},
 }
 
-// creations warns of a statement that cannot create what it seems to. all is the
-// definition's statements: another of them may allow the creation.
-func (c *checker) creations(all []Statement) {
+// FileProblem is a problem of one of several definitions.
+type FileProblem struct {
+	File string
+	Problem
+}
+
+// Creations warns of statements that cannot create what they seem to. The deploy role
+// gets every definition's statements in one policy, so another definition can allow the
+// creation.
+func Creations(declared []Declared) []FileProblem {
+	var out []FileProblem
 	for _, u := range uncounted {
-		if slices.ContainsFunc(all, func(s Statement) bool { return s.Untagged && s.canDo(u.action, u.resource) }) {
-			continue
+		creates := func(r string) bool {
+			return slices.ContainsFunc(declared, func(d Declared) bool {
+				return slices.ContainsFunc(d.Statements, func(s Statement) bool {
+					return s.Untagged && !s.asksRequestTags() && s.canDo(u.action, u.resource) &&
+						slices.ContainsFunc(s.Resources, func(o string) bool { return canReach(o, u.resource) && canBeSame(o, r) })
+				})
+			})
 		}
-		for _, s := range all {
-			if s.canDo(u.action, u.resource) {
-				c.add(diag.CodePermissionCannotCreate, s.field+".Action", fmt.Sprintf("%s.Action allows %s only on what has the project's tags already, and AWS does not count the tags of a new one there: this can never create one", s.field, u.action),
-					fmt.Sprintf("give it a statement of its own, with Action: %q, Resource: %q and without_tags; keep the region and account as they are here, as with a * there the name does not limit it", u.action, u.write))
+		for _, d := range declared {
+			c := &checker{}
+			for _, s := range d.Statements {
+				if !s.canDo(u.action, u.resource) || s.Untagged && !s.asksRequestTags() {
+					continue
+				}
+				i := slices.IndexFunc(s.Resources, func(r string) bool { return canReach(r, u.resource) && !creates(r) })
+				if i < 0 {
+					continue
+				}
+				r, partition := s.Resources[i], phPartition
+				if r != "*" {
+					partition = splitARN(r)[1]
+				}
+				why := "only on what has the project's tags already, and AWS does not count the tags of a new one there"
+				if s.Untagged {
+					why = "only with a tag in the request, by aws:RequestTag, and AWS does not send the request's tags to IAM there"
+				}
+				c.add(diag.CodePermissionCannotCreate, s.field+".Action", fmt.Sprintf("%s.Action allows %s on %s %s: this can never create one", s.field, u.action, r, why),
+					fmt.Sprintf("give it a statement of its own, with Action: %q, Resource: %q, without_tags and no condition on aws:RequestTag; keep the region and account as they are here, as with a * there the name does not limit it", u.action, "arn:"+partition+":"+u.name))
+			}
+			for _, p := range c.problems {
+				out = append(out, FileProblem{d.File, p})
 			}
 		}
 	}
+	return out
+}
+
+// asksRequestTags says that the statement holds only for a call that sends a tag.
+func (s Statement) asksRequestTags() bool {
+	return slices.ContainsFunc(s.Condition, func(op Operator) bool {
+		return slices.ContainsFunc(op.Keys, func(k Key) bool {
+			return strings.HasPrefix(strings.ToLower(k.Name), "aws:requesttag/") && !matchesMissing(Operator{Name: op.Name, Keys: []Key{k}})
+		})
+	})
 }
 
 // widens are actions that are allowed, and that let someone else do something. The
@@ -321,7 +364,7 @@ func (c *checker) reaches(field string, s Statement) {
 	if !s.Untagged && services["events"] {
 		for _, r := range s.Resources {
 			if r == "*" || splitARN(r)[2] == "events" && !named(r) {
-				c.add(diag.CodePermissionRefused, field+".Resource", fmt.Sprintf("%s has the resource %s: an EventBridge resource must have this environment's names, as a rule without tags could be replaced whoever owns it", field, r), `write "arn:aws:events:*:*:rule/${prefix}-*"`)
+				c.add(diag.CodePermissionRefused, field+".Resource", fmt.Sprintf("%s has the resource %s: an EventBridge resource must have this environment's names, as a rule without tags could be changed whoever owns it, and a rule could be added to someone else's event bus", field, r), `write "arn:aws:events:*:*:rule/${prefix}-*"; for a rule on an event bus that is not this project's, use without_tags`)
 			}
 		}
 	}

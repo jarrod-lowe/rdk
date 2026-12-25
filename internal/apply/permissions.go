@@ -50,6 +50,9 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 			ds = append(ds, diag.Diagnostic{Code: p.Code, File: d.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
 		}
 	}
+	for _, p := range perm.Creations(declared) {
+		ds = append(ds, diag.Diagnostic{Code: p.Code, File: p.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
+	}
 	size, err := permissionsSize(declared)
 	if err != nil {
 		return nil, err

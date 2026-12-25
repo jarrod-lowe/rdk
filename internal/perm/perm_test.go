@@ -187,38 +187,39 @@ func TestWhatIsRefused(t *testing.T) {
 		"a long reason":              {item(queue, "without_tags: "+strings.Repeat("r", 201)), bad, "10 to 200"},
 		"a Sid":                      {item(queue, "Sid: \"a b\""), bad, "letters and digits"},
 
-		"every action":          {act(`"*"`), refused, "service must be written out"},
-		"every service":         {act(`"*:*"`), refused, "service must be written out"},
-		"part of a service":     {act(`"sq?:Get"`), refused, "service must be written out"},
-		"no colon":              {act("sqs"), bad, "not an IAM action"},
-		"two colons":            {act(`"sqs:a:b"`), bad, "not an IAM action"},
-		"a letter like another": {act("\"sq\u0455:Get\""), bad, "not an IAM action"},
-		"a space":               {act(`"sqs: SendMessage"`), bad, "not an IAM action"},
-		"a secret in an action": {act(`"sqs:{{resolve:ssm:x}}"`), bad, "not an IAM action"},
-		"a placeholder":         {act(`"sqs:${project}"`), ph, "write the action out"},
-		"no actions":            {act("[]"), bad, "empty list"},
-		"IAM":                   {act(`"IAM:CreateRole"`), refused, "roles and policies"},
-		"passing a role":        {act(`"IAM:passrole"`), refused, "already pass the project's own roles to Lambda"},
-		"another's credentials": {act("eks-auth:AssumeRoleForPodIdentity"), refused, "credentials of another role"},
-		"tags in an update":     {st("cognito-idp:UpdateUserPool", `"*"`, why), refused, "take it over"},
-		"iam among others":      {act(`["sqs:*", "Iam:*"]`), refused, "roles and policies"},
-		"receiving":             {act("SQS:receivemessage"), refused, "DD-24"},
-		"receiving, reason":     {st("sqs:ReceiveMessage", `"*"`, why), refused, "DD-24"},
-		"a command":             {act("ssm:SendCommand"), refused, "starts code"},
-		"a command, reason":     {st("ssm:sendcommand", `"*"`, why), refused, "starts code"},
-		"a task in a window":    {st("ssm:RegisterTaskWithMaintenanceWindow", `"arn:aws:ssm:*:*:maintenancewindow/*"`, ""), refused, "starts code"},
-		"a container":           {st("ecs:RunTask", `"arn:aws:ecs:*:*:task-definition/${prefix}-*"`, "\nCondition: {ArnLike: {\"ecs:cluster\": \"arn:aws:ecs:*:*:cluster/${prefix}-*\"}}"), refused, "not supported yet"},
-		"access to a cluster":   {act("eks:CreateAccessEntry"), refused, "starts code"},
-		"a wildcard, reason":    {st(`"sns:Pub*"`, `"*"`, why), refused, "written in full"},
-		"code, reason":          {st("codebuild:UpdateProject", `"*"`, why), refused, "change code"},
-		"tagging, reason":       {st("sqs:tagqueue", `"*"`, why), refused, "take it over"},
-		"tagging, oddly":        {st("ec2:CREATETAGS", `"*"`, why), refused, "take it over"},
-		"tagging an API":        {st("apigateway:PATCH", `"arn:aws:apigateway:*::/apis/*"`, why), refused, "take it over"},
-		"tagging by PUT":        {st("apigateway:put", `"*"`, why), refused, "take it over"},
-		"every rule":            {st(`"events:*"`, `"*"`, ""), refused, "environment's names"},
-		"any rule":              {st("events:PutRule", `"arn:aws:events:*:*:rule/*"`, ""), refused, "environment's names"},
-		"a rule on any bus":     {st("events:PutRule", `"arn:aws:events:*:*:rule/*/${prefix}-*"`, ""), refused, "environment's names"},
-		"rules among others":    {st(`["events:PutRule", "sqs:*"]`, `"*"`, ""), refused, "environment's names"},
+		"every action":            {act(`"*"`), refused, "service must be written out"},
+		"every service":           {act(`"*:*"`), refused, "service must be written out"},
+		"part of a service":       {act(`"sq?:Get"`), refused, "service must be written out"},
+		"no colon":                {act("sqs"), bad, "not an IAM action"},
+		"two colons":              {act(`"sqs:a:b"`), bad, "not an IAM action"},
+		"a letter like another":   {act("\"sq\u0455:Get\""), bad, "not an IAM action"},
+		"a space":                 {act(`"sqs: SendMessage"`), bad, "not an IAM action"},
+		"a secret in an action":   {act(`"sqs:{{resolve:ssm:x}}"`), bad, "not an IAM action"},
+		"a placeholder":           {act(`"sqs:${project}"`), ph, "write the action out"},
+		"no actions":              {act("[]"), bad, "empty list"},
+		"IAM":                     {act(`"IAM:CreateRole"`), refused, "roles and policies"},
+		"passing a role":          {act(`"IAM:passrole"`), refused, "already pass the project's own roles to Lambda"},
+		"another's credentials":   {act("eks-auth:AssumeRoleForPodIdentity"), refused, "credentials of another role"},
+		"tags in an update":       {st("cognito-idp:UpdateUserPool", `"*"`, why), refused, "take it over"},
+		"iam among others":        {act(`["sqs:*", "Iam:*"]`), refused, "roles and policies"},
+		"receiving":               {act("SQS:receivemessage"), refused, "DD-24"},
+		"receiving, reason":       {st("sqs:ReceiveMessage", `"*"`, why), refused, "DD-24"},
+		"a command":               {act("ssm:SendCommand"), refused, "starts code"},
+		"a command, reason":       {st("ssm:sendcommand", `"*"`, why), refused, "starts code"},
+		"a task in a window":      {st("ssm:RegisterTaskWithMaintenanceWindow", `"arn:aws:ssm:*:*:maintenancewindow/*"`, ""), refused, "starts code"},
+		"a container":             {st("ecs:RunTask", `"arn:aws:ecs:*:*:task-definition/${prefix}-*"`, "\nCondition: {ArnLike: {\"ecs:cluster\": \"arn:aws:ecs:*:*:cluster/${prefix}-*\"}}"), refused, "not supported yet"},
+		"access to a cluster":     {act("eks:CreateAccessEntry"), refused, "starts code"},
+		"a wildcard, reason":      {st(`"sns:Pub*"`, `"*"`, why), refused, "written in full"},
+		"code, reason":            {st("codebuild:UpdateProject", `"*"`, why), refused, "change code"},
+		"tagging, reason":         {st("sqs:tagqueue", `"*"`, why), refused, "take it over"},
+		"tagging, oddly":          {st("ec2:CREATETAGS", `"*"`, why), refused, "take it over"},
+		"tagging an API":          {st("apigateway:PATCH", `"arn:aws:apigateway:*::/apis/*"`, why), refused, "take it over"},
+		"tagging by PUT":          {st("apigateway:put", `"*"`, why), refused, "take it over"},
+		"every rule":              {st(`"events:*"`, `"*"`, ""), refused, "environment's names"},
+		"any rule":                {st("events:PutRule", `"arn:aws:events:*:*:rule/*"`, ""), refused, "environment's names"},
+		"a rule on someone's bus": {st("events:PutRule", `"arn:aws:events:*:*:rule/other-bus/${prefix}-*"`, ""), refused, "event bus"},
+		"a rule on any bus":       {st("events:PutRule", `"arn:aws:events:*:*:rule/*/${prefix}-*"`, ""), refused, "environment's names"},
+		"rules among others":      {st(`["events:PutRule", "sqs:*"]`, `"*"`, ""), refused, "environment's names"},
 
 		"no resources":         {rsc("[]"), bad, "empty list"},
 		"a number":             {rsc("12"), bad, "in quotes"},
@@ -326,7 +327,7 @@ func TestEveryRefusal(t *testing.T) {
 		}
 		// Held to the names it is allowed, but for what changes code.
 		svc := service(a)
-		for arn, ok := range map[string]bool{"${region}:${account}:x/${prefix}-*": true, "*:${account}:x/${prefix}-*": false, "${region}:${account}:x/*": false} {
+		for arn, ok := range map[string]bool{"${region}:${account}:${prefix}-*": true, "*:${account}:${prefix}-*": false, "${region}:${account}:x/*": false} {
 			_, problems := parse(t, item("Effect: Allow", "Action: "+a, `Resource: "arn:aws:`+svc+":"+arn+`"`+why))
 			errs, _ := split(problems)
 			if allowed := len(errs) == 0; allowed != (ok && !has(changesCode, a)) {
@@ -406,6 +407,21 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", why, Unlimited, true},
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:${account}:alarm:${prefix}-*", why, Unlimited, true},
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", why, Names, false},
+		{"sqs:DeleteQueue", "arn:aws:sqs:*:*:${prefix}-*", why, Unlimited, true},
+		{"sqs:DeleteQueue", "arn:aws:sqs:*:${account}:${prefix}-*", why, Unlimited, true},
+		{"sqs:DeleteQueue", "arn:aws:sqs:${region}:*:${prefix}-*", why, Unlimited, true},
+		{"sqs:DeleteQueue", "arn:aws:sqs:${region}:${account}:${prefix}-*", why, Names, false},
+		{"events:DeleteRule", "arn:aws:events:*:*:rule/${prefix}-*", why, Unlimited, true},
+		{"events:DeleteRule", "arn:aws:events:${region}:${account}:rule/${prefix}-*", why, Names, false},
+		{"sns:*", "arn:aws:sns:*:*:${prefix}-*", "", Tags, true},
+		{"sns:*", "arn:aws:sns:${region}:${account}:${prefix}-*", "", TagsAndNames, false},
+		// A wildcard in either part, of either sort.
+		{"dynamodb:*", "arn:aws:dynamodb:us-east-?:${account}:table/${prefix}-*", "", Tags, true},
+		{"dynamodb:*", "arn:aws:dynamodb:${region}:11111111111?:table/${prefix}-*", "", Tags, true},
+		{"dynamodb:*", "arn:aws:dynamodb:${region}:*:table/${prefix}-*", "", Tags, true},
+		{"dynamodb:GetItem", "arn:aws:dynamodb:${region}:*:table/${prefix}-*", why, Unlimited, true},
+		{"dynamodb:GetItem", "arn:aws:dynamodb:us-east-?:${account}:table/${prefix}-*", why, Unlimited, true},
+		{"dynamodb:GetItem", "arn:aws:dynamodb:${region}:11111111111?:table/${prefix}-*", why, Unlimited, true},
 		{"dynamodb:*", "arn:aws:dynamodb:*:*:table/*", "", Tags, true},
 		{"kms:*", "arn:aws:kms:*:*:key/*", "", Tags, true},
 		{"cloudwatch:*", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", "", Tags, true},
@@ -430,34 +446,111 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 	}
 }
 
+// A name inside something of another project's is not this project's.
+func TestWhoseNameItIs(t *testing.T) {
+	for r, want := range map[string]bool{
+		"sqs:r:a:${prefix}-*":                                        true,
+		"sns:r:a:${prefix}-*":                                        true,
+		"sns:r:a:other-topic:${prefix}-*":                            false,
+		"codepipeline:r:a:webhook:${prefix}-*":                       true,
+		"codepipeline:r:a:other-pipeline/${prefix}-*":                false,
+		"execute-api:r:a:abc123/${prefix}-*":                         false,
+		"events:r:a:rule/${prefix}-*":                                true,
+		"events:r:a:rule/${prefix}-bus/*":                            true,
+		"events:r:a:event-bus/${prefix}-*":                           true,
+		"events:r:a:rule/other-bus/${prefix}-*":                      false,
+		"logs:r:a:log-group:${prefix}-*":                             true,
+		"logs:r:a:log-group:${prefix}-x:log-stream:*":                true,
+		"logs:r:a:log-group:/aws/lambda/${prefix}-*":                 true,
+		"logs:r:a:log-group:shared:log-stream:${prefix}-*":           false,
+		"ssm:r:a:parameter/${prefix}/*":                              true,
+		"ssm:r:a:parameter/shared/${prefix}":                         true,
+		"secretsmanager:r:a:secret:shared/${prefix}-*":               true,
+		"ecr:r:a:repository/team/${prefix}-*":                        true,
+		"kms:r:a:alias/team/${prefix}-*":                             true,
+		"elasticloadbalancing:r:a:loadbalancer/app/${prefix}-*":      true,
+		"elasticloadbalancing:r:a:listener/net/${prefix}-*":          true,
+		"elasticloadbalancing:r:a:targetgroup/${prefix}-*":           true,
+		"elasticloadbalancing:r:a:loadbalancer/app/other/${prefix}*": false,
+		"wafv2:r:a:regional/webacl/${prefix}-*":                      true,
+		"ecs:r:a:service/${prefix}-c/*":                              true,
+		"ecs:r:a:service/other-cluster/${prefix}-*":                  false,
+		"dynamodb:r:a:table/other/index/${prefix}-*":                 false,
+		"codeartifact:r:a:repository/other-domain/${prefix}-*":       false,
+		"lambda:r:a:function:other:${prefix}-*":                      false,
+		"cassandra:r:a:/keyspace/${prefix}/*":                        true,
+		"cassandra:r:a:/keyspace/other/table/${prefix}-*":            false,
+	} {
+		if got := named("arn:aws:" + r); got != want {
+			t.Errorf("%s: %v, want %v", r, got, want)
+		}
+	}
+	// With a reason a rule on another bus is allowed, and shown for what it is.
+	g := build(t, "Effect: Allow\nAction: events:PutRule\nResource: \"arn:aws:events:${region}:${account}:rule/other-bus/${prefix}-*\""+why).Grants[0]
+	if g.Limit != Unlimited || g.Tried || !g.Reaches() {
+		t.Errorf("a rule on another bus: %v, tried %v", g.Limit, g.Tried)
+	}
+	// Without the parent's name an update that takes tags is not held.
+	_, problems := parse(t, item("Effect: Allow", "Action: codebuild:UpdateReportGroup", `Resource: "arn:aws:codebuild:${region}:${account}:report-group/other/${prefix}-*"`+why))
+	if errs, _ := split(problems); !slices.Equal(errs, []string{diag.CodePermissionRefused}) {
+		t.Errorf("an update inside another's parent: %+v", problems)
+	}
+}
+
 // AWS does not count the tags of a new alarm or report group.
 func TestWhatCannotBeCreated(t *testing.T) {
 	const named = "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
 	st := func(action, resource, more string) string {
 		return "Effect: Allow\nAction: \"" + action + "\"\nResource: \"" + resource + "\"" + more
 	}
+	asks := func(operator, value string) string {
+		return "\nCondition: {" + operator + ": {\"aws:RequestTag/rdk:project\": \"" + value + "\"}}"
+	}
 	for name, c := range map[string]struct {
 		items []string
 		says  string
 	}{
-		"an alarm":                    {[]string{st("cloudwatch:PutMetricAlarm", named, "")}, named},
-		"every action":                {[]string{st("cloudwatch:*", named, "")}, "without_tags"},
-		"every action on anything":    {[]string{st("cloudwatch:Put*", "*", "")}, "without_tags"},
-		"a report group":              {[]string{st("codebuild:Create*", "arn:aws:codebuild:*:*:report-group/${prefix}-*", "")}, "report-group/${prefix}-*"},
-		"as the hint says":            {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, why)}, ""},
-		"not alarms":                  {[]string{st("cloudwatch:*", "arn:aws:cloudwatch::${account}:dashboard/${prefix}-*", "")}, ""},
-		"only deleting":               {[]string{st("cloudwatch:DeleteAlarms", named, "")}, ""},
-		"another project of its kind": {[]string{st("codebuild:*", "arn:aws:codebuild:${region}:${account}:project/${prefix}-*", "")}, ""},
+		"an alarm":                       {[]string{st("cloudwatch:PutMetricAlarm", named, "")}, named},
+		"every action":                   {[]string{st("cloudwatch:*", named, "")}, "without_tags"},
+		"every action on anything":       {[]string{st("cloudwatch:Put*", "*", "")}, "without_tags"},
+		"a report group":                 {[]string{st("codebuild:Create*", "arn:aws:codebuild:*:*:report-group/${prefix}-*", "")}, "report-group/${prefix}-*"},
+		"as the hint says":               {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, why)}, ""},
+		"not alarms":                     {[]string{st("cloudwatch:*", "arn:aws:cloudwatch::${account}:dashboard/${prefix}-*", "")}, ""},
+		"only deleting":                  {[]string{st("cloudwatch:DeleteAlarms", named, "")}, ""},
+		"another project of its kind":    {[]string{st("codebuild:*", "arn:aws:codebuild:${region}:${account}:project/${prefix}-*", "")}, ""},
+		"an alarm in China":              {[]string{st("cloudwatch:*", strings.Replace(named, "arn:aws:", "arn:aws-cn:", 1), "")}, "arn:aws-cn:cloudwatch:"},
+		"in whichever partition":         {[]string{st("cloudwatch:Put*", "*", "")}, "arn:${partition}:cloudwatch:"},
+		"another alarm's":                {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:other-*", why)}, named},
+		"one alarm's of two":             {[]string{"Effect: Allow\nAction: \"cloudwatch:*\"\nResource: [\"" + named + "\", \"arn:aws:cloudwatch:${region}:${account}:alarm:x\"]", st("cloudwatch:PutMetricAlarm", named, why)}, "alarm:x"},
+		"a narrower one's":               {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", strings.Replace(named, "-*", "-jobs-*", 1), why)}, ""},
+		"the region written out":         {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", strings.Replace(named, "${region}", "us-east-1", 1), why)}, ""},
+		"a second one with the tags":     {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, "")}, named},
+		"asking for the request's tags":  {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("StringEquals", "x"))}, "aws:RequestTag"},
+		"that does not count for others": {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, why+asks("StringEquals", "x"))}, named},
+		"asking that there is a tag":     {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("Null", "false"))}, "aws:RequestTag"},
+		"asking only if there is one":    {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("StringEqualsIfExists", "x"))}, ""},
+		"asking that there is none":      {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("Null", "true"))}, ""},
+		"asking on another action":       {[]string{st("cloudwatch:DeleteAlarms", named, why+asks("StringEquals", "x"))}, ""},
 	} {
-		_, problems := parse(t, list(c.items...))
-		got := ""
-		for _, p := range problems {
-			if p.Code == diag.CodePermissionCannotCreate {
+		var declared []Declared
+		var together []Declared
+		for i, item := range c.items {
+			s := good(t, list(item))
+			declared = append(declared, Declared{Definition: fmt.Sprint("d", i), File: fmt.Sprintf("d%d.yaml", i), Statements: s})
+		}
+		together = []Declared{{Definition: "d", File: "d.yaml", Statements: good(t, list(c.items...))}}
+		// In one definition or in several, as they become one policy.
+		for how, ds := range map[string][]Declared{"together": together, "apart": declared} {
+			got := ""
+			for _, p := range Creations(ds) {
+				if p.Code != diag.CodePermissionCannotCreate || !strings.HasPrefix(p.File, "d") || !strings.HasPrefix(p.Field, "permissions[") {
+					t.Errorf("%s: %+v", name, p)
+				}
 				got += p.Summary + p.Hint
 			}
-		}
-		if (got == "") != (c.says == "") || !strings.Contains(got, c.says) {
-			t.Errorf("%s: %q, want %q", name, got, c.says)
+			if (got == "") != (c.says == "") || !strings.Contains(got, c.says) {
+				t.Errorf("%s, %s: %q, want %q", name, how, got, c.says)
+			}
 		}
 	}
 }

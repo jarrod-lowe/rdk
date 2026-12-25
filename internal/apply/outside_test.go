@@ -263,6 +263,50 @@ func TestOutsideEditedFileIsRefused(t *testing.T) {
 	})
 }
 
+// Git on Windows can check the file out with other line endings. That is no edit.
+func TestOutsideWindowsLineEndingsAreNoEdit(t *testing.T) {
+	const a, crlf = "name: a\non: push\n", "name: a\r\non: push\r\n"
+	start := func(t *testing.T, r outsideRepo) {
+		t.Helper()
+		if _, err := applyWith(r, outsideSet{files: map[string]string{wfPath: a}}); err != nil {
+			t.Fatal(err)
+		}
+		r.put(wfPath, crlf)
+	}
+	for name, next := range map[string]string{"the same": a, "new content": "name: b\n"} {
+		t.Run(name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T, r outsideRepo) {
+				start(t, r)
+				if _, err := applyWith(r, outsideSet{files: map[string]string{wfPath: next}}); err != nil {
+					t.Fatal(err)
+				}
+				if got, _ := r.read(wfPath); got != next {
+					t.Errorf("workflow = %q", got)
+				}
+			})
+		})
+	}
+	t.Run("no longer generated", func(t *testing.T) {
+		eachStore(t, func(t *testing.T, r outsideRepo) {
+			start(t, r)
+			if _, err := applyWith(r, outsideSet{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, there := r.read(wfPath); there {
+				t.Error("the file is still there")
+			}
+		})
+	})
+	t.Run("and an edit", func(t *testing.T) {
+		eachStore(t, func(t *testing.T, r outsideRepo) {
+			start(t, r)
+			r.put(wfPath, crlf+"# mine\r\n")
+			_, err := applyWith(r, outsideSet{files: map[string]string{wfPath: a}})
+			wantCodes(t, err, diag.CodeOutsideFileEdited)
+		})
+	})
+}
+
 // DD-14 row 5: entry matches the disk, no longer generated: deleted, loudly.
 func TestOutsideStaleCleanFileIsDeleted(t *testing.T) {
 	eachStore(t, func(t *testing.T, r outsideRepo) {
