@@ -15,6 +15,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -841,7 +842,10 @@ func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
 // its placeholder where the hash goes.
 func TestRolesTemplateCarriesItsHash(t *testing.T) {
 	got := file(t, render(t, sample()), "workloads-dev/roles.yaml")
-	hash := RolesTemplateSHA256()
+	hash, err := RolesTemplateSHA256(perm.Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
 		t.Fatalf("hash %q is not a SHA-256", hash)
 	}
@@ -865,7 +869,7 @@ func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
 	if hashOf(changed) == was {
 		t.Error("changing the template did not change its hash")
 	}
-	if RolesTemplateSHA256() != was {
+	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != was {
 		t.Error("RolesTemplateSHA256 is not the hash of the embedded template")
 	}
 }

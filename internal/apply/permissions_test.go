@@ -48,3 +48,15 @@ func TestPermissionsAreCheckedAgainstTheProject(t *testing.T) {
 		t.Errorf("a name written out gives %v", res.Warnings)
 	}
 }
+
+// A template that CloudFormation would refuse is found here and not by the
+// administrator.
+func TestReasonsThatMakeTheTemplateTooLong(t *testing.T) {
+	extra := map[string]string{}
+	for i := range 200 {
+		extra[fmt.Sprintf("rdk/m%d.yaml", i)] = fmt.Sprintf("kind: terraform\nname: m%d\ndescription: d\npermissions:\n%s", i,
+			statement("sns:Publish", "*", "    without_tags: "+strings.Repeat("r", 200)+"\n"))
+	}
+	_, err := Run(rawRepo(t, "", extra), "v")
+	wantCodes(t, err, diag.CodePermissionsTooLarge)
+}

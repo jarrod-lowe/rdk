@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -740,7 +741,7 @@ func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
-	if got := RolesTemplateSHA256(); got != hash {
+	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != hash {
 		t.Errorf("the roles template's hash is %s, want %s", got, hash)
 	}
 	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "3" {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
@@ -54,6 +55,23 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 		return nil, err
 	}
 	if size <= perm.MaxSize {
+		policy, err := perm.Build(declared)
+		if err != nil {
+			return nil, err
+		}
+		roles, err := bootstrap.RolesTemplate(policy)
+		if err != nil {
+			return nil, err
+		}
+		if len(roles) > bootstrap.MaxTemplate {
+			ds = append(ds, diag.Diagnostic{
+				Code:    diag.CodePermissionsTooLarge,
+				File:    declared[0].File,
+				Field:   perm.Field,
+				Summary: fmt.Sprintf("with the definitions' permissions, and who asks for each and why, the roles' CloudFormation template is %d bytes, and CloudFormation takes %d", len(roles), bootstrap.MaxTemplate),
+				Hint:    "shorten the reasons in without_tags",
+			})
+		}
 		return ds, nil
 	}
 	type part struct {

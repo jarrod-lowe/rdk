@@ -71,6 +71,16 @@ type Environment struct {
 type Spec struct {
 	Project      string
 	Environments []Environment
+	// Permissions is what the definitions need the deployed roles to allow beyond
+	// what every repository's do, sorted by id.
+	Permissions []Permission
+}
+
+// Permission is one statement that the deployed roles must have, by its id in the
+// roles stack's outputs, and the definitions that ask for it.
+type Permission struct {
+	ID          string   `json:"id"`
+	Definitions []string `json:"definitions"`
 }
 
 // Add writes the pipeline into set: the workflow (outside the managed dir) and
@@ -123,6 +133,9 @@ type document struct {
 	All          []string          `json:"all"`
 	FirstWave    []string          `json:"first_wave"`
 	Production   []string          `json:"production"`
+	// Permissions is left out when there are none, so that nothing changes for a
+	// repository without any.
+	Permissions []Permission `json:"permissions,omitempty"`
 }
 
 type environmentJSON struct {
@@ -150,7 +163,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions}
 	for _, e := range envs {
 		switch e.Type {
 		case "development", "stage":
