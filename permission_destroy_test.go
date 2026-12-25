@@ -17,6 +17,7 @@ type fakeLambda struct {
 	mu         sync.Mutex
 	statements map[string]map[string]any
 	added      int
+	most       int      // statements at one time
 	other      []string // requests it does not know
 }
 
@@ -33,10 +34,21 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if _, taken := f.statements[in["StatementId"]]; taken {
+			w.Header().Set("X-Amzn-Errortype", "ResourceConflictException")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"Message":"The statement id (` + in["StatementId"] + `) provided already exists."}`))
+			return
+		}
+		condition := map[string]any{"ArnLike": map[string]string{"AWS:SourceArn": in["SourceArn"]}}
+		if account := in["SourceAccount"]; account != "" {
+			condition["StringEquals"] = map[string]string{"AWS:SourceAccount": account}
+		}
 		s := map[string]any{"Sid": in["StatementId"], "Effect": "Allow", "Action": in["Action"], "Resource": permissionFunction,
-			"Principal": map[string]string{"Service": in["Principal"]}, "Condition": map[string]any{"ArnLike": map[string]string{"AWS:SourceArn": in["SourceArn"]}}}
+			"Principal": map[string]string{"Service": in["Principal"]}, "Condition": condition}
 		f.statements[in["StatementId"]] = s
 		f.added++
+		f.most = max(f.most, len(f.statements))
 		text, _ := json.Marshal(s)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"Statement": string(text)})
@@ -67,6 +79,8 @@ const permissionFunction = "arn:aws:lambda:ap-southeast-2:123456789012:function:
 const permissionRoot = `
 variable "endpoint" { type = string }
 variable "text" { type = string }
+variable "service" { default = "events.amazonaws.com" }
+variable "account" { default = null }
 
 provider "aws" {
   region                      = "ap-southeast-2"
@@ -83,10 +97,11 @@ resource "terraform_data" "source" { input = var.text }
 
 module "permission" {
   source       = "./permission"
-  consumer     = "cron"
-  function_arn = "` + permissionFunction + `"
-  service      = "events.amazonaws.com"
-  source_arn   = terraform_data.source.output == "null" ? null : terraform_data.source.output
+  consumer       = "cron"
+  function_arn   = "` + permissionFunction + `"
+  service        = var.service
+  source_account = var.account
+  source_arn     = terraform_data.source.output == "null" ? null : terraform_data.source.output
 }
 
 resource "terraform_data" "after" { input = module.permission.function_arn }
@@ -144,5 +159,54 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 				t.Errorf("left %v; unexpected requests %v", api.statements, api.other)
 			}
 		})
+	}
+}
+
+// Something that waits for the permission may have to be made before its old one is
+// destroyed, as an API Gateway deployment often is. Terraform then does the same
+// with what it depends on, so the new permission is made beside the old one, and
+// must not have its statement id.
+func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
+	t.Parallel()
+	tf := terraformBinary(t)
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "permission"), os.DirFS("internal/generate/static/invoke-permission")); err != nil {
+		t.Fatal(err)
+	}
+	root := strings.Replace(permissionRoot, "input = module.permission.function_arn }", `
+  input = module.permission.function_arn
+  lifecycle { create_before_destroy = true }
+}`, 1)
+	if root == permissionRoot {
+		t.Fatal("the root has no resource that waits for the permission")
+	}
+	writeFiles(t, dir, map[string]string{"main.tf": root, "pin.tf.json": pinnedProvider})
+	initTerraform(t, tf, dir)
+	api := &fakeLambda{statements: map[string]map[string]any{}}
+	server := httptest.NewServer(api)
+	defer server.Close()
+
+	const one, two = "arn:aws:events:ap-southeast-2:123456789012:rule/one", "arn:aws:events:ap-southeast-2:123456789012:rule/two"
+	var vars []string
+	for i, change := range [][]string{
+		{"-var=text=" + one},
+		{"-var=text=" + two},
+		{"-var=text=" + two, "-var=service=scheduler.amazonaws.com"},
+		{"-var=text=" + two, "-var=service=scheduler.amazonaws.com", "-var=account=123456789012"},
+	} {
+		vars = append([]string{"-input=false", "-no-color", "-var=endpoint=" + server.URL}, change...)
+		runTerraform(t, tf, dir, append([]string{"apply", "-auto-approve"}, vars...)...)
+		if api.added != i+1 || len(api.statements) != 1 {
+			t.Fatalf("after %v: %d permissions were made, and there are now %v", change, api.added, api.statements)
+		}
+	}
+	if api.most != 2 {
+		t.Errorf("there were at most %d permissions at one time, want 2: the old one was destroyed first, so this test shows nothing", api.most)
+	}
+	// Nothing changed, so nothing is replaced.
+	runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, vars...)...)
+	runTerraform(t, tf, dir, append([]string{"destroy", "-auto-approve"}, vars...)...)
+	if len(api.statements) != 0 || len(api.other) != 0 {
+		t.Errorf("left %v; unexpected requests %v", api.statements, api.other)
 	}
 }

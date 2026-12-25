@@ -156,7 +156,8 @@ terraform/jobs/
   deployment destroy what the lost one made. rdk can tell the two apart because the
   `rdk-managed/terraform/main.tf.json` of the last apply, which is committed, calls the
   module. If that file is there and cannot be read, as after a merge conflict, a missing
-  directory is an error too. To start again on purpose, delete that file first.
+  directory is an error too: resolve the conflict first, and rdk can again tell a lost
+  module from a new one. To start again on purpose, delete that file first.
 - **Later changes.** An input or connection added to the definition must be added to
   `variables.tf` by hand. Forgetting is an error at `init`.
 - **Outputs.** Each declared output also becomes an output of the root module,
@@ -269,7 +270,17 @@ account, before anything is made or, if the value is not known until then, durin
 deployment. A `*` in the fixed ending cannot reach another account, because IAM compares
 an ARN part by part. These checks are preconditions of the permission and not validations
 of the variables, which Terraform repeats when it destroys: a deployment that a bad source
-stopped half way could then not be removed.
+stopped half way could then not be removed. If a deployed source turns bad and that is only
+known during the apply, Terraform removes the old permission before it refuses, so the
+trigger stops until the module is corrected and applied again.
+
+The permission's statement id ends with a short hash of the service, the source and the
+source's account. If something that waits for the permission has `create_before_destroy`,
+as an API Gateway deployment often does, Terraform makes the new permission before it
+removes the old one, and Lambda refuses two with the same id. One case is left: if
+Terraform cannot know the source until the apply and it turns out not to have changed, the
+apply fails after the provider's five minutes of retries. The next one succeeds, unless
+the source is again not known until the apply.
 
 **To call the function only in production**, make the source everywhere and turn it off
 where it should not run: a rule has a `state`, which `var.rdk.environment_type` can

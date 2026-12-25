@@ -18,7 +18,11 @@ locals {
 # module that owns the source, so that every permission on the function is made
 # in one way and named for who asked.
 resource "aws_lambda_permission" "this" {
-  statement_id  = "rdk-${var.consumer}"
+  # The hash is of what would make this a different permission, so that a new one
+  # can exist beside the one it replaces. Terraform makes the new one first if
+  # anything that waits for this has create_before_destroy, and Lambda refuses a
+  # second statement with the same id. An id has at most 100 characters.
+  statement_id  = "rdk-${var.consumer}-${substr(sha256(jsonencode([var.service, var.source_arn, var.source_account])), 0, 8)}"
   action        = "lambda:InvokeFunction"
   function_name = var.function_arn
   principal     = var.service

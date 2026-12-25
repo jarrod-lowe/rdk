@@ -104,7 +104,7 @@ func checkUserModules(store repofs.Store, defs []parse.Definition) (ds []diag.Di
 			case unknown:
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeModuleDirMissing, File: dir + "/",
 					Summary: fmt.Sprintf("the module that %s names is not here, and rdk cannot tell whether it is new or lost, because it cannot read %s, which the last rdk apply wrote (is there a merge conflict in it?)", d.File, publishedRoot),
-					Hint: fmt.Sprintf("if the module is lost, restore it, for example with git restore %s; if it is new, delete %s and re-run, which makes both",
+					Hint: fmt.Sprintf("resolve the conflict in %[2]s first and re-run, so that rdk can tell: keep the module calls of both sides, or, if the other side added no module, take yours with git checkout --ours %[2]s. If the module is lost, restore it as well, for example with git restore %[1]s",
 						dir, publishedRoot)})
 			default:
 				created = append(created, newModule(u, d, dir))

@@ -227,7 +227,7 @@ func TestAnUnreadableLastApplyStopsOnlyANewSkeleton(t *testing.T) {
 		_, err := Run(m, "v")
 		wantCodes(t, err, diag.CodeModuleDirMissing)
 		var d *diag.Error
-		if errors.As(err, &d); !strings.Contains(d.Summary, publishedRoot) || !strings.Contains(d.Hint, "delete "+publishedRoot) {
+		if errors.As(err, &d); !strings.Contains(d.Summary, publishedRoot) || !strings.Contains(d.Hint, "git checkout --ours "+publishedRoot) || strings.Contains(d.Hint, "delete") {
 			t.Errorf("%s: %+v", name, d.Diagnostic)
 		}
 		if len(moduleFiles(m)) != 0 {
@@ -258,6 +258,35 @@ func (s readFileErrStore) ReadFile(p string) ([]byte, error) {
 		return nil, errors.New("permission denied")
 	}
 	return s.Store.ReadFile(p)
+}
+
+// Deleting the file would give a lost module an empty skeleton as well as a new
+// one. When it can be read again, rdk tells the two apart.
+func TestResolvingTheConflictTellsALostModuleFromANewOne(t *testing.T) {
+	m := rawRepo(t, "", nil)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	ours, _ := m.ReadFile(publishedRoot)
+	for p := range moduleFiles(m) {
+		delete(m.Files(), p)
+	}
+	m.Files()["rdk/fresh.yaml"] = []byte(strings.Replace(rawText, "nightly", "fresh", 1))
+	missing := func(err error, name string) bool {
+		return err != nil && strings.Contains(err.Error(), "terraform/"+name+"/")
+	}
+	m.Files()[publishedRoot] = []byte("<<<<<<< HEAD\n")
+	if _, err := Run(m, "v"); !missing(err, "nightly") || !missing(err, "fresh") {
+		t.Errorf("with a conflict: %v", err)
+	}
+	m.Files()[publishedRoot] = ours
+	if _, err := Run(m, "v"); !missing(err, "nightly") || missing(err, "fresh") {
+		t.Errorf("without one: %v", err)
+	}
+	m.Files()["terraform/nightly/main.tf"] = []byte("locals {}\n")
+	if res, err := Run(m, "v"); err != nil || len(res.Created) != 1 || res.Created[0].File != "terraform/fresh/" {
+		t.Errorf("with the lost one back: %v, %+v", err, res.Created)
+	}
 }
 
 // An emptied directory was a module if the last apply called it. Removing it to
