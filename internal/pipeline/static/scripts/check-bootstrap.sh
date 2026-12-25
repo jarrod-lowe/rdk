@@ -140,6 +140,85 @@ if [ "$deployed_roles" -ge "$want_roles" ]; then
   done
 fi
 
+# -- what the repository's own Terraform needs ------------------------------
+# Each statement is known by a SHA-256 of all it says, which the stack lists in
+# its outputs. In a repository without permissions, and a stack without, nothing
+# happens here.
+permissions_json=$pipeline_dir/../bootstrap/permissions.json
+want_permissions=$(jq -r '[.permissions[]? | .id | select(type == "string" and test("^[A-Za-z0-9]+\\z"))] | join(" ")' "$environments_json") &&
+  [ "$(jq -r '.permissions // [] | length' "$environments_json")" = "$(printf '%s' "$want_permissions" | wc -w | tr -d ' ')" ] ||
+  die "rdk-managed/pipeline/environments.json has malformed permissions: run rdk apply and commit the result"
+have_permissions=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey | startswith("Permissions")) | .OutputValue] | join(" ")') ||
+  die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
+[[ $have_permissions =~ ^[A-Za-z0-9\ ]*$ ]] ||
+  die "the roles stack $stack has a malformed list of permissions in its outputs: see $readme"
+lacking=
+for id in $want_permissions; do
+  case " $have_permissions " in
+    *" $id "*) ;;
+    *) lacking="$lacking $id" ;;
+  esac
+done
+extra=0
+for id in $have_permissions; do
+  case " $want_permissions " in
+    *" $id "*) ;;
+    *) extra=$((extra + 1)) ;;
+  esac
+done
+if [ -n "$want_permissions" ]; then
+  [ -f "$permissions_json" ] ||
+    die "rdk-managed/bootstrap/permissions.json is missing: run rdk apply and commit the result"
+fi
+if [ -n "$lacking" ]; then
+  missing=$(jq -r --arg ids "$lacking" --slurpfile shown "$permissions_json" '
+    ($ids | split(" ")) as $ids
+    | [.permissions[] | . as $p | select($ids | index([$p.id]))
+      | (.definitions | join(" and ")) + " needs " + ([$shown[0].grants[] | select(.id == $p.id) | .label + ", " + .lines[0]][0] // $p.id)]
+    | join("; ")' "$environments_json") || die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
+  behind="the roles stack $stack in $region does not allow all that this repository's own Terraform asks for: $missing"
+  [ "$job" = plan ] ||
+    die "$behind. Nothing was applied: an administrator must review it and run rdk-managed/bootstrap/$account_name/bootstrap.sh first, then run this job again (see $readme)"
+  warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
+fi
+if [ "$extra" -gt 0 ]; then
+  notice "the roles stack $stack in $region allows $extra permissions that this branch does not ask for: another branch may need them, or an administrator can take them away with bootstrap.sh from the main branch (see $readme)"
+fi
+
+# AWS's own check of the policy, which is free and changes nothing.
+if [ "$job" = plan ] && [ -n "$want_permissions" ]; then
+  policy=$(jq -ce --arg e "$name" --arg s "$stack" --slurpfile d "$deployment_json" --slurpfile all "$environments_json" '
+    ($all[0].project) as $p | ($d[0].environments[$e]) as $x
+    | {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $x.account, region: $x.region, stack: $s,
+       partition: ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)} as $values
+    | .policy | walk(if type == "string" then reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value)) else . end)' "$permissions_json") ||
+    die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
+  if ! findings=$(aws accessanalyzer validate-policy --region "$region" --policy-type IDENTITY_POLICY --policy-document "$policy" --output json 2>"$errfile"); then
+    notice "AWS could not check the policy that this repository's permissions make: $(<"$errfile")"
+  else
+    while IFS= read -r line; do
+      case $line in
+        ERROR*) die "AWS finds an error in the policy that this repository's permissions make: ${line#ERROR }" ;;
+        ?*) warn "AWS on the policy that this repository's permissions make: $line" ;;
+        *) ;;
+      esac
+    done < <(printf '%s' "$findings" | jq -r '[.findings[]? | select(.findingType != "SUGGESTION")] | sort_by(.findingType != "ERROR")[]
+      | .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))')
+  fi
+fi
+
+# IAM takes two to three minutes to use a changed policy (measured), and answers
+# go back and forth meanwhile. The stack says when its last change began, which
+# is a minute or so before it ended.
+settle=360
+if [ "$job" = apply ] && [ -n "$want_permissions" ]; then
+  age=$(printf '%s' "$stack_json" | jq -r '.Stacks[0] | (.LastUpdatedTime // .CreationTime // "") | try ((.[0:19] + "Z") | fromdate | now - . | floor) catch ""') || age=
+  if [[ $age =~ ^[0-9]{1,9}$ ]] && [ "$age" -lt "$settle" ]; then
+    notice "the roles stack $stack changed $age seconds ago: waiting $((settle - age)) seconds, as IAM takes some minutes to use its new permissions"
+    sleep "$((settle - age))"
+  fi
+fi
+
 # The hash is the stack's own report of the template it was deployed from;
 # CloudFormation does not return a template as it was sent, so the text cannot
 # be compared. A stack from before the hash existed has no output, and is out of
@@ -147,7 +226,7 @@ fi
 # message above has said so.
 deployed_hash=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "TemplateSha256") | .OutputValue][0] // ""') ||
   die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
-if [ "$deployed_roles" -eq "$want_roles" ] && [ "$deployed_hash" != "$want_hash" ]; then
+if [ "$deployed_roles" -eq "$want_roles" ] && [ "$deployed_hash" != "$want_hash" ] && [ -z "$lacking" ]; then
   warn "the roles stack $stack was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so an administrator should update them (see $readme)"
 fi
 
