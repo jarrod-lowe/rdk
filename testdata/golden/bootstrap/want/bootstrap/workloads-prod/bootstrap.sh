@@ -50,7 +50,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 # The parameters, and copies of the files, are in a private temporary directory,
 # removed however the script ends.
-# shellcheck disable=SC2329 # the trap runs it
+# shellcheck disable=SC2317,SC2329 # the trap runs it (its name in older versions, and in newer)
 cleanup() {
   if [ -n "$PARAMS_DIR" ]; then
     cd /
