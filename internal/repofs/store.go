@@ -28,6 +28,9 @@ const ScratchDir = ".rdk"
 const (
 	scratchNew = ScratchDir + "/new"
 	scratchOld = ScratchDir + "/old"
+	// scratchSeedDir is where a directory seed is made before it is renamed into
+	// place. Only the holder of the transaction lock uses it.
+	scratchSeedDir = ScratchDir + "/seed-dir"
 
 	// scratchLock is the held lock — rdk lock / unlock / --break-lock, long-
 	// lived. scratchApplyLock is the transaction lock — taken by every
@@ -994,6 +997,11 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 			return &seedPathError{path: p, err: err}
 		}
 	}
+	for _, p := range sortedNames(set.seedDirs) {
+		if err := s.seedDir(p, set.seedDirs[p]); err != nil {
+			return &seedPathError{path: p, err: err}
+		}
+	}
 	// Re-checked after the seeds, because the check above no longer sits
 	// directly before the renames: a --break-lock landing while seeds were
 	// being written would otherwise let both renames run unguarded for as long
@@ -1002,7 +1010,7 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 	// rather than unconditional: with none, this would be a second read
 	// immediately after the first, and a set without seeds behaves exactly as
 	// it did before seeds existed.
-	if len(set.seeds) > 0 {
+	if len(set.seeds)+len(set.seedDirs) > 0 {
 		if err := s.checkStillLockedBeforePublish(); err != nil {
 			return err
 		}
@@ -2366,6 +2374,67 @@ func (s *osStore) seedNew(name string, data []byte, mode fs.FileMode) error {
 	// is clutter in the gitignored scratch dir, not a reason to tell the
 	// caller the seed itself failed.
 	_ = s.root.Remove(tmp)
+	return nil
+}
+
+// seedDir creates a user-owned directory with its files, once: if a directory is
+// there it is the user's, whatever it holds. It is made in the scratch directory
+// and renamed, so it is never seen half made. A link in the directory's place is
+// refused and not followed, as anything written through one could land outside
+// the repository. The rename replaces nothing: it fails on a file, a link, or a
+// directory with anything in it that appeared since the check.
+func (s *osStore) seedDir(dir string, files map[string][]byte) error {
+	if parent := path.Dir(dir); parent != "." {
+		if err := s.checkPathComponents(parent); err != nil {
+			return err
+		}
+		if err := s.root.MkdirAll(parent, 0o755); err != nil {
+			return err
+		}
+	}
+	switch info, err := s.root.Lstat(dir); {
+	case err == nil && info.IsDir():
+		return nil
+	case err == nil:
+		return &seedTargetError{err: fmt.Errorf("it is a %s, not a directory", modeKind(info.Mode()))}
+	case !os.IsNotExist(err):
+		return err
+	}
+	// Test seam only: see beforeSeedCreate in seams.go.
+	if beforeSeedCreate != nil {
+		if err := beforeSeedCreate(dir); err != nil {
+			return err
+		}
+	}
+	if err := s.ensureScratchDir(); err != nil {
+		return err
+	}
+	if err := s.root.RemoveAll(scratchSeedDir); err != nil { // what an interrupted run left
+		return err
+	}
+	if err := s.stageSeedDir(files); err != nil {
+		_ = s.root.RemoveAll(scratchSeedDir)
+		return err
+	}
+	if err := s.root.Rename(scratchSeedDir, dir); err != nil {
+		_ = s.root.RemoveAll(scratchSeedDir)
+		if info, statErr := s.root.Lstat(dir); statErr == nil && info.IsDir() {
+			return nil // someone else made it meanwhile, so it is theirs
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *osStore) stageSeedDir(files map[string][]byte) error {
+	if err := s.root.Mkdir(scratchSeedDir, 0o755); err != nil {
+		return err
+	}
+	for _, name := range sortedNames(files) {
+		if err := s.root.WriteFile(path.Join(scratchSeedDir, name), files[name], modeFile); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
