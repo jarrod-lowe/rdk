@@ -363,7 +363,7 @@ func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 	}
 	t.Run("many and long", func(t *testing.T) {
 		s := newSandbox(t, sample())
-		text := strings.Repeat("Error: "+strings.Repeat("x", 3000)+"\n", 12)
+		text := strings.Repeat("\nError: "+strings.Repeat("x", 3000)+"\n\n", 12)
 		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr.txt", text))
 		_, out := s.run("apply.sh", "dev")
 		if n := strings.Count(out, "::error::"); n != 10 {

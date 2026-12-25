@@ -593,6 +593,7 @@ func TestShapeChecksRefuseATrailingNewline(t *testing.T) {
 		"region":         func(d *depDoc) { e := d.Environments["dev"]; e.Region += "\n"; d.Environments["dev"] = e },
 		"account":        func(d *depDoc) { e := d.Environments["dev"]; e.Account += "\n"; d.Environments["dev"] = e },
 		"account_name":   func(d *depDoc) { e := d.Environments["dev"]; e.AccountName += "\n"; d.Environments["dev"] = e },
+		"account_name ":  func(d *depDoc) { e := d.Environments["dev"]; e.AccountName = `x"; id; "`; d.Environments["dev"] = e },
 		"state_bucket":   func(d *depDoc) { e := d.Environments["dev"]; e.StateBucket += "\n"; d.Environments["dev"] = e },
 		"plan_role_arn":  func(d *depDoc) { e := d.Environments["dev"]; e.PlanRoleARN += "\n"; d.Environments["dev"] = e },
 		"apply_role_arn": func(d *depDoc) { e := d.Environments["dev"]; e.ApplyRoleARN += "\n"; d.Environments["dev"] = e },
@@ -610,7 +611,7 @@ func TestShapeChecksRefuseATrailingNewline(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if got := strings.TrimSpace(string(out)); got != field {
+			if got := strings.TrimSpace(string(out)); got != strings.TrimSpace(field) {
 				t.Errorf("the shape check reported %q, want %q", got, field)
 			}
 			// And through the script.

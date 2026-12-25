@@ -245,6 +245,9 @@ would need them all.
 - **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
   refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
 - **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.
+- **A rebase merge that drops the permissions in one commit and the definition in a later one**: the command in the
+  advice shows the README from between the two, which may not have the steps.
+- **Annotations are slow for very long errors**, as the shell reads them line by line.
 
 ## The check job's module check: what is left
 

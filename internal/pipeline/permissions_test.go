@@ -385,7 +385,7 @@ func applyFails(t *testing.T, modules, stdout, stderr string) string {
 
 func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 	const (
-		section  = `"If something cannot be destroyed" in the bootstrap README as it was then: git show "$(git log -1 --first-parent -m --format=%25h -S'"jobs": {' -- rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/workloads-dev/README.md"`
+		section  = `"If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch: git show "$(git log -1 --first-parent -m --format=%25h -S'"jobs": {' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/workloads-dev/README.md"`
 		inUse    = "Error: deleting S3 Bucket (b): operation error S3: DeleteBucket, api error BucketNotEmpty: it is not empty\n\n"
 		elsewere = "Error: creating SNS Topic (x): api error AuthorizationError: User: u is not authorized to perform: SNS:CreateTopic on resource: arn:aws:sns:r:1:acme-dev-x\n\n  with module.news.aws_sns_topic.this,\n  on ../x/main.tf line 1:\n"
 	)
@@ -463,6 +463,23 @@ module.jobs.x.y: Destroying... [id=x]
 token hunter2
 
 `
+
+// Two errors as Terraform 1.14.3 printed them, without colour and with it. The first one's
+// provisioner has a line like an error's in its command's output.
+const (
+	plainErrors    = "\nError: local-exec provisioner error\n\n  with terraform_data.a,\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   provisioner \"local-exec\" {\n\nError running command 'echo start; echo 'Error: Bearer hunter2'; exit 1':\nexit status 1. Output: start\nError: Bearer hunter2\n\n\nError: local-exec provisioner error\n\n  with terraform_data.b,\n  on main.tf line 7, in resource \"terraform_data\" \"b\":\n   7:   provisioner \"local-exec\" {\n\nError running command 'echo x\nexit 1': exit status 1. Output: x\n\n"
+	colouredErrors = "\u001b[31m╷\u001b[0m\u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\u001b[1m\u001b[31mError: \u001b[0m\u001b[0m\u001b[1mlocal-exec provisioner error\u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\u001b[0m  with terraform_data.a,\n\u001b[31m│\u001b[0m \u001b[0m  on main.tf line 2, in resource \"terraform_data\" \"a\":\n\u001b[31m│\u001b[0m \u001b[0m   2:   provisioner \"local-exec\" \u001b[4m{\u001b[0m\u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\n\u001b[31m│\u001b[0m \u001b[0mError running command 'echo start; echo 'Error: Bearer hunter2'; exit 1':\n\u001b[31m│\u001b[0m \u001b[0mexit status 1. Output: start\n\u001b[31m│\u001b[0m \u001b[0mError: Bearer hunter2\n\u001b[31m│\u001b[0m \u001b[0m\n\u001b[31m╵\u001b[0m\u001b[0m\n\u001b[31m╷\u001b[0m\u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\u001b[1m\u001b[31mError: \u001b[0m\u001b[0m\u001b[1mlocal-exec provisioner error\u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\u001b[0m  with terraform_data.b,\n\u001b[31m│\u001b[0m \u001b[0m  on main.tf line 7, in resource \"terraform_data\" \"b\":\n\u001b[31m│\u001b[0m \u001b[0m   7:   provisioner \"local-exec\" \u001b[4m{\u001b[0m\u001b[0m\n\u001b[31m│\u001b[0m \u001b[0m\n\u001b[31m│\u001b[0m \u001b[0mError running command 'echo x\n\u001b[31m│\u001b[0m \u001b[0mexit 1': exit status 1. Output: x\n\u001b[31m│\u001b[0m \u001b[0m\n\u001b[31m╵\u001b[0m\u001b[0m\n"
+)
+
+func TestALineOfOutputIsNoError(t *testing.T) {
+	for name, text := range map[string]string{"plain": plainErrors, "coloured": colouredErrors} {
+		out := applyFails(t, "", "", text)
+		mustContain(t, name, out, "::error::Terraform: local-exec provisioner error (terraform_data.a)\n", "::error::Terraform: local-exec provisioner error (terraform_data.b)\n")
+		if strings.Contains(out, "hunter2") || strings.Count(out, "::error::") != 2 {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+}
 
 // The refusal can be in an error's details, which can also quote configuration.
 func TestARefusalInTheDetails(t *testing.T) {
@@ -573,6 +590,7 @@ put '    "jobs": {' "with jobs"
 git checkout -qb remove; put '' "without jobs"
 git checkout -q main; echo x >other; git add -A; git commit -qm other; git merge -q --no-edit remove
 echo later >other; git commit -qam later
+cd rdk-managed/bootstrap
 ` + strings.ReplaceAll(command, "%25", "%")
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Dir = dir

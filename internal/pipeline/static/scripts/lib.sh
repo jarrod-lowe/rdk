@@ -42,7 +42,9 @@ notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 # lines that follow in the log can quote configuration and values, so they are
 # left out, with two exceptions. If AWS refused something and only a later line says
 # so, AWS's own words are added (refusal_words). And Terraform does not mark where an error's detail
-# ends, so a line of it that itself begins "Error: " is taken for another error.
+# ends: a line that begins "Error: " is taken for another error only if the line before is
+# empty or the top of a box, as Terraform prints them. A provisioner's command or output
+# with an empty line just before such a line still gets through.
 # tee ignores an interrupt, so that a cancelled job's terraform, which
 # is then releasing its lock, does not lose its output pipe.
 terraform_command=
@@ -77,13 +79,18 @@ refusal='AccessDenied|AuthorizationError|UnauthorizedOperation|not authorized to
 # them. Terraform breaks an error's details at 78 columns, and those lines are joined
 # again here.
 annotate_terraform_errors() {
-  local line title='' address='' detail='' joined='' last='' word count=0 limit=10
+  local line title='' address='' detail='' joined='' last='' before='' word count=0 limit=10
   annotations= # one on each line
   left=        # the addresses that are not destroyed, one on each line
   refused=     # what AWS refused for them
   unplaced=    # whether it refused something without an address
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line#"│ "}
+    case $line in
+      "Error: "*) case $before in '' | "│" | "╷"*) ;; *) line=" $line" ;; esac ;;
+      *) ;;
+    esac
+    before=$line
     case $line in
       "Error: "* | ' '* | '' | "╵"* | "╷"*)
         terraform_detail
@@ -240,7 +247,7 @@ left_advice() {
   [ "${#text}" -le 700 ] || text="${text:0:700}..."
   first=$(definition_of "${left%%$'\n'*}")
   # shellcheck disable=SC2016 # the $(...) is for the reader to run
-  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are under "If something cannot be destroyed" in the bootstrap README as it was then: git show "$(git log -1 --first-parent -m --format=%%h -S'"'"'"%s": {'"'"' -- rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/%s/README.md". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
+  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are under "If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch: git show "$(git log -1 --first-parent -m --format=%%h -S'"'"'"%s": {'"'"' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/%s/README.md". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
     "$text" "${refused:+ ($refused)}" "$first" "$account"
 }
 
@@ -506,7 +513,7 @@ deployment_shape_bad() {
     | def bad($v; $re): ($v | type != "string" or (test($re) | not));
       if bad(.state_profile; "^[a-z0-9-]+@[0-9]+\\z") then "state_profile"
       elif bad($x.account; "^[0-9]{12}\\z") then "account"
-      elif bad($x.account_name; "^.+\\z") then "account_name"
+      elif bad($x.account_name; "^[a-z]([a-z0-9-]*[a-z0-9])?\\z") then "account_name"
       elif bad($x.region; "^[a-z0-9-]+\\z") then "region"
       elif bad($x.state_bucket; "^[a-z0-9][a-z0-9.-]*\\z") then "state_bucket"
       elif bad($x.plan_role_arn; "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+\\z") then "plan_role_arn"
