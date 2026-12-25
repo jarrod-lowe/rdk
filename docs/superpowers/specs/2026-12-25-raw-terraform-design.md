@@ -1715,7 +1715,7 @@ assume, and give it anything in this list. That is so today for the objects in t
 pull requests is what guards it. (A warning in the plan is in the backlog.)
 
 **One run of the script is for one account, and does all of its environments.** Today it approves and deploys one
-stack after another, so a "no" at the second leaves the first changed. It will **check every stack, and ask every
+stack after another, so a "no" at the second leaves the first changed. With pull request B it **checks every stack, and asks every
 question, before it changes any**.
 
 **No new bootstrap is needed for** another function that connects to a declared profile, another resource with the
@@ -1763,12 +1763,16 @@ Remove or rename a definition, or change something that Terraform can only repla
 it**: rows, messages, files, keys. rdk does not know which resources hold data. So the comment on the pull request
 names the types that will be deleted or replaced **in a custom module**:
 
-> **Warning:** this deletes or replaces an `aws_dynamodb_table` and an `aws_kms_key` of your own Terraform. If they hold data, it is lost unless you have moved it.
+> **Warning:** this deletes or replaces resources of your own Terraform: `aws_dynamodb_table`, `aws_kms_key`. If they hold data, it is lost unless you have moved it.
 
 **Types that hold nothing and are often replaced are left out**, so that people go on reading it: those whose names
 end in `_policy`, `_attachment`, `_association`, `_permission`, `_deployment`, `_target`, `_mapping`, `_rule` or
 `_record`, and `terraform_data`. They stay in the list of changes below it. A type that rdk has never heard of is
-named.
+named. An S3 bucket has its own warning, which now also speaks of `force_destroy`.
+
+**A plan does not say what a definition that is gone was.** If all that goes is what rdk's own modules make, by type and
+name, the script takes it for a function or a bucket of rdk's. A custom module with only an `aws_lambda_function.this` and
+an `aws_cloudwatch_log_group.this` looks the same, and is not named.
 
 
 The pipeline reads the plan's list of changes for that comment already, and warns of a bucket today. To move the
