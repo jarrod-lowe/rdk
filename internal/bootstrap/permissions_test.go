@@ -299,6 +299,19 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 			t.Errorf("no %q", want)
 		}
 	}
+	// bootstrap.sh does every environment of the account, here dev and stage, so it must
+	// wait for the last of them whenever something is taken away.
+	flat := strings.Join(strings.Fields(text), " ")
+	for from, to := range map[string]string{
+		"### To remove one": "### To add and remove", "### To add and remove": "### If something cannot be destroyed",
+		"### If something cannot be destroyed": "If one was,", "If one was,": "### Two branches",
+	} {
+		_, part, _ := strings.Cut(flat, from)
+		part, _, found := strings.Cut(part, to)
+		if last := strings.LastIndex(part, "main branch"); !found || last < 0 || !strings.Contains(part[:last], "every environment in this account") {
+			t.Errorf("%s does not wait for every environment in this account:\n%s", from, part)
+		}
+	}
 	const only = "  Every other service is refused. Whatever"
 	if strings.Contains(text, only) || !strings.Contains(file(t, render(t, sample()), "workloads-dev/README.md"), only) {
 		t.Error("the README is wrong about what other services the role may use")

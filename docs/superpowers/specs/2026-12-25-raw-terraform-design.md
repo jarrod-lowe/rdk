@@ -1265,7 +1265,7 @@ none.
 | Merged without the bootstrap | The apply **stops before Terraform**. Nothing is half made. The message names the definition, the statement and `bootstrap.sh` |
 | The bootstrap is run, then the job again | It deploys |
 | The bootstrap is run from the branch, before the merge | No warning on the next run, and the merge deploys. This is the usual order |
-| The pull request is closed without merging | The roles have more than `main` needs. Every run says so, as a notice, until the script is run from `main` |
+| The pull request is closed without merging | The roles have more than `main` needs. Every run says so, as a notice, until the script is run from `main`, once `main` is deployed to every environment in the account |
 
 **Two pull requests at once.** Each branch's script deploys only what that branch asks for. If one
 is bootstrapped after the other, it would take the first one's permission away. The script
@@ -1273,13 +1273,16 @@ shows that as a removal and asks. If the answer is yes, the first pull request's
 before Terraform and says why. Merging the first, and updating the second from `main`,
 avoids it.
 
-**A removal is the other way round: merge, let the apply destroy, then bootstrap from `main`.** The live test
+**A removal is the other way round: merge, let the apply destroy in every environment in the account, then bootstrap
+from `main`.** `bootstrap.sh` does all of an account's environments in one run. If development and production share an
+account and production waits for a reviewer, a green development job is not enough: production's apply would then
+be refused. So each message, the script's question and the README say "every environment in this account". The live test
 found three things that went wrong here, and they are changed:
 
 - The plan of such a pull request also warned that the roles were out of date and should be updated. Someone who
   did that at once would take the permission away before the apply that needs it. While the stack has a permission
   that the branch does not ask for, no message says to update the roles now, whatever else differs. The one
-  notice says to do it after the merge, from `main`. If the rest of the template is out of date too
+  notice says to do it from `main`, once the merge is deployed to every environment in the account. If the rest of the template is out of date too
   (`BaseSha256`), a warning says that, with the same time to do it. If the stack also lacks a permission, the
   message about that one says when, and the others point to it.
 - If it is done too early, the apply shows AWS's refusal. An annotation now says that the permissions were probably
@@ -1348,10 +1351,10 @@ statement that opens them. After a bootstrap, a re-run continues from where it s
 | Change | Order |
 |---|---|
 | Add a permission, or a module with one | Open the pull request, run `bootstrap.sh` from it, merge |
-| Remove a permission, or a module with one | Merge, and let the apply destroy the resources. Then run `bootstrap.sh` from `main` |
-| Close stages again | The same as a removal: replace the stage with quick create first, then bootstrap |
+| Remove a permission, or a module with one | Merge, and let the apply destroy the resources in every environment in the account. Then run `bootstrap.sh` from `main` |
+| Close stages again | The same as a removal: replace the stage with quick create first, in every environment in the account, then bootstrap |
 | Change a statement, such as its condition | Its id is new. Run `bootstrap.sh` from the pull request and merge soon after: until then an apply of `main` stops, before Terraform, as its statement is gone |
-| Swap a statement that the old resources still need for another | An addition, then a removal: two changes |
+| Swap a statement that the old resources still need for another | An addition, then a removal: two changes, and the second one's bootstrap once it is deployed to every environment in the account |
 | Remove an `access` profile (pull request 3) | As a removal, and **never the bootstrap first**: see *What the boundary must allow* |
 
 If the bootstrap comes first in a removal, the apply cannot destroy the resources and fails part

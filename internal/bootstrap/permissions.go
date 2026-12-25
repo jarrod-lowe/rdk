@@ -396,8 +396,10 @@ the apply job waits for it.
 
 ### To remove one
 
-Merge first, and let the apply destroy what used it. Then deploy the roles from the main
-branch. The other way round, the apply cannot destroy it.
+Merge first, and let the apply destroy what used it, in every environment in this account.
+Then deploy the roles from the main branch. The other way round, the apply cannot destroy it.
+bootstrap.sh does all of the account's environments at once, so wait for the last, such as a
+production that waits for a reviewer.
 
 ### To add and remove
 
@@ -407,7 +409,7 @@ Make two pull requests:
    that has the old ones, put them in the ` + "`" + `permissions` + "`" + ` of one that remains.
 2. Run bootstrap.sh from its branch, then merge it.
 3. In the second, remove the old statements. Merge it, and wait for the apply to destroy
-   what used them.
+   what used them, in every environment in this account.
 4. Then run bootstrap.sh from the main branch.
 
 A statement that is only changed counts as both. It needs only one pull request if the new
@@ -420,7 +422,8 @@ permission was added since:
 
 1. Run bootstrap.sh from the last commit that had the statement.
 2. Run the deployment that failed again.
-3. When it has destroyed what was left, run bootstrap.sh from the main branch.
+3. When what was left is destroyed in every environment in this account, run bootstrap.sh from
+   the main branch.
 
 If one was, the older commit's roles would lack it, and the apply would stop. So go on from
 where you are:
@@ -431,7 +434,8 @@ where you are:
    new ones. Run ` + "`" + `rdk apply` + "`" + ` and commit the result.
 3. Run bootstrap.sh from that branch, then merge it. The apply destroys what was left.
 4. Remove the old statements in another pull request, and merge it.
-5. Then run bootstrap.sh from the main branch.
+5. When that is deployed to every environment in this account, run bootstrap.sh from the main
+   branch.
 
 ### Two branches that each add one
 

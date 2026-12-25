@@ -81,9 +81,9 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 		"one missing warns a plan":                {[]string{idA}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "The apply will stop"}, []string{"::error::"}},
 		"none there":                              {nil, day, "apply", 1, []string{"Snsbbbbbbbb", "Sqsaaaaaaaa"}, nil},
 		"the label is not what counts":            {[]string{idC + " " + idB}, day, "apply", 1, []string{"jobs needs Sqsaaaaaaaa"}, nil},
-		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permission that", "Sqsaaaaaaaa", "after this deployment", "from the main branch"}, []string{"::error::", "::warning::", "merged"}},
+		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permission that", "Sqsaaaaaaaa", "once this is deployed to every environment in this account", "from the main branch", "see rdk-managed/bootstrap/workloads-dev/README.md"}, []string{"::error::", "::warning::", "merged"}},
 		"two more than are needed":                {[]string{idA + " " + idB + " " + idC + " Sns" + strings.Repeat("d", 64)}, day, "plan", 0, []string{"allows 2 permissions that"}, nil},
-		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
+		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "once this is merged and deployed to every environment in this account", "from the main branch"}, []string{"::error::", "::warning::"}},
 		"one to add and one to remove, in a plan": {[]string{idA + " " + idC}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "make this two pull requests", "add first, then remove", "only changed", "Two branches that each add one", "bootstrap.sh from this branch takes it away"}, []string{"::error::", "::notice::"}},
 		"one to add and one to remove":            {[]string{idA + " " + idC}, day, "apply", 1, []string{"::error::", "Nothing was applied", "To add and remove", "Two branches that each add one", "takes away 1 permission that this commit does not ask for"}, []string{"takes them away"}},
 		"a malformed list":                        {[]string{"a;b"}, day, "apply", 1, []string{"malformed list"}, nil},
@@ -115,8 +115,10 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 // A removal is merged before the roles are deployed again, so nothing may tell an
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {
+	// The script does every environment of the account, such as dev and stage here. When
+	// one is deployed, another may still have to destroy what was made.
 	const early = "so an administrator should update them (see"
-	when := map[string]string{"plan": "after this is merged and deployed", "apply": "after this deployment"}
+	when := map[string]string{"plan": "once this is merged and deployed to every environment in this account", "apply": "once this is deployed to every environment in this account"}
 	for name, change := range map[string]func(string) string{
 		"nothing else":     func(s string) string { return s },
 		"another template": func(s string) string { return strings.ReplaceAll(s, testRolesHash, strings.Repeat("0", 64)) },
@@ -181,7 +183,7 @@ func TestBootstrapCheckOfARemoval(t *testing.T) {
 		}
 		s.setStack(doc)
 		code, out := s.run("check-bootstrap.sh", "dev", "plan")
-		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "after this") || strings.Contains(out, "besides the permissions") || !strings.Contains(out, "as the message about the missing permissions says") {
+		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "once this") || strings.Contains(out, "besides the permissions") || !strings.Contains(out, "as the message about the missing permissions says") {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
 	}
@@ -242,7 +244,7 @@ func TestBootstrapCheckWithoutPermissions(t *testing.T) {
 	// The README of a repository without permissions has no section on them, so the
 	// notice has the steps itself.
 	s.setStack(permittedStack(t, []string{idA}, ""))
-	for job, first := range map[string]string{"plan": "merge this, and see that its deployment succeeds", "apply": "see that this deployment succeeds"} {
+	for job, first := range map[string]string{"plan": "merge this, and see that it is deployed to every environment in this account", "apply": "see that this is deployed to every environment in this account"} {
 		code, out := s.run("check-bootstrap.sh", "dev", job)
 		if code != 0 || !strings.Contains(out, "::notice::") {
 			t.Errorf("%s: exit %d:\n%s", job, code, out)
@@ -250,6 +252,11 @@ func TestBootstrapCheckWithoutPermissions(t *testing.T) {
 		mustContain(t, job, out, first, "an up-to-date main branch", "rdk-managed/bootstrap/workloads-dev/bootstrap.sh")
 		note, _, _ := strings.Cut(out[strings.Index(out, "::notice::"):], "\n")
 		mustNotContain(t, job, note, "README.md")
+		for _, once := range []string{"every environment", "bootstrap.sh", "main branch", "administrator", "destroyed"} {
+			if n := strings.Count(note, once); n != 1 {
+				t.Errorf("%s: %q is there %d times:\n%s", job, once, n, note)
+			}
+		}
 	}
 }
 

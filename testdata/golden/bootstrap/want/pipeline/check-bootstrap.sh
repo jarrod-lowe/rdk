@@ -110,7 +110,8 @@ deployed_repository_id=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Paramete
 
 # -- what the stack allows and this branch does not ask for ------------------
 # bootstrap.sh from this branch would take that away. What was made with it must be
-# destroyed first, so until then no message may tell anyone to run the script now.
+# destroyed first, so until then no message may tell anyone to run the script now. It
+# does every environment of the account, so all of them have to be deployed first.
 permissions_json=$pipeline_dir/../bootstrap/permissions.json
 want_permissions=$(jq -r '[.permissions[]? | .id | select(type == "string" and test("^[A-Za-z0-9]+\\z"))] | join(" ")' "$environments_json") &&
   [ "$(jq -r '.permissions // [] | length' "$environments_json")" = "$(printf '%s' "$want_permissions" | wc -w | tr -d ' ')" ] ||
@@ -142,8 +143,8 @@ done
 them=them
 [ "$extra_count" != 1 ] || them=it
 extra_count="$extra_count permission$([ "$extra_count" = 1 ] || echo s)"
-after="after this is merged and deployed"
-[ "$job" = plan ] || after="after this deployment"
+after="once this is merged and deployed to every environment in this account"
+[ "$job" = plan ] || after="once this is deployed to every environment in this account"
 update="an administrator should update them (see $readme)"
 together=
 if [ -n "$extra" ]; then
@@ -215,14 +216,15 @@ if [ -n "$lacking" ]; then
     warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
   fi
 elif [ -n "$extra" ]; then
-  steps="see $readme"
-  if [ -z "$want_permissions" ]; then
-    # The README then has no section on permissions.
-    steps="see that this deployment succeeds"
-    [ "$job" = apply ] || steps="merge this, and see that its deployment succeeds"
-    steps="$steps; then, on an up-to-date main branch, run rdk-managed/bootstrap/$account_name/bootstrap.sh as an administrator of the account. It shows what goes, and asks"
+  if [ -n "$want_permissions" ]; then
+    steps="an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before: it does all of those environments, and what was made with $them must be destroyed first (see $readme)"
+  else
+    # The README then has no section on permissions, so the steps are here.
+    steps="see that this is"
+    [ "$job" = apply ] || steps="merge this, and see that it is"
+    steps="$steps deployed to every environment in this account, so that what was made with $them is destroyed. Only then, on an up-to-date main branch, an administrator should run rdk-managed/bootstrap/$account_name/bootstrap.sh, which does all of them. It shows what it takes away, and asks"
   fi
-  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before, as what was made with $them must be destroyed first ($steps)"
+  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, $steps"
 fi
 
 # AWS's own check of the policy, which is free and changes nothing.
