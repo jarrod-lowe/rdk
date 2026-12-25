@@ -16,6 +16,8 @@ type Asker struct {
 	File       string
 	Label      string // the author's Sid
 	Reason     string
+	// Profile and Description are of an entry of `access`.
+	Profile, Description string
 }
 
 // Declared is one definition's statements.
@@ -98,41 +100,59 @@ func (p Policy) IDs() []string {
 // Build joins what the definitions declare. The same statement from two of them is
 // one grant. The result does not depend on the order of anything.
 func Build(declared []Declared) (Policy, error) {
-	byID, short := map[string]*Grant{}, map[string]string{}
+	j := joiner{}
 	for _, d := range declared {
 		for _, s := range d.Statements {
 			id, err := s.id()
 			if err != nil {
 				return Policy{}, err
 			}
-			g := byID[id]
-			if g == nil {
-				if other, taken := short[Short(id)]; taken {
-					// It would need 2^32 tries, on purpose, or a great deal of bad luck.
-					return Policy{}, fmt.Errorf("two different permissions have the id %s: %s and %s", Short(id), other, id)
-				}
-				short[Short(id)] = id
-				g = &Grant{ID: id, Statement: s.bare(), Limit: s.Limit(), Tried: s.tried()}
-				if f, ok := s.opens(); ok {
-					g.Opens, g.OpensOn = f.name, f.open
-				}
-				byID[id] = g
-			} else if s.before(g.Statement) {
-				g.Statement = s.bare()
+			if err := j.add(id, s, Asker{Definition: d.Definition, File: d.File, Label: s.Label, Reason: s.Reason}); err != nil {
+				return Policy{}, err
 			}
-			g.Askers = append(g.Askers, Asker{d.Definition, d.File, s.Label, s.Reason})
 		}
 	}
+	return j.policy(), nil
+}
+
+// joiner collects grants by their ids.
+type joiner map[string]*Grant
+
+func (j joiner) add(id string, s Statement, by Asker) error {
+	g := j[id]
+	if g == nil {
+		for other := range j {
+			if Short(other) == Short(id) {
+				// It would need 2^32 tries, on purpose, or a great deal of bad luck.
+				return fmt.Errorf("two different permissions have the id %s: %s and %s", Short(id), other, id)
+			}
+		}
+		g = &Grant{ID: id, Statement: s.bare(), Limit: s.Limit(), Tried: s.tried()}
+		if f, ok := s.opens(); ok {
+			g.Opens, g.OpensOn = f.name, f.open
+		}
+		j[id] = g
+	} else if s.before(g.Statement) {
+		g.Statement = s.bare()
+	}
+	g.Askers = append(g.Askers, by)
+	return nil
+}
+
+func (j joiner) policy() Policy {
 	var p Policy
-	for _, g := range byID {
+	for _, g := range j {
 		slices.SortFunc(g.Askers, func(a, b Asker) int {
-			return strings.Compare(a.Definition+"\x00"+a.Reason+"\x00"+a.Label, b.Definition+"\x00"+b.Reason+"\x00"+b.Label)
+			key := func(a Asker) string {
+				return strings.Join([]string{a.Definition, a.Profile, a.Reason, a.Label}, "\x00")
+			}
+			return strings.Compare(key(a), key(b))
 		})
 		g.Askers = slices.Compact(g.Askers)
 		p.Grants = append(p.Grants, *g)
 	}
 	slices.SortFunc(p.Grants, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
-	return p, nil
+	return p
 }
 
 // bare is the statement without what its id leaves out.
