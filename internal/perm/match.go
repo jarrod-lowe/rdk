@@ -1,0 +1,69 @@
+package perm
+
+import "strings"
+
+// canMatch says whether some text could match both patterns, in which * is any
+// text and ? any one character. It ignores letter case. It is asked whether a
+// statement could reach something that needs a denial, so it must never say no
+// wrongly.
+func canMatch(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	// reach[j] is whether the first i characters of a and j of b can match.
+	reach := make([]bool, len(b)+1)
+	for i := 0; i <= len(a); i++ {
+		next := make([]bool, len(b)+1)
+		for j := 0; j <= len(b); j++ {
+			switch {
+			case i == 0 && j == 0:
+				next[j] = true
+			case i > 0 && a[i-1] == '*':
+				next[j] = reach[j] || j > 0 && next[j-1]
+			}
+			if j > 0 && b[j-1] == '*' {
+				next[j] = next[j] || next[j-1] || i > 0 && reach[j]
+			}
+			if i > 0 && j > 0 && a[i-1] != '*' && b[j-1] != '*' && (a[i-1] == b[j-1] || a[i-1] == '?' || b[j-1] == '?') {
+				next[j] = next[j] || reach[j-1]
+			}
+		}
+		reach = next
+	}
+	return reach[len(b)]
+}
+
+// loose is a resource as a pattern for canMatch: what rdk or IAM fills in could be
+// anything.
+func loose(r string) string { return bracesPattern.ReplaceAllString(r, "*") }
+
+// canReach says whether two resources could be the same. IAM matches an ARN part by
+// part: a * for the region does not run on into the name.
+func canReach(r, pattern string) bool {
+	if r == "*" {
+		return true
+	}
+	a, b := splitARN(r), splitARN(pattern)
+	if len(a) != len(b) {
+		return canMatch(loose(r), loose(pattern))
+	}
+	for i := range a {
+		if !canMatch(loose(a[i]), loose(b[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// canDo says whether the statement could allow an action on a resource.
+func (s Statement) canDo(action, resource string) bool {
+	for _, a := range s.Actions {
+		if !canMatch(a, action) {
+			continue
+		}
+		for _, r := range s.Resources {
+			if canReach(r, resource) {
+				return true
+			}
+		}
+	}
+	return false
+}
