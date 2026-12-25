@@ -728,6 +728,26 @@ resource: a test plans a deployed bucket, with a policy made from its ARN, and e
 nothing to change. The Lambda's outputs need nothing: a function has its tags from the
 moment it is created.
 
+### A function's first variables
+
+The provider (6.75.0) hides a change from no environment variables to some if **any** of
+them is not known until the apply, as when a function's first connection leads to something
+new. It means to hide a change to an empty list, and it reads a map with an unknown value as
+empty. If nothing else about the function changed, the apply succeeded, the function had no
+variables, and a second apply added them. If something else did change, as new code would,
+the apply failed with "Provider produced inconsistent final plan". This was so before raw
+Terraform too.
+
+From one variable to others there is no such trouble. So a function with no connections has
+the variable `RDK_CONNECTIONS`, with the value `none`; one with connections has only theirs.
+Upgrading **changes each deployed function that has no connections once, in place**. One that
+has connections is not changed, and nothing is replaced.
+
+One case is left. If a function without connections was last deployed by an older rdk, and
+its first connection comes in the same deployment as the upgrade, the variables may still be
+hidden, and a second apply is needed. It does not happen for a bucket, as its ARN is
+now known in the plan. For a value from a raw module, deploy the upgrade first.
+
 ## 7. A project that is already deployed
 
 | Event | Effect |
@@ -919,7 +939,8 @@ resource "aws_apigatewayv2_api" "this" {
 }
 ```
 
-The connection then needs `permission_first: false`, since the API is made from the
+This form was tried in the Sandbox: created, updated, planned again with no changes, and
+destroyed. The connection then needs `permission_first: false`, since the API is made from the
 function's ARN. The module has no control of the stage: no throttling, logs or settings of
 its own. Which of the two rdk should give is the open decision in *Still to decide*.
 
@@ -1121,7 +1142,7 @@ Ten roles, with two checks each in three environments, would cost 12 cents a run
 
 - **On the plan's JSON.** It shows the policies inside a raw module too. But **a policy
   that names a new resource is not in it**: the ARN is unknown until apply, so the whole
-  policy is. A test on the plan alone would pass a first deployment without looking, or
+  policy is. (A bucket of rdk's is the exception, as rdk writes its ARN out.) A test on the plan alone would pass a first deployment without looking, or
   could only report "not known yet". AWS's own validator for Terraform has the
   same limit.
 - **After an apply to a development environment.** Everything is known, and every
@@ -1224,6 +1245,29 @@ Also found:
 - The IAM policy simulator agreed with AWS in every case where both were tried; see *Tests
   of IAM*.
 
+### What the live test of pull request 1 found
+
+On 2026-12-25, in the Sandbox, with the roles as rdk makes them: by hand with the
+pipeline's own scripts, and then through the real workflow.
+
+- **It works end to end.** An object put in a bucket ran the function. Creating and
+  destroying everything worked five times in a row, and so did replacing the bucket, each
+  time in one apply. A plan afterwards had no changes.
+- **An upgrade in place** of a deployed project replaced nothing.
+- **A bad source is refused**: a null one, one that is not an ARN, one with no account, and
+  one that is null only once it is applied. Each stack could then be destroyed, or
+  corrected and applied.
+- **A role without the boundary is refused** by IAM.
+- **AWS does refuse a second permission with the same statement id.** With the fixed id that
+  rdk had, and `create_before_destroy`, three applies in a row failed. With an id that
+  differed they worked. That was the version with a hash; the ending that the provider makes
+  was tested only against an imitation of the API.
+- **A function's first variables were lost.** See *A function's first variables*. The fix was
+  tested only against an imitation of the API, except for the bucket's ARN, which was tried live.
+- **A module that was not committed** passed the `check` job when rdk was a development
+  build, and the plan then failed with only "Unreadable module directory". The job now
+  names the missing modules.
+
 ### Through the workflow
 
 - A pull request that adds a definition: the plan warns that the roles lack it.
@@ -1239,8 +1283,9 @@ Also found:
    deploy role can already do: a bucket's notifications, and a function URL. Live tests:
    an object put in a bucket runs a function (question 6); a function URL.
 2. **Deploy permissions.** The template for each repository, the fingerprints, the event
-   source statements, the README and scripts. Live tests: examples A and B, B with quick
-   create if stages are closed, and the refusals above with the statements rdk writes.
+   source statements, the README and scripts. Live tests: examples A and B, and the refusals
+   above, with the statements rdk writes. (Both forms of B, with a stage and with quick
+   create, were tried with policies written by hand.)
 3. **Access.** Offers from a raw definition, `poll`, and the boundary. Live test: example
    C, the order for removing a profile, and the upgrade.
 

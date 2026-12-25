@@ -50,6 +50,27 @@ run "account_local" {
   }
 }
 `,
+	// A new bucket's ARN is known before the bucket is made.
+	"plan.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+}
+
+run "new" {
+  command = plan
+  variables {
+    name          = "demo-dev-photos-123456789012"
+    description   = "d"
+    account_local = false
+  }
+  assert {
+    condition     = output.arn == "arn:aws-cn:s3:::demo-dev-photos-123456789012"
+    error_message = "the ARN is not the bucket's"
+  }
+}
+`,
 	"global.tftest.hcl": `
 mock_provider "aws" {
   mock_resource "aws_s3_bucket" {

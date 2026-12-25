@@ -1,0 +1,279 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+)
+
+// fakeFunctions keeps functions as Lambda's API does, in memory.
+type fakeFunctions struct {
+	mu        sync.Mutex
+	functions map[string]map[string]any
+	calls     []string // each change, and the variables that it left
+	other     []string // requests it does not know
+}
+
+// seen returns the changes and the unknown requests so far.
+func (f *fakeFunctions) seen() (calls, other []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls), slices.Clone(f.other)
+}
+
+func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path == "/" { // STS
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = w.Write([]byte(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>
+<Arn>arn:aws:iam::123456789012:user/x</Arn><UserId>x</UserId><Account>123456789012</Account>
+</GetCallerIdentityResult></GetCallerIdentityResponse>`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/") // <version>/functions/<name>/<what>
+	for len(parts) < 4 {
+		parts = append(parts, "")
+	}
+	name, what := parts[2], parts[3]
+	var in map[string]any
+	if body, _ := io.ReadAll(r.Body); len(body) > 0 {
+		if err := json.Unmarshal(body, &in); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+	if name == "" && r.Method == http.MethodPost {
+		name = in["FunctionName"].(string)
+		delete(in, "Code")
+		arn := "arn:aws:lambda:ap-southeast-2:123456789012:function:" + name
+		f.functions[name] = map[string]any{"FunctionArn": arn, "Version": "$LATEST", "State": "Active", "LastUpdateStatus": "Successful",
+			"LastModified": "2026-01-01T00:00:00.000+0000", "PackageType": "Zip", "CodeSha256": "x"}
+		f.change("create", name, in)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(f.functions[name])
+		return
+	}
+	function, ok := f.functions[name]
+	switch {
+	case !ok:
+		w.Header().Set("X-Amzn-Errortype", "ResourceNotFoundException")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"Message":"none"}`))
+	case r.Method == http.MethodGet && what == "":
+		_ = json.NewEncoder(w).Encode(map[string]any{"Configuration": function, "Code": map[string]string{}})
+	case r.Method == http.MethodGet && what == "configuration":
+		_ = json.NewEncoder(w).Encode(function)
+	case r.Method == http.MethodGet && what == "versions":
+		_ = json.NewEncoder(w).Encode(map[string]any{"Versions": []any{function}})
+	case r.Method == http.MethodGet && what == "code-signing-config":
+		_ = json.NewEncoder(w).Encode(map[string]string{"FunctionName": name})
+	case r.Method == http.MethodPut && what == "configuration":
+		f.change("update", name, in)
+		_ = json.NewEncoder(w).Encode(function)
+	case r.Method == http.MethodDelete && what == "":
+		delete(f.functions, name)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		f.other = append(f.other, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+	}
+}
+
+// change applies in to a function. Lambda leaves what a request does not name.
+func (f *fakeFunctions) change(what, name string, in map[string]any) {
+	function := f.functions[name]
+	if arns, ok := in["Layers"].([]any); ok { // named in a request, described in an answer
+		var layers []any
+		for _, arn := range arns {
+			layers = append(layers, map[string]any{"Arn": arn})
+		}
+		in["Layers"] = layers
+	}
+	maps.Copy(function, in)
+	environment, _ := function["Environment"].(map[string]any)
+	variables, _ := json.Marshal(environment["Variables"])
+	f.calls = append(f.calls, what+" "+string(variables))
+}
+
+// lambdaRoot gives a function values that Terraform cannot know until it applies
+// (terraform_data's output, when its input changes), as a connection's are when
+// what it connects to is new.
+const lambdaRoot = `
+variable "endpoint" { type = string }
+variable "text" { default = "" }
+variable "description" { default = "d" }
+variable "known" { default = false }
+variable "names" {
+  type    = list(string)
+  default = []
+}
+
+provider "aws" {
+  region                      = "ap-southeast-2"
+  access_key                  = "none"
+  secret_key                  = "none"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  max_retries                 = 1
+  endpoints {
+    lambda = var.endpoint
+    sts    = var.endpoint
+  }
+}
+
+resource "terraform_data" "source" { input = var.text }
+
+module "function" {
+  source             = "./lambda"
+  name               = "f"
+  role_name          = "r"
+  role_path          = "/"
+  role_boundary_name = "b"
+  log_group_name     = "/g"
+  description        = var.description
+  memory_mb          = 128
+  timeout_seconds    = 3
+  zip_path           = "function.zip"
+  connection_values  = merge({ for n in var.names : n => terraform_data.source.output }, length(var.names) > 0 || var.known ? { KNOWN = "known" } : {})
+}
+`
+
+// lambdaState has the rest of the module, which is not tested here, as deployed.
+// Nothing asks AWS about it.
+func lambdaState(provider string) string {
+	resource := func(kind, name string, version int, attributes map[string]any) map[string]any {
+		return map[string]any{"module": "module.function", "mode": "managed", "type": kind, "name": name, "provider": `provider["` + provider + `"]`,
+			"instances": []any{map[string]any{"schema_version": version, "attributes": attributes}}}
+	}
+	attachment := func(name, policy string) map[string]any {
+		arn := "arn:aws:iam::aws:policy/" + policy
+		return resource("aws_iam_role_policy_attachment", name, 0, map[string]any{"id": "r/" + arn, "role": "r", "policy_arn": arn})
+	}
+	b, _ := json.Marshal(map[string]any{"version": 4, "terraform_version": "1.10.0", "serial": 1, "lineage": "x", "outputs": map[string]any{}, "resources": []any{
+		resource("aws_cloudwatch_log_group", "this", 0, map[string]any{"id": "/g", "name": "/g", "arn": "arn:aws:logs:ap-southeast-2:123456789012:log-group:/g",
+			"region": "ap-southeast-2", "retention_in_days": 30, "skip_destroy": false, "deletion_protection_enabled": false, "log_group_class": "STANDARD", "name_prefix": "", "tags_all": map[string]any{}}),
+		resource("aws_iam_role", "this", 0, map[string]any{"id": "r", "name": "r", "arn": "arn:aws:iam::123456789012:role/r", "path": "/",
+			"permissions_boundary": "arn:aws:iam::123456789012:policy/b", "force_detach_policies": false, "max_session_duration": 3600, "name_prefix": "", "description": "",
+			"assume_role_policy":  `{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"}}],"Version":"2012-10-17"}`,
+			"managed_policy_arns": []any{}, "inline_policy": []any{}, "tags_all": map[string]any{}, "unique_id": "x", "create_date": "2026-01-01T00:00:00Z"}),
+		attachment("basic_execution", "service-role/AWSLambdaBasicExecutionRole"),
+		attachment("xray", "AWSXRayDaemonWriteAccess"),
+	}})
+	return string(b)
+}
+
+// The provider hides a function's first environment variables from the plan if any
+// of them is not known until the apply. The apply then succeeded without them, or
+// failed ("inconsistent final plan") if anything else about the function changed.
+func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
+	t.Parallel()
+	tf := terraformBinary(t)
+	registry := "registry.terraform.io/hashicorp/aws"
+	if filepath.Base(tf) == "tofu" {
+		registry = "registry.opentofu.org/hashicorp/aws"
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "lambda"), lambda.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, dir, map[string]string{"main.tf": lambdaRoot, "pin.tf.json": pinnedProvider, "function.zip": "not really a zip",
+		"terraform.tfstate": lambdaState(registry)})
+	initTerraform(t, tf, dir)
+
+	// The module as it was: a function that it deployed must not be changed for nothing.
+	module := filepath.Join("lambda", "main.tf")
+	now, err := os.ReadFile(filepath.Join(dir, module))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := regexp.MustCompile(`(?m)^  environment \{\n.*\n  \}\n`).ReplaceAllString(string(now), `  dynamic "environment" {
+    for_each = length(var.connection_values) > 0 ? [var.connection_values] : []
+    content {
+      variables = environment.value
+    }
+  }
+`)
+	if before == string(now) {
+		t.Fatal("the module has no environment block to replace")
+	}
+
+	type step struct {
+		name string
+		vars []string
+		want string // the change to the function, if any
+	}
+	const none = `{"RDK_CONNECTIONS":"none"}`
+	for name, steps := range map[string][]step{
+		"later": {
+			{"no connection", nil, "create " + none},
+			{"the first", []string{`-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known"}`},
+			{"others", []string{`-var=text=two`, `-var=names=["B","C"]`}, `update {"B":"two","C":"two","KNOWN":"known"}`},
+			{"the last is removed", []string{`-var=text=two`}, "update " + none},
+			{"the first, with another change", []string{`-var=text=three`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"three","KNOWN":"known"}`},
+		},
+		"from the start": {
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
+		},
+		// From here, the first step is with the old module.
+		"upgrade, connected": {
+			{"old", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, ""},
+		},
+		"upgrade, no connection": {
+			{"old", nil, "create null"},
+			{"new", nil, "update " + none},
+		},
+		"upgrade with the first, all known": { // as a bucket's are
+			{"old", nil, "create null"},
+			{"new", []string{`-var=known=true`}, `update {"KNOWN":"known"}`},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := cloneTerraform(t, dir)
+			upgrade := strings.HasPrefix(name, "upgrade")
+			if upgrade {
+				writeFiles(t, dir, map[string]string{module: before})
+			}
+			var want []string
+			api := &fakeFunctions{functions: map[string]map[string]any{}}
+			server := httptest.NewServer(api)
+			defer server.Close()
+			for i, s := range steps {
+				if upgrade && i == 1 {
+					writeFiles(t, dir, map[string]string{module: string(now)})
+				}
+				if s.want != "" {
+					want = append(want, s.want)
+				}
+				args := append([]string{"-input=false", "-no-color", "-refresh=false", "-var=endpoint=" + server.URL}, s.vars...)
+				out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"apply", "-auto-approve"}, args...)...))
+				calls, other := api.seen()
+				if err != nil || len(other) != 0 {
+					t.Fatalf("%s: %v, unexpected requests %v\n%s", s.name, err, other, out)
+				}
+				if !slices.Equal(calls, want) {
+					t.Fatalf("%s: the changes were %q, want %q\n%s", s.name, calls, want, out)
+				}
+				if strings.Contains(out, "must be replaced") {
+					t.Errorf("%s: something was replaced\n%s", s.name, out)
+				}
+				runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...) // nothing is left to do
+			}
+		})
+	}
+}

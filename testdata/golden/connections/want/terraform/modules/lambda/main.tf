@@ -118,13 +118,13 @@ resource "aws_lambda_function" "this" {
     mode = "Active"
   }
 
-  # Only when there are connection values: an empty environment block would
-  # show as a perpetual diff.
-  dynamic "environment" {
-    for_each = length(var.connection_values) > 0 ? [var.connection_values] : []
-    content {
-      variables = environment.value
-    }
+  # Never empty, and never left out. The provider hides a change from no variables to
+  # some if any of them is not known until the apply, as when what a connection leads
+  # to is new. The first variables were then not set, though the apply succeeded, or
+  # it failed if anything else about the function changed. From one variable to others
+  # there is no such trouble, so a function with no connections has this one.
+  environment {
+    variables = length(var.connection_values) > 0 ? var.connection_values : { RDK_CONNECTIONS = "none" }
   }
 
   # The log group must exist first, or Lambda creates its own unmanaged one

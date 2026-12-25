@@ -120,7 +120,7 @@ func TestModuleDeclaresConnectionInputs(t *testing.T) {
 		`dynamic "statement"`,
 		`resource "aws_iam_role_policy" "connections"`,
 		`count  = length(var.policy_statements) > 0 ? 1 : 0`,
-		`dynamic "environment"`,
+		"environment {",
 		`aws_iam_role_policy.connections`,
 	} {
 		if !strings.Contains(main, want) {

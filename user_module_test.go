@@ -208,9 +208,6 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::111111111111:role/rdk/demo/dev/x" }
   }
-  mock_resource "aws_s3_bucket" {
-    defaults = { arn = "arn:aws:s3:::the-photos" }
-  }
 }
 
 variables {
@@ -219,7 +216,7 @@ variables {
 
 run "stack" {
   assert {
-    condition     = output.on-upload_source_arn == "arn:aws:s3:::the-photos"
+    condition     = output.on-upload_source_arn == "arn:aws-cn:s3:::demo-dev-photos-111111111111-ap-southeast-2-an"
     error_message = "the module's output does not reach the root"
   }
   assert {
