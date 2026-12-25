@@ -173,12 +173,16 @@ func environmentsDoc(spec Spec) (document, error) {
 // RoleARN is the ARN of a role in the account, in the partition the region is
 // in, as the roles stack builds it (${AWS::Partition}).
 func RoleARN(region, account, name string) string {
-	partition := "aws"
+	return fmt.Sprintf("arn:%s:iam::%s:role/%s", Partition(region), account, name)
+}
+
+// Partition is the partition that a region is in.
+func Partition(region string) string {
 	switch {
 	case strings.HasPrefix(region, "us-gov-"):
-		partition = "aws-us-gov"
+		return "aws-us-gov"
 	case strings.HasPrefix(region, "cn-"):
-		partition = "aws-cn"
+		return "aws-cn"
 	}
-	return fmt.Sprintf("arn:%s:iam::%s:role/%s", partition, account, name)
+	return "aws"
 }

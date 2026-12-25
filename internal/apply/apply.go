@@ -179,6 +179,11 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		return Result{}, err
 	}
 	all = append(all, mds...)
+	pds, err := checkPermissions(defs, deps)
+	if err != nil {
+		return Result{}, err
+	}
+	all = append(all, pds...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
 	})
@@ -200,6 +205,8 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	warnings = append(warnings, deployWarnings...)
 	_, moduleWarnings := connect.Split(mds)
 	warnings = append(warnings, moduleWarnings...)
+	_, permissionWarnings := connect.Split(pds)
+	warnings = append(warnings, permissionWarnings...)
 	if len(envNames) == 0 {
 		warnings = append(warnings, noEnvironments())
 	}
