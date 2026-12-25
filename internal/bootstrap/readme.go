@@ -290,7 +290,12 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  - change and delete those that already carry both tags and, for roles, the\n")
 	w("    boundary;\n")
 	w("  - pass such roles to Lambda, and to nothing else.\n\n")
-	w("  Every other service is refused. Whatever else it is given, it cannot change\n")
+	if permissions == "" {
+		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
+	} else {
+		w("  It can also do what the definitions ask for, listed under \"What this repository's\n")
+		w("  own Terraform may do\", and every other service is refused. Even so, it cannot change\n")
+	}
 	w("  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC\n")
 	w("  provider or the state bucket's settings, or remove or falsify those two tags,\n")
 	w("  and the bucket stops it writing another project's or environment's state.\n")

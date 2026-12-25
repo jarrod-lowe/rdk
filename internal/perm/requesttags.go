@@ -2,14 +2,17 @@ package perm
 
 // changesWithTags are actions that change a thing which may exist already, and take
 // tags for it in the same request. The tags are not in the action's name, so
-// changesTags does not find them. Without the project's tags required, one of these
-// could put them on anyone's thing, and so take it over.
+// changesTags does not find them. With neither the project's tags required nor its
+// names on every resource, one of these could put the tags on anyone's thing, and so
+// take it over. With the names it is allowed: a service that does not count the tags
+// of a new thing leaves no other way to make one.
 //
 // The table is AWS's service reference of 2026-12-25, reduced to the actions that
 //
 //   - are marked IsWrite, and begin with Put, Update, Modify or Alter;
 //   - have a condition key for tags in the request (aws:RequestTag, aws:TagKeys or a
-//     service's own req-tag), on the action or on a resource of it; and
+//     service's own req-tag), on the action or on a resource of it;
+//   - do not have tags in their name (changesTags); and
 //   - are not of a service that is refused altogether, or of API Gateway, which has a
 //     rule of its own (see reaches).
 //
@@ -29,7 +32,6 @@ var changesWithTags = actionNames(map[string]string{
 	"cognito-idp":                "UpdateUserPool",
 	"config":                     "PutAggregationAuthorization PutConfigRule PutConfigurationAggregator PutConfigurationRecorder PutConnector PutServiceLinkedConfigurationRecorder PutStoredQuery PutThirdPartyServiceLinkedConfigurationRecorder",
 	"cur":                        "PutReportDefinition",
-	"elasticbeanstalk":           "UpdateTagsForResource",
 	"events":                     "PutRule",
 	"fis":                        "UpdateExperimentTemplate",
 	"fms":                        "PutAppsList PutPolicy PutProtocolsList PutResourceSet",

@@ -73,11 +73,26 @@ func matchesMissing(op Operator) bool {
 	if b == "Null" {
 		return slices.ContainsFunc(op.Keys, func(k Key) bool { return slices.Contains(k.Values, "true") })
 	}
-	return strings.HasPrefix(op.Name, forAll) || strings.HasSuffix(op.Name, ifExists) || strings.Contains(b, "Not")
+	if strings.HasPrefix(op.Name, forAll) || strings.HasSuffix(op.Name, ifExists) {
+		return true
+	}
+	// With ForAnyValue a missing key never holds, whatever the operator (IAM's guide).
+	return strings.Contains(b, "Not") && !strings.HasPrefix(op.Name, forAny)
+}
+
+// itself says whether a value is the variable that IAM fills in with the key's own
+// value, as in "sns:Endpoint": "${sns:Endpoint}". A variable may have a default.
+func itself(key, value string) bool {
+	name, ok := strings.CutPrefix(value, "${")
+	if !ok || !strings.HasSuffix(name, "}") {
+		return false
+	}
+	name, _, _ = strings.Cut(strings.TrimSuffix(name, "}"), ",")
+	return strings.EqualFold(strings.TrimSpace(name), key)
 }
 
 // fitsAll says whether an operator holds with a value whatever the key has.
-func fitsAll(op, value string) bool {
+func fitsAll(op, key, value string) bool {
 	b := base(op)
 	if strings.Contains(b, "Not") {
 		return false
@@ -85,7 +100,7 @@ func fitsAll(op, value string) bool {
 	wild := func(s string) bool { return s != "" && strings.Trim(s, "*?") == "" && strings.Contains(s, "*") }
 	switch operators[b] {
 	case text:
-		return b == "StringLike" && wild(value)
+		return b == "StringLike" && (wild(value) || itself(key, strings.Trim(value, "*"))) || itself(key, value)
 	case arn:
 		p := splitARN(value)
 		return len(p) == 6 && !slices.ContainsFunc(p[1:], func(s string) bool { return !wild(s) })
@@ -98,15 +113,22 @@ func fitsAll(op, value string) bool {
 // Weakness says in words, for the approver, how a condition on a key may limit
 // nothing. It is empty if it limits. The key is not in the words: the author wrote it.
 func (op Operator) Weakness(k Key) string {
-	missing := matchesMissing(op) && !alwaysPresent[strings.ToLower(k.Name)]
-	all := slices.IndexFunc(k.Values, func(v string) bool { return fitsAll(op.Name, v) })
+	present := alwaysPresent[strings.ToLower(k.Name)]
+	missing := matchesMissing(op) && !present
+	both := op.Name == "Null" || base(op.Name) == "Bool"
+	both = both && slices.Contains(k.Values, "true") && slices.Contains(k.Values, "false")
+	all := slices.IndexFunc(k.Values, func(v string) bool { return fitsAll(op.Name, k.Name, v) })
 	switch {
 	case all >= 0 && missing:
 		return "LIMITS NOTHING: every value fits, and a call without the key is allowed too"
-	case all >= 0:
-		return "LIMITS ALMOST NOTHING: every value fits, so a call only needs to have the key"
-	case missing && op.Name == "Null" && slices.Contains(k.Values, "false"):
+	case both && missing, both && op.Name == "Null":
 		return "LIMITS NOTHING: it holds with the key and without it"
+	case (all >= 0 || both) && present:
+		return "LIMITS NOTHING: every value fits, and every call has the key"
+	case op.Name == "Null" && present && slices.Contains(k.Values, "false"):
+		return "LIMITS NOTHING: every call has the key"
+	case all >= 0 || both:
+		return "LIMITS ALMOST NOTHING: every value fits, so a call only needs to have the key"
 	case missing && op.Name == "Null":
 		return "MAY LIMIT NOTHING: it holds for every call without the key, so for all of them if the key is mistyped or never sent"
 	case missing:
@@ -277,14 +299,14 @@ func (c *checker) values(field, op string, kv Pair) []string {
 	}
 	var out []string
 	for _, v := range items {
-		if c.value(at, op, v) {
+		if c.value(at, op, kv.Key, v) {
 			out = append(out, v.Text)
 		}
 	}
 	return sortedSet(out)
 }
 
-func (c *checker) value(at, op string, v Node) bool {
+func (c *checker) value(at, op, key string, v Node) bool {
 	bad := func(why, hint string) bool {
 		c.add(diag.CodePermissionBadCondition, at, fmt.Sprintf("%s has the value %s: %s", at, v.show(), why), hint)
 		return false
@@ -327,7 +349,7 @@ func (c *checker) value(at, op string, v Node) bool {
 	if !ok {
 		return bad(base(op)+" needs "+want, "write "+want)
 	}
-	if fitsAll(op, v.Text) {
+	if fitsAll(op, key, v.Text) {
 		c.add(diag.CodePermissionNoLimit, at, at+" has the value "+v.Text+", which every value fits: it limits nothing but that the key is there", "write what it must be like, or remove the key")
 	}
 	return true

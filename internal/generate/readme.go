@@ -413,7 +413,7 @@ func placeholderIn(resources map[string]bool, envs []naming.Environment, names n
 // bootstrapSection tells the reader that each account needs preparing before
 // anything deploys to it, and where the script is. Empty when there are no
 // environments, since no bootstrap is written then.
-func bootstrapSection(envs []naming.Environment) string {
+func bootstrapSection(envs []naming.Environment, permissions bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -462,6 +462,11 @@ func bootstrapSection(envs []naming.Environment) string {
 	b.WriteString("complete wall around this repository: each account's README says what the limits\n")
 	b.WriteString("do not cover, such as both roles reading every bucket in the account, including\n")
 	b.WriteString("other projects' state.\n")
+	if permissions {
+		b.WriteString("\nHere it can also do what the `permissions` of your definitions allow, once an\n")
+		b.WriteString("administrator has approved them. Some of those may not need the tags: each account's\n")
+		b.WriteString("README lists them.\n")
+	}
 	return b.String()
 }
 

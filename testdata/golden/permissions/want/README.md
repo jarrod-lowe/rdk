@@ -212,6 +212,10 @@ complete wall around this repository: each account's README says what the limits
 do not cover, such as both roles reading every bucket in the account, including
 other projects' state.
 
+Here it can also do what the `permissions` of your definitions allow, once an
+administrator has approved them. Some of those may not need the tags: each account's
+README lists them.
+
 ## Pipeline
 
 `.github/workflows/rdk.yml` plans every environment on a pull request to

@@ -36,8 +36,8 @@ those kinds' modules need.
 
 **Scope, agreed.** Restrict the roles to the services and actions of the kinds a
 repository uses. This is separate from raw Terraform (the user's decision, 2026-12-25;
-DD-23), which it was once tied to. Do it after a raw definition can declare extra
-permissions, so that the escape hatch is never blocked by a role that cannot deploy it.
+DD-23), which it was once tied to. A raw definition can declare extra permissions now, which had to come
+first, so that the escape hatch is never blocked by a role that cannot deploy it.
 
 **What is left to gain.** Little: a service without a kind is refused already (DD-21).
 What remains is limiting `lambda:*`, `logs:*` and `s3:*` on resources that carry the
@@ -227,7 +227,7 @@ would need them all.
 - **More services tried in AWS.** Only queues, EventBridge rules and HTTP APIs were. Every other statement is
   shown to the administrator as one that may reach past the project, even if its tags do hold.
 - **More than 6,144 characters.** A second policy would hold more.
-- **Updates that take tags** are refused with `without_tags` by a table made from AWS's list. If AWS shows that one
+- **Updates that take tags** are refused with `without_tags`, unless the names hold them, by a table made from AWS's list. If AWS shows that one
   does not change the tags of a thing that exists, it can leave the table.
 - **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
   `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.

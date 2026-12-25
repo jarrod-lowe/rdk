@@ -103,8 +103,8 @@ a second union, which DD-12 rules out. See *What this must not prevent*.
 
 ### References
 
-References are designed (DD-12) but **not built**: no field accepts one today. This
-builds them for `inputs` only. Fields of the built-in kinds can follow when one
+References are designed (DD-12), and were not built before this: no field accepted one. Pull request 1
+built them for `inputs` only. Fields of the built-in kinds can follow when one
 needs it.
 
 A reference names an output of a raw definition, or one that a built-in kind
@@ -394,9 +394,9 @@ one target; built-in triggers.
 
 ## 3. Permissions
 
-**Not built.** This is the design for pull request 2, except where it says pull request 3.
-The statements come from policies tried by hand in the Sandbox. The exact text that rdk will
-write has been checked only offline: sizes, `cfn-lint`, and rdk's own model of IAM.
+**Built in pull request 2**, except where it says pull request 3.
+The statements come from policies tried by hand in the Sandbox. The exact text that rdk
+writes has been checked only offline: sizes, `cfn-lint`, and rdk's own model of IAM.
 
 ### What the deploy role has today
 
@@ -464,7 +464,7 @@ An ARN and a condition may hold these. The bootstrap stack fills them in for eac
 This is an exception to philosophy rule 9 and DD-12, which keep `${...}` out of definitions. It is
 narrow: only in these statements, only six names, and each *names* a value. Nothing is computed.
 IAM's language has variables of the same form, so another form would look less like IAM.
-Rule 9 also says that no feature may need `${...}`. Its text is changed when this is built.
+Rule 9 also says that no feature may need `${...}`. Its text now names this exception.
 
 #### What limits a statement
 
@@ -919,7 +919,7 @@ quotes". A key called `Null` is read as such, though YAML has another meaning fo
 | An action that **starts** code under a role that already exists, with a reason or without | The first list below |
 | `without_tags` on an action that **changes** what runs under one | The second list below |
 | An action that gives another role's credentials, or a way into a machine that has a role, with a reason or without | `eks-auth:AssumeRoleForPodIdentity`, `ssm:GetAccessToken` and others found in AWS's list |
-| `without_tags` on an action that changes tags, also in an update that takes tags (`cognito-idp:UpdateUserPool`), or on `apigateway:POST`, `PUT` or `PATCH` (but for opening stages) | It could put this project's tags on someone else's resource, and then every other statement reaches it |
+| `without_tags` on an action that changes tags, or, unless the names hold it, on an update that takes tags (`cognito-idp:UpdateUserPool`); or on `apigateway:POST`, `PUT` or `PATCH` (but for opening stages) | It could put this project's tags on someone else's resource, and then every other statement reaches it |
 | `sqs:ReceiveMessage` written out | The role is refused it anyway (DD-24) |
 | `without_tags` with a wildcard in an action | A person must be able to read what it allows |
 
@@ -956,9 +956,12 @@ role of its choice. It could start or change something that already has one. The
 
 **Tags in an update.** Some actions change a thing and its tags in one call. rdk has a table of those that
 begin with `Put`, `Update`, `Modify` or `Alter` and have a condition key for tags in the request, taken from AWS's
-published list of 2026-12-25. Whether each really changes the tags of a thing that exists was not
-tried, so it may refuse too much: `cloudwatch:PutMetricAlarm`, `logs:PutDeliverySource` and
-`ssm:PutParameter` cannot have `without_tags`.
+published list of 2026-12-25. With `without_tags` they are refused unless every resource has this
+environment's names, with the region and account written as placeholders. With the names they are allowed, as a service that does not
+count a new thing's tags would otherwise have no way to make one (`cloudwatch:PutMetricAlarm`). The
+approver then sees that names alone hold it, and that they can fit another project: `acme-dev-*` fits a
+project called `acme-dev`. Whether each really changes the tags of a thing that exists was not tried.
+Actions that give a way into a service's data, such as `redshift:GetClusterCredentials`, have the same rule.
 
 **A wildcard that fits an action of the first list, or one that gives credentials, is allowed, and a denial takes those actions
 out again**: `ssm:*` works for parameters and cannot run a command. The denial, `NoCode`, names each
@@ -1132,7 +1135,8 @@ Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
   script folds long lines itself, with a mark, so that a terminal does not. Two spaces together are refused
   in every text, and a condition key may have a space or `=` only in the name of a tag.
 - **A condition that may limit nothing has a line that says so**: an operator that also holds without the
-  key, unless every call sends it, and a value that everything fits.
+  key, unless every call sends it, and a value that everything fits, the key's own variable included.
+- **What AWS or its CLI says** is shown in the same way, on one line of visible characters, folded.
 - **`TAKE CARE`** is before what lets others in: `kms:PutKeyPolicy`, `kms:CreateGrant` and
   `cognito-identity:SetIdentityPoolRoles`.
 - `+` is new, `=` is there already, `-` would go. What reaches furthest comes first.
@@ -1148,8 +1152,8 @@ Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
   second. So a script does not approve by accident.
 - The same list, with the statements in full, is in each account's bootstrap README, so the pull request
   shows it. People who deploy `roles.yaml` in another way read it there.
-- **The script checks `roles.yaml` and `permissions.json` against the hashes in `roles.yaml`**, and stops if
-  they differ. That finds a file changed by hand or by a merge. It does not find one that was changed on
+- **The script checks `roles.yaml`, in every project, and `permissions.json` against the hashes in `roles.yaml`**, before
+  it does anything, and stops if they differ. That finds a file changed by hand or by a merge. It does not find one that was changed on
   purpose with its hash.
 - **Nothing in the branch can prove the branch.** It can change the script, the files and the pipeline together. The
   check job compares the files with what rdk generates, but not for a development build, and the branch

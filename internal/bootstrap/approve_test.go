@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 const (
@@ -44,31 +46,41 @@ func TestApproval(t *testing.T) {
 		"no permissions": {options{}, nil, 0, nil, []string{"Terraform may do", "permissions"}, 2},
 		"new, and no one to ask": {options{permissions: both}, nil, 1,
 			[]string{"REACHES, OR MAY REACH, PAST THIS PROJECT", "+ Sns", "on arn:aws:sns:ap-southeast-2:111111111111:alerts", `only if StringLike "sns:Endpoint" =`, `| "arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-*"`, `for jobs (Subscribe): "Another team owns the topic"`, "+ Sqs2d5ea5c1", "KeepPermissions: ", "There is no terminal", "--allow-new"}, []string{"${"}, 0},
-		"new, allowed by the option":  {options{permissions: both, args: []string{"--allow-new"}}, nil, 0, []string{"Allowed by --allow-new"}, nil, 2},
-		"new, approved":               {options{permissions: queue, answers: "yes\nyes\n"}, nil, 0, []string{"Allow what is marked + in the account workloads-dev (111111111111)?"}, nil, 2},
-		"new, refused":                {options{permissions: queue, answers: "y\n"}, nil, 1, []string{"not approved"}, nil, 0},
-		"as deployed":                 {options{permissions: queue}, have(id), 0, []string{"are as deployed"}, []string{"Type yes", "+ "}, 2},
-		"a twin of the short id":      {options{permissions: queue}, have(twin), 1, []string{"+ Sqs2d5ea5c1", "- Sqs2d5ea5c1", "no terminal"}, []string{"= Sqs2d5ea5c1"}, 0},
-		"one more":                    {options{permissions: both}, have(id), 1, []string{"= Sqs2d5ea5c1", "+ Sns"}, []string{"- "}, 0},
-		"one fewer":                   {options{permissions: queue}, have(strings.Join(both.IDs(), "\t")), 1, []string{"= Sqs2d5ea5c1", "NO LONGER ASKED FOR", "- Sns", "--allow-removal"}, []string{"+ "}, 0},
-		"one fewer is not one more":   {options{permissions: queue, args: []string{"--allow-new"}}, have(strings.Join(both.IDs(), " ")), 1, []string{"give --allow-removal"}, nil, 0},
-		"one fewer, allowed":          {options{permissions: queue, args: []string{"--allow-removal"}}, have(strings.Join(both.IDs(), " ")), 0, nil, nil, 2},
-		"none left":                   {options{}, have(id), 1, []string{"NO LONGER ASKED FOR", "- Sqs2d5ea5c1"}, nil, 0},
-		"an unreadable stack":         {options{permissions: queue}, append([]rule{{match: devIDs, err: "Throttling", rc: 254}}, have(id)...), 1, []string{"cannot read the outputs"}, nil, 0},
-		"a malformed list":            {options{permissions: queue}, have("$(x)"), 1, []string{"malformed list"}, nil, 0},
-		"AWS finds an error":          {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("ERROR")}, 1, []string{"AWS: ERROR CODE: the detail", "correct the definitions"}, nil, 0},
-		"AWS finds a warning":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("SECURITY_WARNING")}, 0, []string{"AWS: SECURITY_WARNING CODE: the detail"}, nil, 2},
-		"AWS does not answer":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "AccessDenied", rc: 254}}, 0, []string{"AWS could not check the policy: AccessDenied"}, nil, 2},
-		"AWS answers with nonsense":   {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: "<html>"}}, 1, []string{"unexpected output from the AWS CLI when it checked"}, nil, 0},
-		"AWS answers something else":  {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: "{}"}}, 1, []string{"unexpected output from the AWS CLI when it checked"}, nil, 0},
-		"a statement made wider":      {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", `Action: "sqs:*"`, `Action: "*"`)}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
-		"a list that says less":       {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("../permissions.json", `"sqs:*   (tried by rdk)"`, `"sqs:GetQueueUrl"`)}, nil, 1, []string{"permissions.json is not what rdk wrote"}, nil, 0},
-		"a list and its hash":         {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "bootstrap.sh shows: ", "bootstrap.sh shows: 0")}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
-		"no hash":                     {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "  TemplateSha256:", "  TemplateSha:")}, nil, 1, []string{"no hash of itself"}, nil, 0},
+		"new, allowed by the option": {options{permissions: both, args: []string{"--allow-new"}}, nil, 0, []string{"Allowed by --allow-new"}, nil, 2},
+		"new, approved":              {options{permissions: queue, answers: "yes\nyes\n"}, nil, 0, []string{"Allow what is marked + in the account workloads-dev (111111111111)?"}, nil, 2},
+		"new, refused":               {options{permissions: queue, answers: "y\n"}, nil, 1, []string{"not approved"}, nil, 0},
+		"as deployed":                {options{permissions: queue}, have(id), 0, []string{"are as deployed"}, []string{"Type yes", "+ "}, 2},
+		"a twin of the short id":     {options{permissions: queue}, have(twin), 1, []string{"+ Sqs2d5ea5c1", "- Sqs2d5ea5c1", "no terminal"}, []string{"= Sqs2d5ea5c1"}, 0},
+		"one more":                   {options{permissions: both}, have(id), 1, []string{"= Sqs2d5ea5c1", "+ Sns"}, []string{"- "}, 0},
+		"one fewer":                  {options{permissions: queue}, have(strings.Join(both.IDs(), "\t")), 1, []string{"= Sqs2d5ea5c1", "NO LONGER ASKED FOR", "- Sns", "--allow-removal"}, []string{"+ "}, 0},
+		"one fewer is not one more":  {options{permissions: queue, args: []string{"--allow-new"}}, have(strings.Join(both.IDs(), " ")), 1, []string{"give --allow-removal"}, nil, 0},
+		"one fewer, allowed":         {options{permissions: queue, args: []string{"--allow-removal"}}, have(strings.Join(both.IDs(), " ")), 0, nil, nil, 2},
+		"none left":                  {options{}, have(id), 1, []string{"NO LONGER ASKED FOR", "- Sqs2d5ea5c1"}, nil, 0},
+		"an unreadable stack":        {options{permissions: queue}, append([]rule{{match: devIDs, err: "Throttling", rc: 254}}, have(id)...), 1, []string{"cannot read the outputs"}, nil, 0},
+		"a malformed list":           {options{permissions: queue}, have("$(x)"), 1, []string{"malformed list"}, nil, 0},
+		"AWS finds an error":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("ERROR")}, 1, []string{"AWS: ERROR CODE: the detail", "correct the definitions"}, nil, 0},
+		"AWS finds a warning":        {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("SECURITY_WARNING")}, 0, []string{"AWS: SECURITY_WARNING CODE: the detail"}, nil, 2},
+		"AWS does not answer":        {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "AccessDenied", rc: 254}}, 0, []string{"AWS could not check the policy: AccessDenied"}, nil, 2},
+		"AWS answers with nonsense":  {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: "<html>"}}, 1, []string{"unexpected output from the AWS CLI when it checked"}, nil, 0},
+		"AWS answers something else": {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: "{}"}}, 1, []string{"unexpected output from the AWS CLI when it checked"}, nil, 0},
+		"a statement made wider":     {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", `Action: "sqs:*"`, `Action: "*"`)}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
+		"a list that says less":      {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("../permissions.json", `"sqs:*   (tried by rdk)"`, `"sqs:GetQueueUrl"`)}, nil, 1, []string{"permissions.json is not what rdk wrote"}, nil, 0},
+		"a list and its hash":        {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "bootstrap.sh shows: ", "bootstrap.sh shows: 0")}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
+		"no hash":                    {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "  TemplateSha256:", "  TemplateSha:")}, nil, 1, []string{"no hash of itself"}, nil, 0},
+		"wider, and no permissions":  {options{spoil: change("roles.yaml", "Action: iam:PassRole", "Action: '*'")}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, []string{"deploying"}, 0},
+		"Windows line endings":       {options{spoil: change("roles.yaml", "\n", "\r\n")}, nil, 1, []string{"roles.yaml has Windows line endings"}, []string{"deploying"}, 0},
+		"no program for hashes": {options{spoil: func(dir string) error {
+			return change("bootstrap.sh", "command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null", "command -v sha0 >/dev/null 2>&1 || command -v sha00 >/dev/null")(dir)
+		}}, nil, 1, []string{"sha256sum or shasum is required"}, []string{"deploying"}, 0},
+		"AWS says a fake line":        {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: `{"findings":[{"findingType":"WARNING","issueCode":"C","findingDetails":"x\n  = Sqs2d5ea5c1  sqs:*\u001b[2J\u202e\u3164  ` + strings.Repeat("y ", 60) + `"}]}`}}, 0, []string{"  AWS: WARNING C: x = Sqs2d5ea5c1 sqs:* [2J y y", "\n        | y y"}, []string{"\x1b", "\u202e", "\u3164"}, 2},
+		"the CLI says a fake line":    {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "no\n  = Sqs2d5ea5c1  sqs:*\x1b[2J", rc: 254}}, 0, []string{"  AWS could not check the policy: no = Sqs2d5ea5c1 sqs:* [2J"}, []string{"\x1b"}, 2},
 		"a development build":         {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("dev")}, nil, 0, []string{"WARNING: a development build"}, nil, 2},
 		"a released build":            {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("v1.2.3")}, nil, 0, nil, []string{"WARNING"}, 2},
 		"a development build without": {options{spoil: manifest("dev")}, nil, 0, nil, []string{"WARNING"}, 2},
-		"a list without the template": {options{permissions: queue, args: []string{"--allow-new"}, spoil: func(dir string) error { return os.WriteFile(filepath.Join(dir, "roles.yaml"), rolesTemplate, 0o644) }}, nil, 1, []string{"do not have the same permissions"}, nil, 0},
+		"a list without the template": {options{permissions: queue, args: []string{"--allow-new"}, spoil: func(dir string) error {
+			b, _ := RolesTemplate(perm.Policy{})
+			return os.WriteFile(filepath.Join(dir, "roles.yaml"), b, 0o644)
+		}}, nil, 1, []string{"permissions.json is not what rdk wrote"}, nil, 0},
 		"a template without the list": {options{permissions: queue, args: []string{"--allow-new"}, spoil: func(dir string) error {
 			return os.Rename(filepath.Join(dir, "../permissions.json"), filepath.Join(dir, "x"))
 		}}, nil, 1, []string{"do not have the same permissions"}, nil, 0},

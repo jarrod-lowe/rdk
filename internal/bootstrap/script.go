@@ -598,11 +598,19 @@ sha256() {
 # by the hashes in roles.yaml. That finds a file changed by hand or by a merge.
 # It does not find one changed on purpose, with its hash.
 check_files() {
-  local want got again="run rdk apply and commit the result"
+  local want got file again="run rdk apply and commit the result"
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+    die "sha256sum or shasum is required, to check that roles.yaml is as rdk wrote it"
+  for file in roles.yaml "$PERMISSIONS"; do
+    if [ -f "$file" ] && LC_ALL=C grep -q $'\r' "$file"; then
+      die "${file##*/} has Windows line endings, which rdk did not write: set core.autocrlf to false in this repository, then $again"
+    fi
+  done
   want=$(sed -n '/^  TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "roles.yaml has no hash of itself: $again"
-  got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml: sha256sum or shasum is needed"
+  got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml"
   [ "$got" = "$want" ] || die "roles.yaml is not as rdk wrote it: $again"
+  [ -f "$PERMISSIONS" ] || return 0
   want=$(sed -n 's/^  # The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
   got=$(sha256 <"$PERMISSIONS") || die "cannot take the SHA-256 of permissions.json"
   [ "$got" = "$want" ] || die "permissions.json is not what rdk wrote with roles.yaml: $again"
@@ -622,21 +630,31 @@ ask() {
   [ "$answer" = yes ] || die "not approved, so this roles stack was not changed"
 }
 
+# show_aws BEGINNING: prints what AWS or its CLI said, from standard input, after the
+# beginning. It is made one line of visible characters, and folded as the rest is.
+show_aws() {
+  jq -rRs --argjson width "$WIDTH" --arg begin "$1" "$FOLD"'
+    (gsub("[\\p{C}\\p{Z}\\p{M}\u115f\u1160\u2800\u3164\uffa0]+"; " ") | sub("^ "; "") | sub(" $"; "")) as $said
+    | $begin + $said | fold' || die "cannot show what AWS said"
+}
+
 # check_policy REGION FILE: has AWS look for mistakes in the policy (a free
 # call that changes nothing). An error stops the script. If the call fails, the
 # person decides without it.
 check_policy() {
-  local out
+  local out found finding
   if ! out=$(aws accessanalyzer validate-policy --region "$1" --policy-type IDENTITY_POLICY \
     --policy-document "file://$2" --output json 2>&1); then
-    log "  note: AWS could not check the policy: $out"
+    printf '%s' "$out" | show_aws "  AWS could not check the policy: "
     return 0
   fi
   printf '%s' "$out" | jq -er 'if type == "object" and (.findings | type == "array") then "" else error("no findings") end' >/dev/null 2>&1 ||
     die "unexpected output from the AWS CLI when it checked the policy"
-  printf '%s' "$out" | jq -r '.findings[] | select(.findingType != "SUGGESTION")
-    | "  AWS: " + .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))' ||
-    die "unexpected output from the AWS CLI"
+  found=$(printf '%s' "$out" | jq -c '.findings[] | select(.findingType != "SUGGESTION") | .findingType + " " + .issueCode + ": " + .findingDetails') ||
+    die "unexpected output from the AWS CLI when it checked the policy"
+  while IFS= read -r finding; do
+    [ -z "$finding" ] || printf '%s' "$finding" | jq -j . | show_aws "  AWS: "
+  done <<<"$found"
   if printf '%s' "$out" | jq -e 'any(.findings[]?; .findingType == "ERROR")' >/dev/null; then
     die "AWS finds an error in the permissions: correct the definitions, run rdk apply and commit the result"
   fi
@@ -659,9 +677,6 @@ approve_permissions() {
     die "roles.yaml and permissions.json do not have the same permissions: run rdk apply and commit the result"
   if [ -z "$wanted" ] && [ -z "$DEPLOYED_IDS" ]; then
     return 0
-  fi
-  if [ -n "$wanted" ]; then
-    check_files
   fi
   ids=$(jq -rn --arg have "$DEPLOYED_IDS" --arg want "$wanted" '
     def ids: split(" ") | map(select(. != ""));
@@ -735,6 +750,7 @@ for argument in "$@"; do
 done
 [ "${#arguments[@]}" -le 1 ] || die "usage: ./bootstrap.sh [--allow-new] [--allow-removal] [<host>/<owner>/<repo>]"
 select_deployment ${arguments[@]+"${arguments[@]}"}
+check_files
 load_deployment
 check_not_shared
 note_shared_number

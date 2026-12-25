@@ -496,7 +496,8 @@ One roles stack for each environment:
     boundary;
   - pass such roles to Lambda, and to nothing else.
 
-  Every other service is refused. Whatever else it is given, it cannot change
+  It can also do what the definitions ask for, listed under "What this repository's
+  own Terraform may do", and every other service is refused. Even so, it cannot change
   its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.

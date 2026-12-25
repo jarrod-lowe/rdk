@@ -104,6 +104,18 @@ var givesCredentials = actionNames(map[string]string{
 	"ssm":              "GetAccessToken RequestManagedInstanceRoleToken",
 })
 
+// opensData are actions that give a token or a password for the data of one thing, and
+// not a role's credentials. Each is checked on that thing, so the project's tags
+// or names hold it to the project's own. They are refused only without either.
+var opensData = actionNames(map[string]string{
+	"bedrock-agentcore":   "GetWorkloadAccessToken GetWorkloadAccessTokenForJWT GetWorkloadAccessTokenForUserId",
+	"connect":             "GetFederationToken",
+	"gamelift":            "GetComputeAuthToken",
+	"redshift":            "GetClusterCredentials GetClusterCredentialsWithIAM",
+	"redshift-serverless": "GetCredentials",
+	"workmail":            "AssumeImpersonationRole",
+})
+
 // widens are actions that are allowed, and that let someone else do something. The
 // approver sees each in words.
 var widens = []struct{ action, means string }{
@@ -270,7 +282,7 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 		if has(changesCode, action) {
 			return bad(diag.CodePermissionRefused, "with without_tags it could change code that runs as any role in the account", "remove without_tags, so that it reaches only the project's own things")
 		}
-		if changesTags(name) || has(changesWithTags, action) {
+		if changesTags(name) {
 			return bad(diag.CodePermissionRefused, "with without_tags it could put this project's tags on anyone's resource, and so take it over", "remove without_tags, so that it reaches only the project's own things")
 		}
 	}
@@ -287,6 +299,18 @@ func (c *checker) reaches(field string, s Statement) {
 		for _, r := range s.Resources {
 			if r == "*" || splitARN(r)[2] == "events" && !named(r) {
 				c.add(diag.CodePermissionRefused, field+".Resource", fmt.Sprintf("%s has the resource %s: an EventBridge resource must have this environment's names, as a rule without tags could be replaced whoever owns it", field, r), `write "arn:aws:events:*:*:rule/${prefix}-*"`)
+			}
+		}
+	}
+	// The names must hold it: with a wildcard as the region or account they do not.
+	if s.Untagged && s.Limit() != Names {
+		const hint = `give every resource this environment's names, with the region and account in the ARN, as in "arn:aws:ssm:${region}:${account}:parameter/${prefix}/*"; or remove without_tags`
+		for _, a := range s.Actions {
+			if has(changesWithTags, a) {
+				c.add(diag.CodePermissionRefused, field+".Action", fmt.Sprintf("%s has %s, which takes tags in its request, with without_tags and a resource that does not have this environment's names: it could put this project's tags on something that is not the project's, and so take it over", field, a), hint)
+			}
+			if has(opensData, a) {
+				c.add(diag.CodePermissionRefused, field+".Action", fmt.Sprintf("%s has %s, which gives a way into the data of a service, with without_tags and a resource that does not have this environment's names: it could be another project's data", field, a), hint)
 			}
 		}
 	}

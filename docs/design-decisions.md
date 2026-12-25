@@ -1530,8 +1530,8 @@ hold every action, since AWS checks some of them on one resource while they act 
 - anything that starts code, or changes code that is already running, by a list checked against AWS's
   service reference. ECS is on it: no condition was found that keeps a task to this project;
 - getting another role's credentials;
-- changing tags, with `without_tags`, also in an update that takes tags: whoever sets the tags can take a
-  thing over;
+- changing tags, with `without_tags`: whoever sets the tags can take a thing over. An update that takes tags
+  may have `without_tags` if every resource has the environment's names;
 - the services that rdk itself uses to keep the roles safe, and those for signing in.
 
 Where a wildcard covers such an action, the policy denies it. And a statement that only the tags

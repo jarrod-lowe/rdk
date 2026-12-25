@@ -290,6 +290,10 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 			t.Errorf("no %q", want)
 		}
 	}
+	const only = "  Every other service is refused. Whatever"
+	if strings.Contains(text, only) || !strings.Contains(file(t, render(t, sample()), "workloads-dev/README.md"), only) {
+		t.Error("the README is wrong about what other services the role may use")
+	}
 	fences := 0
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "```") {

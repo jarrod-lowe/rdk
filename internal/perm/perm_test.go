@@ -324,6 +324,20 @@ func TestEveryRefusal(t *testing.T) {
 		if !refused(a, why) || refusedServices[service(a)] != "" {
 			t.Errorf("%s must be refused with a reason, and its service must not be", a)
 		}
+		// Held to the names it is allowed, but for what changes code.
+		svc := service(a)
+		for arn, ok := range map[string]bool{"${region}:${account}:x/${prefix}-*": true, "*:${account}:x/${prefix}-*": false, "${region}:${account}:x/*": false} {
+			_, problems := parse(t, item("Effect: Allow", "Action: "+a, `Resource: "arn:aws:`+svc+":"+arn+`"`+why))
+			errs, _ := split(problems)
+			if allowed := len(errs) == 0; allowed != (ok && !has(changesCode, a)) {
+				t.Errorf("%s on %s: allowed %v", a, arn, allowed)
+			}
+		}
+	}
+	for _, a := range opensData {
+		if refused(a, "") || !refused(a, why) {
+			t.Errorf("%s must be refused with a reason and no names, and only then", a)
+		}
 	}
 	for _, a := range []string{"cognito-idp:UpdateUserPool", "codebuild:UpdateReportGroup", "codebuild:UpdateFleet", "mobiletargeting:UpdateSegment", "events:PutRule", "cloudwatch:PutMetricAlarm"} {
 		if !has(changesWithTags, a) {
@@ -405,6 +419,22 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 	}
 }
 
+// One resource without the names is enough to refuse, and what is allowed is shown as
+// held by names alone.
+func TestUpdatesWithTagsNeedTheNames(t *testing.T) {
+	const alarm = "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
+	g := build(t, "Effect: Allow\nAction: cloudwatch:PutMetricAlarm\nResource: \""+alarm+"\""+why).Grants[0]
+	if g.Limit != Names || g.Tried || g.Reaches() {
+		t.Errorf("limit %v, tried %v", g.Limit, g.Tried)
+	}
+	for _, other := range []string{"*", "arn:aws:cloudwatch:${region}:${account}:alarm:x"} {
+		_, problems := parse(t, item("Effect: Allow", "Action: [cloudwatch:DeleteAlarms, cloudwatch:PutMetricAlarm]", `Resource: ["`+alarm+`", "`+other+`"]`+why))
+		if errs, _ := split(problems); !slices.Equal(errs, []string{diag.CodePermissionRefused}) || !strings.Contains(problems[0].Summary+problems[0].Hint, "${region}:${account}") {
+			t.Errorf("beside %s: %+v", other, problems)
+		}
+	}
+}
+
 // The approver is told of each condition that may hold when its author thinks it
 // does not, and of no other.
 func TestWeakness(t *testing.T) {
@@ -420,6 +450,17 @@ func TestWeakness(t *testing.T) {
 		{`{ArnLike: {"aws:SourceArn": "arn:*:*:*:*:*"}}`, "LIMITS ALMOST NOTHING"},
 		{`{IpAddress: {"aws:SourceIp": 0.0.0.0/0}}`, "LIMITS ALMOST NOTHING"},
 		{`{StringLikeIfExists: {"sns:Protocol": "**"}}`, "LIMITS NOTHING"},
+		{`{StringEquals: {"sns:Endpoint": "${sns:Endpoint}"}}`, "LIMITS ALMOST NOTHING"},
+		{`{StringLike: {"sns:Endpoint": "*${SNS:endpoint, 'x'}*"}}`, "LIMITS ALMOST NOTHING"},
+		{`{StringEqualsIfExists: {"sns:Endpoint": "${sns:Endpoint}"}}`, "LIMITS NOTHING"},
+		{`{StringEquals: {"aws:RequestedRegion": "${aws:RequestedRegion}"}}`, "LIMITS NOTHING"},
+		{`{StringLike: {"aws:PrincipalArn": "*"}}`, "LIMITS NOTHING"},
+		{`{"Null": {"aws:RequestedRegion": false}}`, "LIMITS NOTHING"},
+		{`{Bool: {"aws:SecureTransport": [true, false]}}`, "LIMITS NOTHING"},
+		{`{"ForAnyValue:StringNotEqualsIfExists": {"aws:TagKeys": a}}`, "MAY LIMIT NOTHING"},
+		{`{"ForAnyValue:StringNotEquals": {"aws:TagKeys": a}}`, ""},
+		{`{StringEquals: {"aws:ResourceAccount": "${aws:PrincipalAccount}"}}`, ""},
+		{`{StringNotEquals: {"aws:RequestedRegion": "${aws:RequestedRegion}"}}`, ""}, // never holds
 		{`{StringEquals: {"sns:Protocol": sqs}}`, ""},
 		{`{StringEquals: {"sns:Protocol": "*"}}`, ""}, // a star is itself here
 		{`{StringLike: {"sns:Protocol": "?"}}`, ""},

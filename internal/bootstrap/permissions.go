@@ -249,7 +249,7 @@ func grantLines(g perm.Grant) []string {
 		case g.Limit == perm.Tags && !g.Tried:
 			lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this")
 		case g.Limit == perm.Names:
-			lines = append(lines, "whether or not it has this project's tags")
+			lines = append(lines, "whether or not it has this project's tags; another project's names can fit too, if its own name begins with these")
 		case g.Limit == perm.Unlimited:
 			lines = append(lines, "whoever's it is: this project's tags are not required")
 		}
