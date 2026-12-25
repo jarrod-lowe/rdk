@@ -6,7 +6,10 @@
 # roles. Run it with administrator credentials for this account (for example
 # AWS_PROFILE=<profile> ./bootstrap.sh [<host>/<owner>/<repo>]), from a branch
 # whose changes you have reviewed. It is safe to run again, and it never
-# deletes anything.
+# deletes anything. When the repository's own Terraform needs permissions that a
+# roles stack does not have, or no longer needs some that it has, it shows them
+# and asks. Run it only from a branch whose check job passed: that job finds
+# generated files that were changed by hand.
 #
 # Which AWS account, which regions and which repository the roles trust come
 # from a deployment's JSON file in ../../deployments/<host>/<owner>/<repo>.json.
@@ -459,6 +462,132 @@ stack_repository_id() {
   STACK_REPOSITORY_ID=$value
 }
 
+# What the repository's own Terraform needs, if anything (written by rdk apply).
+PERMISSIONS=../permissions.json
+ALLOW_NEW=no
+ALLOW_REMOVAL=no
+
+# deployed_permissions REGION STACK: sets DEPLOYED_IDS to the ids of the
+# statements that the stack has, separated by spaces.
+deployed_permissions() {
+  local value
+  value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query "Stacks[0].Outputs[?starts_with(OutputKey, 'Permissions')].OutputValue" --output text) ||
+    die "cannot read the outputs of stack $2 in $1"
+  if [ "$value" = None ]; then
+    value=
+  fi
+  [[ $value =~ ^[A-Za-z0-9[:space:]]*$ ]] || die "the stack $2 in $1 has a malformed list of permissions in its outputs"
+  DEPLOYED_IDS=$(printf '%s' "$value" | tr -s '[:space:]' ' ')
+}
+
+# FILL puts one environment's values in place of the placeholders, which
+# are not CloudFormation's.
+FILL='def fill: reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value));'
+# SHOW prints every statement by group: + is new, = is there already, and - is
+# there and no longer asked for. It compares ids, which are a SHA-256 of the
+# whole statement; the short label is only for people.
+SHOW='
+($have | split(" ") | map(select(. != ""))) as $have
+| ([.grants[].id]) as $want
+| (.grants | group_by(.group) | map({key: .[0].group, value: .}) | from_entries) as $by
+| ([.grants[].group] | reduce .[] as $g ([]; if index([$g]) then . else . + [$g] end)) as $groups
+| ($groups[] as $g
+  | "", "  " + $g,
+    ($by[$g][] | . as $grant
+      | "  " + (if ($have | index([$grant.id])) then "= " else "+ " end) + .label + "  " + (.lines[0] | fill),
+        (.lines[1:][] | "      " + fill))),
+  (select((.added | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
+  (($have - $want) | select(length > 0)
+    | "", "  NO LONGER ASKED FOR",
+      (.[] | "  - " + (if length > 64 then .[0:-56] else . end) + "  if anything still uses it, the next deployment cannot remove it"))'
+
+# ask QUESTION ALLOWED OPTION: goes on only if a person types yes, or gave the
+# option that says one has approved it.
+ask() {
+  local answer=
+  if [ "$2" = yes ]; then
+    log "$1 Allowed by $3."
+    return 0
+  fi
+  [ -t 0 ] || die "$1 There is no terminal to ask on: run this in one, or give $3 when a person has read the list and approved it"
+  printf '%s Type yes: ' "$1"
+  read -r answer || true
+  [ "$answer" = yes ] || die "not approved, so this roles stack was not changed"
+}
+
+# check_policy REGION FILE: has AWS look for mistakes in the policy (a free
+# call that changes nothing). An error stops the script. If the call fails, the
+# person decides without it.
+check_policy() {
+  local out
+  if ! out=$(aws accessanalyzer validate-policy --region "$1" --policy-type IDENTITY_POLICY \
+    --policy-document "file://$2" --output json 2>&1); then
+    log "  note: AWS could not check the policy: $out"
+    return 0
+  fi
+  [ -n "$out" ] || return 0
+  printf '%s' "$out" | jq -r '.findings[]? | select(.findingType != "SUGGESTION")
+    | "  AWS: " + .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))' ||
+    die "unexpected output from the AWS CLI"
+  if printf '%s' "$out" | jq -e 'any(.findings[]?; .findingType == "ERROR")' >/dev/null; then
+    die "AWS finds an error in the permissions: correct the definitions, run rdk apply and commit the result"
+  fi
+}
+
+# approve_permissions REGION ENVIRONMENT STACK: shows what the repository's own
+# Terraform may do and asks, when that is not what the stack has.
+approve_permissions() {
+  local wanted='' template ids values new gone
+  DEPLOYED_IDS=
+  if [ "$STACK_STATE" = present ]; then
+    deployed_permissions "$1" "$3"
+  fi
+  template=$(sed -n '/^  Permissions[0-9][0-9]*:$/{n;s/^ *Value: //p;}' roles.yaml | tr '\n' ' ')
+  if [ -f "$PERMISSIONS" ]; then
+    wanted=$(jq -er '[.grants[].id | select(test("^[A-Za-z0-9]+\\z"))] | sort | map(. + " ") | add // ""' "$PERMISSIONS") ||
+      die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
+  fi
+  [ "$wanted" = "$template" ] ||
+    die "roles.yaml and permissions.json do not have the same permissions: run rdk apply and commit the result"
+  if [ -z "$wanted" ] && [ -z "$DEPLOYED_IDS" ]; then
+    return 0
+  fi
+  ids=$(jq -rn --arg have "$DEPLOYED_IDS" --arg want "$wanted" '
+    def ids: split(" ") | map(select(. != ""));
+    "\(($want | ids) - ($have | ids) | length) \(($have | ids) - ($want | ids) | length)"') ||
+    die "cannot compare the permissions"
+  read -r new gone <<<"$ids"
+  if [ "$new" = 0 ] && [ "$gone" = 0 ]; then
+    log "$3: the permissions of the repository's own Terraform are as deployed"
+    return 0
+  fi
+  values=$(jq -ce --arg e "$2" --arg r "$1" --arg n "$ACCOUNT" --arg p "$PROJECT" --arg s "$3" -n '
+    {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $n, region: $r, stack: $s,
+     partition: ($r | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)}') ||
+    die "cannot fill in the permissions"
+  log ""
+  log "$3: what the repository's own Terraform may do in environment $2"
+  if [ -f "$PERMISSIONS" ]; then
+    jq -r --argjson values "$values" --arg have "$DEPLOYED_IDS" "$FILL $SHOW" "$PERMISSIONS" ||
+      die "cannot show the permissions"
+    jq --argjson values "$values" "$FILL"' .policy | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$PARAMS_DIR/permissions-$2.json" ||
+      die "cannot write the permissions' policy"
+    log ""
+    check_policy "$1" "$PARAMS_DIR/permissions-$2.json"
+  else
+    jq -rn --argjson values "$values" --arg have "$DEPLOYED_IDS" "$FILL"' {grants: [], added: []} | '"$SHOW" ||
+      die "cannot show the permissions"
+    log ""
+  fi
+  if [ "$new" != 0 ]; then
+    ask "Allow what is marked + in the account $ACCOUNT_NAME ($ACCOUNT)?" "$ALLOW_NEW" --allow-new
+  fi
+  if [ "$gone" != 0 ]; then
+    ask "Take away what is marked -? Another branch may have been bootstrapped with it, and what was made with it must be destroyed first." "$ALLOW_REMOVAL" --allow-removal
+  fi
+}
+
 # roles_stack REGION ENVIRONMENT STACK: one environment's plan and apply roles.
 roles_stack() {
   stack_state "$1" "$3"
@@ -469,6 +598,7 @@ roles_stack() {
     [ "$STACK_REPOSITORY_ID" = "$REPOSITORY_ID" ] ||
       die "$3 in $1 is deployed for the repository with id $STACK_REPOSITORY_ID, not $REPOSITORY (id $REPOSITORY_ID): another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for $REPOSITORY, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
   fi
+  approve_permissions "$1" "$2" "$3"
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \
@@ -477,8 +607,16 @@ roles_stack() {
     --no-fail-on-empty-changeset
 }
 
-[ "$#" -le 1 ] || die "usage: ./bootstrap.sh [<host>/<owner>/<repo>]"
-select_deployment "$@"
+arguments=()
+for argument in "$@"; do
+  case $argument in
+    --allow-new) ALLOW_NEW=yes ;;
+    --allow-removal) ALLOW_REMOVAL=yes ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+[ "${#arguments[@]}" -le 1 ] || die "usage: ./bootstrap.sh [--allow-new] [--allow-removal] [<host>/<owner>/<repo>]"
+select_deployment ${arguments[@]+"${arguments[@]}"}
 load_deployment
 check_not_shared
 note_shared_number

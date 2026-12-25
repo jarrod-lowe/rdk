@@ -1,0 +1,10 @@
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "123456789012"
+    workloads-prod: "210987654321"
+environments:
+  dev: {region: ap-southeast-2}
+  prod: {region: us-east-1, reviewers: [octocat]}

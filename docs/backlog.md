@@ -217,6 +217,22 @@ would need them all.
 - Whether rdk's evaluator should become part of the product, and be checked against
   AWS's answers.
 
+## Raw Terraform's permissions: what is left
+
+`permissions` (DD-23) leaves these out. None is needed for queues, schedules or HTTP APIs.
+
+- **ECS.** Nothing that starts a task or a service can be asked for. AWS does not send the cluster
+  to IAM for `ecs:CreateService`, a name such as `acme-dev-*` also fits a cluster of a project called
+  `acme-dev`, and a task needs a role that the deploy role cannot pass.
+- **More services tried in AWS.** Only queues, EventBridge rules and HTTP APIs were. Every other statement is
+  shown to the administrator as one that may reach past the project, even if its tags do hold.
+- **More than 6,144 characters.** A second policy would hold more.
+- **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
+  `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.
+- **What the plan role may read** cannot be widened.
+- **The list of actions that start code** was checked by hand against AWS's published list. A test that reads that
+  list again would find new ones.
+
 ## The check job's module check: what is left
 
 `check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it

@@ -88,6 +88,14 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		}
 		b.WriteString(text)
 	}
+	for _, g := range policy.Grants {
+		if g.Opens != "" {
+			b.WriteString("          # Stages of any " + g.Opens + " are open, so the statement that would deny them is not here.\n")
+			for _, a := range g.Askers {
+				b.WriteString("          # " + asker(a) + "\n")
+			}
+		}
+	}
 	text := string(rolesTemplate)
 	for _, at := range []string{beforeBoundary, boundaryDepends} {
 		if strings.Count(text, at) != 1 {
@@ -262,7 +270,7 @@ the same in every environment, with that environment's values for the ` + "`${..
 			group = g.Group
 			b.WriteString(group + "\n")
 		}
-		fmt.Fprintf(&b, "  %s  %s\n", g.Label, strings.Join(g.Lines, "\n      "))
+		b.WriteString("  " + g.Label + "  " + strings.Join(g.Lines, "\n      ") + "\n")
 	}
 	b.WriteString("\nRDK ADDS\n")
 	for _, line := range doc.Added {

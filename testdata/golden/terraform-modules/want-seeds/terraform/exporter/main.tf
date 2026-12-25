@@ -11,6 +11,8 @@
 #   add a provider block, which would lose them.
 # - Give every IAM role path = var.rdk.role_path and
 #   permissions_boundary = var.rdk.permissions_boundary_arn.
+# - It may create functions, log groups, buckets and roles for functions. Ask for
+#   other services under permissions in rdk/exporter.yaml.
 #
 # Only the AWS provider can be used, at the version rdk pins. The bootstrap README
 # in rdk-managed/ says what the deploy role may do.

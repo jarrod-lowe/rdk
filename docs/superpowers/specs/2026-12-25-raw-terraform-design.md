@@ -3,7 +3,8 @@
 **Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23.
 Pull request 1 is built and merged; see *What pull request 1 has*. **Section 3 is the design
 of pull request 2. The user has approved it**, its exception to philosophy rule 9 included. An
-independent review then made it stricter (*What the review changed*). Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*.
+independent review then made it stricter (*What the review changed*). It is built, and what was built has
+not been tried in AWS. Its permissions were tried in the Sandbox account; see *What the Sandbox tests found*.
 Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
 and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
 the GitHub deploy roles to what each repo uses".
@@ -862,7 +863,7 @@ cannot tell the two apart.
 | An operator that IAM does not have, or in other letter case | `rdk apply`: an error with the nearest one |
 | An unknown `aws:` key | `rdk apply`: an error with the nearest one. rdk has the list, and a new key needs a new rdk |
 | A service's key whose service is none of the actions' | `rdk apply`: a warning. A few are right |
-| A mistyped service key (`sqs:Protocal`) or action (`sqs:SendMesage`) | **AWS**, below. rdk warns only that it did not check it: no list is on hand |
+| A mistyped service key (`sqs:Protocal`) or action (`sqs:SendMesage`) | **AWS**, below. rdk has no list, and says nothing: a warning on every correct key would teach people to ignore it |
 | A key no action sends, or only some do | The warning above, for the general case |
 | No operator, no key, an empty list, or no value | `rdk apply`: an error |
 
@@ -871,7 +872,8 @@ for unknown actions, keys, operators and value types. AWS documents it as free o
 the custom policy checks. It runs in two places, when there are `permissions`: in the plan job,
 where an error fails the job and names the definition; and in `bootstrap.sh`, before it asks,
 where an error stops it. Its warnings are shown. rdk writes the policy with its blanks to
-`rdk-managed/pipeline/permissions.json` for this. **None of this has been tried**, including
+`rdk-managed/bootstrap/permissions.json` for this, with the list that the approval shows. If the
+call itself fails, both say so and go on. **None of this has been tried**, including
 whether the plan role may call it. If it may not, only the bootstrap does.
 
 **A mistyped key usually fails safe**: the statement never matches and the deployment is refused.
@@ -997,7 +999,8 @@ repository's additions.
   holds for a project that has raw definitions from pull request 1 too. (An earlier draft
   added statements for any raw definition. That is dropped.)
 - **Any `permissions`:** the template also has one managed policy, `Permissions`, attached to the
-  apply role, and one output, `Permissions`.
+  apply role, and outputs with the ids of its
+  statements, `Permissions1` and on.
 
 ```yaml
   Permissions:
@@ -1063,16 +1066,15 @@ environment of 8, and the longest partition.
 
 | Repository asks for | Usual names | Longest |
 |---|---|---|
-| A queue | 404 | 481 |
-| A schedule | 418 | 495 |
-| An HTTP API, stages closed | 735 | 812 |
-| An HTTP API, stages open | 556 | 626 |
-| The two for another team's topic | 603 | 673 |
-| Queue, schedule and API, closed | 1,157 | 1,332 |
-| Those, a topic, a table and alarms | 1,817 | 2,139 |
-| Thirteen services | 3,367 | 3,969 |
-| Thirteen, each with a condition on the region | 3,874 | 4,476 |
-| Thirteen with no condition, and log delivery | 3,555 | 4,157 |
+| A queue | 404 | 521 |
+| A schedule | 418 | 535 |
+| An HTTP API, stages closed | 777 | 887 |
+| An HTTP API, stages open | 598 | 701 |
+| The two for another team's topic | 603 | 699 |
+| Queue, schedule and API, closed | 1,199 | 1,393 |
+
+Before the review's changes, and with a shorter longest name, thirteen services took 3,367 and
+3,969, or 3,874 and 4,476 with a condition on the region in each.
 
 `KeepPermissions` is 160 to 190 of each. A statement costs about 200 to 300, and a condition on the
 region 39 more. A long condition can cost much more, and rdk sets no limit but the policy's.
@@ -1132,7 +1134,7 @@ Allow this in account workloads-dev? Type yes:
   sees any of this.
 - Without a terminal it stops, unless it is given `--allow-new`, and `--allow-removal` for the
   second. So a script does not approve by accident.
-- The same list, with the statements in full, is in the bootstrap README, so the pull request
+- The same list, with the statements in full, is in each account's bootstrap README, so the pull request
   shows it. People who deploy `roles.yaml` in another way read it there.
 - The script says to run it only from a branch whose `check` job passed. That job finds a
   generated file that was changed by hand, such as a list that does not match the template. (It
@@ -1186,8 +1188,10 @@ avoids it.
 
 **After a bootstrap, IAM needs a few minutes.** A changed policy took two to three to have its
 effect at API Gateway, and answers changed back and forth meanwhile. So when the stack finished
-changing less than four minutes ago and the repository has `permissions`, the apply job waits out the rest
-and says so.
+changing a short while ago and the repository has `permissions`, the apply job waits and says so.
+The stack tells when its last change **began**, and not when it ended, so the job waits until six minutes
+after that: a change of the roles takes a minute or so. Reading the end would need the stack's
+events. If an update takes longer than that, the wait is too short.
 
 ### When the declaration is too narrow
 
@@ -1198,6 +1202,9 @@ module, the annotation will also say:
 
 > The deploy role may not do `sqs:TagQueue`. If the module needs it, add it to
 > `permissions` in the definition `jobs`, then bootstrap again.
+
+When the plan role is refused something, the annotation says that `permissions` cannot help, as
+they are for the apply role only. When rdk denies the action, it says that too.
 
 A refused stage gets its own: "Stages are closed. Use `target` on the API, or open them", with a
 link. After a bootstrap, a re-run continues from where it stopped.
@@ -2068,6 +2075,8 @@ in another environment; and one of each with no tags.
 6. **The stack**: seven bootstraps in a row that change the policy (IAM keeps five versions);
    a change to the role itself while the policy is attached; the policy's generated name fits
    `KeepPermissions`; deleting the stack too early leaves the role with its permissions.
+   Does CloudFormation accept `${!*}`, `${!?}` and `${!$}` in `!Sub`, and give IAM `${*}` and the others?
+   Is six minutes from the start of the stack's update long enough for IAM?
 7. **Upgrade**: a project from pull request 1, with a raw definition and no `permissions`: no
    warning, and no change. Then its first statement: one policy more, and nothing replaced.
 
@@ -2214,8 +2223,7 @@ schedule, the HTTP API in both forms, the topic and log delivery are as they wer
   its source. DD-6 and the connections spec had expected the function to declare a
   bucket's notification (decision 6).
 - **DD-12 and philosophy rule 9:** definitions hold no `${...}`, with one exception, the IAM
-  statements in `permissions` and `access` (*Placeholders*). Rule 9's text is changed when
-  that is built.
+  statements in `permissions` and `access` (*Placeholders*). Rule 9's text now has it.
 - **DD-12:** built for raw inputs first, as a mapping with `value` or `ref`. Cycles are left
   to Terraform. Its rule for choosing between a reference and a connection stands, and
   its hint about a missing connection becomes decision 7.

@@ -1,0 +1,77 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "alerts": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"alerts\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"alerts\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/alerts"
+    },
+    "jobs": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"jobs\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"jobs\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/jobs"
+    },
+    "nightly": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"nightly\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/nightly"
+    },
+    "web-api": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"web-api\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"web-api\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/web-api"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  }
+}

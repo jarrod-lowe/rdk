@@ -46,7 +46,14 @@ notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 # tee ignores an interrupt, so that a cancelled job's terraform, which
 # is then releasing its lock, does not lose its output pipe.
 run_terraform() {
-  local copy status=0
+  local copy status=0 argument
+  terraform_command=
+  for argument in "$@"; do
+    case $argument in
+      -*) ;;
+      *) terraform_command=$argument; break ;;
+    esac
+  done
   copy=$(mktemp) || die "could not create a temporary file"
   { terraform "$@" 2>&1 1>&3 3>&- | { tee -i -- "$copy" >&2 || true; } 3>&-; } 3>&1 || status=$?
   if [ "$status" -ne 0 ]; then
@@ -96,7 +103,30 @@ terraform_error() {
   if [ "${#text}" -gt 1000 ]; then
     text="${text:0:1000}..."
   fi
-  printf '::error::%s\n' "$(annotation_escape "$text")"
+  printf '::error::%s\n' "$(annotation_escape "$text$(refusal_advice "$1" "$2")")"
+}
+
+# refusal_advice <error> <address> says what to do when AWS refuses a role
+# something for a module of the repository's own (terraform/<name>/), and nothing
+# for any other error. rdk's own modules need only what the roles always allow.
+terraform_command=
+refusal_advice() {
+  local action name
+  [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
+  action=${BASH_REMATCH[1]}
+  [[ $2 =~ ^module\.([a-z][a-z0-9-]*)\. ]] || return 0
+  name=${BASH_REMATCH[1]}
+  [ -d "$repo_root/terraform/$name" ] || return 0
+  if [ "$terraform_command" = plan ]; then
+    printf ' -- The plan role may not do %s, and permissions in a definition are for the apply role only: this cannot be allowed yet.' "$action"
+  elif [[ $1 == *"explicit deny"* ]]; then
+    case $1 in
+      *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them with a statement in permissions of the definition %s, as docs/errors.md says under permission-stages.' "$name" ;;
+      *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
+    esac
+  else
+    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names.' "$action" "$name"
+  fi
 }
 
 # require_repository checks that GITHUB_REPOSITORY is an owner/name that can

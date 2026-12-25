@@ -1,0 +1,17 @@
+kind: terraform
+name: alerts
+description: Subscribes our queue to the platform team's alerts
+permissions:
+  - Effect: Allow
+    Action: "sns:Subscribe"
+    Resource: "arn:aws:sns:${region}:${account}:platform-alerts"
+    Condition:
+      StringEquals:
+        "sns:Protocol": sqs
+      StringLike:
+        "sns:Endpoint": "arn:aws:sqs:${region}:${account}:${prefix}-*"
+    without_tags: The platform team owns the alerts topic. We subscribe our queue to it
+  - Effect: Allow
+    Action: "sns:Unsubscribe"
+    Resource: "arn:aws:sns:${region}:${account}:platform-alerts"
+    without_tags: Removes our subscription. SNS has no condition to hold this to ours

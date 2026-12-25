@@ -1,0 +1,80 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "development",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "25187f55cea4108043813a39928390f300b52956fbcb25e51c77261618d77fcd",
+      "roles_version": 3,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary"
+    },
+    {
+      "name": "prod",
+      "type": "production",
+      "account_name": "workloads-prod",
+      "state_key": "demo/prod/terraform.tfstate",
+      "stack": "demo-prod-rdk-bootstrap",
+      "roles_template_sha256": "25187f55cea4108043813a39928390f300b52956fbcb25e51c77261618d77fcd",
+      "roles_version": 3,
+      "plan_role": "demo-prod-rdk-plan",
+      "apply_role": "demo-prod-rdk-apply",
+      "role_path": "/rdk/demo/prod/",
+      "role_boundary": "demo-prod-rdk-boundary"
+    }
+  ],
+  "all": [
+    "dev",
+    "prod"
+  ],
+  "first_wave": [
+    "dev"
+  ],
+  "production": [
+    "prod"
+  ],
+  "permissions": [
+    {
+      "id": "Apigatewaya2e676fd392ad0c31084611753ecfad3cef9ab94a8d269559f2f555bdcdaa214",
+      "definitions": [
+        "web-api"
+      ]
+    },
+    {
+      "id": "Apigatewayc7a8c175c6b9f7d263fcc04a9cea85a99f3526c7018388eeb246375081c6a76c",
+      "definitions": [
+        "web-api"
+      ]
+    },
+    {
+      "id": "Events83f6668c5f402d296a8e644b62a9177a238e76c20e89ae19c7070c9eb4090726",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "Sns0fa926c4463b20305ade380fda5f566654547ab91f3eb2705c7392ecc955eb46",
+      "definitions": [
+        "alerts"
+      ]
+    },
+    {
+      "id": "Sns4afa0b1f8c9332d0646d1b1c1c104547cb49f8a9bb7323c8102a6b5dd55cb09a",
+      "definitions": [
+        "alerts"
+      ]
+    },
+    {
+      "id": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
+      "definitions": [
+        "jobs",
+        "nightly"
+      ]
+    }
+  ]
+}

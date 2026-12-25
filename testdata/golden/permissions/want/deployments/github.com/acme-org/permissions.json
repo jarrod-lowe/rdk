@@ -1,0 +1,85 @@
+{
+  "account_stacks": {
+    "workloads-dev": {
+      "ap-southeast-2": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "rdk-terraform-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "rdk-terraform-state"
+        }
+      }
+    },
+    "workloads-prod": {
+      "us-east-1": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "rdk-terraform-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "rdk-terraform-state"
+        }
+      }
+    }
+  },
+  "accounts": {
+    "workloads-dev": "123456789012",
+    "workloads-prod": "210987654321"
+  },
+  "environments": {
+    "dev": {
+      "account": "123456789012",
+      "account_name": "workloads-dev",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "ApplyRoleName": "demo-dev-rdk-apply",
+        "BoundaryPolicyName": "demo-dev-rdk-boundary",
+        "Environment": "dev",
+        "PlanRoleName": "demo-dev-rdk-plan",
+        "Project": "demo",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "permissions",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/dev/",
+        "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+      },
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+    },
+    "prod": {
+      "account": "210987654321",
+      "account_name": "workloads-prod",
+      "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-plan",
+      "region": "us-east-1",
+      "reviewers": [
+        "octocat"
+      ],
+      "stack_parameters": {
+        "ApplyRoleName": "demo-prod-rdk-apply",
+        "BoundaryPolicyName": "demo-prod-rdk-boundary",
+        "Environment": "prod",
+        "PlanRoleName": "demo-prod-rdk-plan",
+        "Project": "demo",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "permissions",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/prod/",
+        "StateBucket": "rdk-terraform-state-210987654321-us-east-1-an"
+      },
+      "state_bucket": "rdk-terraform-state-210987654321-us-east-1-an"
+    }
+  },
+  "owner_id": "41766555",
+  "repository": "acme-org/permissions",
+  "repository_id": "1508062318",
+  "state_prefix": "rdk-terraform-state",
+  "state_profile": "standard@1"
+}

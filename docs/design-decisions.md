@@ -1497,13 +1497,13 @@ other resources, and rdk writes everything that follows from that. The seven par
    in the backlog.
 2. **What a module needs beyond the deploy role is declared in its definition**, goes into
    that repository's own roles template, and is approved by an administrator who runs the
-   bootstrap. The pipeline cannot grant it. (Not built.)
+   bootstrap. The pipeline cannot grant it.
    It is written as IAM policy statements, `Condition` included. Only `Allow` is taken. rdk adds
    the project's two tags to each, so a condition can narrow it and never loosen it. Six
    placeholders (`${prefix}` and others) stand for what differs between environments. That is an
    exception to DD-12 and philosophy rule 9, for these statements only.
 3. **A permission that cannot be limited to the project's tags is allowed**, with a written
-   reason (`without_tags`, the one key that is not IAM's) that the bootstrap shows. (Not built.)
+   reason (`without_tags`, the one key that is not IAM's) that the bootstrap shows.
 4. **Services that need a role passed to them are left out for now.**
 5. **Only the AWS provider for now**, at the version rdk pins.
 6. **A trigger is declared by its source.** The schedule or API names the function, and rdk
@@ -1520,8 +1520,21 @@ other resources, and rdk writes everything that follows from that. The seven par
 - Every mapping in the definition has room for more fields, which the user plans for
   documentation.
 
-**Built so far:** the kind, its inputs and outputs, references, and connections to
-functions and buckets. The live test in AWS is still to come.
+**Built so far:** the kind, its inputs and outputs, references, connections to functions and
+buckets, and `permissions`. The permissions have not been tried in AWS in the form that rdk writes
+them. Access that a module offers to a function is not built.
+
+**What `permissions` cannot say**, whatever the reason. An independent review found that the tags do not
+hold every action, since AWS checks some of them on one resource while they act on another:
+
+- anything that starts code, or changes code that is already running, by a list checked against AWS's
+  service reference. ECS is on it: no condition was found that keeps a task to this project;
+- changing tags, with `without_tags`: whoever sets the tags can take a thing over;
+- the services that rdk itself uses to keep the roles safe, and those for signing in.
+
+Where a wildcard covers such an action, the policy denies it. And a statement that only the tags
+hold is shown to the administrator as one that **may reach past this project**, unless rdk has tried
+that service and resource type in AWS. Few have been: queues, EventBridge rules and HTTP APIs.
 
 **Spec:** `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, with what is built
 and what is not.
@@ -1534,7 +1547,7 @@ and what is not.
   an ARN that names an account, or the service could call the function for anyone.
 - Tags on SQS queues, EventBridge rules, event source mappings and HTTP APIs limit the deploy
   role as intended, with two exceptions, both measured. A stage can be added to anyone's HTTP
-  API, so that will be closed unless a definition opens it with a reason (part 3 above). And a
+  API, so that is closed unless a definition opens it with a reason (part 3 above). And a
   rule without tags, whose name fits, can be overwritten.
 
 ## DD-24 — The deploy roles cannot take messages from queues
