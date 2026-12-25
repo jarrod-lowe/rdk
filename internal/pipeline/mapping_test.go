@@ -16,6 +16,10 @@ func TestAdviceAboutLambda(t *testing.T) {
 		"in another case":     {"lambda:updateeventsourcemapping", "arn:aws:lambda:r:1:event-source-mapping:x", denied, "only a function of this environment", "replace_triggered_by"},
 		"not asked for":       {"lambda:CreateEventSourceMapping", "*", none, `add it to permissions in the definition jobs, for example {Effect: Allow, Action: ["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"], Resource: "*"}`, "<ARN>"},
 		"a function":          {"lambda:CreateFunction", "arn:aws:lambda:r:1:function:x", none, "a name that begins with var.rdk.name", "add it to permissions"},
+		"a mapping's tags":    {"lambda:TagResource", "arn:aws:lambda:r:1:event-source-mapping:x", none, `example {Effect: Allow, Action: ["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"], Resource: "*"}`, `Action: "lambda:TagResource"`},
+		"a layer":             {"lambda:PublishLayerVersion", "arn:aws:lambda:r:1:layer:x", none, "rdk cannot let a module make Lambda layers yet", "add it to permissions in"},
+		"a layer's version":   {"lambda:deletelayerversion", "arn:aws:lambda:r:1:layer:x:1", none, "rdk cannot let a module make Lambda layers yet", "add it to permissions in"},
+		"a layer's tags":      {"lambda:TagResource", "arn:aws:lambda:r:1:layer:x", none, "rdk cannot let a module make Lambda layers yet", "add it to permissions in"},
 		"something denied":    {"lambda:RunMicrovm", "*", denied, "whatever permissions say", "add it"},
 	} {
 		s := newSandbox(t, sample())

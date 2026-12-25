@@ -97,6 +97,34 @@ func TestAMappingIsOnlyToOurOwnFunctions(t *testing.T) {
 	}
 }
 
+// The approver of a mapping reads what holds it, and of every action, what the tags allow.
+func TestWhatTheApproverReadsOfLambda(t *testing.T) {
+	const held = "changes which function is called, and with what: the function must have this environment's names"
+	for action, want := range map[string][]string{
+		"lambda:CreateEventSourceMapping": {held},
+		"lambda:*EventSourceMapping":      {"includes CreateEventSourceMapping and UpdateEventSourceMapping: " + held},
+	} {
+		if got := buildAccess(t, access(t, "x", allow("\""+action+"\"", `"*"`))).Grants[0].Statement.Words(); !slices.Equal(got, want) {
+			t.Errorf("%s in access:\n%q", action, got)
+		}
+	}
+	const free = "can make functions with any name that is free, and give them a public address: they have this project's tags, and not its names"
+	const some = "can make functions with any name that is free: they have this project's tags, and not its names"
+	const byName = `"arn:aws:lambda:${region}:${account}:function:${prefix}-*"`
+	for text, want := range map[string][]string{
+		"Action: \"lambda:*\"\nResource: \"*\"":                                         {free},
+		"Action: \"lambda:CreateFunction\"\nResource: \"*\"":                            {some},
+		"Action: \"lambda:*\"\nResource: \"arn:aws:lambda:*:*:function:x*\"":            {free},
+		"Action: \"lambda:*\"\nResource: " + byName:                                     nil,
+		"Action: \"lambda:*\"\nResource: \"arn:aws:lambda:*:*:event-source-mapping:*\"": nil,
+		"Action: \"lambda:*EventSourceMapping\"\nResource: \"*\"":                       nil,
+	} {
+		if got := build(t, "Effect: Allow\n"+text).Grants[0].Statement.Widens(); !slices.Equal(got, want) {
+			t.Errorf("%s:\n%q", text, got)
+		}
+	}
+}
+
 // A micro VM runs code with a role, and rdk makes none.
 func TestAModuleCannotEnterAMicroVM(t *testing.T) {
 	for _, a := range []string{"RunMicrovm", "ResumeMicrovm", "ConnectMicrovm", "CreateMicrovmAuthToken", "CreateMicrovmShellAuthToken"} {

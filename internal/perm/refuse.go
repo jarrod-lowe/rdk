@@ -247,7 +247,24 @@ func (s Statement) Widens() []string {
 			out = append(out, w.action+" "+w.means)
 		}
 	}
+	if s.newFunctions("lambda:CreateFunction") {
+		means := "can make functions with any name that is free"
+		if s.newFunctions("lambda:CreateFunctionUrlConfig") {
+			means += ", and give them a public address"
+		}
+		out = append(out, means+": they have this project's tags, and not its names")
+	}
 	return out
+}
+
+// newFunctions says whether the statement allows an action on a function whose name is
+// not this environment's. Without a statement, the deploy role needs the names too.
+func (s Statement) newFunctions(action string) bool {
+	return slices.ContainsFunc(s.Resources, func(r string) bool {
+		one := s
+		one.Resources = []string{r}
+		return !named(r) && one.canDo(action, "arn:*:lambda:*:*:function:*")
+	})
 }
 
 // changesCode are actions that change what runs under such a role. Each is checked

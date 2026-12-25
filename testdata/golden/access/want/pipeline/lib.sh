@@ -357,7 +357,9 @@ refusal_advice() {
     printf ' -- The deploy role may pass a role only to Lambda, and rdk cannot let a definition pass one to another service yet, so do not add it to permissions. If this role is for a function, see that it has the path var.rdk.role_path and a name that begins with var.rdk.name. Otherwise deploy that part in another way.'
   elif [[ $action == [Ll]ambda:* && $1 == *"on resource: arn:"*":function:"* ]]; then
     printf ' -- The deploy role can already do everything to this project'"'"'s own functions. See that this one has a name that begins with var.rdk.name, and the project'"'"'s tags.'
-  elif [[ $action == [Ll]ambda:*[Ee]vent[Ss]ource[Mm]apping ]]; then
+  elif [[ $action == [Ll]ambda:* && $action != [Ll]ambda:[GgLl]* && ( $action == *[Ll]ayer[Vv]ersion* || $1 == *"on resource: arn:"*":layer:"* ) ]]; then
+    printf ' -- rdk cannot let a module make Lambda layers yet: AWS is not known to count the tags of a new one, so adding %s to permissions would probably be refused again. Put the code in the function, or deploy the layer in another way.' "$action"
+  elif [[ $action == [Ll]ambda:*[Ee]vent[Ss]ource[Mm]apping || ( $action == [Ll]ambda:* && $1 == *"on resource: arn:"*":event-source-mapping:"* ) ]]; then
     printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example {Effect: Allow, Action: %s, Resource: "*"}. Then have the roles deployed again with bootstrap.sh. If it is there already, the mapping may not have this project'"'"'s tags.' "$action" "$definition" "$mapping"
   elif never_allowed "$action"; then
     printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary. Otherwise deploy that part in another way.' "$action"

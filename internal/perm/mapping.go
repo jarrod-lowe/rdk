@@ -2,6 +2,9 @@ package perm
 
 import "slices"
 
+// changesMappings are the actions that choose the function of an event source mapping.
+var changesMappings = []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"}
+
 // mappingDenial is what a policy gets when it allows the actions: IAM checks the tags
 // of an event source mapping, and not those of the function that it calls. So a module
 // could feed another project's function, whose role may read any queue. An ArnNotLike
@@ -12,7 +15,7 @@ import "slices"
 // can be deleted, and not repaired.
 func mappingDenial(actions []string) []Out {
 	var denied []string
-	for _, action := range []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"} {
+	for _, action := range changesMappings {
 		if slices.ContainsFunc(actions, func(a string) bool { return canMatch(a, action) }) {
 			denied = append(denied, action)
 		}

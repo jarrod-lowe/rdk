@@ -1871,7 +1871,7 @@ changed by pull request 3, but for the last column of the first two rows.
 | A module cannot | So it cannot use | Why | To open it |
 |---|---|---|---|
 | Give its own roles rights beyond logs, traces and buckets | a function of its own that uses a table, for instance | The boundary has nothing else | **`access`, in pull request 3** |
-| Use Lambda beyond the project's functions | event source mappings | `lambda` was refused in `permissions` | **Built (D)**, for what has tags. Layers have none: the lists of `internal/perm` need Lambda's actions that change code first |
+| Use Lambda beyond the project's functions | event source mappings | `lambda` was refused in `permissions` | **Built (D)**, for what has tags. Layers have tags too, but by AWS's list the action that publishes one has no key for the tags in the request, so with the tags required it is probably refused always (measurement 4b). `rdk apply` accepts the statement, and the advice for a refusal says that layers do not work yet |
 | Pass a role to any service but Lambda | Step Functions, EventBridge Scheduler and Pipes, ECS, Firehose, AppSync data sources, API Gateway to another service, CodeBuild, Glue, and others | `iam:PassRole` is held to Lambda, and refused in `permissions`. `access` refuses it too, so a function cannot make a schedule or start a container that needs a role | **The largest gap, and not hard**: allow `iam:PassRole` in `permissions` for the environment's own roles, with the services named in `iam:PassedToService`. They have the boundary, so the approval can name the service. Needs a test in AWS for each way it is used |
 | Run containers | ECS, also Batch jobs and EKS node groups | `ecs:RunTask`, `CreateService` and the like are refused: tags do not hold them to the project's cluster, so one could run in someone else's | Roles for other services first. Then allow them with a reason, shown as reaching past the project |
 | Start things at deployment | a build, a Glue job, a Systems Manager association | The same list: what runs has its own role | The same |
@@ -2792,6 +2792,8 @@ DD-23. The planned choice `poll` and the planned setting `access` of the Lambda'
 | 2 | C | How long until a running function gets what was added to its boundary? | The wait of six minutes changes |
 | 3 | C | Can the administrator's script read the inline and attached policies of the roles in the path? How long for fifty? | The stop needs another way to know |
 | 4 | D | With the statement and the denial above: a mapping to our function is made, changed (its batch size, and to another function of ours), tagged and deleted; one to another project's function is refused at creation **and by an update that moves it there** | **Done: yes**, by hand, for SQS and the deploy role. The boundary is in the live test |
+| 4b | D | **Layers.** With `lambda:*` on `*` and the project's tags: can `PublishLayerVersion` ever pass, for a new layer and for a new version of one that has our tags? | Layers need the names and `without_tags`, which `lambda` may not have today, or stay closed |
+| 4c | D | **Taking over.** With the same statement: is `lambda:TagResource` refused on an untagged layer, function, mapping and code signing configuration, and on another project's, with our tags in the request? | It is a takeover: tagging needs a denial, or leaves the statement |
 | 5 | E | `iam:PassRole` on the environment's path with `iam:PassedToService`: do Step Functions and Scheduler accept the role, and is any other service, and any other role, refused? | Each service needs its own answer |
 | 6 | G | What holds a task or a service to the project's own cluster, for `RunTask` and `CreateService`? | ECS only with a reason, as reaching past the project |
 | 7 | H | `CreateVpc` and `CreateSecurityGroup` with the project's tags: does `aws:ResourceTag` count at creation, and does the tagging pass? With an ordinary statement, and with `ec2:CreateTags` held by `ec2:CreateAction`. Then a VPC endpoint | H is needed. If an ordinary statement works, the row in the table goes |
@@ -2817,6 +2819,7 @@ With the roles that rdk writes, by hand and then through the workflow, with deco
   a changed batch size; a move between our own functions, then to a decoy's, whose role may read any queue, for the
   refusal and its advice; `lambda:*` in place of the three actions. **The denial in the boundary**: a function that makes
   a mapping when it runs, by `access`, and changes it, to ours and to the decoy's. AWS's free check of both policies.
+  With the roles as they are then: 4b and 4c, on decoys.
   An upgrade of a project that has no `lambda` in `permissions`, with no change in AWS.
 
 ### What pull request 1 has
