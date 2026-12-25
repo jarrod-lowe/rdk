@@ -227,30 +227,35 @@ elif [ -n "$extra" ]; then
   notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, $steps"
 fi
 
-# AWS's own check of the policy, which is free and changes nothing.
-if [ "$job" = plan ] && [ -n "$want_permissions" ]; then
-  policy=$(jq -ce --arg e "$name" --arg s "$stack" --slurpfile d "$deployment_json" --slurpfile all "$environments_json" '
+# AWS's own check of the policy, which is free and changes nothing. One is for the deploy
+# role, and one is what the boundary gets; a repository can have either or both.
+for part in policy boundary; do
+  [ "$job" = plan ] && [ -n "$want_permissions" ] || break
+  about="the policy that this repository's permissions make"
+  [ "$part" = policy ] || about="what this repository's access puts in the permissions boundary"
+  policy=$(jq -c --arg part "$part" --arg e "$name" --arg s "$stack" --slurpfile d "$deployment_json" --slurpfile all "$environments_json" '
     ($all[0].project) as $p | ($d[0].environments[$e]) as $x
     | {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $x.account, region: $x.region, stack: $s,
        partition: ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)} as $values
-    | .policy | walk(if type == "string" then reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value)) else . end)' "$permissions_json") ||
+    | .[$part] // empty | walk(if type == "string" then reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value)) else . end)' "$permissions_json") ||
     die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
+  [ -n "$policy" ] || continue
   if ! findings=$(aws accessanalyzer validate-policy --region "$region" --policy-type IDENTITY_POLICY --policy-document "$policy" --output json 2>"$errfile"); then
-    notice "AWS could not check the policy that this repository's permissions make: $(<"$errfile")"
+    notice "AWS could not check $about: $(<"$errfile")"
   else
     [ -n "$findings" ] || findings=null
     findings=$(printf '%s' "$findings" | jq -r '[(.findings // error("no findings"))[] | select(.findingType != "SUGGESTION")] | sort_by(.findingType != "ERROR")[]
       | .findingType + " " + .issueCode + ": " + (.findingDetails | gsub("[\u0000-\u001f\u007f]"; " "))') ||
-      die "cannot read what AWS said about the policy that this repository's permissions make: unexpected output from the AWS CLI"
+      die "cannot read what AWS said about $about: unexpected output from the AWS CLI"
     while IFS= read -r line; do
       case $line in
-        ERROR*) die "AWS finds an error in the policy that this repository's permissions make: ${line#ERROR }" ;;
-        ?*) warn "AWS on the policy that this repository's permissions make: $line" ;;
+        ERROR*) die "AWS finds an error in $about: ${line#ERROR }" ;;
+        ?*) warn "AWS on $about: $line" ;;
         *) ;;
       esac
     done <<<"$findings"
   fi
-fi
+done
 
 # IAM takes two to three minutes to use a changed policy (measured), and answers
 # go back and forth meanwhile. The stack says when its last change began, which

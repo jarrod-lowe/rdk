@@ -444,6 +444,27 @@ Resources:
             Resource:
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
+          # What this repository's definitions declare in their access. Any role of the
+          # environment may be given it. ../permissions.json has who declares it.
+          - Sid: "AccessSes20e238af"
+            Effect: "Allow"
+            Action: "ses:SendEmail"
+            Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+            Condition:
+              "StringEquals":
+                "ses:FromAddress": "jobs@example.com"
+          - Sid: "AccessSqs05813def"
+            Effect: "Allow"
+            Action:
+              - "sqs:DeleteMessage"
+              - "sqs:GetQueueAttributes"
+              - "sqs:ReceiveMessage"
+              - "sqs:SendMessage"
+            Resource: "*"
+            Condition:
+              "StringEquals":
+                "aws:ResourceTag/rdk:project": !Sub "${Project}"
+                "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
 
 Outputs:
   # Raised only when roles from an older template cannot deploy the Terraform
@@ -460,13 +481,14 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "b4f4ccee3635d69ea49a734e0f84789a1495778702ab885d1f52bd97142534ab"
-  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: ba7b156d30e4f12272394a40bb729e1b3eec18b763d527b0b0817409e9513027
-  # What the statements of Permissions ask for, with a stage opened if one is. Each is a
+    Value: "2a9725a809e7e4b7688ef9c7e62a570d8dd4cfbc6a662e2757675744786809b9"
+  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 98037bf43a2ef3424fefcaa5fa2cbcc4f28fd6a9900c2075983ffaa196837dad
+  # What the statements of Permissions ask for, with a stage opened if one is,
+  # and what those that begin with Access give, in the boundary. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
     Value: "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
   Permissions1:
-    Value: Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c
+    Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c

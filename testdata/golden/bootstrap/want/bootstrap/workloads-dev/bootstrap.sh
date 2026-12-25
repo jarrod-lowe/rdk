@@ -605,19 +605,21 @@ SHOW='
 ($have | split(" ") | map(select(. != ""))) as $have
 | ([.grants[].id]) as $want
 | (.grants | group_by(.group) | map({key: .[0].group, value: .}) | from_entries) as $by
+| .about as $about
 | ([.grants[].group] | reduce .[] as $g ([]; if index([$g]) then . else . + [$g] end)) as $groups
 | (($groups[] as $g
-  | "", "  " + $g,
+  | "", "  " + $g, ($about[$g]? // empty | "  " + .),
     ($by[$g][] | . as $grant
       | "  " + (if ($have | index([$grant.id])) then "= " else "+ " end) + .label + "  " + (.lines[0] | fill),
         (.lines[1:][] | "      " + fill))),
-  (select((.added | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
+  (select(((.added // []) | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
   (($have - $want) | select(length > 0)
     | "", "  NO LONGER ASKED FOR",
       (.[] | (if length > 64 then .[0:-56] else . end) as $label
         | def texts: [if type == "array" then .[] else . end | strings | clean];
           "if anything still uses it, the next deployment cannot remove it" as $warning
-        | if $deployed == null then "  - " + $label + "  " + $warning
+        | if $label | test("^Access[A-Z]") then "  - " + $label + "  of the boundary: what it loses is below"
+          elif $deployed == null then "  - " + $label + "  " + $warning
           else ([$deployed.Statement | if type == "array" then .[] else . end | objects | select(.Sid == $label)][0]) as $s
             | if $s == null then "  - " + $label + "  has no statement in the deployed policy: it opened the stages of APIs, or the policy was changed by hand"
               elif $s.Effect != "Allow" or ($s | has("NotAction") or has("NotResource")) then "  - " + $label + "  is not as rdk writes it: read it in IAM before you go on"
@@ -627,6 +629,132 @@ SHOW='
                   | select($op != "StringEquals" or (. != "aws:ResourceTag/rdk:project" and . != "aws:ResourceTag/rdk:environment"))] != [])
                   | "      it has conditions: read them in IAM") end,
               "      " + $warning end)))'
+
+# DEPLOYED reads the output of get-account-authorization-details. $gone and $want are the
+# short ids of the entries that go and stay, $boundary the ARN of an environment's
+# boundary, $aws the policies that are not the account's own, and $next the statements that
+# the boundary would get. Each program below goes on from it.
+DEPLOYED='
+def items: if type == "array" then .[] elif . == null then empty else . end;
+def ids: split(" ") | map(select(. != ""));
+def wild: test("[*?]");
+def head: sub("[*?].*$"; "");
+def glob: gsub("(?<c>[^a-z0-9*?])"; "\\\(.c)") | gsub("\\*"; ".*") | gsub("\\?"; ".");
+def fits($a; $b):
+  if ($a | wild) and ($b | wild) then ($a | head) as $x | ($b | head) as $y | ($x | startswith($y)) or ($y | startswith($x))
+  elif ($a | wild) then ($a | glob) as $g | $b | test("^" + $g + "$")
+  else ($b | glob) as $g | $a | test("^" + $g + "$") end;
+def actions: [.Action | items | strings | ascii_downcase];
+($gone | ids) as $gone | ($want | ids) as $want
+| (.Policies | map({key: .Arn, value: ([.PolicyVersionList[]? | select(.IsDefaultVersion) | .Document][0])}) | from_entries) as $own
+| ([.RoleDetailList[] | select(.PermissionsBoundary.PermissionsBoundaryArn? == $boundary)
+    | {name: .RoleName,
+       attached: [.AttachedManagedPolicies[]?.PolicyArn],
+       policies: ([.RolePolicyList[]? | {name: .PolicyName, doc: .PolicyDocument}]
+         + [.AttachedManagedPolicies[]? | {name: .PolicyName, doc: ($own[.PolicyArn] // $aws[0][.PolicyArn])}])}]) as $roles
+| '
+# USED: the roles that have a statement that rdk wrote for an entry that goes.
+USED='$roles[] | .name as $name
+| [.policies[].doc | objects | .Statement | items | objects | .Sid | strings | . as $sid | select($gone | index([$sid]))] | unique
+| select(length > 0) | "  - " + $name + " has " + join(", ")'
+# OTHERS: the ARNs of the policies of these roles that have not been read.
+OTHERS='[$roles[].attached[]] | unique - ($own | keys) - ($aws[0] | keys) | .[]'
+# LOST: what the boundary has from rdk for access and would not get again, in lines, and
+# then what else may need it.
+LOST='def parts: [.Statement | items | objects | select((.Sid | type) == "string" and (.Sid | test("^Access[A-Z]")))
+    | ([.Resource | items]) as $on | (.Condition // {} | walk(if type == "array" and length == 1 then .[0] else . end)) as $when
+    | .Action | items | {action: ., on: ($on | sort), when: $when}];
+(($own[$boundary] // error("no boundary")) | parts) - ($next[0] // {} | parts) | . as $lost
+| ("", "  THE BOUNDARY WOULD NO LONGER ALLOW",
+  ($lost[] | "  - " + (.action | clean) + " on " + ([.on[] | strings | clean] | join(" and "))
+    + (if [.when | to_entries[] | .key as $op | .value | objects | keys[] | select($op != "StringEquals" or (. != "aws:ResourceTag/rdk:project" and . != "aws:ResourceTag/rdk:environment"))] != []
+       then ", with conditions" else "" end)
+    + (if (.when.StringEquals? // {} | has("aws:ResourceTag/rdk:project")) then ", with the tags of this project and environment" else "" end))),
+  ([$roles[] | .name as $name
+    | [.policies[] | .name as $policy
+        | if (.doc | type) != "object" then $policy + " (cannot be read)"
+          else select(any(.doc.Statement | items | objects;
+              .Effect == "Allow" and ((.Sid // "") as $sid | $want | index([$sid]) | not)
+              and (has("NotAction") or (actions as $has | any($lost[].action | ascii_downcase; . as $need | any($has[]; fits(.; $need)))))))
+            | $policy end]
+    | select(length > 0) | "  - " + $name + ": " + join(", ")]
+  | if length == 0 then "", "  No deployed role has a policy that may need it."
+    else "", "  THESE ROLES may still need it. rdk did not write these policies, or cannot read them:", .[] end)'
+
+# read_roles REGION: reads every role of the account, with its policies, and the policies
+# of the account, in one call. (The CLI joins the pages.)
+read_roles() {
+  local said
+  if ! said=$(aws iam get-account-authorization-details --region "$1" --filter Role LocalManagedPolicy --output json 2>&1 >account-roles.json); then
+    printf '%s' "$said" | show_aws "  AWS: "
+    die "cannot read the account's roles, to see whether one still needs what would go: nothing was changed"
+  fi
+  jq -e '(.RoleDetailList | type) == "array" and (.Policies | type) == "array" and .IsTruncated != true' account-roles.json >/dev/null 2>&1 ||
+    die "cannot read the account's roles, to see whether one still needs what would go: unexpected output from the AWS CLI. Nothing was changed"
+}
+
+# roles PROGRAM BOUNDARY GONE [WANT [NEXT]]: runs the program after DEPLOYED. NEXT is a file.
+roles() {
+  [ -e other-policies.json ] || printf '{}' >other-policies.json
+  [ -n "${5-}" ] || printf 'null' >no-policy.json
+  jq -r --arg boundary "$2" --arg gone "$3" --arg want "${4-}" --slurpfile aws other-policies.json --slurpfile next "${5:-no-policy.json}" \
+    --argjson width "$WIDTH" "$FOLD $CLEAN $DEPLOYED ($1) | fold" account-roles.json ||
+    die "cannot read what the account's roles have: nothing was changed"
+}
+
+# stop_if_used ENVIRONMENT BOUNDARY GONE: stops if a deployed role has a statement that
+# rdk wrote for what goes. AWS would refuse its calls, and nothing would report it.
+stop_if_used() {
+  local used
+  used=$(roles "$USED" "$2" "$3") || exit 1
+  [ -n "$used" ] || return 0
+  log ""
+  log "  DEPLOYED ROLES that still use what would go:"
+  printf '%s\n' "$used"
+  die "roles of environment $1 still use what this takes out of the boundary. Their calls would be refused, and nothing would report that, so nothing was changed, and no option passes this. If the main branch still asks for it, merge the main branch into this one. If this branch removes it, merge that and see it deployed to every environment in this account, then run this from the main branch. If a statement was changed, keep the old one beside the new one until that is deployed"
+}
+
+# check_access_removal REGION ENVIRONMENT STACK GONE WANT: stops if a deployed role uses
+# access that goes, and says which others may. What it found out is looked at again
+# before anything is changed: the question can be open for long.
+GOING=()
+check_access_removal() {
+  local boundary arn arns version document
+  boundary=$(aws cloudformation describe-stack-resource --region "$1" --stack-name "$3" --logical-resource-id Boundary \
+    --query StackResourceDetail.PhysicalResourceId --output text) ||
+    die "cannot find the permissions boundary of the stack $3 in $1, to see whether a role still needs what would go: nothing was changed"
+  [ -e account-roles.json ] || read_roles "$1"
+  stop_if_used "$2" "$boundary" "$4"
+  arns=$(roles "$OTHERS" "$boundary" "$4") || exit 1
+  for arn in $arns; do
+    if ! { version=$(aws iam get-policy --region "$1" --policy-arn "$arn" --query Policy.DefaultVersionId --output text 2>/dev/null) &&
+      document=$(aws iam get-policy-version --region "$1" --policy-arn "$arn" --version-id "$version" --query PolicyVersion.Document --output json 2>/dev/null) &&
+      printf '%s' "$document" | jq -e 'type == "object"' >/dev/null 2>&1; }; then
+      document=null
+    fi
+    printf '%s' "$document" >one-policy.json
+    jq --arg arn "$arn" --slurpfile one one-policy.json '. + {($arn): $one[0]}' other-policies.json >more-policies.json || die "cannot keep what the policy $arn says"
+    mv more-policies.json other-policies.json || die "cannot keep what the policy $arn says"
+  done
+  if [ -s "boundary-$2.json" ]; then
+    roles "$LOST" "$boundary" "$4" "$5" "boundary-$2.json"
+  else
+    roles "$LOST" "$boundary" "$4" "$5"
+  fi
+  GOING+=("$1 $2 $boundary $4")
+}
+
+# check_access_again: as the first check, with the roles as they are now.
+check_access_again() {
+  local entry region env boundary gone
+  [ "${#GOING[@]}" -gt 0 ] || return 0
+  read -r region env boundary gone <<<"${GOING[0]}"
+  read_roles "$region"
+  for entry in "${GOING[@]}"; do
+    read -r region env boundary gone <<<"$entry"
+    stop_if_used "$env" "$boundary" "$gone"
+  done
+}
 
 # CLEAN makes a text one line of visible characters.
 CLEAN='def clean: gsub("[\\p{C}\\p{Z}\\p{M}\u115f\u1160\u2800\u3164\uffa0]+"; " ") | sub("^ "; "") | sub(" $"; "");'
@@ -732,10 +860,16 @@ check_policy() {
   fi
 }
 
+# access_ids: the short ids of the entries of the boundary, from a list of ids. (The id of a
+# permission has a capital only at its beginning.)
+access_ids() {
+  jq -rRs 'split(" ") | map(select(test("^Access[A-Z]")) | if length > 64 then .[0:-56] else . end) | join(" ")'
+}
+
 # approve_permissions REGION ENVIRONMENT STACK: shows what the repository's own
-# Terraform may do and asks, when that is not what the stack has.
+# Terraform may do, and what the roles that it makes may be given, and asks, when that is not what the stack has.
 approve_permissions() {
-  local wanted='' template ids values new gone same=no
+  local wanted='' template ids values new gone same=no part file access_gone='' access_kept question
   DEPLOYED_IDS=
   if [ "$STACK_STATE" = present ]; then
     deployed_permissions "$1" "$3"
@@ -755,6 +889,11 @@ approve_permissions() {
     "\(($want | ids) - ($have | ids) | length) \(($have | ids) - ($want | ids) | length)"') ||
     die "cannot compare the permissions"
   read -r new gone <<<"$ids"
+  access_kept=$(printf '%s' "$wanted" | access_ids) || die "cannot compare the permissions"
+  access_gone=$(jq -jn --arg have "$DEPLOYED_IDS" --arg want "$wanted" '
+    def ids: split(" ") | map(select(. != ""));
+    ($have | ids) - ($want | ids) | join(" ")' | access_ids) ||
+    die "cannot compare the permissions"
   if [ "$new" = 0 ] && [ "$gone" = 0 ]; then
     log "$3: the permissions of the repository's own Terraform are as deployed"
     if as_deployed "$1" "$3" TemplateSha256; then
@@ -782,7 +921,7 @@ approve_permissions() {
   fi
   log "$3: what the repository's own Terraform may do in environment $2"
   DEPLOYED_POLICY=null
-  if [ "$gone" != 0 ]; then
+  if [ "$gone" != "$(printf '%s' "$access_gone" | wc -w | tr -d ' ')" ]; then
     deployed_statements "$1" "$3"
   fi
   if [ -f "$PERMISSIONS" ]; then
@@ -792,13 +931,22 @@ approve_permissions() {
       log ""
       return 0
     fi
-    jq --argjson values "$values" "$FILL"' .policy | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$PARAMS_DIR/permissions-$2.json" ||
-      die "cannot write the permissions' policy"
     log ""
-    check_policy "$1" "$PARAMS_DIR/permissions-$2.json"
+    # The deploy role's policy, and what the boundary gets. There may be only one.
+    for part in policy boundary; do
+      file=$PARAMS_DIR/$part-$2.json
+      [ "$part" != policy ] || file=$PARAMS_DIR/permissions-$2.json
+      jq --argjson values "$values" --arg part "$part" "$FILL"' .[$part] // empty | walk(if type == "string" then fill else . end)' "$PERMISSIONS" >"$file" ||
+        die "cannot write the permissions' policy"
+      [ ! -s "$file" ] || check_policy "$1" "$file"
+    done
   else
     jq -rn --argjson values "$values" --argjson width "$WIDTH" --arg have "$DEPLOYED_IDS" --argjson deployed "$DEPLOYED_POLICY" "$FILL $FOLD $CLEAN"' {grants: [], added: []} | '"$SHOW | fold" ||
       die "cannot show the permissions"
+    log ""
+  fi
+  if [ -n "$access_gone" ]; then
+    check_access_removal "$1" "$2" "$3" "$access_gone" "$access_kept"
     log ""
   fi
   if [ "$new" != 0 ] && [ "$gone" != 0 ]; then
@@ -813,7 +961,14 @@ approve_permissions() {
     ask "Allow what is marked + in the account $ACCOUNT_NAME ($ACCOUNT)?" "$ALLOW_NEW" --allow-new
   fi
   if [ "$gone" != 0 ]; then
-    ask "Take away what is marked -? Another branch may have been bootstrapped with it, and what was made with it must be destroyed first, in every environment in this account. This run does them all." "$ALLOW_REMOVAL" --allow-removal
+    question="Take away what is marked -? Another branch may have been bootstrapped with it"
+    if [ "$gone" != "$(printf '%s' "$access_gone" | wc -w | tr -d ' ')" ]; then
+      question="$question, and what was made with it must be destroyed first, in every environment in this account"
+    fi
+    if [ -n "$access_gone" ]; then
+      question="$question. If a role still needs what goes from the boundary, AWS refuses its calls and nothing would report it"
+    fi
+    ask "$question. This run does them all." "$ALLOW_REMOVAL" --allow-removal
   fi
 }
 
@@ -895,6 +1050,7 @@ main() {
   log ""
   log "Every stack is checked, and nothing was changed until now."
   check_unchanged
+  check_access_again
   for step in "${steps[@]}"; do
     read -r region params <<<"$step"
     log ""

@@ -89,6 +89,9 @@ roles stacks that use its bucket.
 
 Definitions of `kind: terraform` ask for the permissions below, beyond what every
 repository's apply role has. They are the policy `Permissions` in `roles.yaml`.
+Definitions of `kind: terraform` declare the access under "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON".
+The apply role does not get it: it goes in the permissions boundary, `Boundary` in `roles.yaml`,
+which is the most that a function's role, or any other that a deployment makes, can be given.
 **Deploying the roles stack is what allows them**, so read them first. They are
 the same in every environment, with that environment's values for the `${...}` names.
 "Tried by rdk" means that the limit was tested in AWS for that service. A line that begins with
@@ -99,6 +102,28 @@ THIS PROJECT'S TAGS AND NAMES
   Sqs2d5ea5c1  sqs:*   (tried by rdk)
       on arn:aws:sqs:*:*:${prefix}-*
       for jobs
+
+WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
+  Later merges can use this without asking you: for other functions, or for a role that someone
+        | outside this account may use.
+  AccessSes20e238af  ses:SendEmail   (NOT tried by rdk)
+      on arn:${partition}:ses:${region}:${account}:identity/*
+      only if StringEquals "ses:FromAddress" = "jobs@example.com"
+      whoever's it is: this project's tags are not required
+      for jobs, notify: "Tell people that a job failed. For the module's own role"
+      without the tags, because: "The address was verified by hand and has no tags"
+  AccessSqs05813def  sqs:GetQueueAttributes   (NOT tried by rdk)
+      on anything with this project's and environment's tags
+      for jobs, take: "Take jobs"
+  AccessSqs11298e43  sqs:SendMessage   (NOT tried by rdk)
+      on anything with this project's and environment's tags
+      for jobs, send: "Add a job"
+  AccessSqs1cb77a44  sqs:DeleteMessage   (NOT tried by rdk)
+      on anything with this project's and environment's tags
+      for jobs, take: "Take jobs"
+  AccessSqs2820d818  sqs:ReceiveMessage   (NOT tried by rdk)
+      on anything with this project's and environment's tags
+      for jobs, take: "Take jobs"
 
 RDK ADDS
   KeepPermissions: The apply role may read this policy and never change it.
@@ -130,6 +155,44 @@ The whole policy:
         "iam:List*"
       ],
       "Resource": "arn:${partition}:iam::${account}:policy/${stack}-Permissions-*"
+    }
+  ]
+}
+```
+
+What the boundary gets:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccessSes20e238af",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": "arn:${partition}:ses:${region}:${account}:identity/*",
+      "Condition": {
+        "StringEquals": {
+          "ses:FromAddress": "jobs@example.com"
+        }
+      }
+    },
+    {
+      "Sid": "AccessSqs05813def",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes",
+        "sqs:ReceiveMessage",
+        "sqs:SendMessage"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/rdk:project": "${project}",
+          "aws:ResourceTag/rdk:environment": "${environment}"
+        }
+      }
     }
   ]
 }
@@ -206,6 +269,25 @@ if the other was bootstrapped after it.
    which writes its files again. Commit the result.
 3. Run bootstrap.sh from that branch, which now asks for both.
 4. If the first one's apply stopped, run it again. Then merge the other.
+
+### Taking access away
+
+**If the boundary loses something that a role still needs, nothing reports it.** The function's
+calls are refused, and an event source mapping stops without an error of its own: it still says
+that it is enabled. So before an entry whose name begins with `Access` goes, the script reads the
+deployed roles that have the boundary:
+
+- If one has a statement that rdk wrote for the entry, the script stops, names the roles, and
+  changes nothing. No option passes this. Merge the removal, let it deploy to every environment
+  in this account, and run the script then. If the main branch still has the entry, this branch
+  is behind it: merge the main branch into this one.
+- If one has another policy that may need the entry, such as one that a module writes itself, the
+  script names it before it asks.
+
+If you deploy in another way, look for this yourself.
+A statement that is changed is a new entry and one that goes: add the new one beside the old,
+run the script, and deploy. Then remove the old one, and when that is deployed to every
+environment in this account, run the script again.
 
 ## Before you deploy, whichever way
 
