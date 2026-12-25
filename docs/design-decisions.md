@@ -1457,7 +1457,10 @@ stack has another path or boundary.
 
 **Decision — the boundary lists actions.** A kind that grants something new must
 add it there and raise `RolesVersion` (now 3); a test compares it with every
-connection. It leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
+connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
+template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
+boundary is one policy of 6,144 characters, of which rdk's own part is 1,085 at the longest names, and
+`rdk apply` counts it. The boundary leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
 cannot create its log group again.
 
 **Decision — nothing untagged is taken over.** Creating a function, log group or
@@ -1533,14 +1536,22 @@ other resources, and rdk writes everything that follows from that. The seven par
 buckets, and `permissions`. The permissions that rdk writes were tried in AWS, and no hole was
 found.
 
-**`access`, being built.** A module declares, in named profiles, what functions and its own
+**`access`.** A module declares, in named profiles, what functions and its own
 roles may do in AWS when they run: IAM statements as in `permissions`, whose resources can be
 the module's outputs, and values to pass. A profile that something connects to gives it a
 policy on the real resource. There is one mechanism, and rdk knows no service in it: raw
 Terraform is for what rdk has not thought of. A Lambda also tells its role's ARN and name, for
-policies that a module writes itself. *Not built yet:* the boundary (DD-22) does not have the
-statements, and the bootstrap does not show them. Until then IAM refuses whatever a profile
-gives beyond logs, traces and buckets.
+policies that a module writes itself.
+
+- **The statements also go in the environment's boundary (DD-22)**, where an output is `*` and the
+  project's two tags hold it. An administrator approves each action once, for **any role that a
+  deployment makes**, and it lasts. Another function that connects needs no approval.
+- **Taking an entry away stops while a deployed role still has it.** The function's calls would be
+  refused, and nothing would report it. No option passes the stop.
+- **rdk does not limit an entry to functions by itself.** `lambda:SourceFunctionArn` would, and it
+  breaks event source mappings and roles for other services. An author can add it as a condition.
+- *Not tested live yet:* the whole of it, as rdk writes it. The boundary's tags, the time that a
+  change takes, and reading the roles were measured in AWS by hand.
 
 **What `permissions` cannot say**, whatever the reason. An independent review found that the tags do not
 hold every action, since AWS checks some of them on one resource while they act on another:

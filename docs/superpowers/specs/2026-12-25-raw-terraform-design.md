@@ -411,6 +411,24 @@ is. As the actions are shown in any case, it would add little, and rdk would car
 check that an output is a queue in this account, with no `*`; the ban on wildcards in actions; the ban on `s3` and
 `lambda`; the refusal of conditions for modules; the function's required output type.
 
+#### Only for functions
+
+Any role in the environment may be given what an entry allows. To limit one to functions, add a condition. Lambda
+sends the function's ARN with every call that a function makes, to any service:
+
+```yaml
+Condition:
+  ArnLike: { "lambda:SourceFunctionArn": "arn:${partition}:lambda:${region}:${account}:function:${prefix}-*" }
+```
+
+As conditions go into the boundary too, a role that something else assumes is then refused, even if it is a
+function's role (measured).
+
+**It breaks what Lambda or another service does with the role outside a function.** An event source mapping, which
+reads a queue or a stream for the function, could not be created: the role "does not have permissions to call
+ReceiveMessage". A module's roles for other services are shut out as well. rdk cannot know which entry one of those
+will use, so it never adds the condition by itself, and gives no warning if it is there.
+
 #### What is delivered
 
 - **The Lambda's module** gets a variable `access_policies`, one finished policy document for each module that it
@@ -1691,6 +1709,10 @@ The ids go in the same outputs and the same list in `environments.json` as those
 them today works for these too. `RolesVersion` stays 3. The boundary gets a new version, in place. A repository
 without `access` has the same `roles.yaml`, byte for byte.
 
+**The tags hold there** (measured). A function's role had `*` on `*` in its own policy, and the boundary had
+`Resource: "*"` with both tags. The project's own topic, parameter, table and queue could be used. Another
+project's, another environment's and untagged ones were refused, and each refusal named the boundary.
+
 **Size.** rdk's own statements are 922 characters (1,085 at the longest names) of the 6,144 that IAM takes for the
 boundary. rdk counts, and refuses more.
 
@@ -1707,8 +1729,9 @@ The same script, list and question as for `permissions`, with a group of its own
       for news, publish: "Announce something"
   + AccessBedrock77b0e4d1  bedrock:InvokeModel   (NOT tried by rdk)
       on arn:aws:bedrock:eu-west-1::foundation-model/example
-      reaches past this project: "Models are AWS's, and have no tags"
+      whoever's it is: this project's tags are not required
       for models, summarise: "Summarise a text"
+      without the tags, because: "Models are AWS's, and have no tags"
 ```
 
 **It is wide, and it lasts.** The apply role can make a role only with the boundary and in the path, but nothing
@@ -1728,8 +1751,9 @@ same statement, a rename or a description. **One is needed for** a new action, r
 **Removing an entry from the boundary too early fails in silence.** When it was tried with a queue, the function
 stopped receiving after about four minutes, the event source mapping still said `Enabled`, and nothing reported it.
 For `permissions`, too early only stops the next deployment. So before an `Access` entry goes, `bootstrap.sh` reads
-the deployed roles in the IAM path of **every environment of the account**, with their inline and attached policies. So a
-production that still waits for a reviewer stops it too:
+the deployed roles of **every environment of the account**, with their inline and attached policies. So a
+production that still waits for a reviewer stops it too. A role is an environment's if it has that environment's
+boundary, whatever its path:
 
 | Found | What the script does |
 |---|---|
@@ -1737,9 +1761,18 @@ production that still waits for a reviewer stops it too:
 | Another statement that can match the action, or has `NotAction`, or a policy that it cannot read | Names the roles in the ordinary question about a removal: "these may still need it" |
 | Neither | The ordinary question |
 
-A module's own roles are in the second row, as rdk cannot say what their policies are for. The first row has no way
+One call, `get-account-authorization-details`, gives every role with its boundary and policies, and the account's own
+policies. It took 2.6 seconds for 81 roles, where one role at a time took 162 seconds for 50 (measured). The CLI joins
+the pages of a large account. AWS's own policies are not in it, so the script reads each one that these roles have,
+once. If the roles cannot be read, it stops. The script also shows what the boundary would no longer allow, and looks
+for the first row again after the last question, as a deployment can happen while one is open.
+
+A policy that a module writes itself is in the second row, as rdk cannot say what it is for. A module's role with
+`policy_json` is in the first. The first row has no way
 through in the script. Whoever deploys `roles.yaml` in another way has no guard, and that is also the way out in an
 emergency.
+
+*What is left:* a deployment in the moments between the last look and the change.
 
 **A changed statement is a new entry and an old one that goes.** For a condition or a resource by hand, that takes
 two changes, as for `permissions`: add the new statement beside the old, bootstrap and deploy. Then remove the old, and
@@ -1752,12 +1785,12 @@ bootstrap again once that is deployed to every environment in the account.
 | Added, and merged without the bootstrap | The apply stops before Terraform and names the entry and the module. Nothing is half made |
 | Bootstrapped for one account only | Its environments deploy. Another account's apply stops before Terraform |
 | Bootstrapped from the pull request, and the request is closed | The boundary allows more than `main` needs. No role has it. Each run says so |
-| Removed, and bootstrapped **before** the merge, or before it is deployed to every environment in the account | `bootstrap.sh` stops and names the functions |
+| Removed, and bootstrapped **before** the merge, or before it is deployed to every environment in the account | `bootstrap.sh` stops and names the roles |
 | The same, by another way than the script | Silence, as above. The next plan or apply **of `main`** says that the roles lack the entry, and an apply stops. Bootstrap from the commit that had the entry, or from `main` if it has it |
 | Bootstrapped from a branch that is **behind `main`**, with this rdk | `bootstrap.sh` stops, if a function has the entry. Merge `main` into the branch |
 | The same, from a branch whose rdk is older than this pull request | **No stop.** That branch's own script asks its ordinary question, or none if it is from before `permissions`. So: bootstrap only from a branch that has the current `main` in it |
 | Removed, merged, and never bootstrapped after | Works. The boundary allows more than is used, and each run says so |
-| Bootstrapped and merged within minutes | The apply waits until six minutes after the stack changed, as for `permissions` |
+| Bootstrapped and merged within minutes | The apply waits until six minutes after the stack changed, as for `permissions`. (A running function got an addition to the boundary after 29 to 38 seconds, and a removal after about 60, for SNS) |
 
 ### What is lost when a module's resources go
 
@@ -2725,6 +2758,9 @@ DD-23. The planned choice `poll` and the planned setting `access` of the Lambda'
 
 #### To measure in AWS
 
+1 to 3 are done, and each answer is yes. The results are in *What the boundary must allow*, *In the wrong order* and
+*Taking access away*.
+
 | # | For | Question | If the answer is no |
 |---|---|---|---|
 | 1 | C | With `Resource: "*"` and both tags in the boundary, and a role's own policy that allows all: is a role refused on another project's, another environment's and an untagged resource? With two services that have tags | Entries by output need a name by hand too |
@@ -2749,7 +2785,7 @@ With the roles that rdk writes, by hand and then through the workflow, with deco
 - **C:** a function with a topic, a parameter and a model, used for real, planned again with no changes as the plan
   role, updated and destroyed, three times; each action on the decoys, refused; a module with a function of its own,
   which reads the module's table with a profile that nothing connects to; the user pool that holds its function's
-  ARN; two profiles of one module; a condition that is met and one that is not; every row of *In the wrong order*
+  ARN; two profiles of one module; a condition that is met and one that is not; `lambda:SourceFunctionArn`; every row of *In the wrong order*
   and of *Taking access away*; what needs no bootstrap; and an upgrade, with and without `permissions`, with no
   change in AWS.
 - **D:** example C and the stream, three times. A mapping to a decoy's function is refused.
