@@ -164,8 +164,11 @@ not_destroyed() {
 # refusal_words is how AWS's SDK, which the provider passes on, says that something was
 # refused. An error's details can also hold a whole command or a program's output, with a
 # secret, so of a refusal only what is written here is kept: no other text can be in it.
-refusal_words='(operation error ([A-Za-z0-9]+ ){0,5}[A-Za-z0-9]+: [A-Za-z0-9]+,( https response error StatusCode: [0-9]+,)?( (RequestID|HostID): [A-Za-z0-9+/=-]*,)*( ,)? )?'
-refusal_words+='api error (AccessDenied[A-Za-z]*|AuthorizationError[A-Za-z]*|UnauthorizedOperation)'
+# Some services (EventBridge) leave out "api error". The code alone is not enough, as a
+# command could hold it, so it then has to follow the operation.
+refusal_words='operation error ([A-Za-z0-9]+ ){0,5}[A-Za-z0-9]+: [A-Za-z0-9]+,( https response error StatusCode: [0-9]+,)?( (RequestID|HostID): [A-Za-z0-9+/=-]*,)*( ,)? '
+refusal_words="(($refusal_words)?api error |$refusal_words)"
+refusal_words+='(AccessDenied[A-Za-z]*|AuthorizationError[A-Za-z]*|UnauthorizedOperation)'
 refusal_words+='(: (UnknownError|Access Denied|(You are not authorized to perform this operation\. )?User: [^ ]+ is not authorized to perform: [A-Za-z0-9-]+:[A-Za-z0-9*]+( on resource: [^ ]+)?( because no ([A-Za-z-]+ ){1,4}allows the [A-Za-z0-9-]+:[A-Za-z0-9*]+ action| with an explicit deny( in an? ([A-Za-z-]+ ){1,4}policy| in a permissions boundary)?)?))?'
 
 # terraform_detail ends a line of an error's details, and keeps what AWS refused from the
@@ -247,7 +250,7 @@ left_advice() {
   [ "${#text}" -le 700 ] || text="${text:0:700}..."
   first=$(definition_of "${left%%$'\n'*}")
   # shellcheck disable=SC2016 # the $(...) is for the reader to run
-  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are under "If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch: git show "$(git log -1 --first-parent -m --format=%%h -S'"'"'"%s": {'"'"' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/%s/README.md". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
+  printf '%s AWS refused something%s. If that was about this, and the definition was a kind: terraform with permissions, they were probably taken away too early: the roles were deployed without them before this. If no permission was added since, run bootstrap.sh from the last commit that had it, then run this deployment again. If one was, that would take it away: put the old statements back instead. The steps for both are under "If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch with its whole history (in a shallow clone, first git fetch --unshallow): git show "$(git log -1 --first-parent -m --format=%%h -S'"'"'"%s": {'"'"' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/%s/README.md". If the permissions are still there, the resource may not have this project'"'"'s tags or names.' \
     "$text" "${refused:+ ($refused)}" "$first" "$account"
 }
 
@@ -304,6 +307,8 @@ refusal_advice() {
       *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them for the whole environment with this statement in permissions of the definition %s, beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}. Then have the roles deployed again with bootstrap.sh.' "$definition" ;;
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
+  elif [ "$action" = iam:PassRole ]; then
+    printf ' -- The deploy role may pass a role only to Lambda, and rdk cannot let a definition pass one to another service yet, so do not add it to permissions. If this role is for a function, see that it has the path var.rdk.role_path and a name that begins with var.rdk.name. Otherwise deploy that part in another way.'
   elif never_allowed "$action"; then
     printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary. Otherwise deploy that part in another way.' "$action"
   else

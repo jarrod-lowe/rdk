@@ -730,7 +730,7 @@ approve_permissions() {
     ask "Allow what is marked + in the account $ACCOUNT_NAME ($ACCOUNT)?" "$ALLOW_NEW" --allow-new
   fi
   if [ "$gone" != 0 ]; then
-    ask "Take away what is marked -? Another branch may have been bootstrapped with it, and what was made with it must be destroyed first." "$ALLOW_REMOVAL" --allow-removal
+    ask "Take away what is marked -? Another branch may have been bootstrapped with it, and what was made with it must be destroyed first, in every environment in this account. This run does them all." "$ALLOW_REMOVAL" --allow-removal
   fi
 }
 

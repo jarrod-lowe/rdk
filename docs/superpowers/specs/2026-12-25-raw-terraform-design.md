@@ -3,7 +3,7 @@
 **Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23. Pull requests 1 and 2
 are built, tested in AWS and merged (*What pull request 1 has*, *What the live test of pull request 2 found*).
 **Pull request 3 is designed and not built**: `access`, in the parts of sections 2 and 3 that are marked for it, and
-*Building pull request 3*. Two questions wait for the user (*Still to decide*). Builds on DD-5 (the escape hatch),
+*Building pull request 3*. The user approved that design on 2026-12-25. Builds on DD-5 (the escape hatch),
 DD-6 (connections), DD-12 (references), DD-21 and DD-22 (the deploy roles and the boundary). Picks up the backlog
 item "Narrow the GitHub deploy roles to what each repo uses".
 
@@ -463,8 +463,7 @@ needs three things, and each is there without a word about mappings:
 The draft that the user saw had `profile: poll` on the module's connection for this, in place of the first two. **It
 is dropped**: it meant only what two ordinary connections mean, and had one use. The cost: two files name each
 other, and rdk knows that `worker` uses `jobs` ("Take jobs") but not that `jobs` starts `worker`. A diagram can say
-so later, by an optional field on the profile. This is question 1 of *Still to decide*, as it changes what was
-shown.
+so later, by an optional field on the profile. This is decision 9.
 
 The rule for who declares a connection stays simple: **whoever holds the permission**. An AWS service that calls a
 function has a permission for the module's rule or API, so the module declares `invoke`. A function that reads or
@@ -1398,7 +1397,7 @@ none.
 | Merged without the bootstrap | The apply **stops before Terraform**. Nothing is half made. The message names the definition, the statement and `bootstrap.sh` |
 | The bootstrap is run, then the job again | It deploys |
 | The bootstrap is run from the branch, before the merge | No warning on the next run, and the merge deploys. This is the usual order |
-| The pull request is closed without merging | The roles have more than `main` needs. Every run says so, as a notice, until the script is run from `main` |
+| The pull request is closed without merging | The roles have more than `main` needs. Every run says so, as a notice, until the script is run from `main`, once `main` is deployed to every environment in the account |
 
 **Two pull requests at once.** Each branch's script deploys only what that branch asks for. If one
 is bootstrapped after the other, it would take the first one's permission away. The script
@@ -1406,13 +1405,16 @@ shows that as a removal and asks. If the answer is yes, the first pull request's
 before Terraform and says why. Merging the first, and updating the second from `main`,
 avoids it.
 
-**A removal is the other way round: merge, let the apply destroy, then bootstrap from `main`.** The live test
+**A removal is the other way round: merge, let the apply destroy in every environment in the account, then bootstrap
+from `main`.** `bootstrap.sh` does all of an account's environments in one run. If development and production share an
+account and production waits for a reviewer, a green development job is not enough: production's apply would then
+be refused. So each message, the script's question and the README say "every environment in this account". The live test
 found three things that went wrong here, and they are changed:
 
 - The plan of such a pull request also warned that the roles were out of date and should be updated. Someone who
   did that at once would take the permission away before the apply that needs it. While the stack has a permission
   that the branch does not ask for, no message says to update the roles now, whatever else differs. The one
-  notice says to do it after the merge, from `main`. If the rest of the template is out of date too
+  notice says to do it from `main`, once the merge is deployed to every environment in the account. If the rest of the template is out of date too
   (`BaseSha256`), a warning says that, with the same time to do it. If the stack also lacks a permission, the
   message about that one says when, and the others point to it.
 - If it is done too early, the apply shows AWS's refusal. An annotation now says that the permissions were probably
@@ -1423,7 +1425,8 @@ found three things that went wrong here, and they are changed:
   explicit denial, or a refusal by another sort of policy.
 - CloudWatch's refusal is in the error's details ("api error AccessDenied: UnknownError") and names no action. The
   annotation now has AWS's own words from there. Only text in the form that AWS's SDK writes is kept, as the details
-  can hold a value, or all of a provisioner's command with a secret in it.
+  can hold a value, or all of a provisioner's command with a secret in it. EventBridge leaves out "api error", so that is
+  needed only where the text does not begin with the operation.
 - **The README of a repository without permissions has no steps for this**, and the last definition that had some may
   be the one that is gone. So the annotation has a `git show` command for the README from before it went. The other
   way, the steps in every README, would change files in projects that never had permissions.
@@ -1465,8 +1468,8 @@ module, the annotation will also say:
 > The deploy role may not do `sqs:TagQueue`. If the module needs it, add it to
 > `permissions` in the definition `jobs`, for example (a statement to copy), then bootstrap again.
 
-For what rdk refuses in any definition, such as `iam:PassRole`, it says so instead, from the same lists that
-`rdk apply` uses. The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
+For what rdk refuses in any definition, it says so instead, from the same lists that `rdk apply` uses. For
+`iam:PassRole` it says that a role can be passed only to Lambda for now. The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
 place for the ARN.
 
 When the plan role is refused something, the annotation says that `permissions` cannot help, as
@@ -1480,14 +1483,14 @@ statement that opens them. After a bootstrap, a re-run continues from where it s
 | Change | Order |
 |---|---|
 | Add a permission, or a module with one | Open the pull request, run `bootstrap.sh` from it, merge |
-| Remove a permission, or a module with one | Merge, and let the apply destroy the resources. Then run `bootstrap.sh` from `main` |
-| Close stages again | The same as a removal: replace the stage with quick create first, then bootstrap |
+| Remove a permission, or a module with one | Merge, and let the apply destroy the resources in every environment in the account. Then run `bootstrap.sh` from `main` |
+| Close stages again | The same as a removal: replace the stage with quick create first, in every environment in the account, then bootstrap |
 | Change a statement, such as its condition | Its id is new. Run `bootstrap.sh` from the pull request and merge soon after: until then an apply of `main` stops, before Terraform, as its statement is gone |
-| Swap a statement that the old resources still need for another | An addition, then a removal: two changes |
+| Swap a statement that the old resources still need for another | An addition, then a removal: two changes, and the second one's bootstrap once it is deployed to every environment in the account |
 | Declare an `access` profile, or another action in one | As an addition: bootstrap from the pull request, then merge |
 | Connect another function to a declared profile | Merge. No bootstrap |
-| Remove a profile, or an action of one | As a removal, and **never the bootstrap first**: `bootstrap.sh` stops while a function still has it (*Taking access away*) |
-| Change a condition or a resource by hand in `access` | An addition, then a removal: two changes |
+| Remove a profile, or an action of one | As a removal, once it is deployed to every environment in the account, and **never the bootstrap first**: `bootstrap.sh` stops while a function in any of them still has it (*Taking access away*) |
+| Change a condition or a resource by hand in `access` | An addition, then a removal: two changes, and the second one's bootstrap once it is deployed to every environment in the account |
 | Any bootstrap from a branch that is behind `main` | Merge `main` into it first. An older rdk's script on such a branch can take live access away with only a question, or none |
 | Rename, replace or remove what holds data | Make the new one beside the old, move the data, then remove the old (*What is lost when a module's resources go*) |
 
@@ -1723,7 +1726,8 @@ same statement, a rename or a description. **One is needed for** a new action, r
 **Removing an entry from the boundary too early fails in silence.** When it was tried with a queue, the function
 stopped receiving after about four minutes, the event source mapping still said `Enabled`, and nothing reported it.
 For `permissions`, too early only stops the next deployment. So before an `Access` entry goes, `bootstrap.sh` reads
-the deployed roles in the environment's IAM path, with their inline and attached policies:
+the deployed roles in the IAM path of **every environment of the account**, with their inline and attached policies. So a
+production that still waits for a reviewer stops it too:
 
 | Found | What the script does |
 |---|---|
@@ -1736,7 +1740,8 @@ through in the script. Whoever deploys `roles.yaml` in another way has no guard,
 emergency.
 
 **A changed statement is a new entry and an old one that goes.** For a condition or a resource by hand, that takes
-two changes, as for `permissions`: add the new statement beside the old and deploy, then remove the old.
+two changes, as for `permissions`: add the new statement beside the old, bootstrap and deploy. Then remove the old, and
+bootstrap again once that is deployed to every environment in the account.
 
 ### In the wrong order
 
@@ -1745,8 +1750,8 @@ two changes, as for `permissions`: add the new statement beside the old and depl
 | Added, and merged without the bootstrap | The apply stops before Terraform and names the entry and the module. Nothing is half made |
 | Bootstrapped for one account only | Its environments deploy. Another account's apply stops before Terraform |
 | Bootstrapped from the pull request, and the request is closed | The boundary allows more than `main` needs. No role has it. Each run says so |
-| Removed, and bootstrapped **before** the merge | `bootstrap.sh` stops and names the functions |
-| The same, by another way than the script | Silence, as above. The next plan or apply **of `main`** says that the roles lack the entry, and an apply stops. Bootstrap from `main` |
+| Removed, and bootstrapped **before** the merge, or before it is deployed to every environment in the account | `bootstrap.sh` stops and names the functions |
+| The same, by another way than the script | Silence, as above. The next plan or apply **of `main`** says that the roles lack the entry, and an apply stops. Bootstrap from the commit that had the entry, or from `main` if it has it |
 | Bootstrapped from a branch that is **behind `main`**, with this rdk | `bootstrap.sh` stops, if a function has the entry. Merge `main` into the branch |
 | The same, from a branch whose rdk is older than this pull request | **No stop.** That branch's own script asks its ordinary question, or none if it is from before `permissions`. So: bootstrap only from a branch that has the current `main` in it |
 | Removed, merged, and never bootstrapped after | Works. The boundary allows more than is used, and each run says so |
@@ -2687,7 +2692,7 @@ nothing in AWS for a project that does not use it.
 | H | **EC2's network things**, if the measurement says that it is needed | VPCs and what is in them | 7 |
 
 E and F to H have a row in *What custom Terraform cannot do* or a paragraph in section 5, and no full design yet. E
-is question 2 of *Still to decide*.
+is decision 10.
 
 **A, the repairs:**
 
@@ -2817,18 +2822,7 @@ roles' statements with the stop in `bootstrap.sh`, every stack checked first, an
 
 ## Still to decide
 
-Two questions for the user, both about pull request 3.
-
-1. **Drop `profile: poll`.** The example that the user saw had it on the module's connection to the function. Now
-   the function connects to the module, as it would to a bucket, and the module takes the function's ARN by `ref`.
-   Nothing new has to be learned or built, and it serves streams, Kafka and what comes later. The cost: two files
-   name each other, and rdk cannot yet draw that the queue starts the function. Recommended: drop it.
-2. **What to open first after `access`.** The largest gap is that a module cannot give a role to any AWS service but
-   Lambda (*What custom Terraform cannot do*). Decision 4 left that out for a first version. Recommended: open it
-   right after `access` and `lambda`, for the environment's own roles and with the services named (E in *Building
-   pull request 3*).
-
-Settled since the first draft:
+Nothing for pull request 3. Settled since the first draft:
 
 - Both deploy roles are refused `sqs:ReceiveMessage`, in a pull request of its own (DD-24).
 - A module may make a stage of an HTTP API only with an explicit entry and a reason. That follows
@@ -2856,7 +2850,7 @@ eighth changed it.
 5. **Only the AWS provider, for now.** A module cannot use `random`, `cloudflare` or
    others. Including them means the user supplying lock-file hashes by hand.
 6. **A trigger is declared by its source**: the schedule, API or queue names the function. (For what a function
-   reads itself, such as a queue, question 1 of *Still to decide* would change this.) It is one rule for every
+   reads itself, such as a queue, decision 9 changes this.) It is one rule for every
    trigger, and the module needs the function's ARN anyway. A function's own file does not say what calls it; the
    README does. Built-in triggers (a bucket's notifications) follow the same rule, so it is hard to change later.
    The alternative was the function naming its triggers. rdk would then pass the function's ARN backwards to a
@@ -2869,3 +2863,8 @@ eighth changed it.
 8. **`permissions` look like IAM policy statements, and take conditions.** `without_tags` is the
    only key that is not IAM's. Anyone who knows IAM can read and write them. The cost is ARNs in
    the definitions, placeholders for the names, and more for rdk to check.
+9. **`profile: poll` is dropped.** The function connects to what it reads, as it would to a bucket, and the module
+   takes the function's ARN by `ref`. It serves streams, Kafka and what comes later with nothing new to learn. The
+   cost: two files name each other, and rdk cannot yet draw that the queue starts the function.
+10. **Roles for other AWS services come right after `access` and `lambda` in `permissions`** (E in *Building pull
+    request 3*): the environment's own roles only, with the services named. This opens what decision 4 left out.
