@@ -215,7 +215,14 @@ if [ -n "$lacking" ]; then
     warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
   fi
 elif [ -n "$extra" ]; then
-  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before, as what was made with $them must be destroyed first (see $readme)"
+  steps="see $readme"
+  if [ -z "$want_permissions" ]; then
+    # The README then has no section on permissions.
+    steps="see that this deployment succeeds"
+    [ "$job" = apply ] || steps="merge this, and see that its deployment succeeds"
+    steps="$steps; then, on an up-to-date main branch, run rdk-managed/bootstrap/$account_name/bootstrap.sh as an administrator of the account. It shows what goes, and asks"
+  fi
+  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before, as what was made with $them must be destroyed first ($steps)"
 fi
 
 # AWS's own check of the policy, which is free and changes nothing.

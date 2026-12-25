@@ -228,6 +228,9 @@ func (c *checker) reason(field string, n Node) string {
 	if l := utf8.RuneCountInString(strings.TrimSpace(n.Text)); l < minReason || utf8.RuneCountInString(n.Text) > maxReason {
 		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s must be a reason of %d to %d characters", field, minReason, maxReason), "say why this cannot be held to the project's tags; the administrator who approves it reads it")
 	}
+	if t := strings.TrimSpace(n.Text); strings.HasPrefix(t, "<") && strings.HasSuffix(t, ">") {
+		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s is %s, which is a place to fill in and not a reason", field, quote(t)), "write the reason in place of <...>; the administrator who approves it reads it")
+	}
 	c.visible(field, n.Text)
 	return n.Text
 }

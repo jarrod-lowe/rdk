@@ -183,6 +183,7 @@ func TestWhatIsRefused(t *testing.T) {
 		"a reason with a blank":      {item(queue, "without_tags: \"a reason \u3164\u2800 that is long\""), bad, "invisible"},
 		"a reason with escape codes": {item(queue, `without_tags: "a reason \e[31m that is long"`), bad, "control"},
 		"a reason with a secret":     {item(queue, `without_tags: "see {{resolve:secretsmanager:x}} here"`), bad, "secret"},
+		"a placeholder as a reason":  {item(queue, `without_tags: "<why the module makes its own stage>"`), bad, "in place of <"},
 		"spaces in a reason":         {item(queue, "without_tags: \"a reason  that is long enough\""), bad, "two spaces"},
 		"a long reason":              {item(queue, "without_tags: "+strings.Repeat("r", 201)), bad, "10 to 200"},
 		"a Sid":                      {item(queue, "Sid: \"a b\""), bad, "letters and digits"},

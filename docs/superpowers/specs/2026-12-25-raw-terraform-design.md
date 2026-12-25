@@ -1290,7 +1290,8 @@ found three things that went wrong here, and they are changed:
   denial, or a refusal by another sort of policy.
 - CloudWatch's refusal is in the error's details ("api error AccessDenied: UnknownError") and names no action. The
   annotation now has AWS's own words from there. Only text in the form that AWS's SDK writes is kept, as the details
-  can hold a value, or all of a provisioner's command with a secret in it.
+  can hold a value, or all of a provisioner's command with a secret in it. EventBridge leaves out "api error", so that is
+  needed only where the text does not begin with the operation.
 - **The README of a repository without permissions has no steps for this**, and the last definition that had some may
   be the one that is gone. So the annotation has a `git show` command for the README from before it went. The other
   way, the steps in every README, would change files in projects that never had permissions.
@@ -1332,8 +1333,8 @@ module, the annotation will also say:
 > The deploy role may not do `sqs:TagQueue`. If the module needs it, add it to
 > `permissions` in the definition `jobs`, for example (a statement to copy), then bootstrap again.
 
-For what rdk refuses in any definition, such as `iam:PassRole`, it says so instead, from the same lists that
-`rdk apply` uses. The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
+For what rdk refuses in any definition, it says so instead, from the same lists that `rdk apply` uses. For
+`iam:PassRole` it says that a role can be passed only to Lambda for now. The statement has this environment's names, if the resource that AWS refused has them, and otherwise a
 place for the ARN.
 
 When the plan role is refused something, the annotation says that `permissions` cannot help, as
