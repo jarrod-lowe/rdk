@@ -392,7 +392,8 @@ rule: the boundary denies it already.
 | Starting something that runs with its own role (`states:StartExecution`, `ecs:RunTask`, `lambda:InvokeFunction`), or changing it (`lambda:UpdateFunctionCode`) | "starts something that has a role of its own, which this does not limit" |
 | Actions that give credentials or a way in (`cognito-identity:GetCredentialsForIdentity`) | the same words as for the list in `refuse.go` |
 | `sts:AssumeRole`, on a role by hand | "acts as another role". Another account's role must also let ours in |
-| `s3`, `lambda` | shown as any other |
+| With `without_tags`, opening a function (`lambda:AddPermission`, `PutResourcePolicy`, `CreateFunctionUrlConfig`, `PutFunctionEventInvokeConfig`) | "can open a function to others, or send its results elsewhere, and it may be another project's" |
+| `s3`, the rest of `lambda` | shown as any other |
 | `sqs:ReceiveMessage` | shown as any other. It is only the deploy role that must not |
 | Managing a thing, or changing who may use it (`sns:SetTopicAttributes`, `kms:CreateGrant`) | the actions, and the words that `permissions` has for some |
 

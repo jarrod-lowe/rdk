@@ -84,3 +84,27 @@ func TestAnOutputThatAPolicyNamesMayNotBeNull(t *testing.T) {
 		t.Errorf("table_arn: %+v", p)
 	}
 }
+
+// rdk's own policy for a bucket is in the same role, so it counts too.
+func TestABucketCountsInTheRole(t *testing.T) {
+	apply := func(actions int, bucket string) error {
+		_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML,
+			"rdk/fn.yaml": lambdaYAMLNamed("fn") + "connections:\n  one: [{ profile: x }]\n" + bucket}), "v")
+		return err
+	}
+	most := 0
+	for n := 30; n < 80 && apply(n, "") == nil; n++ {
+		most = n
+	}
+	if most == 0 || most == 79 {
+		t.Fatalf("the most actions that fit is %d", most)
+	}
+	var d *diag.Error
+	err := apply(most, "  photos: [{ profile: read-write }]\n")
+	if !errors.As(err, &d) || d.Code != diag.CodePermissionsTooLarge || d.File != "fn.yaml" || !strings.Contains(d.Summary, "rdk's own for the other connections (") {
+		t.Errorf("%d actions and a bucket: %+v", most, err)
+	}
+	if err := apply(20, "  photos: [{ profile: read-write }]\n"); err != nil {
+		t.Error(err)
+	}
+}
