@@ -62,7 +62,7 @@ func TestScriptSelectsItsDeployment(t *testing.T) {
 		"an argument with a control character": {options{args: []string{"github.com/a/b\nerror: forged"}},
 			"error: the argument is not a deployment as <host>/<owner>/<repo>"},
 		"two arguments": {options{args: []string{"github.com/a/b", "github.com/c/d"}},
-			"usage: ./bootstrap.sh [<host>/<owner>/<repo>]"},
+			"usage: ./bootstrap.sh [--allow-new] [--allow-removal] [<host>/<owner>/<repo>]"},
 		"an argument naming a deployment that does not use the account": {
 			options{account: "workloads-prod", args: []string{"github.com/other/thing"}, deployments: []fakeDeployment{theDeployment(t, nil), otherAccounts(t)}},
 			"error: the deployment github.com/other/thing does not use the account workloads-prod"},

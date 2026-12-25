@@ -13,7 +13,9 @@ import (
 // parameters that come from them are read from the deployment's JSON, and
 // every command here does that, with placeholders where it must be told which
 // deployment, region or environment.
-func readme(spec Spec, prof profile, acct account) string {
+//
+// permissions is the section on what this repository's own Terraform may do, or "".
+func readme(spec Spec, prof profile, acct account, permissions string) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { b.WriteString(fmt.Sprintf(format, args...)) }
 	tag := prof.Name + "@" + prof.Version
@@ -91,6 +93,8 @@ func readme(spec Spec, prof profile, acct account) string {
 	w("- A **roles stack** for each environment, holding that environment's plan and\n")
 	w("  apply roles, and the permissions boundary of the roles that Terraform\n")
 	w("  creates, in the environment's region. Template: `roles.yaml`.\n")
+
+	b.WriteString(permissions)
 
 	w("\n## Before you deploy, whichever way\n\n")
 	w("1. Make sure you are in the account whose number `$account` is. The templates\n")

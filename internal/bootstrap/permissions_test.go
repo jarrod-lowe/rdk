@@ -277,3 +277,26 @@ func TestCfnLintWithPermissions(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+func TestTheReadmeHasThePermissions(t *testing.T) {
+	const plain = "What this repository's own Terraform may do"
+	if strings.Contains(file(t, render(t, sample()), "workloads-dev/README.md"), plain) {
+		t.Error("the section is there without permissions")
+	}
+	spec := withPermissions(t, queueGrant, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"*\", without_tags: \"``` <b>x</b> [y](z) ```\"}\n")
+	text := file(t, render(t, spec), "workloads-dev/README.md")
+	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Sns", "      for jobs: ``` <b>x</b> [y](z) ```\n", `"Sid": "Sqs2d5ea5c1"`, "KeepPermissions: "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	fences := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fences++
+		}
+	}
+	if fences%2 != 0 {
+		t.Error("a reason closes a fence")
+	}
+}

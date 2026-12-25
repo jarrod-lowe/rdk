@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -224,13 +223,71 @@ func grantLines(g perm.Grant) []string {
 	return lines
 }
 
-func addPermissions(set *repofs.FileSet, policy perm.Policy) error {
+// addPermissions writes permissions.json, and returns the README's section, if the
+// definitions ask for anything.
+func addPermissions(set *repofs.FileSet, policy perm.Policy) (section string, err error) {
 	if policy.Empty() {
-		return nil
+		return "", nil
 	}
 	doc, err := permissionsJSON(policy)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return set.JSON(repofs.Managed(path.Clean(PermissionsFile)), doc)
+	if err := set.JSON(repofs.Managed(PermissionsFile), doc); err != nil {
+		return "", err
+	}
+	return permissionsReadme(doc)
+}
+
+// permissionsReadme is for the person who approves, whichever way they deploy. The
+// author's text is only inside fences, on lines that begin with rdk's own.
+func permissionsReadme(doc permissionsDoc) (string, error) {
+	var b strings.Builder
+	b.WriteString(`
+## What this repository's own Terraform may do
+
+Definitions of ` + "`kind: terraform`" + ` ask for the permissions below, beyond what every
+repository's apply role has. They are the policy ` + "`" + perm.PolicyName + "`" + ` in ` + "`roles.yaml`" + `.
+**Deploying the roles stack is what allows them**, so read them first. They are
+the same in every environment, with that environment's values for the ` + "`${...}`" + ` names.
+"Tried by rdk" means that the limit was tested in AWS for that service.
+
+` + "```text\n")
+	group := ""
+	for _, g := range doc.Grants {
+		if g.Group != group {
+			if group != "" {
+				b.WriteString("\n")
+			}
+			group = g.Group
+			b.WriteString(group + "\n")
+		}
+		fmt.Fprintf(&b, "  %s  %s\n", g.Label, strings.Join(g.Lines, "\n      "))
+	}
+	b.WriteString("\nRDK ADDS\n")
+	for _, line := range doc.Added {
+		b.WriteString("  " + line + "\n")
+	}
+	b.WriteString("```\n\nThe whole policy:\n\n```json\n")
+	var policy bytes.Buffer
+	if err := json.Indent(&policy, doc.Policy, "", "  "); err != nil {
+		return "", err
+	}
+	b.Write(policy.Bytes())
+	b.WriteString("\n```\n" + `
+The script shows what differs from the deployed stack, has AWS look for mistakes in
+the policy (a free check), and asks before it deploys. Without a terminal it stops
+unless given ` + "`--allow-new`" + `, or ` + "`--allow-removal`" + ` for what is no longer asked for. If you
+deploy in another way, compare the stack's outputs ` + "`Permissions1`" + ` and on, which list
+what is there.
+
+- **To add a permission,** deploy the roles from the pull request's branch, then
+  merge. An apply stops, before Terraform runs, while one is missing.
+- **To remove one,** merge first and let the apply destroy what used it. Then deploy
+  the roles from the main branch.
+- Two branches that each add one take the other's away. Merge one, then update the
+  other from the main branch and deploy the roles again.
+- IAM takes a few minutes to use a changed policy. The apply job waits for it.
+`)
+	return b.String(), nil
 }

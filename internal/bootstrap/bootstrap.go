@@ -133,7 +133,8 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err != nil {
 		return err
 	}
-	if err := addPermissions(set, spec.Permissions); err != nil {
+	permissions, err := addPermissions(set, spec.Permissions)
+	if err != nil {
 		return err
 	}
 
@@ -151,7 +152,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {
 			return err
 		}
-		if err := set.Bytes(file("README.md"), []byte(readme(spec, prof, acct))); err != nil {
+		if err := set.Bytes(file("README.md"), []byte(readme(spec, prof, acct, permissions))); err != nil {
 			return err
 		}
 	}

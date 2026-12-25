@@ -681,10 +681,18 @@ func TestReadmeHoldsNoDeploymentData(t *testing.T) {
 // directory. deployments are written under rdk-managed/deployments/<rel>.json.
 func writeAccount(t *testing.T, account string, deployments ...fakeDeployment) string {
 	t.Helper()
+	return writeAccountOf(t, sample(), account, deployments...)
+}
+
+func writeAccountOf(t *testing.T, spec Spec, account string, deployments ...fakeDeployment) string {
+	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "rdk-managed", "bootstrap", account)
 	prefix := "rdk-managed/bootstrap/" + account + "/"
-	for p, b := range render(t, sample()).Files() {
+	for p, b := range render(t, spec).Files() {
+		if p == "rdk-managed/"+PermissionsFile {
+			p = prefix + "../permissions.json"
+		}
 		if rel, ok := strings.CutPrefix(p, prefix); ok {
 			dst := filepath.Join(dir, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
