@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,7 @@ const dataWarning = "of your own Terraform"
 // hold nothing, or people would stop reading it.
 func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 	type change struct{ address, typ, actions string }
+	const empties = `"delete", "forced"` // deleted, with force_destroy
 	const (
 		replace = `"delete", "create"`
 		destroy = `"delete"`
@@ -26,27 +28,33 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 		want    []string // types, or nothing at all
 		bucket  bool
 	}{
-		"a table is replaced":          {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", replace}}, []string{"aws_dynamodb_table"}, false},
-		"replaced, the new one first":  {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create", "delete"`}}, []string{"aws_dynamodb_table"}, false},
-		"two of one type, and another": {[]change{{"module.news.aws_kms_key.a", "aws_kms_key", destroy}, {"module.news.aws_kms_key.b", "aws_kms_key", replace}, {`module.news.module.deep["a.b"].aws_db_instance.x[0]`, "aws_db_instance", destroy}}, []string{"aws_db_instance", "aws_kms_key"}, false},
-		"a type nobody has heard of":   {[]change{{"module.news.acme_box.this", "acme_box", destroy}}, []string{"acme_box"}, false},
-		"the definition is gone":       {[]change{{"module.gone.aws_sqs_queue.this", "aws_sqs_queue", destroy}, {"module.gone.aws_sqs_queue_policy.this", "aws_sqs_queue_policy", destroy}}, []string{"aws_sqs_queue"}, false},
-		"gone, with a function":        {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}}, []string{"aws_dynamodb_table"}, false},
-		"gone, with only a log group":  {[]change{{"module.gone.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}}, []string{"aws_cloudwatch_log_group"}, false},
-		"created":                      {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create"`}}, nil, false},
-		"updated":                      {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"update"`}}, nil, false},
-		"forgotten":                    {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"forget"`}}, nil, false},
-		"one of rdk's functions":       {[]change{{"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}, {"module.worker.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", replace}}, nil, false},
-		"one of rdk's functions, gone": {[]change{{"module.old.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.old.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}, {"module.old.aws_iam_role.this", "aws_iam_role", destroy}, {`module.old.aws_iam_role_policy.connections[0]`, "aws_iam_role_policy", destroy}}, nil, false},
-		"one of rdk's buckets, gone":   {[]change{{"module.old.aws_s3_bucket.this", "aws_s3_bucket", destroy}, {"module.old.aws_s3_bucket_abac.this", "aws_s3_bucket_abac", destroy}}, nil, true},
-		"rdk's own, in no module":      {[]change{{"terraform_data.workspace_guard", "terraform_data", destroy}}, nil, false},
-		"a bucket has its own warning": {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", replace}}, nil, true},
+		"a table is replaced":               {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", replace}}, []string{"aws_dynamodb_table"}, false},
+		"replaced, the new one first":       {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create", "delete"`}}, []string{"aws_dynamodb_table"}, false},
+		"two of one type, and another":      {[]change{{"module.news.aws_kms_key.a", "aws_kms_key", destroy}, {"module.news.aws_kms_key.b", "aws_kms_key", replace}, {`module.news.module.deep["a.b"].aws_db_instance.x[0]`, "aws_db_instance", destroy}}, []string{"aws_db_instance", "aws_kms_key"}, false},
+		"a type nobody has heard of":        {[]change{{"module.news.acme_box.this", "acme_box", destroy}}, []string{"acme_box"}, false},
+		"the definition is gone":            {[]change{{"module.gone.aws_sqs_queue.this", "aws_sqs_queue", destroy}, {"module.gone.aws_sqs_queue_policy.this", "aws_sqs_queue_policy", destroy}}, []string{"aws_sqs_queue"}, false},
+		"gone, with a function":             {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}}, []string{"aws_dynamodb_table"}, false},
+		"gone, with only a log group":       {[]change{{"module.gone.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}}, []string{"aws_cloudwatch_log_group"}, false},
+		"created":                           {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create"`}}, nil, false},
+		"updated":                           {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"update"`}}, nil, false},
+		"forgotten":                         {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"forget"`}}, nil, false},
+		"one of rdk's functions":            {[]change{{"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}, {"module.worker.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", replace}}, nil, false},
+		"one of rdk's functions, gone":      {[]change{{"module.old.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.old.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}, {"module.old.aws_iam_role.this", "aws_iam_role", destroy}, {`module.old.aws_iam_role_policy.connections[0]`, "aws_iam_role_policy", destroy}}, nil, false},
+		"one of rdk's buckets, gone":        {[]change{{"module.old.aws_s3_bucket.this", "aws_s3_bucket", destroy}, {"module.old.aws_s3_bucket_abac.this", "aws_s3_bucket_abac", destroy}}, nil, true},
+		"rdk's own, in no module":           {[]change{{"terraform_data.workspace_guard", "terraform_data", destroy}}, nil, false},
+		"a custom module is now a function": {[]change{{"module.worker.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}, {"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}}, []string{"aws_dynamodb_table"}, false},
+		"a function's log group, alone":     {[]change{{"module.worker.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", replace}}, nil, false},
+		"one of rdk's connections, gone":    {[]change{{"module.worker_from_news.aws_lambda_permission.this", "aws_lambda_permission", destroy}}, nil, false},
+		"a bucket that is emptied":          {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", empties}}, nil, false},
+		"one emptied, and one not":          {[]change{{"module.news.aws_s3_bucket.a", "aws_s3_bucket", empties}, {"module.news.aws_s3_bucket.b", "aws_s3_bucket", replace}}, nil, true},
+		"a bucket has its own warning":      {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", replace}}, nil, true},
 		"what holds nothing": {[]change{
 			{"module.news.aws_sns_topic_policy.a", "aws_sns_topic_policy", replace}, {"module.news.aws_iam_role_policy_attachment.a", "aws_iam_role_policy_attachment", replace},
 			{"module.news.aws_route_table_association.a", "aws_route_table_association", replace}, {"module.news.aws_lambda_permission.a", "aws_lambda_permission", replace},
 			{"module.news.aws_api_gateway_deployment.a", "aws_api_gateway_deployment", replace}, {"module.news.aws_cloudwatch_event_target.a", "aws_cloudwatch_event_target", replace},
 			{"module.news.aws_lambda_event_source_mapping.a", "aws_lambda_event_source_mapping", replace}, {"module.news.aws_cloudwatch_event_rule.a", "aws_cloudwatch_event_rule", replace},
 			{"module.news.aws_route53_record.a", "aws_route53_record", replace}, {"module.news.terraform_data.a", "terraform_data", replace},
+			{"module.news.null_resource.a", "null_resource", replace}, {"module.news.random_password.a", "random_password", replace},
 		}, nil, false},
 		"what cannot hold data": {[]change{
 			{"module.news.aws_iam_role.a", "aws_iam_role", replace}, {"module.news.aws_security_group.a", "aws_security_group", replace},
@@ -64,7 +72,7 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 			var items []string
 			for _, c := range c.changes {
 				b, _ := json.Marshal(c.address)
-				items = append(items, `{"address": `+string(b)+`, "type": "`+c.typ+`", "change": {"actions": [`+c.actions+`], "before": {"x": "hunter2"}}}`)
+				items = append(items, `{"address": `+string(b)+`, "type": "`+c.typ+`", "change": {"actions": [`+strings.TrimSuffix(c.actions, `, "forced"`)+`], "before": {"x": "hunter2", "force_destroy": `+strconv.FormatBool(c.actions == empties)+`}}}`)
 			}
 			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", `{"resource_changes": [`+strings.Join(items, ",")+`]}`))
 			if code != 0 {
@@ -84,11 +92,11 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 					t.Errorf("want %s in %s", got, line)
 				}
 			}
-			if strings.Contains(out, "this deletes an S3 bucket") != c.bucket {
+			if strings.Contains(out, "makes the apply fail") != c.bucket {
 				t.Errorf("the bucket's own warning:\n%s", out)
 			}
-			if own := strings.Contains(out, "force_destroy"); own != (name == "a bucket has its own warning") {
-				t.Errorf("force_destroy: %v\n%s", own, out)
+			if emptied := strings.Contains(out, "with `force_destroy`, and every object in it, old versions included"); emptied != strings.Contains(name, "emptied") {
+				t.Errorf("force_destroy: %v\n%s", emptied, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2")
 		})

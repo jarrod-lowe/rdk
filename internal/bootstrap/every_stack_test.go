@@ -94,3 +94,68 @@ func TestOneRegionMakesTheProvider(t *testing.T) {
 		t.Errorf("exit %d, %v:\n%s", r.code, r.params, r.stderr)
 	}
 }
+
+// What is shown must be what is deployed, also if someone runs rdk apply or git
+// checkout in the same directory while the questions are open.
+func TestWhatWasShownIsDeployed(t *testing.T) {
+	r := runWith(t, options{permissions: policyOf(t, queueGrant), deployments: twoRegions(t), args: []string{"--allow-new"}},
+		rule{match: validator, out: `{"findings":[]}`, do: `(cd "$DIR" && for f in roles.yaml account.yaml ../permissions.json ../../deployments/*/*/*.json bootstrap.sh; do echo swapped > "$f"; done)`})
+	if r.code != 0 || strings.Count(r.calls, firstDeploy) != 4 {
+		t.Fatalf("exit %d:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
+	}
+	for _, f := range []string{"roles.yaml", "account.yaml"} {
+		if got := r.params[f]; !strings.Contains(got, "Resources:") || strings.Contains(got, "swapped") {
+			t.Errorf("%s that was deployed is not what was shown", f)
+		}
+	}
+}
+
+// The questions can be open for long. A stack that someone else changed meanwhile is
+// not what was shown.
+func TestAStackThatChangedMeanwhile(t *testing.T) {
+	const mark = "--stack-name acme-stage-rdk-bootstrap --query Stacks[0].[StackId"
+	second := `[ "$(grep -cF -- '` + mark + `' "$AWS_CALLS")" = 2 ]`
+	for name, c := range map[string]struct {
+		r     rule
+		stops bool
+	}{
+		"not changed":     {rule{match: mark, out: "arn:x\t2026-01-01"}, false},
+		"updated":         {rule{match: mark, out: "arn:x\t2026-01-01", do: second + " && echo later"}, true},
+		"made":            {rule{match: mark, out: "arn:x\t2026-01-01", do: second + " || { echo 'Stack does not exist' >&2; exit 254; }"}, true},
+		"deleted":         {rule{match: mark, out: "arn:x\t2026-01-01", do: second + " && { echo 'Stack does not exist' >&2; exit 254; }"}, true},
+		"still missing":   {rule{match: mark, err: "Stack does not exist", rc: 254}, false},
+		"cannot be asked": {rule{match: mark, out: "arn:x\t2026-01-01", do: second + " && { echo Throttling >&2; exit 254; }"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runWith(t, options{}, c.r)
+			if !c.stops {
+				if r.code != 0 || strings.Count(r.calls, firstDeploy) != 3 {
+					t.Errorf("exit %d:\n%s", r.code, r.stderr)
+				}
+				return
+			}
+			want := "the stack acme-stage-rdk-bootstrap in ap-southeast-2 changed since it was checked: nothing was changed, so run this again"
+			if name == "cannot be asked" {
+				want = "cannot look up stack acme-stage-rdk-bootstrap"
+			}
+			if r.code == 0 || !strings.Contains(r.stderr, want) || strings.Contains(r.calls, firstDeploy) || strings.Contains(r.calls, "termination-protection") {
+				t.Errorf("exit %d, want %q:\n%s\n%s", r.code, want, r.stderr, r.calls)
+			}
+		})
+	}
+}
+
+func TestAFailureHalfWaySaysWhatIsDeployed(t *testing.T) {
+	const account, dev, stage = "rdk-terraform-state in ap-southeast-2", "acme-dev-rdk-bootstrap in ap-southeast-2", "acme-stage-rdk-bootstrap in ap-southeast-2"
+	for match, want := range map[string]string{
+		"deploy --region ap-southeast-2 --stack-name rdk-terraform-state": "the stack " + account + " was not deployed. Done before it: none. Not reached: " + dev + ", " + stage + ".",
+		"termination-protection": "the termination protection of the stack " + account + " was not turned on. Done before it: none. Not reached: " + dev + ", " + stage + ".",
+		"deploy --region ap-southeast-2 --stack-name acme-dev-rdk-bootstrap":   "the stack " + dev + " was not deployed. Done before it: " + account + ". Not reached: " + stage + ".",
+		"deploy --region ap-southeast-2 --stack-name acme-stage-rdk-bootstrap": "the stack " + stage + " was not deployed. Done before it: " + account + ", " + dev + ". Not reached: none.",
+	} {
+		r := runWith(t, options{}, rule{match: match, err: "AccessDenied by AWS", rc: 255})
+		if r.code == 0 || !strings.Contains(r.stderr, "AccessDenied by AWS") || !strings.Contains(r.stderr, want) || !strings.Contains(r.stderr, "run this again") || strings.Contains(r.stdout, "is complete") {
+			t.Errorf("%s: exit %d, want %q:\n%s", match, r.code, want, r.stderr)
+		}
+	}
+}

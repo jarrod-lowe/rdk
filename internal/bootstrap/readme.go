@@ -161,7 +161,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  no longer needed.\n\n")
 	w("If it stops there, or an answer is no, nothing was changed. Only after the last\n")
 	w("answer it deploys, region by region: the account stack, with termination protection,\n")
-	w("then each roles stack, all with `aws cloudformation deploy`.\n\n")
+	w("then each roles stack, all with `aws cloudformation deploy`. It deploys copies that it\n")
+	w("made of the files when it started, so what it showed. It stops first if someone else\n")
+	w("changed one of the stacks meanwhile. If a deployment fails, it says which stacks are\n")
+	w("done and which are not: correct the reason, and run it again.\n\n")
 	w("It is safe to run again, and never deletes anything.\n")
 
 	w("\n## With the CloudFormation console\n\n")
