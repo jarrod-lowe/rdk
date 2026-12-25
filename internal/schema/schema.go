@@ -67,6 +67,11 @@ const (
 	// map[string]any. Diagnostics name an entry by its dotted path
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
+
+	// StatementsType is a list of IAM policy statements, which internal/perm reads
+	// from the author's text and checks. Only a kind's own field may be one, not a
+	// nested one. The parsed value is a []perm.Statement.
+	StatementsType FieldType = "statements"
 )
 
 // TypeRef is the parsed form of a TypeRefType field. Exactly one member is

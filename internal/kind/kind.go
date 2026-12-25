@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -69,6 +70,14 @@ type Publisher interface {
 type Referrer interface {
 	Module
 	References(attrs map[string]any) []offer.Reference
+}
+
+// Permitter is an optional capability of a Module: IAM statements that its
+// definitions need the deployment's apply role to have (DD-23). An administrator
+// approves each, at the bootstrap.
+type Permitter interface {
+	Module
+	Permissions(attrs map[string]any) []perm.Statement
 }
 
 // CodeGen is an optional capability of a kind: it generates source code in

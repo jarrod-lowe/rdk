@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -96,9 +97,9 @@ func (Kind) Schema() schema.Kind {
 			{Name: "access", Type: schema.MapType, Planned: true,
 				Description: "What others may do to what the module makes, as named profiles that their connections ask for.",
 				Example:     "{ consume: { description: Take jobs from the queue } }"},
-			{Name: "permissions", Type: schema.ListType, Planned: true,
-				Description: "What the deployment needs beyond what rdk's roles allow.",
-				Example:     "[sqs]"},
+			{Name: perm.Field, Type: schema.StatementsType,
+				Description: "What the deployment needs beyond what rdk's roles allow, as IAM policy statements. rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot. An administrator approves them when the roles are deployed.",
+				Example:     `[{ Effect: Allow, Action: "sqs:*", Resource: "arn:aws:sqs:*:*:${prefix}-*" }]`},
 		},
 	}
 }
@@ -218,6 +219,12 @@ func (Kind) Outputs(attrs map[string]any) []string {
 		out = append(out, o.name)
 	}
 	return out
+}
+
+// Permissions is what the module needs the deployment to be allowed.
+func (Kind) Permissions(attrs map[string]any) []perm.Statement {
+	s, _ := attrs[perm.Field].([]perm.Statement)
+	return s
 }
 
 // OutputDescriptions is what each declared output holds, in the author's words.

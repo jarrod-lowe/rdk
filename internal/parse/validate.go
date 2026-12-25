@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -237,6 +238,17 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				return nil, err
 			}
 			attrs[orig] = entries
+		case schema.StatementsType:
+			// parseFile has replaced it: the text it needs is not in doc.
+			if _, ok := v.([]perm.Statement); !ok {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeInternal,
+					File:    file,
+					Field:   f.Name,
+					Summary: fmt.Sprintf("field %q holds statements where rdk does not read them", f.Name),
+					Hint:    "this is an rdk bug: report it",
+				})
+			}
 		default:
 			return nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeInternal,
