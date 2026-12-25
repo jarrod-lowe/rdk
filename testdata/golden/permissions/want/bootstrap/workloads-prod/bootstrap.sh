@@ -525,8 +525,12 @@ SHOW='
         | if $deployed == null then "  - " + $label + "  " + $warning
           else ([$deployed.Statement | if type == "array" then .[] else . end | objects | select(.Sid == $label)][0]) as $s
             | if $s == null then "  - " + $label + "  has no statement in the deployed policy: it opened the stages of APIs, or the policy was changed by hand"
+              elif $s.Effect != "Allow" or ($s | has("NotAction") or has("NotResource")) then "  - " + $label + "  is not as rdk writes it: read it in IAM before you go on"
               else "  - " + $label + "  " + ($s.Action | texts | join(", ")),
-                ($s.Resource | texts | to_entries[] | "      " + (if .key > 0 then "and " else "" end) + "on " + .value) end,
+                ($s.Resource | texts | to_entries[] | "      " + (if .key > 0 then "and " else "" end) + "on " + .value),
+                (select([($s.Condition // {}) | to_entries[] | .key as $op | .value | objects | keys[]
+                  | select($op != "StringEquals" or (. != "aws:ResourceTag/rdk:project" and . != "aws:ResourceTag/rdk:environment"))] != [])
+                  | "      it has conditions: read them in IAM") end,
               "      " + $warning end)))'
 
 # CLEAN makes a text one line of visible characters.

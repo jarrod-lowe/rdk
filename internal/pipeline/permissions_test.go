@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	idA = "Sqs" + strings.Repeat("a", 64)
-	idB = "Sns" + strings.Repeat("b", 64)
-	idC = "Sqs" + strings.Repeat("a", 63) + "c" // the same label as idA
+	idA          = "Sqs" + strings.Repeat("a", 64)
+	idB          = "Sns" + strings.Repeat("b", 64)
+	testBaseHash = strings.Repeat("ba5e", 16)
+	idC          = "Sqs" + strings.Repeat("a", 63) + "c" // the same label as idA
 )
 
 // permitted is a checkout whose definitions ask for idA and idB, and a roles stack
@@ -21,6 +22,9 @@ func permitted(t *testing.T, have []string, ago time.Duration) *sandbox {
 	t.Helper()
 	spec := sample()
 	spec.Permissions = []Permission{{idB, []string{"alerts", "jobs"}}, {idA, []string{"jobs"}}}
+	for i := range spec.Environments {
+		spec.Environments[i].RolesBaseSHA256 = testBaseHash
+	}
 	s := newSandbox(t, spec)
 	s.write("rdk-managed/bootstrap/permissions.json", `{"grants": [
   {"id": "`+idB+`", "label": "Snsbbbbbbbb", "group": "g", "lines": ["sns:Subscribe   (NOT tried by rdk)", "on x"]},
@@ -42,6 +46,9 @@ func permittedStack(t *testing.T, have []string, changed string) string {
 	stack := doc["Stacks"][0]
 	for i, ids := range have {
 		stack["Outputs"] = append(stack["Outputs"].([]any), map[string]any{"OutputKey": "Permissions" + string(rune('1'+i)), "OutputValue": ids})
+	}
+	if len(have) > 0 {
+		stack["Outputs"] = append(stack["Outputs"].([]any), map[string]any{"OutputKey": "BaseSha256", "OutputValue": testBaseHash})
 	}
 	stack["CreationTime"] = "2020-01-01T00:00:00.000000+00:00"
 	if changed != "" {
@@ -67,7 +74,8 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 		"one missing warns a plan":                {[]string{idA}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "The apply will stop"}, []string{"::error::"}},
 		"none there":                              {nil, day, "apply", 1, []string{"Snsbbbbbbbb", "Sqsaaaaaaaa"}, nil},
 		"the label is not what counts":            {[]string{idC + " " + idB}, day, "apply", 1, []string{"jobs needs Sqsaaaaaaaa"}, nil},
-		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permissions", "Sqsaaaaaaaa", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
+		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permission that", "Sqsaaaaaaaa", "after this deployment", "from the main branch"}, []string{"::error::", "::warning::", "merged"}},
+		"two more than are needed":                {[]string{idA + " " + idB + " " + idC + " Sns" + strings.Repeat("d", 64)}, day, "plan", 0, []string{"allows 2 permissions that"}, nil},
 		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
 		"one to add and one to remove, in a plan": {[]string{idA + " " + idC}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "make this two pull requests", "add first, then remove", "only changed"}, []string{"::error::", "::notice::"}},
 		"one to add and one to remove":            {[]string{idA + " " + idC}, day, "apply", 1, []string{"::error::", "Nothing was applied", "To add and remove"}, []string{"from the main branch"}},
@@ -101,9 +109,12 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {
 	const early = "so an administrator should update them (see"
+	when := map[string]string{"plan": "after this is merged and deployed", "apply": "after this deployment"}
 	for name, change := range map[string]func(string) string{
 		"nothing else":     func(s string) string { return s },
 		"another template": func(s string) string { return strings.ReplaceAll(s, testRolesHash, strings.Repeat("0", 64)) },
+		"another base":     func(s string) string { return strings.ReplaceAll(s, testBaseHash, strings.Repeat("0", 64)) },
+		"no base":          func(s string) string { return strings.ReplaceAll(s, "BaseSha256", "Other") },
 		"another parameter": func(s string) string {
 			return strings.ReplaceAll(s, `"ParameterValue":"Acme-Org"`, `"ParameterValue":"Old-Org"`)
 		},
@@ -118,13 +129,48 @@ func TestBootstrapCheckOfARemoval(t *testing.T) {
 			s.setStack(after)
 			for _, job := range []string{"plan", "apply"} {
 				code, out := s.run("check-bootstrap.sh", "dev", job)
-				if code != 0 || strings.Contains(out, early) != (extra == "" && name != "nothing else") {
+				if code != 0 || strings.Contains(out, early) != (extra == "" && name != "nothing else" && !strings.Contains(name, " base")) {
 					t.Errorf("%s, %s, extra %q: exit %d:\n%s", name, job, extra, code, out)
 				}
-				if extra != "" && (!strings.Contains(out, "after this is merged and deployed") || strings.Contains(out, "different roles template")) {
+				if extra != "" && (!strings.Contains(out, when[job]) || strings.Contains(out, "::warning::") != (name != "nothing else" && name != "another template") ||
+					strings.Contains(out, "besides the permissions") != strings.Contains(name, " base")) {
 					t.Errorf("%s, %s:\n%s", name, job, out)
 				}
 			}
+		}
+	}
+	// A branch without permissions has only the one hash, which is of the same thing.
+	for hash, warns := range map[string]bool{testRolesHash: false, testBaseHash: true} {
+		s := permitted(t, nil, 0)
+		s.setStack(strings.ReplaceAll(permittedStack(t, []string{idA}, ""), testBaseHash, hash))
+		env := s.file(filepath.Join(s.repo, "rdk-managed/pipeline/environments.json"))
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(env), &doc); err != nil {
+			t.Fatal(err)
+		}
+		delete(doc, "permissions")
+		for _, e := range doc["environments"].([]any) {
+			delete(e.(map[string]any), "roles_base_sha256")
+		}
+		b, _ := json.Marshal(doc)
+		s.write("rdk-managed/pipeline/environments.json", string(b))
+		if code, out := s.run("check-bootstrap.sh", "dev", "plan"); code != 0 || strings.Contains(out, "besides the permissions") != warns {
+			t.Errorf("no permissions, warns %v: exit %d:\n%s", warns, code, out)
+		}
+	}
+	// With one missing as well the roles are updated before the merge, or not at all.
+	for name, old := range map[string]string{"parameter": `"ParameterValue":"Acme-Org"`, "profile": ""} {
+		s := permitted(t, nil, 0)
+		doc := permittedStack(t, []string{idA + " " + idC}, "")
+		if old != "" {
+			doc = strings.ReplaceAll(doc, old, strings.ReplaceAll(old, "Acme", "Old"))
+		} else {
+			s.changeDeployment(func(d *depDoc) { d.StateProfile = "standard@2" })
+		}
+		s.setStack(doc)
+		code, out := s.run("check-bootstrap.sh", "dev", "plan")
+		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "after this") || !strings.Contains(out, "as the message about the missing permissions says") {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
 	}
 	// Roles that are too old have to be updated first, which would take them away.

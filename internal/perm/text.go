@@ -201,6 +201,7 @@ var longSorts = map[string]*regexp.Regexp{
 	"elasticloadbalancing": regexp.MustCompile(`^(loadbalancer|listener|listener-rule)/(app|net|gwy)/$`),
 	"kms":                  regexp.MustCompile(`^alias/[^:*?$]+/$`),
 	"logs":                 regexp.MustCompile(`^log-group:[^:*?$]+/$`),
+	"scheduler":            regexp.MustCompile(`^schedule/default/$`),
 	"secretsmanager":       regexp.MustCompile(`^secret:[^:*?$]+/$`),
 	"ssm":                  regexp.MustCompile(`^parameter/[^:*?$]+/$`),
 	"wafv2":                regexp.MustCompile(`^(regional|global)/[a-z]+/$`),

@@ -506,9 +506,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "f74a170b73d0298a227b41db814db2b69717f0ea41d76f0d94a7357c21180bc7"
+    Value: "322256fb0e5b9be2d53379025b7d50c16c34daafed6a27f1cb9a58d357c5b279"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 73a80f64018ac7521292fcb275019c906544371097c4e953a373b0c2e771a136
   # What the statements of Permissions ask for, with a stage opened if one is. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
+  # TemplateSha256 of this template without the permissions, by which the pipeline knows
+  # whether the rest is out of date while they differ.
+  BaseSha256:
+    Value: "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
   Permissions1:
     Value: Apigatewaya2e676fd392ad0c31084611753ecfad3cef9ab94a8d269559f2f555bdcdaa214 Apigatewayc7a8c175c6b9f7d263fcc04a9cea85a99f3526c7018388eeb246375081c6a76c Events83f6668c5f402d296a8e644b62a9177a238e76c20e89ae19c7070c9eb4090726 Sns0fa926c4463b20305ade380fda5f566654547ab91f3eb2705c7392ecc955eb46 Sns4afa0b1f8c9332d0646d1b1c1c104547cb49f8a9bb7323c8102a6b5dd55cb09a Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c

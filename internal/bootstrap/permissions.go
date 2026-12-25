@@ -49,6 +49,12 @@ func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 	return hashOf(source), err
 }
 
+// BaseTemplateSHA256 identifies what every repository's roles.yaml has: the template
+// without permissions. One with permissions carries it as the BaseSha256 output, so
+// that the pipeline can tell whether the rest is out of date while the permissions
+// differ.
+func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
+
 // The places in roles.yaml where a repository's own part goes. A test checks that
 // each is there once.
 const (
@@ -116,6 +122,9 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 	text += "  # " + listHashComment + hashOf(list) + "\n"
 	text += "  # What the statements of " + perm.PolicyName + " ask for, with a stage opened if one is. Each is a\n" +
 		"  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.\n"
+	text += "  # TemplateSha256 of this template without the permissions, by which the pipeline knows\n" +
+		"  # whether the rest is out of date while they differ.\n" +
+		"  BaseSha256:\n    Value: \"" + BaseTemplateSHA256() + "\"\n"
 	for i, ids := range outputs(policy.IDs()) {
 		text += fmt.Sprintf("  %s%d:\n    Value: %s\n", permissionsOutput, i+1, ids)
 	}
@@ -375,8 +384,9 @@ what is there.
 
 Nothing in this directory proves itself: a branch can change these files, the scripts and
 the pipeline together. **Before you approve, run ` + "`rdk apply`" + ` on the branch with your own copy of
-rdk,** see that ` + "`git status`" + ` shows no change, and read what the branch changes. The
-pipeline's check job does the same comparison, but not for a development build of rdk.
+rdk,** see that ` + "`git status`" + ` (or, where git changes line endings, ` + "`git diff`" + `) shows no
+change, and read what the branch changes. The pipeline's check job does the same
+comparison, but not for a development build of rdk.
 
 - **To add a permission,** deploy the roles from the pull request's branch, then
   merge. An apply stops, before Terraform runs, while one is missing.

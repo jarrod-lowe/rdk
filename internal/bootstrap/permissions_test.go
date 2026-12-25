@@ -87,6 +87,14 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	if !slices.Equal(ids, spec.Permissions.IDs()) || len(ids[0]) < 64 {
 		t.Errorf("the output has %v", ids)
 	}
+	// The pipeline tells from this whether the rest is out of date.
+	if got := out["BaseSha256"].(map[string]any)["Value"]; got != was["Outputs"].(map[string]any)["TemplateSha256"].(map[string]any)["Value"] || got != BaseTemplateSHA256() {
+		t.Errorf("the hash of the template without the permissions is %v", got)
+	}
+	if _, there := was["Outputs"].(map[string]any)["BaseSha256"]; there {
+		t.Error("a template without permissions changed")
+	}
+	delete(out, "BaseSha256")
 	delete(out, "Permissions1")
 	out["TemplateSha256"] = was["Outputs"].(map[string]any)["TemplateSha256"]
 	a, _ := json.Marshal(was)

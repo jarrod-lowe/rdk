@@ -241,6 +241,10 @@ func pipelineSpec(b bootstrap.Spec) (pipeline.Spec, error) {
 	if err != nil {
 		return pipeline.Spec{}, err
 	}
+	base := ""
+	if !b.Permissions.Empty() {
+		base = bootstrap.BaseTemplateSHA256()
+	}
 	spec := pipeline.Spec{Project: b.Project}
 	for _, g := range b.Permissions.Grants {
 		p := pipeline.Permission{ID: g.ID}
@@ -254,7 +258,7 @@ func pipelineSpec(b bootstrap.Spec) (pipeline.Spec, error) {
 		spec.Environments = append(spec.Environments, pipeline.Environment{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName,
 			StateKey: path.Join(b.Project, e.Name, "terraform.tfstate"),
-			Stack:    e.Stack, RolesTemplateSHA256: hash, RolesVersion: bootstrap.RolesVersion,
+			Stack:    e.Stack, RolesTemplateSHA256: hash, RolesBaseSHA256: base, RolesVersion: bootstrap.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, Boundary: e.Boundary,
 		})
 	}

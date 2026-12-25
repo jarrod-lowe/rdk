@@ -1230,13 +1230,14 @@ therefore grants nothing.** Only an administrator does.
 
 ### Knowing whether the deployed roles are enough
 
-Three things are compared, each for one question:
+Four things are compared, each for one question:
 
 | What | Question | If not |
 |---|---|---|
 | `RolesVersion` (3, unchanged) | Is the shared base new enough? | Apply stops |
 | `Permissions`, new: the ids of the statements in the deployed stack | Is every statement that this repository needs there? | Apply stops |
-| `TemplateSha256`: now the hash of this repository's template | Is anything different at all? | A warning |
+| `TemplateSha256`: now the hash of this repository's template | Is anything different at all? | A warning, if the same statements are in both |
+| `BaseSha256`, new: the hash of the template without the permissions, only in a stack that has some | Is the rest different, while the stack has statements that the branch does not ask for? | A warning, to update after the removal is deployed |
 
 **An id** is the service and the SHA-256 of what the statement asks for. People see the first eight
 digits, as in `Sqs2d5ea5c1`; the stack, `environments.json` and every comparison have all 64. It covers
@@ -1277,7 +1278,9 @@ found three things that went wrong here, and they are changed:
 - The plan of such a pull request also warned that the roles were out of date and should be updated. Someone who
   did that at once would take the permission away before the apply that needs it. While the stack has a permission
   that the branch does not ask for, no message says to update the roles now, whatever else differs. The one
-  notice says to do it after the merge, from `main`.
+  notice says to do it after the merge, from `main`. If the rest of the template is out of date too
+  (`BaseSha256`), a warning says that, with the same time to do it. If the stack also lacks a permission, the
+  message about that one says when, and the others point to it.
 - If it is done too early, the apply shows AWS's refusal. For a module that the Terraform no longer calls,
   the annotation now says that the permission was probably taken away too early, and to run `bootstrap.sh` from the last commit
   that had the definition, then the deployment again. It says nothing for a plan, an explicit denial, or a

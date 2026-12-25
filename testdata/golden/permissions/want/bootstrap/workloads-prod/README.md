@@ -226,8 +226,9 @@ what is there.
 
 Nothing in this directory proves itself: a branch can change these files, the scripts and
 the pipeline together. **Before you approve, run `rdk apply` on the branch with your own copy of
-rdk,** see that `git status` shows no change, and read what the branch changes. The
-pipeline's check job does the same comparison, but not for a development build of rdk.
+rdk,** see that `git status` (or, where git changes line endings, `git diff`) shows no
+change, and read what the branch changes. The pipeline's check job does the same
+comparison, but not for a development build of rdk.
 
 - **To add a permission,** deploy the roles from the pull request's branch, then
   merge. An apply stops, before Terraform runs, while one is missing.
@@ -445,7 +446,8 @@ so what any other way of deploying must keep true:
   rdk's naming policy, and Terraform uses the same ones: an apply with others
   stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
-  reads from the roles stack.
+  reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`
+  and on.
 - **Their trust.** The plan role trusts the GitHub OIDC provider for the
   immutable subject:
   `repo:<owner>@<owner id>/<name>@<repository id>:pull_request`

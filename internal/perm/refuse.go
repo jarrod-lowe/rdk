@@ -160,10 +160,10 @@ func Creations(declared []Declared) []FileProblem {
 				}
 				why := "only on what has the project's tags already, and AWS does not count the tags of a new one there"
 				if s.Untagged {
-					why = "only with a tag in the request, by aws:RequestTag, and AWS does not send the request's tags to IAM there"
+					why = "only with a tag in the request, by aws:RequestTag or aws:TagKeys, and AWS does not send the request's tags to IAM there"
 				}
 				c.add(diag.CodePermissionCannotCreate, s.field+".Action", fmt.Sprintf("%s.Action allows %s on %s %s: this can never create one", s.field, u.action, r, why),
-					fmt.Sprintf("give it a statement of its own, with Action: %q, Resource: %q, without_tags and no condition on aws:RequestTag; keep the region and account as they are here, as with a * there the name does not limit it", u.action, "arn:"+partition+":"+u.name))
+					fmt.Sprintf("give it a statement of its own, with Action: %q, Resource: %q, without_tags and no condition on aws:RequestTag or aws:TagKeys; keep the region and account as they are here, as with a * there the name does not limit it", u.action, "arn:"+partition+":"+u.name))
 			}
 			for _, p := range c.problems {
 				out = append(out, FileProblem{d.File, p})
@@ -173,11 +173,14 @@ func Creations(declared []Declared) []FileProblem {
 	return out
 }
 
-// asksRequestTags says that the statement holds only for a call that sends a tag.
+// asksRequestTags says that the statement holds only for a call that sends a tag. That
+// AWS leaves the tags out was measured with aws:RequestTag; aws:TagKeys is the keys of
+// the same tags, and was not tried.
 func (s Statement) asksRequestTags() bool {
 	return slices.ContainsFunc(s.Condition, func(op Operator) bool {
 		return slices.ContainsFunc(op.Keys, func(k Key) bool {
-			return strings.HasPrefix(strings.ToLower(k.Name), "aws:requesttag/") && !matchesMissing(Operator{Name: op.Name, Keys: []Key{k}})
+			name := strings.ToLower(k.Name)
+			return (strings.HasPrefix(name, "aws:requesttag/") || name == "aws:tagkeys") && !matchesMissing(Operator{Name: op.Name, Keys: []Key{k}})
 		})
 	})
 }

@@ -139,11 +139,17 @@ for id in $extra; do
   [ "${#id}" -le 64 ] || id=${id:0:${#id}-56}
   extra_labels="$extra_labels${extra_labels:+, }$id"
 done
+extra_count="$extra_count permission$([ "$extra_count" = 1 ] || echo s)"
+after="after this is merged and deployed"
+[ "$job" = plan ] || after="after this deployment"
 update="an administrator should update them (see $readme)"
 together=
 if [ -n "$extra" ]; then
-  update="an administrator should update them with bootstrap.sh from the main branch, after this is merged and deployed (see $readme)"
-  together=" bootstrap.sh from this branch would also take away $extra_count permissions that the branch does not ask for ($extra_labels). If anything was made with them, ask for them again, have the roles updated, and remove them in a later pull request."
+  # Updating them for what is lacking updates the rest too.
+  update="an administrator should update them as the message about the missing permissions says"
+  [ -n "$lacking" ] ||
+    update="an administrator should update them with bootstrap.sh from the main branch, $after (see $readme)"
+  together=" bootstrap.sh from this branch would also take away $extra_count that the branch does not ask for ($extra_labels). If anything was made with them, ask for them again, have the roles updated, and remove them in a later pull request."
 fi
 if [ -n "$profile_behind" ]; then
   warn "$profile_behind, so $update"
@@ -199,15 +205,15 @@ if [ -n "$lacking" ]; then
   behind="the roles stack $stack in $region does not allow all that this repository's own Terraform asks for: $missing"
   if [ -n "$extra" ]; then
     [ "$job" = plan ] ||
-      die "$behind. Nothing was applied: an administrator must run rdk-managed/bootstrap/$account_name/bootstrap.sh first, but that also takes away $extra_count permissions that this commit does not ask for ($extra_labels). If a statement was only changed, and the new one allows what the old one did, run it, then this job again. Otherwise follow \"To add and remove\" in $readme"
-    warn "$behind. It also has $extra_count permissions that this branch does not ask for ($extra_labels), and bootstrap.sh from this branch takes them away. If this removes what was made with them, make this two pull requests: add first, then remove (\"To add and remove\" in $readme). If a statement was only changed, and the new one allows what the old one did, an administrator can run bootstrap.sh from this branch before the merge"
+      die "$behind. Nothing was applied: an administrator must run rdk-managed/bootstrap/$account_name/bootstrap.sh first, but that also takes away $extra_count that this commit does not ask for ($extra_labels). If a statement was only changed, and the new one allows what the old one did, run it, then this job again. Otherwise follow \"To add and remove\" in $readme"
+    warn "$behind. It also has $extra_count that this branch does not ask for ($extra_labels), and bootstrap.sh from this branch takes them away. If this removes what was made with them, make this two pull requests: add first, then remove (\"To add and remove\" in $readme). If a statement was only changed, and the new one allows what the old one did, an administrator can run bootstrap.sh from this branch before the merge"
   else
     [ "$job" = plan ] ||
       die "$behind. Nothing was applied: an administrator must review it and run rdk-managed/bootstrap/$account_name/bootstrap.sh first, then run this job again (see $readme)"
     warn "$behind. The apply will stop until an administrator reviews it and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme)"
   fi
 elif [ -n "$extra" ]; then
-  notice "the roles stack $stack in $region allows $extra_count permissions that this branch does not ask for ($extra_labels). If no other branch needs them, an administrator should run bootstrap.sh from the main branch, after this is merged and deployed, which takes them away and brings the roles up to date. Not before, as what was made with them must be destroyed first (see $readme)"
+  notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs them, an administrator should run bootstrap.sh from the main branch, $after, which takes them away and brings the roles up to date. Not before, as what was made with them must be destroyed first (see $readme)"
 fi
 
 # AWS's own check of the policy, which is free and changes nothing.
@@ -254,11 +260,21 @@ fi
 # CloudFormation does not return a template as it was sent, so the text cannot
 # be compared. A stack from before the hash existed has no output, and is out of
 # date by definition. With another version the template differs, and the
-# message above has said so. So it does with permissions to add or to take away.
+# message above has said so. So it does with permissions to add. With some to take
+# away the whole always differs, and the hash of the rest says whether that does.
+# (A branch without permissions has no hash for the rest: it is all of the template.)
 deployed_hash=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "TemplateSha256") | .OutputValue][0] // ""') ||
   die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
 if [ "$deployed_roles" -eq "$want_roles" ] && [ "$deployed_hash" != "$want_hash" ] && [ -z "$lacking$extra" ]; then
   warn "the roles stack $stack was deployed from a different roles template than this rdk generates: the bootstrap stacks are out of date, so $update"
+fi
+if [ "$deployed_roles" -eq "$want_roles" ] && [ -z "$lacking" ] && [ -n "$extra" ]; then
+  want_base=$(jq -r --arg e "$name" --arg all "$want_hash" '.environments[] | select(.name == $e) | .roles_base_sha256 // $all' "$environments_json") ||
+    die "cannot read rdk-managed/pipeline/environments.json: run rdk apply and commit the result"
+  deployed_base=$(printf '%s' "$stack_json" | jq -r '[.Stacks[0].Outputs[]? | select(.OutputKey == "BaseSha256") | .OutputValue][0] // ""') ||
+    die "cannot read the outputs of the roles stack $stack: unexpected output from the AWS CLI"
+  [ "$deployed_base" = "$want_base" ] ||
+    warn "the roles stack $stack is out of date besides the permissions: the rest of its template is not what this rdk generates, so $update"
 fi
 
 # Parameters: exact, as sorted key/value pairs (the order is not significant).

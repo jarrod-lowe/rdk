@@ -55,6 +55,9 @@ type Environment struct {
 	// hash of the roles template this rdk generates (the bootstrap check
 	// compares it with the one the deployed stack reports).
 	Stack, RolesTemplateSHA256 string
+	// RolesBaseSHA256 is the hash of the same template without this repository's
+	// permissions, and empty if it has none, as it is then the other one.
+	RolesBaseSHA256 string
 	// RolesVersion is the version of that template: an apply refuses
 	// to use a deployed stack with a lower one.
 	RolesVersion int
@@ -147,6 +150,7 @@ type environmentJSON struct {
 	// deployed roles stack with.
 	Stack               string `json:"stack"`
 	RolesTemplateSHA256 string `json:"roles_template_sha256"`
+	RolesBaseSHA256     string `json:"roles_base_sha256,omitempty"`
 	RolesVersion        int    `json:"roles_version"`
 	// PlanRole and ApplyRole are the only roles a job may assume.
 	PlanRole  string `json:"plan_role"`
@@ -176,7 +180,7 @@ func environmentsDoc(spec Spec) (document, error) {
 		doc.All = append(doc.All, e.Name)
 		doc.Environments = append(doc.Environments, environmentJSON{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
-			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesVersion: e.RolesVersion,
+			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary,
 		})
 	}
