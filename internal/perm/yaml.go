@@ -24,6 +24,16 @@ func FromYAML(raw []byte, field string) (n Node, ok bool, err error) {
 	return Node{}, false, nil
 }
 
+// Get is the value of a key, if n is a mapping that has it.
+func (n Node) Get(key string) (Node, bool) {
+	for _, p := range n.Pairs {
+		if p.Key == key {
+			return p.Value, true
+		}
+	}
+	return Node{}, false
+}
+
 // values is a mapping's entries. The parser gives a mapping of one as its entry.
 func values(n ast.Node) []*ast.MappingValueNode {
 	switch n := n.(type) {

@@ -215,7 +215,7 @@ func TestRunRefusesWhatARawDefinitionMayNotSay(t *testing.T) {
 		field string
 	}{
 		"permissions":               {"permissions: [sqs]\n", diag.CodePermissionBadStatement, "permissions[0]"},
-		"access offered":            {"access: { read: { description: d } }\n", diag.CodeNotSupportedYet, "access"},
+		"access offered":            {"access: { read: { description: d } }\n", diag.CodeAccessEmpty, "access.read"},
 		"access":                    {conn(good + ", access: [read]"), diag.CodeUnknownField, "connections.fn[0].access"},
 		"access on a bucket":        {"connections:\n  photos: [{ access: [read] }]\n", diag.CodeUnknownField, "connections.photos[0].access"},
 		"poll":                      {conn("profile: poll, service: events.amazonaws.com, source: rule_arn"), diag.CodeFieldNotInChoices, "connections.fn[0].profile"},

@@ -51,6 +51,12 @@ func output(resource string) (name string, ok bool) {
 	return m[1], true
 }
 
+// OutputOf is the output that a resource of `access` begins with, and what follows it.
+func OutputOf(resource string) (name, ending string, ok bool) {
+	name, ok = output(resource)
+	return name, outputPattern.ReplaceAllString(resource, ""), ok
+}
+
 // placeholdersOK checks every ${...} of a text. variables says whether IAM's own
 // may be there.
 func (c *checker) placeholdersOK(field, s string, variables bool) bool {
@@ -79,8 +85,12 @@ func (c *checker) placeholdersOK(field, s string, variables bool) bool {
 			if !variables {
 				return bad(token+" is an IAM variable, which IAM reads only in a resource and in conditions with a string or ARN operator", "write the value")
 			}
-		case c.rules.access && outputPattern.MatchString(token):
-			return bad("the administrator could not see what it stands for", `an output can only stand at the start of a Resource, as in "${outputs.table_arn}/index/*"; otherwise write the names by hand, as in "arn:aws:sns:*:*:${prefix}-*"`)
+		case outputPattern.MatchString(token):
+			hint := `write the names by hand, as in "arn:aws:sns:*:*:${prefix}-*"`
+			if c.rules.access {
+				hint = `an output can only stand at the start of a Resource, as in "${outputs.table_arn}/index/*"; otherwise ` + hint
+			}
+			return bad(token+" is not a placeholder here: the administrator could not see what it stands for", hint)
 		case !slices.Contains(placeholders, token):
 			return bad(token+" is not a placeholder", valid+"; IAM's own variables, such as ${aws:PrincipalTag/team}, have a colon")
 		case token == phPrefix && rest != "" && !strings.ContainsRune("-/:", rune(rest[0])):

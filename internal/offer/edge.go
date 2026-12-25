@@ -13,6 +13,8 @@ const (
 	DataToConsumer
 	// DataBothWays: the consumer reads and writes.
 	DataBothWays
+	// DataNotSaid: rdk does not know, as nothing in the definition says it.
+	DataNotSaid
 )
 
 func (d Data) String() string {
@@ -23,6 +25,8 @@ func (d Data) String() string {
 		return "to the consumer"
 	case DataBothWays:
 		return "both ways"
+	case DataNotSaid:
+		return "not said"
 	}
 	return "unknown"
 }

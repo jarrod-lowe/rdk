@@ -19,6 +19,13 @@ func ParseAccess(n Node, field string) ([]Statement, []Problem) {
 	return parseList(n, field, accessRules)
 }
 
+// CheckDescription checks a text that the approver of `access` reads.
+func CheckDescription(field, text string) []Problem {
+	c := &checker{rules: accessRules}
+	c.visible(field, text)
+	return c.problems
+}
+
 // OutputUse is an output that a statement names.
 type OutputUse struct{ Field, Name string }
 
@@ -73,6 +80,7 @@ type Profile struct {
 	Definition, File  string
 	Name, Description string
 	Statements        []Statement
+	Values            []string // the outputs that it passes, which need no approval
 }
 
 // Access is what the boundary allows for every definition of a repository. Each

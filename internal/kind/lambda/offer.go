@@ -63,7 +63,7 @@ func (Kind) Offer() offer.Offer {
 }
 
 // Edge says what a connection to the function means.
-func (Kind) Edge(settings map[string]any) offer.Edge {
+func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	service, _ := settings["service"].(string)
 	return offer.Edge{Type: profileInvoke, Description: "calls, through " + service + ",", Data: offer.DataToTarget}
 }

@@ -50,6 +50,8 @@ func (k Kind) mainFile(file string, attrs map[string]any, effects []offer.Render
 #   permissions_boundary = var.rdk.permissions_boundary_arn.
 # - It may create functions, log groups, buckets and roles for functions. Ask for
 #   other services under permissions in %[2]s.
+# - A role made here may itself use only logs, traces and buckets. Ask for more, for
+#   it and for functions that use this module, under access in the same file.
 #
 # Only the AWS provider can be used, at the version rdk pins. The bootstrap README
 # in rdk-managed/ says what the deploy role may do.
@@ -62,10 +64,22 @@ terraform {
 }
 `, k.ModuleDir(name)+"/", file)
 	for _, t := range targets(effects) {
+		in := ConnectionInput(t)
+		if allows(t, effects) {
+			b.addf(`
+# What the connection to %[2]s allows, for a role in this module. Remove these
+# lines if the module has no role.
+#
+# resource "aws_iam_role_policy" "%[1]s" {
+#   name   = "%[2]s"
+#   role   = aws_iam_role.this.name
+#   policy = var.%[1]s.policy_json
+# }
+`, in, t)
+		}
 		if !grants(t, effects) {
 			continue
 		}
-		in := ConnectionInput(t)
 		b.addf(`
 # What the connection to %[2]s allows, for a role in this module. Remove these
 # lines if the module has no role.
@@ -99,6 +113,14 @@ func grants(target string, effects []offer.Rendered) bool {
 	})
 }
 
+// allows reports whether the connection to target gives a finished policy.
+func allows(target string, effects []offer.Rendered) bool {
+	return slices.ContainsFunc(effects, func(e offer.Rendered) bool {
+		_, access := e.Access()
+		return access && e.Source() == target
+	})
+}
+
 // attributes lists what the input for target holds, sorted.
 func attributes(target string, effects []offer.Rendered) []string {
 	var out []string
@@ -107,7 +129,11 @@ func attributes(target string, effects []offer.Rendered) []string {
 			out = append(out, strings.TrimPrefix(kv.Key, (Kind{}).DeliveredKey(target, "")))
 		}
 	}
+	if allows(target, effects) {
+		out = append(out, policyAttr)
+	}
 	slices.Sort(out)
+	out = slices.Compact(out) // two entries for the target may give one value
 	if grants(target, effects) {
 		out = append(out, statementsAttr)
 	}
