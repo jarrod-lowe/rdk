@@ -132,8 +132,43 @@ func TestAnInterruptedSeedDirectoryIsMadeWholeLater(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != "main.tf" {
 		t.Errorf("entries = %v, %v", entries, err)
 	}
-	if _, err := os.Lstat(debris); !os.IsNotExist(err) {
-		t.Errorf("the staging directory was left: %v", err)
+	// Another apply may be using what is there, so it is left, and this run leaves
+	// nothing of its own.
+	entries, err = os.ReadDir(filepath.Join(root, ScratchDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "seed-dir") {
+			staged = append(staged, e.Name())
+		}
+	}
+	if len(staged) != 1 || staged[0] != "seed-dir" {
+		t.Errorf("staging directories = %v, want only the one that was there", staged)
+	}
+	if b, err := os.ReadFile(filepath.Join(debris, "half.tf")); err != nil || string(b) != "h" {
+		t.Errorf("another run's staging directory was changed: %q, %v", b, err)
+	}
+}
+
+// After --break-lock another apply may be running, so a run that lost its lock
+// makes no directory, and says what happened and not that the directory failed.
+func TestARunThatLostItsLockMakesNoSeedDirectory(t *testing.T) {
+	s, root := newTestStore(t)
+	beforeSeedCreate = func(string) error { return os.Remove(filepath.Join(root, scratchApplyLock)) }
+	t.Cleanup(func() { beforeSeedCreate = nil })
+	set := managedSet(t, "new")
+	addSeedDir(t, set, "terraform/x", map[string]string{"main.tf": "m"})
+	err := s.Materialize("managed", set)
+	if !errors.Is(err, ErrLockLost) {
+		t.Errorf("err = %v, want ErrLockLost", err)
+	}
+	if p, ok := SeedPath(err); ok {
+		t.Errorf("reported as the failure of %s", p)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "terraform", "x")); !os.IsNotExist(err) {
+		t.Errorf("terraform/x exists: %v", err)
 	}
 }
 

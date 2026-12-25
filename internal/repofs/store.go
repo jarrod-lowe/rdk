@@ -28,8 +28,8 @@ const ScratchDir = ".rdk"
 const (
 	scratchNew = ScratchDir + "/new"
 	scratchOld = ScratchDir + "/old"
-	// scratchSeedDir is where a directory seed is made before it is renamed into
-	// place. Only the holder of the transaction lock uses it.
+	// scratchSeedDir begins the name of the directory in which a directory seed is
+	// made before it is renamed into place (see seedDir).
 	scratchSeedDir = ScratchDir + "/seed-dir"
 
 	// scratchLock is the held lock — rdk lock / unlock / --break-lock, long-
@@ -998,7 +998,9 @@ func (s *osStore) Materialize(managedDir string, set *FileSet) (err error) {
 		}
 	}
 	for _, p := range sortedNames(set.seedDirs) {
-		if err := s.seedDir(p, set.seedDirs[p]); err != nil {
+		if err := s.seedDir(p, set.seedDirs[p]); errors.Is(err, ErrLockLost) {
+			return err // not this directory's failure
+		} else if err != nil {
 			return &seedPathError{path: p, err: err}
 		}
 	}
@@ -2409,15 +2411,24 @@ func (s *osStore) seedDir(dir string, files map[string][]byte) error {
 	if err := s.ensureScratchDir(); err != nil {
 		return err
 	}
-	if err := s.root.RemoveAll(scratchSeedDir); err != nil { // what an interrupted run left
+	// Its own name, as for writeScratchTemp: after --break-lock on an apply that is
+	// still running, two may be here. What an interrupted run leaves is not removed,
+	// for the same reason; the scratch directory is not committed.
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
 		return err
 	}
-	if err := s.stageSeedDir(files); err != nil {
-		_ = s.root.RemoveAll(scratchSeedDir)
+	staged := scratchSeedDir + "." + hex.EncodeToString(suffix) + ".tmp"
+	if err := s.stageSeedDir(staged, files); err != nil {
+		_ = s.root.RemoveAll(staged)
 		return err
 	}
-	if err := s.root.Rename(scratchSeedDir, dir); err != nil {
-		_ = s.root.RemoveAll(scratchSeedDir)
+	if err := s.checkStillLockedBeforePublish(); err != nil {
+		_ = s.root.RemoveAll(staged)
+		return err
+	}
+	if err := s.root.Rename(staged, dir); err != nil {
+		_ = s.root.RemoveAll(staged)
 		if info, statErr := s.root.Lstat(dir); statErr == nil && info.IsDir() {
 			return nil // someone else made it meanwhile, so it is theirs
 		}
@@ -2426,12 +2437,12 @@ func (s *osStore) seedDir(dir string, files map[string][]byte) error {
 	return nil
 }
 
-func (s *osStore) stageSeedDir(files map[string][]byte) error {
-	if err := s.root.Mkdir(scratchSeedDir, 0o755); err != nil {
+func (s *osStore) stageSeedDir(staged string, files map[string][]byte) error {
+	if err := s.root.Mkdir(staged, 0o755); err != nil {
 		return err
 	}
 	for _, name := range sortedNames(files) {
-		if err := s.root.WriteFile(path.Join(scratchSeedDir, name), files[name], modeFile); err != nil {
+		if err := s.root.WriteFile(path.Join(staged, name), files[name], modeFile); err != nil {
 			return err
 		}
 	}
