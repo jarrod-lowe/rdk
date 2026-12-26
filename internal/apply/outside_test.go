@@ -132,7 +132,7 @@ func (o outsideSet) spec() outsideSpec {
 }
 
 func applyWith(r outsideRepo, o outsideSet) (Result, error) {
-	return run(r.store, "v", connect.Resolve, naming.Default{}, nil, o.spec())
+	return run(r.store, Options{Version: "v"}, connect.Resolve, naming.Default{}, o.spec())
 }
 
 func prevManifest(t *testing.T, r outsideRepo) manifest.Manifest {
@@ -387,7 +387,7 @@ func TestOutsideFileOffTheAllowListIsAnInternalError(t *testing.T) {
 	eachStore(t, func(t *testing.T, r outsideRepo) {
 		spec := outsideSet{files: map[string]string{"elsewhere.yml": "x"}}.spec()
 		spec.doors = map[string]string{wfPath: wfDoor}
-		_, err := run(r.store, "v", connect.Resolve, naming.Default{}, nil, spec)
+		_, err := run(r.store, Options{Version: "v"}, connect.Resolve, naming.Default{}, spec)
 		if err == nil || diag.ExitCode(err) != 2 {
 			t.Fatalf("err = %v (exit %d), want an internal error", err, diag.ExitCode(err))
 		}

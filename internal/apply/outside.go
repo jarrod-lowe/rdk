@@ -97,16 +97,28 @@ func (c outsideChanges) notices() []diag.Diagnostic {
 	return out
 }
 
+// previousManifest is the manifest that the last apply left. A repository without
+// one has never been applied: present is false. err is why it could not be read; it
+// is returned only once everything that comes before planning has been checked.
+type previousManifest struct {
+	manifest.Manifest
+	raw     []byte
+	present bool
+	err     error
+}
+
 // readPreviousManifest reads the manifest of the last apply, before the
 // managed dir is replaced. Absent is the first apply and means no history;
 // unreadable, malformed or naming a path it must not is the user's to fix,
 // since guessing would either forget files rdk owns or claim ones it does not.
-// It also returns the raw bytes and whether the file existed, which Materialize
-// compares against under the lock.
-func readPreviousManifest(store repofs.Store, o outsideSpec) (m manifest.Manifest, raw []byte, present bool, err error) {
-	raw, err = store.ReadFile(manifestPath)
+// The raw bytes and whether the file existed are what Materialize compares against
+// under the lock. The version is kept, if it could be read, even when the rest is
+// refused: a newer rdk may have written a file that this one does not know.
+func readPreviousManifest(store repofs.Store, o outsideSpec) previousManifest {
+	var m manifest.Manifest
+	raw, err := store.ReadFile(manifestPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return manifest.Manifest{}, nil, false, nil
+		return previousManifest{}
 	}
 	if err == nil {
 		if m, err = manifest.Parse(raw); err == nil {
@@ -114,16 +126,16 @@ func readPreviousManifest(store repofs.Store, o outsideSpec) (m manifest.Manifes
 		}
 	}
 	if err != nil {
-		return manifest.Manifest{}, nil, false, diag.Wrap(err, diag.Diagnostic{
+		return previousManifest{Manifest: manifest.Manifest{RdkVersion: m.RdkVersion}, err: diag.Wrap(err, diag.Diagnostic{
 			Code:    diag.CodeManifestUnreadable,
 			File:    manifestPath,
 			Summary: "cannot read rdk's manifest of the files it owns outside " + ManagedDir + "/",
 			Hint: "if git left merge-conflict markers in it, resolve them (either side will do) and re-run; " +
 				"otherwise restore it with git checkout -- " + manifestPath + ". Deleting it makes rdk refuse only those files it wrote earlier " +
 				"whose content differs from what rdk would now write, until you move them aside",
-		})
+		})}
 	}
-	return m, raw, true, nil
+	return previousManifest{Manifest: m, raw: raw, present: true}
 }
 
 // validateManifestPaths refuses a manifest naming a path rdk could never have
@@ -199,7 +211,7 @@ func outsideDiagnostics(cs []manifest.Conflict, o outsideSpec) []diag.Diagnostic
 // crash anywhere leaves the next apply able to finish: a written file the
 // manifest has not caught up with is recognised by its content; a pending
 // deletion is remembered in the published manifest.
-func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version string) (outsideChanges, error) {
+func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, prev previousManifest, version string) (outsideChanges, error) {
 	if o.add != nil {
 		if err := o.add(set); err != nil {
 			return outsideChanges{}, err
@@ -215,12 +227,11 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 		}
 	}
 
-	prev, rawPrev, hadPrev, err := readPreviousManifest(store, o)
-	if err != nil {
-		return outsideChanges{}, err
+	if prev.err != nil {
+		return outsideChanges{}, prev.err
 	}
 	// Planned against this manifest; Materialize re-reads it under the lock.
-	set.ExpectManifest(path.Base(manifestPath), rawPrev, hadPrev)
+	set.ExpectManifest(path.Base(manifestPath), prev.raw, prev.present)
 	seen := map[string][]byte{}
 	seenPresent := map[string]bool{}
 	readDisk := func(p string) ([]byte, bool, error) {
@@ -235,7 +246,7 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, version
 		seen[p], seenPresent[p] = b, err == nil
 		return b, err == nil, err
 	}
-	plan, conflicts, err := manifest.Reconcile(prev, planned, readDisk)
+	plan, conflicts, err := manifest.Reconcile(prev.Manifest, planned, readDisk)
 	if err != nil {
 		return outsideChanges{}, diag.Wrap(err, diag.Diagnostic{
 			Code:    diag.CodeOutsideFileFailed,

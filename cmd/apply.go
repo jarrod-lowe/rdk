@@ -8,7 +8,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -18,6 +17,7 @@ func (a *app) applyCmd() *cobra.Command {
 	// every command shares, so they don't belong on app.
 	var breakLock string
 	var withLock string
+	var allowOlder bool
 	// Captured from UseLock/BreakLock below so each notice can ride with
 	// whatever apply.Run produces — a result on success, an error on failure
 	// — rather than being announced separately before rdk knows either.
@@ -153,7 +153,11 @@ func (a *app) applyCmd() *cobra.Command {
 				brokenLock = info
 				brokeLock = true
 			}
-			res, err := apply.RunWithOrigin(store, version.Current(), func() (string, bool) { return gitremote.OriginURL(wd) })
+			res, err := apply.RunWith(store, apply.Options{
+				Version:    a.rdkVersion(),
+				AllowOlder: allowOlder,
+				Origin:     func() (string, bool) { return gitremote.OriginURL(wd) },
+			})
 			if err != nil {
 				if brokeLock {
 					// The lock is already gone by the time apply.Run can fail —
@@ -179,6 +183,9 @@ func (a *app) applyCmd() *cobra.Command {
 			for _, w := range res.Warnings {
 				a.log.Warn(w)
 			}
+			if res.VersionChanged != nil {
+				a.log.Result(*res.VersionChanged)
+			}
 			// Outside files are reported on every apply (DD-14: loud).
 			for _, o := range res.Outside {
 				a.log.Result(o)
@@ -199,6 +206,7 @@ func (a *app) applyCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&breakLock, "break-lock", "", "remove a stranded lock with this id before applying")
 	cmd.Flags().StringVar(&withLock, "with-lock", "", "run this apply under an existing held lock with this id, without acquiring or releasing it")
+	cmd.Flags().BoolVar(&allowOlder, "allow-older", false, "replace files that a newer rdk made")
 	return cmd
 }
 

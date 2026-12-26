@@ -46,6 +46,9 @@ type Result struct {
 	// Created names each directory rdk made for a module that the user is to
 	// write, which the CLI reports: what is in it is not finished.
 	Created []diag.Diagnostic
+	// VersionChanged says which rdk made the files before, and what to do, if it
+	// was not this one. Nil when nothing changed, and on a first apply.
+	VersionChanged *diag.Diagnostic
 }
 
 // needsGoModule returns the first definition whose kind generates Go code,
@@ -91,22 +94,31 @@ func generateContext(store repofs.Store, gen *parse.Definition) (generate.Contex
 // Run performs apply against the repo the store is rooted at. Pure generation:
 // definitions in, repo content out — no network, no cloud (rules 1-2).
 func Run(store repofs.Store, version string) (Result, error) {
-	return run(store, version, connect.Resolve, naming.Default{}, nil, defaultOutside())
+	return RunWith(store, Options{Version: version})
 }
 
-// RunWithOrigin is Run that also compares the deployment files with the origin
-// remote. origin returns the remote's URL and whether there is one; it is
-// injected so a test needs no git. The URL may hold credentials and is never
-// printed.
-func RunWithOrigin(store repofs.Store, version string, origin func() (string, bool)) (Result, error) {
-	return run(store, version, connect.Resolve, naming.Default{}, origin, defaultOutside())
+// Options is what the command line decides about an apply.
+type Options struct {
+	// Version is the running rdk's.
+	Version string
+	// AllowOlder lets it replace what a newer rdk generated.
+	AllowOlder bool
+	// Origin returns the origin remote's URL and whether there is one, to compare
+	// the deployment files with. It is injected so a test needs no git, and nil
+	// compares nothing. The URL may hold credentials and is never printed.
+	Origin func() (string, bool)
+}
+
+// RunWith is Run with all its options.
+func RunWith(store repofs.Store, opts Options) (Result, error) {
+	return run(store, opts, connect.Resolve, naming.Default{}, defaultOutside())
 }
 
 // resolver is connect.Resolve, passed in so a test can supply warnings no
 // registered kind produces yet.
 type resolver func([]parse.Definition, connect.Names) (connect.Graph, []diag.Diagnostic)
 
-func run(store repofs.Store, version string, resolve resolver, policy naming.Policy, origin func() (string, bool), outside outsideSpec) (res Result, err error) {
+func run(store repofs.Store, opts Options, resolve resolver, policy naming.Policy, outside outsideSpec) (res Result, err error) {
 	// Checked before parsing, not only once something fails: a hard kill or
 	// power loss between Materialize's two renames (see Store.Materialize's
 	// doc comment — displace the current tree to .rdk/old, then publish the
@@ -138,6 +150,14 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		}
 		err = withInterruptedSwapNotice(err)
 	}()
+
+	// Before the definitions: an older rdk may not know a field in them, and would
+	// blame the file and not itself.
+	prev := readPreviousManifest(store, outside)
+	versionChanged, err := checkVersion(prev, opts)
+	if err != nil {
+		return Result{}, err
+	}
 
 	defs, warnings, err := parse.Dir(store, DefsDir)
 	if err != nil {
@@ -215,7 +235,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	if len(envNames) == 0 {
 		warnings = append(warnings, noEnvironments())
 	}
-	warnings = append(warnings, originWarning(files, len(envNames), origin)...)
+	warnings = append(warnings, originWarning(files, len(envNames), opts.Origin)...)
 
 	// After parsing, so a broken definition is reported first. Like a parse
 	// error, a go.mod failure returns before anything is written, and flows
@@ -247,7 +267,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		return Result{}, err
 	}
 
-	outsidePlan, err := planOutside(store, set, outside, version)
+	outsidePlan, err := planOutside(store, set, outside, prev, opts.Version)
 	if err != nil {
 		return Result{}, err
 	}
@@ -457,7 +477,7 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
-	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created}, nil
+	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil
 }
 
 // HandlersDir holds user-owned handler code, one directory per lambda.

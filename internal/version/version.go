@@ -20,6 +20,15 @@ func Current() string {
 	return From(info, ok)
 }
 
+// Older reports whether running is a lower version than previous, by the rules of
+// semantic versions: a prerelease comes before its release, and a commit's
+// pseudo-version after the release before it, by its time. Only two installable
+// versions can be compared. For a development build on either side, or a previous
+// version that is missing or not one, it is false: rdk cannot know.
+func Older(running, previous string) bool {
+	return semver.IsValid(running) && semver.IsValid(previous) && semver.Compare(running, previous) < 0
+}
+
 // From reports the version recorded in info: the main module's version when it
 // is one `go install …@<version>` can reproduce, otherwise Dev.
 //

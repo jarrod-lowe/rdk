@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/logger"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -25,6 +26,9 @@ type app struct {
 	logFormat string
 	logLevel  string
 	color     string
+
+	// version is the running rdk's, if a test gives one. Empty is the build's own.
+	version string
 
 	// storeMu guards store, which is set by whichever subcommand's RunE opens
 	// one (apply, so far) and read by the signal handler below. The two run on
@@ -53,6 +57,13 @@ func (a *app) getStore() repofs.Store {
 	a.storeMu.Lock()
 	defer a.storeMu.Unlock()
 	return a.store
+}
+
+func (a *app) rdkVersion() string {
+	if a.version != "" {
+		return a.version
+	}
+	return version.Current()
 }
 
 // NewRootCmd builds the root command with all subcommands attached.

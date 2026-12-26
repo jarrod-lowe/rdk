@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -17,8 +16,8 @@ func (a *app) versionCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a.log.Result(diag.Diagnostic{
 				Code:    diag.CodeVersion,
-				Summary: "rdk version " + version.Current(),
-				Attrs:   []diag.Attr{diag.Str("version", version.Current())},
+				Summary: "rdk version " + a.rdkVersion(),
+				Attrs:   []diag.Attr{diag.Str("version", a.rdkVersion())},
 			})
 			return nil
 		},

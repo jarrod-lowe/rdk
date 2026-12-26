@@ -43,6 +43,27 @@ func TestFrom(t *testing.T) {
 	})
 }
 
+func TestOlder(t *testing.T) {
+	const (
+		commit1 = "v0.0.0-20261226081711-c0b70b812fec"
+		commit2 = "v0.0.0-20261226103424-0c89a2035333"
+	)
+	// Each is older than the next.
+	ordered := []string{commit1, commit2, "v0.1.0-rc.1", "v0.1.0", "v0.1.1-0.20261227000000-abcdef123456", "v0.1.1", "v0.2.0", "v0.10.0", "v1.0.0"}
+	for i, a := range ordered {
+		for j, b := range ordered {
+			if got := Older(a, b); got != (i < j) {
+				t.Errorf("Older(%q, %q) = %v", a, b, got)
+			}
+		}
+		for _, unknown := range []string{Dev, "", "golden", "0.1.0", "(devel)"} {
+			if Older(a, unknown) || Older(unknown, a) {
+				t.Errorf("%q and %q were compared", a, unknown)
+			}
+		}
+	}
+}
+
 func TestCurrentInTestBinary(t *testing.T) {
 	if got := Current(); got != Dev {
 		t.Errorf("Current() in a test binary = %q, want %q", got, Dev)
