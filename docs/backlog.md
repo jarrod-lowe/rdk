@@ -114,17 +114,6 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
   `gh` needs the host; `rdk apply` refuses such a file with
   `deployment-host-unsupported`.
 
-## Check the pipeline's Terraform download
-
-The AWS provider is checked against hashes rdk ships
-(`rdk-managed/terraform/.terraform.lock.hcl`), but Terraform itself is pinned
-only by version: `setup-terraform` downloads it without checking a hash, so a
-substituted release would be run with the deploy role's credentials.
-
-**What it touches.** The pipeline's plan and apply actions: verify the download
-against a hash held in Go beside `TerraformVersion`, or against HashiCorp's
-signed SHA256SUMS.
-
 ## OpenTofu as an option
 
 **Why.** The generated Terraform is valid for OpenTofu too (rdk's CI validates it
@@ -139,8 +128,9 @@ hashes.
 - **The lock file:** OpenTofu's registry serves its own builds of the provider,
   so it needs its own hashes, held beside `awsProviderHashes` and raised with
   them.
-- **The pipeline:** its actions install Terraform with `setup-terraform`, and
-  its scripts call `terraform`; so do the README's by-hand commands.
+- **The pipeline:** its actions install Terraform with `install-terraform.sh`, which
+  holds the hash of Terraform's release, and its scripts call `terraform`; so do the
+  README's by-hand commands.
 - **rdk's CI:** it runs `tofu init` without the lock check today, and would run
   it with the check, as it does for Terraform.
 
@@ -293,3 +283,18 @@ does not do well, all found in review and none urgent:
   fails every one of those tests. It should retry.
 - **The test that replaces a permission fails slowly.** If the ids clash again, the
   provider retries for five minutes before the test says so.
+
+## Upgrades: what is left
+
+**Why.** DD-25 has what a first release needs. These are left out of it.
+
+- **Pinned defaults (DD-7).** A new version can change resources that are deployed, and only the diff and the plan show
+  it. Accepted for v0.x, and to be decided again before v1.
+- **The live upgrade test:** in the Sandbox, from one commit's version to a later one, through a pull request, with a project
+  that has `permissions` and one that has neither those nor `access`.
+- **After the first tag:** see that `@<tag>` and `@latest` install and report it, and name the tag in the README and in
+  `previousRdk` (`upgrade_test.go`), which has to be raised after each release.
+- **Changes that replace a resource by another attribute, or by a name made in a module's locals,** are not found by the upgrade test. It could plan the
+  new Terraform over a state of the old, as other tests do for permissions.
+- **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
+  version that made the files.

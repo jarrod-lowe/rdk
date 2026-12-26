@@ -1,7 +1,9 @@
 package pipeline
 
 import (
+	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -789,6 +791,108 @@ func TestReviewerCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// --- installing Terraform ---
+
+// terraformSandbox has a curl that writes a small archive, whose "terraform" would
+// leave a file if it were run, and the hash of that archive.
+func terraformSandbox(t *testing.T) (s *sandbox, sum string) {
+	t.Helper()
+	for _, tool := range []string{"unzip", "sha256sum"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	s = newSandbox(t, sample())
+	var archive bytes.Buffer
+	w := zip.NewWriter(&archive)
+	h := &zip.FileHeader{Name: "terraform"}
+	h.SetMode(0o755)
+	f, err := w.CreateHeader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("#!/bin/sh\necho the real terraform\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	served := filepath.Join(t.TempDir(), "served.zip")
+	if err := os.WriteFile(served, archive.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"uname": "#!/bin/sh\necho \"${FAKE_PLATFORM:-Linux x86_64}\"\n",
+		"curl": `#!/bin/sh
+echo "curl $*" >> "$CALLS"
+[ -z "${FAKE_CURL_FAIL:-}" ] || exit 22
+while [ "$1" != --output ]; do shift; done
+cp "$FAKE_ARCHIVE" "$2"
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.set("FAKE_ARCHIVE="+served, "GITHUB_PATH="+filepath.Join(s.tmp, "path"))
+	return s, fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+}
+
+func TestInstallTerraform(t *testing.T) {
+	// nothingInstalled is what every failure must leave.
+	nothingInstalled := func(t *testing.T, s *sandbox) {
+		t.Helper()
+		if got := s.file(filepath.Join(s.tmp, "path")); got != "" {
+			t.Errorf("PATH was given %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(s.tmp, "rdk-terraform", "terraform")); err == nil {
+			t.Error("the archive was unpacked")
+		}
+	}
+	t.Run("the expected archive is installed", func(t *testing.T) {
+		s, sum := terraformSandbox(t)
+		if code, out := s.run("install-terraform.sh", "1.2.3", sum); code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		mustContain(t, "calls", s.log(), "https://releases.hashicorp.com/terraform/1.2.3/terraform_1.2.3_linux_amd64.zip", "--retry 4 --retry-all-errors")
+		dir := strings.TrimSuffix(s.file(filepath.Join(s.tmp, "path")), "\n")
+		out, err := exec.Command(filepath.Join(dir, "terraform")).CombinedOutput()
+		if err != nil || string(out) != "the real terraform\n" {
+			t.Errorf("the terraform in %s: %v\n%s", dir, err, out)
+		}
+	})
+	t.Run("another archive is not unpacked", func(t *testing.T) {
+		s, sum := terraformSandbox(t)
+		code, out := s.run("install-terraform.sh", "1.2.3", TerraformSHA256)
+		if code == 0 {
+			t.Error("an archive with another hash was accepted")
+		}
+		mustContain(t, "output", out, "::error::the download of Terraform 1.2.3 is not the release", sum, TerraformSHA256)
+		nothingInstalled(t, s)
+	})
+	t.Run("a failed download", func(t *testing.T) {
+		s, sum := terraformSandbox(t)
+		s.set("FAKE_CURL_FAIL=1")
+		code, out := s.run("install-terraform.sh", "1.2.3", sum)
+		if code == 0 {
+			t.Error("a failed download was accepted")
+		}
+		mustContain(t, "output", out, "::error::could not download Terraform 1.2.3")
+		nothingInstalled(t, s)
+	})
+	t.Run("another platform", func(t *testing.T) {
+		s, sum := terraformSandbox(t)
+		s.set("FAKE_PLATFORM=Linux aarch64")
+		code, out := s.run("install-terraform.sh", "1.2.3", sum)
+		if code == 0 {
+			t.Error("a platform without a hash was accepted")
+		}
+		mustContain(t, "output", out, "this runner is Linux aarch64")
+		mustNotContain(t, "calls", s.log(), "curl")
+		nothingInstalled(t, s)
+	})
 }
 
 // --- the drift check ---

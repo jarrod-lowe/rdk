@@ -1935,3 +1935,51 @@ func TestApplyAfterInitWithoutIDsNeedsThemOnlyOnceThereIsAnEnvironment(t *testin
 		t.Fatalf("apply with the ids: %v\n%s", err, out)
 	}
 }
+
+// runVersion is run as if by an rdk of that version: a test binary's own is always
+// a development build.
+func runVersion(t *testing.T, dir, version string, args ...string) (string, error) {
+	t.Helper()
+	t.Chdir(dir)
+	a := &app{version: version}
+	root := a.rootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(args)
+	err := root.Execute()
+	if err != nil {
+		err = a.renderFailure(err, &out, &out)
+	}
+	return out.String(), err
+}
+
+func TestApplySaysThatTheVersionChangedAndRefusesAnOlderOne(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, "init"); err != nil {
+		t.Fatal(err)
+	}
+	const changed = "rdk changed from "
+	steps := []struct {
+		version string
+		args    []string
+		want    string // empty: it says nothing of versions
+		exit    int
+	}{
+		{"v0.1.0", []string{"apply"}, "", 0},
+		{"v0.1.0", []string{"apply"}, "", 0},
+		{"v0.2.0", []string{"apply"}, changed + "v0.1.0 to v0.2.0: read the diff", 0},
+		{"v0.1.0", []string{"apply"}, "a newer rdk made these files: v0.2.0, and this one is v0.1.0", 1},
+		{"v0.1.0", []string{"apply", "--allow-older"}, changed + "v0.2.0 to v0.1.0: read the diff", 0},
+		{"v0.1.0", []string{"apply", "--allow-older"}, "", 0},
+	}
+	for i, s := range steps {
+		out, err := runVersion(t, dir, s.version, s.args...)
+		if got := diag.ExitCode(err); err != nil && got != s.exit || err == nil && s.exit != 0 {
+			t.Fatalf("step %d: exit %d (%v)\n%s", i, got, err, out)
+		}
+		if s.want == "" && (strings.Contains(out, changed) || strings.Contains(out, "newer rdk")) || !strings.Contains(out, s.want) {
+			t.Errorf("step %d: want %q in\n%s", i, s.want, out)
+		}
+	}
+}

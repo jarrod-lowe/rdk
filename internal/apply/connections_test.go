@@ -268,10 +268,10 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 		"go.mod":               goModText,
 	})
 	warn := diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, File: "rdk/thumbnailer.yaml", Field: "connections", Summary: "cannot tell"}
-	res, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
+	res, err := run(m, Options{Version: "v"}, func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, warn)
-	}, naming.Default{}, nil, defaultOutside())
+	}, naming.Default{}, defaultOutside())
 	if err != nil {
 		t.Fatalf("a warning must not fail the apply: %v", err)
 	}
@@ -291,10 +291,10 @@ func TestRunReturnsConnectionWarningsAndStillApplies(t *testing.T) {
 
 func TestRunStillFailsOnAConnectionErrorBesideAWarning(t *testing.T) {
 	m := repoOf(t, map[string]string{"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n"), "go.mod": goModText})
-	_, err := run(m, "v", func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
+	_, err := run(m, Options{Version: "v"}, func(defs []parse.Definition, names connect.Names) (connect.Graph, []diag.Diagnostic) {
 		g, ds := connect.Resolve(defs, names)
 		return g, append(ds, diag.Diagnostic{Code: diag.CodeEnvironmentSizeUnchecked, Summary: "w"})
-	}, naming.Default{}, nil, defaultOutside())
+	}, naming.Default{}, defaultOutside())
 	wantCodes(t, err, diag.CodeConnectionTargetUnknown)
 }
 

@@ -210,7 +210,7 @@ func TestANameClashOnlyAnAccountNumberShowsIsReportedAgainstTheDeploymentFile(t 
 // file that matches only in capitalisation says so.
 func TestOriginWithNoDeploymentFileWarns(t *testing.T) {
 	warn := func(files map[string]string, raw string, ok bool) []diag.Diagnostic {
-		res, err := RunWithOrigin(repoOf(t, files), "v", func() (string, bool) { return raw, ok })
+		res, err := RunWith(repoOf(t, files), Options{Version: "v", Origin: func() (string, bool) { return raw, ok }})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,9 +276,9 @@ func TestOriginWithNoDeploymentFileWarns(t *testing.T) {
 }
 
 func TestCredentialsInTheRemoteAreNeverPrinted(t *testing.T) {
-	res, err := RunWithOrigin(repoOf(t, twoEnvFiles(nil)), "v", func() (string, bool) {
+	res, err := RunWith(repoOf(t, twoEnvFiles(nil)), Options{Version: "v", Origin: func() (string, bool) {
 		return "https://user:tok3n@github.com/other-org/app.git", true
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

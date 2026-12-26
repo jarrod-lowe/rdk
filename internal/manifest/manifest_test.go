@@ -176,3 +176,21 @@ func TestConflictsAreSortedByPathAcrossPlannedAndStale(t *testing.T) {
 		t.Errorf("conflicts = %v, want %v", conflicts, want)
 	}
 }
+
+func TestTheVersionIsReadFromAManifestOfAnotherFormat(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"rdk_version": "v1.2.3", "outside_files": {}}`:                   "v1.2.3",
+		`{"rdk_version": "v1.2.3", "outside_files": [{"path": "a"}]}`:      "v1.2.3",
+		`{"rdk_version": "v1.2.3", "outside_files": 1, "new": {"a": [1]}}`: "v1.2.3",
+		`{"outside_files": {}}`: "",
+		`{"rdk_version": 2}`:    "",
+		`{"rdk_version": null}`: "",
+		`["v1.2.3"]`:            "",
+		"<<<<<<< HEAD\n":        "",
+		"":                      "",
+	} {
+		if got := Version([]byte(in)); got != want {
+			t.Errorf("Version(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
