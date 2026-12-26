@@ -1,6 +1,10 @@
 # Policies
 
-**Status:** a proposal. Nothing here is built. It follows DD-7, and says where it departs from it.
+**Status:** slice 1 is built (DD-27). The rest is a proposal. It follows DD-7, and says where it departs from it.
+Decision 1 was made on 27 December 2026: today's names are fine. Decisions 2 and 4 are recommended, not confirmed.
+
+**Named sizes (`size: large`) are decided on: the owner wants them, as the centre of this design. They are being
+designed, and what is said below about leaving them out no longer holds.**
 
 A policy is a rule that holds for the whole project and not for one resource: "functions get 1024 MB in
 production", "keep production's logs for a year", "every bucket is account-local". Today each of these is either
@@ -11,11 +15,10 @@ repeated in every definition or fixed inside rdk.
 - A policy is a file in `rdk/`, `kind: policy`. It gives **defaults**, which a definition can replace, and
   **mandates**, which it cannot. Either can differ by environment type.
 - `rdk explain <resource>` says what each value is and which file it came from.
-- **Names are the one part that has to be settled before the first real deployment.** Everything else can be added to a
-  running project later. So the *decision* on names comes first. The code for it may not be needed: see "Names".
-- An existing project that adds no policy deploys exactly what it did. No bootstrap is needed for any of this, except
-  by a project that chooses its own naming scheme.
-- The first thing to build is a guard: today, changing the project's name after deploying gives no warning at all.
+- **Names stay as they are.** They are the one part that has to be settled before the first real deployment. Everything
+  else can be added to a running project later.
+- An existing project that adds no policy deploys exactly what it did. No bootstrap is needed for any of this.
+- A guard came first: `rdk apply` now refuses to change the project's name after the first apply.
 
 ## What exists today
 
@@ -113,115 +116,39 @@ while idle, and would be a new block in the same file.
 
 ## 2. Names
 
-### What can vary already
+Names are `<project>-<environment>-<resource>`, and stay so. The project's name is the user's own choice, up to 20
+characters. A company that wants `acme-shop-prod-photos` calls the project `acme-shop`.
 
-Names are `<project>-<environment>-<resource>`. The project's name is the user's own choice, up to 20 characters. A
-company that wants `acme-shop-prod-photos` can have it today, by calling the project `acme-shop`.
-
-So a naming setting would add only two things:
-
-```yaml
-# rdk/names.yaml
-kind: policy
-name: names
-description: The company first, then where it runs
-naming:
-  starts_with: acme          # optional, 1 to 10 characters, by the rule for names
-  environment_first: true    # optional; false by default
-```
-
-For the project `shop`, the environment `prod` and the function `thumbnailer`:
-
-| Setting | Function | Log group |
-|---|---|---|
-| none (today) | `shop-prod-thumbnailer` | `/shop/prod/thumbnailer` |
-| `starts_with: acme` | `acme-shop-prod-thumbnailer` | `/acme/shop/prod/thumbnailer` |
-| `environment_first: true` | `prod-shop-thumbnailer` | `/prod/shop/thumbnailer` |
-| both | `acme-prod-shop-thumbnailer` | `/acme/prod/shop/thumbnailer` |
-
-**My advice is not to build this unless there is a naming convention that you have to follow.** It changes the
-permissions that deployments run with, for a small gain.
-
-### Why no more than that
-
-The deploy roles may touch only what begins with this project's and environment's prefix. For a bucket, there are
-moments when the name is the only thing that holds them: S3 ignores a bucket's tags until a setting is turned on
-(DD-21). So these rules cannot bend:
-
-- The project and the environment are both in the name, and before the resource. A scheme with the resource first, or
-  with no environment, cannot be protected.
-- There is no free template such as `{env}_{name}`. It would be an expression (rule 9), and rdk would have to work out
-  whether each one is safe.
-- Endings that AWS requires, such as `-<account>-<region>-an` on a bucket, stay as they are.
-- The IAM path of roles (`/rdk/<project>/<environment>/`), the two tags and the place of the Terraform state do not
-  follow the scheme. They already tell projects apart exactly.
-
-**`environment_first` has a price.** Two projects in one AWS account, `shop` and `shop-admin`, have the prefixes
-`prod-shop-` and `prod-shop-admin-`. The first covers the second. With the project first, `shop-prod-` and
-`shop-admin-prod-` do not overlap. Tags still keep the two apart, except for buckets at the moments described above.
-rdk cannot see another repository, so it can only document this.
-
-### How the permissions follow
-
-The backlog expects new parameters in the roles stack and a higher `RolesVersion`. That would warn every existing project
-until an administrator ran a bootstrap. There is a cheaper way. A scheme is only fixed words, the project and the
-environment, and the template already knows the last two. So rdk writes the scheme into the text of `roles.yaml`, as it does
-with `permissions` (DD-23):
-
-- Without a scheme, `roles.yaml` is the same, byte for byte. `RolesVersion` stays 3 and nobody has to do anything.
-- With one, the project has its own `roles.yaml` from its first bootstrap.
-
-These also build `<project>-<environment>` for themselves, and would have to ask the scheme: `bootstrap.NamePrefix`;
-`${prefix}` in `permissions` and `access`; the check in `internal/perm` for names written out; and the lines in
-`bootstrap.sh` and `check-bootstrap.sh` that fill in `${prefix}`. The size of the policies grows little: 8 places in the
-apply role, 11 characters each at most, with over 5,000 to spare. The sums for the longest names must include the word.
-
-### Length and uniqueness
-
-Nothing new is needed. rdk already checks every name in every environment, and never shortens one. What changes is the room:
-
-| | Limit | Left for the resource's name, `shop` in `prod` | With `starts_with: acme` |
-|---|---|---|---|
-| Account-local bucket | 63, of which AWS's ending takes up to 31 | 22 | 17 |
-| Global bucket | 63, of which the account takes 13 | 40 | 35 |
-| Function, role | 64; a function's name in rdk has at most 32 | 32 | 32 |
-
-A name that is too long is `name-not-possible`, as today. Its hint must then also mention `starts_with`. A name that is
-used twice is `name-clash`, as today.
+**Why there is no naming scheme.** An earlier draft had one: a word in front, or the environment first. The owner has no
+convention that needs it. It would change the permissions that deployments run with, as the deploy roles may touch only
+what begins with this project's and environment's prefix. With the environment first, the prefix of `shop` would also
+cover a project called `shop-admin` in the same account. The backlog has what a scheme would touch.
 
 ### Before the first deployment, and after
 
 | Decide before the first deployment | Can change at any time |
 |---|---|
 | The project's name | Memory, timeout |
-| Each environment's name | Log retention (a shorter one deletes older logs) |
-| The naming scheme | Policies, unless they change `account_local` |
+| Each environment's name, account and region | Log retention (a shorter one deletes older logs) |
+| The state prefix | Policies, unless they change `account_local` |
 | `account_local`, for each bucket | |
 
-AWS cannot rename a function, a bucket or a role. What a change would do after deploying:
+AWS cannot rename a function, a bucket or a role. With another project name the Terraform state is in another place too.
+So a second copy of everything would be made, and the first left behind, with nothing managing it. Another account,
+region or state prefix does the same to an environment.
 
-- **The scheme:** Terraform would want to replace everything. The new roles may not touch the old names, so it would
-  stop part of the way, and a bucket with objects cannot be deleted anyway.
-- **The project's name:** worse, as the state moves too. A second copy of everything would be made, and the
-  first left behind, with nothing managing it.
+### The guard
 
-In both cases the pipeline stops first, because the roles with the new names do not exist. But its message tells
-an administrator to bootstrap, and doing that opens the way to the damage. I tried the change with today's code:
-`rdk apply` renamed everything in a project with two environments, and exited 0 without a word about it.
-
-**So `rdk apply` should refuse.** It compares the name of each environment's apply role with the one in the files that
-it wrote last time (`rdk-managed/pipeline/environments.json`), before it writes anything:
+`rdk apply` refuses these changes before it writes anything:
 
 ```text
-error: config.yaml: the names of everything in dev and prod would change: shop-dev-… becomes store-dev-…
-  AWS cannot rename what is deployed: it would be replaced or left behind, and data in buckets does not move.
-  if anything is deployed, put the old name back. If nothing is, run rdk apply --allow-renames. Nothing was written
+error: config.yaml: the project's name changed from "shop" to "store", so everything in dev, prod would get another name
+  AWS cannot rename anything: what is already deployed would stay with nothing managing it, and the data in it would not move.
+  if anything is deployed, undo the change. If nothing is, or you mean to leave it behind, run rdk apply --allow-renames. Nothing was written
 ```
 
-rdk never knows whether something is deployed, since it does not call AWS, so it asks. Reading old output as a safety
-check, and never to decide new output, is what rule 13 allows. If the old file is missing or unreadable, nothing is
-compared. The guard does not see a renamed environment or resource: that looks like removing one and adding another,
-which is ordinary, and the plan shows it.
+It compares with what the last apply wrote for each deployment. It does not see a renamed environment or resource: that
+looks like removing one and adding another, which is ordinary, and the plan shows it. DD-27 has the rest.
 
 There is no supported way to move a deployed project to other names. It is a new deployment, with its data copied by hand.
 
@@ -303,7 +230,7 @@ timeout_seconds is 30 in every environment: written in rdk/thumbnailer.yaml, in 
 log_retention_days is 7 in dev: a default of the policy "sizes" (rdk/sizes.yaml), in place of rdk's own 30
 log_retention_days is 30 in stage: a default of the policy "sizes" (rdk/sizes.yaml)
 log_retention_days is 365 in prod: the policy "house-rules" (rdk/house-rules.yaml) needs at least 365, in place of 90 from the policy "sizes"
-names begin with shop-<environment>-: rdk's own scheme. rdk-managed/README.md lists them
+names begin with shop-<environment>-. rdk-managed/README.md lists them
 ```
 
 - It takes one resource. It reads the files, writes nothing and calls nothing.
@@ -339,10 +266,10 @@ Not designed here, and not prevented:
 - **With no policy file, nothing that is deployed changes, and no bootstrap is asked for.** As with every upgrade, some
   generated files change: the Lambda module gets a variable for log retention, with the same 30 days.
 - The definitions stay valid.
-- The one new refusal is `--allow-renames`, and only when names change.
+- The one new refusal is the guard's (section 2), and only when the project's name, or an environment's account, region
+  or state prefix, changes.
 - Adding defaults or mandates later needs no bootstrap: the apply role may already change functions, log groups and
   buckets of its own.
-- Only a naming scheme needs one, and a new project has its first bootstrap anyway.
 - An older rdk refuses a project that a newer one has written, as it does today. So it never ignores a policy.
 
 ## 8. Slices
@@ -351,28 +278,24 @@ Each is one pull request and useful by itself.
 
 | | What | Touches | Live test in AWS |
 |---|---|---|---|
-| 1 | **Refuse to rename everything.** The guard and `--allow-renames` | `internal/apply`, `cmd` | No: it only refuses, before writing |
-| 2 | **A naming scheme.** Only if decision 1 asks for it | `naming`, `bootstrap`, `perm`, two scripts, the new `policy` kind | **Yes, a full one:** bootstrap, deploy, change, destroy, and a second project whose prefix overlaps |
+| 1 | **Refuse to rename everything.** *Built.* The guard and `--allow-renames` | `internal/apply`, `cmd`, one message of the pipeline | No: it only refuses, before writing |
 | 3 | **`rdk explain`,** for rdk's defaults and definitions. Defaults move into the schema, and rdk records what the author wrote | `schema`, `parse`, `kind/*`, `cmd`, a new package that chooses values | No: a test shows that the generated files are the same |
 | 4 | **`log_retention_days` for functions,** as an ordinary setting, default 30 | `kind/lambda` and its module | Yes, short: an upgrade changes nothing, and a new value arrives |
 | 5 | **Policies with `defaults`,** by environment type | the `policy` kind, the new package, `generate` | Yes: two environments of different types, and a value that moves from fixed to by type with an empty plan |
 | 6 | **Mandates** | the new package, `docs/backlog.md` (closes "Requiring account-local buckets") | Yes, short: a moved default, and a bucket under `must_be` with an empty plan |
 
-**After slice 1, and 2 if it is wanted, a real project can start.** Slices 3 to 6 can be added to it while it
+There is no slice 2: it was the naming scheme, and it is dropped.
+
+**After slice 1, a real project can start.** Slices 3 to 6 can be added to it while it
 runs, and replace nothing.
 
 ## 9. Decisions for the owner
 
-1. **Do you need names that today's rule cannot give?** They are `<project>-<environment>-<resource>`, and the project's
-   name can hold a company or team, as in `acme-shop`.
-   *Recommendation: no, unless you have a convention to follow, such as the environment first.* It touches the
-   permissions of deployments for little gain. If yes, slice 2 must come before your first real deployment. If no, choose
-   the project's name with care. A scheme can still come later, for projects that are new then.
+1. **Names: decided on 27 December 2026.** Today's are fine: `<project>-<environment>-<resource>`. No scheme is built.
 2. **When a definition breaks a rule, should rdk stop or correct it?**
    *Recommendation: stop with an error for what somebody wrote, and correct only a default.* Then a definition never says
    one thing while AWS has another.
-3. **Leave out named sizes (`size: large`) for now?**
-   *Recommendation: yes.* A number in a definition then holds in every environment. For Lambda that costs almost nothing.
+3. **Named sizes: decided on 27 December 2026.** They are wanted, and are being designed.
 4. **Leave out pins for old defaults?**
    *Recommendation: yes.* Release notes that give a short policy do the same job in the open.
 
@@ -386,12 +309,10 @@ If this is accepted, DD-7 gets a note with these points:
 - `--trace` and per-value loser lists are not needed: `explain` always says what lost.
 - Its examples do not fit rdk today: tracing is always on, and there are no named sizes. `docs/goal.md` uses both, and
   gets the same correction.
-- The backlog's entry on name prefixes changes: text in the template, and no parameters or new `RolesVersion`.
 
 ## What was checked, and what was not
 
-Checked by running today's code: the silent rename, and the form of the `settings` variable in Terraform. Read in the
-code: the settings and where their defaults are, every place that builds a prefix, and what the bootstrap check compares.
+Checked by running the code: the silent rename, before the guard, and the form of the `settings` variable in Terraform. Read in the
+code: the settings and where their defaults are, and every place that builds a name.
 
-Not tried: anything in AWS. What a changed scheme would do to a deployed project is worked out from the roles'
-permissions. The overlap that `environment_first` brings is worked out from the same.
+Not tried: anything in AWS. What a changed name would do to a deployed project is worked out from the generated files.

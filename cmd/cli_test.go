@@ -1983,3 +1983,38 @@ func TestApplySaysThatTheVersionChangedAndRefusesAnOlderOne(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRefusesToRenameTheProject(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("rdk/config.yaml", "kind: config\nname: shop\n")
+	write("rdk/dev.yaml", "kind: environment\nname: dev\ndescription: d\ntype: development\naccount: workloads\n")
+	write("rdk/deployments/github.com/acme/shop.yaml", "github: {repository_id: \"1\", owner_id: \"2\"}\naws: {accounts: {workloads: \"123456789012\"}}\nenvironments: {dev: {region: eu-west-2}}\n")
+	if out, err := run(t, dir, "apply"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	write("rdk/config.yaml", "kind: config\nname: store\n")
+	out, err := run(t, dir, "apply")
+	if diag.ExitCode(err) != 1 {
+		t.Fatalf("exit %d\n%s", diag.ExitCode(err), out)
+	}
+	const want = `error: config.yaml: the project's name changed from "shop" to "store", so everything in dev would get another name
+  AWS cannot rename anything: what is already deployed would stay with nothing managing it, and the data in it would not move.
+  if anything is deployed, undo the change. If nothing is, or you mean to leave it behind, run rdk apply --allow-renames. Nothing was written
+`
+	if !strings.Contains(out, want) {
+		t.Errorf("got\n%s\nwant\n%s", out, want)
+	}
+	if out, err := run(t, dir, "apply", "--allow-renames"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
