@@ -1676,6 +1676,9 @@ any other attribute whose change replaces a resource. A change made on purpose i
 compared the files on a runner and stopped stale ones. *Not tested live:* an upgrade that needs a bootstrap, a deployment of an
 older version, and more than one environment or account.
 
+*Tested locally* with the first tag, v0.1.0: `@v0.1.0` and `@latest` install it and it reports its version, and a project
+of an earlier commit upgrades to it.
+
 **Residual risk / still open.**
 
 - An apply that was killed between its two renames leaves no manifest in place, so the next one compares nothing.
