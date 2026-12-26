@@ -1576,7 +1576,8 @@ stay refused, with a reason too:
 *Tested live* in the Sandbox (2026-12-26), in one environment and region: an upgrade of a project with `permissions`, which
 has to bootstrap once; wildcards with a reason, for a VPC and a layer; a role passed to EventBridge Scheduler, and another
 project's role refused; and stages of HTTP APIs, closed for the deploy role and in the boundary, and opened with a reason.
-*Not tested live:* stages of REST APIs, a stage statement with a `Condition`, passing a role to any other service, and more
+Stages of REST APIs were tested closed the day after, for the deploy role and in the boundary.
+*Not tested live:* stages of REST APIs opened with a reason, a stage statement with a `Condition`, passing a role to any other service, and more
 than one environment or account.
 
 **Event source mappings are only to the environment's own functions.** IAM checks a mapping's tags and not whose
@@ -1664,6 +1665,11 @@ same as a new one, and the user's files must stay. It fails if:
 
 It compares names inside modules as they are written, and does not follow one through a module's locals. Nor does it see
 any other attribute whose change replaces a resource. A change made on purpose is accepted by name, with a reason.
+
+*Tested live* in the Sandbox (2026-12-27), with commits as the versions: an upgrade by the README of a project with
+`permissions` and `access`, and of one with neither. Nothing deployed changed and no bootstrap was asked for. The check job
+compared the files on a runner and stopped stale ones. *Not tested live:* an upgrade that needs a bootstrap, a deployment of an
+older version, and more than one environment or account.
 
 **Residual risk / still open.**
 

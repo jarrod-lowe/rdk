@@ -228,6 +228,11 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 - **A rebase merge that drops the permissions in one commit and the definition in a later one**: the command in the
   advice shows the README from between the two, which may not have the steps.
 - **Annotations are slow for very long errors**, as the shell reads them line by line.
+- **Stages of REST APIs get wrong advice.** When the deploy role is denied one, the pipeline says that rdk denies it
+  whatever `permissions` say. A statement with a reason for `/restapis/*/stages` opens it, as for HTTP APIs, whose advice is
+  right.
+- **`access` refuses `apigateway:PUT` on `/tags/*`**, and says that rdk adds it. That is so for the deploy role only. A function that
+  makes a tagged stage of a REST API needs it, and has to ask for `Resource: "*"` with a reason.
 
 ## Roles that someone outside the account may use
 
@@ -290,8 +295,6 @@ does not do well, all found in review and none urgent:
 
 - **Pinned defaults (DD-7).** A new version can change resources that are deployed, and only the diff and the plan show
   it. Accepted for v0.x, and to be decided again before v1.
-- **The live upgrade test:** in the Sandbox, from one commit's version to a later one, through a pull request, with a project
-  that has `permissions` and one that has neither those nor `access`.
 - **After the first tag:** see that `@<tag>` and `@latest` install and report it, and name the tag in the README and in
   `previousRdk` (`upgrade_test.go`), which has to be raised after each release.
 - **Changes that replace a resource by another attribute, or by a name made in a module's locals,** are not found by the upgrade test. It could plan the

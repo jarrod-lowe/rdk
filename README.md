@@ -33,6 +33,8 @@ that the committed files are what it generates. A build from a checkout calls it
 
 1. In a clone of your repository on GitHub, run `rdk init`. It writes `rdk/config.yaml`,
    and a deployment file, `rdk/deployments/github.com/<owner>/<repo>.yaml`.
+   Check the project's name in `rdk/config.yaml` now: it comes from the name of the
+   directory, and it goes into the name of every resource in AWS.
 2. Add a file for each resource, and one for each environment. For example,
    `rdk/photos.yaml`:
 
@@ -84,7 +86,7 @@ message, they need to install the version that it names.
 ## Go back
 
 Revert the commit of the upgrade, with `git revert <commit>`, and install the version
-that you had. If you cannot revert it, install the older version and run
+that you had. If the commit is a merge, git needs `git revert -m 1 <commit>`. If you cannot revert it, install the older version and run
 `rdk apply --allow-older`. A version from before the flag existed says `unknown flag`: leave
 the flag out, as those versions do not refuse. Then read the difference and the plan, as for
 an upgrade. The older version may need its own bootstrap.
