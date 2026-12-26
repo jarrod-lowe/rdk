@@ -248,8 +248,8 @@ func TestTheApprovalsText(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
 	}
-	const about = "NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
-	if doc.About[groups[0]] != about || len(doc.About) != 1 || strings.Contains(all, "Anyone who can merge") {
+	const about = "Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project: anyone who can merge here may be able to use it on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
+	if doc.About[groups[0]] != about || len(doc.About) != 1 || strings.Contains(all, "nyone who can merge") {
 		t.Errorf("above the groups: %q", doc.About)
 	}
 	if added := strings.Join(doc.Added, "\n"); !strings.Contains(added, "ApiTags: ") || !strings.Contains(added, "KeepPermissions: ") || !strings.Contains(added, "PassOwnRoles: ") {
@@ -311,7 +311,7 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 	}
 	spec := withPermissions(t, queueGrant, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"*\", without_tags: \"``` <b>x</b> [y](z) ```\"}\n")
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  NOT LIMITED TO THIS PROJECT. Anyone who can merge here", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs25df322b"`, "KeepPermissions: "} {
+	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Where an entry says NOT LIMITED TO THIS PROJECT, or that", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs25df322b"`, "KeepPermissions: "} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q", want)
 		}

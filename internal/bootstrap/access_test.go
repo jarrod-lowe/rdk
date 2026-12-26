@@ -191,7 +191,7 @@ func TestTheApprovalsTextForAccess(t *testing.T) {
 		}
 	}
 	about := doc.About[groups[accessGroup]]
-	for _, want := range []string{"any role", "without asking you", "outside this account", "Anyone who can merge here"} {
+	for _, want := range []string{"any role", "without asking you", "outside this account", "this account may use. " + aboutReach, "Where an entry says NOT LIMITED"} {
 		if !strings.Contains(groups[accessGroup]+" "+about, want) && !strings.Contains(strings.ToLower(groups[accessGroup])+" "+about, want) {
 			t.Errorf("no %q in %q", want, about)
 		}

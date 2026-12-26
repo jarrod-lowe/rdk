@@ -96,11 +96,12 @@ the same in every environment, with that environment's values for the `${...}` n
 
 ```text
 REACHES, OR MAY REACH, PAST THIS PROJECT
-  NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in
-        | this account, without asking you again. If it can run code, change code or give
-        | credentials, they may get the rights of anything else in the account, an administrator's
-        | included. If it can set tags, they can mark other projects' things as this project's, and
-        | then every other line here reaches those too.
+  Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project: anyone
+        | who can merge here may be able to use it on other projects' things in this account,
+        | without asking you again. If it can run code, change code or give credentials, they may
+        | get the rights of anything else in the account, an administrator's included. If it can set
+        | tags, they can mark other projects' things as this project's, and then every other line
+        | here reaches those too.
   Apigateway228e8490  apigateway:POST   (NOT tried by rdk)
       on arn:aws:apigateway:*::/apis/*/stages
       lets a stage be added to any HTTP API in this account, another project's included

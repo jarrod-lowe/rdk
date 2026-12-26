@@ -666,7 +666,7 @@ SHOW='
   | "", "  " + $g, ($about[$g]? // empty | "  " + .),
     ($by[$g][] | . as $grant
       | "  " + (if ($have | index([$grant.id])) then "= " else "+ " end) + .label + "  " + (.lines[0] | fill),
-        (select($have | index([$grant.was]) and (index([$grant.id]) | not)) | "      approved again after an upgrade of rdk; nothing needs to be destroyed"),
+        (select($have | index([$grant.was]) and (index([$grant.id]) | not)) | "      asked again after an upgrade of rdk: it may allow more than it did. Nothing needs to be destroyed"),
         (.lines[1:][] | "      " + fill))),
   (select(((.added // []) | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
   (($have - $want) | select(length > 0)

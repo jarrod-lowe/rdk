@@ -1232,8 +1232,8 @@ what the stack has with what the branch asks for, and asks:
 acme-dev-rdk-bootstrap: what the repository's own Terraform may do in environment dev
 
   REACHES, OR MAY REACH, PAST THIS PROJECT
-  NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects'
-        | things in this account, without asking you again. … (the whole warning)
+  Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project:
+        | anyone who can merge here … (the whole warning)
   + Snse470c826  sns:Subscribe   (NOT tried by rdk)
       on arn:aws:sns:ap-southeast-2:111122223333:platform-alerts
       only if StringEquals "sns:Protocol" = "sqs"
@@ -1271,8 +1271,8 @@ Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
 - **There is one warning**, and no list of the actions that it is true of (*One general rule for what rdk cannot limit*).
 - `+` is new, `=` is there already, `-` would go. What reaches furthest comes first.
 - **After an upgrade of rdk that raises the form of the ids**, `permissions.json` has the id that each statement had before.
-  One that is the same but for that is shown as `+`, with "approved again after an upgrade of rdk; nothing needs to be
-  destroyed", and not as something that goes. The pipeline's check does the same.
+  One that is the same but for that is shown as `+`, with "asked again after an upgrade of rdk: it may allow more than it did.
+  Nothing needs to be destroyed", and not as something that goes. The pipeline's check does the same.
 - **What is there already is decided by the whole statement**, through a full SHA-256 of it, and
   never by the short id, which is a label. Eight digits can be made to collide on purpose: a new
   statement would then be shown as `=`.
@@ -1644,7 +1644,7 @@ The same script, list and question as for `permissions`, with a group of its own
 ```text
   WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
   Later merges can use this without asking you: for other functions, or for a role that someone
-  outside this account may use. NOT LIMITED TO THIS PROJECT. … (the whole warning, if an entry may
+  outside this account may use. Where an entry says NOT LIMITED … (the whole warning, if an entry may
   reach past the project)
   + AccessSns3f9a1c20      sns:Publish   (tried by rdk)
       on anything with this project's and environment's tags
@@ -1789,8 +1789,8 @@ containers, a layer or a shared bucket need no words in rdk.
 
 **The warning**, in place of all the special ones, once above the group that reaches, or may reach, past the project:
 
-> NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in this account, without
-> asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the
+> Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project: anyone who can merge here may be
+> able to use it on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the
 > account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and
 > then every other line here reaches those too.
 
@@ -1851,7 +1851,7 @@ only.
 
 **Who needs a bootstrap.** Every project with `permissions`, **once**. `NoCode` left its policy, so a line such as
 `ssm:*` allows more than was approved, and must be approved again: `idForm` is 2 for `permissions`, and an apply stops
-until then. The run shows each statement as new, says that it is approved again and that nothing needs to be destroyed, and
+until then. The run shows each statement as new, says that it may allow more than it did and that nothing needs to be destroyed, and
 brings the new `PassOwnRoles`. `access` keeps
 its ids, as what it allows does not change, and a raised id there would stop the script. A project without `permissions`
 needs no bootstrap. The queue, schedule, HTTP API and topic examples keep their definitions.

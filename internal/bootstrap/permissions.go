@@ -340,7 +340,7 @@ func grantLines(g perm.Grant) []string {
 // above its group. rdk has no list of the actions it is true of: none could be complete.
 const (
 	notLimited = "NOT LIMITED TO THIS PROJECT"
-	aboutReach = notLimited + ". Anyone who can merge here can use this on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
+	aboutReach = "Where an entry says " + notLimited + ", or that it may reach past this project: anyone who can merge here may be able to use it on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
 )
 
 // limitLines says what does not hold a statement, or may not.

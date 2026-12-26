@@ -105,11 +105,12 @@ THIS PROJECT'S TAGS AND NAMES
 
 WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
   Later merges can use this without asking you: for other functions, or for a role that someone
-        | outside this account may use. NOT LIMITED TO THIS PROJECT. Anyone who can merge here can
-        | use this on other projects' things in this account, without asking you again. If it can
-        | run code, change code or give credentials, they may get the rights of anything else in the
-        | account, an administrator's included. If it can set tags, they can mark other projects'
-        | things as this project's, and then every other line here reaches those too.
+        | outside this account may use. Where an entry says NOT LIMITED TO THIS PROJECT, or that it
+        | may reach past this project: anyone who can merge here may be able to use it on other
+        | projects' things in this account, without asking you again. If it can run code, change
+        | code or give credentials, they may get the rights of anything else in the account, an
+        | administrator's included. If it can set tags, they can mark other projects' things as this
+        | project's, and then every other line here reaches those too.
   AccessSes20e238af  ses:SendEmail   (NOT tried by rdk)
       on arn:${partition}:ses:${region}:${account}:identity/*
       only if StringEquals "ses:FromAddress" = "jobs@example.com"
