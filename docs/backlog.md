@@ -295,8 +295,6 @@ does not do well, all found in review and none urgent:
 
 - **Pinned defaults (DD-7).** A new version can change resources that are deployed, and only the diff and the plan show
   it. Accepted for v0.x, and to be decided again before v1.
-- **After the first tag:** see that `@<tag>` and `@latest` install and report it, and name the tag in the README and in
-  `previousRdk` (`upgrade_test.go`), which has to be raised after each release.
 - **Changes that replace a resource by another attribute, or by a name made in a module's locals,** are not found by the upgrade test. It could plan the
   new Terraform over a state of the old, as other tests do for permissions.
 - **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the

@@ -22,10 +22,9 @@ import (
 )
 
 // previousRdk is the version that TestUpgradeFromThePreviousRdk upgrades from: the
-// last release, or until there is one a commit of main, as `rdk version` prints it.
-// Raise it after each release, and then empty notReadByThePreviousRdk and
-// acceptedChanges.
-const previousRdk = "v0.0.0-20261226103424-0c89a2035333"
+// last release. Raise it after each release, and then empty notReadByThePreviousRdk
+// and acceptedChanges. scripts/release.sh reads it, and refuses a release if it is old.
+const previousRdk = "v0.1.0"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
 // why: it uses something new, or a definition had to be edited. The release notes
@@ -133,7 +132,7 @@ func TestUpgradeFromThePreviousRdk(t *testing.T) {
 // installRdk installs a version of rdk as a user would, and returns its path. It
 // fails, and never skips, if it cannot: a suite that passes without the upgrade
 // says nothing about it. The module comes from GitHub and not from Go's proxy,
-// which would keep a commit's version for ever.
+// which would keep the version for ever if it is a commit's.
 func installRdk(t *testing.T, version string) string {
 	t.Helper()
 	const module = "github.com/jarrod-lowe/rdk"

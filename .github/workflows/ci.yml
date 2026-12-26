@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # release.yml runs the same tests before it publishes.
+  workflow_call:
 
 permissions:
   contents: read

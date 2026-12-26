@@ -95,7 +95,7 @@ an upgrade. The older version may need its own bootstrap.
 
 rdk is young. Until v1.0.0, a new version may need a bootstrap, or an edit of your
 definitions, and it may change resources that are deployed. The notes of each release say
-so. They are in the text of the release on GitHub.
+so. They are on GitHub, with each release, and in [docs/releases](docs/releases).
 
 ## Licence
 

@@ -1,0 +1,88 @@
+name: Release
+
+# Started by hand, in the Actions tab. docs/releases/README.md says how.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, as vX.Y.Z
+        required: true
+        type: string
+      dry_run:
+        description: Do everything except publish
+        required: true
+        type: boolean
+        default: true
+
+run-name: Release ${{ inputs.version }}${{ inputs.dry_run && ' (dry run)' || '' }}
+
+permissions:
+  contents: read
+
+# One at a time. A second one waits, and its checks then see what the first published.
+# Only one can wait: a third cancels it, and waits instead.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check that the version can be published
+        run: scripts/release.sh check
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install this commit, and upgrade projects of the last release
+        run: scripts/release.sh rehearse
+
+  test:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  # The only job that can write.
+  publish:
+    needs: [check, test]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Publish the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh publish
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the published version, and upgrade projects of the last release
+        run: scripts/release.sh verify
+      - name: Say what a failure means
+        if: ${{ failure() || cancelled() }}
+        run: |
+          message="$VERSION IS published, and this check of it did not pass. If the error above says to wait, or the network failed, use Re-run failed jobs. Otherwise, correct the fault and release a new version. Do not move or delete the tag: people may have $VERSION already."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
