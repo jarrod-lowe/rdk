@@ -283,3 +283,18 @@ does not do well, all found in review and none urgent:
   fails every one of those tests. It should retry.
 - **The test that replaces a permission fails slowly.** If the ids clash again, the
   provider retries for five minutes before the test says so.
+
+## Upgrades: what is left
+
+**Why.** DD-25 has what a first release needs. These are left out of it.
+
+- **Pinned defaults (DD-7).** A new version can change resources that are deployed, and only the diff and the plan show
+  it. Accepted for v0.x, and to be decided again before v1.
+- **The live upgrade test:** in the Sandbox, from one commit's version to a later one, through a pull request, with a project
+  that has `permissions` and one that has neither those nor `access`.
+- **After the first tag:** see that `@<tag>` and `@latest` install and report it, and name the tag in the README and in
+  `previousRdk` (`upgrade_test.go`), which has to be raised after each release.
+- **Changes that replace a resource without a new address or name** are not found by the upgrade test. It could plan the
+  new Terraform over a state of the old, as other tests do for permissions.
+- **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
+  version that made the files.

@@ -1,0 +1,94 @@
+# rdk
+
+rdk, the Repository Development Kit, writes the common machinery of a service's
+repository, so that you write only the application. You describe each resource in a
+small YAML file in `rdk/`. `rdk apply` turns them into Terraform, least-privilege IAM
+roles, the start of each Lambda function in Go, and a GitHub Actions pipeline that
+plans every pull request and deploys when it is merged.
+
+rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS itself:
+it writes files, you review and commit them, and the pipeline deploys them. The
+directory `rdk-managed/` is rdk's, and is written again at every apply. The code in
+`handlers/`, `hooks/` and `terraform/` is yours.
+
+## Install
+
+You need Go and git. There is no numbered release yet, so install the newest commit:
+
+```sh
+go install github.com/jarrod-lowe/rdk@main
+rdk version
+```
+
+If `rdk` is not found, add Go's directory of programs to your `PATH`:
+`export PATH="$PATH:$(go env GOPATH)/bin"`.
+
+`rdk version` prints the exact version, such as `v0.0.0-<time>-<commit>`. Everyone who
+works on a project should use the same one: `go install github.com/jarrod-lowe/rdk@<version>`.
+`rdk-managed/manifest.json` records it, and the pipeline installs that one to check
+that the committed files are what it generates. A build from a checkout calls itself
+`dev`, and the pipeline then skips the check.
+
+## Start a project
+
+1. In a clone of your repository on GitHub, run `rdk init`. It writes `rdk/config.yaml`,
+   and a deployment file, `rdk/deployments/github.com/<owner>/<repo>.yaml`.
+2. Add a file for each resource, and one for each environment. For example,
+   `rdk/photos.yaml`:
+
+   ```yaml
+   kind: s3-bucket
+   name: photos
+   description: Original photos
+   ```
+
+   and `rdk/dev.yaml`:
+
+   ```yaml
+   kind: environment
+   name: dev
+   description: Development
+   type: development
+   account: workloads-dev
+   ```
+
+3. In the deployment file, give the number of the AWS account `workloads-dev` and the
+   region of `dev`. The comments in the file show how.
+4. Run `rdk apply`, read what it wrote, and commit everything.
+5. Before the first merge, an administrator prepares each AWS account and GitHub's
+   environments, once. `rdk-managed/README.md` says how, under "Bootstrap" and "GitHub
+   environments".
+6. Open a pull request. The pipeline comments what it would change, and deploys when you
+   merge.
+
+`rdk-managed/README.md` describes your own project: its names, its connections, its
+pipeline and how to deploy by hand.
+
+## Upgrade
+
+1. Read the notes of each release that you pass.
+2. On a new branch, install the new version, and run `rdk apply`. It says which version
+   you come from.
+3. Read the difference with `git diff`, commit it, and open a pull request. Read the plan
+   as well: a new version can change resources that are deployed.
+4. If the pipeline warns that the roles in AWS are behind, an administrator runs
+   `bootstrap.sh` **from this branch, shortly before you merge**. From then until the merge,
+   deployments from `main` may stop, as `main` still asks for the old roles. If you merge
+   first, the deployment stops before it changes anything, until the bootstrap.
+5. Merge.
+
+An older rdk refuses to replace the files of a newer one. If a colleague gets that
+message, they need to install the version that it names.
+
+## Go back
+
+Revert the commit of the upgrade, with `git revert <commit>`, and install the version
+that you had. If you cannot revert it, install the older version and run
+`rdk apply --allow-older`. Then read the difference and the plan, as for an upgrade. The
+older version may need its own bootstrap.
+
+## What to expect of v0.x
+
+rdk is young. Until v1.0.0, a new version may need a bootstrap, or an edit of your
+definitions, and it may change resources that are deployed. The notes of each release say
+so. They are in the text of the release on GitHub.

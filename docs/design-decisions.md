@@ -1552,8 +1552,15 @@ policies that a module writes itself.
   at the same time, the old statement has to stay declared until the new one is deployed.
 - **rdk does not limit an entry to functions by itself.** `lambda:SourceFunctionArn` would, and it
   breaks event source mappings and roles for other services. An author can add it as a condition.
-- *Not tested live yet:* the whole of it, as rdk writes it. The boundary's tags, the time that a
-  change takes, and reading the roles were measured in AWS by hand.
+- *Tested live* in the Sandbox, with one environment: a function with a topic and a parameter, made, updated and
+  destroyed; a module with a function of its own; a policy that a module attaches by `role_name`; two profiles in one
+  function; conditions; and that untagged resources and another environment's are refused, by the boundary alone too. An
+  entry stopped the apply until the bootstrap, and taking one away too early was stopped or asked about.
+  *Not tested live:* more than one environment or account, a change that both adds and removes, `lambda:SourceFunctionArn`,
+  a Bedrock model, repeated rounds, an upgrade of a project without `permissions`, a bootstrap from a branch with an
+  older rdk, `--allow-removal`, attached or unreadable managed policies, a role left by a failed destroy, a deployment
+  while the last question is open, two profiles that share an id, and another resource with the same statement or a
+  rename without a bootstrap. Another project's resources were tried later, in the test of event source mappings below.
 
 **One general rule for what rdk cannot limit (the user's decision, 2026-12-26).** With `without_tags` and a reason, an
 author may ask for any action on any resource, wildcards included, and an administrator reads one plain warning and
@@ -1624,6 +1631,38 @@ take messages.
   `sqs:Receive*` matches only `ReceiveMessage`. No other action in it is known to take work from a
   consumer. `ec2messages:GetMessages` may (`backlog.md`).
 
+## DD-25 — Versions, upgrades and going back
+
+**Decision (the user's, 2026-12-26).**
+
+- **A release is a git tag.** `go install …@<version>` builds it, reports it, and is what the pipeline's check job runs.
+  There is no release workflow and there are no built files. A tag that is published stays: Go's proxy keeps it, so a
+  mistake needs the next number.
+- **The notes of a release are the text of the GitHub release.** There is no file of changes in the repository. They say
+  when a version needs a bootstrap or an edit.
+- **v0.x promises no more than that.** A version may need a bootstrap or an edit of the definitions.
+- **Pinned defaults (DD-7) are not built, and that is accepted for v0.x.** So an upgrade can change what is deployed. The
+  diff and the plan show it.
+- **`rdk apply` refuses to replace the files of a newer rdk**, before it reads the definitions or writes anything, unless
+  it is given `--allow-older`. An older one would quietly undo what the newer fixed, or blame a field that it does not
+  know. The usual way back is to revert the commit of the upgrade, which needs no flag.
+- **An apply with another version than the last says so in one line**, on stdout, with what to do.
+
+**What is compared.** The version in the manifest, by the rules of semantic versions. A prerelease is before its release.
+A commit's pseudo-version is after the release before it, and is ordered by its time, so two branches are compared by when
+their commits were made. What cannot be compared never stops an apply: a development build on either side, and a version
+that is missing or not one. A development build over a release's files says also that the pipeline does not check them. The
+check job runs the version that the manifest names, so it sees neither the refusal nor the line.
+
+**A test upgrades every golden project** from the previous rdk, which it installs, in CI. An upgraded project must be the
+same as a new one; the user's files must stay; and no address may go without a `moved` block (DD-2), and no physical name
+may change. It does not see an attribute whose change replaces a resource.
+
+**Residual risk / still open.**
+
+- An apply that was killed between its two renames leaves no manifest in place, so the next one compares nothing.
+- rdk versions from before this decision do not refuse.
+
 ---
 
 ### Fault scorecard (see `alternatives.md`)
@@ -1636,7 +1675,7 @@ take messages.
 | #7 Extension / escape hatch (the 20%) | Addressed by DD-5 and DD-23; residual: what a module does is its author's claim |
 | #9 Connections model / consistency / diagram | Addressed by DD-6; residual: non-local readability (`rdk explain`), provider-constraint validation |
 | #4 Policy precedence matrix | Addressed by DD-7 (single ordered stack); residual: intra-layer policy conflicts |
-| #5 Improved Defaults layer | Addressed by DD-7 (pins bounded to "default was winning"); residual: overlap with DD-2 module-version pinning |
+| #5 Improved Defaults layer | Addressed by DD-7 (pins bounded to "default was winning"), not built, which is accepted for v0.x (DD-25); residual: overlap with DD-2 module-version pinning |
 | #12 AI-friendly (traceability) | Half-addressed by DD-7 (`rdk explain`, provenance); residual: broader "helpful output everywhere" is cross-cutting |
 | #8 State management | Reframed by DD-8 (apply generates; a generated pipeline deploys + owns state); residual: bootstrap chicken-and-egg |
 | #2 Uniformity vs env divergence | Resolved by DD-9 — constraint kept *by design*; variation is values-only (policy/flags/selectors); residual: flag & selector mechanisms, idle-cost tail |
@@ -1654,5 +1693,6 @@ take messages.
 | — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
 | — Bucket names (new) | DD-20: S3's account regional namespace by default, per-bucket opt-out, one length limit for every region, no fallback |
 | — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over buckets whose tags do not count, account-wide reads |
+| — Upgrades (new) | DD-25: a release is a tag; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
