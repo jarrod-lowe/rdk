@@ -1777,8 +1777,6 @@ message now says when not to.
 
 ---
 
----
-
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |

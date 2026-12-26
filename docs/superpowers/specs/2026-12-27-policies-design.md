@@ -1,79 +1,14 @@
 # Policies
 
-**Status:** slice 1 is built (DD-27). The rest is a proposal. It follows DD-7, and says where it departs from it.
-Decision 1 was made on 27 December 2026: today's names are fine. Decisions 2 and 4 are recommended, not confirmed.
+**Status:** approved on 27 December 2026. Slice 1 is built (DD-27). It follows DD-7, and says where it departs from it.
 
-**Named sizes (`size: large`) are decided on: the owner wants them, as the centre of this design. They are being
-designed, and what is said below about leaving them out no longer holds.**
+A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
+type of environment. So a function can differ between stage and production, and its definition still says nothing about
+environments (DD-9).
 
-A policy is a rule that holds for the whole project and not for one resource: "functions get 1024 MB in
-production", "keep production's logs for a year", "every bucket is account-local". Today each of these is either
-repeated in every definition or fixed inside rdk.
+## The owner's case
 
-## In short
-
-- A policy is a file in `rdk/`, `kind: policy`. It gives **defaults**, which a definition can replace, and
-  **mandates**, which it cannot. Either can differ by environment type.
-- `rdk explain <resource>` says what each value is and which file it came from.
-- **Names stay as they are.** They are the one part that has to be settled before the first real deployment. Everything
-  else can be added to a running project later.
-- An existing project that adds no policy deploys exactly what it did. No bootstrap is needed for any of this.
-- A guard came first: `rdk apply` now refuses to change the project's name after the first apply.
-
-## What exists today
-
-| Setting | Kind | Default | Can a definition set it? | Where the default is |
-|---|---|---|---|---|
-| `memory_mb` | lambda | 128 | yes | Go code, `ModuleCall` |
-| `timeout_seconds` | lambda | 10 | yes | Go code, `ModuleCall` |
-| log retention | lambda | 30 days | **no** | the Terraform module |
-| `account_local` | s3-bucket | true | yes | the schema, filled in when the file is read |
-
-That is all there is for a policy to govern. Three things to notice:
-
-- **Tags are not a setting.** rdk puts its own two tags on everything. A project cannot add one. That would be a
-  feature of its own, and is not designed here.
-- **Tracing (OpenTelemetry) is always on**, so there is nothing to mandate, though DD-7 uses it as its example.
-- **rdk cannot always tell what the author wrote.** For `account_local` the default is filled in as the file is read,
-  so afterwards `true` may be the author's or rdk's. Policies need the difference.
-
-## 1. What a user writes
-
-One file for each policy, beside the other definitions. A project can have several, split as it likes.
-
-**Example 1: sizes and log retention that differ by environment type.**
-
-```yaml
-# rdk/sizes.yaml
-kind: policy
-name: sizes
-description: Small and short-lived outside production
-defaults:
-  lambda:
-    memory_mb: { development: 256, stage: 256, production: 1024 }
-    log_retention_days: { development: 7, stage: 30, production: 90 }
-```
-
-**Example 2: rules that no definition may break.**
-
-```yaml
-# rdk/house-rules.yaml
-kind: policy
-name: house-rules
-description: What every function and bucket must keep to
-must_be:
-  s3-bucket:
-    account_local: { all: true }
-at_least:
-  lambda:
-    log_retention_days: { production: 365 }
-at_most:
-  lambda:
-    timeout_seconds: { all: 60 }
-```
-
-**Example 3: the definition does not change.** It has no environment in it (DD-9), and says only what is special about
-this function:
+A function that is large, with 384 MB in stage and 512 MB in production:
 
 ```yaml
 # rdk/thumbnailer.yaml
@@ -82,39 +17,187 @@ name: thumbnailer
 description: Makes thumbnails of uploaded images
 input: { aws: S3Event }
 output: { type: Result }
-timeout_seconds: 30
+size: large
 ```
 
-### The format
+```yaml
+# rdk/sizes.yaml
+kind: policy
+name: sizes
+description: What each size means
+sizes:
+  lambda:
+    small: { memory_mb: { default: 128, prod: 256 } }
+    large: { memory_mb: { default: 384, prod: 512 } }
+```
 
-There are four blocks, `defaults`, `must_be`, `at_least` and `at_most`, all of one shape:
+`default` is the value for each type that is not listed. Here dev and stage both get 384.
 
-> kind → setting → environment type → value
+**The keys are types, and not names of environments.** The types are `dev`, `stage` and `prod`. Often an environment has
+the same name as its type. But with two production environments, `prod-eu` and `prod-us`, both have `type: prod`, and
+both get the value under `prod`. An environment called `test` with `type: dev` gets the value for `dev`. A key such as
+`prod-eu` is refused, and the message says why.
 
-- The environment types are the three that exist: `development`, `stage` and `production`. `all` means every type, and
-  stands alone: `{ all: 256, production: 1024 }` is refused, since it would need a rule for which wins.
-- A type that is left out gets nothing from this policy, and the next layer down decides.
-- `all` is written even when there is only one value. So a setting has one shape, always a mapping. This follows the
-  `inputs` of custom Terraform (DD-12), and leaves DD-12's one permitted mixture of shapes as the only one.
-- Values are checked by the setting's own schema: `memory_mb: { all: 64 }` is refused as it is in a definition. Log
-  retention takes only the numbers of days that CloudWatch does, and a limit has to be one of them, as rdk may use it.
-- `at_least` and `at_most` are for numbers. For `true` or `false` there is `must_be`.
-- Only settings that a kind marks as open to policy are accepted: the four above. Not `name` or `description`.
-- A policy names kinds and environment **types**, never a resource or an environment. It therefore applies to every
-  resource of the kind.
+## In short
 
-### Why values by type live here
+- A policy is a file in `rdk/`, `kind: policy`. It has two blocks: **`sizes`**, which definitions choose by name, and
+  **`defaults`**, for what definitions leave out.
+- `rdk explain <resource>` says what each value is, and which file it came from.
+- A project with no policy deploys exactly what it did. No bootstrap is needed for any of this.
+- Rules that no definition may break ("mandates", in DD-7) wait until a project needs one. They are described, and not planned.
 
-By DD-9, a definition is the same in every environment. The policy is the only place where a value may differ, and it
-differs by type, so that a second production environment is like the first.
+## 1. Sizes
 
-One consequence: **a value in a definition holds everywhere.** With `memory_mb: 2048` in a definition, development gets
-2048 too, and the policy's sizes no longer count for that function. DD-7 imagined named sizes for this
-(`size: large`, whose meaning a policy gives by type). I recommend leaving them out. Lambda charges for use, so a big
-function that is idle in development costs nothing. They become worth having with the first kind that costs money
-while idle, and would be a new block in the same file.
+**A size sets a function's memory, and nothing else yet.** Memory also decides how much CPU a function gets, so it is
+the whole of what Lambda calls size.
 
-## 2. Names
+- *Timeout:* no. It follows from what the function does, and is the same in every environment. It stays a number in the
+  definition.
+- *Log retention:* no. How long to keep logs is the project's rule, and has nothing to do with one function's size. It
+  belongs in `defaults`.
+
+The setting is written out (`memory_mb`), so another can be added to a size later without a change of format.
+
+**The names are free.** A project may have two sizes or six, and call them what it likes, by the rule for resource names.
+A fixed list would make every project use the same number of steps. A spelling mistake is still caught, because a name
+that is not defined is an error.
+
+**rdk has no sizes of its own.** The numbers are a project's opinion. If rdk shipped them, a new version that
+changed one would change what is deployed in every project. The error for a missing size shows the lines to add, so the
+first one costs a minute.
+
+**No `size` means what it means today:** `memory_mb` from the definition, or else the default, which is 128. There
+is no "default size". A function that says nothing about size gets the ordinary default, which a project can change
+(section 2).
+
+**`size` and `memory_mb` together are an error.** They answer the same question, and a rule for which wins would have
+to be remembered. A function that fits no size uses `memory_mb` alone, the same in every environment, or gets a size of
+its own.
+
+**A size must have a value for every environment that exists**, by its type or by `default`. If not, it is an error, even
+if no function uses the size yet. The next value down would be rdk's 128, and a "large" function with 128 MB is
+wrong without anyone noticing. A type that no environment has may be left out.
+
+**Each kind has its own sizes.** `large` for a function and `large` for some later kind are two entries, under two kinds,
+with that kind's own settings. A kind says which of its settings a size may set. Only a kind that has such a setting
+accepts `size`.
+
+**A bucket has nothing to size.** S3 takes what it is given, so `size` in an `s3-bucket` is refused, like any unknown
+field. Custom Terraform has no sizes either, as rdk cannot see what a module would do with one. A module can read
+`var.rdk.environment_type`, and choose for itself.
+
+### Messages
+
+```text
+error: thumbnailer.yaml: "size" is "lareg", which no policy defines for lambda
+  the sizes for lambda are large and small
+
+error: thumbnailer.yaml: "size" is "large", and no policy defines any size for lambda
+  add a file such as rdk/sizes.yaml:
+    kind: policy
+    name: sizes
+    description: What each size means
+    sizes:
+      lambda:
+        large: { memory_mb: { default: 384, prod: 512 } }
+
+error: thumbnailer.yaml: both "size" and "memory_mb" are given
+  keep "size", or keep "memory_mb", which is then the same in every environment
+
+error: sizes.yaml: "sizes.lambda.large.memory_mb" has no value for the type dev, which the environment dev has
+  add dev, or add default for every type that is not listed
+
+error: sizes.yaml: "sizes.lambda.large.memory_mb" has the key "prod-eu", which is not a type of environment
+  the keys are dev, stage, prod and default. The environment prod-eu has the type prod
+```
+
+Two policies that define one size for the same kind are an error too, which names both files.
+
+## 2. Defaults
+
+Some values are nobody's choice for one resource, but the project's for all of them. How long to keep logs is the first:
+
+```yaml
+# rdk/house.yaml
+kind: policy
+name: house
+description: What holds unless a definition says otherwise
+defaults:
+  lambda:
+    log_retention_days: { default: 7, prod: 365 }
+```
+
+A default is used where a definition says nothing. These earn their place beside sizes only because of such settings:
+log retention should differ by type, and no function should have to ask for it.
+
+- They can be given for `memory_mb`, `timeout_seconds` and `log_retention_days` of a function.
+- **A type with neither its own value nor `default` gets the next thing down,** which is rdk's own default. That is
+  different from a size, and on purpose: here nobody asked for anything, and rdk's own default is a sensible answer.
+- Not for a bucket's `account_local`. It is already true unless a definition says otherwise, and changing it
+  replaces the bucket.
+- Two policies that give one default for the same type are an error.
+
+### The order
+
+For each setting of each resource, in each environment, the first of these that says something:
+
+1. the definition: a number of its own, or its size
+2. a policy's `defaults`
+3. rdk's own default
+
+**A value in a definition holds in every environment.** Only a size or a default can differ.
+
+### `default` as a key
+
+The types are a fixed list of three, and `default` is not one of them, so the two cannot be confused. `rdk` already
+refuses an environment that is *named* `default`. A setting is always a mapping, even with one value:
+`{ default: 256 }`.
+
+## 3. Rules that no definition may break
+
+DD-7 has "mandates": production's logs are kept for at least a year, or every bucket is account-local, whatever a
+definition says. **They are left out until a project asks.** Whoever can change a definition can usually change the
+policy as well. So in a small team such a rule only repeats what a review already sees. AWS's own controls (service control
+policies) are the ones that hold regardless.
+
+They would be one more block in the same file, of the same shape. What is decided for then:
+
+- What a definition says is refused if it breaks a rule. rdk never changes what an author wrote.
+- A default is moved to meet it.
+- A size that breaks it is an error against the policies, and not against the function, as both are the project's
+  own words.
+
+## 4. How a value reaches Terraform
+
+There is one Terraform root for all environments, and a setting is written into it as a plain value. That stays so for
+every value that is the same in all environments. One that differs becomes
+`${var.settings["thumbnailer"]["memory_mb"]}`, with each environment's value in its existing variables file. A project
+with no such value has no `settings` variable. (Tried with Terraform: the variable's type must be `any`, as
+`map(any)` refuses numbers and `true` together.)
+
+A reviewer sees the effect of a policy in the pull request, in the diff of `environments/<env>.tfvars.json` and in the
+plan.
+
+## 5. `rdk explain`
+
+```text
+$ rdk explain thumbnailer
+thumbnailer is a lambda, defined in rdk/thumbnailer.yaml
+memory_mb is 384 in dev and stage: size "large" of the policy "sizes" (rdk/sizes.yaml), which has it as default
+memory_mb is 512 in prod: size "large" of the policy "sizes" (rdk/sizes.yaml), for the type prod
+timeout_seconds is 10 in every environment: rdk's own default
+log_retention_days is 7 in dev and stage: a default of the policy "house" (rdk/house.yaml), in place of rdk's own 30
+log_retention_days is 365 in prod: a default of the policy "house" (rdk/house.yaml), in place of rdk's own 30
+names begin with shop-<environment>-. rdk-managed/README.md lists them
+```
+
+- It takes one resource. It reads the files, writes nothing and calls nothing.
+- It says what lost as well as what won, so DD-7's `--trace` is not needed.
+- `--log-format=jsonl` gives one record for each line, as with rdk's other commands.
+- It uses the same code that `rdk apply` uses to choose the values, so the two cannot disagree.
+- Left out: connections and permissions, which the generated README lists already.
+
+## 6. Names
 
 Names are `<project>-<environment>-<resource>`, and stay so. The project's name is the user's own choice, up to 20
 characters. A company that wants `acme-shop-prod-photos` calls the project `acme-shop`.
@@ -128,9 +211,9 @@ cover a project called `shop-admin` in the same account. The backlog has what a 
 
 | Decide before the first deployment | Can change at any time |
 |---|---|
-| The project's name | Memory, timeout |
+| The project's name | Sizes, memory, timeout |
 | Each environment's name, account and region | Log retention (a shorter one deletes older logs) |
-| The state prefix | Policies, unless they change `account_local` |
+| The state prefix | Policies |
 | `account_local`, for each bucket | |
 
 AWS cannot rename a function, a bucket or a role. With another project name the Terraform state is in another place too.
@@ -152,167 +235,74 @@ looks like removing one and adding another, which is ordinary, and the plan show
 
 There is no supported way to move a deployed project to other names. It is a new deployment, with its data copied by hand.
 
-## 3. Defaults and mandates
+## 7. The types of environment get shorter names
 
-### The order
+`development` and `production` become `dev` and `prod`; `stage` stays. They are the keys of every policy, so they should
+be short, and like the names that appear in resources. Every existing project has to edit its environments for this, so
+it comes before real projects exist.
 
-For each setting of each resource, in each environment, the last of these that says something wins:
+- **The old words are refused**, with a message that gives the new one. Accepting both would leave two spellings for
+  ever, and the comparisons below would have to know both.
+- **Nothing that is deployed changes, and no bootstrap is needed.** The type is in no name, no tag and no role.
+- **It reaches code that rdk does not own:** `RDK_ENVIRONMENT_TYPE` in the hooks, and `var.rdk.environment_type` in
+  custom Terraform. A comparison with `"production"` there would quietly become false. So `rdk apply` looks for the old
+  words in those files, and refuses until they are gone.
+- **Production's approval cannot be lost on the way.** GitHub keeps the rule under the environment's name, which does not
+  change. And the pipeline's scripts stop at a type that they do not know, where before they took it for one that needs no
+  approval.
 
-1. rdk's own default
-2. a policy's `defaults`
-3. the definition
-4. mandates (`must_be`, `at_least`, `at_most`), which are checked against the result
+## 8. Left out
 
-What a mandate does depends on who gave the value:
+- **Pins (DD-7's layer 2),** which would keep an old default after an upgrade. The release notes can give the lines of
+  policy that keep it. That is visible, and the user can delete it later. Also, a pin would have to be generated from what
+  an earlier version did, which rule 13 forbids.
+- **Policies shared between repositories (DD-16).** Nothing here prevents it: a policy names nothing of its own
+  repository, so it can be copied as it is.
 
-- **Nobody wrote it in the definition:** the mandate moves it, quietly but visibly in `rdk explain`. With rdk's 30 days
-  and `at_least` 365 in production, production gets 365.
-- **The definition says it, and breaks the mandate:** an error. rdk never changes what an author wrote.
-
-This settles DD-7's open question of errors against clamping.
-
-### Two policies
-
-- **Two defaults** for one setting and type: an error, even if they are equal. Nothing says which should win.
-- **Two mandates:** both must hold. `at_least` 90 and `at_least` 365 is 365. If they cannot both hold, it is an error.
-- **A default outside a mandate:** no error. "30 everywhere, and at least 365 in production" is a sensible pair.
-
-### Messages
-
-```text
-error: report.yaml: "log_retention_days" is 30, and the policy "house-rules" needs at least 365 in prod (production)
-  a definition's value holds in every environment. Remove it, and each environment gets its own default; or write 365
-  or more; or change at_least.lambda.log_retention_days in rdk/house-rules.yaml
-
-error: sizes.yaml: "defaults.lambda.memory_mb" is also given for production by the policy "big-functions" (rdk/big-functions.yaml)
-  keep one of the two
-
-error: house-rules.yaml: "at_least.lambda.timeout_seconds" is 90 for production, and "at_most" in the policy "limits" (rdk/limits.yaml) is 60
-  no value can meet both: change one of them
-
-error: sizes.yaml: "defaults.lambda.memory" is not a setting that a policy can give
-  for lambda they are log_retention_days, memory_mb and timeout_seconds
-```
-
-Every error is shown in one run, as today. Mandates are checked for the types of the environments that exist, or for
-all three types if there are none yet.
-
-### What a mandate is not
-
-It is a rule for definitions, and not a security control. Whoever can merge a change to a definition can also change the
-policy, unless `CODEOWNERS` says otherwise. AWS's own controls (service control policies) are the ones that hold
-regardless.
-
-### Custom Terraform
-
-Policies do not reach into it. rdk cannot see what a module does with a value. A policy for `kind: terraform` is refused,
-and the message says why. A module can already read `var.rdk.environment_type` and choose for itself. `rdk explain`
-says that the policies stop at the module. Nothing else is planned.
-
-### How a value reaches Terraform
-
-There is one Terraform root for all environments, and a setting is written into it as a plain value. That stays so for
-every value that is the same in all environments. One that differs becomes
-`${var.settings["thumbnailer"]["memory_mb"]}`, with each environment's value in its existing variables file. A project
-with no such value has no `settings` variable. (Tried with Terraform: the variable's type must be `any`, as
-`map(any)` refuses numbers and `true` together.)
-
-A reviewer sees a policy's effect in the pull request, in the diff of `environments/<env>.tfvars.json` and in the plan.
-
-## 4. `rdk explain`
-
-```text
-$ rdk explain thumbnailer
-thumbnailer is a lambda, defined in rdk/thumbnailer.yaml
-memory_mb is 256 in dev and stage: a default of the policy "sizes" (rdk/sizes.yaml), in place of rdk's own 128
-memory_mb is 1024 in prod: a default of the policy "sizes" (rdk/sizes.yaml), in place of rdk's own 128
-timeout_seconds is 30 in every environment: written in rdk/thumbnailer.yaml, in place of rdk's own 10
-log_retention_days is 7 in dev: a default of the policy "sizes" (rdk/sizes.yaml), in place of rdk's own 30
-log_retention_days is 30 in stage: a default of the policy "sizes" (rdk/sizes.yaml)
-log_retention_days is 365 in prod: the policy "house-rules" (rdk/house-rules.yaml) needs at least 365, in place of 90 from the policy "sizes"
-names begin with shop-<environment>-. rdk-managed/README.md lists them
-```
-
-- It takes one resource. It reads the files, writes nothing and calls nothing.
-- It says what lost as well as what won, so there is no `--trace`.
-- `--log-format=jsonl` gives one record for each line, with the parts as fields. That comes with rdk's logger.
-- It uses the same code that `rdk apply` uses to choose the values, so the two cannot disagree.
-- With no environments yet, it answers for each environment type instead.
-- Left out: connections and permissions, which the generated README lists already; and a filter by environment.
-
-## 5. Keeping old defaults after an upgrade ("pins", DD-7's layer 2)
-
-**Leave them out.** With policies there is a simpler way. If a new rdk raises the default memory to 256, the release notes
-can say "to keep the old value, add this", with four lines of policy. That is visible, needs no new mechanism, and the
-user can delete it later. It covers new resources as well as old ones, which a pin would not.
-
-Pins as DD-7 has them also have a problem to solve first: rdk would have to remember an old value and generate from it.
-Rule 13 says that earlier state never decides output.
-
-Nothing here prevents them. A pin would be one more layer between 1 and 2. Neither a policy nor a pin helps when a
-new version changes something in a module that is not a setting.
-
-## 6. Policies shared between repositories (DD-16)
-
-Not designed here, and not prevented:
-
-- A policy file names nothing of its own repository, so it can be copied into another as it is.
-- The source of a value is a file and a policy's name. A shared one has a longer name.
-- "Every mandate must hold" needs no rule for whose wins. For defaults, DD-16's rule (local wins) can be added where
-  this design has an error.
-
-## 7. What an existing project sees when it upgrades
-
-- **With no policy file, nothing that is deployed changes, and no bootstrap is asked for.** As with every upgrade, some
-  generated files change: the Lambda module gets a variable for log retention, with the same 30 days.
-- The definitions stay valid.
-- The one new refusal is the guard's (section 2), and only when the project's name, or an environment's account, region
-  or state prefix, changes.
-- Adding defaults or mandates later needs no bootstrap: the apply role may already change functions, log groups and
-  buckets of its own.
-- An older rdk refuses a project that a newer one has written, as it does today. So it never ignores a policy.
-
-## 8. Slices
+## 9. Slices
 
 Each is one pull request and useful by itself.
 
-| | What | Touches | Live test in AWS |
-|---|---|---|---|
-| 1 | **Refuse to rename everything.** *Built.* The guard and `--allow-renames` | `internal/apply`, `cmd`, one message of the pipeline | No: it only refuses, before writing |
-| 3 | **`rdk explain`,** for rdk's defaults and definitions. Defaults move into the schema, and rdk records what the author wrote | `schema`, `parse`, `kind/*`, `cmd`, a new package that chooses values | No: a test shows that the generated files are the same |
-| 4 | **`log_retention_days` for functions,** as an ordinary setting, default 30 | `kind/lambda` and its module | Yes, short: an upgrade changes nothing, and a new value arrives |
-| 5 | **Policies with `defaults`,** by environment type | the `policy` kind, the new package, `generate` | Yes: two environments of different types, and a value that moves from fixed to by type with an empty plan |
-| 6 | **Mandates** | the new package, `docs/backlog.md` (closes "Requiring account-local buckets") | Yes, short: a moved default, and a bucket under `must_be` with an empty plan |
+| | What | Live test in AWS |
+|---|---|---|
+| 1 | **Refuse to rename everything.** *Built.* | No: it only refuses, before writing |
+| 2 | **`dev` and `prod` as types.** Soon, as every project needs an edit | Yes, short: an upgrade has an empty plan, and production still waits for approval |
+| 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
+| 4 | **`log_retention_days` and `defaults`** together | Yes, short: an upgrade changes nothing, and a new value arrives |
+| 5 | **`rdk explain`** | No |
 
-There is no slice 2: it was the naming scheme, and it is dropped.
+**Log retention waits until after sizes.** It is 30 days now and can be changed at any time. By itself it would only be
+one more number in a definition. With `defaults` it does what it is for.
 
-**After slice 1, a real project can start.** Slices 3 to 6 can be added to it while it
-runs, and replace nothing.
+**`rdk explain` waits too.** With sizes alone there are three places a value can come from, and the variables files show the
+result. It earns its place when `defaults` arrive. The code of slice 3 keeps where each value came from, from the start.
 
-## 9. Decisions for the owner
+**A real project can start after slice 2.** The rest can be added while it runs, and replaces nothing.
 
-1. **Names: decided on 27 December 2026.** Today's are fine: `<project>-<environment>-<resource>`. No scheme is built.
-2. **When a definition breaks a rule, should rdk stop or correct it?**
-   *Recommendation: stop with an error for what somebody wrote, and correct only a default.* Then a definition never says
-   one thing while AWS has another.
-3. **Named sizes: decided on 27 December 2026.** They are wanted, and are being designed.
-4. **Leave out pins for old defaults?**
-   *Recommendation: yes.* Release notes that give a short policy do the same job in the open.
+## 10. Decisions
+
+All made by the owner, on 27 December 2026:
+
+1. **Names stay as they are.**
+2. **Named sizes are the centre of policies.** The types are `dev`, `stage` and `prod`, with `default` for the rest.
+3. **A size sets only a function's memory.** Timeout stays with the function, and log retention with the project.
+4. **Every project names and defines its own sizes, and none is built in.** Then an upgrade of rdk can never change what
+   `large` means.
+5. **Rules that no definition may break wait,** until a project needs one.
 
 ## What changes in the earlier decisions
 
-If this is accepted, DD-7 gets a note with these points:
+When sizes are built, DD-7 gets a note with these points:
 
-- Its layers 1, 3, 4 and 5 stay in that order. Layer 2 is left out.
-- "Mandate wins over everything" becomes: a mandate moves a default, and refuses a definition.
-- The rule for mandates that meet each other is that all must hold.
-- `--trace` and per-value loser lists are not needed: `explain` always says what lost.
-- Its examples do not fit rdk today: tracing is always on, and there are no named sizes. `docs/goal.md` uses both, and
-  gets the same correction.
+- Its order of layers stays, without pins, and without mandates for now. A size counts as what the definition says.
+- `size` and `memory_mb` together are refused, so no order is needed between them.
+- `--trace` is not needed: `explain` always says what lost.
+- Its example of a mandate, tracing, does not fit rdk today, as tracing is always on. `docs/goal.md` uses the same one.
 
 ## What was checked, and what was not
 
-Checked by running the code: the silent rename, before the guard, and the form of the `settings` variable in Terraform. Read in the
-code: the settings and where their defaults are, and every place that builds a name.
+Checked by running the code: the silent rename, before the guard, and the form of the `settings` variable in Terraform.
+Read in the code: the settings and where their defaults are, every place that builds a name, every use of the type, and
+that an environment cannot be named `default`.
 
-Not tried: anything in AWS. What a changed name would do to a deployed project is worked out from the generated files.
+Not tried: anything in AWS.
