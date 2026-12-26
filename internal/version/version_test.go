@@ -64,6 +64,16 @@ func TestOlder(t *testing.T) {
 	}
 }
 
+// Commits that a rebase or a script made in one second.
+func TestCommitsOfTheSameSecondAreNotCompared(t *testing.T) {
+	for _, base := range []string{"v0.0.0-20261226105141-", "v0.1.1-0.20261226105141-", "v0.2.0-rc.1.0.20261226105141-"} {
+		a, b := base+"6b6d20a6bdea", base+"86c3f88ade2b"
+		if Older(a, b) || Older(b, a) {
+			t.Errorf("%s and %s were compared", a, b)
+		}
+	}
+}
+
 func TestCurrentInTestBinary(t *testing.T) {
 	if got := Current(); got != Dev {
 		t.Errorf("Current() in a test binary = %q, want %q", got, Dev)
