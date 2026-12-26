@@ -2,7 +2,7 @@
 // statements that the user writes, which rdk checks and adds to the deployment's
 // apply role (DD-23). It has no I/O. Parse checks what one definition says,
 // Check compares it with the project, and Build joins every definition's into the
-// policy. What is always refused is in refuse.go and nowhere else.
+// policy. Which services are refused is in refuse.go and nowhere else.
 package perm
 
 import (
@@ -127,9 +127,6 @@ func parseList(n Node, list string, r rules) ([]Statement, []Problem) {
 			out = append(out, s)
 		}
 	}
-	if !c.failed(0) && !r.access {
-		c.stages(out)
-	}
 	return out, c.problems
 }
 
@@ -163,7 +160,7 @@ func (c *checker) statement(field string, n Node) (s Statement, ok bool) {
 		s.Label = c.label(field+".Sid", v)
 	}
 	if v, given := got["Action"]; given {
-		s.Actions = c.actions(field+".Action", v, untagged)
+		s.Actions = c.actions(field+".Action", v)
 	} else {
 		c.missing(field, "Action", "for example Action: \"sqs:*\"")
 	}
@@ -179,10 +176,6 @@ func (c *checker) statement(field string, n Node) (s Statement, ok bool) {
 		return s, false
 	}
 	// What an output holds is not known here, so it could be anything.
-	c.reaches(field, s.bounded())
-	if c.failed(before) {
-		return s, false
-	}
 	c.mismatches(field, s.bounded())
 	return s, true
 }

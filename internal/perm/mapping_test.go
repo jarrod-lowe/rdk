@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/jarrod-lowe/rdk/internal/diag"
 )
 
 // The module that feeds a function, as in the design's example C.
@@ -36,28 +34,6 @@ func denials(t *testing.T, out []Out) []string {
 	return texts
 }
 
-// The project's tags hold what Lambda has tags for, so with them it may be asked for.
-// Without them, changing a function is running code as its role.
-func TestLambdaNeedsTheTags(t *testing.T) {
-	for _, a := range []string{"*", "*EventSourceMapping", "CreateEventSourceMapping", "UpdateFunctionCode", "CreateCodeSigningConfig", "TagResource"} {
-		text := "Effect: Allow\nAction: \"LAMBDA:" + a + "\"\nResource: \"*\""
-		if g := build(t, text).Grants[0]; !g.Reaches() || g.Statement.Untagged {
-			t.Errorf("%s: %+v", a, g)
-		}
-		_, problems := parse(t, item(text+why))
-		if errs, _ := split(problems); !slices.Contains(errs, diag.CodePermissionRefused) {
-			t.Errorf("lambda:%s is allowed without the tags", a)
-		}
-	}
-	_, problems := parse(t, item("Effect: Allow\nAction: \"lambda:GetFunction\"\nResource: \"arn:aws:lambda:${region}:${account}:function:${prefix}-x\""+why))
-	if len(problems) == 0 || !strings.Contains(problems[0].Hint, "remove without_tags") {
-		t.Errorf("no advice: %+v", problems)
-	}
-	if slices.Contains(Refused(), "lambda:*") {
-		t.Error("the pipeline would say that lambda cannot be asked for")
-	}
-}
-
 // IAM checks a mapping's tags, and not those of the function that it calls.
 func TestAMappingIsOnlyToOurOwnFunctions(t *testing.T) {
 	create, change := `"lambda:CreateEventSourceMapping"`, `"lambda:UpdateEventSourceMapping"`
@@ -86,7 +62,7 @@ func TestAMappingIsOnlyToOurOwnFunctions(t *testing.T) {
 			t.Errorf("%s: the denials are in the ids: %v", action, a.IDs())
 		}
 	}
-	// A reason lifts the tags from access, and not this.
+	// A reason lifts the tags, and not this.
 	a := buildAccess(t, access(t, "feed", allow("lambda:CreateEventSourceMapping", "\"*\"", strings.TrimPrefix(why, "\n"))))
 	if got := denials(t, a.Statements()); !slices.Equal(got, ownFunctionsOnly(create)) {
 		t.Errorf("access without the tags gets %v", got)
@@ -94,49 +70,5 @@ func TestAMappingIsOnlyToOurOwnFunctions(t *testing.T) {
 	// Two that ask get one of each.
 	if got := denials(t, build(t, mapping, "Effect: Allow\nAction: \"lambda:*\"\nResource: \"*\"").Statements()); !slices.Equal(got, both) {
 		t.Errorf("two statements get %v", got)
-	}
-}
-
-// The approver of a mapping reads what holds it, and of every action, what the tags allow.
-func TestWhatTheApproverReadsOfLambda(t *testing.T) {
-	const held = "changes which function is called, and with what: the function must have this environment's names"
-	for action, want := range map[string][]string{
-		"lambda:CreateEventSourceMapping": {held},
-		"lambda:*EventSourceMapping":      {"includes CreateEventSourceMapping and UpdateEventSourceMapping: " + held},
-	} {
-		if got := buildAccess(t, access(t, "x", allow("\""+action+"\"", `"*"`))).Grants[0].Statement.Words(); !slices.Equal(got, want) {
-			t.Errorf("%s in access:\n%q", action, got)
-		}
-	}
-	const free = "can make functions with any name that is free, and give them a public address: they have this project's tags, and not its names"
-	const some = "can make functions with any name that is free: they have this project's tags, and not its names"
-	const byName = `"arn:aws:lambda:${region}:${account}:function:${prefix}-*"`
-	for text, want := range map[string][]string{
-		"Action: \"lambda:*\"\nResource: \"*\"":                                         {free},
-		"Action: \"lambda:CreateFunction\"\nResource: \"*\"":                            {some},
-		"Action: \"lambda:*\"\nResource: \"arn:aws:lambda:*:*:function:x*\"":            {free},
-		"Action: \"lambda:*\"\nResource: " + byName:                                     nil,
-		"Action: \"lambda:*\"\nResource: \"arn:aws:lambda:*:*:event-source-mapping:*\"": nil,
-		"Action: \"lambda:*EventSourceMapping\"\nResource: \"*\"":                       nil,
-	} {
-		if got := build(t, "Effect: Allow\n"+text).Grants[0].Statement.Widens(); !slices.Equal(got, want) {
-			t.Errorf("%s:\n%q", text, got)
-		}
-	}
-}
-
-// A micro VM runs code with a role, and rdk makes none.
-func TestAModuleCannotEnterAMicroVM(t *testing.T) {
-	for _, a := range []string{"RunMicrovm", "ResumeMicrovm", "ConnectMicrovm", "CreateMicrovmAuthToken", "CreateMicrovmShellAuthToken"} {
-		_, problems := parse(t, item("Effect: Allow\nAction: \"lambda:"+a+"\"\nResource: \"*\""))
-		if errs, _ := split(problems); !slices.Contains(errs, diag.CodePermissionRefused) {
-			t.Errorf("lambda:%s is allowed", a)
-		}
-	}
-	// What the role does to the project's own functions already is not denied.
-	for _, o := range build(t, "Effect: Allow\nAction: \"lambda:*\"\nResource: \"*\"").Statements() {
-		if o.Sid == "NoCode" && slices.ContainsFunc(o.Actions, func(a string) bool { return strings.Contains(a, "Function") }) {
-			t.Errorf("NoCode has %v", o.Actions)
-		}
 	}
 }

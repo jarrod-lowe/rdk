@@ -1,8 +1,9 @@
 {
   "grants": [
     {
-      "id": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
-      "label": "Sqs2d5ea5c1",
+      "id": "Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7",
+      "was": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
+      "label": "Sqs25df322b",
       "group": "THIS PROJECT'S TAGS AND NAMES",
       "lines": [
         "sqs:*   (tried by rdk)",
@@ -18,7 +19,7 @@
         "ses:SendEmail   (NOT tried by rdk)",
         "on arn:${partition}:ses:${region}:${account}:identity/*",
         "only if StringEquals \"ses:FromAddress\" = \"jobs@example.com\"",
-        "whoever's it is: this project's tags are not required",
+        "NOT LIMITED TO THIS PROJECT",
         "for jobs, notify: \"Tell people that a job failed. For the module's own role\"",
         "without the tags, because: \"The address was verified by hand and has no tags\""
       ]
@@ -65,16 +66,17 @@
     }
   ],
   "about": {
-    "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON": "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use."
+    "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON": "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use. Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project: anyone who can merge here may be able to use it on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
   },
   "added": [
-    "KeepPermissions: The apply role may read this policy and never change it."
+    "KeepPermissions: The apply role may read this policy and never change it.",
+    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda."
   ],
   "policy": {
     "Version": "2012-10-17",
     "Statement": [
       {
-        "Sid": "Sqs2d5ea5c1",
+        "Sid": "Sqs25df322b",
         "Effect": "Allow",
         "Action": "sqs:*",
         "Resource": "arn:aws:sqs:*:*:${prefix}-*",

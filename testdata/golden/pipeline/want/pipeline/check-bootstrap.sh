@@ -127,9 +127,12 @@ for id in $want_permissions; do
     *) lacking="$lacking $id" ;;
   esac
 done
+# The id that a statement had before an upgrade of rdk is not one to take away.
+was=
+[ -z "$want_permissions" ] || was=$(jq -r '[.grants[].was // empty] | join(" ")' "$permissions_json" 2>/dev/null) || was=
 extra=
 for id in $have_permissions; do
-  case " $want_permissions " in
+  case " $want_permissions $was " in
     *" $id "*) ;;
     *) extra="$extra $id" ;;
   esac

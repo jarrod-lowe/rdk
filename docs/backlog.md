@@ -219,18 +219,11 @@ would need them all.
 
 ## Raw Terraform's permissions: what is left
 
-`permissions` (DD-23) leaves these out. None is needed for queues, schedules or HTTP APIs.
+`permissions` (DD-23) leaves these out. None is needed for queues, schedules or HTTP APIs. ECS, VPCs, layers and the
+rest are not planned here: an author may ask for anything with a reason, and support for a service
+comes as a kind. Another Terraform provider in a module (`archive`, `random`) is not planned either.
 
-- **ECS.** Nothing that starts a task or a service can be asked for. AWS does not send the cluster
-  to IAM for `ecs:CreateService`, a name such as `acme-dev-*` also fits a cluster of a project called
-  `acme-dev`, and a task needs a role that the deploy role cannot pass.
-- **More services tried in AWS.** Only queues, EventBridge rules and HTTP APIs were. Every other statement is
-  shown to the administrator as one that may reach past the project, even if its tags do hold.
 - **More than 6,144 characters.** A second policy would hold more.
-- **Updates that take tags** are refused with `without_tags`, unless the names hold them, by a table made from AWS's list. Six were
-  tried in AWS: four do not change the tags of a thing that exists and have left the table. The others could be tried too.
-- **Which services do not count tags at creation** is known for alarms and report groups, and `rdk apply` warns
-  of those. Others will be found by a deployment that is refused.
 - **Names with a `*` for the region or account** count only for SQS and EventBridge. Another service whose names
   cannot have a colon could join them.
 - **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
@@ -238,9 +231,7 @@ would need them all.
 - **What the plan role may read** cannot be widened.
 - **Adding and removing in one pull request** cannot be deployed; it takes two. `bootstrap.sh` could keep the old
   statements while it adds the new ones. It would have to write a template that no commit has, with the denials that the old
-  statements needed (`NoCode`, stages), and the checks would have to know that state.
-- **The list of actions that start code** was checked by hand against AWS's published list. A test that reads that
-  list again would find new ones.
+  statements needed (stages, mappings), and the checks would have to know that state.
 - **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
   refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
 - **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.

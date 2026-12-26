@@ -72,7 +72,7 @@ func (s Statement) entries() []Statement {
 const accessPrefix = "Access"
 
 func (s Statement) accessID() (string, error) {
-	id, err := s.bounded().id()
+	id, err := s.bounded().id(accessForm)
 	return accessPrefix + id, err
 }
 
@@ -116,14 +116,13 @@ func BuildAccess(profiles []Profile) (Access, error) {
 }
 
 // tagsHeld are the services for which the project's tags were seen to hold a role by
-// its boundary, in AWS.
+// its boundary, in AWS: for SSM, its parameters.
 var tagsHeld = lowerSet("dynamodb", "sns", "sqs", "ssm")
 
-// triedInBoundary says whether an entry's limit was tested there. What starts something
-// or gives credentials is not limited by the tags of what it is checked on.
+// triedInBoundary says whether an entry's limit was tested there.
 func (s Statement) triedInBoundary() bool {
 	return !s.Untagged && !slices.ContainsFunc(s.Actions, func(a string) bool {
-		return !tagsHeld[service(a)] || len(startedBy(a)) > 0
+		return !tagsHeld[service(a)] || service(a) == "ssm" && !strings.Contains(strings.ToLower(a), "parameter")
 	})
 }
 
@@ -150,7 +149,7 @@ func (a Access) Statements() []Out {
 		at[key] = len(out)
 		out = append(out, Out{Sid: Short(g.ID), Actions: slices.Clone(s.Actions), Resources: s.Resources, Condition: cond, Grant: g})
 	}
-	return append(out, mappingDenial(all)...)
+	return slices.Concat(out, stageDenials(a.Grants), mappingDenial(all))
 }
 
 // ConsumerPolicy is the policy of a function or module that connects to profiles with
@@ -200,77 +199,4 @@ func InlineSize(statements []Statement) (int, error) {
 		return Longest.Fill(outputPattern.ReplaceAllString(s, strings.Repeat("x", OutputLength)))
 	})
 	return utf8.RuneCount(doc), err
-}
-
-// More actions of Lambda that start or change code. In startsCode and changesCode they
-// would take away what the deploy role can do to the project's own functions, so they are
-// only for the words to the approver.
-var (
-	lambdaStarts  = strings.Fields("lambda:InvokeAsync lambda:InvokeFunction lambda:InvokeFunctionUrl")
-	lambdaChanges = strings.Fields("lambda:UpdateAlias lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration")
-	lambdaOpens   = strings.Fields("lambda:AddPermission lambda:CreateFunctionUrlConfig lambda:PutFunctionEventInvokeConfig lambda:PutResourcePolicy")
-	becomes       = strings.Fields("sts:AssumeRole sts:AssumeRoleWithSAML sts:AssumeRoleWithWebIdentity sts:AssumeRoot")
-)
-
-// Words says, for the approver of `access`, what the statement can do that its limit
-// does not hold. `permissions` refuses these. The lists cannot be complete, and need
-// not be: what is asked for is always shown as it is written.
-func (s Statement) Words() []string {
-	var out []string
-	for _, w := range []struct {
-		actions []string
-		means   string
-	}{
-		{slices.Concat(startsCode, lambdaStarts), "starts something that has a role of its own, which this does not limit"},
-		{slices.Concat(changesCode, lambdaChanges), "changes something that has a role of its own, which this does not limit"},
-		{changesMappings, "changes which function is called, and with what: the function must have this environment's names"},
-		{givesCredentials, "gives the credentials of another role, or a way into a machine that has one"},
-		{opensData, "gives a token or a password for the data of a service"},
-		{becomes, "acts as another role"},
-	} {
-		for _, a := range s.Actions {
-			var fits []string
-			for _, listed := range w.actions {
-				if canMatch(a, listed) {
-					_, name, _ := strings.Cut(listed, ":")
-					fits = append(fits, name)
-				}
-			}
-			slices.Sort(fits)
-			switch {
-			case len(fits) == 0:
-			case strings.ContainsAny(a, "*?"):
-				out = append(out, "includes "+and(fits)+": "+w.means)
-			default:
-				out = append(out, w.means)
-			}
-		}
-	}
-	// With the tags, it is the project's own function. Without them, no action has a wildcard.
-	for _, a := range s.Actions {
-		if s.Untagged && has(lambdaOpens, a) {
-			out = append(out, "can open a function to others, or send its results elsewhere, and it may be another project's")
-		}
-	}
-	for _, w := range widens {
-		for _, a := range s.Actions {
-			if !canMatch(a, w.action) {
-				continue
-			}
-			if strings.ContainsAny(a, "*?") {
-				_, name, _ := strings.Cut(w.action, ":")
-				out = append(out, "includes "+name+": "+w.means)
-			} else {
-				out = append(out, w.means)
-			}
-		}
-	}
-	return out
-}
-
-func and(names []string) string {
-	if len(names) < 2 {
-		return strings.Join(names, "")
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }

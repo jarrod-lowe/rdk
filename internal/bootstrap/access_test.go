@@ -183,18 +183,22 @@ func TestTheApprovalsTextForAccess(t *testing.T) {
 	for _, want := range []string{
 		`sns:Publish   (tried by rdk) | on anything with this project's and environment's tags | for news, publish: "Announce something"`,
 		`ssm:PutParameter   (tried by rdk) | on anything with this project's and environment's tags | only if ArnLike "lambda:SourceFunctionArn" = "arn:${partition}:lambda:${region}:${account}:function:${prefix}-*" | for news`,
-		`bedrock:InvokeModel   (NOT tried by rdk) | on arn:aws:bedrock:eu-west-1::foundation-model/example | whoever's it is: this project's tags are not required | for news, publish: "Announce something" | without the tags, because: "Models are AWS's, and have no tags"`,
-		`states:Start*   (NOT tried by rdk) | TAKE CARE: includes StartExecution and StartSyncExecution: starts something that has a role of its own`,
+		`bedrock:InvokeModel   (NOT tried by rdk) | on arn:aws:bedrock:eu-west-1::foundation-model/example | NOT LIMITED TO THIS PROJECT | for news, publish: "Announce something" | without the tags, because: "Models are AWS's, and have no tags"`,
+		`states:Start*   (NOT tried by rdk) | on anything with this project's and environment's tags | may reach past this project: rdk has not tried whether the tags hold this | for`,
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
 	}
 	about := doc.About[groups[accessGroup]]
-	for _, want := range []string{"any role", "without asking you", "outside this account"} {
+	for _, want := range []string{"any role", "without asking you", "outside this account", "this account may use. " + aboutReach, "Where an entry says NOT LIMITED"} {
 		if !strings.Contains(groups[accessGroup]+" "+about, want) && !strings.Contains(strings.ToLower(groups[accessGroup])+" "+about, want) {
 			t.Errorf("no %q in %q", want, about)
 		}
+	}
+	// The warning is not above what was all tried.
+	if doc, err = permissionsJSON(withAccess(t, perm.Policy{}, publish)); err != nil || strings.Contains(doc.About[groups[accessGroup]], "NOT LIMITED") {
+		t.Errorf("%v, above what was tried: %q", err, doc.About)
 	}
 	// A repository with permissions alone has the list that it had.
 	b, err := permissionsFile(policyOf(t, queueGrant))
@@ -223,7 +227,7 @@ func TestTheReadmeHasTheAccess(t *testing.T) {
 	}
 	spec.Permissions = withAccess(t, policyOf(t, queueGrant), publish)
 	text = file(t, render(t, spec), "workloads-dev/README.md")
-	for _, want := range []string{role, "RDK ADDS", "are the policy `Permissions`", `"Sid": "Sqs2d5ea5c1"`} {
+	for _, want := range []string{role, "RDK ADDS", "are the policy `Permissions`", `"Sid": "Sqs25df322b"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q", want)
 		}
@@ -273,9 +277,9 @@ func TestHowFarAnEntryReaches(t *testing.T) {
 		has       []string
 		not       string
 	}{
-		"by the tags alone":      {publish, []string{tags}, "whoever's"},
-		"anything, whoever's":    {"  - Effect: Allow\n    Action: \"ses:SendEmail\"\n    Resource: \"*\"\n" + reason, []string{"on *", "whoever's it is: this project's tags are not required"}, tags},
-		"one by hand, with tags": {"  - Effect: Allow\n    Action: \"sns:Publish\"\n    Resource: \"arn:aws:sns:*:*:x\"\n", []string{"on arn:aws:sns:*:*:x", "only if it has this project's and environment's tags"}, "whoever's"},
+		"by the tags alone":      {publish, []string{tags}, "NOT LIMITED"},
+		"anything, whoever's":    {"  - Effect: Allow\n    Action: \"ses:SendEmail\"\n    Resource: \"*\"\n" + reason, []string{"on *", "NOT LIMITED TO THIS PROJECT"}, tags},
+		"one by hand, with tags": {"  - Effect: Allow\n    Action: \"sns:Publish\"\n    Resource: \"arn:aws:sns:*:*:x\"\n", []string{"on arn:aws:sns:*:*:x", "only if it has this project's and environment's tags"}, "NOT LIMITED"},
 	} {
 		lines := accessLines(profile1(t, c.statement).Grants[0])
 		for _, want := range c.has {

@@ -193,8 +193,8 @@ terraform_error() {
     text="${text:0:1000}..."
   fi
   annotations="$annotations::error::$(annotation_escape "$text$(refusal_advice "$said" "$address")")"$'\n'
-  # What a definition allowed is not the reason if another sort of policy refuses, nor
-  # for S3, which no definition can ask for.
+  # What a definition allowed is not the reason if another sort of policy refuses, nor,
+  # nearly always, for S3: rdk's own roles may delete a bucket, and not its objects.
   [ "$terraform_command" = apply ] && [[ $said =~ $refusal ]] || return 0
   case $said in
     *"explicit deny"* | *"to perform: s3:"* | *"operation error S3:"*) return 0 ;;
@@ -276,62 +276,12 @@ example_statement() {
   printf '{Effect: Allow, Action: "%s:%s", Resource: "%s"}' "$service" "${1#*:}" "$resource"
 }
 
-# What rdk refuses in any definition, from the rules of rdk apply: service:* is all of a
-# service.
-refused_by_rdk='
-account:* airflow-serverless:startworkflowrun airflow:createclitoken airflow:createweblogintoken
-airflow:invokerestapi amplify:startdeployment amplify:startjob apprunner:startdeployment
-appstream:createstreamingurl athena:createpresignednotebookurl athena:startcalculationexecution
-athena:startsession batch:submitjob bedrock-agentcore:invokeagentruntimecommand
-bedrock-agentcore:invokeagentruntimecommandshell bedrock-agentcore:invokecodeinterpreter
-bedrock-agentcore:startcodeinterpretersession cloud9:createenvironmenttoken cloud9:updatesshremote
-cloudformation:* cloudwatch:assumeaccessprofile cloudwatch:getspacecredentials
-cloudwatch:getspacecredentialsfororganization codebuild:retrybuild codebuild:retrybuildbatch
-codebuild:startbuild codebuild:startbuildbatch codebuild:startcommandexecution
-codebuild:startsandbox codebuild:startsandboxconnection codedeploy:createdeployment
-codepipeline:putapprovalresult codepipeline:retrystageexecution codepipeline:startpipelineexecution
-cognito-identity:getcredentialsforidentity cognito-identity:getopenidtoken
-cognito-identity:getopenidtokenfordeveloperidentity config:startremediationexecution controltower:*
-datapipeline:activatepipeline datazone:getdomainexecutionrolecredentials
-datazone:getenvironmentcredentials deadline:assumefleetroleforread deadline:assumefleetroleforworker
-deadline:assumequeueroleforread deadline:assumequeueroleforuser deadline:assumequeueroleforworker
-ec2-instance-connect:opentunnel ec2-instance-connect:sendserialconsolesshpublickey
-ec2-instance-connect:sendsshpublickey ecs:createservice ecs:createtaskset ecs:executecommand
-ecs:runtask ecs:starttask eks-auth:assumeroleforpodidentity eks:accesskubernetesapi
-eks:associateidentityproviderconfig eks:createaccessentry eks:createaddon eks:createcapability
-eks:createfargateprofile eks:createnodegroup eks:createpodidentityassociation
-eks:mutateviakubernetesapi elasticmapreduce:addjobflowsteps
-elasticmapreduce:getclustersessioncredentials elasticmapreduce:startnotebookexecution
-elasticmapreduce:startsession emr-containers:getmanagedendpointsessioncredentials
-emr-containers:startjobrun emr-serverless:startjobrun emr-serverless:startsession
-finspace-api:getprogrammaticaccesscredentials fis:startexperiment gamelift:getcomputeaccess
-gamelift:getinstanceaccess gamelift:requestuploadcredentials
-gameliftstreams:createstreamsessionadminshell glue:gluenotebookauthorize
-glue:gluenotebookrefreshcredentials glue:runstatement glue:startblueprintrun glue:startjobrun
-glue:startnotebook glue:startworkflowrun iam:* identity-sync:* identitystore-auth:* identitystore:*
-imagebuilder:startimagepipelineexecution iq-permission:assumepermissionrole
-kinesisanalytics:createapplicationpresignedurl lakeformation:getdataaccess
-lakeformation:gettemporarygluefunctioncredentials lakeformation:gettemporarygluepartitioncredentials
-lakeformation:gettemporarygluetablecredentials lambda:connectmicrovm lambda:createmicrovmauthtoken
-lambda:createmicrovmshellauthtoken lambda:resumemicrovm lambda:runmicrovm
-lightsail:createguisessionaccessdetails lightsail:downloaddefaultkeypair
-lightsail:getinstanceaccessdetails opsworks:createdeployment opsworks:grantaccess organizations:*
-rolesanywhere:* s3:* sagemaker:createpresigneddomainurl sagemaker:createpresignednotebookinstanceurl
-sagemaker:retrypipelineexecution sagemaker:startpipelineexecution sagemaker:startsession
-servicecatalog:* signin:* sqs:receivemessage ssm-guiconnect:startconnection
-ssm-incidents:startincident ssm:createassociation ssm:createassociationbatch ssm:getaccesstoken
-ssm:registertaskwithmaintenancewindow ssm:requestmanagedinstanceroletoken ssm:resumesession
-ssm:sendcommand ssm:startassociationsonce ssm:startautomationexecution
-ssm:startchangerequestexecution ssm:startsession ssm:updateassociation
-ssm:updatemaintenancewindowtask sso-directory:* sso-oauth:* sso:* states:redriveexecution
-states:startexecution states:startsyncexecution sts:*
-'
-
+# never_allowed says whether rdk apply refuses an action in any definition. A test compares
+# it with the rules of rdk apply.
 never_allowed() {
-  local action
-  action=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-  case " ${refused_by_rdk//$'\n'/ } " in
-    *" ${action%%:*}:* "* | *" $action "*) return 0 ;;
+  case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    iam:createservicelinkedrole | iam:*instanceprofile) return 1 ;;
+    iam:* | cloudformation:* | sso:* | sso-directory:* | identitystore:* | sts:*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -341,7 +291,7 @@ never_allowed() {
 # for any other error. rdk's own modules need only what the roles always allow.
 # left_advice has what to do for a module that the Terraform no longer calls.
 refusal_advice() {
-  local action definition mapping='["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]'
+  local action definition
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
   definition=$(definition_of "$2")
@@ -354,18 +304,10 @@ refusal_advice() {
       *"/apis/"*"/stages"*) printf ' -- Stages of an API are closed: let AWS make the stage with the API (its target argument), or open them for the whole environment with this statement in permissions of the definition %s, beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}. Then have the roles deployed again with bootstrap.sh.' "$definition" ;;
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
-  elif [ "$action" = iam:PassRole ]; then
-    printf ' -- The deploy role may pass a role only to Lambda, and rdk cannot let a definition pass one to another service yet, so do not add it to permissions. If this role is for a function, see that it has the path var.rdk.role_path and a name that begins with var.rdk.name. Otherwise deploy that part in another way.'
-  elif [[ $action == [Ll]ambda:* && $1 == *"on resource: arn:"*":function:"* ]]; then
-    printf ' -- The deploy role can already do everything to this project'"'"'s own functions. See that this one has a name that begins with var.rdk.name, and the project'"'"'s tags.'
-  elif [[ $action == [Ll]ambda:* && $action != [Ll]ambda:[GgLl]* && ( $action == *[Ll]ayer[Vv]ersion* || $1 == *"on resource: arn:"*":layer:"* ) ]]; then
-    printf ' -- rdk cannot let a module make Lambda layers yet: AWS is not known to count the tags of a new one, so adding %s to permissions would probably be refused again. Put the code in the function, or deploy the layer in another way.' "$action"
-  elif [[ $action == [Ll]ambda:*[Ee]vent[Ss]ource[Mm]apping || ( $action == [Ll]ambda:* && $1 == *"on resource: arn:"*":event-source-mapping:"* ) ]]; then
-    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example {Effect: Allow, Action: %s, Resource: "*"}. Then have the roles deployed again with bootstrap.sh. If it is there already, the mapping may not have this project'"'"'s tags.' "$action" "$definition" "$mapping"
   elif never_allowed "$action"; then
-    printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary. Otherwise deploy that part in another way.' "$action"
+    printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions. Otherwise deploy that part in another way.' "$action"
   else
-    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example %s, with what it needs to read, tag, change and delete the same thing. Then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names.' "$action" "$definition" "$(example_statement "$action" "$1")"
+    printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example %s, with what it needs to read, tag, change and delete the same thing. Then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names, or AWS may not count the tags of a new one: then it needs without_tags and a reason.' "$action" "$definition" "$(example_statement "$action" "$1")"
   fi
 }
 
