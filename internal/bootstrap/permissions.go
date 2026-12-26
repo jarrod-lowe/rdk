@@ -487,9 +487,10 @@ that it is enabled. So before an entry whose name begins with ` + "`Access`" + `
 deployed roles that have the boundary:
 
 - If one has a statement that rdk wrote for the entry, the script stops, names the roles, and
-  changes nothing. No option passes this. If the main branch still has the entry, this branch
-  is behind it: merge the main branch into this one. If not, and nothing is new, merge the
-  removal, let it deploy to every environment in this account, and run the script then.
+  changes nothing. No option passes this. If this branch is behind the main branch, and only
+  lacks what that has, merge the main branch into this one. If this branch removes the entry,
+  that does not help: if nothing is new, merge the removal, let it deploy to
+  every environment in this account, and run the script then.
 - If something is new as well, no deployment runs until the roles have it, so the removal
   cannot be deployed first. Declare the old statement again beside the new one, as below.
 - A role that is left from a destroy that failed keeps the script stopped, and no deployment

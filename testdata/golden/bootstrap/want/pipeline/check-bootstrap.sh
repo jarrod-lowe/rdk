@@ -136,12 +136,21 @@ for id in $have_permissions; do
 done
 extra_count=$(printf '%s' "$extra" | wc -w | tr -d ' ')
 extra_labels=
+made=
+used=
 for id in $extra; do
+  # What goes from the boundary made nothing, and a role may still need it.
+  case $id in
+    Access[[:upper:]]*) used="if a role still needs what goes from the boundary, AWS refuses its calls and nothing would report it" ;;
+    *) made=yes ;;
+  esac
   [ "${#id}" -le 64 ] || id=${id:0:${#id}-56}
   extra_labels="$extra_labels${extra_labels:+, }$id"
 done
 them=them
 [ "$extra_count" != 1 ] || them=it
+[ -z "$made" ] || made="what was made with $them must be destroyed first"
+lost="$made${made:+${used:+, and }}$used"
 extra_count="$extra_count permission$([ "$extra_count" = 1 ] || echo s)"
 after="once this is merged and deployed to every environment in this account"
 [ "$job" = plan ] || after="once this is deployed to every environment in this account"
@@ -217,12 +226,12 @@ if [ -n "$lacking" ]; then
   fi
 elif [ -n "$extra" ]; then
   if [ -n "$want_permissions" ]; then
-    steps="an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before: it does all of those environments, and what was made with $them must be destroyed first (see $readme)"
+    steps="an administrator should run bootstrap.sh from the main branch, $after, which takes $them away and brings the roles up to date. Not before: it does all of those environments, and $lost (see $readme)"
   else
     # The README then has no section on permissions, so the steps are here.
     steps="see that this is"
     [ "$job" = apply ] || steps="merge this, and see that it is"
-    steps="$steps deployed to every environment in this account, so that what was made with $them is destroyed. Only then, on an up-to-date main branch, an administrator should run rdk-managed/bootstrap/$account_name/bootstrap.sh, which does all of them. It shows what it takes away, and asks"
+    steps="$steps deployed to every environment in this account, as $lost. Only then, on an up-to-date main branch, an administrator should run rdk-managed/bootstrap/$account_name/bootstrap.sh, which does all of them. It shows what it takes away, and asks"
   fi
   notice "the roles stack $stack in $region allows $extra_count that this branch does not ask for ($extra_labels). If no other branch needs $them, $steps"
 fi
