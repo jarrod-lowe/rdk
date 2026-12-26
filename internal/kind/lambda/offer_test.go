@@ -118,7 +118,7 @@ func TestOfferHasOnlyInvoke(t *testing.T) {
 			t.Errorf("permission_first = %+v", f)
 		}
 	}
-	if want := []string{"profile", "service", "source", "permission_first", "access"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"profile", "service", "source", "permission_first"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("settings = %v, want %v", names, want)
 	}
 }

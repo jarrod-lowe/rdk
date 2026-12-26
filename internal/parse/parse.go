@@ -54,6 +54,8 @@ type Definition struct {
 // the author wrote for it. Settings are not yet validated or defaulted.
 type Connection struct {
 	Target string
+	// Entry is its place in the target's list, from 0.
+	Entry int
 	// Settings may be shared between connections through YAML aliases; do not
 	// mutate it.
 	Settings map[string]any

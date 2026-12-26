@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -26,6 +27,9 @@ type Offer struct {
 	// consumer that cannot receive it.
 	Requires []Capability
 	Settings []schema.Field
+	// Several says that a consumer may have more than one entry for the target, each
+	// with other settings.
+	Several bool
 }
 
 // reservedSetting is a name no offer may use: a connection entry shares its
@@ -287,11 +291,12 @@ type Effect struct {
 	policy     *IdentityPolicy
 	pair       *KeyValuePair
 	permission *ServicePermission
+	access     []perm.Statement
 }
 
 // members is how many of an effect's members are set: a valid one has one.
 func (e Effect) members() int {
-	return setCount(e.policy != nil, e.pair != nil, e.permission != nil)
+	return setCount(e.policy != nil, e.pair != nil, e.permission != nil, e.access != nil)
 }
 
 func setCount(set ...bool) int {
@@ -314,6 +319,14 @@ func (e Effect) Permission() (ServicePermission, bool) {
 	}
 	return *e.permission, true
 }
+
+// Access is what the consumer's role may do, as statements of a module's `access`,
+// whose resources name outputs of the target. Unlike Policy it can hold conditions,
+// and the consumer gets it as one finished policy: see AccessPolicy.
+func Access(statements []perm.Statement) Effect { return Effect{access: slices.Clone(statements)} }
+
+// Access returns the statements, if that is the member set.
+func (e Effect) Access() ([]perm.Statement, bool) { return slices.Clone(e.access), e.access != nil }
 
 // Policy is an identity policy statement effect.
 func Policy(effect string, actions []string, resources []Value) Effect {
@@ -349,7 +362,7 @@ func (e Effect) Needs() Capability {
 	switch {
 	case e.members() != 1:
 		return ""
-	case e.policy != nil:
+	case e.policy != nil, e.access != nil:
 		return Principal
 	case e.pair != nil:
 		return KeyValue
@@ -366,6 +379,11 @@ func (e Effect) Valid() error {
 		return errors.New("effect has more than one member set")
 	case e.permission != nil:
 		return e.permission.valid()
+	case e.access != nil:
+		if len(e.access) == 0 {
+			return errors.New("access has no statements")
+		}
+		return nil
 	case e.policy != nil:
 		p := e.policy
 		if p.Effect != "Allow" && p.Effect != "Deny" {
@@ -428,6 +446,9 @@ func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (
 		}
 		return Rendered{permission: &RenderedPermission{Output: p.Output, TargetARN: refFn(p.Output, ""), Action: p.Action, Service: p.Service,
 			Source: p.Source.Render(consumer), SourceAccount: p.SourceAccount, First: p.First}}, nil
+	}
+	if e.access != nil {
+		return Rendered{access: slices.Clone(e.access)}, nil
 	}
 	if e.policy != nil {
 		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...)}
@@ -551,7 +572,43 @@ type Rendered struct {
 	policy     *RenderedPolicy
 	pair       *RenderedPair
 	permission *RenderedPermission
+	access     []perm.Statement
 	source     string
+	project    string
+}
+
+// Access returns the statements of a module's `access`, if that is the member set.
+// They are as the definition has them: AccessPolicy writes them for Terraform.
+func (r Rendered) Access() ([]perm.Statement, bool) { return slices.Clone(r.access), r.access != nil }
+
+// WithProject returns r with the project's name, which the text of `access` may need.
+func (r Rendered) WithProject(project string) Rendered {
+	r.project = project
+	return r
+}
+
+// AccessPolicy is the one policy that the connections to target give, as a Terraform
+// expression in ${}, or "" if they give none.
+func AccessPolicy(target string, effects []Rendered) (string, error) {
+	var statements []perm.Statement
+	project := ""
+	for _, e := range effects {
+		if e.source == target {
+			statements = append(statements, e.access...)
+			if e.access != nil {
+				project = e.project
+			}
+		}
+	}
+	if len(statements) == 0 {
+		return "", nil
+	}
+	policy, err := perm.ConsumerPolicy(statements)
+	if err != nil {
+		return "", err
+	}
+	text, err := perm.Terraform(policy, target, project)
+	return "${" + text + "}", err
 }
 
 // Policy returns the rendered policy, if that is the member set.
@@ -574,7 +631,7 @@ func (r Rendered) Pair() (RenderedPair, bool) {
 
 // Valid reports an error unless exactly one member is set.
 func (r Rendered) Valid() error {
-	if setCount(r.policy != nil, r.pair != nil, r.permission != nil) != 1 {
+	if setCount(r.policy != nil, r.pair != nil, r.permission != nil, r.access != nil) != 1 {
 		return errors.New("rendered effect must have exactly one member set")
 	}
 	return nil

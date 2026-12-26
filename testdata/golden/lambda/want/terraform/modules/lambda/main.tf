@@ -90,6 +90,15 @@ resource "aws_iam_role_policy" "connections" {
   policy = data.aws_iam_policy_document.connections.json
 }
 
+# What modules of the user's let the function do, by the name of the module: whole
+# policies, written by rdk. The boundary allows only what an administrator approved.
+resource "aws_iam_role_policy" "access" {
+  for_each = var.access_policies
+  name     = "access-${each.key}"
+  role     = aws_iam_role.this.name
+  policy   = each.value
+}
+
 resource "aws_lambda_function" "this" {
   function_name = var.name
   description   = var.description
@@ -135,5 +144,6 @@ resource "aws_lambda_function" "this" {
     aws_iam_role_policy_attachment.xray,
     # So the first invocation already has the access its connections grant.
     aws_iam_role_policy.connections,
+    aws_iam_role_policy.access,
   ]
 }

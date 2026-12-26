@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 // Graph is the resolved set of connections. It holds a Node for every
@@ -73,6 +75,11 @@ type Grant struct {
 	Actions, Resources []string
 	// Effect is Allow or Deny.
 	Effect string
+	// Condition is IAM's, and Approved the id of the entry that an administrator
+	// approved, for what a module's `access` gives. Their text, and a resource's that
+	// is not an output, has the placeholders of perm.
+	Condition []perm.Operator
+	Approved  string
 	// ByRdk is false when the permission is only handed to the user's module,
 	// which may or may not use it.
 	ByRdk bool
@@ -143,6 +150,7 @@ func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
 type Names struct {
 	Table        naming.Table
 	Environments []string
+	project      string // from the definitions
 }
 
 // primary is the target's "name" input in each environment, sorted. An
@@ -188,6 +196,7 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 	var names []string
 	for _, d := range defs {
 		if d.Kind == "config" { // not a resource: it is never a target
+			pn.project, _ = d.Attrs["name"].(string)
 			continue
 		}
 		byName[d.Name] = d
@@ -341,14 +350,38 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 
 	var links []Link
 	var ds []diag.Diagnostic
-	for _, cn := range c.Connections { // sorted by target by parse
-		field := "connections." + cn.Target
-		link, d, bad := resolveEntry(c, cn, field, cons, caps, byName, names, lookup, pn, internal)
+	for rest := c.Connections; len(rest) > 0; { // sorted by target, then by entry, by parse
+		n := 1
+		for n < len(rest) && rest[n].Target == rest[0].Target {
+			n++
+		}
+		entries := rest[:n]
+		rest = rest[n:]
+		target, d, bad := resolveTarget(c, entries, caps, byName, names, lookup)
 		if bad {
 			ds = append(ds, d)
 			continue
 		}
-		links = append(links, link)
+		var given []map[string]any
+		for _, cn := range entries {
+			link, d, bad := resolveEntry(c, cn, target, cons, caps, lookup, pn, internal)
+			if bad {
+				ds = append(ds, d)
+				continue
+			}
+			for i, settings := range given {
+				if reflect.DeepEqual(settings, link.Settings) {
+					first, field := fmt.Sprintf("connections.%s[%d]", cn.Target, i), fmt.Sprintf("connections.%s[%d]", cn.Target, cn.Entry)
+					ds = append(ds, diag.Diagnostic{Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
+						Summary: fmt.Sprintf("%q asks for the same as %q", field, first), Hint: "remove one of them"})
+					bad = true
+				}
+			}
+			given = append(given, link.Settings)
+			if !bad {
+				links = append(links, link)
+			}
+		}
 	}
 	sort.SliceStable(links, func(i, j int) bool { return links[i].Target < links[j].Target })
 
@@ -357,7 +390,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	keyOwner := map[string]string{}
 	clashes := map[pairKey][]string{}
 	var order []pairKey
-	for _, l := range links {
+	for i, l := range links {
 		for _, r := range l.Rendered {
 			p, ok := r.Pair()
 			if !ok {
@@ -367,6 +400,9 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 			if !dup {
 				keyOwner[p.Key] = l.Target
 				continue
+			}
+			if first == l.Target && i > 0 && links[i-1].Target == first {
+				continue // two entries for one target may both give a value of it
 			}
 			pk := pairKey{first, l.Target}
 			if _, seen := clashes[pk]; !seen {
@@ -392,7 +428,15 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 		// explicit choice winning.
 		var received []offer.Rendered
 		for _, l := range links {
-			received = append(received, l.Rendered...)
+			for _, r := range l.Rendered {
+				if p, ok := r.Pair(); ok && slices.ContainsFunc(received, func(have offer.Rendered) bool {
+					h, ok := have.Pair()
+					return ok && h.Source == p.Source && h.Key == p.Key && h.Value == p.Value
+				}) {
+					continue // the same value, through another entry for the target
+				}
+				received = append(received, r)
+			}
 		}
 		unnamed := false
 		for _, l := range links {
@@ -416,18 +460,28 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	return links, ds
 }
 
-func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons kind.Consumer, caps []offer.Capability,
-	byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool), pn Names,
-	internal func(field, format string, args ...any) diag.Diagnostic) (Link, diag.Diagnostic, bool) {
+// offered is a connection's target with what it offers.
+type offered struct {
+	parse.Definition
+	kind.Target
+	offer.Offer
+}
 
-	fail := func(d diag.Diagnostic) (Link, diag.Diagnostic, bool) { return Link{}, d, true }
+// resolveTarget checks what is common to all entries for one target: that it exists,
+// and offers something that c can take, and as many times.
+func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.Capability,
+	byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool)) (offered, diag.Diagnostic, bool) {
+
+	cn := entries[0]
+	field := "connections." + cn.Target
+	fail := func(d diag.Diagnostic) (offered, diag.Diagnostic, bool) { return offered{}, d, true }
 	t, ok := byName[cn.Target]
 	if !ok {
 		hint := "connect to a resource defined in rdk/"
 		var offerers []string
 		for _, n := range names {
 			if k, ok := lookup(byName[n].Kind); ok && n != c.Name {
-				if o, offers := k.(kind.Offerer); offers && !slices.ContainsFunc(o.Offer().Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
+				if _, o, offers := kind.OfferOf(k, byName[n].Attrs); offers && !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
 					offerers = append(offerers, n)
 				}
 			}
@@ -445,7 +499,14 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 		})
 	}
 	tk, _ := lookup(t.Kind)
-	off, ok := tk.(kind.Offerer)
+	off, o, ok := kind.OfferOf(tk, t.Attrs)
+	if _, each := tk.(kind.DefinitionOfferer); each && !ok {
+		return fail(diag.Diagnostic{
+			Code: diag.CodeConnectionTargetNoOffer, File: c.File, Field: field,
+			Summary: fmt.Sprintf("%q connects to %q, which offers no access", field, cn.Target),
+			Hint:    fmt.Sprintf("add access to rdk/%s, with a profile that says what %q may do", t.File, c.Name),
+		})
+	}
 	if !ok {
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionTargetNoOffer, File: c.File, Field: field,
@@ -453,7 +514,6 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 			Hint:    "connect to a resource whose kind offers connections, such as s3-bucket",
 		})
 	}
-	o := off.Offer()
 	for _, need := range o.Requires {
 		if !offer.Has(caps, need) {
 			return fail(diag.Diagnostic{
@@ -464,15 +524,33 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 			})
 		}
 	}
-	settings, err := parse.ValidateSettings(c.File, field+"[0]", o.Settings, cn.Settings)
+	if len(entries) > 1 && !o.Several {
+		return fail(diag.Diagnostic{
+			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
+			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
+			Hint:    "keep one; only a module's access profiles can be several",
+		})
+	}
+	return offered{t, off, o}, diag.Diagnostic{}, false
+}
+
+// resolveEntry resolves one entry for a target.
+func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.Consumer, caps []offer.Capability,
+	lookup func(string) (kind.Kind, bool), pn Names,
+	internal func(field, format string, args ...any) diag.Diagnostic) (Link, diag.Diagnostic, bool) {
+
+	field := "connections." + cn.Target
+	entry := fmt.Sprintf("%s[%d]", field, cn.Entry)
+	fail := func(d diag.Diagnostic) (Link, diag.Diagnostic, bool) { return Link{}, d, true }
+	settings, err := parse.ValidateSettings(c.File, entry, t.Settings, cn.Settings)
 	if err != nil {
 		var de *diag.Error
 		if errors.As(err, &de) {
 			return fail(de.Diagnostic)
 		}
-		return fail(internal(field+"[0]", "validating settings: %v", err))
+		return fail(internal(entry, "validating settings: %v", err))
 	}
-	effects, err := off.Effects(cn.Target, t.Attrs, settings, pn.primary(cn.Target), caps)
+	effects, err := t.Effects(cn.Target, t.Attrs, settings, pn.primary(cn.Target), caps)
 	if err != nil {
 		return fail(internal(field, "kind %q failed to compute the effects of connecting to %q: %v", t.Kind, cn.Target, err))
 	}
@@ -490,8 +568,8 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 			output, _, _ := p.Source.Ref()
 			if known, hint := publishes(c, output, lookup); !known {
 				return fail(diag.Diagnostic{
-					Code: diag.CodeReferenceOutputUnknown, File: c.File, Field: field + "[0].source",
-					Summary: fmt.Sprintf("%q names the output %q, which %q does not declare", field+"[0].source", output, c.Name),
+					Code: diag.CodeReferenceOutputUnknown, File: c.File, Field: entry + ".source",
+					Summary: fmt.Sprintf("%q names the output %q, which %q does not declare", entry+".source", output, c.Name),
 					Hint:    "declare it under outputs; it must hold the ARN of what calls the target. " + hint,
 				})
 			}
@@ -522,7 +600,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 			return fail(internal(field, "kind %q returned an effect needing the %q capability, which %q (kind %q) lacks",
 				t.Kind, string(need), c.Name, c.Kind))
 		}
-		r = r.WithSource(cn.Target)
+		r = r.WithSource(cn.Target).WithProject(pn.project)
 		if kv, ok := r.Pair(); ok {
 			r = r.WithKey(cons.DeliveredKey(cn.Target, kv.Key))
 			kv, _ = r.Pair()
@@ -538,7 +616,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key < pairs[j].key })
 
-	l := Link{Target: cn.Target, TargetKind: t.Kind, Settings: settings, Edge: off.Edge(settings)}
+	l := Link{Target: cn.Target, TargetKind: t.Kind, Settings: settings, Edge: t.Edge(t.Attrs, settings)}
 	if err := l.Edge.Valid(); err != nil {
 		return fail(internal(field, "kind %q does not say what connecting to %q means: %v", t.Kind, cn.Target, err))
 	}
@@ -546,6 +624,13 @@ func resolveEntry(c parse.Definition, cn parse.Connection, field string, cons ki
 	for _, p := range pairs {
 		l.Effects = append(l.Effects, p.e)
 		l.Rendered = append(l.Rendered, p.r)
+		if statements, ok := p.r.Access(); ok {
+			grants, err := accessGrants(statements, c.Name, targetRef, usersModule)
+			if err != nil {
+				return fail(internal(field, "writing what %q gives: %v", cn.Target, err))
+			}
+			l.Grants = append(l.Grants, grants...)
+		}
 		if g, ok := grantOf(p.r, c.Name, usersModule); ok {
 			l.Grants = append(l.Grants, g)
 		}
@@ -572,11 +657,34 @@ func grantOf(r offer.Rendered, consumer string, usersModule bool) (Grant, bool) 
 	return Grant{}, false
 }
 
+// accessGrants is what statements of a module's `access` give, one for each action.
+func accessGrants(statements []perm.Statement, consumer string, ref func(output, suffix string) string, usersModule bool) ([]Grant, error) {
+	policy, err := perm.ConsumerPolicy(statements)
+	if err != nil {
+		return nil, err
+	}
+	var out []Grant
+	for _, s := range policy {
+		g := Grant{Holder: consumer, Actions: s.Actions, Effect: "Allow", Condition: s.Condition, Approved: s.Sid, ByRdk: !usersModule}
+		for _, r := range s.Resources {
+			if output, ending, ok := perm.OutputOf(r); ok {
+				r = ref(output, ending)
+			}
+			g.Resources = append(g.Resources, r)
+		}
+		out = append(out, g)
+	}
+	return out, nil
+}
+
 // sortKey orders rendered effects: policies, permissions, then pairs, each by
 // content.
 func sortKey(r offer.Rendered) string {
 	if p, ok := r.Permission(); ok {
 		return "0z\x00" + p.Service + "\x00" + p.Source
+	}
+	if _, ok := r.Access(); ok {
+		return "0"
 	}
 	if p, ok := r.Policy(); ok {
 		return "0\x00" + p.Effect + "\x00" + strings.Join(p.Actions, "\x01") + "\x00" + strings.Join(p.Resources, "\x01")

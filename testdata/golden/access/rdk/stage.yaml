@@ -1,0 +1,5 @@
+kind: environment
+name: stage
+description: Pre-production
+type: stage
+account: workloads-dev

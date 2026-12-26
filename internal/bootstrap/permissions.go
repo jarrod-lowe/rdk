@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -29,7 +30,8 @@ const maxOutput = 1024
 const MaxTemplate = 51200
 
 // RolesTemplate is this repository's roles.yaml: the one every repository has and,
-// when definitions ask for permissions, a managed policy with them. Without any it
+// when definitions ask for permissions, a managed policy with them, and when they
+// declare access, more statements in the boundary. Without any it
 // is the same, byte for byte, so nothing changes for a project that has none.
 func RolesTemplate(policy perm.Policy) ([]byte, error) {
 	source, err := rolesSource(policy)
@@ -50,7 +52,7 @@ func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 }
 
 // BaseTemplateSHA256 identifies what every repository's roles.yaml has: the template
-// without permissions. One with permissions carries it as the BaseSha256 output, so
+// without permissions or access. One with either carries it as the BaseSha256 output, so
 // that the pipeline can tell whether the rest is out of date while the permissions
 // differ.
 func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
@@ -60,7 +62,26 @@ func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
 const (
 	beforeBoundary  = "\n  # The permissions boundary of every role that rdk's modules create:"
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
+	// afterBoundary is what follows the boundary's last statement.
+	afterBoundary = "\n\nOutputs:\n"
 )
+
+// BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
+// environment with the longest names. A test counts them.
+const BoundaryOwn = 1085
+
+// BoundarySize is the length of the boundary with the access, in that environment.
+func BoundarySize(access perm.Access) (int, error) {
+	n := BoundaryOwn
+	for _, s := range access.Statements() {
+		text, err := s.JSON(perm.Longest.Fill)
+		if err != nil {
+			return 0, err
+		}
+		n += len(",") + utf8.RuneCount(text)
+	}
+	return n, nil
+}
 
 // listHashComment is before the SHA-256 of permissions.json in roles.yaml, by which
 // bootstrap.sh knows that what it shows was made with the template.
@@ -70,6 +91,57 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 	if policy.Empty() {
 		return rolesTemplate, nil
 	}
+	text := string(rolesTemplate)
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary} {
+		if strings.Count(text, at) != 1 {
+			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
+		}
+	}
+	if len(policy.Grants) > 0 {
+		own, err := permissionsPolicy(policy)
+		if err != nil {
+			return nil, err
+		}
+		text = strings.Replace(text, beforeBoundary, own+beforeBoundary, 1)
+		text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
+	}
+	if !policy.Access.Empty() {
+		added := "\n          # What this repository's definitions declare in their access. Any role of the\n" +
+			"          # environment may be given it. ../permissions.json has who declares it.\n"
+		for _, s := range policy.Access.Statements() {
+			statement, err := s.Template("          ")
+			if err != nil {
+				return nil, err
+			}
+			added += statement
+		}
+		text = strings.Replace(text, afterBoundary, strings.TrimSuffix(added, "\n")+afterBoundary, 1)
+	}
+	list, err := permissionsFile(policy)
+	if err != nil {
+		return nil, err
+	}
+	text += "  # " + listHashComment + hashOf(list) + "\n"
+	what := "the statements of " + perm.PolicyName + " ask for, with a stage opened if one is"
+	switch {
+	case len(policy.Grants) == 0:
+		what = "the statements that begin with Access give, in the boundary"
+	case !policy.Access.Empty():
+		what += ",\n  # and what those that begin with Access give, in the boundary"
+	}
+	text += "  # What " + what + ". Each is a\n" +
+		"  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.\n"
+	text += "  # TemplateSha256 of this template without the permissions, by which the pipeline knows\n" +
+		"  # whether the rest is out of date while they differ.\n" +
+		"  BaseSha256:\n    Value: \"" + BaseTemplateSHA256() + "\"\n"
+	for i, ids := range outputs(policy.IDs()) {
+		text += fmt.Sprintf("  %s%d:\n    Value: %s\n", permissionsOutput, i+1, ids)
+	}
+	return []byte(text), nil
+}
+
+// permissionsPolicy is the resource with the deploy role's own policy.
+func permissionsPolicy(policy perm.Policy) (string, error) {
 	var b strings.Builder
 	b.WriteString(`
   # What this repository's own Terraform needs, from the permissions in its
@@ -95,7 +167,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		}
 		text, err := s.Template("          ")
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		b.WriteString(text)
 	}
@@ -107,28 +179,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 			}
 		}
 	}
-	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends} {
-		if strings.Count(text, at) != 1 {
-			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
-		}
-	}
-	text = strings.Replace(text, beforeBoundary, b.String()+beforeBoundary, 1)
-	text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
-	list, err := permissionsFile(policy)
-	if err != nil {
-		return nil, err
-	}
-	text += "  # " + listHashComment + hashOf(list) + "\n"
-	text += "  # What the statements of " + perm.PolicyName + " ask for, with a stage opened if one is. Each is a\n" +
-		"  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.\n"
-	text += "  # TemplateSha256 of this template without the permissions, by which the pipeline knows\n" +
-		"  # whether the rest is out of date while they differ.\n" +
-		"  BaseSha256:\n    Value: \"" + BaseTemplateSHA256() + "\"\n"
-	for i, ids := range outputs(policy.IDs()) {
-		text += fmt.Sprintf("  %s%d:\n    Value: %s\n", permissionsOutput, i+1, ids)
-	}
-	return []byte(text), nil
+	return b.String(), nil
 }
 
 // outputs joins ids with spaces into as few texts as fit an output each.
@@ -161,9 +212,14 @@ func asker(a perm.Asker) string {
 // fills in for one environment.
 type permissionsDoc struct {
 	Grants []grantDoc `json:"grants"`
+	// About says more of a group.
+	About map[string]string `json:"about,omitempty"`
 	// Added says what rdk adds to the policy for itself.
-	Added  []string        `json:"added"`
-	Policy json.RawMessage `json:"policy"`
+	Added []string `json:"added,omitempty"`
+	// Policy is the deploy role's, and Boundary what the access adds to the boundary.
+	// Each is there if it has a statement.
+	Policy   json.RawMessage `json:"policy,omitempty"`
+	Boundary json.RawMessage `json:"boundary,omitempty"`
 }
 
 type grantDoc struct {
@@ -179,7 +235,13 @@ var groups = []string{
 	"THIS PROJECT'S NAMES, whoever made the thing",
 	"THIS PROJECT'S TAGS",
 	"THIS PROJECT'S TAGS AND NAMES",
+	"WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
 }
+
+// accessGroup is the last of them, which is not about the deploy role.
+const accessGroup = 4
+
+const aboutAccess = "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use."
 
 func groupOf(g perm.Grant) int {
 	switch {
@@ -194,8 +256,29 @@ func groupOf(g perm.Grant) int {
 }
 
 func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
-	statements := policy.Statements()
 	doc := permissionsDoc{}
+	if len(policy.Grants) > 0 {
+		if err := deployRole(&doc, policy); err != nil {
+			return doc, err
+		}
+	}
+	if !policy.Access.Empty() {
+		text, err := perm.Document(policy.Access.Statements(), func(s string) string { return s })
+		if err != nil {
+			return doc, err
+		}
+		doc.Boundary = text
+		doc.About = map[string]string{groups[accessGroup]: aboutAccess}
+		for _, g := range policy.Access.Grants {
+			doc.Grants = append(doc.Grants, grantDoc{ID: g.ID, Label: perm.Short(g.ID), Group: groups[accessGroup], Lines: accessLines(g)})
+		}
+	}
+	return doc, nil
+}
+
+// deployRole puts the deploy role's part into the document.
+func deployRole(doc *permissionsDoc, policy perm.Policy) error {
+	statements := policy.Statements()
 	for _, s := range statements {
 		if s.Grant == nil {
 			line := s.Sid + ": " + s.Why
@@ -207,7 +290,7 @@ func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
 	}
 	text, err := perm.Document(statements, func(s string) string { return s })
 	if err != nil {
-		return doc, err
+		return err
 	}
 	doc.Policy = text
 	grants := slices.Clone(policy.Grants)
@@ -215,7 +298,7 @@ func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
 	for _, g := range grants {
 		doc.Grants = append(doc.Grants, grantDoc{ID: g.ID, Label: perm.Short(g.ID), Group: groups[groupOf(g)], Lines: grantLines(g)})
 	}
-	return doc, nil
+	return nil
 }
 
 // grantLines says in full what a statement allows, on what, when, and who asks. Each
@@ -227,11 +310,7 @@ func grantLines(g perm.Grant) []string {
 	if g.Opens != "" {
 		lines = append(lines, "adds a stage to "+g.OpensOn)
 	} else {
-		tried := "tried by rdk"
-		if !g.Tried {
-			tried = "NOT tried by rdk"
-		}
-		lines = append(lines, strings.Join(s.Actions, ", ")+"   ("+tried+")")
+		lines = append(lines, actionsLine(g))
 		for _, w := range s.Widens() {
 			lines = append(lines, "TAKE CARE: "+w)
 		}
@@ -242,18 +321,7 @@ func grantLines(g perm.Grant) []string {
 			}
 			lines = append(lines, on+r)
 		}
-		for _, op := range s.Condition {
-			for _, k := range op.Keys {
-				var values []string
-				for _, v := range k.Values {
-					values = append(values, strconv.Quote(v))
-				}
-				lines = append(lines, "only if "+op.Name+" "+strconv.Quote(k.Name)+" = "+strings.Join(values, " or "))
-				if w := op.Weakness(k); w != "" {
-					lines = append(lines, "THE CONDITION ABOVE "+w)
-				}
-			}
-		}
+		lines = append(lines, conditionLines(s)...)
 		switch {
 		case g.Limit == perm.Tags && !g.Tried && s.LooseNames():
 			lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this. The name may be no limit after a * for the region or account")
@@ -276,6 +344,71 @@ func grantLines(g perm.Grant) []string {
 			line += ": " + strconv.Quote(a.Reason)
 		}
 		lines = append(lines, line)
+	}
+	return lines
+}
+
+func actionsLine(g perm.Grant) string {
+	tried := "tried by rdk"
+	if !g.Tried {
+		tried = "NOT tried by rdk"
+	}
+	return strings.Join(g.Statement.Actions, ", ") + "   (" + tried + ")"
+}
+
+func conditionLines(s perm.Statement) []string {
+	var lines []string
+	for _, op := range s.Condition {
+		for _, k := range op.Keys {
+			var values []string
+			for _, v := range k.Values {
+				values = append(values, strconv.Quote(v))
+			}
+			lines = append(lines, "only if "+op.Name+" "+strconv.Quote(k.Name)+" = "+strings.Join(values, " or "))
+			if w := op.Weakness(k); w != "" {
+				lines = append(lines, "THE CONDITION ABOVE "+w)
+			}
+		}
+	}
+	return lines
+}
+
+// accessLines is as grantLines, for an entry of the boundary.
+func accessLines(g perm.Grant) []string {
+	s := g.Statement
+	lines := []string{actionsLine(g)}
+	for _, w := range s.Words() {
+		lines = append(lines, "TAKE CARE: "+w)
+	}
+	const tags = "this project's and environment's tags"
+	if !s.Untagged && slices.Equal(s.Resources, []string{"*"}) {
+		lines = append(lines, "on anything with "+tags)
+	} else {
+		on := "on "
+		for _, r := range s.Resources {
+			lines = append(lines, on+r)
+			on = "and on "
+		}
+		if !s.Untagged {
+			lines = append(lines, "only if it has "+tags)
+		}
+	}
+	lines = append(lines, conditionLines(s)...)
+	switch {
+	case s.Untagged && g.Limit == perm.Names:
+		lines = append(lines, "whether or not it has this project's tags; another project's names can fit too, if its own name begins with these")
+	case s.Untagged:
+		lines = append(lines, "whoever's it is: this project's tags are not required")
+	}
+	for _, a := range g.Askers {
+		who := a.Definition + ", " + a.Profile
+		if a.Label != "" {
+			who += " (" + a.Label + ")"
+		}
+		lines = append(lines, "for "+who+": "+strconv.Quote(a.Description))
+		if a.Reason != "" {
+			lines = append(lines, "without the tags, because: "+strconv.Quote(a.Reason))
+		}
 	}
 	return lines
 }
@@ -336,16 +469,53 @@ func fold(line string) string {
 	}
 }
 
+const accessReadme = `
+### Taking access away
+
+**If the boundary loses something that a role still needs, nothing reports it.** The function's
+calls are refused, and an event source mapping stops without an error of its own: it still says
+that it is enabled. So before an entry whose name begins with ` + "`Access`" + ` goes, the script reads the
+deployed roles that have the boundary:
+
+- If one has a statement that rdk wrote for the entry, the script stops, names the roles, and
+  changes nothing. No option passes this. If the main branch still has the entry, this branch
+  is behind it: merge the main branch into this one. If not, and nothing is new, merge the
+  removal, let it deploy to every environment in this account, and run the script then.
+- If something is new as well, no deployment runs until the roles have it, so the removal
+  cannot be deployed first. Declare the old statement again beside the new one, as below.
+- A role that is left from a destroy that failed keeps the script stopped, and no deployment
+  changes it: an administrator must delete it.
+- If one has another policy that may need the entry, such as one that a module writes itself, the
+  script names it before it asks.
+
+If you deploy in another way, look for this yourself.
+A statement that is changed is a new entry and one that goes. So is one removal and one
+addition, in one pull request, or in two while an environment such as production still waits
+for the first. The way is the same for all:
+
+1. Keep the old statement beside the new one. If its definition is gone, put it in the ` + "`access`" + ` of
+   one that remains, in a profile that nothing connects to: the same action and condition, with
+   ` + "`Resource: \"*\"`" + ` where the old one named an output. That is the same entry.
+2. Run the script, merge, and deploy to every environment in this account.
+3. Remove the old statement in another pull request, merge it, and deploy that everywhere too.
+4. Run the script from the main branch.
+`
+
 // permissionsReadme is for the person who approves, whichever way they deploy. The
 // author's text is only inside fences, on lines that begin with rdk's own.
 func permissionsReadme(doc permissionsDoc) (string, error) {
 	var b strings.Builder
-	b.WriteString(`
-## What this repository's own Terraform may do
-
-Definitions of ` + "`kind: terraform`" + ` ask for the permissions below, beyond what every
-repository's apply role has. They are the policy ` + "`" + perm.PolicyName + "`" + ` in ` + "`roles.yaml`" + `.
-**Deploying the roles stack is what allows them**, so read them first. They are
+	b.WriteString("\n## What this repository's own Terraform may do\n\n")
+	if doc.Policy != nil {
+		b.WriteString("Definitions of `kind: terraform` ask for the permissions below, beyond what every\n" +
+			"repository's apply role has. They are the policy `" + perm.PolicyName + "` in `roles.yaml`.\n")
+	}
+	if doc.Boundary != nil {
+		b.WriteString("Definitions of `kind: terraform` declare the access under \"" + groups[accessGroup] + "\".\n" +
+			"The apply role does not get it: it goes in the permissions boundary, `Boundary` in `roles.yaml`,\n" +
+			"which is the most that a function's role, or any other that a deployment makes, can be given.\n")
+	}
+	b.WriteString(`**Deploying the roles stack is what allows them**, so read them first. They are
 the same in every environment, with that environment's values for the ` + "`${...}`" + ` names.
 "Tried by rdk" means that the limit was tested in AWS for that service. A line that begins with
 ` + "`|`" + ` goes on from the one above.
@@ -359,23 +529,36 @@ the same in every environment, with that environment's values for the ` + "`${..
 			}
 			group = g.Group
 			b.WriteString(group + "\n")
+			if about := doc.About[group]; about != "" {
+				b.WriteString(fold("  "+about) + "\n")
+			}
 		}
 		b.WriteString(fold("  "+g.Label+"  "+g.Lines[0]) + "\n")
 		for _, line := range g.Lines[1:] {
 			b.WriteString(fold("      "+line) + "\n")
 		}
 	}
-	b.WriteString("\nRDK ADDS\n")
+	if len(doc.Added) > 0 {
+		b.WriteString("\nRDK ADDS\n")
+	}
 	for _, line := range doc.Added {
 		b.WriteString(fold("  "+line) + "\n")
 	}
-	b.WriteString("```\n\nThe whole policy:\n\n```json\n")
-	var policy bytes.Buffer
-	if err := json.Indent(&policy, doc.Policy, "", "  "); err != nil {
-		return "", err
+	b.WriteString("```\n")
+	for _, p := range []struct {
+		title string
+		text  json.RawMessage
+	}{{"The whole policy:", doc.Policy}, {"What the boundary gets:", doc.Boundary}} {
+		if p.text == nil {
+			continue
+		}
+		var policy bytes.Buffer
+		if err := json.Indent(&policy, p.text, "", "  "); err != nil {
+			return "", err
+		}
+		b.WriteString("\n" + p.title + "\n\n```json\n" + policy.String() + "\n```\n")
 	}
-	b.Write(policy.Bytes())
-	b.WriteString("\n```\n" + `
+	b.WriteString(`
 The script shows what differs from the deployed stack, has AWS look for mistakes in
 the policy (a free check), and asks before it deploys. Without a terminal it stops
 unless given ` + "`--allow-new`" + `, or ` + "`--allow-removal`" + ` for what is no longer asked for. If you
@@ -406,7 +589,8 @@ production that waits for a reviewer.
 Make two pull requests:
 
 1. In the first, add the new statements and keep the old ones. If it deletes the definition
-   that has the old ones, put them in the ` + "`" + `permissions` + "`" + ` of one that remains.
+   that has the old ones, put them in the ` + "`" + `permissions` + "`" + ` of one that remains, or, for those
+   whose name begins with ` + "`Access`" + `, in its ` + "`access`" + `.
 2. Run bootstrap.sh from its branch, then merge it.
 3. In the second, remove the old statements. Merge it, and wait for the apply to destroy
    what used them, in every environment in this account.
@@ -448,5 +632,8 @@ if the other was bootstrapped after it.
 3. Run bootstrap.sh from that branch, which now asks for both.
 4. If the first one's apply stopped, run it again. Then merge the other.
 `)
+	if doc.Boundary != nil {
+		b.WriteString(accessReadme)
+	}
 	return b.String(), nil
 }

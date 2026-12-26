@@ -1,0 +1,95 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "jobs": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"jobs\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"jobs\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/jobs",
+      "worker_arn": "${module.worker.function_arn}",
+      "worker_role": "${module.worker.role_arn}"
+    },
+    "nightly": {
+      "jobs": {
+        "policy_json": "${jsonencode({\"Version\"=\"2012-10-17\",\"Statement\"=[{\"Sid\"=\"AccessSqs11298e43\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:SendMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"}]})}",
+        "queue_url": "${module.jobs.queue_url}"
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"nightly\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/nightly"
+    },
+    "worker": {
+      "access_policies": {
+        "jobs": "${jsonencode({\"Version\"=\"2012-10-17\",\"Statement\"=[{\"Sid\"=\"AccessSqs05813def\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:GetQueueAttributes\",\"Resource\"=\"${module.jobs.queue_arn}\"},{\"Sid\"=\"AccessSqs11298e43\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:SendMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"},{\"Sid\"=\"AccessSqs1cb77a44\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:DeleteMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"},{\"Sid\"=\"AccessSqs2820d818\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:ReceiveMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"}]})}"
+      },
+      "connection_values": {
+        "JOBS_QUEUE_URL": "${module.jobs.queue_url}"
+      },
+      "description": "Does the jobs, and adds more",
+      "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"worker\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/worker.zip"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  },
+  "output": {
+    "jobs_queue_arn": {
+      "description": "ARN of the queue",
+      "precondition": [
+        {
+          "condition": "${module.jobs.queue_arn != null \u0026\u0026 module.jobs.queue_arn != \"\"}",
+          "error_message": "The output queue_arn of the module jobs is null or empty, and the policy of what connects to jobs needs its ARN: give the output a value in every environment."
+        }
+      ],
+      "value": "${module.jobs.queue_arn}"
+    },
+    "jobs_queue_url": {
+      "description": "URL of the queue",
+      "value": "${module.jobs.queue_url}"
+    }
+  }
+}

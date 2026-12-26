@@ -131,6 +131,7 @@ const (
 	CodeOrphanedModule           = "orphaned-module"
 	CodeModulesUnreadable        = "modules-unreadable"
 
+	CodeAccessEmpty               = "access-empty"
 	CodePermissionBadStatement    = "permission-bad-statement"
 	CodePermissionBadResource     = "permission-bad-resource"
 	CodePermissionBadPlaceholder  = "permission-bad-placeholder"
@@ -183,6 +184,7 @@ var all = []string{
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
+	CodeAccessEmpty,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionStages, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionCannotCreate, CodePermissionNameWrittenOut,
 }
 

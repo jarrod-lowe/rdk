@@ -282,9 +282,12 @@ func TestOneSourcesPairsAreSummedIntoOneLine(t *testing.T) {
 }
 
 func TestUnknownMaximumWithinTheMinimumIsAWarningNamingTheSources(t *testing.T) {
-	fes := New().CheckReceived(nil, []offer.Rendered{
-		pair(t, "zed", "K0", offer.AtLeast(10)), pair(t, "amy", "K1", offer.UnknownLength()), literal(t, "own", "K2", 10),
-	})
+	effects := []offer.Rendered{pair(t, "zed", "K0", offer.AtLeast(10)), pair(t, "amy", "K1", offer.UnknownLength()), literal(t, "own", "K2", 10)}
+	if fes := New().CheckReceived(nil, effects); len(fes) != 0 {
+		t.Errorf("a warning with 512 bytes for each value within the limit: %+v", fes)
+	}
+	effects = append(effects, literal(t, "own", "K3", 4096-2*512-4*2-10+1))
+	fes := New().CheckReceived(nil, effects)
 	if got := codes(fes); !reflect.DeepEqual(got, []string{diag.CodeEnvironmentSizeUnchecked}) {
 		t.Fatalf("codes = %v (%+v)", got, fes)
 	}

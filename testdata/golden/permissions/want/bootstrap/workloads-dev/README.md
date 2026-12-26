@@ -248,7 +248,8 @@ production that waits for a reviewer.
 Make two pull requests:
 
 1. In the first, add the new statements and keep the old ones. If it deletes the definition
-   that has the old ones, put them in the `permissions` of one that remains.
+   that has the old ones, put them in the `permissions` of one that remains, or, for those
+   whose name begins with `Access`, in its `access`.
 2. Run bootstrap.sh from its branch, then merge it.
 3. In the second, remove the old statements. Merge it, and wait for the apply to destroy
    what used them, in every environment in this account.

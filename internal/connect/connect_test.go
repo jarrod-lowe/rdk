@@ -66,7 +66,7 @@ func (f fakeTarget) Offer() offer.Offer {
 			Default: "read", Description: "d", Example: "read"}},
 	}
 }
-func (f fakeTarget) Edge(map[string]any) offer.Edge {
+func (f fakeTarget) Edge(_, _ map[string]any) offer.Edge {
 	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget}
 }
 func (f fakeTarget) Effects(target string, _, settings map[string]any, _ []string, caps []offer.Capability) ([]offer.Effect, error) {
@@ -838,9 +838,12 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 }
 
 // With no environment there is no physical name to measure, so the check says
-// it cannot be sure (a warning) however few connections there are.
+// it cannot be sure (a warning), if there are enough for it to matter.
 func TestRealS3BucketsWithoutEnvironmentsWarn(t *testing.T) {
-	_, ds := resolveWith(realBuckets(2, shortName), realKinds().lookup, Names{})
+	if _, ds := resolveWith(realBuckets(2, shortName), realKinds().lookup, Names{}); len(ds) != 0 {
+		t.Errorf("two buckets: %+v", ds)
+	}
+	_, ds := resolveWith(realBuckets(4, shortName), realKinds().lookup, Names{})
 	d := only(t, ds, diag.CodeEnvironmentSizeUnchecked)
 	if !diag.IsWarning(d.Code) {
 		t.Errorf("%s is not a warning", d.Code)

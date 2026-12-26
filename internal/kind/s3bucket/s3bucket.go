@@ -185,7 +185,7 @@ func (Kind) Offer() offer.Offer {
 func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
 
 // Edge says what each profile means.
-func (Kind) Edge(settings map[string]any) offer.Edge {
+func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	profile, _ := settings["profile"].(string)
 	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays}
 	switch profile {

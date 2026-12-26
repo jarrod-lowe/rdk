@@ -15,9 +15,9 @@ import (
 const connectionsField = "connections"
 
 // parseConnections checks the shape of a definition's `connections` value:
-// a mapping of target name to a one-element list of settings mappings. It
+// a mapping of target name to a list of settings mappings. It
 // looks nothing up and validates no settings, because it cannot see other
-// files; the resolver does both. Targets are visited in sorted order so the
+// files; the resolver does both, and says which targets take several entries. Targets are visited in sorted order so the
 // first error reported, and the result, are deterministic (DD-1).
 func parseConnections(file, self string, raw any, lines map[string]int) ([]Connection, error) {
 	bad := func(field, format string, args ...any) error {
@@ -49,8 +49,7 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 		if !ok {
 			return nil, bad(field, "must be a list of settings mappings, got %s", showValue(m[target]))
 		}
-		switch {
-		case len(list) == 0:
+		if len(list) == 0 {
 			return nil, diag.New(diag.Diagnostic{
 				Code:    diag.CodeConnectionEmpty,
 				File:    file,
@@ -58,18 +57,6 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 				Summary: fmt.Sprintf("%q has no entries", field),
 				Hint:    "write `- {}` to take the offer's defaults, or remove the target",
 			})
-		case len(list) > 1:
-			return nil, diag.New(diag.Diagnostic{
-				Code:    diag.CodeConnectionMultiple,
-				File:    file,
-				Field:   field,
-				Summary: fmt.Sprintf("%q has %d entries; one connection per target is supported", field, len(list)),
-				Hint:    "several entries per target are planned but not yet supported; keep one",
-			})
-		}
-		entry, ok := list[0].(map[string]any)
-		if !ok {
-			return nil, bad(field+"[0]", "must be a mapping of settings, got %s", showValue(list[0]))
 		}
 		if target == self {
 			return nil, diag.New(diag.Diagnostic{
@@ -80,7 +67,13 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 				Hint:    "connect to a different resource, or remove the entry",
 			})
 		}
-		out = append(out, Connection{Target: target, Settings: entry, Line: lines[target]})
+		for i, item := range list {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return nil, bad(fmt.Sprintf("%s[%d]", field, i), "must be a mapping of settings, got %s", showValue(item))
+			}
+			out = append(out, Connection{Target: target, Entry: i, Settings: entry, Line: lines[target]})
+		}
 	}
 	return out, nil
 }

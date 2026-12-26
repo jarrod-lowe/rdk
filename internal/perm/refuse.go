@@ -38,6 +38,40 @@ var refusedServices = map[string]string{
 	"lambda": "changing another project's function is running code as its role, and the role can already do everything to the project's own functions",
 }
 
+// accessRefuses is of those, the services that no role of the environment may have: with
+// them, what an administrator approves would limit nothing.
+var accessRefuses = map[string]string{
+	"iam":            "it could make a role without the boundary, and nothing that is approved here would limit that",
+	"cloudformation": "it could change stacks, rdk's own included, and so the boundary itself",
+}
+
+func init() {
+	for _, svc := range strings.Fields("rolesanywhere servicecatalog organizations account controltower sso sso-directory sso-oauth identitystore identitystore-auth identity-sync signin") {
+		accessRefuses[svc] = refusedServices[svc]
+	}
+}
+
+// changesMappings are the actions that choose the function of an event source mapping.
+// The project's tags are checked on the mapping only (measured).
+var changesMappings = []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"}
+
+// readsOnly are actions of a service that accessRefuses has, and that are allowed.
+var readsOnly = regexp.MustCompile(`(?i)^(iam|cloudformation):(get|list|describe)`)
+
+// rules is what differs between the deploy role's statements and those that `access`
+// puts in the boundary of every other role.
+type rules struct {
+	holder   string            // whose policy it is, for a message
+	empty    string            // what to do about an empty list
+	services map[string]string // refused, and why
+	access   bool
+}
+
+var (
+	deployRules = rules{holder: "the deploy role", empty: "remove it: with no permissions, the deployment has rdk's own", services: refusedServices}
+	accessRules = rules{holder: "the roles of the environment", empty: "remove it, or list what the profile gives", services: accessRefuses, access: true}
+)
+
 // Refused is every action that no definition may ask for, in lower case and sorted: a
 // service's as service:*. The pipeline's advice leaves them out.
 func Refused() []string {
@@ -338,32 +372,35 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	if !ok || !servicePattern.MatchString(svc) || !actionPattern.MatchString(name) {
 		return bad(diag.CodePermissionBadStatement, "it is not an IAM action", "write a service, a colon and an action, such as sqs:SendMessage or sqs:*")
 	}
-	if strings.EqualFold(svc+":"+name, "iam:PassRole") {
+	if !c.rules.access && strings.EqualFold(svc+":"+name, "iam:PassRole") {
 		return bad(diag.CodePermissionRefused, "the deploy role can already pass the project's own roles to Lambda, and rdk cannot let it pass a role to another service yet (DD-23)", "remove it; if the module gives a role to another service, deploy that part in another way")
 	}
-	if why := refusedServices[svc]; why != "" {
-		return bad(diag.CodePermissionRefused, fmt.Sprintf("rdk never gives the deploy role %s, whatever the reason: %s", svc, why), "remove it; if the module cannot do without it, deploy that part in another way")
+	if why := c.rules.services[svc]; why != "" && !(c.rules.access && readsOnly.MatchString(svc+":"+name)) {
+		return bad(diag.CodePermissionRefused, fmt.Sprintf("rdk never gives %s %s, whatever the reason: %s", c.rules.holder, svc, why), "remove it; if the module cannot do without it, deploy that part in another way")
 	}
 	action := svc + ":" + name
 	lower := strings.ToLower(action)
-	if refusedActions[lower] {
+	if c.rules.access && slices.ContainsFunc(changesMappings, func(a string) bool { return canMatch(action, a) }) {
+		return bad(diag.CodePermissionRefused, "it could make an event source mapping call another project's function: AWS checks the mapping's tags, and not whose function it calls", "list the other actions, without "+and(changesMappings))
+	}
+	if !c.rules.access && refusedActions[lower] {
 		return bad(diag.CodePermissionRefused, "the deploy role is always refused it (DD-24)", "remove it: Terraform does not need it, and a function reads a queue with its own role")
 	}
 	wild := strings.ContainsAny(name, "*?")
-	if !wild && has(startsCode, action) {
+	if !c.rules.access && !wild && has(startsCode, action) {
 		if svc == "ecs" {
 			return bad(diag.CodePermissionRefused, "running containers is not supported yet: the project's tags do not hold it to the project's own cluster", "use a lambda, or deploy that part in another way")
 		}
 		return bad(diag.CodePermissionRefused, "it starts code under another role, which the project's tags do not prevent", "remove it: Terraform makes and changes things, and seldom starts them")
 	}
-	if !wild && has(givesCredentials, action) {
+	if !c.rules.access && !wild && has(givesCredentials, action) {
 		return bad(diag.CodePermissionRefused, "it gives the credentials of another role, or a way into a machine that has one", "remove it: Terraform does not need it")
 	}
 	if untagged {
 		if wild {
 			return bad(diag.CodePermissionRefused, "with without_tags, every action must be written in full", "list the actions, so that a person can read what is allowed")
 		}
-		if has(changesCode, action) {
+		if !c.rules.access && has(changesCode, action) {
 			return bad(diag.CodePermissionRefused, "with without_tags it could change code that runs as any role in the account", "remove without_tags, so that it reaches only the project's own things")
 		}
 		if changesTags(name) {
@@ -373,13 +410,22 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	return action, true
 }
 
+// changesRules says whether an action of EventBridge may change a rule.
+func changesRules(action string) bool {
+	svc, name, _ := strings.Cut(strings.ToLower(action), ":")
+	return svc == "events" && name != "putevents" && !reads.MatchString(name)
+}
+
 // reaches refuses a statement whose limits are known not to hold it.
 func (c *checker) reaches(field string, s Statement) {
 	services := map[string]bool{}
 	for _, a := range s.Actions {
 		services[service(a)] = true
 	}
-	if !s.Untagged && services["events"] {
+	if c.rules.access && !s.Untagged && slices.ContainsFunc(apiFamilies, func(f apiFamily) bool { return s.canDo(createStage, f.pattern()) }) {
+		c.add(diag.CodePermissionRefused, field+".Action", field+".Action allows making a stage of an API: AWS does not hold a new stage to its API's tags, so it could be on another project's API", "list the other actions, or give a Resource that is not /apis/* or /restapis/*; make stages in the deployment")
+	}
+	if !s.Untagged && services["events"] && !(c.rules.access && !slices.ContainsFunc(s.Actions, changesRules)) {
 		for _, r := range s.Resources {
 			if r == "*" || splitARN(r)[2] == "events" && !named(r) {
 				c.add(diag.CodePermissionRefused, field+".Resource", fmt.Sprintf("%s has the resource %s: an EventBridge resource must have this environment's names, as a rule without tags could be changed whoever owns it, and a rule could be added to someone else's event bus", field, r), `write "arn:aws:events:*:*:rule/${prefix}-*"; for a rule on an event bus that is not this project's, use without_tags`)
@@ -393,16 +439,20 @@ func (c *checker) reaches(field string, s Statement) {
 			if has(changesWithTags, a) {
 				c.add(diag.CodePermissionRefused, field+".Action", fmt.Sprintf("%s has %s, which takes tags in its request, with without_tags and a resource that does not have this environment's names: it could put this project's tags on something that is not the project's, and so take it over", field, a), hint)
 			}
-			if has(opensData, a) {
+			if !c.rules.access && has(opensData, a) {
 				c.add(diag.CodePermissionRefused, field+".Action", fmt.Sprintf("%s has %s, which gives a way into the data of a service, with without_tags and a resource that does not have this environment's names: it could be another project's data", field, a), hint)
 			}
 		}
 	}
 	// API Gateway has no action of its own for tags: they are changed with these.
-	if _, opens := s.opens(); s.Untagged && services["apigateway"] && !opens {
+	if _, opens := s.opens(); s.Untagged && services["apigateway"] && (!opens || c.rules.access) {
+		hint := "remove without_tags, so that it reaches only the project's own things"
+		if !c.rules.access {
+			hint += "; only opening stages may have it"
+		}
 		for _, a := range s.Actions {
-			if slices.ContainsFunc([]string{"apigateway:POST", "apigateway:PUT", "apigateway:PATCH"}, func(m string) bool { return strings.EqualFold(a, m) }) && !slices.ContainsFunc(s.Resources, stagePath.MatchString) {
-				c.add(diag.CodePermissionRefused, field+".Action", fmt.Sprintf("%s has %s with without_tags, which could put this project's tags on anyone's API, and so take it over", field, a), "remove without_tags, so that it reaches only the project's own things; only opening stages may have it")
+			if slices.ContainsFunc([]string{"apigateway:POST", "apigateway:PUT", "apigateway:PATCH"}, func(m string) bool { return strings.EqualFold(a, m) }) && (c.rules.access || !slices.ContainsFunc(s.Resources, stagePath.MatchString)) {
+				c.add(diag.CodePermissionRefused, field+".Action", fmt.Sprintf("%s has %s with without_tags, which could put this project's tags on anyone's API, and so take it over", field, a), hint)
 			}
 		}
 	}

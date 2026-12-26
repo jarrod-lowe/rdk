@@ -110,7 +110,8 @@ type Spec struct {
 	StatePrefix                     string
 	Profile                         string // the state profile's name
 	Environments                    []Environment
-	// Permissions is what the definitions ask the apply role to be allowed.
+	// Permissions is what the definitions ask the apply role to be allowed, and the
+	// boundary of the roles that it makes.
 	Permissions perm.Policy
 }
 
@@ -211,7 +212,7 @@ func check(spec Spec) (profile, error) {
 		if err := naming.CheckRolePath(e.RolePath); err != nil {
 			return profile{}, fmt.Errorf("bootstrap: environment %q: %w", e.Name, err)
 		}
-		if !spec.Permissions.Empty() && len(e.Stack) > perm.MaxStackName {
+		if len(spec.Permissions.Grants) > 0 && len(e.Stack) > perm.MaxStackName {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has a stack name of %d characters, and with permissions it may have %d: CloudFormation would cut the policy's name, which the apply role is kept from changing by", e.Name, len(e.Stack), perm.MaxStackName)
 		}
 		if e.Boundary == "" {

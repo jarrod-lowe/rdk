@@ -62,6 +62,12 @@ variable "policy_statements" {
   description = "IAM policy statements granted to the function's role by its connections; empty means no extra policy."
 }
 
+variable "access_policies" {
+  type        = map(string)
+  default     = {}
+  description = "IAM policies, as JSON, granted to the function's role by the `access` of the user's modules it connects to, by module."
+}
+
 variable "connection_values" {
   type        = map(string)
   default     = {}

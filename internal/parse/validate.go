@@ -238,7 +238,7 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				return nil, err
 			}
 			attrs[orig] = entries
-		case schema.StatementsType:
+		case schema.StatementsType, schema.AccessType:
 			// parseFile has replaced it: the text it needs is not in doc.
 			if _, ok := v.([]perm.Statement); !ok {
 				return nil, diag.New(diag.Diagnostic{

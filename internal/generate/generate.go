@@ -50,7 +50,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	envs := environmentsOf(defs)
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -246,7 +246,7 @@ func pipelineSpec(b bootstrap.Spec) (pipeline.Spec, error) {
 		base = bootstrap.BaseTemplateSHA256()
 	}
 	spec := pipeline.Spec{Project: b.Project}
-	for _, g := range b.Permissions.Grants {
+	for _, g := range b.Permissions.All() {
 		p := pipeline.Permission{ID: g.ID}
 		for _, a := range g.Askers {
 			p.Definitions = append(p.Definitions, a.Definition)

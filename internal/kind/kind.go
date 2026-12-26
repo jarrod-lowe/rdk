@@ -72,6 +72,14 @@ type Referrer interface {
 	References(attrs map[string]any) []offer.Reference
 }
 
+// Accessor is an optional capability of a Module: profiles of what functions, and the
+// module's own roles, may do in AWS when they run (DD-23). An administrator approves
+// each, at the bootstrap. The caller fills in the definition's name and file.
+type Accessor interface {
+	Module
+	Access(attrs map[string]any) []perm.Profile // sorted by name
+}
+
 // Permitter is an optional capability of a Module: IAM statements that its
 // definitions need the deployment's apply role to have (DD-23). An administrator
 // approves each, at the bootstrap.
@@ -162,12 +170,37 @@ type RoleCreator interface {
 // optional capabilities it must test with offer.Has and otherwise emit
 // nothing. A returned effect whose Needs() the consumer lacks is an rdk bug.
 type Offerer interface {
-	Kind
+	Target
 	Offer() offer.Offer
+}
+
+// DefinitionOfferer is an Offerer whose offer is not the same for all its
+// definitions: each says what it offers. ok is false for one that offers nothing.
+type DefinitionOfferer interface {
+	Target
+	DefinitionOffer(attrs map[string]any) (o offer.Offer, ok bool)
+}
+
+// Target is what the two sorts of offerer share.
+type Target interface {
+	Kind
 	// Edge is what a connection with these validated settings means, for the
 	// graph: its type, a description and which way data goes.
-	Edge(settings map[string]any) offer.Edge
+	Edge(targetAttrs, settings map[string]any) offer.Edge
 	Effects(target string, targetAttrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error)
+}
+
+// OfferOf is what a definition of kind k with these attributes offers. ok is false
+// if it offers nothing.
+func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
+	switch k := k.(type) {
+	case Offerer:
+		return k, k.Offer(), true
+	case DefinitionOfferer:
+		o, ok := k.DefinitionOffer(attrs)
+		return k, o, ok
+	}
+	return nil, offer.Offer{}, false
 }
 
 // Consumer is an optional capability of a kind: it declares connections to

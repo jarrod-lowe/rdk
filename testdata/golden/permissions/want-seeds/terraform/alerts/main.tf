@@ -13,6 +13,8 @@
 #   permissions_boundary = var.rdk.permissions_boundary_arn.
 # - It may create functions, log groups, buckets and roles for functions. Ask for
 #   other services under permissions in rdk/alerts.yaml.
+# - A role made here may itself use only logs, traces and buckets. Ask for more, for
+#   it and for functions that use this module, under access in the same file.
 #
 # Only the AWS provider can be used, at the version rdk pins. The bootstrap README
 # in rdk-managed/ says what the deploy role may do.

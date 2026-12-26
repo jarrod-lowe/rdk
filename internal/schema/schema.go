@@ -68,10 +68,14 @@ const (
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
 
-	// StatementsType is a list of IAM policy statements, which internal/perm reads
-	// from the author's text and checks. Only a kind's own field may be one, not a
-	// nested one. The parsed value is a []perm.Statement.
+	// StatementsType is a list of IAM policy statements for the deploy role, which
+	// internal/perm reads from the author's text and checks. Only a kind's own field
+	// may be one, not a nested one. The parsed value is a []perm.Statement.
 	StatementsType FieldType = "statements"
+
+	// AccessType is the same for the roles of functions and modules, under the rules
+	// for them. Only a setting of the objects in a kind's own MapType field may be one.
+	AccessType FieldType = "access-statements"
 )
 
 // TypeRef is the parsed form of a TypeRefType field. Exactly one member is

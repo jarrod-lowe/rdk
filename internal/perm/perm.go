@@ -81,7 +81,10 @@ type Problem struct {
 }
 
 // checker collects the problems of one definition.
-type checker struct{ problems []Problem }
+type checker struct {
+	rules    rules
+	problems []Problem
+}
 
 func (c *checker) add(code, field, summary, hint string) {
 	c.problems = append(c.problems, Problem{code, field, summary, hint})
@@ -98,29 +101,33 @@ var statementKeys = []string{"Action", "Condition", "Effect", "Resource", "Sid",
 
 // Parse checks the value of a definition's `permissions`. It returns every
 // problem, not the first. With an error among them the statements are not usable.
-func Parse(n Node) ([]Statement, []Problem) {
-	c := &checker{}
+func Parse(n Node) ([]Statement, []Problem) { return parseList(n, Field, deployRules) }
+
+// parseList checks a list of statements that is in a field, by the rules for whoever
+// gets them.
+func parseList(n Node, list string, r rules) ([]Statement, []Problem) {
+	c := &checker{rules: r}
 	if n.Kind != List {
 		hint := "write a list with one item for each statement"
 		if n.Kind == Map {
 			hint = "give only the list of statements, without Version or Statement, each starting with a dash"
 		}
-		c.add(diag.CodePermissionBadStatement, Field, fmt.Sprintf("%q must be a list of IAM statements, got %s", Field, n.what()), hint)
+		c.add(diag.CodePermissionBadStatement, list, fmt.Sprintf("%q must be a list of IAM statements, got %s", list, n.what()), hint)
 		return nil, c.problems
 	}
 	if len(n.Items) == 0 {
-		c.add(diag.CodePermissionBadStatement, Field, fmt.Sprintf("%q is an empty list", Field), "remove it: with no permissions, the deployment has rdk's own")
+		c.add(diag.CodePermissionBadStatement, list, fmt.Sprintf("%q is an empty list", list), r.empty)
 		return nil, c.problems
 	}
 	var out []Statement
 	for i, item := range n.Items {
-		field := fmt.Sprintf("%s[%d]", Field, i)
+		field := fmt.Sprintf("%s[%d]", list, i)
 		if s, ok := c.statement(field, item); ok {
 			s.Index, s.field = i, field
 			out = append(out, s)
 		}
 	}
-	if !c.failed(0) {
+	if !c.failed(0) && !r.access {
 		c.stages(out)
 	}
 	return out, c.problems
@@ -161,7 +168,7 @@ func (c *checker) statement(field string, n Node) (s Statement, ok bool) {
 		c.missing(field, "Action", "for example Action: \"sqs:*\"")
 	}
 	if v, given := got["Resource"]; given {
-		s.Resources = c.resources(field+".Resource", v)
+		s.Resources = c.resources(field+".Resource", v, untagged)
 	} else {
 		c.missing(field, "Resource", `for example Resource: "arn:aws:sqs:*:*:${prefix}-*"`)
 	}
@@ -171,11 +178,12 @@ func (c *checker) statement(field string, n Node) (s Statement, ok bool) {
 	if c.failed(before) {
 		return s, false
 	}
-	c.reaches(field, s)
+	// What an output holds is not known here, so it could be anything.
+	c.reaches(field, s.bounded())
 	if c.failed(before) {
 		return s, false
 	}
-	c.mismatches(field, s)
+	c.mismatches(field, s.bounded())
 	return s, true
 }
 
@@ -203,7 +211,7 @@ func (c *checker) unknownKey(field, key string) {
 	case "notaction", "notresource":
 		hint = "it allows what no one listed, new AWS services included: list what is needed in Action and Resource"
 	case "principal", "notprincipal":
-		hint = "it belongs in a policy on a resource, and this one is on the deploy role: remove it"
+		hint = "it belongs in a policy on a resource, and this one is on " + c.rules.holder + ": remove it"
 	case "version", "statement", "id":
 		hint = "give only the list of statements"
 	default:
@@ -290,6 +298,9 @@ func (c *checker) mismatches(field string, s Statement) {
 	}
 	for _, op := range s.Condition {
 		for _, k := range op.Keys {
+			if c.rules.access && strings.EqualFold(k.Name, functionKey) {
+				continue
+			}
 			svc, _, _ := strings.Cut(strings.ToLower(k.Name), ":")
 			if svc != "aws" && !services[svc] {
 				c.add(diag.CodePermissionServiceMismatch, field+".Condition."+op.Name, fmt.Sprintf("%s has the condition key %s, and its actions are of %s", field, k.Name, list), "check it: with a few exceptions, a service sends only its own keys, and the statement would never match")

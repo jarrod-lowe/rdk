@@ -215,11 +215,10 @@ func TestRunRefusesWhatARawDefinitionMayNotSay(t *testing.T) {
 		field string
 	}{
 		"permissions":               {"permissions: [sqs]\n", diag.CodePermissionBadStatement, "permissions[0]"},
-		"access offered":            {"access: { read: { description: d } }\n", diag.CodeNotSupportedYet, "access"},
-		"access":                    {conn(good + ", access: [read]"), diag.CodeNotSupportedYet, "connections.fn[0].access"},
-		"poll as it will be":        {conn("profile: poll, access: consume, source: queue_arn"), diag.CodeNotSupportedYet, "connections.fn[0].access"},
+		"access offered":            {"access: { read: { description: d } }\n", diag.CodeAccessEmpty, "access.read"},
+		"access":                    {conn(good + ", access: [read]"), diag.CodeUnknownField, "connections.fn[0].access"},
 		"access on a bucket":        {"connections:\n  photos: [{ access: [read] }]\n", diag.CodeUnknownField, "connections.photos[0].access"},
-		"poll":                      {conn("profile: poll, service: events.amazonaws.com, source: rule_arn"), diag.CodeNotSupportedYet, "connections.fn[0].profile"},
+		"poll":                      {conn("profile: poll, service: events.amazonaws.com, source: rule_arn"), diag.CodeFieldNotInChoices, "connections.fn[0].profile"},
 		"description on connection": {conn(good + ", description: x"), diag.CodeUnknownField, "connections.fn[0].description"},
 		"no profile":                {conn("service: events.amazonaws.com, source: rule_arn"), diag.CodeMissingField, "connections.fn[0].profile"},
 		"an undeclared output":      {conn("profile: invoke, service: events.amazonaws.com, source: other_arn"), diag.CodeReferenceOutputUnknown, "connections.fn[0].source"},
