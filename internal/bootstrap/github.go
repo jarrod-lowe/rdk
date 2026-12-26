@@ -86,7 +86,13 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || { printf 'error: cannot fi
 
 const githubFunctions = `
 log() { printf '%s\n' "$*"; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# MAIN_WAITS is yes from the first environment until protect.sh runs.
+MAIN_WAITS=
+die() {
+  printf 'error: %s\n' "$*" >&2
+  [ -z "$MAIN_WAITS" ] || printf '%s\n' "This run stopped before it came to main, so it has not protected it. Correct the error, and run this again." >&2
+  exit 1
+}
 
 command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -303,9 +309,11 @@ put_environment() {
   local name=$1 definition=$2 body out
   body=$(mktemp) || die "cannot create a temporary file"
   if [ -n "$3" ]; then
-    printf '{"prevent_self_review":false,"reviewers":[%s],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' "$3" >"$body"
+    printf '{"prevent_self_review":false,"reviewers":[%s],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' "$3" >"$body" ||
+      die "cannot write a temporary file"
   else
-    printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' >"$body"
+    printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}\n' >"$body" ||
+      die "cannot write a temporary file"
   fi
   if ! out=$(gh api -X PUT "repos/$REPOSITORY/environments/$name" --input "$body" 2>&1); then
     rm -f "$body"
@@ -395,10 +403,12 @@ load_deployment
 check_ids
 log "Configuring the GitHub environments of $REPOSITORY (repository id $REPOSITORY_ID, owner id $OWNER_ID) from rdk-managed/deployments/$DEPLOYMENT.json"
 
+MAIN_WAITS=yes
 for entry in "${ENVIRONMENTS[@]}"; do
   read -r env type <<<"$entry"
   environment "$env" "$type"
 done
+MAIN_WAITS=
 
 log ""
 MAIN=protected

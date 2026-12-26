@@ -19,6 +19,7 @@ import (
 //	GH_POLICIES    the branch policies a list returns, as name:type pairs
 //	GH_PUT_ERR     if set, every PUT of an environment fails with this text
 //	GH_PUT_ERR_REVIEWERS  the same, once a body with reviewers has been seen
+//	GH_POLICY_ERR  if set, every new branch policy fails with this text
 //	GH_NO_USER/TEAM  that login or slug is unknown
 //
 // --jq filters are applied with jq, as gh does.
@@ -48,7 +49,9 @@ case "$*" in
   if [ -n "$GH_PUT_ERR" ]; then echo "$GH_PUT_ERR" >&2; exit 1; fi
   if [ -n "$GH_PUT_ERR_REVIEWERS" ] && grep -q '"Team"\|"User"' "$CALLS"; then echo "$GH_PUT_ERR_REVIEWERS" >&2; exit 1; fi
   out '{}' ;;
-*"-X POST"*"deployment-branch-policies"*) out '{}' ;;
+*"-X POST"*"deployment-branch-policies"*)
+  if [ -n "$GH_POLICY_ERR" ]; then echo "$GH_POLICY_ERR" >&2; exit 1; fi
+  out '{}' ;;
 *"deployment-branch-policies"*)
   json='{"branch_policies": ['
   sep=
@@ -128,6 +131,11 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	// script is.
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+log), env...)
+	for _, kv := range env {
+		if dir, ok := strings.CutPrefix(kv, "BEFORE_PATH="); ok {
+			cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
+	}
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	if err := cmd.Run(); err != nil {
@@ -553,6 +561,41 @@ func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
 				t.Errorf("protect.sh did not run:\n%s", calls)
 			}
 		})
+	}
+}
+
+// These errors stop the script before protect.sh, and nothing else would say so.
+func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
+	const says = "This run stopped before it came to main, so it has not protected it."
+	for name, tt := range map[string]struct{ env, want string }{
+		"an environment is not found": {"GH_PUT_ERR=gh: Not Found (HTTP 404)", "cannot set up environment dev"},
+		"a branch policy is refused":  {"GH_POLICY_ERR=gh: no (HTTP 500)", "cannot allow deployments from main in dev"},
+		"a misspelt reviewer":         {"GH_NO_USER=alice", "reviewer alice was not found"},
+		"no temporary file":           {"TMPDIR=/nowhere", "cannot create a temporary file"},
+		"nowhere to write":            {"BODY=/dev/full", "cannot write a temporary file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := []string{tt.env}
+			if tt.env == "BODY=/dev/full" {
+				if _, err := os.Stat("/dev/full"); err != nil {
+					t.Skip("there is no /dev/full")
+				}
+				bin := t.TempDir()
+				if err := os.WriteFile(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nln -s /dev/full \"$0.body\"\necho \"$0.body\"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				env = append(env, "BEFORE_PATH="+bin)
+			}
+			code, stderr, _, calls := runGitHub(t, ghSpec(), env...)
+			if code != 1 || len(lines(calls, "protect ")) > 0 {
+				t.Errorf("exit %d:\n%s", code, calls)
+			}
+			mustHave(t, stderr, tt.want, says)
+		})
+	}
+	// Before the first environment nothing was changed, and the error says enough.
+	if _, stderr, _, _ := runGitHub(t, ghSpec(), "GH_REPO=other/acme"); strings.Contains(stderr, says) {
+		t.Errorf("stderr: %s", stderr)
 	}
 }
 
