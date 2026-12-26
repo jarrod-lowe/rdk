@@ -30,11 +30,12 @@ The files `v<series>.md` beside this one are the notes of each series. (v0.1.0 i
 there were series.) Write one in the pull request that raises the series. Say whether an
 upgrade needs a bootstrap or an edit of the definitions, and whether it changes what is
 deployed. Put each paragraph on one line, as GitHub keeps the line breaks. Do not name the
-exact version, as it is not known yet.
+exact version, as it is not known yet. Add to the file when a later version of the series
+brings something that users should know.
 
 The first release of a series has the whole file as its notes, and later ones have a link to
 it. GitHub adds a list of the pull requests merged since the last release. Without the file, the
-release has only that list, and the workflow warns.
+release has only that list and a link to the changes, and the workflow warns.
 
 ## If something goes wrong
 
@@ -45,4 +46,5 @@ wait, or only the network failed, use **Re-run failed jobs**.
 The workflow can refuse a release that is right, in rare cases: the last release is itself
 broken, every golden project needs an edit for the new version, or the commit already has a
 tag for a prerelease. Then publish by hand, on GitHub's **Releases** page, as was done for
-v0.1.0, after CI is green on that commit.
+v0.1.0, after CI is green on that commit. Use the version that the refused run shows in its
+summary, so that the versions of later runs are always higher.

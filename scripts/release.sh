@@ -89,6 +89,8 @@ check() {
   numbers=$(sed -nE "s/^($plain)([-+].*)?\$/\\1/p" <<<"$tags")
   highest=$(printf '%s\n' "$numbers" "$version" | sort -V | tail -n 1)
   if [ "$highest" != "$version" ] || [ -n "$at" ]; then
+    # Name the tag that is there, which may be only a prerelease.
+    highest=$(grep -E "^${highest//./\\.}([-+].*)?\$" <<<"$tags" | sort | sed -n 1p)
     die "$version is not higher than $highest, which has a tag. If a later run was published, start a new one. If the runs count from 1 again, or the series was lowered, raise the series in $series_file, in a pull request"
   fi
   need_last
@@ -105,9 +107,11 @@ choose_notes() {
   notes=(--generate-notes --notes-start-tag "$last")
   if ! [ -f "$file" ] || ! grep -q '[^[:space:]]' "$file"; then
     notes_file=
+    # Without a list, gh publishes all the same, and there must be some text.
+    notes+=(--notes "[What changed since $last](https://$module/compare/$last...$version)"$'\n')
   elif [[ $last == v$series.* ]]; then
     notes_file="link"
-    notes+=(--notes "[The notes of v$series](https://$module/blob/$version/$file) say what is new in all its versions, and what an upgrade from an earlier series needs."$'\n')
+    notes+=(--notes "[The notes of v$series](https://$module/blob/$version/$file) are for the whole series. They say what an upgrade from an earlier one needs."$'\n')
   else
     notes_file=$file
     notes+=(--notes-file "$file")

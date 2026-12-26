@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -107,6 +108,17 @@ func (s *releaseSandbox) write(p, content string) {
 	}
 }
 
+// notes writes the notes of the series, or takes the file away if there are none.
+func (s *releaseSandbox) notes(content string) {
+	s.t.Helper()
+	s.write("docs/releases/v0.2.md", content)
+	if content == "" {
+		if err := os.Remove(filepath.Join(s.repo, "docs/releases/v0.2.md")); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+}
+
 func (s *releaseSandbox) git(args ...string) string {
 	s.t.Helper()
 	cmd := exec.Command("git", args...)
@@ -171,7 +183,7 @@ func TestReleaseChecks(t *testing.T) {
 		"not a number of a run":   {env: run + "x", want: "is not the number of a run"},
 		"the series is lower":     {change: series("0.0"), want: "v0.0.7 is not higher than v0.1.0, which has a tag"},
 		"the runs count from 1":   {change: tag("v0.2.30"), want: "v0.2.7 is not higher than v0.2.30, which has a tag. If a later run was published, start a new one. If the runs count from 1 again, or the series was lowered, raise the series in docs/releases/SERIES"},
-		"lower than a prerelease": {change: tag("v0.3.0-rc.1"), want: "v0.2.7 is not higher than v0.3.0"},
+		"lower than a prerelease": {change: tag("v0.3.0-rc.1"), want: "v0.2.7 is not higher than v0.3.0-rc.1, which has a tag"},
 		"its tag is elsewhere":    {change: tag("v0.2.7"), want: "v0.2.7 is not higher than v0.2.7"},
 		"nothing new":             {change: func(s *releaseSandbox) { s.git("push", "-q", "origin", "main:refs/tags/v0.2.6") }, want: "there is nothing new to release: v0.2.6 was published from the same commit"},
 		"nothing new since a tag -a": {change: func(s *releaseSandbox) {
@@ -227,12 +239,14 @@ func TestReleaseCheckShowsTheNotesAndPublishesNothing(t *testing.T) {
 			[]string{"# rdk v0.2.7\n", "This run publishes v0.2.7"}, []string{"Warning", "practice"}},
 		"a later one": {"v0.2.6", "What is new.\n", "true",
 			[]string{"a link to docs/releases/v0.2.md", "raise previousRdk in upgrade_test.go"}, []string{"What is new."}},
-		"no notes": {"", " \n\n", "true",
+		"no notes": {"", "", "true",
+			[]string{"**Warning:** docs/releases/v0.2.md is missing or empty"}, []string{"Before the list"}},
+		"empty notes": {"", " \n\n", "true",
 			[]string{"**Warning:** docs/releases/v0.2.md is missing or empty"}, []string{"Before the list"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)
-			s.write("docs/releases/v0.2.md", tt.notes)
+			s.notes(tt.notes)
 			if tt.tag != "" {
 				s.git("push", "-q", "origin", "main~1:refs/tags/"+tt.tag)
 			}
@@ -272,12 +286,13 @@ func TestReleaseNotes(t *testing.T) {
 	const list = " --title v0.2.7 --generate-notes --notes-start-tag "
 	for name, tt := range map[string]struct{ tag, notes, want string }{
 		"the first of a series": {"", "x\n", list + "v0.1.0 --notes-file docs/releases/v0.2.md\n"},
-		"a later one":           {"v0.2.6", "x\n", list + "v0.2.6 --notes [The notes of v0.2](https://github.com/jarrod-lowe/rdk/blob/v0.2.7/docs/releases/v0.2.md) say"},
-		"no notes":              {"", "\n", list + "v0.1.0\n"},
+		"a later one":           {"v0.2.6", "x\n", list + "v0.2.6 --notes [The notes of v0.2](https://github.com/jarrod-lowe/rdk/blob/v0.2.7/docs/releases/v0.2.md) are for"},
+		"no notes":              {"", "", list + "v0.1.0 --notes [What changed since v0.1.0](https://github.com/jarrod-lowe/rdk/compare/v0.1.0...v0.2.7)\n"},
+		"empty notes":           {"", "\n", list + "v0.1.0 --notes [What changed since v0.1.0](https://github.com/jarrod-lowe/rdk/compare/v0.1.0...v0.2.7)\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)
-			s.write("docs/releases/v0.2.md", tt.notes)
+			s.notes(tt.notes)
 			if tt.tag != "" {
 				s.git("push", "-q", "origin", "main~1:refs/tags/"+tt.tag)
 			}
@@ -464,15 +479,18 @@ func TestReleaseWorkflow(t *testing.T) {
 	}
 }
 
-// A release does not depend on this, but only warns. A pull request may as well know.
+// The release runs this test too, so missing notes must not fail it: they only warn.
 func TestReleaseSeries(t *testing.T) {
 	b, err := os.ReadFile("docs/releases/SERIES")
 	if err != nil {
 		t.Fatal(err)
 	}
-	series := strings.TrimSpace(string(b))
-	if _, err := os.Stat("docs/releases/v" + series + ".md"); err != nil {
-		t.Errorf("the series %s has no notes: %v", series, err)
+	if !regexp.MustCompile(`^[01]\.(0|[1-9][0-9]*)\n*$`).Match(b) {
+		t.Fatalf("docs/releases/SERIES has %q, which is not a series such as 0.2", b)
+	}
+	notes := "docs/releases/v" + strings.TrimSpace(string(b)) + ".md"
+	if _, err := os.Stat(notes); err != nil {
+		t.Logf("the series has no notes, and a release will warn: %v", err)
 	}
 }
 
