@@ -1688,6 +1688,45 @@ of an earlier commit upgrades to it.
 
 ---
 
+## DD-26 — Protecting main on GitHub
+
+**Decision (the user's, 2026-12-26).** Every rdk project gets it, and rdk's own repository uses the same script.
+
+- **`protect.sh` makes a ruleset**, `rdk: main`, found again by its name: only pull requests, one required check, no
+  force push and no deletion, for everybody. It is for `main` and not for the default branch, as `main` is what the
+  pipeline deploys. `github.sh` runs it last. rdk's `scripts/setup-repo.sh` runs it with CI's check, and with a second
+  ruleset that lets nobody move or delete a tag `v*`; making one stays allowed, for the release workflow.
+- **No approval is required.** GitHub lets nobody approve their own pull request, so one would lock out a repository with
+  a single owner. A project can ask for more in the ruleset, and that is kept, as is the list of who can bypass it.
+  Everything else in the ruleset is put right, after it is shown.
+- **It asks before it changes anything**, and never changes what it did not make.
+- **One new job, `rdk-checks`, is the only required check.** It changes the workflow of every project. The others cannot be
+  required as they are: a plan's name has its environment in it, so the list would change with the environments, and a
+  name that no longer reports stops every merge. And GitHub counts a skipped job as passed, so after a failed setup job
+  the check and build jobs would pass. `rdk-checks` always runs, and passes only if setup, check and build did, and the
+  plans did or had no reason to run. The check is accepted only from the GitHub Actions app.
+- **A plan that fails stops the merge.** So the accounts have to be bootstrapped before the first merge, as the README
+  has always said. A plan with roles that are behind only warns, so an upgrade that needs a bootstrap is not stopped.
+
+**The order.** A pull request's run uses the workflow of its own branch, so the first one has the check before `main` does.
+The script says so if `main` does not have it yet: until then, other pull requests cannot merge.
+
+**A project that is upgraded and does not run `github.sh`** gets the job and no rule. Nothing else changes.
+
+**From GitHub's documentation, not tried:** what the rules do, that a skipped job counts as passed, and that private
+repositories on the Free plan have no rulesets. *Seen:* the id of the GitHub Actions app, on rdk's own checks. *Not known:*
+whether GitHub accepts a required check that has never reported in the repository, and the exact words of its refusal on the
+Free plan.
+
+**Residual risk / still open.**
+
+- An administrator can switch the ruleset off. That is the way out, too.
+- The name `rdk-checks` is now a contract: to rename it stops the merges of every project that is protected.
+- Someone who can push a branch can change what `rdk-checks` does there, and merge it. With no approval required, only
+  their own review stands in the way.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1717,5 +1756,6 @@ of an earlier commit upgrades to it.
 | — Bucket names (new) | DD-20: S3's account regional namespace by default, per-bucket opt-out, one length limit for every region, no fallback |
 | — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over buckets whose tags do not count, account-wide reads |
 | — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
+| — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -12,6 +12,9 @@
 # (listed as a note when it runs) also allows deployments.
 # It does not set a wait timer, and one set by hand is kept.
 #
+# Then it runs protect.sh, which protects main: it shows what it will change, and asks.
+# --allow-protection says that a person has read that and approved it.
+#
 # Which repository, its ids and the reviewers come from the deployment file for
 # the repository gh says this directory is in (gh repo view, on github.com),
 # which is ../deployments/github.com/<owner>/<repo>.json. The script never
@@ -324,7 +327,10 @@ environment() {
   main_policy "$name"
 }
 
-[ "$#" -eq 0 ] || die "usage: ./github.sh (it takes no arguments: the repository is the one gh reports)"
+case "$#:${1:-}" in
+  0: | 1:--allow-protection) ;;
+  *) die "usage: ./github.sh [--allow-protection] (the repository is the one gh reports)" ;;
+esac
 which_repository
 select_deployment
 load_deployment
@@ -337,3 +343,5 @@ for entry in "${ENVIRONMENTS[@]}"; do
 done
 
 log "GitHub environments for $REPOSITORY are set up."
+
+bash "$HERE/protect.sh" "$REPOSITORY" .github/workflows/rdk.yml rdk-checks "$@"

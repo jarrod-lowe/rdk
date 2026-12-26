@@ -289,6 +289,39 @@ public, upgrade, or remove `reviewers` from the production environment in
 your deployment file and accept rdk's warning that production then needs no
 one's approval.
 
+### Protecting `main`
+
+Last, `github.sh` runs `protect.sh`, which protects `main` with a ruleset called
+`rdk: main`: it changes only by a pull request, the check `rdk-checks` has to
+pass, and nobody can force-push or delete it, administrators included. No approval
+is asked for, as GitHub lets nobody approve their own pull request. It shows what it
+will change, and asks; without a terminal, `--allow-protection` says that a person
+has approved it. To run it again is safe. It keeps how many approvals the ruleset
+asks for, its other settings for pull requests, and who can bypass it. Put rules of
+your own in a ruleset of your own: it leaves those alone.
+
+`rdk-checks` is the last job of a pull request's run. It passes when the setup, check
+and build jobs passed, and the plans of all environments did, so adding or
+removing an environment changes no rule. A pull request from a fork or Dependabot
+has no plan, and can be merged without one.
+
+GitHub shows "Waiting for status to be reported" on a pull request whose run
+never started, and it cannot be merged. If:
+
+- **its branch is older than the pipeline, or than `rdk-checks`**, update it from
+  `main`;
+- **it has a merge conflict**, resolve that;
+- **its last commit says `[skip ci]`**, push another commit;
+- **it was first opened to another branch than `main`**, close and open it again.
+
+To get out if the rules are wrong, an administrator opens the repository's
+**Settings**, **Rules**, **Rulesets**, `rdk: main`, and sets **Enforcement status**
+to **Disabled**. The next run of `github.sh` offers to switch it on again. Do not
+turn on a merge queue: the pipeline does not run for one.
+
+GitHub has no rulesets for a private repository on its Free plan. The script says
+so, and `main` is then not protected.
+
 ## Hooks
 
 The pipeline calls five scripts in `hooks/` when they exist. `rdk apply`

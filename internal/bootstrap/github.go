@@ -4,12 +4,25 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	_ "embed"
 )
+
+// protectScript protects main on GitHub. It is the same for every project, and rdk's own
+// repository uses this file too (scripts/setup-repo.sh).
+//
+//go:embed static/protect.sh
+var protectScript []byte
+
+// CheckJob is the job of the pipeline that github.sh requires on main. A name that is
+// required and never reported stops every merge, so it must not change: a project whose
+// github.sh ran would have to run it again.
+const CheckJob = "rdk-checks"
 
 // githubScript is github.sh, one per repository (not per account): it creates
 // each GitHub environment, limits its deployments to main, and sets
 // production's required reviewers. It adds a branch policy for main and leaves
-// any other policies, which also allow deployments. Like bootstrap.sh, the fixed part is the
+// any other policies, which also allow deployments. Then it runs protect.sh. Like bootstrap.sh, the fixed part is the
 // same for every repository and the end lists the environments as calls. The
 // environments are in name order, so the script does not depend on the order
 // of the definitions.
@@ -45,6 +58,9 @@ const githubHead = `#!/usr/bin/env bash
 # deletes an environment or a branch policy, so any other policy already there
 # (listed as a note when it runs) also allows deployments.
 # It does not set a wait timer, and one set by hand is kept.
+#
+# Then it runs protect.sh, which protects main: it shows what it will change, and asks.
+# --allow-protection says that a person has read that and approved it.
 #
 # Which repository, its ids and the reviewers come from the deployment file for
 # the repository gh says this directory is in (gh repo view, on github.com),
@@ -357,7 +373,10 @@ environment() {
 `
 
 const githubMain = `
-[ "$#" -eq 0 ] || die "usage: ./github.sh (it takes no arguments: the repository is the one gh reports)"
+case "$#:${1:-}" in
+  0: | 1:--allow-protection) ;;
+  *) die "usage: ./github.sh [--allow-protection] (the repository is the one gh reports)" ;;
+esac
 which_repository
 select_deployment
 load_deployment
@@ -370,4 +389,6 @@ for entry in "${ENVIRONMENTS[@]}"; do
 done
 
 log "GitHub environments for $REPOSITORY are set up."
+
+bash "$HERE/protect.sh" "$REPOSITORY" .github/workflows/rdk.yml ` + CheckJob + ` "$@"
 `

@@ -105,6 +105,11 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	if err := os.WriteFile(script, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// protect_test.go tests protect.sh. This one only says how it was called.
+	stub := "echo \"protect $*\" >>\"$CALLS\"\n"
+	if err := os.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, d := range deployments {
 		p := filepath.Join(root, "rdk-managed", "deployments", filepath.FromSlash(d.rel)+".json")
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -170,6 +175,10 @@ func TestGitHubFirstRunCreatesEnvironments(t *testing.T) {
 		if !strings.Contains(calls, "gh api -X PUT repos/Acme-Org/acme/environments/"+e+" ") {
 			t.Errorf("no PUT for %s in:\n%s", e, calls)
 		}
+	}
+	// main is protected last, and nobody has approved that yet.
+	if p := lines(calls, "protect "); len(p) != 1 || p[0] != "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks" || !strings.HasSuffix(calls, p[0]+"\n") {
+		t.Errorf("protect.sh was run as %q", p)
 	}
 	// main is added to each environment's branch policies.
 	if posts := lines(calls, "gh api -X POST"); len(posts) != 3 {
@@ -571,7 +580,7 @@ func TestShellcheckGitHub(t *testing.T) {
 	if err := os.WriteFile(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {
 		t.Errorf("shellcheck: %v\n%s", err, out)
 	}
 }

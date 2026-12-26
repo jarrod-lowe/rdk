@@ -339,6 +339,7 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		"build":            {"contents": "read"},
 		"plan-skipped":     {},
 		"plan":             {"id-token": "write", "contents": "read", "pull-requests": "write"},
+		"rdk-checks":       {},
 		"apply":            {"id-token": "write", "contents": "read"},
 		"apply-production": {"id-token": "write", "contents": "read", "actions": "read"},
 	}
@@ -358,6 +359,7 @@ func TestWorkflowJobGraph(t *testing.T) {
 		"setup": nil, "check": {"setup"}, "build": {"setup"},
 		"plan": {"build", "check", "setup"}, "apply": {"build", "check", "setup"},
 		"apply-production": {"apply", "build", "check", "setup"},
+		"rdk-checks":       {"build", "check", "plan", "setup"},
 	} {
 		if got := needs(w.Jobs[name]); !slices.Equal(got, want) {
 			t.Errorf("%s needs %v, want %v", name, got, want)
@@ -384,6 +386,8 @@ func TestWorkflowJobGraph(t *testing.T) {
 	wantIf("plan-skipped", "github.event_name == 'pull_request' && "+
 		"(github.event.pull_request.head.repo.full_name != github.repository || "+
 		"github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')")
+	// Always: a required job that is skipped counts as passed.
+	wantIf("rdk-checks", "always() && github.event_name == 'pull_request'")
 	has("apply", "github.event_name == 'push'", "needs.setup.outputs.first_wave != '[]'")
 	// Production runs when the first wave was skipped for being empty, not
 	// when it failed, and never when check or build did not succeed.
@@ -413,6 +417,35 @@ func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 	}
 }
 
+// main's rules ask for this job alone. It passes only if the others did, or if the plans
+// had a reason not to run.
+func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
+	j := parseWorkflow(t).Jobs["rdk-checks"]
+	if len(j.Steps) != 1 || j.Steps[0].Uses != "" || strings.Contains(j.Steps[0].Run, "${{") {
+		t.Fatalf("steps = %+v", j.Steps)
+	}
+	if got, want := j.Steps[0].Env["RESULTS"], "${{ needs.setup.result }} ${{ needs.check.result }} ${{ needs.build.result }} ${{ needs.plan.result }}"; got != want {
+		t.Fatalf("RESULTS = %q, want %q", got, want)
+	}
+	results := []string{"success", "failure", "cancelled", "skipped"}
+	for _, setup := range results {
+		for _, check := range results {
+			for _, build := range results {
+				for _, plan := range results {
+					all := strings.Join([]string{setup, check, build, plan}, " ")
+					cmd := exec.Command("bash", "-e", "-c", j.Steps[0].Run)
+					cmd.Env = append(os.Environ(), "RESULTS="+all)
+					out, err := cmd.CombinedOutput()
+					want := all == "success success success success" || all == "success success success skipped"
+					if (err == nil) != want {
+						t.Errorf("%s: passed: %v\n%s", all, err == nil, out)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestEveryJobChecksOutThenUsesOneLocalAction(t *testing.T) {
 	for name, j := range parseWorkflow(t).Jobs {
 		if name == "plan-skipped" {
@@ -422,6 +455,9 @@ func TestEveryJobChecksOutThenUsesOneLocalAction(t *testing.T) {
 				t.Errorf("plan-skipped = %+v", j)
 			}
 			continue
+		}
+		if name == "rdk-checks" {
+			continue // TestTheRequiredCheckSumsUpTheOthers
 		}
 		if len(j.Steps) != 2 || !strings.HasPrefix(j.Steps[0].Uses, "actions/checkout@") ||
 			j.Steps[0].With["persist-credentials"] != false ||

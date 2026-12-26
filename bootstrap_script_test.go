@@ -125,7 +125,7 @@ func TestBootstrapTreeHoldsNoDeploymentData(t *testing.T) {
 // TestGitHubScriptReadsTheGeneratedDeployment joins the real generator to the
 // real github.sh: with a fake gh that reports the case's repository and ids,
 // the script sets up every environment, and production gets the reviewers of
-// the deployment file.
+// the deployment file. Then the generated protect.sh protects main.
 func TestGitHubScriptReadsTheGeneratedDeployment(t *testing.T) {
 	caseDir := filepath.Join("testdata", "golden", "bootstrap")
 	work := t.TempDir()
@@ -152,6 +152,9 @@ case "$*" in
   "repo view"*) echo Acme-Org/acme ;;
   "api repos/Acme-Org/acme --jq"*) printf '1508062318\n41766555\n' ;;
   *"api orgs/Acme-Org/teams/platform"*) echo 2002 ;;
+  "api repos/Acme-Org/acme") echo '{"default_branch": "main", "permissions": {"admin": true}}' ;;
+  "api -X POST repos/Acme-Org/acme/rulesets --input "*) tee -a "$GH_CALLS" <"$6" ;;
+  "api repos/Acme-Org/acme/branches/main/protection") echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
   *"deployment-branch-policies"*"-f name=main"*) ;;
   *"--paginate"*) ;;
   *) ;;
@@ -161,7 +164,7 @@ esac
 		t.Fatal(err)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
-	cmd := exec.Command("bash", filepath.Join(work, apply.ManagedDir, "bootstrap", "github.sh"))
+	cmd := exec.Command("bash", filepath.Join(work, apply.ManagedDir, "bootstrap", "github.sh"), "--allow-protection")
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_CALLS="+calls)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -169,7 +172,7 @@ esac
 		t.Fatalf("github.sh: %v\n%s", err, out.String())
 	}
 	got, _ := os.ReadFile(calls)
-	for _, want := range []string{"api -X PUT repos/Acme-Org/acme/environments/dev ", "api -X PUT repos/Acme-Org/acme/environments/prod ", "api orgs/Acme-Org/teams/platform --jq .id"} {
+	for _, want := range []string{"api -X PUT repos/Acme-Org/acme/environments/dev ", "api -X PUT repos/Acme-Org/acme/environments/prod ", "api orgs/Acme-Org/teams/platform --jq .id", "api -X POST repos/Acme-Org/acme/rulesets", `"context": "rdk-checks"`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("no call %q in:\n%s", want, got)
 		}

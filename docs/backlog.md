@@ -289,6 +289,15 @@ does not do well, all found in review and none urgent:
 - **The test that replaces a permission fails slowly.** If the ids clash again, the
   provider retries for five minutes before the test says so.
 
+## Protecting main on GitHub: what is left
+
+DD-26 has what is built. Not built:
+
+- **The pipeline does not say when `main` is not protected.** Its token cannot be sure to see it, and a project may not
+  want it.
+- **Merge queues.** The pipeline would have to run for `merge_group` too, and decide what a plan means there.
+- **The number of approvals in a definition.** It is set on GitHub, and `protect.sh` keeps it.
+
 ## Upgrades: what is left
 
 **Why.** DD-25 has what a first release needs. These are left out of it.
