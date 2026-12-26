@@ -1,6 +1,8 @@
 package apply
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,6 +50,38 @@ func TestOldTypesInTheUsersOwnCode(t *testing.T) {
 				t.Errorf("lines %q, want %q", got, tt.lines)
 			}
 		})
+	}
+}
+
+// Every project has the hooks that rdk v0.2.4 wrote, with the old names in a comment.
+// As they are, there is nothing to look at.
+func TestTheHooksThatAnOlderRdkWroteGiveNoWarning(t *testing.T) {
+	seeded, err := filepath.Glob(filepath.Join("testdata", "seeded-v0.2.4", "hooks", "*"))
+	if err != nil || len(seeded) != 5 {
+		t.Fatalf("%v, %v", seeded, err)
+	}
+	files := map[string]string{}
+	old := 0
+	for _, f := range seeded {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["hooks/"+filepath.Base(f)] = string(b)
+		if strings.Contains(string(b), "development, stage or production") {
+			old++
+		}
+	}
+	if old == 0 {
+		t.Fatal("no hook has the old names, so this tests nothing")
+	}
+	if ds := oldTypeWarnings(repoOf(t, files), nil, "v0.2.4", "v0.3.5"); len(ds) != 0 {
+		t.Errorf("%+v", ds)
+	}
+	// The same file with a use of its own is found.
+	files["hooks/post-apply"] = strings.Replace(files["hooks/post-apply"], "exit 0\n", "[ \"$RDK_ENVIRONMENT_TYPE\" = production ] || exit 0\n", 1)
+	if ds := oldTypeWarnings(repoOf(t, files), nil, "v0.2.4", "v0.3.5"); len(ds) != 1 {
+		t.Errorf("%+v", ds)
 	}
 }
 

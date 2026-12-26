@@ -245,8 +245,9 @@ it comes before real projects exist.
   ever, and the comparisons below would have to know both.
 - **Nothing that is deployed changes, and no bootstrap is needed.** The type is in no name, no tag and no role.
 - **It reaches code that rdk does not own:** `RDK_ENVIRONMENT_TYPE` in the hooks, and `var.rdk.environment_type` in
-  custom Terraform. A comparison with `"production"` there no longer tells production apart. So the `rdk apply` that
-  upgrades names each line to look at. It refuses nothing, as the word can be right for another reason.
+  custom Terraform. A comparison with `"production"` there no longer tells production apart. So the first
+  `rdk apply` after the upgrade, and no later one, warns about each line to look at. It refuses nothing, as the word can
+  be right for another reason.
 - **Production's approval cannot be lost on the way.** GitHub keeps the rule under the environment's name, which does not
   change. And the pipeline's scripts stop at a type that they do not know, where before they took it for one that needs no
   approval.
