@@ -1,7 +1,6 @@
 package perm
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -70,29 +69,21 @@ func TestWhatAccessRefuses(t *testing.T) {
 	const refused, bad, ph = diag.CodePermissionRefused, diag.CodePermissionBadStatement, diag.CodePermissionBadPlaceholder
 	reason := "without_tags: a reason that is long enough"
 	for name, c := range map[string]struct{ item, code, says string }{
-		"making a role":             {allow("iam:CreateRole", `"*"`), refused, "without the boundary"},
-		"passing a role":            {allow("iam:PassRole", byOutput), refused, "without the boundary"},
-		"all of IAM":                {allow(`"iam:*"`, `"*"`), refused, "without the boundary"},
-		"some of IAM":               {allow(`"iam:?et*"`, `"*"`), refused, "without the boundary"},
-		"stacks":                    {allow("cloudformation:UpdateStack", `"*"`), refused, "rdk's own"},
-		"the organisation":          {allow("organizations:ListAccounts", `"*"`), refused, "whole organisation"},
-		"people's access":           {allow("sso:CreateAccountAssignment", `"*"`), refused, "gives people access"},
-		"tags, with a reason":       {allow("sns:TagResource", `"*"`, reason), refused, "take it over"},
-		"tags in an update":         {allow("cognito-idp:UpdateUserPool", `"*"`, reason), refused, "take it over"},
-		"an API's tags":             {allow("apigateway:PUT", `"arn:aws:apigateway:*::/apis/*"`, reason), refused, "take it over"},
-		"a wildcard, with a reason": {allow(`"sns:*"`, `"*"`, reason), refused, "written in full"},
-		"a rule by its tags":        {allow("events:PutRule", byOutput), refused, "this environment's names"},
-		"a stage by its tags":       {allow("apigateway:POST", `"arn:aws:apigateway:*::/apis/*"`), refused, "another project's"},
-		"a stage, opened":           {allow("apigateway:POST", `"arn:aws:apigateway:*::/apis/*/stages"`, reason), refused, ""},
-		"Deny":                      {"Effect: Deny\nAction: sns:Publish\nResource: " + byOutput, bad, "narrower"},
-		"NotAction":                 {"Effect: Allow\nNotAction: sns:Publish\nResource: " + byOutput, bad, "NotAction"},
-		"an output with a reason":   {allow("sns:Publish", byOutput, reason), ph, "could not see what it stands for"},
-		"an output in a condition":  {allow("sns:Publish", byOutput, `Condition: {ArnLike: {"aws:SourceArn": "${outputs.x}"}}`), ph, "could not see what it stands for"},
-		"an output in the middle":   {allow("sns:Publish", `"arn:aws:sns:*:*:${outputs.name}"`), ph, "at the start"},
-		"two outputs":               {allow("sns:Publish", `"${outputs.a}${outputs.b}"`), ph, "at the start"},
-		"not an output's name":      {allow("sns:Publish", `"${outputs.Topic-Arn}"`), ph, "not a placeholder"},
-		"a hidden character":        {allow("sns:Publish", "\"${outputs.topic_arn}\u200b\""), bad, "invisible"},
-		"an ending with a space":    {allow("sns:Publish", `"${outputs.topic_arn} x"`), diag.CodePermissionBadResource, "space"},
+		"making a role":            {allow("iam:CreateRole", `"*"`), refused, "without the boundary"},
+		"passing a role":           {allow("iam:PassRole", byOutput), refused, "without the boundary"},
+		"all of IAM":               {allow(`"iam:*"`, `"*"`), refused, "without the boundary"},
+		"some of IAM":              {allow(`"iam:?et*"`, `"*"`), refused, "without the boundary"},
+		"stacks":                   {allow("cloudformation:UpdateStack", `"*"`), refused, "rdk's own"},
+		"people's access":          {allow("sso:CreateAccountAssignment", `"*"`), refused, "give it to people"},
+		"Deny":                     {"Effect: Deny\nAction: sns:Publish\nResource: " + byOutput, bad, "narrower"},
+		"NotAction":                {"Effect: Allow\nNotAction: sns:Publish\nResource: " + byOutput, bad, "NotAction"},
+		"an output with a reason":  {allow("sns:Publish", byOutput, reason), ph, "could not see what it stands for"},
+		"an output in a condition": {allow("sns:Publish", byOutput, `Condition: {ArnLike: {"aws:SourceArn": "${outputs.x}"}}`), ph, "could not see what it stands for"},
+		"an output in the middle":  {allow("sns:Publish", `"arn:aws:sns:*:*:${outputs.name}"`), ph, "at the start"},
+		"two outputs":              {allow("sns:Publish", `"${outputs.a}${outputs.b}"`), ph, "at the start"},
+		"not an output's name":     {allow("sns:Publish", `"${outputs.Topic-Arn}"`), ph, "not a placeholder"},
+		"a hidden character":       {allow("sns:Publish", "\"${outputs.topic_arn}\u200b\""), bad, "invisible"},
+		"an ending with a space":   {allow("sns:Publish", `"${outputs.topic_arn} x"`), diag.CodePermissionBadResource, "space"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, problems := accessOf(t, c.item)
@@ -235,38 +226,6 @@ func TestTheConsumersPolicy(t *testing.T) {
 	}
 }
 
-// What permissions refuses and access allows is put in words for the approver.
-func TestTheWordsForTheApprover(t *testing.T) {
-	reason := "without_tags: a reason that is long enough"
-	for name, c := range map[string]struct {
-		item string
-		want []string
-	}{
-		"nothing to say":     {allow("sns:Publish", byOutput), nil},
-		"starting":           {allow("states:StartExecution", byOutput), []string{"starts something that has a role of its own, which this does not limit"}},
-		"calling a function": {allow("lambda:InvokeFunction", byOutput), []string{"starts something that has a role of its own, which this does not limit"}},
-		"changing code":      {allow("lambda:UpdateFunctionCode", byOutput), []string{"changes something that has a role of its own, which this does not limit"}},
-		"a wildcard":         {allow(`"states:Start*"`, byOutput), []string{"includes StartExecution and StartSyncExecution: starts something that has a role of its own, which this does not limit"}},
-		"credentials":        {allow("cognito-identity:GetCredentialsForIdentity", `"*"`, reason), []string{"gives the credentials of another role, or a way into a machine that has one"}},
-		"a way into data":    {allow("redshift:GetClusterCredentials", `"*"`, reason), []string{"gives a token or a password for the data of a service"}},
-		"another role":       {allow("sts:AssumeRole", `"arn:aws:iam::111122223333:role/x"`, reason), []string{"acts as another role"}},
-		"all of sts":         {allow(`"sts:*"`, byOutput), []string{"includes AssumeRole, AssumeRoleWithSAML, AssumeRoleWithWebIdentity and AssumeRoot: acts as another role"}},
-		"opening a function": {allow("[lambda:AddPermission, lambda:PutResourcePolicy, lambda:CreateFunctionUrlConfig, lambda:PutFunctionEventInvokeConfig]", `"*"`, reason), slices.Repeat([]string{"can open a function to others, or send its results elsewhere, and it may be another project's"}, 4)},
-		"opening ours":       {allow("lambda:AddPermission", byOutput), nil},
-		"grants":             {allow("kms:CreateGrant", byOutput), []string{"can let any role or account use a key"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var got []string
-			for _, g := range buildAccess(t, access(t, "x", c.item)).Grants {
-				got = append(got, g.Statement.Words()...)
-			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("got  %q\nwant %q", got, c.want)
-			}
-		})
-	}
-}
-
 // A function sends its ARN with every call that it makes, to any service. So this is how
 // an entry is limited to functions, for one action or many. Nothing calls as the deploy
 // role from inside a function, so in `permissions` it never fits.
@@ -297,28 +256,13 @@ func TestALimitToFunctions(t *testing.T) {
 	}
 }
 
-// With one of these in the boundary, what an administrator approves would limit nothing.
-func TestServicesThatNoRoleMayHave(t *testing.T) {
-	want := strings.Fields("account cloudformation controltower iam identity-sync identitystore identitystore-auth organizations rolesanywhere servicecatalog signin sso sso-directory sso-oauth")
-	if got := slices.Sorted(maps.Keys(accessRefuses)); !slices.Equal(got, want) {
-		t.Errorf("got  %v\nwant %v", got, want)
-	}
-	for _, svc := range want {
-		for _, action := range []string{svc + ":CreateThing", svc + ":*", strings.ToUpper(svc) + ":Put*"} {
-			_, problems := accessOf(t, allow("\""+action+"\"", `"*"`))
-			if errs, _ := split(problems); !slices.Contains(errs, diag.CodePermissionRefused) {
-				t.Errorf("%s: %+v", action, problems)
-			}
-		}
-	}
-}
-
 // The tags were seen to hold in a boundary for four services.
 func TestWhatIsTriedInTheBoundary(t *testing.T) {
 	for item, want := range map[string]bool{
 		allow("sns:Publish", byOutput): true, allow("dynamodb:Query", byOutput): true, allow("ssm:GetParameter", byOutput): true, allow(`"sqs:*"`, byOutput): true,
-		allow("states:DescribeExecution", byOutput):                               false,
-		allow("ssm:StartSession", byOutput):                                       false, // starts something, whatever its tags
+		allow("states:DescribeExecution", byOutput): false,
+		allow("ssm:StartSession", byOutput):         false, // only parameters were tried
+		allow(`"ssm:*"`, byOutput):                  false, allow(`"SSM:Get*parameter*"`, byOutput): true,
 		allow("sns:Publish", `"*"`, "without_tags: a reason that is long enough"): false,
 	} {
 		if g := buildAccess(t, access(t, "x", item)).Grants[0]; g.Tried != want {

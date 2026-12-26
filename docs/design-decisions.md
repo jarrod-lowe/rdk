@@ -1516,7 +1516,8 @@ other resources, and rdk writes everything that follows from that. The seven par
    exception to DD-12 and philosophy rule 9, for these statements only.
 3. **A permission that cannot be limited to the project's tags is allowed**, with a written
    reason (`without_tags`, the one key that is not IAM's) that the bootstrap shows.
-4. **Services that need a role passed to them are left out for now.**
+4. **A module may give the environment's own roles to any AWS service** (changed 2026-12-26; they were left out at first).
+   The deploy role passes roles only to Lambda in a project without `permissions`.
 5. **Only the AWS provider for now**, at the version rdk pins.
 6. **A trigger is declared by its source.** The schedule or API names the function, and rdk
    creates the function's permission (DD-6).
@@ -1554,23 +1555,25 @@ policies that a module writes itself.
 - *Not tested live yet:* the whole of it, as rdk writes it. The boundary's tags, the time that a
   change takes, and reading the roles were measured in AWS by hand.
 
-**What `permissions` cannot say**, whatever the reason. An independent review found that the tags do not
-hold every action, since AWS checks some of them on one resource while they act on another:
+**One general rule for what rdk cannot limit (the user's decision, 2026-12-26).** With `without_tags` and a reason, an
+author may ask for any action on any resource, wildcards included, and an administrator reads one plain warning and
+decides. The warning says what is not limited: other projects' things, code run as another role, credentials, and tags put
+on what is not the project's. rdk had lists of actions that start code, give credentials or change tags. They could not be
+complete, and an approval that depended on them would promise too much. Only the direct ways to get what nobody approved
+stay refused, with a reason too:
 
-- anything that starts code, or changes code that is already running, by a list checked against AWS's
-  service reference. ECS is on it: no condition was found that keeps a task to this project;
-- getting another role's credentials;
-- changing tags, with `without_tags`: whoever sets the tags can take a thing over. An update that takes tags
-  may have `without_tags` if every resource has the environment's names;
-- the services that rdk itself uses to keep the roles safe, and those for signing in;
-- Lambda, with `without_tags`: another project's function would run code as its role.
+- a service that is not written out, `NotAction` and `NotResource`;
+- `iam`, but for service-linked roles and instance profiles; `cloudformation`; `sso`, `sso-directory`, `identitystore`;
+  and in `permissions`, `sts`. `access` may read the first two.
+
+*Not tested live yet.*
 
 **Event source mappings are only to the environment's own functions.** IAM checks a mapping's tags and not whose
 function it calls, so rdk adds a denial of making and changing one, in the policy and in the boundary. For a change, AWS
 holds both the old function and the new one to it. The policy's was measured by hand, for SQS; the boundary's was *not
 tested live yet*. A mapping that calls another project's function already can be deleted, and not repaired.
 
-Where a wildcard covers such an action, the policy denies it. And a statement that only the tags
+A statement that only the tags
 hold is shown to the administrator as one that **may reach past this project**, unless rdk has tried
 that service and resource type in AWS. Few have been: queues, EventBridge rules and HTTP APIs.
 

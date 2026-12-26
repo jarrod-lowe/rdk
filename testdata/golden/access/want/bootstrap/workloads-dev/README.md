@@ -99,17 +99,24 @@ the same in every environment, with that environment's values for the `${...}` n
 
 ```text
 THIS PROJECT'S TAGS AND NAMES
-  Sqs2d5ea5c1  sqs:*   (tried by rdk)
+  Sqs25df322b  sqs:*   (tried by rdk)
       on arn:aws:sqs:*:*:${prefix}-*
       for jobs
 
 WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
   Later merges can use this without asking you: for other functions, or for a role that someone
-        | outside this account may use.
+        | outside this account may use. If it can run or change code, or gives credentials, that
+        | code can act as another role, which nothing here limits. If it can set tags, it can put
+        | this project's tags on what is not its own, and then lines that say "this project's tags"
+        | reach that too.
   AccessSes20e238af  ses:SendEmail   (NOT tried by rdk)
       on arn:${partition}:ses:${region}:${account}:identity/*
       only if StringEquals "ses:FromAddress" = "jobs@example.com"
-      whoever's it is: this project's tags are not required
+      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
+        | projects' things in this account included. If it can run or change code, or gives
+        | credentials, that code can act as another role, which nothing here limits. If it can set
+        | tags, it can put this project's tags on what is not its own, and then lines that say "this
+        | project's tags" reach that too.
       for jobs, notify: "Tell people that a job failed. For the module's own role"
       without the tags, because: "The address was verified by hand and has no tags"
   AccessSqs05813def  sqs:GetQueueAttributes   (tried by rdk)
@@ -127,6 +134,8 @@ WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
 
 RDK ADDS
   KeepPermissions: The apply role may read this policy and never change it.
+  PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS
+        | service and not only to Lambda.
 ```
 
 The whole policy:
@@ -136,7 +145,7 @@ The whole policy:
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "Sqs2d5ea5c1",
+      "Sid": "Sqs25df322b",
       "Effect": "Allow",
       "Action": "sqs:*",
       "Resource": "arn:aws:sqs:*:*:${prefix}-*",
@@ -611,7 +620,7 @@ One roles stack for each environment:
     - `stage`: path `/rdk/demo/stage/`, boundary `demo-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
     boundary;
-  - pass such roles to Lambda, and to nothing else.
+  - pass such roles to any AWS service.
 
   It can also do what the definitions ask for, listed under "What this repository's
   own Terraform may do", and every other service is refused. Even so, it cannot change
@@ -643,7 +652,7 @@ apply job runs can use everything it may do, on purpose, and these remain:
   other projects' state, and settings such as Lambda environment variables. A
   secret kept in any of those can be read, and then used.
 - A role that someone else puts in the environment's path, with a name that fits
-  and without the boundary, can be passed to a Lambda function. Put nothing else there.
+  and without the boundary, can be passed to any AWS service. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
   session of a role.
 - S3 ignores a bucket's tags while access control by tag is off, so names decide.

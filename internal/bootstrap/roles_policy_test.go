@@ -134,10 +134,10 @@ func byDefault(t *testing.T, project, env string) fill {
 
 // filled decodes part of the roles template into out, with the parameters
 // filled in.
-func filled(t *testing.T, part string, f fill, out any) {
+func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	t.Helper()
 	project, env := f.project, f.env
-	b, err := json.Marshal(at(t, rolesDoc(t), part))
+	b, err := json.Marshal(at(t, doc, part))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,16 +159,16 @@ func filled(t *testing.T, part string, f fill, out any) {
 // applyStatements is every statement of the apply role's inline policies.
 func applyStatements(t *testing.T, f fill) []map[string]any {
 	t.Helper()
-	return roleStatements(t, "ApplyRole", f)
+	return roleStatements(t, rolesDoc(t), "ApplyRole", f)
 }
 
 // roleStatements is every statement of one deploy role's inline policies.
-func roleStatements(t *testing.T, role string, f fill) []map[string]any {
+func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
 	var policies []struct {
 		PolicyDocument struct{ Statement []map[string]any }
 	}
-	filled(t, "Resources."+role+".Properties.Policies", f, &policies)
+	filled(t, template, "Resources."+role+".Properties.Policies", f, &policies)
 	var out []map[string]any
 	for _, p := range policies {
 		out = append(out, p.PolicyDocument.Statement...)
@@ -180,7 +180,7 @@ func roleStatements(t *testing.T, role string, f fill) []map[string]any {
 func boundaryStatements(t *testing.T, f fill) []map[string]any {
 	t.Helper()
 	var doc struct{ Statement []map[string]any }
-	filled(t, "Resources.Boundary.Properties.PolicyDocument", f, &doc)
+	filled(t, rolesDoc(t), "Resources.Boundary.Properties.PolicyDocument", f, &doc)
 	return doc.Statement
 }
 
@@ -557,7 +557,7 @@ func everyActionMatters(t *testing.T, statements []map[string]any, broken func()
 func TestDeployRolesCannotTakeMessages(t *testing.T) {
 	f := byDefault(t, "acme", "dev")
 	for _, role := range []string{"PlanRole", "ApplyRole"} {
-		statements := append(roleStatements(t, role, f), map[string]any{"Effect": "Allow", "Action": []any{"*"}, "Resource": "*"})
+		statements := append(roleStatements(t, rolesDoc(t), role, f), map[string]any{"Effect": "Allow", "Action": []any{"*"}, "Resource": "*"})
 		for _, queue := range []string{
 			"arn:aws:sqs:us-east-1:111111111111:acme-dev-jobs",
 			"arn:aws:sqs:eu-west-1:111111111111:payroll.fifo",

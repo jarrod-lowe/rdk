@@ -7,7 +7,7 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "322256fb0e5b9be2d53379025b7d50c16c34daafed6a27f1cb9a58d357c5b279",
+      "roles_template_sha256": "4b82637351b4ea572b840e323f16d8850e9f36155e4ee5412f3761ccf91e3707",
       "roles_base_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
       "roles_version": 3,
       "plan_role": "demo-dev-rdk-plan",
@@ -21,7 +21,7 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod/terraform.tfstate",
       "stack": "demo-prod-rdk-bootstrap",
-      "roles_template_sha256": "322256fb0e5b9be2d53379025b7d50c16c34daafed6a27f1cb9a58d357c5b279",
+      "roles_template_sha256": "4b82637351b4ea572b840e323f16d8850e9f36155e4ee5412f3761ccf91e3707",
       "roles_base_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
       "roles_version": 3,
       "plan_role": "demo-prod-rdk-plan",
@@ -42,37 +42,37 @@
   ],
   "permissions": [
     {
-      "id": "Apigatewaya2e676fd392ad0c31084611753ecfad3cef9ab94a8d269559f2f555bdcdaa214",
+      "id": "Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e",
       "definitions": [
         "web-api"
       ]
     },
     {
-      "id": "Apigatewayc7a8c175c6b9f7d263fcc04a9cea85a99f3526c7018388eeb246375081c6a76c",
+      "id": "Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736",
       "definitions": [
         "web-api"
       ]
     },
     {
-      "id": "Events83f6668c5f402d296a8e644b62a9177a238e76c20e89ae19c7070c9eb4090726",
+      "id": "Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925",
       "definitions": [
         "nightly"
       ]
     },
     {
-      "id": "Sns0fa926c4463b20305ade380fda5f566654547ab91f3eb2705c7392ecc955eb46",
+      "id": "Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b",
       "definitions": [
         "alerts"
       ]
     },
     {
-      "id": "Sns4afa0b1f8c9332d0646d1b1c1c104547cb49f8a9bb7323c8102a6b5dd55cb09a",
+      "id": "Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e",
       "definitions": [
         "alerts"
       ]
     },
     {
-      "id": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
+      "id": "Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7",
       "definitions": [
         "jobs",
         "nightly"

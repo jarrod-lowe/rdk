@@ -98,26 +98,27 @@ func TestTheDesignsExamples(t *testing.T) {
 		tried []bool
 	}{
 		{"queue", []string{queue}, []string{
-			`{"Sid":"Sqs2d5ea5c1","Effect":"Allow","Action":"sqs:*","Resource":"arn:aws:sqs:*:*:acme-dev-*","Condition":{"StringEquals":{` + tags + `}}}`,
+			`{"Sid":"Sqs25df322b","Effect":"Allow","Action":"sqs:*","Resource":"arn:aws:sqs:*:*:acme-dev-*","Condition":{"StringEquals":{` + tags + `}}}`,
 		}, []bool{false}, []Limit{TagsAndNames}, []bool{true}},
 		{"schedule", []string{schedule}, []string{
-			`{"Sid":"Events83f6668c","Effect":"Allow","Action":"events:*","Resource":"arn:aws:events:*:*:rule/acme-dev-*","Condition":{"StringEquals":{` + tags + `}}}`,
+			`{"Sid":"Eventsbafecf53","Effect":"Allow","Action":"events:*","Resource":"arn:aws:events:*:*:rule/acme-dev-*","Condition":{"StringEquals":{` + tags + `}}}`,
 		}, []bool{false}, []Limit{TagsAndNames}, []bool{true}},
 		{"closed API", []string{api}, []string{
-			`{"Sid":"Apigatewayc7a8c175","Effect":"Allow","Action":"apigateway:*","Resource":["arn:aws:apigateway:*::/apis","arn:aws:apigateway:*::/apis/*"],"Condition":{"StringEquals":{` + tags + `}}}`,
+			`{"Sid":"Apigatewaybfd7ccb2","Effect":"Allow","Action":"apigateway:*","Resource":["arn:aws:apigateway:*::/apis","arn:aws:apigateway:*::/apis/*"],"Condition":{"StringEquals":{` + tags + `}}}`,
 			`{"Sid":"ApiTags","Effect":"Allow","Action":["apigateway:DELETE","apigateway:POST","apigateway:PUT"],"Resource":"arn:aws:apigateway:*:*:/tags/*"}`,
 			`{"Sid":"NoTaggedStages","Effect":"Deny","Action":"apigateway:POST","Resource":"arn:aws:apigateway:*:*:/apis/*/stages","Condition":{"Null":{"aws:RequestTag/rdk:project":"false"}}}`,
 		}, []bool{false}, []Limit{Tags}, []bool{true}},
 		{"open API", []string{api, open}, []string{
-			`{"Sid":"Apigatewayc7a8c175","Effect":"Allow","Action":"apigateway:*","Resource":["arn:aws:apigateway:*::/apis","arn:aws:apigateway:*::/apis/*"],"Condition":{"StringEquals":{` + tags + `}}}`,
+			`{"Sid":"Apigateway228e8490","Effect":"Allow","Action":"apigateway:POST","Resource":"arn:aws:apigateway:*::/apis/*/stages"}`,
+			`{"Sid":"Apigatewaybfd7ccb2","Effect":"Allow","Action":"apigateway:*","Resource":["arn:aws:apigateway:*::/apis","arn:aws:apigateway:*::/apis/*"],"Condition":{"StringEquals":{` + tags + `}}}`,
 			`{"Sid":"ApiTags","Effect":"Allow","Action":["apigateway:DELETE","apigateway:POST","apigateway:PUT"],"Resource":"arn:aws:apigateway:*:*:/tags/*"}`,
-		}, []bool{true, false}, []Limit{Unlimited, Tags}, []bool{true, true}},
+		}, []bool{true, false}, []Limit{Unlimited, Tags}, []bool{false, true}},
 		{"topic", []string{topic, leave}, []string{
-			`{"Sid":"Sns0fa926c4","Effect":"Allow","Action":"sns:Subscribe","Resource":"arn:aws:sns:ap-southeast-2:111122223333:platform-alerts","Condition":{"StringEquals":{"sns:Protocol":"sqs"},"StringLike":{"sns:Endpoint":"arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*"}}}`,
-			`{"Sid":"Sns4afa0b1f","Effect":"Allow","Action":"sns:Unsubscribe","Resource":"arn:aws:sns:ap-southeast-2:111122223333:platform-alerts"}`,
+			`{"Sid":"Sns8128d872","Effect":"Allow","Action":"sns:Unsubscribe","Resource":"arn:aws:sns:ap-southeast-2:111122223333:platform-alerts"}`,
+			`{"Sid":"Snsf088c4c1","Effect":"Allow","Action":"sns:Subscribe","Resource":"arn:aws:sns:ap-southeast-2:111122223333:platform-alerts","Condition":{"StringEquals":{"sns:Protocol":"sqs"},"StringLike":{"sns:Endpoint":"arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*"}}}`,
 		}, []bool{true, true}, []Limit{Unlimited, Unlimited}, []bool{false, false}},
 		{"one region", []string{region}, []string{
-			`{"Sid":"Sqs4d723c54","Effect":"Allow","Action":"sqs:*","Resource":"arn:aws:sqs:*:*:acme-dev-*","Condition":{"StringEquals":{` + tags + `,"aws:RequestedRegion":"ap-southeast-2"}}}`,
+			`{"Sid":"Sqsc3f33b83","Effect":"Allow","Action":"sqs:*","Resource":"arn:aws:sqs:*:*:acme-dev-*","Condition":{"StringEquals":{` + tags + `,"aws:RequestedRegion":"ap-southeast-2"}}}`,
 		}, []bool{false}, []Limit{TagsAndNames}, []bool{true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -145,13 +146,13 @@ func TestTheDesignsExamples(t *testing.T) {
 	if s, problems := parse(t, list(logs)); len(s) != 1 || len(problems) != 0 {
 		t.Errorf("log delivery: %+v", problems)
 	}
-	if ids := build(t, api, open).IDs(); Short(ids[0]) != "Apigatewaya2e676fd" {
+	if ids := build(t, api, open).IDs(); Short(ids[0]) != "Apigateway228e8490" {
 		t.Errorf("the id of opening is %s", ids[0])
 	}
 }
 
 func TestWhatIsRefused(t *testing.T) {
-	const bad, refused, res, ph, cond, stages = diag.CodePermissionBadStatement, diag.CodePermissionRefused, diag.CodePermissionBadResource, diag.CodePermissionBadPlaceholder, diag.CodePermissionBadCondition, diag.CodePermissionStages
+	const bad, refused, res, ph, cond = diag.CodePermissionBadStatement, diag.CodePermissionRefused, diag.CodePermissionBadResource, diag.CodePermissionBadPlaceholder, diag.CodePermissionBadCondition
 	st := func(action, resource, more string) string {
 		return item("Effect: Allow", "Action: "+action, "Resource: "+resource+more)
 	}
@@ -189,39 +190,16 @@ func TestWhatIsRefused(t *testing.T) {
 		"a long reason":              {item(queue, "without_tags: "+strings.Repeat("r", 201)), bad, "10 to 200"},
 		"a Sid":                      {item(queue, "Sid: \"a b\""), bad, "letters and digits"},
 
-		"every action":            {act(`"*"`), refused, "service must be written out"},
-		"every service":           {act(`"*:*"`), refused, "service must be written out"},
-		"part of a service":       {act(`"sq?:Get"`), refused, "service must be written out"},
-		"no colon":                {act("sqs"), bad, "not an IAM action"},
-		"two colons":              {act(`"sqs:a:b"`), bad, "not an IAM action"},
-		"a letter like another":   {act("\"sq\u0455:Get\""), bad, "not an IAM action"},
-		"a space":                 {act(`"sqs: SendMessage"`), bad, "not an IAM action"},
-		"a secret in an action":   {act(`"sqs:{{resolve:ssm:x}}"`), bad, "not an IAM action"},
-		"a placeholder":           {act(`"sqs:${project}"`), ph, "write the action out"},
-		"no actions":              {act("[]"), bad, "empty list"},
-		"IAM":                     {act(`"IAM:CreateRole"`), refused, "roles and policies"},
-		"passing a role":          {act(`"IAM:passrole"`), refused, "already pass the project's own roles to Lambda"},
-		"another's credentials":   {act("eks-auth:AssumeRoleForPodIdentity"), refused, "credentials of another role"},
-		"tags in an update":       {st("cognito-idp:UpdateUserPool", `"*"`, why), refused, "take it over"},
-		"iam among others":        {act(`["sqs:*", "Iam:*"]`), refused, "roles and policies"},
-		"receiving":               {act("SQS:receivemessage"), refused, "DD-24"},
-		"receiving, reason":       {st("sqs:ReceiveMessage", `"*"`, why), refused, "DD-24"},
-		"a command":               {act("ssm:SendCommand"), refused, "starts code"},
-		"a command, reason":       {st("ssm:sendcommand", `"*"`, why), refused, "starts code"},
-		"a task in a window":      {st("ssm:RegisterTaskWithMaintenanceWindow", `"arn:aws:ssm:*:*:maintenancewindow/*"`, ""), refused, "starts code"},
-		"a container":             {st("ecs:RunTask", `"arn:aws:ecs:*:*:task-definition/${prefix}-*"`, "\nCondition: {ArnLike: {\"ecs:cluster\": \"arn:aws:ecs:*:*:cluster/${prefix}-*\"}}"), refused, "not supported yet"},
-		"access to a cluster":     {act("eks:CreateAccessEntry"), refused, "starts code"},
-		"a wildcard, reason":      {st(`"sns:Pub*"`, `"*"`, why), refused, "written in full"},
-		"code, reason":            {st("codebuild:UpdateProject", `"*"`, why), refused, "change code"},
-		"tagging, reason":         {st("sqs:tagqueue", `"*"`, why), refused, "take it over"},
-		"tagging, oddly":          {st("ec2:CREATETAGS", `"*"`, why), refused, "take it over"},
-		"tagging an API":          {st("apigateway:PATCH", `"arn:aws:apigateway:*::/apis/*"`, why), refused, "take it over"},
-		"tagging by PUT":          {st("apigateway:put", `"*"`, why), refused, "take it over"},
-		"every rule":              {st(`"events:*"`, `"*"`, ""), refused, "environment's names"},
-		"any rule":                {st("events:PutRule", `"arn:aws:events:*:*:rule/*"`, ""), refused, "environment's names"},
-		"a rule on someone's bus": {st("events:PutRule", `"arn:aws:events:*:*:rule/other-bus/${prefix}-*"`, ""), refused, "event bus"},
-		"a rule on any bus":       {st("events:PutRule", `"arn:aws:events:*:*:rule/*/${prefix}-*"`, ""), refused, "environment's names"},
-		"rules among others":      {st(`["events:PutRule", "sqs:*"]`, `"*"`, ""), refused, "environment's names"},
+		"every action":          {act(`"*"`), refused, "service must be written out"},
+		"every service":         {act(`"*:*"`), refused, "service must be written out"},
+		"part of a service":     {act(`"sq?:Get"`), refused, "service must be written out"},
+		"no colon":              {act("sqs"), bad, "not an IAM action"},
+		"two colons":            {act(`"sqs:a:b"`), bad, "not an IAM action"},
+		"a letter like another": {act("\"sq\u0455:Get\""), bad, "not an IAM action"},
+		"a space":               {act(`"sqs: SendMessage"`), bad, "not an IAM action"},
+		"a secret in an action": {act(`"sqs:{{resolve:ssm:x}}"`), bad, "not an IAM action"},
+		"a placeholder":         {act(`"sqs:${project}"`), ph, "write the action out"},
+		"no actions":            {act("[]"), bad, "empty list"},
 
 		"no resources":         {rsc("[]"), bad, "empty list"},
 		"a number":             {rsc("12"), bad, "in quotes"},
@@ -259,7 +237,7 @@ func TestWhatIsRefused(t *testing.T) {
 		"no tag name":             {con(`{StringEquals: {"aws:ResourceTag": x}}`), cond, "name of a tag"},
 		"a placeholder in a key":  {con(`{StringEquals: {"aws:ResourceTag/${project}": x}}`), cond, "in a key"},
 		"spaces in a key":         {con(`{StringEquals: {"aws:ResourceTag/a  b": x}}`), bad, "two spaces"},
-		"spaces in a value":       {con(`{StringEquals: {"aws:ResourceTag/a": "x      = Sqs2d5ea5c1"}}`), bad, "two spaces"},
+		"spaces in a value":       {con(`{StringEquals: {"aws:ResourceTag/a": "x      = Sqs25df322b"}}`), bad, "two spaces"},
 		"a key with a value":      {con(`{StringEquals: {"sns:Endpoint = arn:aws:sqs:*:*:x": y}}`), cond, "not a condition key"},
 		"a key with a quote":      {con(`{StringEquals: {'aws:ResourceTag/a" = "b': y}}`), cond, "not a condition key"},
 		"an empty value":          {con(`{StringEquals: {"aws:ResourceTag/a": ""}}`), cond, "it is empty"},
@@ -278,14 +256,6 @@ func TestWhatIsRefused(t *testing.T) {
 		"a bad ARN":               {con(`{ArnLike: {"aws:PrincipalArn": "*"}}`), cond, "six parts"},
 		"bad base64":              {con(`{BinaryEquals: {"sqs:x": "%%"}}`), cond, "base64"},
 		"a variable in a number":  {con(`{NumericEquals: {"sqs:x": "${aws:userid}"}}`), ph, "IAM variable"},
-
-		"stages, no reason":    {list(api, "Effect: Allow\nAction: \"apigateway:POST\"\nResource: \"arn:aws:apigateway:*::/apis/*/stages\""), stages, "exactly"},
-		"stages, more actions": {list(api, strings.Replace(open, `"apigateway:POST"`, `["apigateway:POST", "apigateway:GET"]`, 1)), stages, "exactly"},
-		"stages of one API":    {list(api, strings.Replace(open, "/apis/*/", "/apis/abc/", 1)), stages, "exactly"},
-		"stages, condition":    {list(api, open+"\nCondition: {Bool: {\"aws:SecureTransport\": true}}"), stages, "Condition"},
-		"stages alone":         {list(open), stages, "no statement without a reason"},
-		"stages, only reading": {list(strings.Replace(api, "apigateway:*", "apigateway:GET", 1), open), stages, "no statement without a reason"},
-		"stages of REST APIs":  {list(api, strings.Replace(open, "/apis/", "/restapis/", 1)), stages, "no statement without a reason"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, problems := parse(t, c.yaml)
@@ -302,100 +272,6 @@ func TestWhatIsRefused(t *testing.T) {
 func TestAReasonWithBrackets(t *testing.T) {
 	for _, reason := range []string{"<b>AWS has no tags</b>", "<team> owns the topic <alerts>", "< the limit, and also > the floor >"} {
 		good(t, item(strings.Replace(queue, "sqs:*", "sqs:SendMessage", 1), `without_tags: "`+reason+`"`))
-	}
-}
-
-// Each refused service is refused in any letter case, with a wildcard and with a
-// reason; each action that starts code in any way of writing it, and each that
-// changes code with a reason and only then.
-func TestEveryRefusal(t *testing.T) {
-	refused := func(action, more string) bool {
-		_, problems := parse(t, item("Effect: Allow", `Action: "`+action+`"`, `Resource: "*"`+more))
-		return slices.ContainsFunc(problems, func(p Problem) bool { return p.Code == diag.CodePermissionRefused })
-	}
-	for svc := range refusedServices {
-		for _, a := range []string{svc + ":*", strings.ToUpper(svc) + ":GetX", svc + ":Get?"} {
-			if !refused(a, "") || !refused(a, why) {
-				t.Errorf("%s is not refused", a)
-			}
-		}
-	}
-	for _, a := range startsCode {
-		if !refused(a, "") || !refused(strings.ToUpper(a), why) {
-			t.Errorf("%s is not refused", a)
-		}
-	}
-	for _, a := range givesCredentials {
-		if !refused(a, "") || !refused(strings.ToUpper(a), why) || has(startsCode, a) {
-			t.Errorf("%s is not refused, or is in two lists", a)
-		}
-	}
-	for _, a := range changesWithTags {
-		if !refused(a, why) || refusedServices[service(a)] != "" {
-			t.Errorf("%s must be refused with a reason, and its service must not be", a)
-		}
-		// Held to the names it is allowed, but for what changes code.
-		svc := service(a)
-		for arn, ok := range map[string]bool{"${region}:${account}:${prefix}-*": true, "*:${account}:${prefix}-*": false, "${region}:${account}:x/*": false} {
-			_, problems := parse(t, item("Effect: Allow", "Action: "+a, `Resource: "arn:aws:`+svc+":"+arn+`"`+why))
-			errs, _ := split(problems)
-			if allowed := len(errs) == 0; allowed != (ok && !has(changesCode, a)) {
-				t.Errorf("%s on %s: allowed %v", a, arn, allowed)
-			}
-		}
-	}
-	for _, a := range opensData {
-		if refused(a, "") || !refused(a, why) {
-			t.Errorf("%s must be refused with a reason and no names, and only then", a)
-		}
-	}
-	for _, a := range []string{"cognito-idp:UpdateUserPool", "codebuild:UpdateReportGroup", "codebuild:UpdateFleet", "mobiletargeting:UpdateSegment", "cloudwatch:PutDashboard"} {
-		if !has(changesWithTags, a) {
-			t.Errorf("%s is not in the table", a)
-		}
-	}
-	for _, a := range []string{"cloudwatch:PutMetricAlarm", "ssm:PutParameter", "logs:PutDeliverySource", "events:PutRule"} {
-		if has(changesWithTags, a) || refused(a, why) {
-			t.Errorf("%s is refused, and was measured not to change tags", a)
-		}
-	}
-	for _, a := range changesCode {
-		if refused(a, "") || !refused(a, why) || !refused(strings.ToLower(a), why) {
-			t.Errorf("%s must be refused with a reason, and only then", a)
-		}
-		if has(startsCode, a) {
-			t.Errorf("%s is in both lists", a)
-		}
-	}
-	for _, a := range []string{"sqs:TagQueue", "sqs:UntagQueue", "ec2:CreateTags", "rds:AddTagsToResource", "s3tables:TagResource", "route53:ChangeTagsForResource", "autoscaling:CreateOrUpdateTags", "sagemaker-mlflow:SetTag"} {
-		if refused(a, "") || !refused(a, why) {
-			t.Errorf("%s must be refused with a reason, and only then", a)
-		}
-	}
-	for _, a := range []string{"dynamodb:ListTagsOfResource", "logs:CreateLogDelivery", "ivs:CreateStage", "qdeveloper:StartAgentSession", "rds:CreateDataGroup"} {
-		if refused(a, why) {
-			t.Errorf("%s is refused, and changes no tags", a)
-		}
-	}
-}
-
-// A wildcard that includes an action that starts code is allowed, and that action
-// is denied: whatever the wildcard.
-func TestAWildcardCannotStartCode(t *testing.T) {
-	for _, a := range slices.Concat(startsCode, givesCredentials) {
-		svc, name, _ := strings.Cut(a, ":")
-		for _, pattern := range []string{"*", name[:3] + "*", "*" + strings.ToUpper(name[2:]), "?" + name[1:]} {
-			out := build(t, "Effect: Allow\nAction: \""+svc+":"+pattern+"\"\nResource: \"*\"").Statements()
-			i := slices.IndexFunc(out, func(o Out) bool { return o.Sid == "NoCode" })
-			if i < 0 || !out[i].Deny || !slices.Contains(out[i].Actions, a) || !slices.Equal(out[i].Resources, []string{"*"}) || out[i].Condition != nil {
-				t.Errorf("%s:%s can do %s", svc, pattern, a)
-			}
-		}
-	}
-	for _, s := range build(t, queue, schedule, api, open, topic, leave).Statements() {
-		if s.Sid == "NoCode" {
-			t.Errorf("a denial that is not needed: %v", s.Actions)
-		}
 	}
 }
 
@@ -500,87 +376,6 @@ func TestWhoseNameItIs(t *testing.T) {
 	g := build(t, "Effect: Allow\nAction: events:PutRule\nResource: \"arn:aws:events:${region}:${account}:rule/other-bus/${prefix}-*\""+why).Grants[0]
 	if g.Limit != Unlimited || g.Tried || !g.Reaches() {
 		t.Errorf("a rule on another bus: %v, tried %v", g.Limit, g.Tried)
-	}
-	// Without the parent's name an update that takes tags is not held.
-	_, problems := parse(t, item("Effect: Allow", "Action: codebuild:UpdateReportGroup", `Resource: "arn:aws:codebuild:${region}:${account}:report-group/other/${prefix}-*"`+why))
-	if errs, _ := split(problems); !slices.Equal(errs, []string{diag.CodePermissionRefused}) {
-		t.Errorf("an update inside another's parent: %+v", problems)
-	}
-}
-
-// AWS does not count the tags of a new alarm or report group.
-func TestWhatCannotBeCreated(t *testing.T) {
-	const named = "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*"
-	st := func(action, resource, more string) string {
-		return "Effect: Allow\nAction: \"" + action + "\"\nResource: \"" + resource + "\"" + more
-	}
-	asks := func(operator, value string) string {
-		return "\nCondition: {" + operator + ": {\"aws:RequestTag/rdk:project\": \"" + value + "\"}}"
-	}
-	for name, c := range map[string]struct {
-		items []string
-		says  string
-	}{
-		"an alarm":                       {[]string{st("cloudwatch:PutMetricAlarm", named, "")}, named},
-		"every action":                   {[]string{st("cloudwatch:*", named, "")}, "without_tags"},
-		"every action on anything":       {[]string{st("cloudwatch:Put*", "*", "")}, "without_tags"},
-		"a report group":                 {[]string{st("codebuild:Create*", "arn:aws:codebuild:*:*:report-group/${prefix}-*", "")}, "report-group/${prefix}-*"},
-		"as the hint says":               {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, why)}, ""},
-		"not alarms":                     {[]string{st("cloudwatch:*", "arn:aws:cloudwatch::${account}:dashboard/${prefix}-*", "")}, ""},
-		"only deleting":                  {[]string{st("cloudwatch:DeleteAlarms", named, "")}, ""},
-		"another project of its kind":    {[]string{st("codebuild:*", "arn:aws:codebuild:${region}:${account}:project/${prefix}-*", "")}, ""},
-		"an alarm in China":              {[]string{st("cloudwatch:*", strings.Replace(named, "arn:aws:", "arn:aws-cn:", 1), "")}, "arn:aws-cn:cloudwatch:"},
-		"in whichever partition":         {[]string{st("cloudwatch:Put*", "*", "")}, "arn:${partition}:cloudwatch:"},
-		"another alarm's":                {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:other-*", why)}, named},
-		"one alarm's of two":             {[]string{"Effect: Allow\nAction: \"cloudwatch:*\"\nResource: [\"" + named + "\", \"arn:aws:cloudwatch:${region}:${account}:alarm:x\"]", st("cloudwatch:PutMetricAlarm", named, why)}, "alarm:x"},
-		"a narrower one's":               {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", strings.Replace(named, "-*", "-jobs-*", 1), why)}, ""},
-		"the region written out":         {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", strings.Replace(named, "${region}", "us-east-1", 1), why)}, ""},
-		"a second one with the tags":     {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, "")}, named},
-		"asking for the request's tags":  {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("StringEquals", "x"))}, "aws:RequestTag"},
-		"that does not count for others": {[]string{st("cloudwatch:*", named, ""), st("cloudwatch:PutMetricAlarm", named, why+asks("StringEquals", "x"))}, named},
-		"asking for the keys":            {[]string{st("cloudwatch:PutMetricAlarm", named, why+"\nCondition: {\"ForAnyValue:StringEquals\": {\"aws:TagKeys\": team}}")}, "aws:TagKeys"},
-		"asking of keys, if any":         {[]string{st("cloudwatch:PutMetricAlarm", named, why+"\nCondition: {\"ForAllValues:StringEquals\": {\"aws:TagKeys\": team}}")}, ""},
-		"asking that there is a tag":     {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("Null", "false"))}, "aws:RequestTag"},
-		"asking only if there is one":    {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("StringEqualsIfExists", "x"))}, ""},
-		"asking that there is none":      {[]string{st("cloudwatch:PutMetricAlarm", named, why+asks("Null", "true"))}, ""},
-		"asking on another action":       {[]string{st("cloudwatch:DeleteAlarms", named, why+asks("StringEquals", "x"))}, ""},
-	} {
-		var declared []Declared
-		var together []Declared
-		for i, item := range c.items {
-			s := good(t, list(item))
-			declared = append(declared, Declared{Definition: fmt.Sprint("d", i), File: fmt.Sprintf("d%d.yaml", i), Statements: s})
-		}
-		together = []Declared{{Definition: "d", File: "d.yaml", Statements: good(t, list(c.items...))}}
-		// In one definition or in several, as they become one policy.
-		for how, ds := range map[string][]Declared{"together": together, "apart": declared} {
-			got := ""
-			for _, p := range Creations(ds) {
-				if p.Code != diag.CodePermissionCannotCreate || !strings.HasPrefix(p.File, "d") || !strings.HasPrefix(p.Field, "permissions[") {
-					t.Errorf("%s: %+v", name, p)
-				}
-				got += p.Summary + p.Hint
-			}
-			if (got == "") != (c.says == "") || !strings.Contains(got, c.says) {
-				t.Errorf("%s, %s: %q, want %q", name, how, got, c.says)
-			}
-		}
-	}
-}
-
-// One resource without the names is enough to refuse, and what is allowed is shown as
-// held by names alone.
-func TestUpdatesWithTagsNeedTheNames(t *testing.T) {
-	const group = "arn:aws:codebuild:${region}:${account}:report-group/${prefix}-*"
-	g := build(t, "Effect: Allow\nAction: codebuild:UpdateReportGroup\nResource: \""+group+"\""+why).Grants[0]
-	if g.Limit != Names || g.Tried || g.Reaches() {
-		t.Errorf("limit %v, tried %v", g.Limit, g.Tried)
-	}
-	for _, other := range []string{"*", "arn:aws:codebuild:${region}:${account}:report-group/x"} {
-		_, problems := parse(t, item("Effect: Allow", "Action: [codebuild:DeleteReportGroup, codebuild:UpdateReportGroup]", `Resource: ["`+group+`", "`+other+`"]`+why))
-		if errs, _ := split(problems); !slices.Equal(errs, []string{diag.CodePermissionRefused}) || !strings.Contains(problems[0].Summary+problems[0].Hint, "${region}:${account}") {
-			t.Errorf("beside %s: %+v", other, problems)
-		}
 	}
 }
 
@@ -697,7 +492,7 @@ func TestValuesKeepTheirText(t *testing.T) {
 		"  StringEquals:", "    aws:PrincipalAccount: 012345678901", "    sqs:v: [1.10, true, 10]", "    sqs:d: 2026-12-25T00:00:00Z",
 		"  Null:", "    sqs:v: true", "  NumericLessThan: {\"s3:max-keys\": 10}", "  DateLessThan: {\"aws:EpochTime\": 1798156800}",
 		"  IpAddress: {\"aws:SourceIp\": [10.0.0.0/8, \"::1\"]}"))
-	got, err := s[0].form()
+	got, err := s[0].form(idForm)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -881,7 +676,7 @@ func TestSizes(t *testing.T) {
 		name  string
 		items []string
 		most  int
-	}{{"queue", []string{queue}, 560}, {"schedule", []string{schedule}, 570}, {"closed API", []string{api}, 950}, {"open API", []string{api, open}, 760}, {"topic", []string{topic, leave}, 760}, {"three", []string{queue, schedule, api}, 1480}} {
+	}{{"queue", []string{queue}, 560}, {"schedule", []string{schedule}, 570}, {"closed API", []string{api}, 950}, {"open API", []string{api, open}, 830}, {"topic", []string{topic, leave}, 760}, {"three", []string{queue, schedule, api}, 1480}} {
 		usual, err := Document(build(t, c.items...).Statements(), acme.Fill)
 		if err != nil {
 			t.Fatal(err)

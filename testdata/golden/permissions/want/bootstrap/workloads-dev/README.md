@@ -96,30 +96,45 @@ the same in every environment, with that environment's values for the `${...}` n
 
 ```text
 REACHES, OR MAY REACH, PAST THIS PROJECT
-  Apigatewaya2e676fd  adds a stage to any HTTP API in this account, another project's included
+  Apigateway228e8490  apigateway:POST   (NOT tried by rdk)
+      on arn:aws:apigateway:*::/apis/*/stages
+      lets a stage be added to any HTTP API in this account, another project's included
+      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
+        | projects' things in this account included. If it can run or change code, or gives
+        | credentials, that code can act as another role, which nothing here limits. If it can set
+        | tags, it can put this project's tags on what is not its own, and then lines that say "this
+        | project's tags" reach that too.
       for web-api: "The API needs its own throttling, so the module makes the stage"
-  Sns0fa926c4  sns:Subscribe   (NOT tried by rdk)
+  Sns8128d872  sns:Unsubscribe   (NOT tried by rdk)
+      on arn:aws:sns:${region}:${account}:platform-alerts
+      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
+        | projects' things in this account included. If it can run or change code, or gives
+        | credentials, that code can act as another role, which nothing here limits. If it can set
+        | tags, it can put this project's tags on what is not its own, and then lines that say "this
+        | project's tags" reach that too.
+      for alerts: "Removes our subscription. SNS has no condition to hold this to ours"
+  Snsf088c4c1  sns:Subscribe   (NOT tried by rdk)
       on arn:aws:sns:${region}:${account}:platform-alerts
       only if StringEquals "sns:Protocol" = "sqs"
       only if StringLike "sns:Endpoint" = "arn:aws:sqs:${region}:${account}:${prefix}-*"
-      whoever's it is: this project's tags are not required
+      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
+        | projects' things in this account included. If it can run or change code, or gives
+        | credentials, that code can act as another role, which nothing here limits. If it can set
+        | tags, it can put this project's tags on what is not its own, and then lines that say "this
+        | project's tags" reach that too.
       for alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
-  Sns4afa0b1f  sns:Unsubscribe   (NOT tried by rdk)
-      on arn:aws:sns:${region}:${account}:platform-alerts
-      whoever's it is: this project's tags are not required
-      for alerts: "Removes our subscription. SNS has no condition to hold this to ours"
 
 THIS PROJECT'S TAGS
-  Apigatewayc7a8c175  apigateway:*   (tried by rdk)
+  Apigatewaybfd7ccb2  apigateway:*   (tried by rdk)
       on arn:aws:apigateway:*::/apis
       and on arn:aws:apigateway:*::/apis/*
       for web-api
 
 THIS PROJECT'S TAGS AND NAMES
-  Events83f6668c  events:*   (tried by rdk)
+  Eventsbafecf53  events:*   (tried by rdk)
       on arn:aws:events:*:*:rule/${prefix}-*
       for nightly
-  Sqs2d5ea5c1  sqs:*   (tried by rdk)
+  Sqs25df322b  sqs:*   (tried by rdk)
       on arn:aws:sqs:*:*:${prefix}-*
       for jobs
       for nightly (Queue)
@@ -128,6 +143,8 @@ RDK ADDS
   ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against
         | the statement above.
   KeepPermissions: The apply role may read this policy and never change it.
+  PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS
+        | service and not only to Lambda.
 ```
 
 The whole policy:
@@ -137,7 +154,13 @@ The whole policy:
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "Apigatewayc7a8c175",
+      "Sid": "Apigateway228e8490",
+      "Effect": "Allow",
+      "Action": "apigateway:POST",
+      "Resource": "arn:aws:apigateway:*::/apis/*/stages"
+    },
+    {
+      "Sid": "Apigatewaybfd7ccb2",
       "Effect": "Allow",
       "Action": "apigateway:*",
       "Resource": [
@@ -152,7 +175,7 @@ The whole policy:
       }
     },
     {
-      "Sid": "Events83f6668c",
+      "Sid": "Eventsbafecf53",
       "Effect": "Allow",
       "Action": "events:*",
       "Resource": "arn:aws:events:*:*:rule/${prefix}-*",
@@ -164,7 +187,13 @@ The whole policy:
       }
     },
     {
-      "Sid": "Sns0fa926c4",
+      "Sid": "Sns8128d872",
+      "Effect": "Allow",
+      "Action": "sns:Unsubscribe",
+      "Resource": "arn:aws:sns:${region}:${account}:platform-alerts"
+    },
+    {
+      "Sid": "Snsf088c4c1",
       "Effect": "Allow",
       "Action": "sns:Subscribe",
       "Resource": "arn:aws:sns:${region}:${account}:platform-alerts",
@@ -178,13 +207,7 @@ The whole policy:
       }
     },
     {
-      "Sid": "Sns4afa0b1f",
-      "Effect": "Allow",
-      "Action": "sns:Unsubscribe",
-      "Resource": "arn:aws:sns:${region}:${account}:platform-alerts"
-    },
-    {
-      "Sid": "Sqs2d5ea5c1",
+      "Sid": "Sqs25df322b",
       "Effect": "Allow",
       "Action": "sqs:*",
       "Resource": "arn:aws:sqs:*:*:${prefix}-*",
@@ -557,7 +580,7 @@ One roles stack for each environment:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
     boundary;
-  - pass such roles to Lambda, and to nothing else.
+  - pass such roles to any AWS service.
 
   It can also do what the definitions ask for, listed under "What this repository's
   own Terraform may do", and every other service is refused. Even so, it cannot change
@@ -589,7 +612,7 @@ apply job runs can use everything it may do, on purpose, and these remain:
   other projects' state, and settings such as Lambda environment variables. A
   secret kept in any of those can be read, and then used.
 - A role that someone else puts in the environment's path, with a name that fits
-  and without the boundary, can be passed to a Lambda function. Put nothing else there.
+  and without the boundary, can be passed to any AWS service. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
   session of a role.
 - S3 ignores a bucket's tags while access control by tag is off, so names decide.

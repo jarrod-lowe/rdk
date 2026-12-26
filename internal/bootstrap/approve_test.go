@@ -49,7 +49,7 @@ func TestApproval(t *testing.T) {
 	}{
 		"no permissions": {options{}, nil, 0, nil, []string{"Terraform may do", "permissions"}, 2},
 		"new, and no one to ask": {options{permissions: both}, nil, 1,
-			[]string{"REACHES, OR MAY REACH, PAST THIS PROJECT", "+ Sns", "on arn:aws:sns:ap-southeast-2:111111111111:alerts", `only if StringLike "sns:Endpoint" =`, `| "arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-*"`, `for jobs (Subscribe): "Another team owns the topic"`, "+ Sqs2d5ea5c1", "KeepPermissions: ", "There is no terminal", "--allow-new"}, []string{"${"}, 0},
+			[]string{"REACHES, OR MAY REACH, PAST THIS PROJECT", "+ Sns", "on arn:aws:sns:ap-southeast-2:111111111111:alerts", `only if StringLike "sns:Endpoint" =`, `| "arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-*"`, `for jobs (Subscribe): "Another team owns the topic"`, "+ Sqs25df322b", "KeepPermissions: ", "There is no terminal", "--allow-new"}, []string{"${"}, 0},
 		"new, allowed by the option": {options{permissions: both, args: []string{"--allow-new"}}, nil, 0, []string{"Allowed by --allow-new"}, nil, 2},
 		"new, approved":              {options{permissions: queue, answers: "yes\nyes\n"}, nil, 0, []string{"Allow what is marked + in the account workloads-dev (111111111111)?"}, nil, 2},
 		"new, refused":               {options{permissions: queue, answers: "y\n"}, nil, 1, []string{"not approved"}, nil, 0},
@@ -62,13 +62,13 @@ func TestApproval(t *testing.T) {
 			[]string{"a reason"}, []string{"rdk's own part"}, 2},
 		"the same reason": {options{permissions: both}, append(have(strings.Join(both.IDs(), " ")), rule{match: "OutputKey=='TemplateSha256'", out: bothHash}), 0,
 			[]string{"are as deployed"}, []string{"a reason", "= Sns"}, 2},
-		"a twin of the short id":         {options{permissions: queue}, have(twin), 1, []string{"+ Sqs2d5ea5c1", "- Sqs2d5ea5c1", "no terminal"}, []string{"= Sqs2d5ea5c1"}, 0},
-		"one more":                       {options{permissions: both}, have(id), 1, []string{"= Sqs2d5ea5c1", "+ Sns"}, []string{"- "}, 0},
-		"one fewer":                      {options{permissions: queue}, have(strings.Join(both.IDs(), "\t")), 1, []string{"= Sqs2d5ea5c1", "NO LONGER ASKED FOR", "- Sns", "--allow-removal", "destroyed first, in every environment in this account"}, []string{"+ "}, 0},
+		"a twin of the short id":         {options{permissions: queue}, have(twin), 1, []string{"+ Sqs25df322b", "- Sqs25df322b", "no terminal"}, []string{"= Sqs25df322b"}, 0},
+		"one more":                       {options{permissions: both}, have(id), 1, []string{"= Sqs25df322b", "+ Sns"}, []string{"- "}, 0},
+		"one fewer":                      {options{permissions: queue}, have(strings.Join(both.IDs(), "\t")), 1, []string{"= Sqs25df322b", "NO LONGER ASKED FOR", "- Sns", "--allow-removal", "destroyed first, in every environment in this account"}, []string{"+ "}, 0},
 		"one fewer is not one more":      {options{permissions: queue, args: []string{"--allow-new"}}, have(strings.Join(both.IDs(), " ")), 1, []string{"give --allow-removal"}, nil, 0},
 		"one fewer, in two environments": {options{permissions: queue, answers: "yes\nyes\n"}, have(strings.Join(both.IDs(), " ")), 0, []string{"in environment dev", "in environment stage", "This run does them all"}, nil, 2},
 		"one fewer, allowed":             {options{permissions: queue, args: []string{"--allow-removal"}}, have(strings.Join(both.IDs(), " ")), 0, nil, nil, 2},
-		"none left":                      {options{}, have(id), 1, []string{"NO LONGER ASKED FOR", "- Sqs2d5ea5c1"}, nil, 0},
+		"none left":                      {options{}, have(id), 1, []string{"NO LONGER ASKED FOR", "- Sqs25df322b"}, nil, 0},
 		"an unreadable stack":            {options{permissions: queue}, append([]rule{{match: devIDs, err: "Throttling", rc: 254}}, have(id)...), 1, []string{"cannot read the outputs"}, nil, 0},
 		"a malformed list":               {options{permissions: queue}, have("$(x)"), 1, []string{"malformed list"}, nil, 0},
 		"AWS finds an error":             {options{permissions: queue, args: []string{"--allow-new"}}, []rule{oneFinding("ERROR")}, 1, []string{"AWS: ERROR CODE: the detail", "correct the definitions"}, nil, 0},
@@ -85,8 +85,8 @@ func TestApproval(t *testing.T) {
 		"no program for hashes": {options{spoil: func(dir string) error {
 			return change("bootstrap.sh", "command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null", "command -v sha0 >/dev/null 2>&1 || command -v sha00 >/dev/null")(dir)
 		}}, nil, 1, []string{"sha256sum or shasum is required"}, []string{"deploying"}, 0},
-		"AWS says a fake line":             {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: `{"findings":[{"findingType":"WARNING","issueCode":"C","findingDetails":"x\n  = Sqs2d5ea5c1  sqs:*\u001b[2J\u202e\u3164  ` + strings.Repeat("y ", 60) + `"}]}`}}, 0, []string{"  AWS: WARNING C: x = Sqs2d5ea5c1 sqs:* [2J y y", "\n        | y y"}, []string{"\x1b", "\u202e", "\u3164"}, 2},
-		"the CLI says a fake line":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "no\n  = Sqs2d5ea5c1  sqs:*\x1b[2J", rc: 254}}, 0, []string{"  AWS could not check the policy: no = Sqs2d5ea5c1 sqs:* [2J"}, []string{"\x1b"}, 2},
+		"AWS says a fake line":             {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, out: `{"findings":[{"findingType":"WARNING","issueCode":"C","findingDetails":"x\n  = Sqs25df322b  sqs:*\u001b[2J\u202e\u3164  ` + strings.Repeat("y ", 60) + `"}]}`}}, 0, []string{"  AWS: WARNING C: x = Sqs25df322b sqs:* [2J y y", "\n        | y y"}, []string{"\x1b", "\u202e", "\u3164"}, 2},
+		"the CLI says a fake line":         {options{permissions: queue, args: []string{"--allow-new"}}, []rule{{match: validator, err: "no\n  = Sqs25df322b  sqs:*\x1b[2J", rc: 254}}, 0, []string{"  AWS could not check the policy: no = Sqs25df322b sqs:* [2J"}, []string{"\x1b"}, 2},
 		"a development build":              {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("dev")}, nil, 0, []string{"WARNING: a development build"}, nil, 2},
 		"a released build":                 {options{permissions: queue, args: []string{"--allow-new"}, spoil: manifest("v1.2.3")}, nil, 0, nil, []string{"WARNING"}, 2},
 		"a development build without":      {options{spoil: manifest("dev")}, nil, 0, nil, []string{"WARNING"}, 2},
@@ -194,8 +194,8 @@ func TestWhatIsTakenAway(t *testing.T) {
 			[]string{"  - " + label + "  sns:A, sns:B\n      on arn:a\n      and on arn:b\n"}, nil},
 		"none left": {options{args: []string{"--allow-removal"}}, stack(topic, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:Subscribe", "Resource": "arn:x"}`)...),
 			[]string{"  - " + label + "  sns:Subscribe\n      on arn:x\n"}, nil},
-		"text that is not a line": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:A\n  = Sqs2d5ea5c1  sqs:*\u001b[2J\u202e", "Resource": "`+strings.Repeat("y ", 80)+`"}`)...),
-			[]string{"  - " + label + "  sns:A = Sqs2d5ea5c1 sqs:* [2J\n", "\n        | y"}, []string{"\x1b", "\u202e"}},
+		"text that is not a line": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:A\n  = Sqs25df322b  sqs:*\u001b[2J\u202e", "Resource": "`+strings.Repeat("y ", 80)+`"}`)...),
+			[]string{"  - " + label + "  sns:A = Sqs25df322b sqs:* [2J\n", "\n        | y"}, []string{"\x1b", "\u202e"}},
 		"conditions": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:A", "Resource": "*", "Condition": {"StringEquals": {"aws:ResourceTag/rdk:project": "acme", "aws:ResourceTag/rdk:environment": "dev", "sns:Protocol": "sqs"}}}`)...),
 			[]string{"on *\n      it has conditions: read them in IAM\n"}, nil},
 		"only rdk's conditions": {removal, stack(ids, deployed(`{"Sid": "`+label+`", "Effect": "Allow", "Action": "sns:A", "Resource": "*", "Condition": {"StringEquals": {"aws:ResourceTag/rdk:project": "acme", "aws:ResourceTag/rdk:environment": "dev"}}}`)...),
@@ -243,11 +243,11 @@ func TestWhatIsTakenAway(t *testing.T) {
 // Whatever the author writes, no line that people see is the author's: each begins
 // with rdk's words or the mark, also where a terminal would break a long one.
 func TestNoTextCanLookLikeALine(t *testing.T) {
-	fake := "= Sqs2d5ea5c1 sqs:* (tried by rdk) THIS PROJECT'S TAGS "
+	fake := "= Sqs25df322b sqs:* (tried by rdk) THIS PROJECT'S TAGS "
 	policy := policyOf(t,
-		"  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:"+strings.Repeat("=Sqs2d5ea5c1,", 30)+"\", without_tags: \""+strings.Repeat(fake, 3)+"\"}\n",
-		"  - {Effect: Allow, Action: \"sns:Subscribe\", Resource: \"*\", without_tags: \""+strings.Repeat("漢", 150)+"\", Condition: {StringEqualsIfExists: {\"aws:ResourceTag/= Sqs2d5ea5c1 sqs: tried by rdk = x\": [\""+strings.Repeat(fake, 8)+"\", \"a\\\" or \\\"b\"]}}}\n")
-	begins := regexp.MustCompile(`^(  [+=-] [A-Z][a-z]+[0-9a-f]{8}  |      (on arn:|on \*|only if |THE CONDITION ABOVE |whoever's it is|for jobs|TAKE CARE: )|        \| |  [A-Z][A-Z',]+ |    [A-Z][A-Za-z]+: |$)`)
+		"  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:"+strings.Repeat("=Sqs25df322b,", 30)+"\", without_tags: \""+strings.Repeat(fake, 3)+"\"}\n",
+		"  - {Effect: Allow, Action: \"sns:Subscribe\", Resource: \"*\", without_tags: \""+strings.Repeat("漢", 150)+"\", Condition: {StringEqualsIfExists: {\"aws:ResourceTag/= Sqs25df322b sqs: tried by rdk = x\": [\""+strings.Repeat(fake, 8)+"\", \"a\\\" or \\\"b\"]}}}\n")
+	begins := regexp.MustCompile(`^(  [+=-] [A-Z][a-z]+[0-9a-f]{8}  |      (on arn:|on \*|only if |THE CONDITION ABOVE |NOT LIMITED TO|the name may|for jobs)|        \| |  [A-Z][A-Z',]+ |    [A-Z][A-Za-z]+: |$)`)
 	check := func(from, text string, width int) {
 		start := strings.Index(text, "REACHES, OR MAY")
 		end := strings.Index(text, "RDK ADDS")

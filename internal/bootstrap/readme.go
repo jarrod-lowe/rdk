@@ -297,10 +297,11 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	}
 	w("  - change and delete those that already carry both tags and, for roles, the\n")
 	w("    boundary;\n")
-	w("  - pass such roles to Lambda, and to nothing else.\n\n")
 	if len(spec.Permissions.Grants) == 0 {
+		w("  - pass such roles to Lambda, and to nothing else.\n\n")
 		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
 	} else {
+		w("  - pass such roles to any AWS service.\n\n")
 		w("  It can also do what the definitions ask for, listed under \"What this repository's\n")
 		w("  own Terraform may do\", and every other service is refused. Even so, it cannot change\n")
 	}
@@ -331,7 +332,11 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  other projects' state, and settings such as Lambda environment variables. A\n")
 	w("  secret kept in any of those can be read, and then used.\n")
 	w("- A role that someone else puts in the environment's path, with a name that fits\n")
-	w("  and without the boundary, can be passed to a Lambda function. Put nothing else there.\n")
+	if len(spec.Permissions.Grants) == 0 {
+		w("  and without the boundary, can be passed to a Lambda function. Put nothing else there.\n")
+	} else {
+		w("  and without the boundary, can be passed to any AWS service. Put nothing else there.\n")
+	}
 	w("- The boundary does not limit what a resource's own policy grants directly to a\n")
 	w("  session of a role.\n")
 	w("- S3 ignores a bucket's tags while access control by tag is off, so names decide.\n")

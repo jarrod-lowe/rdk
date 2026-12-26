@@ -97,6 +97,12 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	delete(out, "BaseSha256")
 	delete(out, "Permissions1")
 	out["TemplateSha256"] = was["Outputs"].(map[string]any)["TemplateSha256"]
+	// And one thing more: it may pass the environment's roles to any service.
+	for _, s := range at(t, was, "Resources.ApplyRole.Properties.Policies.0.PolicyDocument.Statement").([]any) {
+		if s := s.(map[string]any); s["Sid"] == "PassOwnRoles" {
+			delete(s, "Condition")
+		}
+	}
 	a, _ := json.Marshal(was)
 	b, _ := json.Marshal(now)
 	if string(a) != string(b) {
@@ -176,11 +182,15 @@ func TestWhatPermissionsAllow(t *testing.T) {
 		}},
 		{wideSSM, []policyCase{
 			{"a parameter of its own", true, "ssm:PutParameter", "arn:aws:ssm:us-east-1:111111111111:parameter/x", own},
-			{"run a command from its own window", false, "ssm:RegisterTaskWithMaintenanceWindow ssm:UpdateMaintenanceWindowTask", "arn:aws:ssm:us-east-1:111111111111:maintenancewindow/mw-1", own},
-			{"run a command", false, "ssm:SendCommand ssm:StartSession ssm:CreateAssociation ssm:StartAutomationExecution", "arn:aws:ssm:us-east-1:111111111111:x/y", own},
+			{"another project's", false, "ssm:PutParameter", "arn:aws:ssm:us-east-1:111111111111:parameter/x", other},
 		}},
-		{"  - {Effect: Allow, Action: \"ecs:*\", Resource: \"*\"}\n", []policyCase{
-			{"run on any cluster", false, "ecs:RunTask ecs:StartTask ecs:CreateService", "arn:aws:ecs:us-east-1:111111111111:task-definition/acme-dev-x:1", own},
+		// With every service that rdk takes, whatever it is, rdk's own things stay as they are.
+		{"  - {Effect: Allow, Action: [\"s3:*\", \"lambda:*\", \"sqs:*\", \"iam:CreateServiceLinkedRole\", \"iam:AddRoleToInstanceProfile\"], Resource: \"*\", without_tags: A reason that is long enough}\n", []policyCase{
+			{"another project's function and bucket", true, "lambda:UpdateFunctionCode s3:PutObject", "arn:aws:s3:::other", other},
+			{"the state bucket's settings", false, "s3:PutBucketPolicy s3:DeleteBucket s3:PutBucketVersioning", stateARN, none},
+			{"receiving", false, "sqs:ReceiveMessage", sqs + "x", none},
+			{"take the project's tags off", false, "s3:TagResource", "arn:aws:s3:::other", keys{"aws:RequestTag/rdk:project": {"acme-dev"}, "aws:TagKeys": {"rdk:project"}}},
+			{"a role outside the path", false, "iam:PassRole iam:CreateRole iam:AttachRolePolicy", "arn:aws:iam::111111111111:role/admin", none},
 		}},
 	} {
 		policy := policyOf(t, c.statements)
@@ -223,19 +233,19 @@ func TestTheApprovalsText(t *testing.T) {
 	}
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
-		"PAST THIS PROJECT | Apigatewaya2e676fd | adds a stage to any HTTP API in this account, another project's included | for jobs: \"The API needs its own throttling\"",
-		"PAST THIS PROJECT | Kms", "kms:*   (NOT tried by rdk) | TAKE CARE: kms:CreateGrant can let any role or account use a key | TAKE CARE: kms:PutKeyPolicy can let any role or account use a key, or manage it | on * | may reach past this project: it is held by tags alone",
-		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\" | whoever's it is: this project's tags are not required | for jobs (Subscribe): \"Another team owns the topic\"",
-		"THIS PROJECT'S TAGS | Apigatewayc7a8c175 | apigateway:*   (tried by rdk)",
-		"THIS PROJECT'S TAGS AND NAMES | Sqs2d5ea5c1 | sqs:*   (tried by rdk) | on arn:aws:sqs:*:*:${prefix}-* | for jobs",
-		"| on arn:aws:ssm:*:*:parameter/${prefix}-* | may reach past this project: it is held by tags alone, which rdk has not tried for this. The name may be no limit after a * for the region or account",
+		"PAST THIS PROJECT | Apigateway228e8490 | apigateway:POST   (NOT tried by rdk) | on arn:aws:apigateway:*::/apis/*/stages | lets a stage be added to any HTTP API in this account, another project's included | " + notLimited + " | for jobs: \"The API needs its own throttling\"",
+		"PAST THIS PROJECT | Kms", "kms:*   (NOT tried by rdk) | on * | may reach past this project: it is held by tags alone, which rdk has not tried for this | " + aboutCode + " | for jobs",
+		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\" | " + notLimited + " | for jobs (Subscribe): \"Another team owns the topic\"",
+		"THIS PROJECT'S TAGS | Apigatewaybfd7ccb2 | apigateway:*   (tried by rdk)",
+		"THIS PROJECT'S TAGS AND NAMES | Sqs25df322b | sqs:*   (tried by rdk) | on arn:aws:sqs:*:*:${prefix}-* | for jobs",
+		"| on arn:aws:ssm:*:*:parameter/${prefix}-* | may reach past this project: it is held by tags alone, which rdk has not tried for this | the name may be no limit after a * for the region or account",
 		"THIS PROJECT'S TAGS AND NAMES | Sqs",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
 	}
-	if added := strings.Join(doc.Added, "\n"); !strings.Contains(added, "ApiTags: ") || !strings.Contains(added, "KeepPermissions: ") || !strings.Contains(added, "NoCode: ") || !strings.Contains(added, "ssm:SendCommand") {
+	if added := strings.Join(doc.Added, "\n"); !strings.Contains(added, "ApiTags: ") || !strings.Contains(added, "KeepPermissions: ") || !strings.Contains(added, "PassOwnRoles: ") {
 		t.Errorf("what rdk adds is %s", added)
 	}
 }
@@ -294,7 +304,7 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 	}
 	spec := withPermissions(t, queueGrant, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"*\", without_tags: \"``` <b>x</b> [y](z) ```\"}\n")
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Sns", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs2d5ea5c1"`, "KeepPermissions: "} {
+	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Sns", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs25df322b"`, "KeepPermissions: "} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q", want)
 		}
@@ -324,5 +334,41 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 	}
 	if fences%2 != 0 {
 		t.Error("a reason closes a fence")
+	}
+}
+
+// A module may give the environment's own roles to any service, and only where something
+// has been approved: then an apply waits for the roles with it. No other role, ever.
+func TestWhoMayPassRoles(t *testing.T) {
+	to := func(service string) keys { return keys{"iam:PassedToService": {service + ".amazonaws.com"}} }
+	for name, c := range map[string]struct {
+		policy perm.Policy
+		any    bool
+	}{
+		"nothing asked":   {perm.Policy{}, false},
+		"only access":     {withAccess(t, perm.Policy{}, publish), false},
+		"with permission": {policyOf(t, queueGrant), true},
+	} {
+		text, err := RolesTemplate(c.policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(text), "iam:PassedToService") == c.any {
+			t.Errorf("%s: the condition is there: %v", name, !c.any)
+		}
+		statements := roleStatements(t, parseYAML(t, string(text)), "ApplyRole", byDefault(t, "acme", "dev"))
+		for _, pc := range []policyCase{
+			{"to Lambda", true, "iam:PassRole", ownRole + "acme-dev-api", to("lambda")},
+			{"to another service", c.any, "iam:PassRole", ownRole + "acme-dev-api", to("scheduler")},
+			{"another environment's", false, "iam:PassRole", strings.Replace(ownRole, "/dev/", "/prod/", 1) + "acme-prod-api", to("scheduler")},
+			{"someone else's", false, "iam:PassRole", "arn:aws:iam::111111111111:role/admin", to("scheduler")},
+			{"its own", false, "iam:PassRole", "arn:aws:iam::111111111111:role/acme-dev-rdk-apply", to("scheduler")},
+		} {
+			for _, r := range pc.requests() {
+				if allow, deny := verdict(t, statements, r); (allow && !deny) != pc.allowed {
+					t.Errorf("%s, %s: allowed %v, denied %v", name, pc.name, allow, deny)
+				}
+			}
+		}
 	}
 }

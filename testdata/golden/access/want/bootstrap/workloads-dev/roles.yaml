@@ -234,9 +234,6 @@ Resources:
                 Effect: Allow
                 Action: iam:PassRole
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    iam:PassedToService: lambda.amazonaws.com
               # Terraform's state and its lock.
               - Sid: State
                 Effect: Allow
@@ -361,7 +358,7 @@ Resources:
         Version: "2012-10-17"
         Statement:
           # jobs
-          - Sid: "Sqs2d5ea5c1"
+          - Sid: "Sqs25df322b"
             Effect: "Allow"
             Action: "sqs:*"
             Resource: !Sub "arn:aws:sqs:*:*:${Project}-${Environment}-*"
@@ -481,9 +478,9 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "c6517691c2302faa19625615eab19101c9e2d5c37d49b37e943146f07ee6499d"
-  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 3137b4c2bf1013478ec5e7a26567bbdf31b4c1a6e9d2fe98f03b68bb502af914
-  # What the statements of Permissions ask for, with a stage opened if one is,
+    Value: "6e2d1a1b9a9ded4eb490c6f4c6f30f5eb959cb82366ccb929b4c1404c538311f"
+  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 1e07d478b97de4093918e62522c8ed0b416da352da9d4b4efd1526697aa5ec74
+  # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
@@ -491,4 +488,4 @@ Outputs:
   BaseSha256:
     Value: "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
   Permissions1:
-    Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c
+    Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

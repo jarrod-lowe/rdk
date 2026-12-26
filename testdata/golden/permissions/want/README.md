@@ -408,9 +408,10 @@ For another service, such as SQS or EventBridge, the module's definition asks, i
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an
 administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
 then the apply stops before it changes anything. Do not add and remove permissions in the
-same pull request: add first, then remove, as the bootstrap README says. Some things cannot be asked for, or
-do not work yet if they are, such as Lambda layers, IAM policies that are not part of a role, and
-starting ECS tasks. A deployment that needs what was not asked for fails part way, and
+same pull request: add first, then remove, as the bootstrap README says. What the project's
+tags cannot hold needs `without_tags` and a reason. IAM policies that are not part of a role,
+other roles and CloudFormation cannot be asked for. Once anything is approved, a module can give
+such a role to any service. A deployment that needs what was not asked for fails part way, and
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,

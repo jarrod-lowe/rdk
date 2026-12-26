@@ -64,6 +64,10 @@ const (
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
 	// afterBoundary is what follows the boundary's last statement.
 	afterBoundary = "\n\nOutputs:\n"
+	// onlyToLambda goes from PassOwnRoles when there are permissions: whichever service a
+	// module gives a role to, making the thing that uses it takes a statement that an
+	// administrator approved. The role has the boundary as before.
+	onlyToLambda = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: lambda.amazonaws.com\n"
 )
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
@@ -92,7 +96,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		return rolesTemplate, nil
 	}
 	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary} {
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
 		}
@@ -103,6 +107,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 			return nil, err
 		}
 		text = strings.Replace(text, beforeBoundary, own+beforeBoundary, 1)
+		text = strings.Replace(text, onlyToLambda, "", 1)
 		text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
 	}
 	if !policy.Access.Empty() {
@@ -125,7 +130,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		return nil, err
 	}
 	text += "  # " + listHashComment + hashOf(list) + "\n"
-	what := "the statements of " + perm.PolicyName + " ask for, with a stage opened if one is"
+	what := "the statements of " + perm.PolicyName + " ask for"
 	switch {
 	case len(policy.Grants) == 0:
 		what = "the statements that begin with Access give, in the boundary"
@@ -173,14 +178,6 @@ func permissionsPolicy(policy perm.Policy) (string, error) {
 			return "", err
 		}
 		b.WriteString(text)
-	}
-	for _, g := range policy.Grants {
-		if g.Opens != "" {
-			b.WriteString("          # Stages of any " + g.Opens + " are open, so the statement that would deny them is not here.\n")
-			for _, a := range g.Askers {
-				b.WriteString("          # " + asker(a) + "\n")
-			}
-		}
 	}
 	return b.String(), nil
 }
@@ -244,7 +241,7 @@ var groups = []string{
 // accessGroup is the last of them, which is not about the deploy role.
 const accessGroup = 4
 
-const aboutAccess = "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use."
+const aboutAccess = "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use. " + aboutCode + " " + aboutTags
 
 func groupOf(g perm.Grant) int {
 	switch {
@@ -290,13 +287,10 @@ func deployRole(doc *permissionsDoc, policy perm.Policy) error {
 	statements := policy.Statements()
 	for _, s := range statements {
 		if s.Grant == nil {
-			line := s.Sid + ": " + s.Why
-			if s.Sid == "NoCode" {
-				line += " Denied: " + strings.Join(s.Actions, ", ")
-			}
-			doc.Added = append(doc.Added, line)
+			doc.Added = append(doc.Added, s.Sid+": "+s.Why)
 		}
 	}
+	doc.Added = append(doc.Added, "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.")
 	text, err := perm.Document(statements, func(s string) string { return s })
 	if err != nil {
 		return err
@@ -315,34 +309,24 @@ func deployRole(doc *permissionsDoc, policy perm.Policy) error {
 // actions and ARNs, which have no spaces.
 func grantLines(g perm.Grant) []string {
 	s := g.Statement
-	var lines []string
-	if g.Opens != "" {
-		lines = append(lines, "adds a stage to "+g.OpensOn)
-	} else {
-		lines = append(lines, actionsLine(g))
-		for _, w := range s.Widens() {
-			lines = append(lines, "TAKE CARE: "+w)
+	lines := []string{actionsLine(g)}
+	for i, r := range s.Resources {
+		on := "on "
+		if i > 0 {
+			on = "and on "
 		}
-		for i, r := range s.Resources {
-			on := "on "
-			if i > 0 {
-				on = "and on "
-			}
-			lines = append(lines, on+r)
-		}
-		lines = append(lines, conditionLines(s)...)
-		switch {
-		case g.Limit == perm.Tags && !g.Tried && s.LooseNames():
-			lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this. The name may be no limit after a * for the region or account")
-		case g.Limit == perm.Unlimited && s.LooseNames():
-			lines = append(lines, "whoever's it is: this project's tags are not required, and the name may be no limit after a * for the region or account")
-		case g.Limit == perm.Tags && !g.Tried:
-			lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this")
-		case g.Limit == perm.Names:
-			lines = append(lines, "whether or not it has this project's tags; another project's names can fit too, if its own name begins with these")
-		case g.Limit == perm.Unlimited:
-			lines = append(lines, "whoever's it is: this project's tags are not required")
-		}
+		lines = append(lines, on+r)
+	}
+	lines = append(lines, conditionLines(s)...)
+	for _, on := range g.Opens {
+		lines = append(lines, "lets a stage be added to "+on)
+	}
+	if g.Limit == perm.Tags && !g.Tried {
+		lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this")
+	}
+	lines = append(lines, limitLines(g)...)
+	if !g.Tried && g.Limit != perm.Unlimited {
+		lines = append(lines, aboutCode)
 	}
 	for _, a := range g.Askers {
 		line := "for " + a.Definition
@@ -353,6 +337,28 @@ func grantLines(g perm.Grant) []string {
 			line += ": " + strconv.Quote(a.Reason)
 		}
 		lines = append(lines, line)
+	}
+	return lines
+}
+
+// The one warning. rdk has no list of the actions it is true of: no list could be complete.
+const (
+	aboutCode  = "If it can run or change code, or gives credentials, that code can act as another role, which nothing here limits."
+	aboutTags  = "If it can set tags, it can put this project's tags on what is not its own, and then lines that say \"this project's tags\" reach that too."
+	notLimited = "NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other projects' things in this account included. " + aboutCode + " " + aboutTags
+)
+
+// limitLines says what does not hold a statement.
+func limitLines(g perm.Grant) []string {
+	var lines []string
+	if g.Limit == perm.Unlimited {
+		lines = append(lines, notLimited)
+	}
+	if g.Limit == perm.Names {
+		lines = append(lines, "whether or not it has this project's tags; another project's names can fit too, if its own name begins with these")
+	}
+	if g.Statement.LooseNames() && (g.Limit == perm.Tags && !g.Tried || g.Limit == perm.Unlimited) {
+		lines = append(lines, "the name may be no limit after a * for the region or account")
 	}
 	return lines
 }
@@ -386,9 +392,6 @@ func conditionLines(s perm.Statement) []string {
 func accessLines(g perm.Grant) []string {
 	s := g.Statement
 	lines := []string{actionsLine(g)}
-	for _, w := range s.Words() {
-		lines = append(lines, "TAKE CARE: "+w)
-	}
 	const tags = "this project's and environment's tags"
 	if !s.Untagged && slices.Equal(s.Resources, []string{"*"}) {
 		lines = append(lines, "on anything with "+tags)
@@ -403,11 +406,8 @@ func accessLines(g perm.Grant) []string {
 		}
 	}
 	lines = append(lines, conditionLines(s)...)
-	switch {
-	case s.Untagged && g.Limit == perm.Names:
-		lines = append(lines, "whether or not it has this project's tags; another project's names can fit too, if its own name begins with these")
-	case s.Untagged:
-		lines = append(lines, "whoever's it is: this project's tags are not required")
+	if s.Untagged {
+		lines = append(lines, limitLines(g)...)
 	}
 	for _, a := range g.Askers {
 		who := a.Definition + ", " + a.Profile

@@ -220,7 +220,7 @@ would need them all.
 ## Raw Terraform's permissions: what is left
 
 `permissions` (DD-23) leaves these out. None is needed for queues, schedules or HTTP APIs. ECS, VPCs, layers and the
-rest are not planned here: one general rule in the raw Terraform spec lets an author ask, and support for a service
+rest are not planned here: an author may ask for anything with a reason, and support for a service
 comes as a kind. Another Terraform provider in a module (`archive`, `random`) is not planned either.
 
 - **More than 6,144 characters.** A second policy would hold more.
@@ -231,7 +231,7 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 - **What the plan role may read** cannot be widened.
 - **Adding and removing in one pull request** cannot be deployed; it takes two. `bootstrap.sh` could keep the old
   statements while it adds the new ones. It would have to write a template that no commit has, with the denials that the old
-  statements needed (`NoCode`, stages), and the checks would have to know that state.
+  statements needed (stages, mappings), and the checks would have to know that state.
 - **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
   refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
 - **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.

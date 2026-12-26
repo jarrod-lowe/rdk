@@ -36,11 +36,9 @@ type Grant struct {
 	Askers    []Asker
 	Limit     Limit
 	Tried     bool // the limit was tested in AWS, for this service and sort of resource
-	// Opens is the sort of API whose stages it opens, or "". Such a statement is
-	// not in the policy: it takes a denial out of it.
-	Opens string
-	// OpensOn says on whose APIs it lets a stage be made, for the approver.
-	OpensOn string
+	// Opens says on whose APIs it lets a tagged stage be made: it takes a denial out of
+	// the policy.
+	Opens []string
 }
 
 // digest is the length of a SHA-256 in an id, and shown what people see of it.
@@ -62,9 +60,6 @@ func (g Grant) Reaches() bool { return g.Limit == Unlimited || g.Limit == Tags &
 
 // tried says whether the statement's limit was tested in AWS.
 func (s Statement) tried() bool {
-	if _, ok := s.opens(); ok {
-		return true
-	}
 	return !s.Untagged && !slices.ContainsFunc(s.Resources, func(r string) bool {
 		if r == "*" {
 			return true
@@ -115,7 +110,7 @@ func Build(declared []Declared) (Policy, error) {
 	j := joiner{}
 	for _, d := range declared {
 		for _, s := range d.Statements {
-			id, err := s.id()
+			id, err := s.id(idForm)
 			if err != nil {
 				return Policy{}, err
 			}
@@ -140,8 +135,8 @@ func (j joiner) add(id string, s Statement, by Asker) error {
 			}
 		}
 		g = &Grant{ID: id, Statement: s.bare(), Limit: s.Limit(), Tried: s.tried()}
-		if f, ok := s.opens(); ok {
-			g.Opens, g.OpensOn = f.name, f.open
+		for _, f := range s.opens() {
+			g.Opens = append(g.Opens, f.open)
 		}
 		j[id] = g
 	} else if s.before(g.Statement) {
@@ -181,14 +176,16 @@ func (s Statement) before(o Statement) bool {
 
 // idForm is raised only if statements with the older form's ids would no longer
 // work, as bootstrap.RolesVersion is for the template: every repository with
-// permissions would then have to be bootstrapped again. It would change every id of
-// `access` too, and block the projects that have it: bootstrap.sh would find every
-// deployed role still using an old id, and stop.
-const idForm = 1
+// permissions would then have to be bootstrapped again. It was raised to 2 when rdk
+// stopped denying what a wildcard allows, as an older approval was of less.
+//
+// accessForm is the same for `access`. To raise it would block the projects that have it:
+// bootstrap.sh would find every deployed role still using an old id, and stop.
+const idForm, accessForm = 2, 1
 
 // form is what a statement asks for, in one way of writing it: lists sorted, and
 // without the letter case that IAM ignores.
-func (s Statement) form() (string, error) {
+func (s Statement) form(version int) (string, error) {
 	var actions []string
 	for _, a := range s.Actions {
 		actions = append(actions, strings.ToLower(a))
@@ -205,12 +202,12 @@ func (s Statement) form() (string, error) {
 	if s.Untagged {
 		held = "any"
 	}
-	text, err := plainJSON([]any{idForm, sortedSet(actions), sortedSet(s.Resources), conditions, held})
+	text, err := plainJSON([]any{version, sortedSet(actions), sortedSet(s.Resources), conditions, held})
 	return string(text), err
 }
 
-func (s Statement) id() (string, error) {
-	form, err := s.form()
+func (s Statement) id(version int) (string, error) {
+	form, err := s.form(version)
 	if err != nil {
 		return "", err
 	}
@@ -241,13 +238,12 @@ func (p Policy) Statements() []Out {
 	var out []Out
 	opened, needsDenial := map[string]bool{}, map[string]bool{}
 	changesAPI := false
-	var code, all []string
+	var all []string
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		s := g.Statement
-		if g.Opens != "" {
-			opened[g.Opens] = true
-			continue
+		for _, f := range s.opens() {
+			opened[f.name] = true
 		}
 		cond := s.Condition
 		if !s.Untagged {
@@ -256,7 +252,6 @@ func (p Policy) Statements() []Out {
 		out = append(out, Out{Sid: Short(g.ID), Actions: s.Actions, Resources: s.Resources, Condition: cond, Grant: g})
 		all = append(all, s.Actions...)
 		for _, a := range s.Actions {
-			code = append(code, startedBy(a)...)
 			for _, change := range tagMethods {
 				changesAPI = changesAPI || canMatch(a, change)
 			}
@@ -279,10 +274,6 @@ func (p Policy) Statements() []Out {
 		}
 	}
 	out = append(out, mappingDenial(all)...)
-	if len(code) > 0 {
-		out = append(out, Out{Sid: "NoCode", Deny: true, Actions: sortedSet(code), Resources: []string{"*"},
-			Why: "Nothing may start code under another role or get its credentials, though an action above with a * includes that."})
-	}
 	return append(out, Out{Sid: "KeepPermissions", Deny: true, NotAction: []string{"iam:Get*", "iam:List*"}, Resources: []string{"arn:" + phPartition + ":iam::" + phAccount + ":policy/" + phStack + "-" + PolicyName + "-*"},
 		Why: "The apply role may read this policy and never change it."})
 }
