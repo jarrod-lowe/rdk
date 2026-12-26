@@ -13,17 +13,17 @@ directory `rdk-managed/` is rdk's, and is written again at every apply. The code
 
 ## Install
 
-You need Go and git. There is no numbered release yet, so install the newest commit:
+You need Go and git. Install the newest release:
 
 ```sh
-go install github.com/jarrod-lowe/rdk@main
+go install github.com/jarrod-lowe/rdk@latest
 rdk version
 ```
 
 If `rdk` is not found, add Go's directory of programs to your `PATH`:
 `export PATH="$PATH:$(go env GOPATH)/bin"`.
 
-`rdk version` prints the exact version, such as `v0.0.0-<time>-<commit>`. Everyone who
+`rdk version` prints the exact version, such as `v0.1.0`. Everyone who
 works on a project should use the same one: `go install github.com/jarrod-lowe/rdk@<version>`.
 `rdk-managed/manifest.json` records it, and the pipeline installs that one to check
 that the committed files are what it generates. A build from a checkout calls itself
