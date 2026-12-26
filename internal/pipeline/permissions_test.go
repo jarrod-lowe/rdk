@@ -112,6 +112,26 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 	}
 }
 
+// Nothing is made with what goes from the boundary. A role may still need it.
+func TestBootstrapCheckOfAccessThatIsLeft(t *testing.T) {
+	entry := " AccessSns" + strings.Repeat("d", 64)
+	const role, made = "if a role still needs what goes from the boundary, AWS refuses its calls and nothing would report it", "must be destroyed first"
+	for extra, want := range map[string][2]bool{entry: {true, false}, entry + " " + idC: {true, true}, " " + idC: {false, true}, " Accessanalyzer" + strings.Repeat("d", 64): {false, true}} {
+		s := permitted(t, nil, 0)
+		s.setStack(permittedStack(t, []string{idA + " " + idB + extra}, ""))
+		none := checkBootstrap(t, nil) // whose definitions ask for nothing
+		none.setStack(permittedStack(t, []string{strings.TrimSpace(extra)}, ""))
+		for name, s := range map[string]*sandbox{"some": s, "none": none} {
+			for _, job := range []string{"plan", "apply"} {
+				_, out := s.run("check-bootstrap.sh", "dev", job)
+				if !strings.Contains(out, "::notice::") || strings.Contains(out, role) != want[0] || strings.Contains(out, made) != want[1] {
+					t.Errorf("%s, %s, extra%s:\n%s", name, job, extra, out)
+				}
+			}
+		}
+	}
+}
+
 // A removal is merged before the roles are deployed again, so nothing may tell an
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {

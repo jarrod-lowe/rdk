@@ -230,7 +230,7 @@ func TestAccessThatIsUsedWhileTheQuestionIsOpen(t *testing.T) {
 	for name, c := range map[string]struct {
 		now  perm.Policy
 		says string
-	}{"it only removes": {news, "merge that and see it deployed"}, "it adds too": {withAccess(t, perm.Policy{}, publish, model), "beside the new one"}} {
+	}{"it only removes": {news, "merge this branch and see it deployed"}, "it adds too": {withAccess(t, perm.Policy{}, publish, model), "beside the new one"}} {
 		r := runWith(t, options{permissions: c.now, args: []string{"--allow-new", "--allow-removal"}}, later...)
 		if r.code == 0 || strings.Contains(r.calls, "deploy --region") || !strings.Contains(r.stdout, "fn-role has "+start) || !strings.Contains(r.stderr, c.says) {
 			t.Errorf("%s: exit %d:\n%s%s", name, r.code, r.stdout, r.stderr)
@@ -275,8 +275,9 @@ func TestTheRolesAreLookedAtBeforeTheQuestion(t *testing.T) {
 
 func TestWhatTheBoundaryLoses(t *testing.T) {
 	const startOne = "  - Effect: Allow\n    Action: \"states:StartExecution\"\n    Resource: \"${outputs.machine_arn}\"\n"
+	const email = "  - Effect: Allow\n    Action: \"ses:SendEmail\"\n    Resource: \"*\"\n    without_tags: \"An address has no tags\"\n    Condition: { StringEquals: { \"ses:FromAddress\": [a@example.com, b@example.com] } }\n"
 	const lost, may = "THE BOUNDARY WOULD NO LONGER ALLOW", "may still need it"
-	all, some := withAccess(t, perm.Policy{}, publish, startAny, startOne), withAccess(t, perm.Policy{}, publish, startOne)
+	all, some := withAccess(t, perm.Policy{}, publish, startAny, startOne, getAndPut, email), withAccess(t, perm.Policy{}, publish, startOne)
 	kept := ""
 	for _, g := range some.Access.Grants {
 		if g.Statement.Actions[0] == "states:StartExecution" {
@@ -290,6 +291,8 @@ func TestWhatTheBoundaryLoses(t *testing.T) {
 		quiet string
 	}{
 		"all of it goes":         {perm.Policy{}, nil, []string{lost, "- sns:Publish on *", "- states:Start* on *", "with the tags of this project and environment"}, ""},
+		"conditions":             {perm.Policy{}, nil, []string{"- ssm:PutParameter on *, with the tags of this project and environment\n      only if ArnLike \"lambda:SourceFunctionArn\" = \"arn:aws:lambda:ap-southeast-2:111111111111:function:acme-dev-*\"\n"}, "with conditions"},
+		"several values":         {perm.Policy{}, nil, []string{"- ses:SendEmail on *\n      only if StringEquals \"ses:FromAddress\" = \"a@example.com\" or \"b@example.com\"\n"}, "\"aws:ResourceTag"},
 		"an entry that stays":    {some, policyDoc(allows(kept, "states:StartExecution")), []string{lost, "- states:Start* on *", "No deployed role has a policy that may need it."}, may},
 		"the same, by hand":      {some, policyDoc(allows("Mine", "states:StartExecution")), []string{may, "fn-role: own"}, ""},
 		"a wider wildcard":       {some, policyDoc(allows("Mine", "states:*Execution")), []string{may, "fn-role: own"}, ""},
@@ -319,8 +322,10 @@ func TestWhatTheBoundaryLoses(t *testing.T) {
 func TestTheWayOutWhenAccessIsStillInUse(t *testing.T) {
 	old, changed := withAccess(t, perm.Policy{}, startAny), withAccess(t, perm.Policy{}, publish)
 	role := []obj{aRole("fn-role", devBoundary, policyDoc(allows(labelOf(t, old, "AccessStates"), "states:StartExecution")))}
-	const back, wait = "Put the old statement back beside the new one", "merge that and see it deployed"
+	const back, wait = "Put the old statement back beside the new one", "merge this branch and see it deployed"
 	const orphan = "an administrator must delete it"
+	// Merging the main branch helps a branch that is behind it, and no other.
+	const behind, own = "If this branch is behind the main branch, and only lacks what that has, merge the main branch into this one.", "If this branch removes or changes the statement, merging the main branch does not help: "
 	for name, c := range map[string]struct {
 		now       perm.Policy
 		says, not string
@@ -330,7 +335,7 @@ func TestTheWayOutWhenAccessIsStillInUse(t *testing.T) {
 		"a permission":    {policyOf(t, queueGrant), back, wait},
 	} {
 		r := runWith(t, options{permissions: c.now, args: []string{"--allow-new", "--allow-removal"}}, deployedWith(t, old.Access, role)...)
-		if r.code == 0 || !strings.Contains(r.stderr, c.says) || strings.Contains(r.stderr, c.not) || !strings.Contains(r.stderr, orphan) || strings.Contains(r.calls, "deploy --region") {
+		if r.code == 0 || !strings.Contains(r.stderr, c.says) || strings.Contains(r.stderr, c.not) || !strings.Contains(r.stderr, orphan) || !strings.Contains(r.stderr, behind+" "+own) || strings.Contains(r.calls, "deploy --region") {
 			t.Errorf("%s: exit %d:\n%s", name, r.code, r.stderr)
 		}
 	}
