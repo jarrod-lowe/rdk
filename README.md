@@ -97,7 +97,10 @@ so. They are in the text of the release on GitHub.
 
 ## Licence
 
-Copyright 2026 Jarrod Lowe. rdk is under the Apache License 2.0; see [LICENSE](LICENSE).
+Copyright 2026 Jarrod Lowe. rdk itself is under the Apache License 2.0; see
+[LICENSE](LICENSE).
 
-The files that rdk writes into your repository are yours. You may use, change and share
-them without any of the licence's conditions.
+**That licence does not extend to your project.** Using rdk places no conditions on your
+repository: license it however you like, or not at all. That includes the files that rdk
+writes into it, which you may use, change and share freely, with no need to credit rdk or
+to include its licence.

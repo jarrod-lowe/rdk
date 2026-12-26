@@ -298,3 +298,21 @@ does not do well, all found in review and none urgent:
   new Terraform over a state of the old, as other tests do for permissions.
 - **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
   version that made the files.
+
+## What a first real project, jmail, would need
+
+Found on 27 December 2026 by reading its design, which is not settled. Nothing here is to be
+designed until it is. These hold whichever design it chooses:
+
+- **The plan role reads everything in the account**, production included, and any branch in the
+  repository can use it before a merge. See "Narrow the GitHub deploy roles". Until then, an
+  account with private data should not be one that rdk deploys to.
+- **Account numbers are committed**, which a public repository may not want. See "Option D"
+  under "Deployment data".
+- **The ADOT layer is on every function**, with no switch in the definition.
+- **Kinds:** a queue with a dead letter queue and a trigger; for buckets, versioning, Object
+  Lock and lifecycle rules.
+
+These depend on its design: deploying a pull request to a test environment before it is merged
+(rdk only plans there), and sharing resources between repositories (connections stop at the
+repository's edge).
