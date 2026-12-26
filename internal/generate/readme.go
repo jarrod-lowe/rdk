@@ -447,6 +447,9 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 	if placeholderIn(resources, envs, names, naming.RegionPlaceholder) {
 		b.WriteString("\nA bucket name ending `-" + naming.AccountPlaceholder + "-" + naming.RegionPlaceholder + "-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.\n")
 	}
+	b.WriteString("\nThe project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses\n")
+	b.WriteString("to change it, or an environment's account, region or state prefix, after the first apply. If\n")
+	b.WriteString("nothing is deployed yet, run `rdk apply --allow-renames`.\n")
 	for _, r := range slices.Sorted(maps.Keys(resources)) {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
 		for _, e := range envs {

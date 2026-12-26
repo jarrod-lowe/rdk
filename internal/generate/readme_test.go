@@ -163,6 +163,10 @@ and each environment's region and reviewers, in its own file under
 
 A bucket name ending ` + "`-{account}-{region}-an`" + ` is reserved by S3 for that account and region: no other account can ever take it. It is the default; ` + "`account_local: false`" + ` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
 
+The project's name is in all of them, and AWS cannot rename anything. So ` + "`rdk apply`" + ` refuses
+to change it, or an environment's account, region or state prefix, after the first apply. If
+nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
+
 ### photos
 
 - dev
@@ -477,7 +481,7 @@ func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	rdkNames(&table, "dev")
 	got := withoutDeployments(t, readmeFor(t, defs, table))
 	// Only rdk's own names: no resource section but rdk's.
-	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
+	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "--allow-renames`.\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
 		t.Errorf("README:\n%s", got)
 	}
 	if !strings.Contains(got, "terraform workspace select -or-create \"$env\"") || strings.Contains(got, "No environment is defined") {

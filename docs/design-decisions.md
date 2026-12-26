@@ -1748,6 +1748,35 @@ project is not affected, and a new one is only if the API has the condition too.
 
 ---
 
+## DD-27 — Refusing to leave everything behind
+
+**Decision (the user's, 2026-12-27): names stay `<project>-<environment>-<resource>`.** There is no naming scheme to
+choose. The project's name can hold a company or a team, as in `acme-shop`.
+
+**Decision — `rdk apply` refuses a change that would leave behind everything that is deployed**, before it writes
+anything, unless it is given `--allow-renames`. Until now it renamed everything, and said nothing. The pipeline then
+stopped, as the roles had new names too, but its message told an administrator to bootstrap, which opened the way. That
+message now says when not to.
+
+- **What it notices.** The project's name (`project-renamed`), which is in every name and in the state's path; and an
+  environment's account number, region or state prefix (`environment-moved`), which name the state's bucket. In both
+  cases Terraform would start with an empty state.
+- **What it compares with** is the JSON that the last apply wrote for each deployment, in `rdk-managed/deployments/`.
+  Both causes are there, in v0.1.0's files too. It is read only to refuse, never to decide what to generate (rule 13).
+- **One flag for both**, as the question is the same: is anything deployed? rdk calls no AWS, so it has to ask.
+- **It is apart from `--allow-older`**, which is checked first. Neither implies the other.
+- **A file that cannot be read is a warning**, not an error, since a merge conflict there is ordinary and the next apply
+  repairs it.
+
+**What it does not notice.**
+
+- A renamed environment or resource. That is the same as removing one and adding another, which is ordinary. If the
+  project is renamed at the same time, that is still refused.
+- Anything about a deployment whose file was removed.
+- A change made while the last output is missing: deleted, or lost by an apply that was killed between its two renames.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1778,5 +1807,6 @@ project is not affected, and a new one is only if the API has the condition too.
 | — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over buckets whose tags do not count, account-wide reads |
 | — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand numbers and publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
+| — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

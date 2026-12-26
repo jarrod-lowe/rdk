@@ -243,7 +243,7 @@ func TestAssumeFailureMessage(t *testing.T) {
 	if code == 0 {
 		t.Error("assume-failed.sh succeeded")
 	}
-	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/workloads-prod/README.md")
+	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/workloads-prod/README.md. If it was deployed before, and the project's name or the account has changed since, do not bootstrap: undo that change")
 }
 
 func TestHooks(t *testing.T) {

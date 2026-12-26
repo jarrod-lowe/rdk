@@ -121,6 +121,10 @@ policy.
 
 A bucket name ending `-{account}-{region}-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
 
+The project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses
+to change it, or an environment's account, region or state prefix, after the first apply. If
+nothing is deployed yet, run `rdk apply --allow-renames`.
+
 ### photos
 
 - dev
