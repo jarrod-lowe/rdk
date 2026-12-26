@@ -1,20 +1,21 @@
 name: Release
 
 # Started by hand, in the Actions tab. docs/releases/README.md says how.
+#
+# The version is the series in docs/releases/SERIES and the number of this run. GitHub
+# counts the runs of a workflow by its file: if this one is renamed, the number starts
+# from 1 again, and the series has to be raised.
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: The version to release, as vX.Y.Z
-        required: true
-        type: string
       dry_run:
-        description: Do everything except publish
+        description: Practice run (do everything except publish)
         required: true
         type: boolean
         default: true
 
-run-name: Release ${{ inputs.version }}${{ inputs.dry_run && ' (dry run)' || '' }}
+# GitHub makes the title before it reads any file, so the version is in the summary.
+run-name: Release${{ inputs.dry_run && ' (practice run)' || '' }}
 
 permissions:
   contents: read
@@ -25,9 +26,6 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-env:
-  VERSION: ${{ inputs.version }}
-
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -37,6 +35,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Check that the version can be published
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: scripts/release.sh check
       - uses: actions/setup-go@v6
         with:
@@ -83,6 +83,6 @@ jobs:
       - name: Say what a failure means
         if: ${{ failure() || cancelled() }}
         run: |
-          message="$VERSION IS published, and this check of it did not pass. If the error above says to wait, or the network failed, use Re-run failed jobs. Otherwise, correct the fault and release a new version. Do not move or delete the tag: people may have $VERSION already."
+          message="The version of this run, which ends in .$GITHUB_RUN_NUMBER, IS published, and this check of it did not pass. If the error above says to wait, or the network failed, use Re-run failed jobs. Otherwise, correct the fault and release a new version. Do not move or delete the tag: people may have the version already."
           echo "::error::$message"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"

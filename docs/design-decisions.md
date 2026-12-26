@@ -1638,14 +1638,23 @@ take messages.
 
 - **A release is a git tag.** `go install …@<version>` builds it, reports it, and is what the pipeline's check job runs.
   There are no built files. A tag that is published stays: Go's proxy keeps it, so a mistake needs the next number.
-- **The notes of a release are a file, `docs/releases/<version>.md`**, which becomes the text of the GitHub release. They
-  say when a version needs a bootstrap or an edit. *Amended:* there was to be no such file. But notes that are written on
-  GitHub are published unreviewed, and a workflow needs them from somewhere; a file is reviewed in a pull request.
+- **Nobody chooses a version.** *Amended:* it was typed for each release. It is now `v<series>.<number>`. The series, such
+  as `0.2`, is in the file `docs/releases/SERIES`. The number is that of the release workflow's run, which GitHub counts. So
+  it is known from the start, and a run that is tried again keeps it. Practice runs and failed ones use numbers up, and
+  the gaps do no harm.
+- **The series is raised in a pull request when an upgrade needs a bootstrap or an edit**, and for v1.0. It must also be
+  raised if the workflow's file is ever renamed or replaced, as the runs then count from 1 again. The workflow refuses a
+  version that is not higher than every tag, and says so.
+- **The notes are a file for each series, `docs/releases/v<series>.md`**, reviewed in a pull request. *Amended:* there was
+  to be no such file, and then one for each version, which is now not known when the notes are written. The first release
+  of a series has all of it, and later ones link to it. GitHub's list of merged pull requests follows in every
+  release. If the file is missing, that is a warning and stops nothing.
 - **A workflow that is started by hand publishes a release** (`.github/workflows/release.yml`; *amended:* there was to be
-  none). It checks the version, runs CI's tests on the commit, and publishes the tag and the release in one call, so that
-  neither is there without the other. It then installs the version from Go's proxy and upgrades projects of the last release to it. Before it
-  publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases only the commit that `main`
-  is at, and only if the upgrade test starts from the last release.
+  none). It checks that the version is new, runs CI's tests on the commit, and publishes the tag and the release in one
+  call, so that neither is there without the other. It then installs the version from Go's proxy and upgrades projects of
+  the last release to it. Before it publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases only the commit that `main`
+  is at, and only if that is not the last release already. The last release is read from the tags, so nothing has to be
+  raised by hand in between. The upgrade test in CI may start from an older one, and then the workflow warns.
 - **v0.x promises no more than that.** A version may need a bootstrap or an edit of the definitions.
 - **Pinned defaults (DD-7) are not built, and that is accepted for v0.x.** So an upgrade can change what is deployed. The
   diff and the plan show it.
@@ -1767,7 +1776,7 @@ project is not affected, and a new one is only if the API has the condition too.
 | — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
 | — Bucket names (new) | DD-20: S3's account regional namespace by default, per-bucket opt-out, one length limit for every region, no fallback |
 | — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over buckets whose tags do not count, account-wide reads |
-| — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
+| — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand numbers and publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -61,7 +61,8 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 	}
 	for p, content := range map[string]string{
 		"scripts/release.sh":                          string(script),
-		"docs/releases/v0.2.0.md":                     "What is new.\n",
+		"docs/releases/SERIES":                        "0.2\n",
+		"docs/releases/v0.2.md":                       "What is new.\n",
 		"upgrade_test.go":                             "package main\n\nconst previousRdk = \"v0.1.0\"\n",
 		"testdata/golden/one/rdk/config.yaml":         "a",
 		"testdata/golden/one/want/pipeline/check.sh":  "",
@@ -90,7 +91,7 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 	s.commit()
 	s.git("push", "-q", "origin", "main")
 	s.env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "GOPRIVATE=", "GITHUB_STEP_SUMMARY=",
-		"VERSION=v0.2.0", "GITHUB_REF=refs/heads/main", "GITHUB_REPOSITORY=acme/rdk", "GITHUB_SHA="+s.sha,
+		"GITHUB_RUN_NUMBER=7", "DRY_RUN=", "GITHUB_REF=refs/heads/main", "GITHUB_REPOSITORY=acme/rdk", "GITHUB_SHA="+s.sha,
 		"FAKE_LOG="+s.logged, "FAKE_ORIGIN="+s.origin)
 	return s
 }
@@ -135,50 +136,56 @@ func (s *releaseSandbox) run(step string, env ...string) (bool, string, string) 
 }
 
 func TestReleaseChecks(t *testing.T) {
-	previous := func(v string) func(*releaseSandbox) {
-		return func(s *releaseSandbox) { s.write("upgrade_test.go", "const previousRdk = \""+v+"\"\n") }
-	}
 	tag := func(v string) func(*releaseSandbox) {
-		return func(s *releaseSandbox) { s.git("push", "-q", "origin", "main:refs/tags/"+v) }
+		return func(s *releaseSandbox) { s.git("push", "-q", "origin", "main~1:refs/tags/"+v) }
 	}
-	notes := func(v string) func(*releaseSandbox) {
-		return func(s *releaseSandbox) { s.write("docs/releases/"+v+".md", "x\n") }
+	file := func(p, content string) func(*releaseSandbox) {
+		return func(s *releaseSandbox) { s.write(p, content) }
 	}
+	series := func(v string) func(*releaseSandbox) { return file("docs/releases/SERIES", v) }
+	const run = "GITHUB_RUN_NUMBER="
 	for name, tt := range map[string]struct {
-		version string
-		change  func(*releaseSandbox)
-		env     string
-		want    string // empty: it can be published
+		change    func(*releaseSandbox)
+		env       string
+		want      string // the error, or the version if it can be published
+		published bool
 	}{
-		"a minor version":         {},
-		"a patch":                 {version: "v0.1.1", change: notes("v0.1.1")},
-		"numbers, not text":       {version: "v0.10.0", change: func(s *releaseSandbox) { notes("v0.10.0")(s); tag("v0.9.0")(s); previous("v0.9.0")(s) }},
-		"v1":                      {version: "v1.0.0", change: notes("v1.0.0")},
-		"its prerelease is there": {change: tag("v0.2.0-rc.1")},
-		"another kind of tag":     {change: tag("nightly")},
-		"no v":                    {version: "0.2.0", want: "is not a version to release"},
-		"two numbers":             {version: "v0.2", want: "is not a version to release"},
-		"a leading zero":          {version: "v0.02.0", want: "is not a version to release"},
-		"a prerelease":            {version: "v0.2.0-rc.1", want: "is not a version to release"},
-		"shell text":              {version: "v0.2.0$(touch pwned)", want: "is not a version to release"},
-		"a second line":           {version: "v0.2.0\n::warning::x", want: `$'v0.2.0\n::warning::x' is not`},
-		"v2":                      {version: "v2.0.0", want: "Go needs the major version in the module's path"},
-		"v10":                     {version: "v10.0.0", want: "Go needs the major version in the module's path"},
-		"published already":       {version: "v0.1.0", want: "v0.1.0 is published already"},
-		"lower":                   {version: "v0.0.9", want: "v0.0.9 is lower than v0.1.0"},
-		"lower than a prerelease": {change: tag("v0.3.0-rc.1"), want: "v0.2.0 is lower than v0.3.0"},
-		"another branch":          {env: "GITHUB_REF=refs/heads/other", want: "from main only, and this was started on refs/heads/other"},
-		"a tag":                   {env: "GITHUB_REF=refs/tags/main", want: "from main only"},
+		"the first of a series":   {want: "v0.2.7", published: true},
+		"a later one":             {change: tag("v0.2.6"), want: "v0.2.7", published: true},
+		"numbers, not text":       {change: tag("v0.2.9"), env: run + "10", want: "v0.2.10", published: true},
+		"v1":                      {change: series("1.0\n"), want: "v1.0.7", published: true},
+		"its prerelease is there": {change: tag("v0.2.7-rc.1"), want: "v0.2.7", published: true},
+		"another kind of tag":     {change: tag("nightly"), want: "v0.2.7", published: true},
+		"no notes":                {change: file("docs/releases/v0.2.md", ""), want: "v0.2.7", published: true},
+		"previousRdk is old":      {change: tag("v0.1.1"), want: "v0.2.7", published: true},
+		"no series":               {change: func(s *releaseSandbox) { os.Remove(filepath.Join(s.repo, "docs/releases/SERIES")) }, want: "docs/releases/SERIES, which has the series of the version, is missing"},
+		"an empty series":         {change: series(""), want: "has '', which is not a series"},
+		"a whole version":         {change: series("0.2.0\n"), want: "has 0.2.0, which is not a series: write it as X.Y"},
+		"a v":                     {change: series("v0.2\n"), want: "is not a series"},
+		"a leading zero":          {change: series("0.02\n"), want: "is not a series"},
+		"Windows line ends":       {change: series("0.2\r\n"), want: `has $'0.2\r', which is not a series`},
+		"shell text":              {change: series("0.2$(touch pwned)"), want: "is not a series"},
+		"a second line":           {change: series("0.2\n::warning::x"), want: `has $'0.2\n::warning::x', which`},
+		"v2":                      {change: series("2.0"), want: "Go needs the major version in the module's path"},
+		"v10":                     {change: series("10.0"), want: "Go needs the major version in the module's path"},
+		"not a number of a run":   {env: run + "x", want: "is not the number of a run"},
+		"the series is lower":     {change: series("0.0"), want: "v0.0.7 is not higher than v0.1.0, which has a tag"},
+		"the runs count from 1":   {change: tag("v0.2.30"), want: "v0.2.7 is not higher than v0.2.30, which has a tag. If a later run was published, start a new one. If the runs count from 1 again, or the series was lowered, raise the series in docs/releases/SERIES"},
+		"lower than a prerelease": {change: tag("v0.3.0-rc.1"), want: "v0.2.7 is not higher than v0.3.0"},
+		"its tag is elsewhere":    {change: tag("v0.2.7"), want: "v0.2.7 is not higher than v0.2.7"},
+		"nothing new":             {change: func(s *releaseSandbox) { s.git("push", "-q", "origin", "main:refs/tags/v0.2.6") }, want: "there is nothing new to release: v0.2.6 was published from the same commit"},
+		"nothing new since a tag -a": {change: func(s *releaseSandbox) {
+			s.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "tag.gpgsign=false", "tag", "-a", "-m", "x", "v0.2.6")
+			s.git("push", "-q", "origin", "v0.2.6")
+		}, want: "there is nothing new to release"},
+		"no release before it": {change: func(s *releaseSandbox) { s.git("push", "-q", "origin", ":refs/tags/v0.1.0") }, want: "no tag of a release before v0.2.7"},
+		"another branch":       {env: "GITHUB_REF=refs/heads/other", want: "from main only, and this was started on refs/heads/other"},
+		"a tag":                {env: "GITHUB_REF=refs/tags/main", want: "from main only"},
 		"main has moved": {change: func(s *releaseSandbox) {
 			s.commit()
 			s.git("push", "-q", "origin", "main")
 		}, want: "main has moved from"},
-		"no notes":                {version: "v0.3.0", want: "docs/releases/v0.3.0.md is missing or empty"},
-		"empty notes":             {change: func(s *releaseSandbox) { s.write("docs/releases/v0.2.0.md", " \n\n") }, want: "is missing or empty"},
-		"previousRdk is old":      {change: tag("v0.1.1"), want: "previousRdk in upgrade_test.go is v0.1.0, and the last release is v0.1.1: raise it"},
-		"previousRdk is a commit": {change: previous("v0.0.0-20261226103424-0c89a2035333"), want: "the last release is v0.1.0"},
-		"no previousRdk":          {change: func(s *releaseSandbox) { s.write("upgrade_test.go", "") }, want: "is not found"},
-		"GitHub is away":          {change: func(s *releaseSandbox) { s.git("remote", "set-url", "origin", "/nowhere") }, want: "from GitHub: run the job again"},
+		"GitHub is away": {change: func(s *releaseSandbox) { s.git("remote", "set-url", "origin", "/nowhere") }, want: "from GitHub: run the job again"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -186,16 +193,12 @@ func TestReleaseChecks(t *testing.T) {
 			if tt.change != nil {
 				tt.change(s)
 			}
-			env := []string{tt.env}
-			if tt.version != "" {
-				env = append(env, "VERSION="+tt.version)
-			}
 			// `publish` has to refuse whatever `check` refuses, as time passes between them.
 			for _, step := range []string{"check", "publish"} {
-				ok, out, log := s.run(step, env...)
-				if tt.want == "" {
-					if !ok {
-						t.Errorf("%s fails:\n%s", step, out)
+				ok, out, log := s.run(step, tt.env)
+				if tt.published {
+					if !ok || !strings.Contains(out, tt.want+" can be published from "+s.sha) {
+						t.Errorf("%s: passed: %v, want %s:\n%s", step, ok, tt.want, out)
 					}
 					continue
 				}
@@ -207,37 +210,94 @@ func TestReleaseChecks(t *testing.T) {
 				}
 			}
 			if _, err := os.Stat(filepath.Join(s.repo, "pwned")); err == nil {
-				t.Error("the version ran as shell text")
+				t.Error("the series ran as shell text")
 			}
 		})
 	}
 }
 
 func TestReleaseCheckShowsTheNotesAndPublishesNothing(t *testing.T) {
-	s := newReleaseSandbox(t)
-	summary := filepath.Join(t.TempDir(), "summary")
-	ok, out, log := s.run("check", "GITHUB_STEP_SUMMARY="+summary)
-	if !ok || log != "" {
-		t.Errorf("passed: %v, called %q:\n%s", ok, log, out)
+	for name, tt := range map[string]struct {
+		tag, notes, dry string
+		want, not       []string
+	}{
+		"a practice run": {"", "What is new.\n", "true",
+			[]string{"# rdk v0.2.7\n", "practice run", "**The real run has a higher number**: v0.2.8", "first release of v0.2", "What is new.", "It cannot be shown here", "/compare/v0.1.0..."}, []string{"Warning"}},
+		"a real run": {"", "What is new.\n", "false",
+			[]string{"# rdk v0.2.7\n", "This run publishes v0.2.7"}, []string{"Warning", "practice"}},
+		"a later one": {"v0.2.6", "What is new.\n", "true",
+			[]string{"a link to docs/releases/v0.2.md", "raise previousRdk in upgrade_test.go"}, []string{"What is new."}},
+		"no notes": {"", " \n\n", "true",
+			[]string{"**Warning:** docs/releases/v0.2.md is missing or empty"}, []string{"Before the list"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newReleaseSandbox(t)
+			s.write("docs/releases/v0.2.md", tt.notes)
+			if tt.tag != "" {
+				s.git("push", "-q", "origin", "main~1:refs/tags/"+tt.tag)
+			}
+			before := s.git("ls-remote", "origin")
+			summary := filepath.Join(t.TempDir(), "summary")
+			ok, out, log := s.run("check", "GITHUB_STEP_SUMMARY="+summary, "DRY_RUN="+tt.dry)
+			if !ok || log != "" {
+				t.Errorf("passed: %v, called %q:\n%s", ok, log, out)
+			}
+			b, _ := os.ReadFile(summary)
+			got := string(b)
+			if !strings.HasPrefix(got, "# rdk v0.2.7\n") {
+				t.Errorf("the version is not at the top of %q", got)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("the summary does not say %q:\n%s", want, got)
+				}
+			}
+			for _, not := range tt.not {
+				if strings.Contains(got, not) {
+					t.Errorf("the summary says %q:\n%s", not, got)
+				}
+			}
+			if strings.Contains(got, "Warning") != strings.Contains(out, "::warning::") {
+				t.Errorf("a warning is only in one place:\n%s", out)
+			}
+			if after := s.git("ls-remote", "origin"); after != before {
+				t.Errorf("a check changed GitHub: %s", after)
+			}
+		})
 	}
-	if got, _ := os.ReadFile(summary); !strings.Contains(string(got), "Ready: v0.2.0, from "+s.sha) || !strings.Contains(string(got), "What is new.") {
-		t.Errorf("the summary is %q", got)
-	}
-	if tags := s.git("ls-remote", "--tags", "origin"); strings.Contains(tags, "v0.2.0") {
-		t.Errorf("a check made a tag: %s", tags)
+}
+
+// What gh is given for the notes. It puts GitHub's list after our own text.
+func TestReleaseNotes(t *testing.T) {
+	const list = " --title v0.2.7 --generate-notes --notes-start-tag "
+	for name, tt := range map[string]struct{ tag, notes, want string }{
+		"the first of a series": {"", "x\n", list + "v0.1.0 --notes-file docs/releases/v0.2.md\n"},
+		"a later one":           {"v0.2.6", "x\n", list + "v0.2.6 --notes [The notes of v0.2](https://github.com/jarrod-lowe/rdk/blob/v0.2.7/docs/releases/v0.2.md) say"},
+		"no notes":              {"", "\n", list + "v0.1.0\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newReleaseSandbox(t)
+			s.write("docs/releases/v0.2.md", tt.notes)
+			if tt.tag != "" {
+				s.git("push", "-q", "origin", "main~1:refs/tags/"+tt.tag)
+			}
+			if ok, out, log := s.run("publish"); !ok || !strings.Contains(log, tt.want) {
+				t.Errorf("passed: %v, called\n%swant\n%s\n%s", ok, log, tt.want, out)
+			}
+		})
 	}
 }
 
 func TestReleasePublish(t *testing.T) {
-	const once = "gh release create v0.2.0 --repo acme/rdk --target "
+	const once = "gh release create v0.2.7 --repo acme/rdk --target "
 	for name, tt := range map[string]struct {
 		env  string
 		want []string
 	}{
-		"published":                      {"", []string{"Published v0.2.0 from "}},
+		"published":                      {"", []string{"Published v0.2.7 from "}},
 		"refused":                        {"FAKE_GH=refuse", []string{"HTTP 403", "nothing was published"}},
-		"an error after it is published": {"FAKE_GH=timeout", []string{"v0.2.0 IS published", "Re-run failed jobs", "Do not move or delete the tag"}},
-		"the tag is elsewhere":           {"FAKE_TARGET=other", []string{"v0.2.0 IS published, but its tag is at", "release a new version"}},
+		"an error after it is published": {"FAKE_GH=timeout", []string{"v0.2.7 IS published", "Re-run failed jobs", "Do not move or delete the tag"}},
+		"the tag is elsewhere":           {"FAKE_TARGET=other", []string{"v0.2.7 IS published, but its tag is at", "release a new version"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)
@@ -254,10 +314,10 @@ func TestReleasePublish(t *testing.T) {
 					t.Errorf("it does not say %q:\n%s", want, out)
 				}
 			}
-			if want := once + s.sha + " --title v0.2.0 --notes-file docs/releases/v0.2.0.md\n"; log != want {
+			if want := once + s.sha + " --title v0.2.7 --generate-notes --notes-start-tag v0.1.0 --notes-file docs/releases/v0.2.md\n"; log != want {
 				t.Errorf("called\n%swant\n%s", log, want)
 			}
-			if tt.env == "" && !strings.Contains(s.git("ls-remote", "--tags", "origin"), s.sha+"\trefs/tags/v0.2.0") {
+			if tt.env == "" && !strings.Contains(s.git("ls-remote", "--tags", "origin"), s.sha+"\trefs/tags/v0.2.7") {
 				t.Error("the tag is not at the commit")
 			}
 		})
@@ -272,14 +332,14 @@ func TestReleasePublishAgain(t *testing.T) {
 		ok        bool
 		want      string
 	}{
-		"all is there":           {false, "there", true, "v0.2.0 was published already, from "},
+		"all is there":           {false, "there", true, "v0.2.7 was published already, from "},
 		"the tag has no release": {false, "", false, "it has no release. Make the release by hand for that tag"},
 		"GitHub is away":         {false, "away", false, "GitHub does not say whether its release is there: run this job again"},
-		"the tag is elsewhere":   {true, "there", false, "v0.2.0 is published already, and a version is never changed"},
+		"the tag is elsewhere":   {true, "there", false, "v0.2.7 is not higher than v0.2.7"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)
-			s.git("push", "-q", "origin", "main:refs/tags/v0.2.0")
+			s.git("push", "-q", "origin", "main:refs/tags/v0.2.7")
 			// main moves on meanwhile, which must not stop it.
 			first := s.sha
 			s.commit()
@@ -295,6 +355,12 @@ func TestReleasePublishAgain(t *testing.T) {
 			if strings.Contains(log, "gh release create") {
 				t.Errorf("it published again: %s", log)
 			}
+			// Re-run all jobs starts with these, and must come to `publish`.
+			for _, step := range []string{"check", "rehearse"} {
+				if ok, out, _ := s.run(step, "GITHUB_SHA="+sha, "FAKE_SAYS=v0.2.7"); !ok && !tt.elsewhere {
+					t.Errorf("%s fails:\n%s", step, out)
+				}
+			}
 		})
 	}
 }
@@ -308,23 +374,30 @@ func TestReleaseVerify(t *testing.T) {
 		want string
 		log  []string
 	}{
-		"verify": {"verify", nil, true, "rdk v0.2.0 installs, and upgrades 2 projects from rdk v0.1.0", []string{
-			module + "v0.1.0 GOPRIVATE=\n", module + "v0.2.0 GOPRIVATE=\n",
-			"v0.1.0 apply one\nv0.2.0 apply one\ncheck one\nv0.1.0 apply two\nv0.2.0 apply two\ncheck two\n"}},
+		"verify": {"verify", nil, true, "rdk v0.2.7 installs, and upgrades 2 projects from rdk v0.1.0", []string{
+			module + "v0.1.0 GOPRIVATE=\n", module + "v0.2.7 GOPRIVATE=\n",
+			"v0.1.0 apply one\nv0.2.7 apply one\ncheck one\nv0.1.0 apply two\nv0.2.7 apply two\ncheck two\n"}},
+		"from the last release, not previousRdk": {"rehearse", nil, true, "from rdk v0.1.4", nil},
 		// The commit must not go into Go's public proxy.
 		"rehearse":                      {"rehearse", nil, true, "upgrades 2 projects", []string{"@{sha} GOPRIVATE=github.com/jarrod-lowe/rdk\n", "check two"}},
 		"it uses something new":         {"verify", []string{"FAKE_REFUSES=v0.1.0:one"}, true, "refuses the project one, so its upgrade is not tried", []string{"check two"}},
 		"it is all new":                 {"verify", []string{"FAKE_REFUSES=v0.1.0:all"}, false, "refuses every golden project", nil},
-		"not found yet":                 {"verify", []string{"FAKE_UNKNOWN=v0.2.0"}, false, "Go cannot find v0.2.0 yet. Wait 30 minutes", nil},
-		"not in the list of hashes yet": {"verify", []string{"FAKE_UNKNOWN=v0.2.0", "FAKE_ERROR=verifying module: reading https://sum.golang.org/lookup/x: 404 Not Found"}, false, "Go cannot find v0.2.0 yet. Wait 30 minutes", nil},
-		"cannot be installed":           {"verify", []string{"FAKE_UNKNOWN=v0.2.0", "FAKE_ERROR=build failed"}, false, "cannot install github.com/jarrod-lowe/rdk@v0.2.0, in five tries", nil},
+		"not found yet":                 {"verify", []string{"FAKE_UNKNOWN=v0.2.7"}, false, "Go cannot find v0.2.7 yet. Wait 30 minutes", nil},
+		"not in the list of hashes yet": {"verify", []string{"FAKE_UNKNOWN=v0.2.7", "FAKE_ERROR=verifying module: reading https://sum.golang.org/lookup/x: 404 Not Found"}, false, "Go cannot find v0.2.7 yet. Wait 30 minutes", nil},
+		"cannot be installed":           {"verify", []string{"FAKE_UNKNOWN=v0.2.7", "FAKE_ERROR=build failed"}, false, "cannot install github.com/jarrod-lowe/rdk@v0.2.7, in five tries", nil},
 		"the last release is not found": {"verify", []string{"FAKE_UNKNOWN=v0.1.0"}, false, "cannot install github.com/jarrod-lowe/rdk@v0.1.0, in five tries", nil},
 		"says another version":          {"verify", []string{"FAKE_SAYS=v0.1.9"}, false, "calls itself v0.1.9", nil},
-		"cannot be applied":             {"verify", []string{"FAKE_REFUSES=v0.2.0:two"}, false, "cannot be applied to the project two", nil},
+		"cannot be applied":             {"verify", []string{"FAKE_REFUSES=v0.2.7:two"}, false, "cannot be applied to the project two", nil},
 		"the check fails":               {"verify", []string{"FAKE_CHECK=1"}, false, "fails the pipeline's check", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)
+			if name == "from the last release, not previousRdk" {
+				s.git("push", "-q", "origin", "main~1:refs/tags/v0.1.4", "main~1:refs/tags/v0.1.5-rc.1")
+			}
+			if tt.step == "verify" {
+				s.git("push", "-q", "origin", "main:refs/tags/v0.2.7", "main:refs/tags/v0.2.8")
+			}
 			ok, out, log := s.run(tt.step, tt.env...)
 			if ok != tt.ok || !strings.Contains(out, tt.want) {
 				t.Errorf("passed: %v, want %q:\n%s", ok, tt.want, out)
@@ -363,8 +436,8 @@ func TestReleaseWorkflow(t *testing.T) {
 	if err := yaml.Unmarshal(b, &w); err != nil {
 		t.Fatal(err)
 	}
-	if w.On.Dispatch.Inputs["dry_run"].Default != true {
-		t.Error("dry_run is not on by default")
+	if in := w.On.Dispatch.Inputs; len(in) != 1 || in["dry_run"].Default != true {
+		t.Errorf("the inputs are %v: dry_run is to be the only one, and on by default", in)
 	}
 	if len(w.Permissions) != 1 || w.Permissions["contents"] != "read" {
 		t.Errorf("the workflow's permissions are %v", w.Permissions)
@@ -388,6 +461,18 @@ func TestReleaseWorkflow(t *testing.T) {
 	}
 	if w.Jobs["test"].Uses != "./.github/workflows/ci.yml" || w.Jobs["verify"].Needs != "publish" {
 		t.Errorf("test uses %q, and verify needs %v", w.Jobs["test"].Uses, w.Jobs["verify"].Needs)
+	}
+}
+
+// A release does not depend on this, but only warns. A pull request may as well know.
+func TestReleaseSeries(t *testing.T) {
+	b, err := os.ReadFile("docs/releases/SERIES")
+	if err != nil {
+		t.Fatal(err)
+	}
+	series := strings.TrimSpace(string(b))
+	if _, err := os.Stat("docs/releases/v" + series + ".md"); err != nil {
+		t.Errorf("the series %s has no notes: %v", series, err)
 	}
 }
 
