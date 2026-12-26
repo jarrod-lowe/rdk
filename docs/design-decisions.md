@@ -1566,12 +1566,17 @@ stay refused, with a reason too:
 - `iam`, but for service-linked roles and instance profiles; `cloudformation`; `sso`, `sso-directory`, `identitystore`;
   and in `permissions`, `sts`. `access` may read the first two.
 
-*Not tested live yet.*
+*Tested live* in the Sandbox (2026-12-26), in one environment and region: an upgrade of a project with `permissions`, which
+has to bootstrap once; wildcards with a reason, for a VPC and a layer; a role passed to EventBridge Scheduler, and another
+project's role refused; and stages of HTTP APIs, closed for the deploy role and in the boundary, and opened with a reason.
+*Not tested live:* stages of REST APIs, a stage statement with a `Condition`, passing a role to any other service, and more
+than one environment or account.
 
 **Event source mappings are only to the environment's own functions.** IAM checks a mapping's tags and not whose
 function it calls, so rdk adds a denial of making and changing one, in the policy and in the boundary. For a change, AWS
-holds both the old function and the new one to it. The policy's was measured by hand, for SQS; the boundary's was *not
-tested live yet*. A mapping that calls another project's function already can be deleted, and not repaired.
+holds both the old function and the new one to it. *Tested live* (2026-12-26), in the policy, and in the boundary for a
+module's function that makes mappings when it runs. The sources were SQS queues and a DynamoDB stream; Kinesis was *not
+tested*. A mapping that calls another project's function already can be deleted, and not repaired.
 
 **Without a reason rdk asks for the project's tags, and does not promise that they are enough.** A statement is shown to
 the administrator as one that **may reach past this project**, unless rdk has tried that service and resource type in AWS. Few have been: queues, EventBridge rules and HTTP APIs.
