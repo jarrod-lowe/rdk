@@ -723,9 +723,10 @@ LOST='def parts: [.Statement | items | objects | select((.Sid | type) == "string
 (($own[$boundary] // error("no boundary")) | parts) - ($next[0] // {} | parts) | . as $lost
 | ("", "  THE BOUNDARY WOULD NO LONGER ALLOW",
   ($lost[] | "  - " + (.action | clean) + " on " + ([.on[] | strings | clean] | join(" and "))
-    + (if [.when | to_entries[] | .key as $op | .value | objects | keys[] | select($op != "StringEquals" or (. != "aws:ResourceTag/rdk:project" and . != "aws:ResourceTag/rdk:environment"))] != []
-       then ", with conditions" else "" end)
-    + (if (.when.StringEquals? // {} | has("aws:ResourceTag/rdk:project")) then ", with the tags of this project and environment" else "" end))),
+    + (if (.when.StringEquals? // {} | has("aws:ResourceTag/rdk:project")) then ", with the tags of this project and environment" else "" end),
+    (.when | to_entries[] | (.key | clean) as $op | .value | objects | to_entries[]
+      | select($op != "StringEquals" or (.key != "aws:ResourceTag/rdk:project" and .key != "aws:ResourceTag/rdk:environment"))
+      | "      only if " + $op + " " + (.key | clean | tojson) + " = " + ([.value | items | tostring | clean | tojson] | join(" or "))))),
   ([$roles[] | .name as $name
     | [.policies[] | .name as $policy
         | if (.doc | type) != "object" then $policy + " (cannot be read)"
@@ -769,11 +770,11 @@ stop_if_used() {
   log "  DEPLOYED ROLES that still use what would go:"
   printf '%s\n' "$used"
   if [ "$4" = 0 ]; then
-    way="If this branch removes it, merge that and see it deployed to every environment in this account, then run this from the main branch"
+    way="merge this branch and see it deployed to every environment in this account, then run this from the main branch"
   else
-    way="If not: this asks for something new too, and nothing is deployed until the roles have that, so the old statement cannot go first. Put the old statement back beside the new one, in the access of a raw definition that remains, run this and deploy to every environment in this account. Then remove it in another pull request. See \"Taking access away\" in the README.md beside this script"
+    way="this asks for something new too, and nothing is deployed until the roles have that, so the old statement cannot go first. Put the old statement back beside the new one, in the access of a raw definition that remains, run this and deploy to every environment in this account. Then remove it in another pull request. See \"Taking access away\" in the README.md beside this script"
   fi
-  die "roles of environment $1 still use what this takes out of the boundary. Their calls would be refused, and nothing would report that, so nothing was changed, and no option passes this. If the main branch still asks for it, merge the main branch into this one. $way. If a role is only left from a destroy that failed, no deployment changes it: an administrator must delete it"
+  die "roles of environment $1 still use what this takes out of the boundary. Their calls would be refused, and nothing would report that, so nothing was changed, and no option passes this. If this branch is behind the main branch, and only lacks what that has, merge the main branch into this one. If this branch removes or changes the statement, merging the main branch does not help: $way. If a role is only left from a destroy that failed, no deployment changes it: an administrator must delete it"
 }
 
 # check_access_removal REGION ENVIRONMENT STACK GONE WANT NEW: stops if a deployed role uses
