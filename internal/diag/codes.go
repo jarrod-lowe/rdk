@@ -100,6 +100,7 @@ const (
 	CodeOutsideFileFailed           = "outside-file-failed"
 	CodeOutsideFileWritten          = "outside-file-written"
 	CodeOutsideFileRemoved          = "outside-file-removed"
+	CodePipelineRemoved             = "pipeline-removed"
 	CodeManifestUnreadable          = "manifest-unreadable"
 	CodeManagedDirChanged           = "managed-dir-changed"
 	CodeOlderRdk                    = "older-rdk"
@@ -176,7 +177,7 @@ var all = []string{
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
-	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
+	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
@@ -193,7 +194,7 @@ var all = []string{
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
-	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true,
+	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeDeploymentMissingForOrigin: true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,

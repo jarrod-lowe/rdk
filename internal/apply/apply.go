@@ -272,6 +272,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		return Result{}, err
 	}
 
+	warnings = append(warnings, outsidePlan.warnings()...)
+
 	if err := store.Materialize(ManagedDir, set); err != nil {
 		if errors.Is(err, repofs.ErrPublishNotDurable) {
 			return Result{}, diag.Wrap(err, diag.Diagnostic{

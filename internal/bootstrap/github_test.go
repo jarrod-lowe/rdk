@@ -19,6 +19,7 @@ import (
 //	GH_POLICIES    the branch policies a list returns, as name:type pairs
 //	GH_PUT_ERR     if set, every PUT of an environment fails with this text
 //	GH_PUT_ERR_REVIEWERS  the same, once a body with reviewers has been seen
+//	GH_POLICY_ERR  if set, every new branch policy fails with this text
 //	GH_NO_USER/TEAM  that login or slug is unknown
 //
 // --jq filters are applied with jq, as gh does.
@@ -48,7 +49,9 @@ case "$*" in
   if [ -n "$GH_PUT_ERR" ]; then echo "$GH_PUT_ERR" >&2; exit 1; fi
   if [ -n "$GH_PUT_ERR_REVIEWERS" ] && grep -q '"Team"\|"User"' "$CALLS"; then echo "$GH_PUT_ERR_REVIEWERS" >&2; exit 1; fi
   out '{}' ;;
-*"-X POST"*"deployment-branch-policies"*) out '{}' ;;
+*"-X POST"*"deployment-branch-policies"*)
+  if [ -n "$GH_POLICY_ERR" ]; then echo "$GH_POLICY_ERR" >&2; exit 1; fi
+  out '{}' ;;
 *"deployment-branch-policies"*)
   json='{"branch_policies": ['
   sep=
@@ -105,6 +108,11 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	if err := os.WriteFile(script, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// protect_test.go tests protect.sh. This one only says how it was called.
+	stub := "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n"
+	if err := os.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, d := range deployments {
 		p := filepath.Join(root, "rdk-managed", "deployments", filepath.FromSlash(d.rel)+".json")
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -123,6 +131,11 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	// script is.
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+log), env...)
+	for _, kv := range env {
+		if dir, ok := strings.CutPrefix(kv, "BEFORE_PATH="); ok {
+			cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
+	}
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	if err := cmd.Run(); err != nil {
@@ -170,6 +183,10 @@ func TestGitHubFirstRunCreatesEnvironments(t *testing.T) {
 		if !strings.Contains(calls, "gh api -X PUT repos/Acme-Org/acme/environments/"+e+" ") {
 			t.Errorf("no PUT for %s in:\n%s", e, calls)
 		}
+	}
+	// main is protected last, and nobody has approved that yet.
+	if p := lines(calls, "protect "); len(p) != 1 || p[0] != "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks" || !strings.HasSuffix(calls, p[0]+"\n") {
+		t.Errorf("protect.sh was run as %q", p)
 	}
 	// main is added to each environment's branch policies.
 	if posts := lines(calls, "gh api -X POST"); len(posts) != 3 {
@@ -521,6 +538,67 @@ func TestGitHubPlanLimitHints(t *testing.T) {
 	}
 }
 
+// A plan can allow rulesets and not reviewers, so one does not stop the other.
+func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
+	const limit = "GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)"
+	for name, tt := range map[string]struct {
+		env  []string
+		code int
+		want string
+	}{
+		"all is well":       {nil, 0, "  environments set up: dev prod stage\n  main: protected\n"},
+		"main is not":       {[]string{"PROTECT_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: NOT protected, for the reason above\n"},
+		"reviewers are not": {[]string{limit}, 1, "  environments set up: dev\n  environments NOT set up, for the reasons above: prod stage\n  main: protected\n"},
+		"nothing is": {[]string{"GH_PUT_ERR=gh: Forbidden (HTTP 403)", "PROTECT_EXIT=1"}, 1,
+			"  environments set up: none\n  environments NOT set up, for the reasons above: dev prod stage\n  main: NOT protected, for the reason above\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stderr, stdout, calls := runGitHub(t, ghSpec(), tt.env...)
+			if code != tt.code || !strings.HasSuffix(stdout, "Summary for Acme-Org/acme:\n"+tt.want) {
+				t.Errorf("exit %d, want %d and %q:\n%s\n%s", code, tt.code, tt.want, stdout, stderr)
+			}
+			if len(lines(calls, "protect ")) != 1 {
+				t.Errorf("protect.sh did not run:\n%s", calls)
+			}
+		})
+	}
+}
+
+// These errors stop the script before protect.sh, and nothing else would say so.
+func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
+	const says = "This run stopped before it came to main, so it has not protected it."
+	for name, tt := range map[string]struct{ env, want string }{
+		"an environment is not found": {"GH_PUT_ERR=gh: Not Found (HTTP 404)", "cannot set up environment dev"},
+		"a branch policy is refused":  {"GH_POLICY_ERR=gh: no (HTTP 500)", "cannot allow deployments from main in dev"},
+		"a misspelt reviewer":         {"GH_NO_USER=alice", "reviewer alice was not found"},
+		"no temporary file":           {"TMPDIR=/nowhere", "cannot create a temporary file"},
+		"nowhere to write":            {"BODY=/dev/full", "cannot write a temporary file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := []string{tt.env}
+			if tt.env == "BODY=/dev/full" {
+				if _, err := os.Stat("/dev/full"); err != nil {
+					t.Skip("there is no /dev/full")
+				}
+				bin := t.TempDir()
+				if err := os.WriteFile(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nln -s /dev/full \"$0.body\"\necho \"$0.body\"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				env = append(env, "BEFORE_PATH="+bin)
+			}
+			code, stderr, _, calls := runGitHub(t, ghSpec(), env...)
+			if code != 1 || len(lines(calls, "protect ")) > 0 {
+				t.Errorf("exit %d:\n%s", code, calls)
+			}
+			mustHave(t, stderr, tt.want, says)
+		})
+	}
+	// Before the first environment nothing was changed, and the error says enough.
+	if _, stderr, _, _ := runGitHub(t, ghSpec(), "GH_REPO=other/acme"); strings.Contains(stderr, says) {
+		t.Errorf("stderr: %s", stderr)
+	}
+}
+
 func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
 	spec := ghSpec()
 	code, stderr, _, _ := runGitHub(t, spec, "GH_PUT_ERR=gh: Forbidden (HTTP 403)")
@@ -528,6 +606,7 @@ func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
 		t.Fatal("succeeded")
 	}
 	// The first environment in name order has no reviewers.
+	stderr, _, _ = strings.Cut(stderr, "error: cannot set up environment prod")
 	if strings.Contains(stderr, "required reviewers on private repositories") || strings.Contains(stderr, "remove the reviewers") {
 		t.Errorf("reviewer advice for an environment with none: %s", stderr)
 	}
@@ -571,7 +650,7 @@ func TestShellcheckGitHub(t *testing.T) {
 	if err := os.WriteFile(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {
 		t.Errorf("shellcheck: %v\n%s", err, out)
 	}
 }

@@ -75,6 +75,27 @@ func (o outsideSpec) door(p string) string {
 // outsideChanges is what apply decided about the outside files.
 type outsideChanges struct {
 	writes, deletes []string
+	// pipelineRemoved: the last apply left the pipeline's workflow, and this one does
+	// not generate it. The file itself may be gone already.
+	pipelineRemoved bool
+}
+
+// workflowPath is the pipeline's workflow, whose last job main can require.
+const workflowPath = ".github/workflows/rdk.yml"
+
+// warnings is what the user has to do because of the changes. A required check that
+// never reports stops every merge, and GitHub does not say why.
+func (c outsideChanges) warnings() []diag.Diagnostic {
+	if !c.pipelineRemoved {
+		return nil
+	}
+	return []diag.Diagnostic{{
+		Code:    diag.CodePipelineRemoved,
+		File:    workflowPath,
+		Summary: "the pipeline is no longer generated, as no environment is defined. If github.sh protected main, GitHub still waits for its check rdk-checks, and nothing can be merged",
+		Hint: "before you merge this, an administrator opens the repository on GitHub, then Settings, Rules, Rulesets, \"rdk: main\", " +
+			"and deletes it, or sets its enforcement status to Disabled. main is then not protected",
+	}}
 }
 
 // notices renders the loud part: one line per file written and removed.
@@ -290,7 +311,9 @@ func planOutside(store repofs.Store, set *repofs.FileSet, o outsideSpec, prev pr
 	if err := set.JSON(repofs.Managed("manifest.json"), published); err != nil {
 		return outsideChanges{}, err
 	}
-	return outsideChanges{writes: slices.Clone(plan.Writes), deletes: slices.Clone(plan.Deletes)}, nil
+	_, had := prev.Tracked()[workflowPath]
+	_, has := planned[workflowPath]
+	return outsideChanges{writes: slices.Clone(plan.Writes), deletes: slices.Clone(plan.Deletes), pipelineRemoved: had && !has}, nil
 }
 
 // outsideFileFailure is the diagnostic for a Materialize failure on an outside

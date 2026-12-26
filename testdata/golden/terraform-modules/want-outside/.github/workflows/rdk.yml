@@ -103,6 +103,29 @@ jobs:
         with:
           environment: ${{ matrix.env }}
 
+  # The one check that main asks for before a merge, if github.sh has protected it. It
+  # stands for the others: the plans have the environments in their names, which change,
+  # and a job that is skipped because an earlier one failed counts as passed on GitHub.
+  # That is also why this one always runs. A plan is skipped when there is no
+  # environment, and for the pull requests that plan-skipped is for. Do not rename it.
+  rdk-checks:
+    needs: [setup, check, build, plan]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ needs.setup.result }} ${{ needs.check.result }} ${{ needs.build.result }} ${{ needs.plan.result }}
+        run: |
+          echo "setup, check, build and plan: $RESULTS"
+          case $RESULTS in
+            "success success success success" | "success success success skipped") ;;
+            *)
+              echo "::error::a job of the pipeline failed or was cancelled: look at the others in this run"
+              exit 1 ;;
+          esac
+
   apply:
     needs: [setup, check, build]
     if: github.event_name == 'push' && needs.setup.outputs.first_wave != '[]'

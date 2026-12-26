@@ -59,7 +59,8 @@ that the committed files are what it generates. A build from a checkout calls it
 4. Run `rdk apply`, read what it wrote, and commit everything.
 5. Before the first merge, an administrator prepares each AWS account and GitHub's
    environments, once. `rdk-managed/README.md` says how, under "Bootstrap" and "GitHub
-   environments".
+   environments". The second also protects `main`, so that it changes only by pull requests
+   whose checks passed. It shows what it will change, and asks.
 6. Open a pull request. The pipeline comments what it would change, and deploys when you
    merge.
 
@@ -80,6 +81,9 @@ pipeline and how to deploy by hand.
    first, the deployment stops before it changes anything, until the bootstrap.
 5. Merge.
 
+If `main` is protected, a pull request that was opened before an upgrade may wait for the
+check `rdk-checks` for ever. Update its branch from `main`.
+
 An older rdk refuses to replace the files of a newer one. If a colleague gets that
 message, they need to install the version that it names.
 
@@ -90,6 +94,14 @@ that you had. If the commit is a merge, git needs `git revert -m 1 <commit>`. If
 `rdk apply --allow-older`. A version from before the flag existed says `unknown flag`: leave
 the flag out, as those versions do not refuse. Then read the difference and the plan, as for
 an upgrade. The older version may need its own bootstrap.
+
+v0.1.0 has no check called `rdk-checks`. If you go back to it and `main` is protected,
+nothing can be merged: first switch off the ruleset `rdk: main`, in the repository's
+settings on GitHub, under **Rules**, then **Rulesets**.
+
+The same is needed before you remove the last environment, or stop using rdk: both take
+away the workflow that reports the check. An administrator deletes the ruleset, or sets its
+enforcement status to **Disabled**, and `main` is then not protected.
 
 ## What to expect of v0.x
 
