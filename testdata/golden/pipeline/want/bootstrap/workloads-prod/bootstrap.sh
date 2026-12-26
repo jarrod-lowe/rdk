@@ -38,7 +38,7 @@ ROLES=(
 ROLE_NAMES='{"prod":{"plan":"acme-prod-rdk-plan","apply":"acme-prod-rdk-apply","path":"/rdk/acme/prod/","boundary":"acme-prod-rdk-boundary"}}'
 
 OIDC_HOST=token.actions.githubusercontent.com
-DEPLOYMENTS=../../deployments
+DEPLOYMENTS=$PWD/../../deployments
 # <host>/<owner>/<repo>: what a deployment's file is called, and the argument.
 DEPLOYMENT_SHAPE='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
 DEPLOYMENT=
@@ -48,10 +48,12 @@ PARAMS_DIR=
 log() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# The parameters are written to a private temporary directory, removed however
-# the script ends.
+# The parameters, and copies of the files, are in a private temporary directory,
+# removed however the script ends.
+# shellcheck disable=SC2317,SC2329 # the trap runs it (its name in older versions, and in newer)
 cleanup() {
   if [ -n "$PARAMS_DIR" ]; then
+    cd /
     rm -rf -- "$PARAMS_DIR"
   fi
 }
@@ -233,6 +235,24 @@ load_deployment() {
   read -r -a REGION_LIST <<<"$VALUE"
 }
 
+# copy_files: copies all that is shown and deployed into a new private directory, and
+# goes there. The questions can be open for long, and rdk apply or a checkout can
+# change the files meanwhile: only what was checked and shown may be deployed.
+copy_files() {
+  local file
+  PARAMS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rdk-bootstrap.XXXXXX") || die "cannot make a temporary directory for the parameters"
+  PARAMS_DIR=$(cd "$PARAMS_DIR" && pwd) || die "cannot use the temporary directory for the parameters"
+  chmod 700 "$PARAMS_DIR"
+  cp -- roles.yaml account.yaml "$PARAMS_DIR/" || die "cannot copy roles.yaml and account.yaml: run rdk apply and commit the result"
+  cp -- "$DEPLOYMENT_JSON" "$PARAMS_DIR/deployment.json" || die "cannot copy the deployment $DEPLOYMENT: run rdk apply and commit the result"
+  DEPLOYMENT_JSON=$PARAMS_DIR/deployment.json
+  # A repository without permissions has no list of them.
+  for file in ../permissions.json ../../manifest.json; do
+    [ ! -e "$file" ] || cp -- "$file" "$PARAMS_DIR/" || die "cannot copy ${file##*/}"
+  done
+  cd "$PARAMS_DIR"
+}
+
 # check_not_shared: refuses when any other deployment in rdk-managed/deployments
 # maps any account name to this account's number, as rdk apply refuses two
 # deployment files that share an account (deployment-account-shared): two
@@ -299,7 +319,7 @@ check_caller() {
 
 # write_parameters: writes, from the deployment's JSON, the parameters files the
 # stacks are deployed with, in the form aws cloudformation deploy takes
-# (file://), into a new private directory. The two account files differ in
+# (file://), into the private directory. The two account files differ in
 # whether the stack creates the OIDC provider, which is chosen when the stack is
 # deployed (the CLI reads a parameters file only when it is the sole value of
 # --parameter-overrides).
@@ -308,8 +328,6 @@ ACCOUNT_PARAMETERS_WITHOUT='.account_stacks[$a][$r].without_oidc_provider | to_e
 ROLES_PARAMETERS='.environments[$e].stack_parameters | to_entries | map({ParameterKey: .key, ParameterValue: .value}) | sort_by(.ParameterKey)'
 write_parameters() {
   local region entry env stack
-  PARAMS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rdk-bootstrap.XXXXXX") || die "cannot make a temporary directory for the parameters"
-  chmod 700 "$PARAMS_DIR"
   for region in "${REGION_LIST[@]}"; do
     jq --arg a "$ACCOUNT_NAME" --arg r "$region" "$ACCOUNT_PARAMETERS_WITHOUT" "$DEPLOYMENT_JSON" >"$PARAMS_DIR/account-$region.json" ||
       die "cannot write the account stack's parameters for $region"
@@ -348,6 +366,55 @@ stack_state() {
     *_FAILED | *_IN_PROGRESS) die "the stack $2 in $1 is in the state $out; wait for it, or fix it, and run again" ;;
     *) STACK_STATE=present ;;
   esac
+}
+
+# stack_mark REGION STACK: sets STACK_MARK to the stack's id and when it last changed, or
+# to missing.
+stack_mark() {
+  if ! STACK_MARK=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
+    --query 'Stacks[0].[StackId,LastUpdatedTime,CreationTime]' --output text 2>&1); then
+    case $STACK_MARK in
+      *"does not exist"*) STACK_MARK=missing ;;
+      *) die "cannot look up stack $2 in $1: $STACK_MARK" ;;
+    esac
+  fi
+}
+
+# remember_stack REGION STACK: keeps the stack's mark, before anything else is read of
+# it. STACKS is in the order that they are deployed in.
+STACKS=()
+MARKS=()
+remember_stack() {
+  stack_mark "$1" "$2"
+  STACKS+=("$2 $1")
+  MARKS+=("$STACK_MARK")
+}
+
+# check_unchanged: stops if a stack is not as it was when it was checked and shown.
+check_unchanged() {
+  local i stack region
+  for i in "${!STACKS[@]}"; do
+    read -r stack region <<<"${STACKS[$i]}"
+    stack_mark "$region" "$stack"
+    [ "$STACK_MARK" = "${MARKS[$i]}" ] ||
+      die "the stack $stack in $region changed since it was checked: nothing was changed, so run this again"
+  done
+}
+
+# stopped_at REGION STACK WHAT: says how far the changes came. AWS's reason is above it.
+stopped_at() {
+  local entry stack region before='' after='' found=no
+  for entry in "${STACKS[@]}"; do
+    read -r stack region <<<"$entry"
+    if [ "$stack $region" = "$2 $1" ]; then
+      found=yes
+    elif [ "$found" = no ]; then
+      before="${before:+$before, }$stack in $region"
+    else
+      after="${after:+$after, }$stack in $region"
+    fi
+  done
+  die "$3. Done before it: ${before:-none}. Not reached: ${after:-none}. Correct what AWS says above, and run this again: what is done stays as it is. For AWS's reasons: aws cloudformation describe-stack-events --region $1 --stack-name $2"
 }
 
 # stack_output REGION STACK KEY: sets STACK_OUTPUT to the output's value, or to
@@ -396,14 +463,18 @@ bucket_profile() {
   BUCKET_PROFILE=$out
 }
 
-# account_stack REGION: deploys the account stack unless the bucket's profile
-# says otherwise. Whether the stack creates the OIDC provider is chosen by
+# check_account_stack REGION: sets ACCOUNT_PARAMS to the parameters file to deploy
+# the account stack with, or to - when the bucket's profile says not to. It changes
+# nothing. Whether the stack creates the OIDC provider is chosen by
 # which of two parameters files it is given (the CLI cannot mix a file with
 # other overrides). The profile is read from the bucket's own tag, which is what
-# a person would change by hand.
-account_stack() {
-  local region=$1 stack=$STATE_PREFIX params=account-$1 skip=false
+# a person would change by hand. The account has one provider for all regions, so
+# once one region's stack is to create it, the next ones use that.
+PROVIDER_PLANNED=no
+check_account_stack() {
+  local region=$1 stack=$STATE_PREFIX params=account-$1
   local bucket="$STATE_PREFIX-$ACCOUNT-$region-an" tag name version
+  remember_stack "$region" "$stack"
   stack_state "$region" "$stack"
   if [ "$STACK_STATE" = present ]; then
     bucket_profile "$region" "$bucket"
@@ -419,7 +490,8 @@ account_stack() {
     esac
     if [ "$version" -gt "$PROFILE_VERSION" ]; then
       log "$stack: the bucket's profile $name@$version is newer than this repository's $name@$PROFILE_VERSION; leaving it as it is (never downgraded)"
-      skip=true
+      ACCOUNT_PARAMS=-
+      return 0
     fi
     # A provider this stack created stays in it; leaving it out would drop it
     # from the stack (it is retained, but no longer managed).
@@ -431,20 +503,31 @@ account_stack() {
     find_oidc_provider "$region"
     if [ "$OIDC_FOUND" = true ]; then
       log "$stack: the account already has a GitHub OIDC provider; using it"
+    elif [ "$PROVIDER_PLANNED" = yes ]; then
+      log "$stack: an earlier region's account stack creates the GitHub OIDC provider; using it"
     else
       params=$params-oidc
+      PROVIDER_PLANNED=yes
     fi
   fi
-  if [ "$skip" = false ]; then
+  ACCOUNT_PARAMS=$params
+}
+
+# deploy_account_stack REGION PARAMS: as check_account_stack found.
+deploy_account_stack() {
+  local region=$1 params=$2 stack=$STATE_PREFIX
+  if [ "$params" != - ]; then
     log "$stack: deploying the account stack in $region (parameters: $params.json)"
     aws cloudformation deploy --region "$region" --stack-name "$stack" \
       --template-file account.yaml \
       --parameter-overrides "file://$PARAMS_DIR/$params.json" \
       --capabilities CAPABILITY_IAM \
-      --no-fail-on-empty-changeset
+      --no-fail-on-empty-changeset ||
+      stopped_at "$region" "$stack" "the stack $stack in $region was not deployed"
   fi
   aws cloudformation update-termination-protection --region "$region" --stack-name "$stack" \
-    --enable-termination-protection >/dev/null
+    --enable-termination-protection >/dev/null ||
+    stopped_at "$region" "$stack" "the termination protection of the stack $stack in $region was not turned on"
   log "$stack: termination protection is on"
 }
 
@@ -465,7 +548,7 @@ stack_repository_id() {
 }
 
 # What the repository's own Terraform needs, if anything (written by rdk apply).
-PERMISSIONS=../permissions.json
+PERMISSIONS=permissions.json
 ALLOW_NEW=no
 ALLOW_REMOVAL=no
 
@@ -615,7 +698,7 @@ ask() {
   [ -t 0 ] || die "$1 There is no terminal to ask on: run this in one, or give $3 when a person has read the list and approved it"
   printf '%s Type yes: ' "$1"
   read -r answer || true
-  [ "$answer" = yes ] || die "not approved, so this roles stack was not changed"
+  [ "$answer" = yes ] || die "not approved, so nothing was changed"
 }
 
 # show_aws BEGINNING: prints what AWS or its CLI said, from standard input, after the
@@ -684,7 +767,7 @@ approve_permissions() {
     die "cannot fill in the permissions"
   terminal_width
   log ""
-  if [ -n "$wanted" ] && [ "$(jq -r .rdk_version ../../manifest.json 2>/dev/null)" = dev ]; then
+  if [ -n "$wanted" ] && [ "$(jq -r .rdk_version manifest.json 2>/dev/null)" = dev ]; then
     log "WARNING: a development build of rdk made these files, so the pipeline did not compare them with"
     log "what rdk generates. Run rdk apply yourself on this branch, and see that nothing changes."
     log ""
@@ -733,8 +816,11 @@ approve_permissions() {
   fi
 }
 
-# roles_stack REGION ENVIRONMENT STACK: one environment's plan and apply roles.
-roles_stack() {
+# check_roles_stack REGION ENVIRONMENT STACK: stops unless the stack of one environment's
+# plan and apply roles can be deployed, and the person approves what it allows. It
+# changes nothing.
+check_roles_stack() {
+  remember_stack "$1" "$3"
   stack_state "$1" "$3"
   if [ "$STACK_STATE" = present ]; then
     stack_repository_id "$1" "$3"
@@ -744,44 +830,85 @@ roles_stack() {
       die "$3 in $1 is deployed for the repository with id $STACK_REPOSITORY_ID, not $REPOSITORY (id $REPOSITORY_ID): another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for $REPOSITORY, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
   fi
   approve_permissions "$1" "$2" "$3"
+}
+
+# deploy_roles_stack REGION ENVIRONMENT STACK: after check_roles_stack.
+deploy_roles_stack() {
   log "$3: deploying the roles for environment $2 in $1"
   aws cloudformation deploy --region "$1" --stack-name "$3" \
     --template-file roles.yaml \
     --parameter-overrides "file://$PARAMS_DIR/roles-$2.json" \
     --capabilities CAPABILITY_NAMED_IAM \
-    --no-fail-on-empty-changeset
+    --no-fail-on-empty-changeset ||
+    stopped_at "$1" "$3" "the stack $3 in $1 was not deployed"
 }
 
-arguments=()
-for argument in "$@"; do
-  case $argument in
-    --allow-new) ALLOW_NEW=yes ;;
-    --allow-removal) ALLOW_REMOVAL=yes ;;
-    *) arguments+=("$argument") ;;
-  esac
-done
-[ "${#arguments[@]}" -le 1 ] || die "usage: ./bootstrap.sh [--allow-new] [--allow-removal] [<host>/<owner>/<repo>]"
-select_deployment ${arguments[@]+"${arguments[@]}"}
-check_files
-load_deployment
-check_not_shared
-note_shared_number
-say_trust
-check_caller "${REGION_LIST[0]}"
-write_parameters
-
-for region in "${REGION_LIST[@]}"; do
-  log ""
-  log "== $region =="
-  account_stack "$region"
+# region_roles REGION: sets REGION_ROLES to the entries of ROLES that are in the region.
+region_roles() {
+  local entry env stack
+  REGION_ROLES=()
   for entry in "${ROLES[@]}"; do
     read -r env stack <<<"$entry"
     deployment_value --arg e "$env" '.environments[$e].region'
-    if [ "$VALUE" = "$region" ]; then
-      roles_stack "$region" "$env" "$stack"
+    if [ "$VALUE" = "$1" ]; then
+      REGION_ROLES+=("$entry")
     fi
   done
-done
+}
 
-log ""
-log "Bootstrap for account $ACCOUNT_NAME ($ACCOUNT) is complete."
+# All of it is a function, so that bash has read the whole script before it runs: the
+# file itself can change while a question is open.
+main() {
+  local arguments=() argument region steps=() step params entry env stack
+  for argument in "$@"; do
+    case $argument in
+      --allow-new) ALLOW_NEW=yes ;;
+      --allow-removal) ALLOW_REMOVAL=yes ;;
+      *) arguments+=("$argument") ;;
+    esac
+  done
+  [ "${#arguments[@]}" -le 1 ] || die "usage: ./bootstrap.sh [--allow-new] [--allow-removal] [<host>/<owner>/<repo>]"
+  select_deployment ${arguments[@]+"${arguments[@]}"}
+  copy_files
+  check_files
+  load_deployment
+  check_not_shared
+  note_shared_number
+  say_trust
+  check_caller "${REGION_LIST[0]}"
+  write_parameters
+
+  # Every stack is checked, and every question asked, before any is changed: a "no" or
+  # a problem at the last one must not leave the first ones changed.
+  for region in "${REGION_LIST[@]}"; do
+    log ""
+    log "== $region: checking =="
+    check_account_stack "$region"
+    steps+=("$region $ACCOUNT_PARAMS")
+    region_roles "$region"
+    for entry in "${REGION_ROLES[@]}"; do
+      read -r env stack <<<"$entry"
+      check_roles_stack "$region" "$env" "$stack"
+    done
+  done
+  log ""
+  log "Every stack is checked, and nothing was changed until now."
+  check_unchanged
+  for step in "${steps[@]}"; do
+    read -r region params <<<"$step"
+    log ""
+    log "== $region: deploying =="
+    deploy_account_stack "$region" "$params"
+    region_roles "$region"
+    for entry in "${REGION_ROLES[@]}"; do
+      read -r env stack <<<"$entry"
+      deploy_roles_stack "$region" "$env" "$stack"
+    done
+  done
+
+  log ""
+  log "Bootstrap for account $ACCOUNT_NAME ($ACCOUNT) is complete."
+  exit 0
+}
+
+main "$@"

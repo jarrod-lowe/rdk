@@ -18,6 +18,7 @@ import (
 type rule struct {
 	match, out, err string
 	rc              int
+	do              string // shell that runs first; $DIR is the script's directory
 }
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -182,6 +183,7 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 echo "$*" >> "$AWS_CALLS"
 for a in "$@"; do
   case $a in
+    roles.yaml | account.yaml | */roles.yaml | */account.yaml) cat "$a" >> "$AWS_KEPT/$(basename "$a")" ;;
     file://*)
       f=${a#file://}
       dirname "$f" >> "$AWS_DIRS"
@@ -200,6 +202,9 @@ case "$*" in
 		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})
 	for _, r := range rules {
 		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
+		if r.do != "" {
+			fake.WriteString(r.do + "; ")
+		}
 		if r.out != "" {
 			fmt.Fprintf(&fake, "printf '%%s\\n' %s; ", shq(r.out))
 		}
@@ -222,7 +227,7 @@ case "$*" in
 		cmd.Stdin = strings.NewReader(o.answers)
 	}
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept)
+		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept, "DIR="+dir)
 	var stderrBuf, stdoutBuf bytes.Buffer
 	cmd.Stderr, cmd.Stdout = &stderrBuf, &stdoutBuf
 	res := result{params: map[string]string{}}

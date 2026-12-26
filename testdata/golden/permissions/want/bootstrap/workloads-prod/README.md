@@ -354,7 +354,7 @@ AWS_PROFILE=<an admin profile for the account> ./bootstrap.sh <host>/<owner>/<re
 ```
 
 An argument that names no deployment, or one that does not use `workloads-prod`, is an
-error. Then, in order, for each region and then each environment, it:
+error. Then it checks every stack, in each region and for each environment:
 
 - stops unless the credentials are for the account the deployment gives
   `workloads-prod`, and when another account name of the deployment has the same
@@ -366,9 +366,17 @@ error. Then, in order, for each region and then each environment, it:
   leaves a bucket alone whose version is newer than `standard@1`; and
   chooses `CreateOIDCProvider` itself;
 - writes the stacks' parameters from the deployment's JSON to a temporary
-  directory only you can read, and removes it when it ends;
-- deploys the account stack, turns on its termination protection, then
-  deploys each roles stack, all with `aws cloudformation deploy`.
+  directory only you can read, and removes it when it ends; and
+- stops on a roles stack that is another repository's or cannot be updated,
+  and asks about what the repository's own Terraform may do, if that is new or
+  no longer needed.
+
+If it stops there, or an answer is no, nothing was changed. Only after the last
+answer it deploys, region by region: the account stack, with termination protection,
+then each roles stack, all with `aws cloudformation deploy`. It deploys copies that it
+made of the files when it started, so what it showed. It stops first if someone else
+changed one of the stacks meanwhile. If a deployment fails, it says which stacks are
+done and which are not: correct the reason, and run it again.
 
 It is safe to run again, and never deletes anything.
 
