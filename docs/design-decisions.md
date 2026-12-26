@@ -1549,8 +1549,6 @@ policies that a module writes itself.
 - **Taking an entry away stops while a deployed role still has it.** The function's calls would be
   refused, and nothing would report it. No option passes the stop. When something new is asked for
   at the same time, the old statement has to stay declared until the new one is deployed.
-- **No entry may create or update an event source mapping.** AWS checks the mapping's tags, and not
-  whose function it calls.
 - **rdk does not limit an entry to functions by itself.** `lambda:SourceFunctionArn` would, and it
   breaks event source mappings and roles for other services. An author can add it as a condition.
 - *Not tested live yet:* the whole of it, as rdk writes it. The boundary's tags, the time that a
@@ -1564,7 +1562,13 @@ hold every action, since AWS checks some of them on one resource while they act 
 - getting another role's credentials;
 - changing tags, with `without_tags`: whoever sets the tags can take a thing over. An update that takes tags
   may have `without_tags` if every resource has the environment's names;
-- the services that rdk itself uses to keep the roles safe, and those for signing in.
+- the services that rdk itself uses to keep the roles safe, and those for signing in;
+- Lambda, with `without_tags`: another project's function would run code as its role.
+
+**Event source mappings are only to the environment's own functions.** IAM checks a mapping's tags and not whose
+function it calls, so rdk adds a denial of making and changing one, in the policy and in the boundary. For a change, AWS
+holds both the old function and the new one to it. The policy's was measured by hand, for SQS; the boundary's was *not
+tested live yet*. A mapping that calls another project's function already can be deleted, and not repaired.
 
 Where a wildcard covers such an action, the policy denies it. And a statement that only the tags
 hold is shown to the administrator as one that **may reach past this project**, unless rdk has tried

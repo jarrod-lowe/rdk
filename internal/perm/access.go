@@ -128,13 +128,15 @@ func (s Statement) triedInBoundary() bool {
 }
 
 // Statements is what the boundary gets: entries that differ only in the action are in
-// one statement, which has the id of the first.
+// one statement, which has the id of the first. Then come rdk's own, whose Grant is nil.
 func (a Access) Statements() []Out {
 	var out []Out
+	var all []string
 	at := map[string]int{}
 	for i := range a.Grants {
 		g := &a.Grants[i]
 		s := g.Statement
+		all = append(all, s.Actions...)
 		cond := s.Condition
 		if !s.Untagged {
 			cond = tagged(cond)
@@ -148,7 +150,7 @@ func (a Access) Statements() []Out {
 		at[key] = len(out)
 		out = append(out, Out{Sid: Short(g.ID), Actions: slices.Clone(s.Actions), Resources: s.Resources, Condition: cond, Grant: g})
 	}
-	return out
+	return append(out, mappingDenial(all)...)
 }
 
 // ConsumerPolicy is the policy of a function or module that connects to profiles with
@@ -200,12 +202,12 @@ func InlineSize(statements []Statement) (int, error) {
 	return utf8.RuneCount(doc), err
 }
 
-// The actions of Lambda that would be in startsCode and changesCode. There they would
-// take away what the deploy role can do to the project's own functions, so they are
+// More actions of Lambda that start or change code. In startsCode and changesCode they
+// would take away what the deploy role can do to the project's own functions, so they are
 // only for the words to the approver.
 var (
 	lambdaStarts  = strings.Fields("lambda:InvokeAsync lambda:InvokeFunction lambda:InvokeFunctionUrl")
-	lambdaChanges = strings.Fields("lambda:CreateEventSourceMapping lambda:UpdateAlias lambda:UpdateEventSourceMapping lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration")
+	lambdaChanges = strings.Fields("lambda:UpdateAlias lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration")
 	lambdaOpens   = strings.Fields("lambda:AddPermission lambda:CreateFunctionUrlConfig lambda:PutFunctionEventInvokeConfig lambda:PutResourcePolicy")
 	becomes       = strings.Fields("sts:AssumeRole sts:AssumeRoleWithSAML sts:AssumeRoleWithWebIdentity sts:AssumeRoot")
 )
@@ -221,6 +223,7 @@ func (s Statement) Words() []string {
 	}{
 		{slices.Concat(startsCode, lambdaStarts), "starts something that has a role of its own, which this does not limit"},
 		{slices.Concat(changesCode, lambdaChanges), "changes something that has a role of its own, which this does not limit"},
+		{changesMappings, "changes which function is called, and with what: the function must have this environment's names"},
 		{givesCredentials, "gives the credentials of another role, or a way into a machine that has one"},
 		{opensData, "gives a token or a password for the data of a service"},
 		{becomes, "acts as another role"},

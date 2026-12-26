@@ -606,7 +606,7 @@ func TestNoAdviceToAddWhatRdkRefuses(t *testing.T) {
 	}
 	const text = "Error: creating it: api error AccessDenied: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
 	for action, never := range map[string]bool{
-		"iam:CreateUser": true, "sts:AssumeRole": true, "lambda:CreateFunction": true, "s3:CreateBucket": true, "SQS:ReceiveMessage": true, "ecs:RunTask": true,
+		"iam:CreateUser": true, "sts:AssumeRole": true, "lambda:RunMicrovm": true, "s3:CreateBucket": true, "SQS:ReceiveMessage": true, "ecs:RunTask": true,
 		"sqs:CreateQueue": false, "ecs:CreateCluster": false, "s3tables:CreateTable": false, "ecs:RunTas": false,
 	} {
 		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", fmt.Sprintf(text, action, "arn:aws:x:r:1:acme-dev-x")), "FAKE_LIST=exact")

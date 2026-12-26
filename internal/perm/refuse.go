@@ -34,8 +34,7 @@ var refusedServices = map[string]string{
 	"identity-sync":      "it gives people access to accounts",
 	"signin":             "it gives people access to accounts",
 
-	"s3":     "Terraform's state is in a bucket, and the role can already do everything to the project's own buckets",
-	"lambda": "changing another project's function is running code as its role, and the role can already do everything to the project's own functions",
+	"s3": "Terraform's state is in a bucket, and the role can already do everything to the project's own buckets",
 }
 
 // accessRefuses is of those, the services that no role of the environment may have: with
@@ -50,10 +49,6 @@ func init() {
 		accessRefuses[svc] = refusedServices[svc]
 	}
 }
-
-// changesMappings are the actions that choose the function of an event source mapping.
-// The project's tags are checked on the mapping only (measured).
-var changesMappings = []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"}
 
 // readsOnly are actions of a service that accessRefuses has, and that are allowed.
 var readsOnly = regexp.MustCompile(`(?i)^(iam|cloudformation):(get|list|describe)`)
@@ -124,6 +119,7 @@ var startsCode = actionNames(map[string]string{
 	"glue":                 "RunStatement StartBlueprintRun StartJobRun StartNotebook StartWorkflowRun",
 	"imagebuilder":         "StartImagePipelineExecution",
 	"kinesisanalytics":     "CreateApplicationPresignedUrl",
+	"lambda":               "ConnectMicrovm ResumeMicrovm RunMicrovm",
 	"opsworks":             "CreateDeployment",
 	"sagemaker":            "CreatePresignedDomainUrl CreatePresignedNotebookInstanceUrl RetryPipelineExecution StartPipelineExecution StartSession",
 	"ssm":                  "CreateAssociation CreateAssociationBatch RegisterTaskWithMaintenanceWindow ResumeSession SendCommand StartAssociationsOnce StartAutomationExecution StartChangeRequestExecution StartSession UpdateAssociation UpdateMaintenanceWindowTask",
@@ -147,6 +143,7 @@ var givesCredentials = actionNames(map[string]string{
 	"gamelift":         "GetComputeAccess GetInstanceAccess RequestUploadCredentials",
 	"glue":             "GlueNotebookAuthorize GlueNotebookRefreshCredentials",
 	"iq-permission":    "AssumePermissionRole",
+	"lambda":           "CreateMicrovmAuthToken CreateMicrovmShellAuthToken",
 	"lakeformation":    "GetDataAccess GetTemporaryGlueFunctionCredentials GetTemporaryGluePartitionCredentials GetTemporaryGlueTableCredentials",
 	"lightsail":        "CreateGUISessionAccessDetails DownloadDefaultKeyPair GetInstanceAccessDetails",
 	"opsworks":         "GrantAccess",
@@ -250,7 +247,24 @@ func (s Statement) Widens() []string {
 			out = append(out, w.action+" "+w.means)
 		}
 	}
+	if s.newFunctions("lambda:CreateFunction") {
+		means := "can make functions with any name that is free"
+		if s.newFunctions("lambda:CreateFunctionUrlConfig") {
+			means += ", and give them a public address"
+		}
+		out = append(out, means+": they have this project's tags, and not its names")
+	}
 	return out
+}
+
+// newFunctions says whether the statement allows an action on a function whose name is
+// not this environment's. Without a statement, the deploy role needs the names too.
+func (s Statement) newFunctions(action string) bool {
+	return slices.ContainsFunc(s.Resources, func(r string) bool {
+		one := s
+		one.Resources = []string{r}
+		return !named(r) && one.canDo(action, "arn:*:lambda:*:*:function:*")
+	})
 }
 
 // changesCode are actions that change what runs under such a role. Each is checked
@@ -380,9 +394,6 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	}
 	action := svc + ":" + name
 	lower := strings.ToLower(action)
-	if c.rules.access && slices.ContainsFunc(changesMappings, func(a string) bool { return canMatch(action, a) }) {
-		return bad(diag.CodePermissionRefused, "it could make an event source mapping call another project's function: AWS checks the mapping's tags, and not whose function it calls", "list the other actions, without "+and(changesMappings))
-	}
 	if !c.rules.access && refusedActions[lower] {
 		return bad(diag.CodePermissionRefused, "the deploy role is always refused it (DD-24)", "remove it: Terraform does not need it, and a function reads a queue with its own role")
 	}
@@ -395,6 +406,9 @@ func (c *checker) action(field, written string, untagged bool) (string, bool) {
 	}
 	if !c.rules.access && !wild && has(givesCredentials, action) {
 		return bad(diag.CodePermissionRefused, "it gives the credentials of another role, or a way into a machine that has one", "remove it: Terraform does not need it")
+	}
+	if untagged && svc == "lambda" && !c.rules.access {
+		return bad(diag.CodePermissionRefused, "with without_tags it could change another project's function, which is running code as its role", "remove without_tags, so that it reaches only the project's own things")
 	}
 	if untagged {
 		if wild {
