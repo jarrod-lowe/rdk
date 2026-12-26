@@ -469,7 +469,7 @@ stopped_at() {
       after="${after:+$after, }$stack in $region"
     fi
   done
-  die "$3. Done before it: ${before:-none}. Not reached: ${after:-none}. Correct what AWS says above, and run this again: what is done stays as it is"
+  die "$3. Done before it: ${before:-none}. Not reached: ${after:-none}. Correct what AWS says above, and run this again: what is done stays as it is. For AWS's reasons: aws cloudformation describe-stack-events --region $1 --stack-name $2"
 }
 
 # stack_output REGION STACK KEY: sets STACK_OUTPUT to the output's value, or to
