@@ -400,8 +400,8 @@ For another service, such as SQS or EventBridge, the module's definition asks, i
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an
 administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
 then the apply stops before it changes anything. Do not add and remove permissions in the
-same pull request: add first, then remove, as the bootstrap README says. Some things cannot be asked for, such as
-Lambda layers and event source mappings, IAM policies that are not part of a role, and
+same pull request: add first, then remove, as the bootstrap README says. Some things cannot be asked for, or
+do not work yet if they are, such as Lambda layers, IAM policies that are not part of a role, and
 starting ECS tasks. A deployment that needs what was not asked for fails part way, and
 says what was refused; a plan does not.
 
@@ -412,6 +412,11 @@ profile to have it. A role that a module makes needs no connection, only the pro
 module writes that role's policy. To give a policy to a function for something that is itself
 made from the function's ARN, as a Cognito user pool is, do not connect the two, which would
 be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.
+
+To feed a function from a queue or a stream, the module makes an event source mapping, for
+which it asks `["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]` on
+`*`, and the function connects to a profile that may read. A mapping can call only this
+environment's functions.
 
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call

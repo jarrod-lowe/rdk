@@ -109,6 +109,9 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		added := "\n          # What this repository's definitions declare in their access. Any role of the\n" +
 			"          # environment may be given it. ../permissions.json has who declares it.\n"
 		for _, s := range policy.Access.Statements() {
+			if s.Grant == nil {
+				added += "          # " + s.Why + "\n"
+			}
 			statement, err := s.Template("          ")
 			if err != nil {
 				return nil, err
@@ -214,7 +217,7 @@ type permissionsDoc struct {
 	Grants []grantDoc `json:"grants"`
 	// About says more of a group.
 	About map[string]string `json:"about,omitempty"`
-	// Added says what rdk adds to the policy for itself.
+	// Added says what rdk adds to the policy and the boundary for itself.
 	Added []string `json:"added,omitempty"`
 	// Policy is the deploy role's, and Boundary what the access adds to the boundary.
 	// Each is there if it has a statement.
@@ -263,7 +266,13 @@ func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
 		}
 	}
 	if !policy.Access.Empty() {
-		text, err := perm.Document(policy.Access.Statements(), func(s string) string { return s })
+		statements := policy.Access.Statements()
+		for _, s := range statements {
+			if s.Grant == nil {
+				doc.Added = append(doc.Added, "In the boundary, "+s.Sid+": "+s.Why)
+			}
+		}
+		text, err := perm.Document(statements, func(s string) string { return s })
 		if err != nil {
 			return doc, err
 		}

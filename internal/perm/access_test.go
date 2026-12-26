@@ -297,27 +297,6 @@ func TestALimitToFunctions(t *testing.T) {
 	}
 }
 
-// IAM checks a mapping's tags, and not whose function it calls. So no entry may make or
-// change one, whatever the wildcard.
-func TestAccessCannotMakeMappings(t *testing.T) {
-	reason := "without_tags: a reason that is long enough"
-	for _, action := range []string{"lambda:CreateEventSourceMapping", "LAMBDA:updateeventsourcemapping", "lambda:*", "lambda:*Mapping", "lambda:Create*", "lambda:Up*", "lambda:??????EventSourceMapping"} {
-		_, problems := accessOf(t, allow("\""+action+"\"", `"*"`))
-		if !slices.ContainsFunc(problems, func(p Problem) bool {
-			return p.Code == diag.CodePermissionRefused && strings.Contains(p.Summary, "whose function")
-		}) {
-			t.Errorf("%s: %+v", action, problems)
-		}
-	}
-	for _, action := range []string{"lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"} {
-		_, problems := accessOf(t, allow(action, `"*"`, reason))
-		if errs, _ := split(problems); !slices.Contains(errs, diag.CodePermissionRefused) {
-			t.Errorf("%s, with a reason: %+v", action, problems)
-		}
-	}
-	goodAccess(t, allow(`["lambda:DeleteEventSourceMapping", "lambda:List*", "lambda:UpdateFunction*"]`, byOutput))
-}
-
 // With one of these in the boundary, what an administrator approves would limit nothing.
 func TestServicesThatNoRoleMayHave(t *testing.T) {
 	want := strings.Fields("account cloudformation controltower iam identity-sync identitystore identitystore-auth organizations rolesanywhere servicecatalog signin sso sso-directory sso-oauth")

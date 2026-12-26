@@ -241,7 +241,7 @@ func (p Policy) Statements() []Out {
 	var out []Out
 	opened, needsDenial := map[string]bool{}, map[string]bool{}
 	changesAPI := false
-	var code []string
+	var code, all []string
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		s := g.Statement
@@ -254,6 +254,7 @@ func (p Policy) Statements() []Out {
 			cond = tagged(cond)
 		}
 		out = append(out, Out{Sid: Short(g.ID), Actions: s.Actions, Resources: s.Resources, Condition: cond, Grant: g})
+		all = append(all, s.Actions...)
 		for _, a := range s.Actions {
 			code = append(code, startedBy(a)...)
 			for _, change := range tagMethods {
@@ -277,6 +278,7 @@ func (p Policy) Statements() []Out {
 				Why:       "No stage may be made with tags: it would not be held to its API's owner, so it could be on another project's " + f.name + "."})
 		}
 	}
+	out = append(out, mappingDenial(all)...)
 	if len(code) > 0 {
 		out = append(out, Out{Sid: "NoCode", Deny: true, Actions: sortedSet(code), Resources: []string{"*"},
 			Why: "Nothing may start code under another role or get its credentials, though an action above with a * includes that."})
