@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // connectionsSection is the README's "Connections" section for the graph, or
@@ -464,6 +465,59 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 		}
 	}
 	return b.String()
+}
+
+// sizesSection says what every setting that a size can give comes to in each
+// environment, and who says so. It is empty for a project whose definitions ask for no
+// size.
+func sizesSection(defs []parse.Definition, envs []naming.Environment, sized settings.Table) (string, error) {
+	if len(envs) == 0 || !slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(sized.Of(d.Name)) > 0 }) {
+		return "", nil
+	}
+	defs = slices.Clone(defs)
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var b strings.Builder
+	b.WriteString("\n## Sizes\n\n")
+	b.WriteString("A definition asks for a size by name, and a `kind: policy` in `rdk/` says what the name\n")
+	b.WriteString("means in each type of environment.\n\n")
+	for _, d := range defs {
+		m, ok, err := module(d)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			continue
+		}
+		inputs, err := m.ModuleCall(d.Attrs)
+		if err != nil {
+			return "", fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
+		}
+		given := sized.Of(d.Name)
+		for _, f := range m.Schema().Fields {
+			if !f.Sized {
+				continue
+			}
+			i := slices.IndexFunc(given, func(s settings.Setting) bool { return s.Name == f.Name })
+			if i < 0 {
+				from := "rdk's default"
+				if _, own := d.Attrs[f.Name]; own {
+					from = "from " + codeSpan("rdk/"+d.File)
+				}
+				b.WriteString(fmt.Sprintf("- %s: %s is %v in every environment (%s)\n", codeSpan(d.Name), codeSpan(f.Name), inputs[f.Name], from))
+				continue
+			}
+			var values []string
+			for _, e := range envs {
+				values = append(values, fmt.Sprintf("%v in %s", given[i].In[e.Name].Value, codeSpan(e.Name)))
+			}
+			if given[i].Same != nil {
+				values = []string{fmt.Sprintf("%v in every environment", given[i].Same)}
+			}
+			from := given[i].In[envs[0].Name].Source
+			b.WriteString(fmt.Sprintf("- %s: %s is %s (size %s, from %s)\n", codeSpan(d.Name), codeSpan(f.Name), strings.Join(values, ", "), codeSpan(from.Size), codeSpan("rdk/"+from.File)))
+		}
+	}
+	return b.String(), nil
 }
 
 // placeholderIn reports whether any listed name holds the placeholder.

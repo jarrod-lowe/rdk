@@ -163,3 +163,13 @@ func TestDuplicateNameSaysNameNotResourceName(t *testing.T) {
 		t.Fatalf("err = %v, hint = %q", err, d.Hint)
 	}
 }
+
+// A reader who copied an example would make production an environment that needs no
+// approval.
+func TestAnUnknownTypeSuggestsNoOther(t *testing.T) {
+	env := "kind: environment\nname: prod\ndescription: d\ntype: production\naccount: a\n"
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "prod.yaml": env}), "rdk")
+	if d := diagOf(t, err); d.Code != diag.CodeFieldNotInChoices || d.Hint != "" || !strings.Contains(d.Summary, "dev, stage, prod") {
+		t.Errorf("%+v", d)
+	}
+}

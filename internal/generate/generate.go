@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // readme is the banner dropped at the root of the managed directory. It lives
@@ -48,9 +49,17 @@ type Context = emit.Context
 // caller that does not check gets a JSON file with the environments it has.
 func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	envs := environmentsOf(defs)
+	sized, ds := settings.Resolve(defs)
+	if len(ds) > 0 { // apply has refused them
+		return nil, fmt.Errorf("%s: internal error: %s", ds[0].File, ds[0].Summary)
+	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	sizes, err := sizesSection(defs, envs, sized)
+	if err != nil {
+		return nil, err
+	}
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+sizes+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -60,7 +69,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 
-	doc, err := tfDoc(defs, graph)
+	doc, err := tfDoc(defs, graph, sized)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +80,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc()); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(sized)); err != nil {
 		return nil, err
 	}
 	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
@@ -83,7 +92,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if err := checkNames(defs, env, names); err != nil {
 			return nil, err
 		}
-		doc, err := tfvarsDoc(env, names)
+		doc, err := tfvarsDoc(env, names, sized)
 		if err != nil {
 			return nil, err
 		}

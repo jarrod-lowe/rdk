@@ -311,6 +311,15 @@ lowest → highest precedence:
    env-type; wins over everything. A conflicting explicit value is a **surfaced
    error**, never a silent override.
 
+**What is built (2026-12-27, DD-29)** is less, and in places different:
+
+- The order of layers stays, without pins, and without mandates for now. A size counts as what the definition says
+  (layer 4), and not as a policy's default.
+- `size` and `memory_mb` together are refused, so no order is needed between them.
+- `--trace` will not be needed: `rdk explain`, which is not built yet, is to say what lost as well.
+- Two policies that define the same size are an error, which settles the conflict within a layer for sizes.
+- The example of a mandate, tracing, does not fit rdk today, as tracing is always on.
+
 **Decision — provenance is a first-class output.** The resolver is a function
 `resolve(setting, resource, env) → {value, winning_layer, source, losers[]}`.
 `source` is concrete (definition file+path, or policy name + env-type branch, or
@@ -1791,6 +1800,26 @@ so they should be short, and like the names in resources. A type is still not a 
 
 ---
 
+## DD-29 — Named sizes, in policies
+
+**Decision (the user's, 2026-12-27).** A definition says `size: large`, and a file of `kind: policy` says what `large`
+means in each type of environment. The definition still says nothing about environments (DD-9). The design is
+`docs/superpowers/specs/2026-12-27-policies-design.md`.
+
+- **A size sets only a function's memory.** A kind marks the settings that a size may set, in its schema (`Sized`).
+- **Every project names and defines its own sizes, and none is built in.** So an upgrade of rdk cannot change what `large`
+  means.
+- **The keys are types of environment, or `default`** for each type that is not listed. They are not the names of environments.
+- **A size must have a value for every environment that exists**, even if nothing uses it. rdk's own 128 MB is never put in
+  its place, as a "large" function with 128 MB would be wrong with nothing to show it.
+- **A value that is the same everywhere stays a plain value in `main.tf.json`.** Only one that differs is in the variables
+  files, as `settings`. So a project with no policy gets the same files as before, and a value can move from one form to the
+  other with an empty plan. The type of the variable is `any`, as `map(any)` refuses a number and `true` together.
+- **One package decides the values** (`internal/settings`), and keeps where each came from, for `rdk explain`.
+- **Rules that no definition may break** (DD-7's mandates) wait until a project needs one.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1823,5 +1852,6 @@ so they should be short, and like the names in resources. A type is still not a 
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; residual: `defaults` and `rdk explain` |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

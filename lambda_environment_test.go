@@ -73,7 +73,7 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"Message":"none"}`))
 	case r.Method == http.MethodGet && what == "":
-		_ = json.NewEncoder(w).Encode(map[string]any{"Configuration": function, "Code": map[string]string{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"Configuration": function, "Code": map[string]string{}, "Tags": function["Tags"]})
 	case r.Method == http.MethodGet && what == "configuration":
 		_ = json.NewEncoder(w).Encode(function)
 	case r.Method == http.MethodGet && what == "versions":
@@ -152,24 +152,30 @@ module "function" {
 }
 `
 
+// deployedFunction is what a function's module was given.
+type deployedFunction struct {
+	module, role, path, boundary, logs string
+	tags                               map[string]any
+}
+
 // lambdaState has the rest of the module, which is not tested here, as deployed.
 // Nothing asks AWS about it.
-func lambdaState(provider string) string {
+func lambdaState(provider string, f deployedFunction) string {
 	resource := func(kind, name string, version int, attributes map[string]any) map[string]any {
-		return map[string]any{"module": "module.function", "mode": "managed", "type": kind, "name": name, "provider": `provider["` + provider + `"]`,
+		return map[string]any{"module": "module." + f.module, "mode": "managed", "type": kind, "name": name, "provider": `provider["` + provider + `"]`,
 			"instances": []any{map[string]any{"schema_version": version, "attributes": attributes}}}
 	}
 	attachment := func(name, policy string) map[string]any {
 		arn := "arn:aws:iam::aws:policy/" + policy
-		return resource("aws_iam_role_policy_attachment", name, 0, map[string]any{"id": "r/" + arn, "role": "r", "policy_arn": arn})
+		return resource("aws_iam_role_policy_attachment", name, 0, map[string]any{"id": f.role + "/" + arn, "role": f.role, "policy_arn": arn})
 	}
 	b, _ := json.Marshal(map[string]any{"version": 4, "terraform_version": "1.10.0", "serial": 1, "lineage": "x", "outputs": map[string]any{}, "resources": []any{
-		resource("aws_cloudwatch_log_group", "this", 0, map[string]any{"id": "/g", "name": "/g", "arn": "arn:aws:logs:ap-southeast-2:123456789012:log-group:/g",
-			"region": "ap-southeast-2", "retention_in_days": 30, "skip_destroy": false, "deletion_protection_enabled": false, "log_group_class": "STANDARD", "name_prefix": "", "tags_all": map[string]any{}}),
-		resource("aws_iam_role", "this", 0, map[string]any{"id": "r", "name": "r", "arn": "arn:aws:iam::123456789012:role/r", "path": "/",
-			"permissions_boundary": "arn:aws:iam::123456789012:policy/b", "force_detach_policies": false, "max_session_duration": 3600, "name_prefix": "", "description": "",
+		resource("aws_cloudwatch_log_group", "this", 0, map[string]any{"id": f.logs, "name": f.logs, "arn": "arn:aws:logs:ap-southeast-2:123456789012:log-group:" + f.logs,
+			"region": "ap-southeast-2", "retention_in_days": 30, "skip_destroy": false, "deletion_protection_enabled": false, "log_group_class": "STANDARD", "name_prefix": "", "tags_all": f.tags}),
+		resource("aws_iam_role", "this", 0, map[string]any{"id": f.role, "name": f.role, "arn": "arn:aws:iam::123456789012:role" + f.path + f.role, "path": f.path,
+			"permissions_boundary": "arn:aws:iam::123456789012:policy/" + f.boundary, "force_detach_policies": false, "max_session_duration": 3600, "name_prefix": "", "description": "",
 			"assume_role_policy":  `{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"}}],"Version":"2012-10-17"}`,
-			"managed_policy_arns": []any{}, "inline_policy": []any{}, "tags_all": map[string]any{}, "unique_id": "x", "create_date": "2026-01-01T00:00:00Z"}),
+			"managed_policy_arns": []any{}, "inline_policy": []any{}, "tags_all": f.tags, "unique_id": "x", "create_date": "2026-01-01T00:00:00Z"}),
 		attachment("basic_execution", "service-role/AWSLambdaBasicExecutionRole"),
 		attachment("xray", "AWSXRayDaemonWriteAccess"),
 	}})
@@ -191,7 +197,7 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFiles(t, dir, map[string]string{"main.tf": lambdaRoot, "pin.tf.json": pinnedProvider, "function.zip": "not really a zip",
-		"terraform.tfstate": lambdaState(registry)})
+		"terraform.tfstate": lambdaState(registry, deployedFunction{"function", "r", "/", "b", "/g", map[string]any{}})})
 	initTerraform(t, tf, dir)
 
 	// The module as it was: a function that it deployed must not be changed for nothing.

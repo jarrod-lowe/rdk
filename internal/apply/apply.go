@@ -23,6 +23,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 const (
@@ -198,6 +199,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, NameClashes(defs, deps, policy)...)
 	moves := checkMoves(store, defs, deps, opts.AllowRenames)
 	all = append(all, moves...)
+	_, sizes := settings.Resolve(defs)
+	all = append(all, sizes...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err

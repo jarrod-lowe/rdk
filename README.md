@@ -57,6 +57,23 @@ that the committed files are what it generates. A build from a checkout calls it
    account: workloads-dev
    ```
 
+   A function can ask for its memory by the name of a size, such as `size: large`, and
+   `rdk/sizes.yaml` then says what each size means in each type of environment. The names
+   and the numbers are yours:
+
+   ```yaml
+   kind: policy
+   name: sizes
+   description: What each size means
+   sizes:
+     lambda:
+       small: { memory_mb: { default: 128, prod: 256 } }
+       large: { memory_mb: { default: 384, prod: 512 } }
+   ```
+
+   `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
+   whatever the environments are called.
+
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
    region of `dev`. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, and commit everything.
