@@ -113,7 +113,8 @@ type previousManifest struct {
 // since guessing would either forget files rdk owns or claim ones it does not.
 // The raw bytes and whether the file existed are what Materialize compares against
 // under the lock. The version is kept, if it could be read, even when the rest is
-// refused: a newer rdk may have written a file that this one does not know.
+// refused: a newer rdk may write a manifest, or name a file, that this one does not
+// know.
 func readPreviousManifest(store repofs.Store, o outsideSpec) previousManifest {
 	var m manifest.Manifest
 	raw, err := store.ReadFile(manifestPath)
@@ -126,7 +127,7 @@ func readPreviousManifest(store repofs.Store, o outsideSpec) previousManifest {
 		}
 	}
 	if err != nil {
-		return previousManifest{Manifest: manifest.Manifest{RdkVersion: m.RdkVersion}, err: diag.Wrap(err, diag.Diagnostic{
+		return previousManifest{Manifest: manifest.Manifest{RdkVersion: manifest.Version(raw)}, err: diag.Wrap(err, diag.Diagnostic{
 			Code:    diag.CodeManifestUnreadable,
 			File:    manifestPath,
 			Summary: "cannot read rdk's manifest of the files it owns outside " + ManagedDir + "/",

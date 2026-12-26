@@ -119,14 +119,16 @@ func TestAFirstApplySaysNothingOfVersions(t *testing.T) {
 	})
 }
 
-// A definition or an outside file that only the newer rdk knows would otherwise be
+// A definition, an outside file or a form of the manifest that only the newer rdk knows would otherwise be
 // blamed, and the user sent to edit it.
 func TestTheOlderRdkIsRefusedBeforeWhatItDoesNotKnow(t *testing.T) {
 	eachStore(t, func(t *testing.T, r outsideRepo) {
-		r.put(manifestPath, `{"rdk_version": "v0.2.0", "outside_files": {"a/new/file": "x"}}`)
 		r.put("rdk/new.yaml", "kind: something-new\nname: x\n")
-		_, err := applyAs(r, "v0.1.0", false)
-		wantCodes(t, err, diag.CodeOlderRdk)
+		for _, files := range []string{`{"a/new/file": "x"}`, `[{"path": "a/new/file"}]`} {
+			r.put(manifestPath, `{"rdk_version": "v0.2.0", "outside_files": `+files+`}`)
+			_, err := applyAs(r, "v0.1.0", false)
+			wantCodes(t, err, diag.CodeOlderRdk)
+		}
 	})
 }
 
