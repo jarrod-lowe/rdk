@@ -16,6 +16,13 @@ import (
 // for, and never that GitHub or Go's proxy agrees.
 const fakeReleaseGH = `#!/usr/bin/env bash
 printf 'gh %s\n' "$*" >>"$FAKE_LOG"
+if [ "$1" = api ]; then
+  case "${FAKE_RELEASE:-}" in
+  there) exit ;;
+  away) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  esac
+fi
 [ "${FAKE_GH:-}" != refuse ] || { echo "HTTP 403" >&2; exit 1; }
 git --git-dir="$FAKE_ORIGIN" tag "$3" "${FAKE_TARGET:-$GITHUB_SHA}"
 [ "${FAKE_GH:-}" != timeout ] || { echo "HTTP 502" >&2; exit 1; }
@@ -24,7 +31,7 @@ git --git-dir="$FAKE_ORIGIN" tag "$3" "${FAKE_TARGET:-$GITHUB_SHA}"
 const fakeReleaseGo = `#!/usr/bin/env bash
 printf 'go %s GOPRIVATE=%s\n' "$*" "${GOPRIVATE:-}" >>"$FAKE_LOG"
 v=${2##*@}
-[ "$v" != "${FAKE_UNKNOWN:-}" ] || { echo "unknown revision" >&2; exit 1; }
+[ "$v" != "${FAKE_UNKNOWN:-}" ] || { echo "${FAKE_ERROR:-unknown revision $v}" >&2; exit 1; }
 [ "$v" != "$GITHUB_SHA" ] || v=v0.1.1-0.20270101000000-${v:0:12}
 mkdir -p "$GOBIN"
 cat >"$GOBIN/rdk" <<EOF
@@ -79,7 +86,9 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 	s.git("init", "-q", "--bare", "-b", "main", s.origin)
 	s.git("remote", "add", "origin", s.origin)
 	s.commit()
-	s.git("push", "-q", "origin", "main", "main:refs/tags/v0.1.0")
+	s.git("push", "-q", "origin", "main:refs/tags/v0.1.0")
+	s.commit()
+	s.git("push", "-q", "origin", "main")
 	s.env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "GOPRIVATE=", "GITHUB_STEP_SUMMARY=",
 		"VERSION=v0.2.0", "GITHUB_REF=refs/heads/main", "GITHUB_REPOSITORY=acme/rdk", "GITHUB_SHA="+s.sha,
 		"FAKE_LOG="+s.logged, "FAKE_ORIGIN="+s.origin)
@@ -169,7 +178,7 @@ func TestReleaseChecks(t *testing.T) {
 		"previousRdk is old":      {change: tag("v0.1.1"), want: "previousRdk in upgrade_test.go is v0.1.0, and the last release is v0.1.1: raise it"},
 		"previousRdk is a commit": {change: previous("v0.0.0-20261226103424-0c89a2035333"), want: "the last release is v0.1.0"},
 		"no previousRdk":          {change: func(s *releaseSandbox) { s.write("upgrade_test.go", "") }, want: "is not found"},
-		"GitHub is away":          {change: func(s *releaseSandbox) { s.git("remote", "set-url", "origin", "/nowhere") }, want: "cannot read main from GitHub"},
+		"GitHub is away":          {change: func(s *releaseSandbox) { s.git("remote", "set-url", "origin", "/nowhere") }, want: "from GitHub: run the job again"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -227,7 +236,7 @@ func TestReleasePublish(t *testing.T) {
 	}{
 		"published":                      {"", []string{"Published v0.2.0 from "}},
 		"refused":                        {"FAKE_GH=refuse", []string{"HTTP 403", "nothing was published"}},
-		"an error after it is published": {"FAKE_GH=timeout", []string{"v0.2.0 IS published", "Do not move or delete the tag"}},
+		"an error after it is published": {"FAKE_GH=timeout", []string{"v0.2.0 IS published", "Re-run failed jobs", "Do not move or delete the tag"}},
 		"the tag is elsewhere":           {"FAKE_TARGET=other", []string{"v0.2.0 IS published, but its tag is at", "release a new version"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -255,6 +264,41 @@ func TestReleasePublish(t *testing.T) {
 	}
 }
 
+// Re-run failed jobs, after GitHub published but answered with an error.
+func TestReleasePublishAgain(t *testing.T) {
+	for name, tt := range map[string]struct {
+		elsewhere bool // the tag is at another commit
+		release   string
+		ok        bool
+		want      string
+	}{
+		"all is there":           {false, "there", true, "v0.2.0 was published already, from "},
+		"the tag has no release": {false, "", false, "it has no release. Make the release by hand for that tag"},
+		"GitHub is away":         {false, "away", false, "GitHub does not say whether its release is there: run this job again"},
+		"the tag is elsewhere":   {true, "there", false, "v0.2.0 is published already, and a version is never changed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newReleaseSandbox(t)
+			s.git("push", "-q", "origin", "main:refs/tags/v0.2.0")
+			// main moves on meanwhile, which must not stop it.
+			first := s.sha
+			s.commit()
+			s.git("push", "-q", "origin", "main")
+			sha := first
+			if tt.elsewhere {
+				sha = s.sha
+			}
+			ok, out, log := s.run("publish", "GITHUB_SHA="+sha, "FAKE_RELEASE="+tt.release)
+			if ok != tt.ok || !strings.Contains(out, tt.want) {
+				t.Errorf("passed: %v, want %q:\n%s", ok, tt.want, out)
+			}
+			if strings.Contains(log, "gh release create") {
+				t.Errorf("it published again: %s", log)
+			}
+		})
+	}
+}
+
 func TestReleaseVerify(t *testing.T) {
 	const module = "go install github.com/jarrod-lowe/rdk@"
 	for name, tt := range map[string]struct {
@@ -268,13 +312,16 @@ func TestReleaseVerify(t *testing.T) {
 			module + "v0.1.0 GOPRIVATE=\n", module + "v0.2.0 GOPRIVATE=\n",
 			"v0.1.0 apply one\nv0.2.0 apply one\ncheck one\nv0.1.0 apply two\nv0.2.0 apply two\ncheck two\n"}},
 		// The commit must not go into Go's public proxy.
-		"rehearse":              {"rehearse", nil, true, "upgrades 2 projects", []string{"@{sha} GOPRIVATE=github.com/jarrod-lowe/rdk\n", "check two"}},
-		"it uses something new": {"verify", []string{"FAKE_REFUSES=v0.1.0:one"}, true, "refuses the project one, so its upgrade is not tried", []string{"check two"}},
-		"it is all new":         {"verify", []string{"FAKE_REFUSES=v0.1.0:all"}, false, "refuses every golden project", nil},
-		"cannot be installed":   {"verify", []string{"FAKE_UNKNOWN=v0.2.0"}, false, "cannot install github.com/jarrod-lowe/rdk@v0.2.0, in five tries", nil},
-		"says another version":  {"verify", []string{"FAKE_SAYS=v0.1.9"}, false, "calls itself v0.1.9", nil},
-		"cannot be applied":     {"verify", []string{"FAKE_REFUSES=v0.2.0:two"}, false, "cannot be applied to the project two", nil},
-		"the check fails":       {"verify", []string{"FAKE_CHECK=1"}, false, "fails the pipeline's check", nil},
+		"rehearse":                      {"rehearse", nil, true, "upgrades 2 projects", []string{"@{sha} GOPRIVATE=github.com/jarrod-lowe/rdk\n", "check two"}},
+		"it uses something new":         {"verify", []string{"FAKE_REFUSES=v0.1.0:one"}, true, "refuses the project one, so its upgrade is not tried", []string{"check two"}},
+		"it is all new":                 {"verify", []string{"FAKE_REFUSES=v0.1.0:all"}, false, "refuses every golden project", nil},
+		"not found yet":                 {"verify", []string{"FAKE_UNKNOWN=v0.2.0"}, false, "Go cannot find v0.2.0 yet. Wait 30 minutes", nil},
+		"not in the list of hashes yet": {"verify", []string{"FAKE_UNKNOWN=v0.2.0", "FAKE_ERROR=verifying module: reading https://sum.golang.org/lookup/x: 404 Not Found"}, false, "Go cannot find v0.2.0 yet. Wait 30 minutes", nil},
+		"cannot be installed":           {"verify", []string{"FAKE_UNKNOWN=v0.2.0", "FAKE_ERROR=build failed"}, false, "cannot install github.com/jarrod-lowe/rdk@v0.2.0, in five tries", nil},
+		"the last release is not found": {"verify", []string{"FAKE_UNKNOWN=v0.1.0"}, false, "cannot install github.com/jarrod-lowe/rdk@v0.1.0, in five tries", nil},
+		"says another version":          {"verify", []string{"FAKE_SAYS=v0.1.9"}, false, "calls itself v0.1.9", nil},
+		"cannot be applied":             {"verify", []string{"FAKE_REFUSES=v0.2.0:two"}, false, "cannot be applied to the project two", nil},
+		"the check fails":               {"verify", []string{"FAKE_CHECK=1"}, false, "fails the pipeline's check", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)

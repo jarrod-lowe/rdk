@@ -19,7 +19,8 @@ run-name: Release ${{ inputs.version }}${{ inputs.dry_run && ' (dry run)' || '' 
 permissions:
   contents: read
 
-# One at a time. A second one waits, and then its checks see what the first published.
+# One at a time. A second one waits, and its checks then see what the first published.
+# Only one can wait: a third cancels it, and waits instead.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -32,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Check that the version can be published
@@ -57,7 +58,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Publish the tag and the release
@@ -70,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -82,6 +83,6 @@ jobs:
       - name: Say what a failure means
         if: ${{ failure() || cancelled() }}
         run: |
-          message="$VERSION IS published, and this check of it did not pass. If the network failed, run this job again. Otherwise, correct the fault and release a new version. Do not move or delete the tag: people may have $VERSION already."
+          message="$VERSION IS published, and this check of it did not pass. If the error above says to wait, or the network failed, use Re-run failed jobs. Otherwise, correct the fault and release a new version. Do not move or delete the tag: people may have $VERSION already."
           echo "::error::$message"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"

@@ -38,8 +38,8 @@ remote_ref() {
 # previous_rdk is the version that the upgrade test upgrades from.
 previous_rdk() { sed -nE 's/^const previousRdk = "([^"]*)"$/\1/p' upgrade_test.go; }
 
-check() {
-  local tags numbers highest newest previous main
+# valid checks what was asked for, before it goes into the name of a ref or a file.
+valid() {
   [[ $version =~ ^$plain$ ]] ||
     die "$(printf '%q' "$version") is not a version to release: give it as vX.Y.Z, such as v0.2.0"
   [[ $version =~ ^v[01]\. ]] ||
@@ -47,6 +47,11 @@ check() {
 
   [ "${GITHUB_REF:-}" = refs/heads/main ] ||
     die "a release is made from main only, and this was started on ${GITHUB_REF:-no branch}: start it again, and choose main"
+}
+
+check() {
+  local tags numbers highest newest previous main
+  valid
   main=$(remote_ref refs/heads/main) || die "cannot read main from GitHub: run the job again"
   # GitHub also refuses a token such as this one's a tag on a commit that changed a
   # workflow, unless the commit is still the end of a branch.
@@ -75,14 +80,32 @@ check() {
   echo "$version can be published from $commit; the last release is $newest"
 }
 
+# release_there says whether GitHub has a release for the tag. A draft does not count.
+release_there() {
+  local out
+  if out=$(gh api --silent "repos/$repository/releases/tags/$version" 2>&1); then return 0; fi
+  [[ $out == *"HTTP 404"* ]] || die "the tag $version is at $commit, so $version IS published, but GitHub does not say whether its release is there: run this job again. $out"
+  return 1
+}
+
 publish() {
-  local at
+  local at repository=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
+  valid
+  # An earlier try may have published it, although GitHub's answer was an error. Then
+  # the run goes on, so that `verify` tries the version.
+  at=$(remote_ref "refs/tags/$version") || die "cannot read the tags from GitHub: run the job again"
+  if [ "$at" = "$commit" ]; then
+    release_there ||
+      die "$version IS published, as its tag is at $commit, but it has no release. Make the release by hand for that tag, with the text of $notes, and then run this job again. Do not move or delete the tag"
+    summary "$version was published already, from $commit: https://$module/releases/tag/$version"
+    return
+  fi
   check
-  if ! gh release create "$version" --repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" \
+  if ! gh release create "$version" --repo "$repository" \
     --target "$commit" --title "$version" --notes-file "$notes"; then
     at=$(remote_ref "refs/tags/$version") ||
-      die "publishing failed, and GitHub does not say whether the tag $version is there. Look at the repository's tags. If it is there, $version IS published. If not, start again"
-    [ -z "$at" ] || die "$version IS published, as its tag is there, but GitHub reported an error. Look at its release: if it is missing, make it by hand for that tag, with the text of $notes. Do not move or delete the tag"
+      die "publishing failed, and GitHub does not say whether the tag $version is there. Look at the repository's tags. If it is there, $version IS published. Either way, use Re-run failed jobs"
+    [ -z "$at" ] || die "$version IS published, as its tag is there, but GitHub reported an error. Use Re-run failed jobs: it goes on if all is there, and says what to do if not. Do not move or delete the tag"
     die "nothing was published: GitHub refused the release, for the reason above"
   fi
   at=$(remote_ref "refs/tags/$version") || at=unknown
@@ -94,13 +117,20 @@ publish() {
 # install_rdk <version or commit> <directory> installs rdk as a user would. A new
 # version can take a moment to reach Go's proxy.
 install_rdk() {
-  local try
+  local try log=$tmp/install.log
   for try in 1 2 3 4 5; do
-    if (cd "$tmp" && GOBIN=$2 go install "$module@$1"); then
+    if (cd "$tmp" && GOBIN=$2 go install "$module@$1") >"$log" 2>&1; then
+      cat "$log"
       return
     fi
+    cat "$log"
     if [ "$try" -lt 5 ]; then sleep 30; fi
   done
+  # Go's proxy and its list of hashes remember, for up to 30 minutes, that a version
+  # was not there when someone asked for it.
+  if [ "$1" = "$version" ] && grep -Eq 'unknown revision|404 Not Found|410 Gone' "$log"; then
+    die "Go cannot find $version yet. Wait 30 minutes, and then use Re-run failed jobs. This is not a reason to release a new version"
+  fi
   die "cannot install $module@$1, in five tries"
 }
 

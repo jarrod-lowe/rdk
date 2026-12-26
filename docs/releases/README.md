@@ -16,5 +16,10 @@ For maintainers. The files beside this one are the notes of each release (DD-25)
    `notReadByThePreviousRdk` and `acceptedChanges`.
 
 A published version cannot be changed or taken back. If the last job fails, the version is
-published all the same: correct the fault, and release the next one. If only the network
-failed, use **Re-run failed jobs**.
+published all the same: correct the fault, and release the next one. If the error says to
+wait, or only the network failed, use **Re-run failed jobs**.
+
+The workflow can refuse a release that is right, in rare cases: the last release is itself
+broken, every golden project needs an edit for the new version, or the commit already has a
+tag for a prerelease. Then publish by hand, on GitHub's **Releases** page, as was done for
+v0.1.0, after CI is green on that commit.
