@@ -108,7 +108,7 @@ func BuildAccess(profiles []Profile) (Access, error) {
 				if err := j.add(id, e, Asker{Definition: p.Definition, File: p.File, Label: s.Label, Reason: s.Reason, Profile: p.Name, Description: p.Description}); err != nil {
 					return Access{}, err
 				}
-				j[id].Tried = j[id].Tried || e.triedInBoundary()
+				j[id].Tried = e.triedInBoundary() // and not what was tried for the deploy role
 			}
 		}
 	}

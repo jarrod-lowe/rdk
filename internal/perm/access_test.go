@@ -264,6 +264,8 @@ func TestWhatIsTriedInTheBoundary(t *testing.T) {
 		allow("ssm:StartSession", byOutput):         false, // only parameters were tried
 		allow(`"ssm:*"`, byOutput):                  false, allow(`"SSM:Get*parameter*"`, byOutput): true,
 		allow("sns:Publish", `"*"`, "without_tags: a reason that is long enough"): false,
+		// Tried for the deploy role, and not here.
+		allow("events:PutRule", `"arn:aws:events:${region}:${account}:rule/${prefix}-job"`): false,
 	} {
 		if g := buildAccess(t, access(t, "x", item)).Grants[0]; g.Tried != want {
 			t.Errorf("%s\ntried: %v", item, g.Tried)
