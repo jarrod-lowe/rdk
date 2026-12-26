@@ -1,0 +1,35 @@
+kind: terraform
+name: jobs
+description: Queue of jobs for the worker
+inputs:
+  worker_arn: { ref: worker.function_arn }
+  worker_role: { ref: worker.role_arn }
+outputs:
+  queue_arn: { description: ARN of the queue }
+  queue_url: { description: URL of the queue }
+access:
+  send:
+    description: Add a job
+    statements:
+      - Effect: Allow
+        Action: sqs:SendMessage
+        Resource: "${outputs.queue_arn}"
+    values: [queue_url]
+  take:
+    description: Take jobs
+    statements:
+      - Effect: Allow
+        Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+        Resource: "${outputs.queue_arn}"
+  notify:
+    description: Tell people that a job failed. For the module's own role
+    statements:
+      - Effect: Allow
+        Action: ses:SendEmail
+        Resource: "arn:${partition}:ses:${region}:${account}:identity/*"
+        Condition: { StringEquals: { "ses:FromAddress": "jobs@example.com" } }
+        without_tags: The address was verified by hand and has no tags
+permissions:
+  - Effect: Allow
+    Action: "sqs:*"
+    Resource: "arn:aws:sqs:*:*:${prefix}-*"

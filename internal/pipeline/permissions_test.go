@@ -112,6 +112,26 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 	}
 }
 
+// Nothing is made with what goes from the boundary. A role may still need it.
+func TestBootstrapCheckOfAccessThatIsLeft(t *testing.T) {
+	entry := " AccessSns" + strings.Repeat("d", 64)
+	const role, made = "if a role still needs what goes from the boundary, AWS refuses its calls and nothing would report it", "must be destroyed first"
+	for extra, want := range map[string][2]bool{entry: {true, false}, entry + " " + idC: {true, true}, " " + idC: {false, true}, " Accessanalyzer" + strings.Repeat("d", 64): {false, true}} {
+		s := permitted(t, nil, 0)
+		s.setStack(permittedStack(t, []string{idA + " " + idB + extra}, ""))
+		none := checkBootstrap(t, nil) // whose definitions ask for nothing
+		none.setStack(permittedStack(t, []string{strings.TrimSpace(extra)}, ""))
+		for name, s := range map[string]*sandbox{"some": s, "none": none} {
+			for _, job := range []string{"plan", "apply"} {
+				_, out := s.run("check-bootstrap.sh", "dev", job)
+				if !strings.Contains(out, "::notice::") || strings.Contains(out, role) != want[0] || strings.Contains(out, made) != want[1] {
+					t.Errorf("%s, %s, extra%s:\n%s", name, job, extra, out)
+				}
+			}
+		}
+	}
+}
+
 // A removal is merged before the roles are deployed again, so nothing may tell an
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {
@@ -636,5 +656,56 @@ func TestEnvironmentsJSONListsThePermissions(t *testing.T) {
 	}
 	if len(doc.Permissions) != 1 || doc.Permissions[0].ID != idA || doc.Permissions[0].Definitions[0] != "jobs" {
 		t.Errorf("permissions = %+v", doc.Permissions)
+	}
+}
+
+// What the boundary gets has the same free check as the deploy role's policy, with or
+// without one.
+func TestBootstrapCheckOfTheBoundary(t *testing.T) {
+	idD := "AccessSns" + strings.Repeat("d", 64)
+	const policy = `"policy": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sqs:${region}:${account}:${prefix}-x"}]}, `
+	for name, c := range map[string]struct {
+		policy  string
+		finding string
+		checks  int
+		code    int
+		want    string
+	}{
+		"alone":            {"", "", 1, 0, ""},
+		"with permissions": {policy, "", 2, 0, ""},
+		"a mistake":        {policy, "ERROR", 2, 1, "AWS finds an error in what this repository's access puts in the permissions boundary: INVALID: no"},
+		"a warning":        {"", "WARNING", 1, 0, "AWS on what this repository's access puts in the permissions boundary: WARNING INVALID: no"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := permitted(t, []string{idA + " " + idB}, time.Hour*24)
+			s.write("rdk-managed/bootstrap/permissions.json", `{"grants": [{"id": "`+idD+`", "label": "AccessSnsdddddddd", "group": "g", "lines": ["sns:Publish   (NOT tried by rdk)"]}], `+c.policy+
+				`"boundary": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sns:${region}:${account}:${prefix}-topic"}]}}`)
+			if c.finding != "" {
+				if err := os.WriteFile(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n",
+					"case \"$*\" in\n*accessanalyzer*-topic*) echo '{\"findings\": [{\"findingType\": \""+c.finding+"\", \"issueCode\": \"INVALID\", \"findingDetails\": \"no\"}]}' ;;\n", 1)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, out := s.run("check-bootstrap.sh", "dev", "plan")
+			if code != c.code || !strings.Contains(out, c.want) || c.want == "" && strings.Contains(out, "::") {
+				t.Errorf("exit %d, want %q:\n%s", code, c.want, out)
+			}
+			if n := strings.Count(s.log(), "validate-policy"); n != c.checks || !strings.Contains(s.log(), `"arn:aws:sns:ap-southeast-2:111111111111:acme-dev-topic"`) {
+				t.Errorf("%d checks:\n%s", n, s.log())
+			}
+		})
+	}
+}
+
+// An apply stops, and says which module declares what the boundary lacks.
+func TestBootstrapCheckOfAccessThatIsMissing(t *testing.T) {
+	idD := "AccessSns" + strings.Repeat("d", 64)
+	spec := sample()
+	spec.Permissions = []Permission{{idD, []string{"news"}}}
+	s := newSandbox(t, spec)
+	s.write("rdk-managed/bootstrap/permissions.json", `{"grants": [{"id": "`+idD+`", "label": "AccessSnsdddddddd", "group": "g", "lines": ["sns:Publish   (NOT tried by rdk)"]}], "boundary": {}}`)
+	s.setStack(permittedStack(t, nil, ""))
+	if code, out := s.run("check-bootstrap.sh", "dev", "apply"); code == 0 || !strings.Contains(out, "news needs AccessSnsdddddddd, sns:Publish") || !strings.Contains(out, "Nothing was applied") {
+		t.Errorf("exit %d:\n%s", code, out)
 	}
 }

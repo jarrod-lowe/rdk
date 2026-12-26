@@ -184,6 +184,11 @@ func run(store repofs.Store, version string, resolve resolver, policy naming.Pol
 		return Result{}, err
 	}
 	all = append(all, pds...)
+	ids, err := checkInlinePolicies(defs, graph)
+	if err != nil {
+		return Result{}, err
+	}
+	all = append(all, ids...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
 	})

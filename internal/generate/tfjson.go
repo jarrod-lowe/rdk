@@ -146,6 +146,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 	modules := map[string]moduleCall{}
 	var data map[string]any
 	outputs := map[string]any{}
+	inPolicies := outputsInPolicies(graph)
 	for _, d := range defs {
 		r, ok, err := module(d)
 		if err != nil {
@@ -189,7 +190,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 				return tfRoot{}, fmt.Errorf("%s: %w", d.File, err)
 			}
 			maps.Copy(modules, calls)
-			maps.Copy(outputs, rootOutputs(u, d))
+			maps.Copy(outputs, rootOutputs(u, d, inPolicies[d.Name]))
 			data = map[string]any{"aws_partition": map[string]any{"current": map[string]any{}}}
 		} else if n, isNamed := namedKind(d); isNamed {
 			if inputs, err = withNameInputs(d.File, d.Name, inputs, n.NameInputs()); err != nil {

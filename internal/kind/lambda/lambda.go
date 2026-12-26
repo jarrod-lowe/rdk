@@ -305,7 +305,7 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 		return overBy("will", fmt.Sprintf("it needs at least %d bytes", total.Min))
 	case total.MaxKnown && total.Max > maxEnvironmentBytes:
 		return overBy("could", "between "+rangeText(total.Min, total.Max)+" bytes")
-	case !total.MaxKnown:
+	case !total.MaxKnown && likely(pairs) > maxEnvironmentBytes:
 		return []schema.FieldError{{
 			Code:  diag.CodeEnvironmentSizeUnchecked,
 			Field: "connections",
@@ -315,6 +315,25 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 		}}
 	}
 	return nil
+}
+
+// roomForUnknown is what a value whose longest is not known is taken to need. An ARN,
+// a URL or a name is well below it, and a warning at each of them, on every run, would
+// say nothing.
+const roomForUnknown = 512
+
+// likely is the bytes that pairs need, with roomForUnknown for what is not known.
+func likely(pairs []offer.RenderedPair) int {
+	total := 0
+	for _, p := range pairs {
+		n, known := p.ValueLength.Max()
+		if !known {
+			least, _ := p.ValueLength.Min()
+			n = max(least, roomForUnknown)
+		}
+		total += len(p.Key) + n
+	}
+	return total
 }
 
 // ownVariables names the definition's own variables in size reports.
@@ -368,8 +387,8 @@ func contributions(pairs []offer.RenderedPair, sources []string) string {
 	return strings.Join(parts, ", ")
 }
 
-// ConnectionInputs maps received effects to the module's policy_statements and
-// connection_values variables. Effects arrive in a deterministic order and
+// ConnectionInputs maps received effects to the module's policy_statements,
+// access_policies and connection_values variables. Effects arrive in a deterministic order and
 // keep it. It returns no inputs at all when there are no effects, so a Lambda
 // without connections is generated exactly as before.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
@@ -386,7 +405,15 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[string]any, error) {
 	var statements []map[string]any
 	values := map[string]string{}
+	policies := map[string]string{}
 	for _, r := range effects {
+		if _, ok := r.Access(); ok && policies[r.Source()] == "" {
+			policy, err := offer.AccessPolicy(r.Source(), effects)
+			if err != nil {
+				return nil, fmt.Errorf("lambda: the access that %q gives: %w", r.Source(), err)
+			}
+			policies[r.Source()] = policy
+		}
 		if p, ok := r.Policy(); ok {
 			statements = append(statements, map[string]any{
 				"effect": p.Effect, "actions": p.Actions, "resources": p.Resources,
@@ -402,6 +429,9 @@ func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[st
 	}
 	if len(values) > 0 {
 		out["connection_values"] = values
+	}
+	if len(policies) > 0 {
+		out["access_policies"] = policies
 	}
 	for k := range out {
 		if _, clash := reserved[k]; clash {

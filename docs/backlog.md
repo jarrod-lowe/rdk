@@ -248,6 +248,40 @@ would need them all.
   advice shows the README from between the two, which may not have the steps.
 - **Annotations are slow for very long errors**, as the shell reads them line by line.
 
+## Roles that someone outside the account may use
+
+**Why.** A raw module can make an IAM role, and the apply role can hold it only to the path, the names and the
+boundary. IAM has no condition on who may use a role that is being made. So a merged module can let another AWS account
+use one, and with it do whatever the boundary allows: today, read and write the objects in the project's buckets. The
+review of the pull request is what guards this.
+
+**What could be done:** a warning in the plan of a role whose trust names another account, or everyone. The pipeline
+already reads the plan as JSON for its comment. It would print the role's address and nothing of the policy, and say so if
+the trust is not known yet. It finds mistakes, and does not stop anyone: a branch can change the pipeline too.
+
+## Queues: what was learned, for an example or a kind
+
+**Why.** A queue in custom Terraform works like anything else there, and rdk knows nothing of it. These are the things
+that its author must get right. They belong in an example in the README, and would be what a kind for queues does by itself, if one comes.
+From AWS's documentation, unless it says otherwise.
+
+- **Visibility timeout:** 6 times the function's timeout, plus the batch window. A mapping is refused if the queue's is
+  under the function's.
+- **Partial failures:** with `ReportBatchItemFailures` on the mapping, and `events.SQSEventResponse` from the function,
+  only the messages that failed come back. Without the setting the report is ignored, and the whole batch is deleted. An empty or
+  misspelt report can count as a success, or as a failure of the whole batch.
+- **A queue for failures**, with a `maxReceiveCount` of 5 or more. Without one, a message that always fails returns until it
+  expires, four days by default.
+- **Batches** over 10 need a window of at least 1 second.
+- **FIFO:** batches of at most 10, no window, and the function must stop at the first failure.
+- **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
+  `kms:Decrypt`. SQS's default encryption needs neither.
+- **To replace or rename one without loss:** a second queue beside it, the senders moved over, wait until the first is empty and
+  look at its queue for failures, then remove it.
+- **The provider** retries a mapping for ten minutes when the role may not read yet (read in its source, not measured).
+- **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
+  `Enabled` (measured).
+
 ## The check job's module check: what is left
 
 `check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it

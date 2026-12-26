@@ -41,7 +41,7 @@ type fakeOfferer struct {
 func (f fakeOfferer) Name() string        { return f.name }
 func (f fakeOfferer) Schema() schema.Kind { return schema.Kind{Name: f.name} }
 func (f fakeOfferer) Offer() offer.Offer  { return f.offer }
-func (f fakeOfferer) Edge(map[string]any) offer.Edge {
+func (f fakeOfferer) Edge(_, _ map[string]any) offer.Edge {
 	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget}
 }
 func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error) {

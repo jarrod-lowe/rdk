@@ -1,0 +1,80 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "development",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "c6517691c2302faa19625615eab19101c9e2d5c37d49b37e943146f07ee6499d",
+      "roles_base_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
+      "roles_version": 3,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary"
+    },
+    {
+      "name": "stage",
+      "type": "stage",
+      "account_name": "workloads-dev",
+      "state_key": "demo/stage/terraform.tfstate",
+      "stack": "demo-stage-rdk-bootstrap",
+      "roles_template_sha256": "c6517691c2302faa19625615eab19101c9e2d5c37d49b37e943146f07ee6499d",
+      "roles_base_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
+      "roles_version": 3,
+      "plan_role": "demo-stage-rdk-plan",
+      "apply_role": "demo-stage-rdk-apply",
+      "role_path": "/rdk/demo/stage/",
+      "role_boundary": "demo-stage-rdk-boundary"
+    }
+  ],
+  "all": [
+    "dev",
+    "stage"
+  ],
+  "first_wave": [
+    "dev",
+    "stage"
+  ],
+  "production": [],
+  "permissions": [
+    {
+      "id": "AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853",
+      "definitions": [
+        "jobs"
+      ]
+    },
+    {
+      "id": "AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10",
+      "definitions": [
+        "jobs"
+      ]
+    },
+    {
+      "id": "AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f",
+      "definitions": [
+        "jobs"
+      ]
+    },
+    {
+      "id": "AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c",
+      "definitions": [
+        "jobs"
+      ]
+    },
+    {
+      "id": "AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834",
+      "definitions": [
+        "jobs"
+      ]
+    },
+    {
+      "id": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
+      "definitions": [
+        "jobs"
+      ]
+    }
+  ]
+}

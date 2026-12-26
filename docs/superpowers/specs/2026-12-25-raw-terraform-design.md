@@ -1,14 +1,11 @@
 # Raw Terraform (`kind: terraform`)
 
-**Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23.
-Pull request 1 is built and merged; see *What pull request 1 has*. **Section 3 is the design
-of pull request 2. The user has approved it**, its exception to philosophy rule 9 included. An
-independent review then made it stricter (*What the review changed*). It is built. Its permissions were
-tried in the Sandbox account, first written by hand (*What the Sandbox tests found*) and then as rdk writes
-them (*What the live test of pull request 2 found*). What was not tried is listed there.
-Builds on DD-5 (the escape hatch), DD-6 (connections), DD-12 (references), DD-21
-and DD-22 (the deploy roles and the boundary). Picks up the backlog item "Narrow
-the GitHub deploy roles to what each repo uses".
+**Status:** agreed (2026-12-25). The user's decisions are at the end, and recorded as DD-23. Pull requests 1 and 2
+are built, tested in AWS and merged (*What pull request 1 has*, *What the live test of pull request 2 found*).
+**Pull request 3 is designed and not built**: `access`, in the parts of sections 2 and 3 that are marked for it, and
+*Building pull request 3*. The user approved that design on 2026-12-25. Builds on DD-5 (the escape hatch),
+DD-6 (connections), DD-12 (references), DD-21 and DD-22 (the deploy roles and the boundary). Picks up the backlog
+item "Narrow the GitHub deploy roles to what each repo uses".
 
 ## In short
 
@@ -17,12 +14,12 @@ the GitHub deploy roles to what each repo uses".
   every time.
 - **It declares connections, as a Lambda does**, so rdk knows what it does to the
   rest of the project. rdk creates the permission that lets an AWS service call a
-  function, and the role policy that lets a function read a queue.
+  function, and the role policy that lets a function use what the module makes.
 - Plain values cross the boundary as references: `{ ref: photos.name }`.
 - The definition lists the extra AWS permissions the deploy needs. rdk puts them in
   the repository's own roles template. An administrator reads and deploys them,
   with the bootstrap script that exists already.
-- A Lambda connects to a raw resource as it does to a bucket. The definition says
+- A Lambda connects to a raw resource as it does to a bucket (pull request 3). The definition says
   what access it offers, and rdk writes the role policy, the environment variables
   and the boundary.
 - Adding this to rdk changes no resource of a project that does not use it, and
@@ -67,16 +64,13 @@ outputs:
   queue_arn: { description: ARN of the queue }
   queue_url: { description: URL of the queue }
 access:
-  consume:
-    description: Take jobs from the queue
+  send:
+    description: Add a job
     statements:
       - Effect: Allow
-        Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+        Action: sqs:SendMessage
         Resource: "${outputs.queue_arn}"
-connections:
-  worker:
-    - profile: poll
-      access: consume
+    values: [queue_url]
 permissions:
   - Effect: Allow
     Action: "sqs:*"
@@ -89,7 +83,7 @@ permissions:
 | `inputs` | no | The module's own variables. Each has a `value` (string, whole number or boolean) or a `ref` |
 | `outputs` | no | The module's outputs that others may use. Each needs a `description` |
 | `connections` | no | What this module does to other resources (section 2) |
-| `access` | no | What others may do to this module's resources (section 2). Each entry needs a `description` |
+| `access` | no | What functions, and the module's own roles, may do when they run (section 2). Each entry needs a `description` |
 | `permissions` | no | What the deploy needs beyond what rdk's roles have (section 3) |
 
 **Input names.** Lowercase letters, digits and underscores, beginning with a letter.
@@ -113,7 +107,7 @@ publishes:
 
 | Kind | Outputs |
 |---|---|
-| `lambda` | `function_arn`, `function_name` |
+| `lambda` | `function_arn`, `function_name`; from pull request 3 also `role_arn`, `role_name` |
 | `s3-bucket` | `arn`, `name` |
 
 An unknown resource or output is an error that names the file and field. So is a
@@ -125,11 +119,10 @@ feeds, reads or writes the other resource, use a connection. A reference without
 one is allowed. It is listed in the README, and later drawn, as "uses a value of,
 purpose not declared" (decision 7).
 
-**DD-12 needs one correction.** It says cycle detection must include references. The queue example
-needs both directions (the mapping in `jobs` needs the function, and the function's role policy
-needs the queue) and it is correct: Terraform orders single outputs and resources, not modules.
-rdk cannot see inside the module, so it cannot tell a real cycle from this one. Terraform can, and
-reports it at `validate`.
+**DD-12 needs one correction.** It says cycle detection must include references. A queue that feeds a function needs
+both directions (the mapping in the module needs the function, and the function's role policy needs the queue) and
+it is correct: Terraform orders single outputs and resources, not modules. rdk cannot see inside the module, so it
+cannot tell a real cycle from this one. Terraform can, and reports it at `validate`.
 
 ### Values per environment
 
@@ -186,34 +179,42 @@ terraform/jobs/
 
 ## 2. Connections
 
+### What crosses the border
+
+A module can hold anything, so rdk starts from what must pass between a module that it knows nothing about and the
+rest of the project. **rdk's code for custom Terraform knows no service**, but for what the merged parts must know
+to keep a limit sound (section 3).
+
+| What | Today | Missing | The mechanism |
+|---|---|---|---|
+| Values out of the module, to other modules | `outputs`, and `ref` | nothing | |
+| Values out of the module, to a function | nothing | all of it | `access`, with `values`: environment variables |
+| Values into the module: its own settings, rdk's, our functions and buckets | `inputs`, `var.rdk`, `ref` to a function's ARN and name or a bucket's | who a function *is* | two more outputs of a Lambda: `role_arn`, `role_name` |
+| Rights for our functions on what the module makes, or on anything else in AWS | nothing: the boundary has only logs, traces and buckets | all of it | `access`, with `statements` |
+| Rights for a role inside the module | on buckets, by a connection | everything else: the same boundary holds that role | the same `access`, which the module uses itself |
+| Rights for an AWS service to call our function | `invoke` | nothing | |
+| Rights for an AWS service on our bucket | nothing | a bucket's policy is rdk's | not in this pull request (*What custom Terraform cannot do*) |
+| The deployment's right to make it all | `permissions` | `lambda` is refused | allowed with the project's tags, and event source mappings only to this environment's functions |
+| The order | Terraform finds it from the values. A function's ARN is ready only after its role's policy | a function that uses the very thing that holds its ARN is a cycle | the module attaches the policy itself, by `role_name` (*When the resource holds the function's ARN*) |
+| The administrator's approval | for `permissions` | for `access` | the same script, list and check |
+
+So pull request 3 is **one new field, `access`**, two outputs of a Lambda, and one refusal lifted. There is no
+profile `poll`, no event source mapping of rdk's, and no list of services or actions that may be used.
+
 ### The rule
 
 `connections:` in a raw definition has the shape it has in a Lambda: a target, and
 settings from the target's offer. What a Lambda receives as a role policy and
-environment variables, a module receives as an input. **The definition that starts
-or feeds the work declares the connection.** So the file that has the schedule, the
-API or the queue names the function (decision 6). One declaration covers both ends.
+environment variables, a module receives as an input. **The definition that
+holds the permission declares the connection.** A schedule or an API calls a function, so its file
+names the function (decision 6). A function that reads or writes something names that. One
+declaration covers both ends.
 
 ### The Lambda's offer
 
-A Lambda offers nothing today. It gains two profiles:
-
-| | `invoke` | `poll` |
-|---|---|---|
-| Means | An AWS service calls the function: a rule, an API, a bucket | Lambda reads from the module's queue or stream, and calls the function |
-| Settings | `service`: who calls. `source`: the output with the caller's ARN. `permission_first`: below | `access`: which of the module's own `access` profiles the function gets |
-| Permission | On the **function**: this service may call it, for this source | On the **function's role**: it may do what the `access` profile says |
-| rdk creates | An `aws_lambda_permission` | A statement in the role's policy, and one in the boundary |
-| The module creates | The rule, API or notification | The queue and the event source mapping |
-| Work flows | module to function | module to function |
-| Permission is held by | the module's service | **the function** |
-
-`poll` is the case where work and permission run in opposite directions. The profile
-fixes both, so the author writes neither, and one declaration is enough. It has the
-same effect as if the function had connected to the module with that `access` profile,
-and the README and diagram show it once, as "feeds". The module's mapping waits for
-the function, and the function for its role's policy, so the policy is there before the
-first poll.
+A Lambda offers one profile, `invoke`: an AWS service calls the function, for a rule, an API or a notification that
+the module makes. `service` is who calls, and `source` the module's output with the caller's ARN. rdk creates an
+`aws_lambda_permission` on the function.
 
 `service` and `source` are the general way to say "an AWS service does this for me".
 Later offers can use the same two: a bucket read by a CloudFront distribution needs
@@ -235,7 +236,7 @@ variable "report" {
 |---|---|
 | `lambda` | `function_arn`, `function_name` |
 | `s3-bucket` | `bucket_name`, `bucket_arn`, `policy_statements` |
-| `terraform` | the outputs in the profile's `values` (one may not be called `policy_statements`), and `policy_statements` |
+| `terraform` | the outputs in the profile's `values` (none may be called `policy_json` or `policy_statements`), and `policy_json` if it has statements |
 
 - The module declares the attributes it uses. Terraform drops the rest, so rdk can
   add one later.
@@ -244,7 +245,7 @@ variable "report" {
   not real.
 - `policy_statements` are the same statements that a Lambda's role would get, for a
   module with a role of its own. The skeleton has the few lines that turn them into
-  a policy. A module without a role ignores them.
+  a policy. A module without a role ignores them. `policy_json` is a finished policy.
 - An input with a target's name is an error, as is connecting to a resource whose
   name Terraform reserves, or that is called `rdk`.
 
@@ -295,50 +296,199 @@ connection for this would be a value per environment, which the definition does 
 
 ### What a raw module offers: `access`
 
+(Pull request 3.) What our code may do in AWS, declared by the module that knows about it.
+
 ```yaml
+kind: terraform
+name: news
+# ...
+outputs:
+  topic_arn: { description: ARN of the topic }
+access:
+  publish:
+    description: Announce something
+    statements:
+      - Effect: Allow
+        Action: sns:Publish
+        Resource: "${outputs.topic_arn}"
+    values: [topic_arn]
+---
 kind: lambda
 name: site
 # ...
 connections:
-  jobs:
-    - profile: send
+  news:
+    - profile: publish       # the address arrives in NEWS_TOPIC_ARN
 ```
-
-Each entry of `access` is a profile that a Lambda or another raw module may ask for:
 
 | Field | Meaning |
 |---|---|
-| `description` | Required. What the access is for |
-| `statements` | IAM statements, in the form of section 3 with `Condition` and `without_tags`, and the differences below |
-| `values` | Declared outputs to pass. A Lambda gets `queue_url` as `JOBS_QUEUE_URL`; a module gets `var.jobs.queue_url` |
+| `description` | Required, one line. The administrator reads it too |
+| `statements` | IAM statements, in the form of `permissions` (section 3), with `Condition` and `without_tags` |
+| `values` | Declared outputs to pass. A Lambda gets `topic_arn` as `NEWS_TOPIC_ARN`; a module gets `var.news.topic_arn` |
 
-What differs from `permissions`:
+At least one of `statements` and `values` is needed. With only `values`, a profile says that a use exists which IAM
+does not control.
 
-- **`Resource` begins with one of the module's declared outputs:** `"${outputs.queue_arn}"`, or
-  `"${outputs.table_arn}/index/*"` with a fixed ending. An ARN written by hand is refused. The dot keeps
-  this apart from the six placeholders and from IAM's variables. It is allowed only in `access`.
-- **No wildcard in `Action`.** A role that runs code should be narrow.
-- **What `permissions` refuses is refused here too**, `s3` and `lambda` included. A bucket that a
-  function uses is an `s3-bucket` definition. The one exception is `sqs:ReceiveMessage`, which is
-  what a function reads a queue with.
-- **With `without_tags`, the profile must also give `boundary`**: an ARN written by hand, such as
-  `"arn:aws:kinesis:*:*:stream/${prefix}-*"`, and never `"*"`. It is what the boundary allows, as
-  the output's ARN is not known there. The function's own policy still has the output.
-- **`${outputs...}` in a `Condition` is refused together with `without_tags`.** The boundary cannot hold
-  that key, and nothing else would.
-- **`Condition` is written into the function's role as it is**, beside the exact ARN. rdk adds no
-  tags there. It adds them in the boundary, and copies the condition there too (section 3).
-- In the generated Terraform, IAM's `${aws:...}` is escaped as `$${aws:...}`. The Lambda module's
-  `policy_statements` has no place for conditions today and gets one, optional, so existing
-  functions do not change.
+**Two steps, for two people:**
 
-`statements` may be left out. The profile then only
-passes values, and says that a use exists which IAM does not control, such as calling
-a public address.
+- **To declare a profile** puts its statements in the *boundary*: the most that any role in the environment may be
+  given. An administrator approves it, once.
+- **To connect to it** gives them to one function: on the output's own resource, or on whatever ARN the statement
+  has by hand, wildcards included. That is an ordinary merge.
 
-rdk does what it does for a bucket: a policy statement on the Lambda's role,
-environment variables, the README's list. It also allows the actions in the boundary
-(section 3).
+So a profile that nothing connects to still counts. That is on purpose: **it is how a module gives rights to a role
+of its own.** The module writes that role's policy itself, and the profile makes room for it in the boundary. Its
+description says so.
+
+#### `Resource`: an output, or an ARN by hand
+
+| Written | In the function's policy | In the boundary |
+|---|---|---|
+| `"${outputs.topic_arn}"`, also with an ending: `"${outputs.table_arn}/index/*"` | the real ARN | `"*"`, held to the project by both tags, as the ARN is not known to the bootstrap |
+| An ARN by hand, with the six placeholders | the same ARN | the same ARN, and both tags |
+| An ARN by hand or `"*"`, with `without_tags: <reason>` | the same | the same, and no tags |
+
+The third is for what has no tags, or does not show them to IAM: a model in Bedrock, a mail address, another
+account's bucket, a parameter that someone else made. The thing need not be the module's own. **Which services judge
+by tags, rdk does not know.** If one does not, the function is refused when it runs, and the statement needs
+`without_tags` and a name.
+
+`${outputs…}` cannot stand with `without_tags`: the boundary would have to say `"*"` with nothing to hold it. Write
+the names by hand: `"arn:aws:dynamodb:${region}:${account}:table/${prefix}-*/stream/*"`.
+
+**A function may connect to several profiles of one module**, as entries of the list that a connection is today: `-
+profile: read` and `- profile: publish`. The statements and the values are joined. The same profile twice is an
+error. For other targets one entry stays the limit. In the graph each is an edge.
+
+**A `Condition` goes to both places**, as it is written. So it holds whatever a later merge does, and what the
+administrator reads is what stands. `${outputs…}` in a condition is refused for now: the boundary could not hold it,
+and the approval would not be true. (`a2669e9`, an earlier draft, had conditions in the function's policy only. That
+was for a boundary made of a fixed list of actions.)
+
+#### What is refused, and what is only shown
+
+**One rule decides: an approval must mean what it says.** What an administrator can read and judge is shown, not
+refused. rdk refuses only what would let a later merge go past what was approved, or that the approver could not
+see.
+
+| Refused in `access` | The harm that approval does not cover |
+|---|---|
+| `iam`, `cloudformation`, `servicecatalog`, `rolesanywhere`, `organizations`, `account`, `controltower`, and the services that give people access; but not actions of the first two that begin with `Get`, `List` or `Describe` | A function with these can make a role with no boundary, or change rdk's stacks. Every other line of the approval would then limit nothing |
+| An action that can match `lambda:CreateEventSourceMapping` or `UpdateEventSourceMapping`, wildcards included | AWS checks the tags of the mapping, and not whose function it calls. A role could have another project's function read our queue, and nothing in the approval would say so. The change for `lambda` in `permissions` opens them, with a statement in the boundary that holds the function |
+| With `without_tags`: an action that changes tags | It could put the project's tags on anyone's resource, and every line that is held by tags would then reach it |
+| With `without_tags`: a wildcard in an action | It could hide one of the two above. With tags, wildcards are allowed |
+| `NotAction`, `NotResource` | They allow services that do not exist yet when the administrator reads them |
+| `Deny` | It is for every role in the environment, so one module could stop another. Make the `Allow` narrower |
+| `${outputs…}` in a condition or with `without_tags`; `{{`; characters that cannot be seen | The text that was approved would not be the text that stands |
+
+All of these but the first and the outputs are `internal/perm`'s own checks, unchanged. The state bucket needs no
+rule: the boundary denies it already.
+
+**Refused for the deployment, and allowed here:**
+
+| | In the approval |
+|---|---|
+| Starting something that runs with its own role (`states:StartExecution`, `ecs:RunTask`, `lambda:InvokeFunction`), or changing it (`lambda:UpdateFunctionCode`) | "starts something that has a role of its own, which this does not limit" |
+| Actions that give credentials or a way in (`cognito-identity:GetCredentialsForIdentity`) | the same words as for the list in `refuse.go` |
+| `sts:AssumeRole`, on a role by hand | "acts as another role". Another account's role must also let ours in |
+| With `without_tags`, opening a function (`lambda:AddPermission`, `PutResourcePolicy`, `CreateFunctionUrlConfig`, `PutFunctionEventInvokeConfig`) | "can open a function to others, or send its results elsewhere, and it may be another project's" |
+| `s3`, the rest of `lambda` | shown as any other |
+| `sqs:ReceiveMessage` | shown as any other. It is only the deploy role that must not |
+| Managing a thing, or changing who may use it (`sns:SetTopicAttributes`, `kms:CreateGrant`) | the actions, and the words that `permissions` has for some |
+
+The lists of `internal/perm` that refuse such actions for the deploy role become words for the approver here. **A
+wildcard that fits one gets the words too, with the names**: `states:*` "includes StartExecution, StartSyncExecution
+and RedriveExecution, which start something that has a role of its own". They need not be complete for the approval
+to be true, since what is written is always shown. Lambda's few are added, for `access` alone: `InvokeFunction`,
+`InvokeAsync`, `InvokeFunctionUrl`, `UpdateFunctionCode`, `UpdateFunctionConfiguration` and `UpdateAlias`. In the list for the deploy role they would take away what it can do to the
+project's own functions today.
+
+*Considered: AWS marks some actions as "Permissions management" in its published service reference, which would be a
+rule for all services.* It is not complete: `kinesis:PutResourcePolicy` is not marked, and `sqs:SetQueueAttributes`
+is. As the actions are shown in any case, it would add little, and rdk would carry a list to keep up to date.
+
+**Dropped from the last draft**, as each prevented no harm that the approval leaves open: the six SQS actions; the
+check that an output is a queue in this account, with no `*`; the ban on wildcards in actions; the ban on `s3` and
+`lambda`; the refusal of conditions for modules; the function's required output type.
+
+#### Only for functions
+
+Any role in the environment may be given what an entry allows. To limit one to functions, add a condition. Lambda
+sends the function's ARN with every call that a function makes, to any service:
+
+```yaml
+Condition:
+  ArnLike: { "lambda:SourceFunctionArn": "arn:${partition}:lambda:${region}:${account}:function:${prefix}-*" }
+```
+
+As conditions go into the boundary too, a role that something else assumes is then refused, even if it is a
+function's role (measured).
+
+**It breaks what Lambda or another service does with the role outside a function.** An event source mapping, which
+reads a queue or a stream for the function, could not be created: the role "does not have permissions to call
+ReceiveMessage". A module's roles for other services are shut out as well. rdk cannot know which entry one of those
+will use, so it never adds the condition by itself, and gives no warning if it is there.
+
+#### What is delivered
+
+- **The Lambda's module** gets a variable `access_policies`, one finished policy document for each module that it
+  connects to, by the module's name, and puts each in the role as it is. There is nothing to translate, so no key can
+  be dropped on the way. (By name and not in a list, so that removing one connection does not replace another's policy.)
+- **A raw module** gets the same document as `policy_json`, beside the values: `policy = var.news.policy_json`.
+  (Buckets keep `policy_statements`.) If it leaves the document out, its role has no right.
+- One statement for each action, whose `Sid` is the id of the boundary's entry (*Taking access away*). If two
+  profiles of a module that a function connects to have the same id, their resources are joined.
+- IAM's `${aws:...}` is written `$${aws:...}` in the generated Terraform.
+- An output's length is not known, so `environment-size-unchecked` would appear on every run. It appears only if 512
+  bytes for each such value would pass the limit. This holds for every value of unknown length, a bucket's too when a
+  project has no environment yet.
+
+### More that a Lambda tells: two outputs
+
+| Output | For example |
+|---|---|
+| `role_arn` | The policy of a key, a search domain or a table inside the module, which must name who may use it |
+| `role_name` | A policy that the module attaches itself. The deploy role allows it, and the boundary still holds |
+
+Both are ready before the function's policy. So **a module can use them for the very thing that the function gets
+access to**, with no cycle, if each is an input of its own, as a `ref` always is.
+
+### When the resource holds the function's ARN, and the function uses it
+
+A Cognito user pool names the function that checks a sign-up, and that function reads the pool. A connection cannot
+do both: the pool waits for the function, the function for its policy, and the policy for the pool. Terraform says
+"Cycle" (tried offline). **The way out:**
+
+1. Declare the profile in `access`, so that the boundary allows it. Its description says who it is for.
+2. Do not connect the function to it.
+3. In the module, take `role_name` and `function_arn` by `ref`, and attach the policy: an `aws_iam_role_policy` on
+   that role, for the pool. (Tried offline: no cycle.)
+4. For Cognito to call the function, `invoke` needs `permission_first: false`, as today.
+
+The costs: the first calls after a deployment can come before the policy; no value arrives in the function's
+environment, so it takes the pool's id from the event; rdk does not list who has the profile; and when it is taken
+away, the script only asks and does not stop. The error's advice cannot name this case, so the README does.
+
+### When a function reads from the module
+
+An event source mapping (queues, streams, Kafka), and whatever AWS adds later, is **the module's own resource**. It
+needs three things, and each is there without a word about mappings:
+
+| Needs | From |
+|---|---|
+| The function's right to read | the function connects to an `access` profile |
+| The function's ARN, after that right exists | `ref: worker.function_arn`: the function waits for its policy, and so does its ARN |
+| The deployment's right to make a mapping | `permissions`, now that `lambda` is allowed there (section 3) |
+
+The draft that the user saw had `profile: poll` on the module's connection for this, in place of the first two. **It
+is dropped**: it meant only what two ordinary connections mean, and had one use. The cost: two files name each
+other, and rdk knows that `worker` uses `jobs` ("Take jobs") but not that `jobs` starts `worker`. A diagram can say
+so later, by an optional field on the profile. This is decision 9.
+
+The rule for who declares a connection stays simple: **whoever holds the permission**. An AWS service that calls a
+function has a permission for the module's rule or API, so the module declares `invoke`. A function that reads or
+writes holds it itself.
 
 ### Raw to raw
 
@@ -379,19 +529,17 @@ not prevent*.
 
 - An offer is fixed for its kind today; for a raw definition it depends on the definition.
   An unknown profile is the user's error, reported with the profiles that exist.
-- Two new capabilities, which only raw definitions have: acting through an AWS service,
-  and being read by Lambda.
-- Two new effects: a permission on the target, and a policy statement on the
-  target's role.
+- One new capability, which only raw definitions have: acting through an AWS service.
+- Two new effects: a permission on the target, and a policy document for the consumer.
 - An offered value is named without its target (`bucket_name`). The Lambda adds the
   prefix. Its environment variables do not change.
 - The graph records for each edge: its type, a description, which way data goes, who
   holds the permission, the actions, and whether rdk or the module creates it. Kinds
   state these in Go. None is a new field for the user.
 
-**Can wait:** references in the built-in kinds' own fields; a Lambda, or a role in a
-module, that calls a Lambda (its boundary does not allow that yet); several entries for
-one target; built-in triggers.
+**Can wait:** references in the built-in kinds' own fields; a Lambda as the target of another Lambda's connection (a
+module's `access` can allow the call, with the ARN by hand); several entries for a target that is not a raw module;
+built-in triggers.
 
 ## 3. Permissions
 
@@ -489,12 +637,12 @@ limit of its weakest.
 - **`events` needs `${prefix}` in every resource** when there is no reason. `events:PutRule` on an
   existing rule without tags is judged by the request's tags, so tags alone would let it change
   anyone's untagged rule.
-- **A name inside something of another project's is not ours.** `rule/other-bus/${prefix}-*` is a rule on
-  someone else's event bus, and `log-group:shared:log-stream:${prefix}-*` a stream in someone else's log
-  group. So `${prefix}` must be in the name of the first thing, right after its sort. A few names are paths, or have a sort of two
-  words, and count too: `parameter/shared/${prefix}`, `log-group:/aws/lambda/${prefix}-*`,
-  `secret:`, `repository/` (ECR), `alias/` (KMS), `loadbalancer/app/` and the like, and `regional/webacl/`. For
-  anything else rdk cannot tell, and shows that it may reach past the project.
+- **A name inside something of another project's is not ours.** `rule/other-bus/${prefix}-*` is a rule on someone
+  else's event bus, and `log-group:shared:log-stream:${prefix}-*` a stream in someone else's log group. So
+  `${prefix}` must be in the name of the first thing, right after its sort. A few names are paths, or have a sort of
+  two words, and count too: `parameter/shared/${prefix}`, `log-group:/aws/lambda/${prefix}-*`, `secret:`,
+  `repository/` (ECR), `alias/` (KMS), `loadbalancer/app/` and the like, and `regional/webacl/`. For anything else
+  rdk cannot tell, and shows that it may reach past the project.
 - **A rule on an event bus that is not this project's is refused**, for the reason above and one more: a
   new rule there would see that project's events. With a reason it is allowed, and shown as reaching past the project.
 - **A wildcard in the region or account can undo the name**, because IAM lets the `*` run on past the
@@ -678,9 +826,10 @@ permissions:
   (*What the limits do not cover*), and the approver is told so.
 - `PutMetricAlarm` also changes an alarm that exists, whoever owns it, if its name fits. It ignores the
   request's tags then, so it does not take the alarm's tags over (measured).
-- `codebuild:CreateReportGroup` is the same, with `report-group/${prefix}-*`. `rdk apply` warns of a statement
-  for either action, `cloudwatch:*` on alarms included, when no statement of any definition allows the
-  creation of what it names (`permission-cannot-create`), and of one that asks for a tag in the request. It knows only these two, from measurement.
+- `codebuild:CreateReportGroup` is the same, with `report-group/${prefix}-*`. `rdk apply` warns of a statement for
+  either action, `cloudwatch:*` on alarms included, when no statement of any definition allows the creation of what
+  it names (`permission-cannot-create`), and of one that asks for a tag in the request. It knows only these two,
+  from measurement.
 - **This pair works through Terraform** (measured): an alarm was created, changed, given another tag and destroyed,
   and it had both of rdk's tags. AWS documents that creating one with tags also needs `cloudwatch:TagResource`;
   the second statement allows that.
@@ -701,8 +850,8 @@ permissions:
     without_tags: Access logs of the API. AWS has no resource to name for log delivery
 ```
 
-**With a reason, every action is written in full, and none may change tags** (*What is always
-refused*). `logs:*` or `logs:Create*` is refused here. What reaches past the project is then a list that a person can read, and that a new
+**With a reason, every action is written in full, and none may change tags** (*What is always refused*). `logs:*` or
+`logs:Create*` is refused here. What reaches past the project is then a list that a person can read, and that a new
 AWS action does not join by itself.
 
 #### A condition with a reason
@@ -962,7 +1111,7 @@ quotes". A key called `Null` is read as such, though YAML has another meaning fo
 | `cloudformation`, `servicecatalog` | Stacks, rdk's included. Both can act with a role other than the caller's. Cloud Control's actions are in `cloudformation` too |
 | `organizations`, `account`, `controltower`, and those that give people access: `sso`, `sso-directory`, `sso-oauth`, `identitystore`, `identitystore-auth`, `identity-sync`, `signin` | The whole account or organisation |
 | `s3` | The state is in a bucket, and the role's denials leave reading and writing objects open. The role can already do everything to the project's own buckets |
-| `lambda` | Changing another project's function is running code as its role. The role can already do everything to the project's own functions. Event source mappings come with `poll` (pull request 3) |
+| `lambda` | Changing another project's function is running code as its role. The role can already do everything to the project's own functions. Pull request 3 allows it with the project's tags |
 | An action that **starts** code under a role that already exists, with a reason or without | The first list below |
 | `without_tags` on an action that **changes** what runs under one | The second list below |
 | An action that gives another role's credentials, or a way into a machine that has a role, with a reason or without | `eks-auth:AssumeRoleForPodIdentity`, `ssm:GetAccessToken` and others found in AWS's list |
@@ -1001,13 +1150,13 @@ role of its choice. It could start or change something that already has one. The
   thing that is changed. With the tags required, that is the project's own. So these are refused only
   with `without_tags`.
 
-**Tags in an update.** Some actions change a thing and its tags in one call. rdk has a table of those that
-begin with `Put`, `Update`, `Modify` or `Alter` and have a condition key for tags in the request, taken from AWS's
-published list of 2026-12-25, less four that were measured (below). With `without_tags` they are refused unless every resource has this
-environment's names, with the region and account written as placeholders. With the names they are allowed, as a service that does not
-count a new thing's tags would otherwise have no way to make one. The
-approver then sees that names alone hold it, and that they can fit another project: `acme-dev-*` fits a
-project called `acme-dev`. Whether each really changes the tags of a thing that exists was tried for six:
+**Tags in an update.** Some actions change a thing and its tags in one call. rdk has a table of those that begin
+with `Put`, `Update`, `Modify` or `Alter` and have a condition key for tags in the request, taken from AWS's
+published list of 2026-12-25, less four that were measured (below). With `without_tags` they are refused unless
+every resource has this environment's names, with the region and account written as placeholders. With the names
+they are allowed, as a service that does not count a new thing's tags would otherwise have no way to make one. The
+approver then sees that names alone hold it, and that they can fit another project: `acme-dev-*` fits a project
+called `acme-dev`. Whether each really changes the tags of a thing that exists was tried for six:
 
 | Action, on a thing that exists | What it does with the request's tags |
 |---|---|
@@ -1019,13 +1168,13 @@ project called `acme-dev`. Whether each really changes the tags of a thing that 
 
 Actions that give a way into a service's data, such as `redshift:GetClusterCredentials`, have the same rule.
 
-**A wildcard that fits an action of the first list, or one that gives credentials, is allowed, and a denial takes those actions
-out again**: `ssm:*` works for parameters and cannot run a command. The denial, `NoCode`, names each
-action that the repository's statements could reach, and the approver sees it. **It matters for ECS**
-(measured): without it, `ecs:CreateService` with the project's tags succeeded on another project's cluster.
-With it, `ecs:ExecuteCommand`, `ssm:UpdateMaintenanceWindowTask`, `ssm:UpdateAssociation` and
-`codebuild:StartBuildBatch` were refused as explicit denials, and so were `ecs:StartTask` and
-`ecs:CreateTaskSet`. That policy's `NoCode` had 23 actions: 14 were called, and all refused; 9 were not tried.
+**A wildcard that fits an action of the first list, or one that gives credentials, is allowed, and a denial takes
+those actions out again**: `ssm:*` works for parameters and cannot run a command. The denial, `NoCode`, names each
+action that the repository's statements could reach, and the approver sees it. **It matters for ECS** (measured):
+without it, `ecs:CreateService` with the project's tags succeeded on another project's cluster. With it,
+`ecs:ExecuteCommand`, `ssm:UpdateMaintenanceWindowTask`, `ssm:UpdateAssociation` and `codebuild:StartBuildBatch`
+were refused as explicit denials, and so were `ecs:StartTask` and `ecs:CreateTaskSet`. That policy's `NoCode` had 23
+actions: 14 were called, and all refused; 9 were not tried.
 
 **ECS is not supported yet.** Its cluster can be required by name, with the condition `ecs:cluster` on
 `RunTask` and `StartTask`. That was considered and is not enough: AWS's list does not have the key for
@@ -1055,6 +1204,11 @@ settings and every stack.
   does not allow the creation. The creating action needs one with a reason, held by the name; see *An alarm*.
 - **A part of a resource may be judged by its own tags**, as a stage is. rdk knows this only of
   API Gateway. Another service may have the same hole.
+
+- **What a merged module can open to others.** With `sqs:*` it can give its queue a policy that lets another account
+  in, and with rdk's own rights on buckets it can do the same there. It can also make a role that another account
+  may assume (*Roles that a module creates*). No statement or boundary prevents either: the review of the pull
+  request does.
 
 So each statement is shown to the approver as **tried** or **not tried** by rdk. Tried
 means that this section's limits were tested in AWS for that service *and* sort of resource: today
@@ -1217,9 +1371,9 @@ Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
   second. So a script does not approve by accident.
 - The same list, with the statements in full, is in each account's bootstrap README, so the pull request
   shows it. People who deploy `roles.yaml` in another way read it there.
-- **The script checks `roles.yaml`, in every project, and `permissions.json` against the hashes in `roles.yaml`**, before
-  it does anything, and stops if they differ. That finds a file changed by hand or by a merge. It does not find one that was changed on
-  purpose with its hash.
+- **The script checks `roles.yaml`, in every project, and `permissions.json` against the hashes in `roles.yaml`**,
+  before it does anything, and stops if they differ. That finds a file changed by hand or by a merge. It does not
+  find one that was changed on purpose with its hash.
 - **Nothing in the branch can prove the branch.** It can change the script, the files and the pipeline together. The
   check job compares the files with what rdk generates, but not for a development build, and the branch
   can change that job. So the script and the README say what does work: run your own copy of rdk on the
@@ -1239,16 +1393,15 @@ Four things are compared, each for one question:
 | `TemplateSha256`: now the hash of this repository's template | Is anything different at all? | A warning, if the same statements are in both |
 | `BaseSha256`, new: the hash of the template without the permissions, only in a stack that has some | Is the rest different, while the stack has statements that the branch does not ask for? | A warning, to update after the removal is deployed |
 
-**An id** is the service and the SHA-256 of what the statement asks for. People see the first eight
-digits, as in `Sqs2d5ea5c1`; the stack, `environments.json` and every comparison have all 64. It covers
-`Action`, `Resource`, `Condition`, and whether the tags are required, with lists sorted and the
-letter case of actions and keys ignored. So a changed condition is a new id, and stops the apply
-until it is approved. It leaves out the reason, the `Sid`, the definition's name and rdk's own
-additions. So a new reason or a renamed definition only warns, and a later rdk that words a policy
-better does not stop anyone's deployment. `bootstrap.sh` then prints the list without asking, and says that a
-reason may be new: the stack's hash tells it that something is, but not what. The hash starts with a number for the form, which is
-raised only if older statements would not work, as `RolesVersion` is. An output holds at most 1,024
-characters, so the ids are in as many as they need: `Permissions1`, `Permissions2` and so on.
+**An id** is the service and the SHA-256 of what the statement asks for. People see the first eight digits, as in
+`Sqs2d5ea5c1`; the stack, `environments.json` and every comparison have all 64. It covers `Action`, `Resource`,
+`Condition`, and whether the tags are required, with lists sorted and the letter case of actions and keys ignored.
+So a changed condition is a new id, and stops the apply until it is approved. It leaves out the reason, the `Sid`,
+the definition's name and rdk's own additions. So a new reason or a renamed definition only warns, and a later rdk
+that words a policy better does not stop anyone's deployment. `bootstrap.sh` then prints the list without asking,
+and says that a reason may be new: the stack's hash tells it that something is, but not what. The hash starts with a
+number for the form, which is raised only if older statements would not work, as `RolesVersion` is. An output holds
+at most 1,024 characters, so the ids are in as many as they need: `Permissions1`, `Permissions2` and so on.
 
 `environments.json` lists the ids with their definitions. The field is left out when there are
 none.
@@ -1286,11 +1439,11 @@ found three things that went wrong here, and they are changed:
   (`BaseSha256`), a warning says that, with the same time to do it. If the stack also lacks a permission, the
   message about that one says when, and the others point to it.
 - If it is done too early, the apply shows AWS's refusal. An annotation now says that the permissions were probably
-  taken away too early, and what to do. **Terraform gives no address** for a resource that is in no configuration, so
-  the first form of this, which looked for one, never appeared in AWS. It now takes what Terraform began to destroy and did
-  not finish, in modules that the Terraform no longer calls, and only if AWS refused something without an address.
-  The refusal can still be about something else, so it says "if". It says nothing for a plan, an explicit
-  denial, or a refusal by another sort of policy.
+  taken away too early, and what to do. **Terraform gives no address** for a resource that is in no configuration,
+  so the first form of this, which looked for one, never appeared in AWS. It now takes what Terraform began to
+  destroy and did not finish, in modules that the Terraform no longer calls, and only if AWS refused something
+  without an address. The refusal can still be about something else, so it says "if". It says nothing for a plan, an
+  explicit denial, or a refusal by another sort of policy.
 - CloudWatch's refusal is in the error's details ("api error AccessDenied: UnknownError") and names no action. The
   annotation now has AWS's own words from there. Only text in the form that AWS's SDK writes is kept, as the details
   can hold a value, or all of a provisioner's command with a secret in it. EventBridge leaves out "api error", so that is
@@ -1307,10 +1460,10 @@ The plan's check and `bootstrap.sh` say so when they see both. They cannot refus
 only changed looks the same, and is right if the new one allows what the old one did. A branch that was bootstrapped
 after another looks the same too, so they name all three.
 
-**The way out for someone already there** needs no older commit: put the old statements back, in the `permissions` of a definition
-that remains and beside the new ones, bootstrap from that branch and merge. That apply destroys what is left. Then
-remove them. The id of a statement does not depend on its definition, so this gives back just what was there. The
-bootstrap README has the steps, and they worked in AWS.
+**The way out for someone already there** needs no older commit: put the old statements back, in the `permissions`
+of a definition that remains and beside the new ones, bootstrap from that branch and merge. That apply destroys what
+is left. Then remove them. The id of a statement does not depend on its definition, so this gives back just what was
+there. The bootstrap README has the steps, and they worked in AWS.
 
 `bootstrap.sh` does not keep the old statements by itself. It would have to write a template that no
 commit has, with the denials that the old statements needed, such as `NoCode`; see the backlog.
@@ -1355,7 +1508,12 @@ statement that opens them. After a bootstrap, a re-run continues from where it s
 | Close stages again | The same as a removal: replace the stage with quick create first, in every environment in the account, then bootstrap |
 | Change a statement, such as its condition | Its id is new. Run `bootstrap.sh` from the pull request and merge soon after: until then an apply of `main` stops, before Terraform, as its statement is gone |
 | Swap a statement that the old resources still need for another | An addition, then a removal: two changes, and the second one's bootstrap once it is deployed to every environment in the account |
-| Remove an `access` profile (pull request 3) | As a removal, and **never the bootstrap first**: see *What the boundary must allow* |
+| Declare an `access` profile, or another action in one | As an addition: bootstrap from the pull request, then merge |
+| Connect another function to a declared profile | Merge. No bootstrap |
+| Remove a profile, or an action of one | As a removal, once it is deployed to every environment in the account, and **never the bootstrap first**: `bootstrap.sh` stops while a function in any of them still has it (*Taking access away*) |
+| Change a condition or a resource by hand in `access` | An addition, then a removal: two changes, and the second one's bootstrap once it is deployed to every environment in the account |
+| Any bootstrap from a branch that is behind `main` | Merge `main` into it first. An older rdk's script on such a branch can take live access away with only a question, or none |
+| Rename, replace or remove what holds data | Make the new one beside the old, move the data, then remove the old (*What is lost when a module's resources go*) |
 
 If the bootstrap comes first in a removal, the apply cannot destroy the resources and fails part
 way. Nothing is lost: bootstrap again from the commit that had the statement, and re-run.
@@ -1414,6 +1572,20 @@ test says "not tested" and does not pass. A statement with a reason cannot be te
 elsewhere". The record says which those are, so the test can report them rather than pass in
 silence.
 
+**For `access`** (pull request 3) the graph also has:
+
+| Recorded | For |
+|---|---|
+| For each connection to a raw module: the profile, its description, the actions, the real resources, the condition, and the values passed | Documentation, and the words on an edge: "site: Announce something" |
+| For each entry of the boundary: its id, its form, its reason, and every function that has it | "What any role here may be given, and who has it"; tests of what must be refused |
+| Which profiles nothing connects to | Documentation: these are for the module's own roles, or for nothing |
+
+- **Room for description fields:** a profile, a connection entry, an output, an input and a statement are all mappings.
+- **Which way data goes for a profile** is not said. Until an optional field says it, the edge makes no claim.
+- **IAM tests** can take three cases from each connection: allowed on the real ARN with the role's policy and the
+  boundary together; refused for each action that the role has not; refused on a resource with another project's
+  tags.
+
 ### Guarantees that weaken
 
 | Today | With `permissions` |
@@ -1421,14 +1593,14 @@ silence.
 | Every repository has the same roles, so reading them once is enough | An administrator must read each repository's additions |
 | The apply role has only services that rdk studied and tested | It has any service the repository declares. rdk checked the form of the statement, not how that service behaves |
 | Everything it changes has the project's tags | Not with `without_tags`, which can reach other projects |
-| Every execution role can do only what rdk's kinds offer | The boundary also allows what `access` declares (pull request 3) |
+| Every role that a deployment makes can do only what rdk's kinds offer | The boundary also allows what `access` declares (pull request 3), to any such role, and in later merges too |
 | rdk's connections are the full list of who can reach what | Declared connections are listed too, but a module can write a policy that it does not declare |
 | Names, log retention and similar policy are applied everywhere | Inside a module they are passed in, not enforced (DD-5) |
 | Every environment has the same resources | A module can break this |
 
-These stay: no role without the boundary; no change to the boundary, the deploy
-roles, the state bucket or any stack; no removing rdk's tags; nothing granted
-without an administrator.
+These stay: no role without the boundary; no change to the boundary, the deploy roles, the state bucket or any
+stack; the deployment cannot remove rdk's tags (a function could, if an approved profile lets it change tags);
+nothing granted without an administrator.
 
 ### Alternatives
 
@@ -1448,70 +1620,77 @@ A module may create a role already, if it uses the path, the boundary, the names
 and the tags. IAM refuses it otherwise. Such a role can do no more than the
 boundary allows.
 
-It can be passed only to Lambda. So a module cannot, in v1, use a service
-that needs a role of its own: EventBridge Scheduler, Step Functions, an API
-Gateway authoriser role. Two later fields would open this without changing
-anything here: the services a role may be passed to, and what the module's own
-roles may do, for the boundary. Attaching managed policies stays refused.
+It can be passed only to Lambda. So a module cannot, in v1, use a service that needs a role of its own: EventBridge
+Scheduler, Step Functions, an API Gateway authoriser role. Two later fields would open this without changing
+anything here: the services a role may be passed to, and what the module's own roles may do, for the boundary.
+`access` is the second (pull request 3). The first is the largest gap left (*What custom Terraform cannot do*).
+
+**Such a role can also have managed policies attached**, AWS's or the account's: the apply role's `iam:*RolePolicy`
+includes `iam:AttachRolePolicy`, held to roles with the boundary, and rdk's own Lambda module uses it. (An earlier
+version of this section said that it is refused. That was wrong.) The boundary limits them as it does every other
+policy.
+
+**Who may use the role is not limited.** The module writes the role's trust, when it creates the role and later
+(`iam:*RolePolicy` also fits `iam:UpdateAssumeRolePolicy`), and the template cannot check what is in it. It may name
+another AWS account, which could then do whatever the role's policy and the boundary allow: today, read and write
+the objects in the project's buckets.
 
 Service-linked roles are not supported in v1: the role cannot create one.
 
-### Event source mappings (pull request 3)
+### `lambda` in `permissions` (pull request 3)
 
-A queue or stream feeds a Lambda through an event source mapping. Creating one has no resource in
-IAM, but does have the condition `lambda:FunctionArn`. rdk's own statements can therefore hold it
-to the project's functions. A `permissions` statement could say this now, but `lambda` stays
-refused there, so that rdk always has it right. **It needs both tags as well**, because names
-overlap: `acme-dev-*` also fits the functions of a project `acme-dev`. With them, another
-project's mapping cannot be changed or deleted. Creating one on such an overlapping function
-probably stays possible, since the new mapping carries this project's tags.
+`permissions` refuses every `lambda` action today. The reason was that to change another project's function is to
+run code as its role. **With the project's tags that cannot happen**, and the role may do everything to its own
+functions already. So `lambda` is allowed there unless the statement has `without_tags`. That opens event source
+mappings, and whatever else in Lambda has tags. A module that makes a mapping has
 
-```json
-[
-  {
-    "Sid": "EventSources",
-    "Effect": "Allow",
-    "Action": "lambda:*EventSourceMapping",
-    "Resource": "*",
-    "Condition": {
-      "ArnLike": {
-        "lambda:FunctionArn": "arn:aws:lambda:ap-southeast-2:111122223333:function:acme-dev-*"
-      },
-      "StringEquals": {
-        "aws:ResourceTag/rdk:project": "acme",
-        "aws:ResourceTag/rdk:environment": "dev"
-      }
-    }
-  },
-  {
-    "Sid": "TagEventSources",
-    "Effect": "Allow",
-    "Action": ["lambda:TagResource", "lambda:UntagResource"],
-    "Resource": "arn:aws:lambda:ap-southeast-2:111122223333:event-source-mapping:*",
-    "Condition": {
-      "StringEquals": {
-        "aws:ResourceTag/rdk:project": "acme",
-        "aws:ResourceTag/rdk:environment": "dev"
-      }
-    }
-  }
-]
+```yaml
+permissions:
+  - Effect: Allow
+    Action: ["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]
+    Resource: "*"
 ```
 
-**They come with the first `poll` connection**, and have an id like any statement. A mapping is of
-no use before that: AWS refuses one whose function may not read the queue, and only `poll` and
-`access` can let it.
-
-### What the boundary must allow (pull request 3)
-
-An execution role can do only what both its own policy and the boundary allow. So each
-statement of an `access` profile adds one to the boundary. The queue example adds this:
+**The tags are not enough for a mapping.** IAM checks them on the mapping, and not on the function that it calls. So
+a merged module could connect a queue of its own to *another project's* function, if that function's role may read
+any queue, and send it whatever it likes. **rdk closes this by itself**: if a statement can match creating or
+updating a mapping, wildcards included, the policy also gets
 
 ```json
 {
-  "Sid": "JobsConsume",
+  "Sid": "OwnFunctionsOnly",
+  "Effect": "Deny",
+  "Action": ["lambda:CreateEventSourceMapping", "lambda:UpdateEventSourceMapping"],
+  "Resource": "*",
+  "Condition": {
+    "ArnNotLike": {
+      "lambda:FunctionArn": "arn:aws:lambda:ap-southeast-2:111122223333:function:acme-dev-*"
+    }
+  }
+}
+```
+
+- The author writes nothing for it, and the approver sees it, as with `NoCode`. A denial fits any wildcard, and also
+  refuses a call that does not name the function to IAM.
+- **`access` gets the same denial in the boundary**, for a function that makes mappings when it runs.
+- What is left: names overlap, so `acme-dev-*` also fits the functions of a project called `acme-dev`.
+- The same limit was tried in AWS as a condition on the `Allow`, with both tags: another project's mapping could not
+  be changed. **The denial is to be tried**, above all an update that moves a mapping to another function: AWS's
+  documentation has the key for that action, and does not say whether it holds the old function or the new. If the
+  old, updates are denied, and a change of a mapping replaces it.
+
+### What the boundary must allow (pull request 3)
+
+An execution role can do only what both its own policy and the boundary allow. The boundary is one policy for every
+role that a deployment makes in the environment. `roles.yaml` gets, at the end of `Boundary`, the statements of
+every declared profile, as `internal/perm` writes them for `Permissions`: placeholders filled, tags added unless
+there is a reason, conditions as they are. For the topic:
+
+```json
+{
+  "Sid": "AccessSns3f9a1c20",
   "Effect": "Allow",
-  "Action": ["sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage"],
+  "Action": "sns:Publish",
   "Resource": "*",
   "Condition": {
     "StringEquals": {
@@ -1522,35 +1701,183 @@ statement of an `access` profile adds one to the boundary. The queue example add
 }
 ```
 
-It says "this project's queues", not which queue, because an output's ARN is not known to the
-bootstrap. The role's own policy names the queue. A service whose data actions do not read tags
-needs `without_tags` on the statement. **The boundary then never has the actions on `"*"`**: its
-`Resource` is the `boundary` that the author wrote. The boundary is one for the whole environment, and
-the deploy role writes the functions' own policies. So the approval says plainly "every function in
-this environment may be given this", with the ARN.
+**An entry is one action of one statement**, and its id is `Access`, the service, and the SHA-256 that `permissions`
+uses, of that one action with its resource, its condition and whether tags hold it. Entries that differ only in the
+action stand in one statement of the boundary. So an action more in a profile is an entry more, and takes none away.
+The name of the profile, the module and the output are not in the id: a rename needs no approval.
 
-**A `Condition` is carried into it**, by the same merge as for `permissions`. IAM asks both policies
-about the same call, so what holds in one holds in the other. With this in the profile:
+The ids go in the same outputs and the same list in `environments.json` as those of `permissions`, so what compares
+them today works for these too. `RolesVersion` stays 3. The boundary gets a new version, in place. A repository
+without `access` has the same `roles.yaml`, byte for byte.
 
-```yaml
-        Condition: { Bool: { "aws:SecureTransport": true } }
+**The tags hold there** (measured). A function's role had `*` on `*` in its own policy, and the boundary had
+`Resource: "*"` with both tags. The project's own topic, parameter, table and queue could be used. Another
+project's, another environment's and untagged ones were refused, and each refusal named the boundary.
+
+**Size.** rdk's own statements are 922 characters (1,085 at the longest names) of the 6,144 that IAM takes for the
+boundary. rdk counts, and refuses more.
+
+### Approving `access`
+
+The same script, list and question as for `permissions`, with a group of its own:
+
+```text
+  WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
+  Later merges can use this without asking you: for other functions, or for a role that someone
+  outside this account may use.
+  + AccessSns3f9a1c20      sns:Publish   (tried by rdk)
+      on anything with this project's and environment's tags
+      for news, publish: "Announce something"
+  + AccessBedrock77b0e4d1  bedrock:InvokeModel   (NOT tried by rdk)
+      on arn:aws:bedrock:eu-west-1::foundation-model/example
+      whoever's it is: this project's tags are not required
+      for models, summarise: "Summarise a text"
+      without the tags, because: "Models are AWS's, and have no tags"
 ```
 
-the boundary's statement has `"Bool": { "aws:SecureTransport": "true" }` beside the two tags, and
-the role's has it alone. One kind cannot be carried: a value with `${outputs...}`, which the
-bootstrap does not know. That key is left out of the boundary and kept in the role's policy. The
-function can do no more for it, since the role's policy still applies, but the README says so,
-because the boundary is then wider than the profile.
+"Tried" is for SNS, SQS, SSM and DynamoDB, where the tags were seen to hold a role by its boundary.
 
-The keys are those of a call by the function. `aws:SourceArn`, for example, is not there. The
-warning about keys that may be missing applies here as well. `invoke` needs nothing in either
-place, since the apply role can already change the permissions of the project's own functions.
+**It is wide, and it lasts.** The apply role can make a role only with the boundary and in the path, but nothing
+checks who may use the role: IAM has no condition for that. A merged module can make a role that another account may
+assume, and give it anything in this list. That is so today for the objects in the project's buckets. The review of
+pull requests is what guards it. (A warning in the plan is in the backlog.)
 
-**Removing an `access` profile from the boundary too early fails in silence.** When it was
-tried, the function stopped receiving messages after about four minutes, and the event
-source mapping still said `Enabled`. No deployment fails and nothing reports it; messages
-wait in the queue until they expire. So `bootstrap.sh` must name the functions that
-lose access, and ask, before it removes a profile. The README must give the order.
+**One run of the script is for one account, and does all of its environments.** Today it approves and deploys one
+stack after another, so a "no" at the second leaves the first changed. With pull request B it **checks every stack, and asks every
+question, before it changes any**.
+
+**No new bootstrap is needed for** another function that connects to a declared profile, another resource with the
+same statement, a rename or a description. **One is needed for** a new action, resource by hand, or condition.
+
+### Taking access away
+
+**Removing an entry from the boundary too early fails in silence.** When it was tried with a queue, the function
+stopped receiving after about four minutes, the event source mapping still said `Enabled`, and nothing reported it.
+For `permissions`, too early only stops the next deployment. So before an `Access` entry goes, `bootstrap.sh` reads
+the deployed roles of **every environment of the account**, with their inline and attached policies. So a
+production that still waits for a reviewer stops it too. A role is an environment's if it has that environment's
+boundary, whatever its path:
+
+| Found | What the script does |
+|---|---|
+| A statement with the entry's id as its `Sid`, so one that rdk wrote | **Stops**, names the roles, and changes nothing. `--allow-removal` does not pass this |
+| Another statement that can match the action, or has `NotAction`, or a policy that it cannot read | Names the roles in the ordinary question about a removal: "these may still need it" |
+| Neither | The ordinary question |
+
+One call, `get-account-authorization-details`, gives every role with its boundary and policies, and the account's own
+policies. It took 2.6 seconds for 81 roles, where one role at a time took 162 seconds for 50 (measured). The CLI joins
+the pages of a large account. AWS's own policies are not in it, so the script reads each one that these roles have,
+once. If the roles cannot be read, it stops. The script also shows what the boundary would no longer allow, and looks
+for the first row again after the last question, as a deployment can happen while one is open.
+
+A policy that a module writes itself is in the second row, as rdk cannot say what it is for. A module's role with
+`policy_json` is in the first. The first row has no way
+through in the script. Whoever deploys `roles.yaml` in another way has no guard, and that is also the way out in an
+emergency.
+
+*What is left:* a deployment in the moments between the last look and the change.
+
+**A changed statement is a new entry and an old one that goes.** For a condition or a resource by hand, that takes
+two changes, as for `permissions`: add the new statement beside the old, bootstrap and deploy. Then remove the old, and
+bootstrap again once that is deployed to every environment in the account.
+
+**One change that removes an entry in use and adds another has the same way out, and no other.** "Merge the removal
+and let it deploy" cannot work there: every apply stops, as the roles lack the new entry, so the old one never leaves
+the functions' roles. Two merges are the same while production still waits for the first. So when something is also
+new, the script says to declare the old statement again beside the new one, in the `access` of a raw definition that
+remains: the entry's id does not depend on the definition, the profile or the output, so `Resource: "*"` with the same
+action and condition is the same entry. Then bootstrap, deploy, and remove it in another pull request.
+
+**A role left by a destroy that failed** keeps the stop, and no deployment changes it any more. An administrator must
+delete it. The message and the README say so.
+
+### In the wrong order
+
+| What was done | What happens |
+|---|---|
+| Added, and merged without the bootstrap | The apply stops before Terraform and names the entry and the module. Nothing is half made |
+| Bootstrapped for one account only | Its environments deploy. Another account's apply stops before Terraform |
+| Bootstrapped from the pull request, and the request is closed | The boundary allows more than `main` needs. No role has it. Each run says so |
+| Removed, and bootstrapped **before** the merge, or before it is deployed to every environment in the account | `bootstrap.sh` stops and names the roles |
+| The same, by another way than the script | Silence, as above. The next plan or apply **of `main`** says that the roles lack the entry, and an apply stops. Bootstrap from the commit that had the entry, or from `main` if it has it |
+| Bootstrapped from a branch that is **behind `main`**, with this rdk | `bootstrap.sh` stops, if a function has the entry. Merge `main` into the branch |
+| The same, from a branch whose rdk is older than this pull request | **No stop.** That branch's own script asks its ordinary question, or none if it is from before `permissions`. So: bootstrap only from a branch that has the current `main` in it |
+| Removed, merged, and never bootstrapped after | Works. The boundary allows more than is used, and each run says so |
+| Bootstrapped and merged within minutes | The apply waits until six minutes after the stack changed, as for `permissions`. (A running function got an addition to the boundary after 29 to 38 seconds, and a removal after about 60, for SNS) |
+
+### What is lost when a module's resources go
+
+Remove or rename a definition, or change something that Terraform can only replace, and **what was inside goes with
+it**: rows, messages, files, keys. rdk does not know which resources hold data. So the comment on the pull request
+names the types that will be deleted or replaced **in a custom module**:
+
+> **Warning:** this deletes or replaces resources of your own Terraform: `aws_dynamodb_table`, `aws_kms_key`. If they hold data, it is lost unless you have moved it.
+
+**Types that hold nothing and are often replaced are left out**, so that people go on reading it: those whose names
+end in `_policy`, `_attachment`, `_association`, `_permission`, `_deployment`, `_target`, `_mapping`, `_rule` or
+`_record`, or begin with `random_`, and a list of exact types: `terraform_data`, `null_resource`, roles, functions,
+alarms, the parts of an HTTP API and of a network. They stay in the list of changes below it. A type that rdk has never
+heard of is named. An S3 bucket has its own warning, which now also says if the plan has `force_destroy` for it, with
+which its objects go too.
+
+**A plan does not say what a definition that is gone was.** If all that goes is what rdk's own modules make, by type and
+name, the script takes it for a function or a bucket of rdk's. The same test is used when the name still exists as a
+definition of another kind. A custom module with only an `aws_lambda_function.this` and
+an `aws_cloudwatch_log_group.this` looks the same, and is not named.
+
+
+The pipeline reads the plan's list of changes for that comment already, and warns of a bucket today. To move the
+data first, make the new resource beside the old, move over, and remove the old in a later merge. `prevent_destroy`
+in the module stops the plan.
+
+### What `rdk apply` checks (pull request 3)
+
+Every message names the file and the field. An error stops before anything is written.
+
+| Case | Code | Message, and hint |
+|---|---|---|
+| A connection's profile is not in the target's `access` | `field-not-in-choices` | `"connections.news[0].profile" is "publihs"; "news" offers: publish`. Hint: did you mean publish? |
+| A raw target with no `access` | `connection-target-no-offer` | `"connections.news" connects to "news", which offers no access`. Hint: add `access` to `rdk/news.yaml`, for example … |
+| A profile with neither `statements` nor `values` | `access-empty`, new | `"access.publish" gives nothing`. Hint: add statements, or values |
+| An output that is not declared | `reference-output-unknown` | `"access.publish.statements[0].Resource" names the output "topic_am", which "news" does not declare`. Hint: did you mean topic_arn? |
+| `${outputs…}` with `without_tags`, in a `Condition`, or in `permissions` | `permission-bad-placeholder` | `… : the administrator could not see what it stands for`. Hint: write the ARN by hand, as in … |
+| What is refused | `permission-refused` | as for `permissions`, with the harm from the table above |
+| Too much for the boundary | `permissions-too-large` | as for `permissions` |
+| Too much for one consumer | `permissions-too-large` | IAM takes 10,240 characters in all of a role's own policies, and there each action has a statement, about 200 characters. For a function, all of its connections count together, rdk's own too. For a module, each `policy_json` alone, as each may be for another role. An output counts as 120. Hint: a wildcard in the action |
+
+An output that a policy names has a precondition in the root module: if it is null or empty, the plan, or the apply
+when it is known only then, names the output and the module. AWS would only refuse `"Resource": null`.
+
+In the plan job, AWS's free `ValidatePolicy` gets the boundary too, and finds a mistyped action or key.
+
+**What no check finds:** a service that does not judge by tags; an output that holds something else than its
+description says; a role that someone outside the account may use; anything about how the module's own resources
+work together. The README lists them under "What rdk cannot see or limit".
+
+### What custom Terraform cannot do
+
+The break-out is meant for what rdk has not thought of. This is where the parts that are merged stop a module from
+something legitimate, read from `roles.yaml` and `internal/perm`, with pull request 3 in place. None of it is
+changed by pull request 3, but for the last column of the first two rows.
+
+| A module cannot | So it cannot use | Why | To open it |
+|---|---|---|---|
+| Give its own roles rights beyond logs, traces and buckets | a function of its own that uses a table, for instance | The boundary has nothing else | **`access`, in pull request 3** |
+| Use Lambda beyond the project's functions | event source mappings | `lambda` is refused in `permissions` | **Pull request 3**, for what has tags. Layers have none: the lists of `internal/perm` need Lambda's actions that change code first |
+| Pass a role to any service but Lambda | Step Functions, EventBridge Scheduler and Pipes, ECS, Firehose, AppSync data sources, API Gateway to another service, CodeBuild, Glue, and others | `iam:PassRole` is held to Lambda, and refused in `permissions`. `access` refuses it too, so a function cannot make a schedule or start a container that needs a role | **The largest gap, and not hard**: allow `iam:PassRole` in `permissions` for the environment's own roles, with the services named in `iam:PassedToService`. They have the boundary, so the approval can name the service. Needs a test in AWS for each way it is used |
+| Run containers | ECS, also Batch jobs and EKS node groups | `ecs:RunTask`, `CreateService` and the like are refused: tags do not hold them to the project's cluster, so one could run in someone else's | Roles for other services first. Then allow them with a reason, shown as reaching past the project |
+| Start things at deployment | a build, a Glue job, a Systems Manager association | The same list: what runs has its own role | The same |
+| **Not known yet:** make a VPC, a security group or a VPC endpoint | anything in EC2's part of AWS | EC2 may not count a new thing's tags, and tags it by a second permission, `ec2:CreateTags`, which rdk refuses with `without_tags`. If so, all of it is blocked | Measure first. Then, if needed: allow `ec2:CreateTags` only as part of a creation, by the condition `ec2:CreateAction`, which AWS documents for this |
+| Make other IAM things | instance profiles (so EC2 with a role), managed policies of its own, users, OIDC providers | The apply role has four sorts of IAM action, on roles in one path | Instance profiles and policies in the same path would be safe, as the boundary holds. They change the shared base, or need an entry of their own. Users and providers: no |
+| Make a service-linked role | the first use in an account of ECS, RDS, OpenSearch and others | `iam:CreateServiceLinkedRole` is not among them | An administrator makes it once in the account. Or allow it with the service named |
+| Work in another account | a DNS zone or a registry in a shared account | `sts` is refused, and a module may have no `provider` block | Allow `sts:AssumeRole` on a role by hand, with a reason, and a way to give the module a second provider. More work |
+| Use a bucket that is not the project's; access points | a shared bucket's policy or notifications | `s3` is refused, as the state is in a bucket. The project's own buckets are open | Allow it with a reason; the denial for the state bucket stands. State buckets of other projects need thought |
+| Let an AWS service use one of *rdk's* buckets | CloudFront in front of an `s3-bucket`, log delivery into one | The bucket's policy is rdk's | `service` and `source` on the bucket, as `invoke` has. Until then, make the bucket in the module |
+| Use CloudFormation | a published stack, or one from the Serverless Application Repository | rdk's own roles are stacks | Not planned. Write it as Terraform |
+| Use services that do not count a new thing's tags and want a second permission to tag it | some; CloudWatch alarms may be one | Changing tags with `without_tags` is refused: it could take over anyone's resource | Allow it when the names hold the resource. Needs tests |
+| Use another provider | `archive`, which zips a module's own function; `random`; `cloudflare`, `datadog` | rdk's lock file has only AWS's hashes | HashiCorp's own small ones: rdk brings the hashes (section 5). Others: the user supplies them |
+| Read a secret's value in a plan | a data source on a secret | The plan role has only `ReadOnlyAccess` | A key on a statement that gives it to the plan role too |
+| Give one function a right without a module | a function that only calls Bedrock | Only a raw definition has `access`, so it takes a module with no resources | `access` on a Lambda itself, if it is wanted |
 
 ## 4. Narrowing the roles for built-in kinds
 
@@ -1577,8 +1904,20 @@ per-repository template makes that cheap whenever it is wanted.
   constraint, and it must admit the pinned version, or `init` fails. The skeleton
   states none, so an rdk upgrade cannot break it by itself.
 - **Another provider fails** at `init -lockfile=readonly`: rdk's lock file has no
-  hashes for it. Supporting one means rdk accepting hashes from the user, because
+  hashes for it. Supporting any provider means rdk accepting hashes from the user, because
   `rdk apply` is offline. That can be added later.
+- **HashiCorp's utility providers can come sooner**, as a small pull request of their own: `archive`, `random`,
+  `tls` and `time`. rdk pins a version of each and ships its hashes, as for AWS's. `archive` matters most, since a
+  module with a function of its own must zip it.
+  - **Only those in use may be in the lock file.** With one more in it than the configuration needs, `init
+    -lockfile=readonly` fails with "Provider dependency changes detected" (tried offline). So rdk must find which a
+    module uses: it reads the module's `.tf` files for `output` blocks already, and would read `required_providers`,
+    and the types of `resource` and `data` blocks, as Terraform assumes a provider from `archive_file`. If a file
+    does not parse, it says that it could not check.
+  - The versions are rdk's, and a module's constraint must admit them, as for AWS's.
+  - `random` and `tls` keep what they make in the state, private keys too. The README says so.
+  - Not `external` and `http`, which run programs or call out while planning, nor `local`, which writes files that
+    the next job does not have. (`archive` writes one too, but the apply job plans again for itself.)
 - **Tags** arrive through the provider's `default_tags`. A module must not set
   `rdk:` tags, and must not have a `provider` block: that would lose the tags and
   the account check. Terraform accepts such a block, so rdk cannot rely on it to
@@ -1671,17 +2010,18 @@ connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse.
 | Upgrade rdk, no raw definition | Each function with no connections gets the variable `RDK_CONNECTIONS`, once and in place (*A function's first variables*). No other resource changes. The bucket module's outputs wait for one more thing. The roles template is the same, so no bootstrap |
 | Add a raw definition with no `permissions` and no `access` | Its resources. No bootstrap |
 | Add the first `permissions` statement | One bootstrap for each account. The roles stack is updated in place: a new policy. Existing functions, roles and buckets are not touched |
-| Add the first `access` profile or `poll` (pull request 3) | The same, and a wider boundary |
+| Declare something new in `access` (pull request 3) | One bootstrap for each account, the same one as for the module's `permissions`. The boundary gets a new version, in place |
+| Upgrade to pull request 3, and use neither | Nothing in AWS, and no bootstrap. The copied Lambda module and three scripts have new text |
 | Connect an existing Lambda to it | Its role policy and environment variables change in place |
 | Change a permission | The managed policy or the boundary gets a new version, in place |
-| Remove a raw definition | Its resources are destroyed. Nothing else changes |
-| Rename one | Its resources are destroyed and made again |
+| Remove a raw definition | Its resources are destroyed, with the data in them. Nothing else changes |
+| Rename one | Its resources are destroyed and made again, empty |
 
 Changing the policy's document does not replace it. Changing its description
 would, so the description is fixed text.
 
-An earlier draft needed a bootstrap for any raw definition. That is dropped: the event source
-statements come with the first `poll`, so a project without `permissions` sees no change.
+An earlier draft needed a bootstrap for any raw definition. That is dropped: a project without `permissions` and
+`access` sees no change.
 
 ## Example A: a nightly Lambda
 
@@ -1888,71 +2228,51 @@ Also:
 
 ## Example C: a queue that feeds a Lambda
 
-**Before**, in two files, and still with nothing to say that the queue feeds the function:
+The same three mechanisms as for anything else.
 
 ```yaml
 kind: terraform
 name: jobs
 description: Queue of jobs for the worker, with a queue for failures
 inputs:
-  function_arn: { ref: worker.function_arn }
-outputs:
-  queue_arn: ARN of the queue
-  queue_url: URL of the queue
-access:
-  consume:
-    statements:
-      - Effect: Allow
-        Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
-        Resource: "${outputs.queue_arn}"
-permissions:
-  - Effect: Allow
-    Action: "sqs:*"
-    Resource: "arn:aws:sqs:*:*:${prefix}-*"
----
-kind: lambda
-name: worker
-# ...
-connections:
-  jobs:
-    - profile: consume
-```
-
-**After**, in one. `worker` needs no change:
-
-```yaml
-kind: terraform
-name: jobs
-description: Queue of jobs for the worker, with a queue for failures
+  worker_arn: { ref: worker.function_arn }
 outputs:
   queue_arn: { description: ARN of the queue }
-  queue_url: { description: URL of the queue }
 access:
-  consume:
+  take:
     description: Take jobs from the queue
     statements:
       - Effect: Allow
         Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
         Resource: "${outputs.queue_arn}"
-connections:
-  worker:
-    - profile: poll
-      access: consume
 permissions:
   - Effect: Allow
     Action: "sqs:*"
     Resource: "arn:aws:sqs:*:*:${prefix}-*"
+  - Effect: Allow
+    Action: ["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]
+    Resource: "*"
+---
+kind: lambda
+name: worker
+description: Does the jobs
+input: { aws: SQSEvent }
+timeout_seconds: 30
+connections:
+  jobs:
+    - profile: take
 ```
+
+(Two files; one here to save space.) The module, but for its variables and output:
 
 ```hcl
 resource "aws_sqs_queue" "failed" {
-  name                      = "${var.rdk.name}-failed"
-  message_retention_seconds = 1209600
+  name = "${var.rdk.name}-failed"
 }
 
 resource "aws_sqs_queue" "this" {
   name                       = var.rdk.name
-  visibility_timeout_seconds = 180
+  visibility_timeout_seconds = 180 # 6 times the worker's timeout
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.failed.arn
     maxReceiveCount     = 5
@@ -1961,44 +2281,73 @@ resource "aws_sqs_queue" "this" {
 
 resource "aws_lambda_event_source_mapping" "this" {
   event_source_arn = aws_sqs_queue.this.arn
-  function_name    = var.worker.function_arn
+  function_name    = var.worker_arn
 }
 ```
 
-This whole example needs pull request 3, for `access` and `poll`. After pull request 2, the
-queues can be made, without those two fields and without the mapping.
-
-```hcl
-output "queue_arn" { value = aws_sqs_queue.this.arn }
-output "queue_url" { value = aws_sqs_queue.this.url }
-```
-
-**Extra permissions:**
+**Extra permissions**, all approved in one run of `bootstrap.sh`:
 
 | Where | What |
 |---|---|
-| Deploy role, declared | `sqs:*` on `arn:aws:sqs:*:*:acme-dev-*`, with both tags |
-| Deploy role, with `poll` | the two event source statements |
-| The Lambda's role | the three `consume` actions, on this queue |
-| Boundary | the three `consume` actions, on queues with both tags |
+| Deploy role, declared | `sqs:*` on the project's names, and event source mappings, both with both tags. rdk adds that a mapping is only to this environment's functions |
+| Boundary | the three actions of `take`, on anything with both tags |
+| The role of `worker` | the three actions, on this queue |
 
-A function that sends jobs would connect to a second profile, as it would to a bucket:
+What a queue wants from its author (the timeout, the queue for failures, reporting which messages failed) is
+ordinary knowledge of SQS. rdk does not check it. What was learned is in the backlog, for the README's example and
+for a kind of its own, if one comes.
+
+## Three more, to test that it is general
+
+Written after the design, and run offline with example C: Terraform's `validate`, and a plan and an apply with a
+mock of the provider, in one project. Nothing in rdk is for any of them.
+
+**A table's stream that feeds a function.** The same shape: `ref: audit.function_arn`, a mapping in the module, and
+a profile. By AWS's documentation, a stream does not have its table's tags, and counts its own only if the account
+has turned that on. So its statement is held by name:
 
 ```yaml
 access:
-  send:
-    description: Add a job
+  follow:
+    description: See each change of an order
     statements:
       - Effect: Allow
-        Action: sqs:SendMessage
-        Resource: "${outputs.queue_arn}"
-    values: [queue_url]
+        Action: [dynamodb:DescribeStream, dynamodb:GetRecords, dynamodb:GetShardIterator]
+        Resource: "arn:aws:dynamodb:${region}:${account}:table/${prefix}-orders/stream/*"
+        without_tags: A stream does not have its table's tags
+      - Effect: Allow
+        Action: dynamodb:ListStreams
+        Resource: "*"
+        without_tags: It has no resource to name in IAM
 ```
 
-**Is it better?** Yes. One declaration in place of two that pointed at each other, and
-rdk now knows that jobs flow from the queue to the worker while the permission runs
-the other way. The cost: the worker's file no longer mentions the queue that its role
-may read. The README lists it under the worker.
+**A topic, a parameter and a model, for one function.** Nothing feeds anything. The parameter is encrypted with a
+key of the module's own, whose policy names the function's role: `ref: site.role_arn`. That is the case that would
+be a cycle with the function's ARN, and is none with the role's.
+
+```yaml
+access:
+  use:
+    description: Announce news, with a greeting and a summary
+    statements:
+      - Effect: Allow
+        Action: sns:Publish
+        Resource: "${outputs.topic_arn}"
+        Condition: { Bool: { "aws:SecureTransport": true } }
+      - Effect: Allow
+        Action: ssm:GetParameter
+        Resource: "${outputs.parameter_arn}"
+      - Effect: Allow
+        Action: bedrock:InvokeModel
+        Resource: "arn:aws:bedrock:${region}::foundation-model/example"
+        without_tags: Models are AWS's, and have no tags
+    values: [topic_arn, parameter_name]
+```
+
+**A state machine that a function starts.** `states:StartExecution` on `"${outputs.machine_arn}"` is an ordinary
+statement. **But the module cannot make the state machine**: it needs a role that is passed to Step Functions, and
+the merged part refuses that. This is the test that fails, and why that row stands out in *What custom Terraform
+cannot do*.
 
 ## What this must not prevent
 
@@ -2016,14 +2365,14 @@ the examples:
 |---|---|---|---|---|---|---|
 | `nightly` → `report` | invoke | to `report` | `events.amazonaws.com`, for `rule_arn` | the function | rdk | nightly calls report through events.amazonaws.com |
 | `web-api` → `site` | invoke | to `site` | `apigateway.amazonaws.com`, for `execution_arn/*/*` | the function | rdk | web-api calls site through apigateway.amazonaws.com |
-| `jobs` → `worker` | poll | to `worker` | the role of `worker` | `queue_arn` | rdk | jobs feeds worker: "Take jobs from the queue" |
+| `worker` → `jobs` | take | not said | the role of `worker` | `queue_arn` | rdk | worker uses jobs: "Take jobs from the queue" |
 
 Missing, and whether it can wait:
 
 | Missing | Can it be added later? |
 |---|---|
 | Why a connection exists, in the author's words | Yes: an optional `description` on the entry. **Reserve the name now**: no offer may have a setting called `description` |
-| Which way data goes for an `access` profile (`send`, `consume`) | Yes: an optional field on the profile. Until then such an edge is drawn from consumer to target, with no claim about data. For `invoke`, `poll` and buckets, rdk knows |
+| Which way data goes for an `access` profile, and whether it starts the function | Yes: an optional field on the profile. Until then such an edge is drawn from consumer to target, with no claim about data. For `invoke` and buckets, rdk knows |
 | The public, and third parties | Yes: a new kind |
 | What a bare reference is for | Yes: an optional `description` beside `ref`. Until then the edge is drawn as undescribed |
 | What is inside a module | No, by design. It is one node |
@@ -2301,14 +2650,15 @@ Later rounds, on the same day:
 
 With commit `78921c0`, in the real workflow:
 
-- **Two modules removed at once, after bootstrapping too early**: a queue and an alarm. One annotation named both. Following
-  it worked: the apply waited 305 seconds for IAM and destroyed 3 resources, and the next plan had no changes.
+- **Two modules removed at once, after bootstrapping too early**: a queue and an alarm. One annotation named both.
+  Following it worked: the apply waited 305 seconds for IAM and destroyed 3 resources, and the next plan had no
+  changes.
 
 With commit `f8d46eb`, in the real workflow:
 
-- **The only raw module removed, after bootstrapping too early.** The current README then has no steps for it. The `git show`
-  command in the annotation found them, from a fresh clone, also in its subdirectories, in bash and in dash. The recovery
-  worked, after a wait of 306 seconds.
+- **The only raw module removed, after bootstrapping too early.** The current README then has no steps for it. The
+  `git show` command in the annotation found them, from a fresh clone, also in its subdirectories, in bash and in
+  dash. The recovery worked, after a wait of 306 seconds.
 - **The statements in the annotations**, pasted unchanged, worked after a bootstrap: the one for an SNS topic, beside a
   second statement for reading, tagging, changing and deleting it, and the one that opens an API's stages.
   `iam:PassRole` gets no example.
@@ -2380,9 +2730,82 @@ second had the fixes for what the first found.
    sizes, with IAM's operators, the `aws:` keys and the pattern matching; the field in the
    `terraform` kind; the template, script and README in `internal/bootstrap`; the check in
    `internal/pipeline`; and the graph's list.
-3. **Access.** Offers from a raw definition, `poll`, the event source statements, and the
-   boundary. A Lambda can then read a queue and send to it. Live test: example C, the order for
-   removing a profile, and the upgrade.
+3. **Access.** `access`, for functions and for a module's own roles, and the boundary; two outputs of a Lambda;
+   `lambda` in `permissions`. It is now several small pull requests: *Building pull request 3*. Elsewhere "pull
+   request 3" means any of them.
+
+### Building pull request 3
+
+As small pull requests, in this order. Each is useful by itself, has its own tests and live test, and changes
+nothing in AWS for a project that does not use it.
+
+| | Pull request | Useful alone because | Measure first |
+|---|---|---|---|
+| A | **The repairs** from the last live test (below) | Better advice when AWS refuses something | nothing |
+| B | **Safer bootstrap and plans**: `bootstrap.sh` checks every stack and asks every question before it changes any; the plan's warning of what is lost | Both serve `permissions` and modules as they are now | nothing |
+| C | **`access`**: the field, the boundary, the approval, the stop, several profiles, `role_arn` and `role_name` | Functions and modules can use what a module makes, and anything else in AWS | 1, 2, 3 |
+| D | **`lambda` in `permissions`**, with the denial | Queues and streams can feed functions. Needs C, for the right to read | 4 |
+| E | **Roles for other AWS services**: `iam:PassRole` in `permissions`, for the environment's own roles, with the services named | Step Functions, Scheduler, Firehose and more. Needs C, for what the roles may do | 5 |
+| F | **HashiCorp's utility providers** | A module can zip a function of its own, or make a password. Needs nothing here, and may move up | nothing in AWS |
+| G | **ECS** | Containers. Needs E | 6 |
+| H | **EC2's network things**, if the measurement says that it is needed | VPCs and what is in them | 7 |
+
+E and F to H have a row in *What custom Terraform cannot do* or a paragraph in section 5, and no full design yet. E
+is decision 10.
+
+**A, the repairs:**
+
+- **A refusal without "api error"** gets the advice when it is only in an error's later lines. API Gateway,
+  EventBridge and SNS answer `operation error EventBridge: PutTargets, https response error StatusCode: 400, …,
+  AccessDeniedException: User: … is not authorized to perform: …`. `refusal_words` in `lib.sh` requires `api
+  error`, so nothing is found. It becomes optional **only after "operation error …"**. Without either, a word
+  such as `AccessDeniedException` in a command or an output would begin a match. (The changed expression was
+  tried on the three forms: both of AWS's match in full, and a command that holds the word does not.)
+- **Four wordings** from the backlog: the advice for `iam:PassRole` says that rdk cannot let a definition pass a
+  role to another service yet; a `without_tags` reason in angle brackets is refused; the `git show` advice says
+  that it needs the full history; and the notice of a permission that the branch does not ask for gives the steps
+  itself when the README has no section for them. If the last is more than a few lines, it stays in the backlog.
+
+**C, in steps:** `internal/perm` (the rules as a value that the caller chooses, so that both fields share one
+parser; `${outputs…}`; an entry for each action; the words for wildcards); an offer that depends on the definition,
+and several entries for a raw target; the Lambda's `access_policies` and two outputs; the field and `policy_json` in
+`rawterraform`; the boundary, the group in the list and the stop in `internal/bootstrap`; `errors.md`, DD-6, DD-22,
+DD-23. The planned choice `poll` and the planned setting `access` of the Lambda's offer go. All tests of
+`permissions` must pass unchanged.
+
+#### To measure in AWS
+
+1 to 3 are done, and each answer is yes. The results are in *What the boundary must allow*, *In the wrong order* and
+*Taking access away*.
+
+| # | For | Question | If the answer is no |
+|---|---|---|---|
+| 1 | C | With `Resource: "*"` and both tags in the boundary, and a role's own policy that allows all: is a role refused on another project's, another environment's and an untagged resource? With two services that have tags | Entries by output need a name by hand too |
+| 2 | C | How long until a running function gets what was added to its boundary? | The wait of six minutes changes |
+| 3 | C | Can the administrator's script read the inline and attached policies of the roles in the path? How long for fifty? | The stop needs another way to know |
+| 4 | D | With the statement and the denial above: a mapping to our function is made, changed (its batch size, and to another function of ours), tagged and deleted; one to another project's function is refused at creation **and by an update that moves it there** | Updates are denied, and a mapping is replaced; or the statement is given up |
+| 5 | E | `iam:PassRole` on the environment's path with `iam:PassedToService`: do Step Functions and Scheduler accept the role, and is any other service, and any other role, refused? | Each service needs its own answer |
+| 6 | G | What holds a task or a service to the project's own cluster, for `RunTask` and `CreateService`? | ECS only with a reason, as reaching past the project |
+| 7 | H | `CreateVpc` and `CreateSecurityGroup` with the project's tags: does `aws:ResourceTag` count at creation, and does the tagging pass? With an ordinary statement, and with `ec2:CreateTags` held by `ec2:CreateAction`. Then a VPC endpoint | H is needed. If an ordinary statement works, the row in the table goes |
+
+7 is cheap and can be done with those for C, since it decides what the user is told about VPCs. Tags on a resource
+in *another account* are not measured, and there is no second account to do it in. By AWS's documentation, that
+account must also let our role in, so the tags alone open nothing.
+
+#### The live tests
+
+With the roles that rdk writes, by hand and then through the workflow, with decoys as for pull request 2.
+
+- **A:** a refusal by EventBridge that is only in the details gives the advice.
+- **B:** a "no" at the second of two stacks changes neither; a table that is replaced is named, and a policy that is
+  replaced is not.
+- **C:** a function with a topic, a parameter and a model, used for real, planned again with no changes as the plan
+  role, updated and destroyed, three times; each action on the decoys, refused; a module with a function of its own,
+  which reads the module's table with a profile that nothing connects to; the user pool that holds its function's
+  ARN; two profiles of one module; a condition that is met and one that is not; `lambda:SourceFunctionArn`; every row of *In the wrong order*
+  and of *Taking access away*; what needs no bootstrap; and an upgrade, with and without `permissions`, with no
+  change in AWS.
+- **D:** example C and the stream, three times. A mapping to a decoy's function is refused.
 
 ### What pull request 1 has
 
@@ -2426,15 +2849,30 @@ schedule, the HTTP API in both forms, the topic and log delivery are as they wer
 6. Changing tags with `without_tags` is refused.
 7. `access` with `without_tags` needs its own ARN for the boundary.
 
+#### The same points, for `access`
+
+| Point | Answer in pull request 3 |
+|---|---|
+| 1. Starting code | Shown, not refused: a function may well start something. The approval says that the thing has a role of its own |
+| 2. `events`, and what was not tried | Allowed, and shown as not tried |
+| 3. `{{`, and the form of an action | The same parser and rules |
+| 4. Whole statements | The same ids, 64 digits, compared in the same places |
+| 5. One rule for shown text | It now covers a profile's `description` too |
+| 6. Changing tags | Refused with `without_tags`, by the same rule |
+| 7. `without_tags` needs its own ARN | It takes only an ARN by hand, which stands in both policies. No key `boundary` |
+
+Pull request 3 had two more designs before this one. The first had rdk make event source mappings. An independent
+review of it, on 2026-12-25, led to a second with six SQS actions. The user pointed out that both were made for the
+test case and not for a way out. What stays from the review: "any role" in the approval, that it lasts, ids in the
+roles' statements with the stop in `bootstrap.sh`, every stack checked first, and the loss of data.
+
 ## Changes to earlier decisions
 
 - **DD-5:** settles its open points on inputs and outputs, and on providers. A raw
   definition takes part in connections as a consumer and as a target.
-- **DD-6:** an offer can come from a definition, not only from a kind. The Lambda gets
-  an offer. A connection can put a policy statement on the target's role. "Consumer"
-  now means the definition that starts or feeds the work, so a trigger is declared by
-  its source. DD-6 and the connections spec had expected the function to declare a
-  bucket's notification (decision 6).
+- **DD-6:** an offer can come from a definition, not only from a kind. The Lambda gets an offer.  "Consumer" now
+  means the definition that holds the permission, so a trigger is declared by its source. DD-6 and the connections
+  spec had expected the function to declare a bucket's notification (decision 6).
 - **DD-12 and philosophy rule 9:** definitions hold no `${...}`, with one exception, the IAM
   statements in `permissions` and `access` (*Placeholders*). Rule 9's text now has it.
 - **DD-12:** built for raw inputs first, as a mapping with `value` or `ref`. Cycles are left
@@ -2446,7 +2884,7 @@ schedule, the HTTP API in both forms, the topic and log delivery are as they wer
 
 ## Still to decide
 
-Nothing. Settled since the first draft:
+Nothing for pull request 3. Settled since the first draft:
 
 - Both deploy roles are refused `sqs:ReceiveMessage`, in a pull request of its own (DD-24).
 - A module may make a stage of an HTTP API only with an explicit entry and a reason. That follows
@@ -2473,13 +2911,12 @@ eighth changed it.
    them would add two fields and a wider boundary to the third pull request.
 5. **Only the AWS provider, for now.** A module cannot use `random`, `cloudflare` or
    others. Including them means the user supplying lock-file hashes by hand.
-6. **A trigger is declared by its source**: the schedule, API or queue names the
-   function. It is one rule for every trigger, and the module needs the function's ARN
-   anyway. A function's own file does not say what calls it; the README does. Built-in
-   triggers (a bucket's notifications) follow the same rule, so it is hard to change later.
-   The alternative was the function naming its triggers. rdk would then pass the
-   function's ARN backwards to a module that does not know its name, and each `access`
-   profile would have to say which way the work flows.
+6. **A trigger is declared by its source**: the schedule, API or queue names the function. (For what a function
+   reads itself, such as a queue, decision 9 changes this.) It is one rule for every
+   trigger, and the module needs the function's ARN anyway. A function's own file does not say what calls it; the
+   README does. Built-in triggers (a bucket's notifications) follow the same rule, so it is hard to change later.
+   The alternative was the function naming its triggers. rdk would then pass the function's ARN backwards to a
+   module that does not know its name, and each `access` profile would have to say which way the work flows.
 7. **A reference with no connection is allowed, and listed as undescribed.** Some uses are
    not connections: a dashboard needs a function's name. Someone can still wire a
    trigger by reference, and rdk will neither create the permission nor test it. A
@@ -2488,3 +2925,8 @@ eighth changed it.
 8. **`permissions` look like IAM policy statements, and take conditions.** `without_tags` is the
    only key that is not IAM's. Anyone who knows IAM can read and write them. The cost is ARNs in
    the definitions, placeholders for the names, and more for rdk to check.
+9. **`profile: poll` is dropped.** The function connects to what it reads, as it would to a bucket, and the module
+   takes the function's ARN by `ref`. It serves streams, Kafka and what comes later with nothing new to learn. The
+   cost: two files name each other, and rdk cannot yet draw that the queue starts the function.
+10. **Roles for other AWS services come right after `access` and `lambda` in `permissions`** (E in *Building pull
+    request 3*): the environment's own roles only, with the services named. This opens what decision 4 left out.

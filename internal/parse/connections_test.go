@@ -84,9 +84,8 @@ func TestConnectionsShapeErrors(t *testing.T) {
 		{"bad target name", "connections:\n  \"1x\": [{}]\n", diag.CodeBadConnections, "connections.1x"},
 		{"value not a list", "connections:\n  photos: {profile: read-only}\n", diag.CodeBadConnections, "connections.photos"},
 		{"entry not a mapping", "connections:\n  photos: [read-only]\n", diag.CodeBadConnections, "connections.photos[0]"},
-		{"second entry not a mapping", "connections:\n  photos: [{}, x]\n", diag.CodeConnectionMultiple, "connections.photos"},
+		{"second entry not a mapping", "connections:\n  photos: [{}, x]\n", diag.CodeBadConnections, "connections.photos[1]"},
 		{"empty list", "connections:\n  photos: []\n", diag.CodeConnectionEmpty, "connections.photos"},
-		{"multiple entries", "connections:\n  photos: [{}, {}]\n", diag.CodeConnectionMultiple, "connections.photos"},
 		{"self", "connections:\n  thumb: [{}]\n", diag.CodeConnectionSelf, "connections.thumb"},
 	}
 	for _, c := range cases {
@@ -103,19 +102,15 @@ func TestConnectionsShapeErrors(t *testing.T) {
 	}
 }
 
-func TestConnectionEmptyAndMultipleHints(t *testing.T) {
+func TestConnectionEmptyHint(t *testing.T) {
 	_, err := parseConsumer(t, "connections:\n  photos: []\n")
 	if h := diagOf(t, err).Hint; !strings.Contains(h, "- {}") {
 		t.Errorf("hint %q does not mention `- {}`", h)
 	}
-	_, err = parseConsumer(t, "connections:\n  photos: [{}, {}]\n")
-	if h := diagOf(t, err).Hint; !strings.Contains(h, "not yet supported") {
-		t.Errorf("hint %q does not say several entries are not yet supported", h)
-	}
 }
 
 func TestConnectionsAreTypedAndSorted(t *testing.T) {
-	defs, err := parseConsumer(t, "connections:\n  photos:\n    - profile: read-only\n  archive:\n    - {}\n")
+	defs, err := parseConsumer(t, "connections:\n  photos:\n    - profile: read-only\n    - profile: write-only\n  archive:\n    - {}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +121,9 @@ func TestConnectionsAreTypedAndSorted(t *testing.T) {
 		}
 	}
 	want := []Connection{
-		{Target: "archive", Settings: map[string]any{}, Line: 6},
+		{Target: "archive", Settings: map[string]any{}, Line: 7},
 		{Target: "photos", Settings: map[string]any{"profile": "read-only"}, Line: 4},
+		{Target: "photos", Entry: 1, Settings: map[string]any{"profile": "write-only"}, Line: 4},
 	}
 	if !reflect.DeepEqual(c.Connections, want) {
 		t.Errorf("Connections = %#v, want %#v", c.Connections, want)

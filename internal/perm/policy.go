@@ -16,6 +16,8 @@ type Asker struct {
 	File       string
 	Label      string // the author's Sid
 	Reason     string
+	// Profile and Description are of an entry of `access`.
+	Profile, Description string
 }
 
 // Declared is one definition's statements.
@@ -80,16 +82,28 @@ func (s Statement) tried() bool {
 	})
 }
 
-// Policy is what every definition of a repository asks for.
-type Policy struct{ Grants []Grant }
+// Policy is what every definition of a repository asks for: Grants are for the deploy
+// role, and Access is for the boundary of the roles that it makes. An administrator
+// approves both at once.
+type Policy struct {
+	Grants []Grant
+	Access Access
+}
 
 // Empty says that nothing is asked for, so that nothing is generated.
-func (p Policy) Empty() bool { return len(p.Grants) == 0 }
+func (p Policy) Empty() bool { return len(p.Grants) == 0 && p.Access.Empty() }
 
-// IDs is the grants' ids, sorted.
+// All is the grants of both sorts, in the order of their ids.
+func (p Policy) All() []Grant {
+	out := slices.Concat(p.Grants, p.Access.Grants)
+	slices.SortFunc(out, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// IDs is the ids of all the grants, sorted.
 func (p Policy) IDs() []string {
 	var out []string
-	for _, g := range p.Grants {
+	for _, g := range p.All() {
 		out = append(out, g.ID)
 	}
 	return out
@@ -98,41 +112,59 @@ func (p Policy) IDs() []string {
 // Build joins what the definitions declare. The same statement from two of them is
 // one grant. The result does not depend on the order of anything.
 func Build(declared []Declared) (Policy, error) {
-	byID, short := map[string]*Grant{}, map[string]string{}
+	j := joiner{}
 	for _, d := range declared {
 		for _, s := range d.Statements {
 			id, err := s.id()
 			if err != nil {
 				return Policy{}, err
 			}
-			g := byID[id]
-			if g == nil {
-				if other, taken := short[Short(id)]; taken {
-					// It would need 2^32 tries, on purpose, or a great deal of bad luck.
-					return Policy{}, fmt.Errorf("two different permissions have the id %s: %s and %s", Short(id), other, id)
-				}
-				short[Short(id)] = id
-				g = &Grant{ID: id, Statement: s.bare(), Limit: s.Limit(), Tried: s.tried()}
-				if f, ok := s.opens(); ok {
-					g.Opens, g.OpensOn = f.name, f.open
-				}
-				byID[id] = g
-			} else if s.before(g.Statement) {
-				g.Statement = s.bare()
+			if err := j.add(id, s, Asker{Definition: d.Definition, File: d.File, Label: s.Label, Reason: s.Reason}); err != nil {
+				return Policy{}, err
 			}
-			g.Askers = append(g.Askers, Asker{d.Definition, d.File, s.Label, s.Reason})
 		}
 	}
-	var p Policy
-	for _, g := range byID {
+	return Policy{Grants: j.grants()}, nil
+}
+
+// joiner collects grants by their ids.
+type joiner map[string]*Grant
+
+func (j joiner) add(id string, s Statement, by Asker) error {
+	g := j[id]
+	if g == nil {
+		for other := range j {
+			if Short(other) == Short(id) {
+				// It would need 2^32 tries, on purpose, or a great deal of bad luck.
+				return fmt.Errorf("two different permissions have the id %s: %s and %s", Short(id), other, id)
+			}
+		}
+		g = &Grant{ID: id, Statement: s.bare(), Limit: s.Limit(), Tried: s.tried()}
+		if f, ok := s.opens(); ok {
+			g.Opens, g.OpensOn = f.name, f.open
+		}
+		j[id] = g
+	} else if s.before(g.Statement) {
+		g.Statement = s.bare()
+	}
+	g.Askers = append(g.Askers, by)
+	return nil
+}
+
+func (j joiner) grants() []Grant {
+	var out []Grant
+	for _, g := range j {
 		slices.SortFunc(g.Askers, func(a, b Asker) int {
-			return strings.Compare(a.Definition+"\x00"+a.Reason+"\x00"+a.Label, b.Definition+"\x00"+b.Reason+"\x00"+b.Label)
+			key := func(a Asker) string {
+				return strings.Join([]string{a.Definition, a.Profile, a.Reason, a.Label}, "\x00")
+			}
+			return strings.Compare(key(a), key(b))
 		})
 		g.Askers = slices.Compact(g.Askers)
-		p.Grants = append(p.Grants, *g)
+		out = append(out, *g)
 	}
-	slices.SortFunc(p.Grants, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
-	return p, nil
+	slices.SortFunc(out, func(a, b Grant) int { return strings.Compare(a.ID, b.ID) })
+	return out
 }
 
 // bare is the statement without what its id leaves out.
@@ -149,7 +181,9 @@ func (s Statement) before(o Statement) bool {
 
 // idForm is raised only if statements with the older form's ids would no longer
 // work, as bootstrap.RolesVersion is for the template: every repository with
-// permissions would then have to be bootstrapped again.
+// permissions would then have to be bootstrapped again. It would change every id of
+// `access` too, and block the projects that have it: bootstrap.sh would find every
+// deployed role still using an old id, and stop.
 const idForm = 1
 
 // form is what a statement asks for, in one way of writing it: lists sorted, and
@@ -202,7 +236,7 @@ type Out struct {
 // IAM from the stack's, this, and an ending of its own.
 const PolicyName = "Permissions"
 
-// Statements is the whole policy: each grant's statement, then rdk's own.
+// Statements is the whole policy of the deploy role: each grant's statement, then rdk's own.
 func (p Policy) Statements() []Out {
 	var out []Out
 	opened, needsDenial := map[string]bool{}, map[string]bool{}

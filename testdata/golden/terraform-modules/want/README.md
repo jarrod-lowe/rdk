@@ -411,6 +411,14 @@ Lambda layers and event source mappings, IAM policies that are not part of a rol
 starting ECS tasks. A deployment that needs what was not asked for fails part way, and
 says what was refused; a plan does not.
 
+What a function, or a role that a module makes, may do when it runs has its own limit: logs,
+traces and the project's buckets. For more, a module's definition declares profiles in
+`access`, an administrator approves them in the same way, and a function connects to a
+profile to have it. A role that a module makes needs no connection, only the profile: the
+module writes that role's policy. To give a policy to a function for something that is itself
+made from the function's ARN, as a Cognito user pool is, do not connect the two, which would
+be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.
+
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call
 the function for any account, so the deployment stops. To have the function

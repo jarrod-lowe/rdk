@@ -29,6 +29,12 @@ const RdkInput = "rdk"
 // statements the target grants.
 const statementsAttr = "policy_statements"
 
+// policyAttr is the attribute that holds the finished policy a module's `access` gives.
+const policyAttr = "policy_json"
+
+// accessField is the definition's field that says what the module offers.
+const accessField = "access"
+
 // reservedInputs are the variable names Terraform refuses in a module, because
 // they are the module block's own arguments.
 var reservedInputs = map[string]bool{
@@ -94,9 +100,27 @@ func (Kind) Schema() schema.Kind {
 							Description: "What the output holds; rdk cannot work it out.",
 							Example:     "ARN of the schedule's rule"},
 					}}},
-			{Name: "access", Type: schema.MapType, Planned: true,
-				Description: "What others may do to what the module makes, as named profiles that their connections ask for.",
-				Example:     "{ consume: { description: Take jobs from the queue } }"},
+			{Name: accessField, Type: schema.MapType,
+				Description: "What functions and modules may do in AWS when they run, as named profiles that their connections ask for. An administrator approves the statements when the roles are deployed. One that nothing connects to is for a role that the module makes itself.",
+				Example:     `{ publish: { description: Announce something, statements: [{ Effect: Allow, Action: "sns:Publish", Resource: "${outputs.topic_arn}" }], values: [topic_arn] } }`,
+				KeyPattern:  `^[a-z]([a-z0-9-]*[a-z0-9])?$`, KeyPatternHint: "lowercase letters, digits and dashes, starting with a letter",
+				Item: &schema.Field{Type: schema.ObjectType,
+					Description: "One profile: at least one of statements and values.",
+					Example:     "{ description: Know where the topic is, values: [topic_arn] }",
+					Fields: []schema.Field{
+						{Name: "description", Type: schema.StringType, Required: true,
+							Description: "What it is for, in one line, such as Announce something. The administrator who approves it reads this.",
+							Example:     "Announce something"},
+						{Name: "statements", Type: schema.AccessType,
+							Description: "What it allows, as IAM policy statements. A Resource is one of the module's outputs, as ${outputs.<name>}, or an ARN. rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot.",
+							Example:     `[{ Effect: Allow, Action: "sns:Publish", Resource: "${outputs.topic_arn}" }]`},
+						{Name: "values", Type: schema.ListType, Unique: true,
+							Description: "The declared outputs to pass: a function gets each as an environment variable, and a module as an attribute.",
+							Example:     "[topic_arn]",
+							Item: &schema.Field{Type: schema.StringType, Pattern: variablePattern, PatternHint: variableHint,
+								Description: "The name of one of the module's outputs.",
+								Example:     "topic_arn"}},
+					}}},
 			{Name: perm.Field, Type: schema.StatementsType,
 				Description: "What the deployment needs beyond what rdk's roles allow, as IAM policy statements. rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot. An administrator approves them when the roles are deployed.",
 				Example:     `[{ Effect: Allow, Action: "sqs:*", Resource: "arn:aws:sqs:*:*:${prefix}-*" }]`},
@@ -140,6 +164,57 @@ func validate(attrs map[string]any) *schema.FieldError {
 			return &schema.FieldError{Code: diag.CodeInputValueOrRef, Field: field,
 				Summary: fmt.Sprintf("input %q must have exactly one of value and ref, and has %s", in.name, got),
 				Hint:    "write { value: 14 } for a value, or { ref: photos.name } for another resource's output"}
+		}
+	}
+	return validateAccess(attrs)
+}
+
+// validateAccess is the rules of `access` that need the rest of the definition: each
+// profile gives something, and names only declared outputs.
+func validateAccess(attrs map[string]any) *schema.FieldError {
+	if m, given := attrs[accessField].(map[string]any); given && len(m) == 0 {
+		return &schema.FieldError{Code: diag.CodeAccessEmpty, Field: accessField,
+			Summary: fmt.Sprintf("%q has no profiles", accessField), Hint: "remove it, or add a profile"}
+	}
+	outputs := Kind{}.Outputs(attrs)
+	declared := func(field, output string) *schema.FieldError {
+		if slices.Contains(outputs, output) {
+			return nil
+		}
+		hint := "declare it under outputs"
+		if len(outputs) > 0 {
+			hint = "the outputs are " + strings.Join(outputs, ", ") + "; declare it there, or name one of them"
+		}
+		return &schema.FieldError{Code: diag.CodeReferenceOutputUnknown, Field: field,
+			Summary: fmt.Sprintf("%q names the output %q, which this definition does not declare", field, output), Hint: hint}
+	}
+	for _, p := range entries(attrs, accessField) {
+		field := accessField + "." + p.name
+		description, _ := p.fields["description"].(string)
+		for _, problem := range perm.CheckDescription(field+".description", description) {
+			return &schema.FieldError{Code: problem.Code, Field: problem.Field, Summary: problem.Summary, Hint: problem.Hint}
+		}
+		values, _ := p.fields["values"].([]string)
+		if _, given := p.fields["statements"]; !given && len(values) == 0 {
+			return &schema.FieldError{Code: diag.CodeAccessEmpty, Field: field,
+				Summary: fmt.Sprintf("%q gives nothing", field), Hint: "add statements, for what it allows, or values, for the outputs to pass"}
+		}
+		for i, v := range values {
+			at := fmt.Sprintf("%s.values[%d]", field, i)
+			if v == policyAttr || v == statementsAttr {
+				return &schema.FieldError{Code: diag.CodeInputNameReserved, Field: at,
+					Summary: fmt.Sprintf("%q passes the output %q, and rdk passes policies under that name", at, v),
+					Hint:    "rename the output, here and in the module"}
+			}
+			if bad := declared(at, v); bad != nil {
+				return bad
+			}
+		}
+		statements, _ := p.fields["statements"].([]perm.Statement)
+		for _, use := range perm.Outputs(statements) {
+			if bad := declared(use.Field, use.Name); bad != nil {
+				return bad
+			}
 		}
 	}
 	return nil
@@ -227,6 +302,72 @@ func (Kind) Permissions(attrs map[string]any) []perm.Statement {
 	return s
 }
 
+// Access is the declared profiles, sorted by name.
+func (Kind) Access(attrs map[string]any) []perm.Profile {
+	var out []perm.Profile
+	for _, p := range entries(attrs, accessField) {
+		profile := perm.Profile{Name: p.name}
+		profile.Description, _ = p.fields["description"].(string)
+		profile.Statements, _ = p.fields["statements"].([]perm.Statement)
+		profile.Values, _ = p.fields["values"].([]string)
+		out = append(out, profile)
+	}
+	return out
+}
+
+// DefinitionOffer is the profiles that the definition declares.
+func (k Kind) DefinitionOffer(attrs map[string]any) (offer.Offer, bool) {
+	var names []string
+	for _, p := range k.Access(attrs) {
+		names = append(names, p.Name)
+	}
+	if len(names) == 0 {
+		return offer.Offer{}, false
+	}
+	return offer.Offer{
+		Description: "What the module's definition lets others do, and the outputs it passes them.",
+		Requires:    []offer.Capability{offer.Principal, offer.KeyValue},
+		Several:     true,
+		Settings: []schema.Field{
+			{Name: "profile", Type: schema.StringType, Required: true, Choices: names,
+				Description: "One of the profiles under access in the module's definition.",
+				Example:     names[0]},
+		},
+	}, true
+}
+
+func (k Kind) profile(attrs, settings map[string]any) (perm.Profile, error) {
+	name, _ := settings["profile"].(string)
+	for _, p := range k.Access(attrs) {
+		if p.Name == name {
+			return p, nil
+		}
+	}
+	return perm.Profile{}, fmt.Errorf("terraform: unknown profile %q (parse should have rejected it)", name)
+}
+
+// Edge is the profile, in the author's words. Nothing says which way data goes.
+func (k Kind) Edge(attrs, settings map[string]any) offer.Edge {
+	p, _ := k.profile(attrs, settings)
+	return offer.Edge{Type: p.Name, Description: p.Description, Data: offer.DataNotSaid}
+}
+
+// Effects is the profile's statements and values.
+func (k Kind) Effects(_ string, attrs, settings map[string]any, _ []string, _ []offer.Capability) ([]offer.Effect, error) {
+	p, err := k.profile(attrs, settings)
+	if err != nil {
+		return nil, err
+	}
+	var out []offer.Effect
+	if len(p.Statements) > 0 {
+		out = append(out, offer.Access(p.Statements))
+	}
+	for _, v := range p.Values {
+		out = append(out, offer.Pair(v, offer.RefTo(v, ""), offer.UnknownLength()))
+	}
+	return out, nil
+}
+
 // OutputDescriptions is what each declared output holds, in the author's words.
 func (Kind) OutputDescriptions(attrs map[string]any) map[string]string {
 	out := map[string]string{}
@@ -287,7 +428,7 @@ func targets(effects []offer.Rendered) []string {
 }
 
 // ConnectionInputs gives the module one object for each target, holding the
-// target's values and, if it grants any, its policy statements. One for each and
+// target's values and, if it grants any, its policy statements or finished policy. One for each and
 // not one for all: Terraform makes whatever uses an input wait for everything in
 // it, so a shared one makes cycles that are not real.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
@@ -313,6 +454,13 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 		}
 		if len(statements) > 0 {
 			object[statementsAttr] = statements
+		}
+		policy, err := offer.AccessPolicy(target, effects)
+		if err != nil {
+			return nil, fmt.Errorf("terraform: the access that %q gives: %w", target, err)
+		}
+		if policy != "" {
+			object[policyAttr] = policy
 		}
 		out[ConnectionInput(target)] = object
 	}

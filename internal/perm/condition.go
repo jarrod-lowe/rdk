@@ -154,6 +154,10 @@ var globalKeys = strings.Fields(`
 	aws:ViaAWSMCPService aws:ViaAWSService aws:VpcSourceIp aws:VpceAccount aws:VpceOrgID aws:VpceOrgPaths
 	aws:userid aws:username`)
 
+// functionKey is a key that Lambda adds to every call that a function makes with its role,
+// to any service. The deploy role is never a function's.
+const functionKey = "lambda:SourceFunctionArn"
+
 // alwaysPresent is those that every call of the deploy role has, in lower case.
 var alwaysPresent = lowerSet("aws:RequestedRegion", "aws:CurrentTime", "aws:EpochTime", "aws:SecureTransport",
 	"aws:PrincipalArn", "aws:PrincipalAccount", "aws:PrincipalType", "aws:PrincipalIsAWSService",

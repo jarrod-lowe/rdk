@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -129,11 +130,39 @@ func permissionCalls(node connect.Node) (map[string]moduleCall, error) {
 }
 
 // rootOutputs is a root output for each output the user's module declares, named
-// for both. A resource's name has no underscore, so no two can be the same.
-func rootOutputs(u kind.UserModule, d parse.Definition) map[string]any {
+// for both. A resource's name has no underscore, so no two can be the same. Those in
+// inPolicies may not be null.
+func rootOutputs(u kind.UserModule, d parse.Definition, inPolicies map[string]bool) map[string]any {
 	out := map[string]any{}
 	for name, description := range u.OutputDescriptions(d.Attrs) {
-		out[d.Name+"_"+name] = map[string]string{"value": "${module." + d.Name + "." + name + "}", "description": description}
+		value := "module." + d.Name + "." + name
+		o := map[string]any{"value": "${" + value + "}", "description": description}
+		if inPolicies[name] {
+			// AWS would refuse "Resource": null, without saying which output it was.
+			o["precondition"] = []map[string]string{{
+				"condition":     "${" + value + " != null && " + value + ` != ""}`,
+				"error_message": "The output " + name + " of the module " + d.Name + " is null or empty, and the policy of what connects to " + d.Name + " needs its ARN: give the output a value in every environment.",
+			}}
+		}
+		out[d.Name+"_"+name] = o
+	}
+	return out
+}
+
+// outputsInPolicies is, by definition, the outputs that a policy names which something
+// gets by `access`.
+func outputsInPolicies(graph connect.Graph) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, n := range graph.Nodes() {
+		for _, r := range n.Rendered() {
+			statements, _ := r.Access()
+			for _, u := range perm.Outputs(statements) {
+				if out[r.Source()] == nil {
+					out[r.Source()] = map[string]bool{}
+				}
+				out[r.Source()][u.Name] = true
+			}
+		}
 	}
 	return out
 }
