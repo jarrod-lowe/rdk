@@ -217,7 +217,9 @@ func TestWhatPermissionsAllow(t *testing.T) {
 // The person who approves sees the whole of each statement, the widest first.
 func TestTheApprovalsText(t *testing.T) {
 	doc, err := permissionsJSON(policyOf(t, queueGrant, apiGrant, openGrant, topicGrant, "  - {Effect: Allow, Action: \"kms:*\", Resource: \"*\"}\n",
-		"  - {Effect: Allow, Action: [\"ssm:*\"], Resource: \"arn:aws:ssm:*:*:parameter/${prefix}-*\"}\n"))
+		"  - {Effect: Allow, Action: [\"ssm:*\"], Resource: \"arn:aws:ssm:*:*:parameter/${prefix}-*\"}\n",
+		"  - {Effect: Allow, Action: \"ecs:RunTask\", Resource: \"arn:aws:ecs:${region}:${account}:task-definition/${prefix}-*\"}\n",
+		"  - {Effect: Allow, Action: \"cloudwatch:PutMetricAlarm\", Resource: \"arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*\", without_tags: New ones have no tags}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,17 +235,22 @@ func TestTheApprovalsText(t *testing.T) {
 	}
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
-		"PAST THIS PROJECT | Apigateway228e8490 | apigateway:POST   (NOT tried by rdk) | on arn:aws:apigateway:*::/apis/*/stages | lets a stage be added to any HTTP API in this account, another project's included | " + notLimited + " | for jobs: \"The API needs its own throttling\"",
-		"PAST THIS PROJECT | Kms", "kms:*   (NOT tried by rdk) | on * | may reach past this project: it is held by tags alone, which rdk has not tried for this | " + aboutCode + " | for jobs",
-		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\" | " + notLimited + " | for jobs (Subscribe): \"Another team owns the topic\"",
+		"PAST THIS PROJECT | Apigateway228e8490 | apigateway:POST   (NOT tried by rdk) | on arn:aws:apigateway:*::/apis/*/stages | lets a stage be added to any HTTP API in this account, another project's included | NOT LIMITED TO THIS PROJECT | for jobs: \"The API needs its own throttling\"",
+		"PAST THIS PROJECT | Kms", "kms:*   (NOT tried by rdk) | on * | may reach past this project: rdk has not tried whether the tags hold this | for jobs",
+		"sns:Subscribe   (NOT tried by rdk) | on arn:aws:sns:${region}:${account}:alerts | only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\" | NOT LIMITED TO THIS PROJECT | for jobs (Subscribe): \"Another team owns the topic\"",
 		"THIS PROJECT'S TAGS | Apigatewaybfd7ccb2 | apigateway:*   (tried by rdk)",
 		"THIS PROJECT'S TAGS AND NAMES | Sqs25df322b | sqs:*   (tried by rdk) | on arn:aws:sqs:*:*:${prefix}-* | for jobs",
-		"| on arn:aws:ssm:*:*:parameter/${prefix}-* | may reach past this project: it is held by tags alone, which rdk has not tried for this | the name may be no limit after a * for the region or account",
-		"THIS PROJECT'S TAGS AND NAMES | Sqs",
+		"| on arn:aws:ssm:*:*:parameter/${prefix}-* | may reach past this project: rdk has not tried whether the tags hold this | the name may be no limit after a * for the region or account",
+		"PAST THIS PROJECT | Ecs", "ecs:RunTask   (NOT tried by rdk) | on arn:aws:ecs:${region}:${account}:task-definition/${prefix}-* | may reach past this project: rdk has not tried whether the tags hold this | for jobs",
+		"PAST THIS PROJECT | Cloudwatch", "alarm:${prefix}-* | may reach past this project: its tags are not required, and another project's names can fit too | for jobs",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
+	}
+	const about = "NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
+	if doc.About[groups[0]] != about || len(doc.About) != 1 || strings.Contains(all, "Anyone who can merge") {
+		t.Errorf("above the groups: %q", doc.About)
 	}
 	if added := strings.Join(doc.Added, "\n"); !strings.Contains(added, "ApiTags: ") || !strings.Contains(added, "KeepPermissions: ") || !strings.Contains(added, "PassOwnRoles: ") {
 		t.Errorf("what rdk adds is %s", added)
@@ -304,7 +311,7 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 	}
 	spec := withPermissions(t, queueGrant, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"*\", without_tags: \"``` <b>x</b> [y](z) ```\"}\n")
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  Sns", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs25df322b"`, "KeepPermissions: "} {
+	for _, want := range []string{plain, "REACHES, OR MAY REACH, PAST THIS PROJECT\n  NOT LIMITED TO THIS PROJECT. Anyone who can merge here", "      for jobs: \"``` <b>x</b> [y](z) ```\"\n", `"Sid": "Sqs25df322b"`, "KeepPermissions: "} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q", want)
 		}

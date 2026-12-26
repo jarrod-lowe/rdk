@@ -96,32 +96,25 @@ the same in every environment, with that environment's values for the `${...}` n
 
 ```text
 REACHES, OR MAY REACH, PAST THIS PROJECT
+  NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in
+        | this account, without asking you again. If it can run code, change code or give
+        | credentials, they may get the rights of anything else in the account, an administrator's
+        | included. If it can set tags, they can mark other projects' things as this project's, and
+        | then every other line here reaches those too.
   Apigateway228e8490  apigateway:POST   (NOT tried by rdk)
       on arn:aws:apigateway:*::/apis/*/stages
       lets a stage be added to any HTTP API in this account, another project's included
-      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
-        | projects' things in this account included. If it can run or change code, or gives
-        | credentials, that code can act as another role, which nothing here limits. If it can set
-        | tags, it can put this project's tags on what is not its own, and then lines that say "this
-        | project's tags" reach that too.
+      NOT LIMITED TO THIS PROJECT
       for web-api: "The API needs its own throttling, so the module makes the stage"
   Sns8128d872  sns:Unsubscribe   (NOT tried by rdk)
       on arn:aws:sns:${region}:${account}:platform-alerts
-      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
-        | projects' things in this account included. If it can run or change code, or gives
-        | credentials, that code can act as another role, which nothing here limits. If it can set
-        | tags, it can put this project's tags on what is not its own, and then lines that say "this
-        | project's tags" reach that too.
+      NOT LIMITED TO THIS PROJECT
       for alerts: "Removes our subscription. SNS has no condition to hold this to ours"
   Snsf088c4c1  sns:Subscribe   (NOT tried by rdk)
       on arn:aws:sns:${region}:${account}:platform-alerts
       only if StringEquals "sns:Protocol" = "sqs"
       only if StringLike "sns:Endpoint" = "arn:aws:sqs:${region}:${account}:${prefix}-*"
-      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
-        | projects' things in this account included. If it can run or change code, or gives
-        | credentials, that code can act as another role, which nothing here limits. If it can set
-        | tags, it can put this project's tags on what is not its own, and then lines that say "this
-        | project's tags" reach that too.
+      NOT LIMITED TO THIS PROJECT
       for alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
 
 THIS PROJECT'S TAGS

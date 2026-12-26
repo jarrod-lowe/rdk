@@ -149,7 +149,7 @@ func (a Access) Statements() []Out {
 		at[key] = len(out)
 		out = append(out, Out{Sid: Short(g.ID), Actions: slices.Clone(s.Actions), Resources: s.Resources, Condition: cond, Grant: g})
 	}
-	return append(out, mappingDenial(all)...)
+	return slices.Concat(out, stageDenials(a.Grants), mappingDenial(all))
 }
 
 // ConsumerPolicy is the policy of a function or module that connects to profiles with

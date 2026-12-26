@@ -275,7 +275,7 @@ func TestAReasonWithBrackets(t *testing.T) {
 	}
 }
 
-// Tags alone count only where they were tried.
+// The tags and the names count only where they were tried.
 func TestWhatMayReachPastTheProject(t *testing.T) {
 	for _, c := range []struct {
 		action, resource, more string
@@ -287,19 +287,20 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 		{"sqs:*", "arn:aws:sqs:*:*:*", "", Tags, true},
 		{"sqs:*", "*", "", Tags, true},
 		{"dynamodb:*", "arn:aws:dynamodb:*:*:table/${prefix}-*", "", Tags, true},
-		{"dynamodb:*", "arn:aws:dynamodb:${region}:${account}:table/${prefix}-*", "", TagsAndNames, false},
+		{"dynamodb:*", "arn:aws:dynamodb:${region}:${account}:table/${prefix}-*", "", TagsAndNames, true},
+		{"ecs:RunTask", "arn:aws:ecs:${region}:${account}:task-definition/${prefix}-*", "", TagsAndNames, true},
 		{"events:*", "arn:aws:events:*:*:rule/${prefix}-*", "", TagsAndNames, false},
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", why, Unlimited, true},
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:${account}:alarm:${prefix}-*", why, Unlimited, true},
-		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", why, Names, false},
+		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", why, Names, true},
 		{"sqs:DeleteQueue", "arn:aws:sqs:*:*:${prefix}-*", why, Unlimited, true},
 		{"sqs:DeleteQueue", "arn:aws:sqs:*:${account}:${prefix}-*", why, Unlimited, true},
 		{"sqs:DeleteQueue", "arn:aws:sqs:${region}:*:${prefix}-*", why, Unlimited, true},
-		{"sqs:DeleteQueue", "arn:aws:sqs:${region}:${account}:${prefix}-*", why, Names, false},
+		{"sqs:DeleteQueue", "arn:aws:sqs:${region}:${account}:${prefix}-*", why, Names, true},
 		{"events:DeleteRule", "arn:aws:events:*:*:rule/${prefix}-*", why, Unlimited, true},
-		{"events:DeleteRule", "arn:aws:events:${region}:${account}:rule/${prefix}-*", why, Names, false},
+		{"events:DeleteRule", "arn:aws:events:${region}:${account}:rule/${prefix}-*", why, Names, true},
 		{"sns:*", "arn:aws:sns:*:*:${prefix}-*", "", Tags, true},
-		{"sns:*", "arn:aws:sns:${region}:${account}:${prefix}-*", "", TagsAndNames, false},
+		{"sns:*", "arn:aws:sns:${region}:${account}:${prefix}-*", "", TagsAndNames, true},
 		// A wildcard in either part, of either sort.
 		{"dynamodb:*", "arn:aws:dynamodb:us-east-?:${account}:table/${prefix}-*", "", Tags, true},
 		{"dynamodb:*", "arn:aws:dynamodb:${region}:11111111111?:table/${prefix}-*", "", Tags, true},
@@ -310,12 +311,12 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 		{"dynamodb:*", "arn:aws:dynamodb:*:*:table/*", "", Tags, true},
 		{"kms:*", "arn:aws:kms:*:*:key/*", "", Tags, true},
 		{"cloudwatch:*", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", "", Tags, true},
-		{"cloudwatch:*", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", "", TagsAndNames, false},
+		{"cloudwatch:*", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", "", TagsAndNames, true},
 		{"apigateway:*", "arn:aws:apigateway:*::/apis/*", "", Tags, false},
 		{"apigateway:*", "arn:aws:apigateway:*::/restapis/*", "", Tags, true},
 		{"apigateway:*", "arn:aws:apigateway:*::/*", "", Tags, true},
 		{"apigateway:*", "*", "", Tags, true},
-		{"sns:Publish", "arn:aws:sns:${region}:${account}:${prefix}-x", why, Names, false},
+		{"sns:Publish", "arn:aws:sns:${region}:${account}:${prefix}-x", why, Names, true},
 		{"sns:Publish", "arn:aws:sns:*:${account}:${prefix}-x", why, Unlimited, true},
 		{"sns:Publish", "arn:aws:sns:${region}:${account}:x", why, Unlimited, true},
 	} {

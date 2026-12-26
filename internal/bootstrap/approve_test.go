@@ -142,6 +142,36 @@ func manifest(version string) func(string) error {
 	}
 }
 
+// An upgrade of rdk that has a statement approved again takes nothing away. The old ids
+// are the ones that rdk gave these two before.
+func TestApprovedAgainAfterAnUpgrade(t *testing.T) {
+	const (
+		oldQueue = "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c"
+		again    = "\n      approved again after an upgrade of rdk; nothing needs to be destroyed\n"
+	)
+	stack := func(ids string) []rule {
+		return []rule{{match: devStatus, out: "CREATE_COMPLETE"}, {match: stagStatus, out: "CREATE_COMPLETE"}, {match: devIDs, out: ids}, {match: stagIDs, out: ids}}
+	}
+	allow := options{permissions: policyOf(t, queueGrant, topicGrant), args: []string{"--allow-new"}}
+	r := runWith(t, allow, stack(oldQueue)...)
+	if r.code != 0 || !strings.Contains(r.stdout, "+ Sqs25df322b") || strings.Count(r.stdout, again) != 2 {
+		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	for _, not := range []string{"NO LONGER ASKED FOR", "Sqs2d5ea5c1", "takes away", "destroyed first"} {
+		if strings.Contains(r.stdout+r.stderr, not) {
+			t.Errorf("%q in:\n%s%s", not, r.stdout, r.stderr)
+		}
+	}
+	// It has to be approved, and something else that goes still goes.
+	if r := runWith(t, options{permissions: allow.permissions}, stack(oldQueue)...); r.code == 0 || !strings.Contains(r.stderr, "--allow-new") {
+		t.Errorf("exit %d:\n%s", r.code, r.stderr)
+	}
+	r = runWith(t, allow, stack(oldQueue+" Sqs"+strings.Repeat("a", 64))...)
+	if r.code == 0 || !strings.Contains(r.stdout, "- Sqsaaaaaaaa") || strings.Contains(r.stdout, "- Sqs2d5ea5c1") || !strings.Contains(r.stderr, "--allow-removal") {
+		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+}
+
 // macOS has shasum and no sha256sum.
 func TestTheHashesOnMacOS(t *testing.T) {
 	if _, err := exec.LookPath("shasum"); err != nil {
@@ -247,7 +277,7 @@ func TestNoTextCanLookLikeALine(t *testing.T) {
 	policy := policyOf(t,
 		"  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:"+strings.Repeat("=Sqs25df322b,", 30)+"\", without_tags: \""+strings.Repeat(fake, 3)+"\"}\n",
 		"  - {Effect: Allow, Action: \"sns:Subscribe\", Resource: \"*\", without_tags: \""+strings.Repeat("漢", 150)+"\", Condition: {StringEqualsIfExists: {\"aws:ResourceTag/= Sqs25df322b sqs: tried by rdk = x\": [\""+strings.Repeat(fake, 8)+"\", \"a\\\" or \\\"b\"]}}}\n")
-	begins := regexp.MustCompile(`^(  [+=-] [A-Z][a-z]+[0-9a-f]{8}  |      (on arn:|on \*|only if |THE CONDITION ABOVE |NOT LIMITED TO|the name may|for jobs)|        \| |  [A-Z][A-Z',]+ |    [A-Z][A-Za-z]+: |$)`)
+	begins := regexp.MustCompile(`^(  [+=-] [A-Z][a-z]+[0-9a-f]{8}  |      (on arn:|on \*|only if |THE CONDITION ABOVE |NOT LIMITED TO|may reach past|the name may|for jobs)|        \| |  [A-Z][A-Z',]+ |    [A-Z][A-Za-z]+: |$)`)
 	check := func(from, text string, width int) {
 		start := strings.Index(text, "REACHES, OR MAY")
 		end := strings.Index(text, "RDK ADDS")

@@ -224,7 +224,8 @@ type permissionsDoc struct {
 
 type grantDoc struct {
 	ID    string   `json:"id"`
-	Label string   `json:"label"` // what people see of the id
+	Was   string   `json:"was,omitempty"` // the id that an older rdk gave it
+	Label string   `json:"label"`         // what people see of the id
 	Group string   `json:"group"`
 	Lines []string `json:"lines"`
 }
@@ -232,31 +233,28 @@ type grantDoc struct {
 // The groups that the approver sees, what reaches furthest first.
 var groups = []string{
 	"REACHES, OR MAY REACH, PAST THIS PROJECT",
-	"THIS PROJECT'S NAMES, whoever made the thing",
 	"THIS PROJECT'S TAGS",
 	"THIS PROJECT'S TAGS AND NAMES",
 	"WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
 }
 
 // accessGroup is the last of them, which is not about the deploy role.
-const accessGroup = 4
+const accessGroup = 3
 
-const aboutAccess = "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use. " + aboutCode + " " + aboutTags
+const aboutAccess = "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use."
 
 func groupOf(g perm.Grant) int {
 	switch {
 	case g.Reaches():
 		return 0
-	case g.Limit == perm.Names:
-		return 1
 	case g.Limit == perm.Tags:
-		return 2
+		return 1
 	}
-	return 3
+	return 2
 }
 
 func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
-	doc := permissionsDoc{}
+	doc := permissionsDoc{About: map[string]string{}}
 	if len(policy.Grants) > 0 {
 		if err := deployRole(&doc, policy); err != nil {
 			return doc, err
@@ -274,7 +272,10 @@ func permissionsJSON(policy perm.Policy) (permissionsDoc, error) {
 			return doc, err
 		}
 		doc.Boundary = text
-		doc.About = map[string]string{groups[accessGroup]: aboutAccess}
+		doc.About[groups[accessGroup]] = aboutAccess
+		if slices.ContainsFunc(policy.Access.Grants, perm.Grant.Reaches) {
+			doc.About[groups[accessGroup]] += " " + aboutReach
+		}
 		for _, g := range policy.Access.Grants {
 			doc.Grants = append(doc.Grants, grantDoc{ID: g.ID, Label: perm.Short(g.ID), Group: groups[accessGroup], Lines: accessLines(g)})
 		}
@@ -299,7 +300,10 @@ func deployRole(doc *permissionsDoc, policy perm.Policy) error {
 	grants := slices.Clone(policy.Grants)
 	slices.SortStableFunc(grants, func(a, b perm.Grant) int { return cmp.Compare(groupOf(a), groupOf(b)) })
 	for _, g := range grants {
-		doc.Grants = append(doc.Grants, grantDoc{ID: g.ID, Label: perm.Short(g.ID), Group: groups[groupOf(g)], Lines: grantLines(g)})
+		doc.Grants = append(doc.Grants, grantDoc{ID: g.ID, Was: g.Was, Label: perm.Short(g.ID), Group: groups[groupOf(g)], Lines: grantLines(g)})
+	}
+	if grants[0].Reaches() {
+		doc.About[groups[0]] = aboutReach
 	}
 	return nil
 }
@@ -318,16 +322,7 @@ func grantLines(g perm.Grant) []string {
 		lines = append(lines, on+r)
 	}
 	lines = append(lines, conditionLines(s)...)
-	for _, on := range g.Opens {
-		lines = append(lines, "lets a stage be added to "+on)
-	}
-	if g.Limit == perm.Tags && !g.Tried {
-		lines = append(lines, "may reach past this project: it is held by tags alone, which rdk has not tried for this")
-	}
 	lines = append(lines, limitLines(g)...)
-	if !g.Tried && g.Limit != perm.Unlimited {
-		lines = append(lines, aboutCode)
-	}
 	for _, a := range g.Askers {
 		line := "for " + a.Definition
 		if a.Label != "" {
@@ -341,23 +336,28 @@ func grantLines(g perm.Grant) []string {
 	return lines
 }
 
-// The one warning. rdk has no list of the actions it is true of: no list could be complete.
+// notLimited is on each statement that nothing holds, and aboutReach, the one warning, once
+// above its group. rdk has no list of the actions it is true of: none could be complete.
 const (
-	aboutCode  = "If it can run or change code, or gives credentials, that code can act as another role, which nothing here limits."
-	aboutTags  = "If it can set tags, it can put this project's tags on what is not its own, and then lines that say \"this project's tags\" reach that too."
-	notLimited = "NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other projects' things in this account included. " + aboutCode + " " + aboutTags
+	notLimited = "NOT LIMITED TO THIS PROJECT"
+	aboutReach = notLimited + ". Anyone who can merge here can use this on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
 )
 
-// limitLines says what does not hold a statement.
+// limitLines says what does not hold a statement, or may not.
 func limitLines(g perm.Grant) []string {
 	var lines []string
-	if g.Limit == perm.Unlimited {
+	for _, on := range g.Opens {
+		lines = append(lines, "lets a stage be added to "+on)
+	}
+	switch {
+	case g.Limit == perm.Unlimited:
 		lines = append(lines, notLimited)
+	case g.Limit == perm.Names:
+		lines = append(lines, "may reach past this project: its tags are not required, and another project's names can fit too")
+	case g.Reaches():
+		lines = append(lines, "may reach past this project: rdk has not tried whether the tags hold this")
 	}
-	if g.Limit == perm.Names {
-		lines = append(lines, "whether or not it has this project's tags; another project's names can fit too, if its own name begins with these")
-	}
-	if g.Statement.LooseNames() && (g.Limit == perm.Tags && !g.Tried || g.Limit == perm.Unlimited) {
+	if g.Reaches() && g.Statement.LooseNames() {
 		lines = append(lines, "the name may be no limit after a * for the region or account")
 	}
 	return lines
@@ -406,9 +406,7 @@ func accessLines(g perm.Grant) []string {
 		}
 	}
 	lines = append(lines, conditionLines(s)...)
-	if s.Untagged {
-		lines = append(lines, limitLines(g)...)
-	}
+	lines = append(lines, limitLines(g)...)
 	for _, a := range g.Askers {
 		who := a.Definition + ", " + a.Profile
 		if a.Label != "" {

@@ -112,6 +112,18 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 	}
 }
 
+// What an upgrade of rdk has approved again is lacking, and nothing is taken away.
+func TestBootstrapCheckAfterAnUpgrade(t *testing.T) {
+	s := permitted(t, []string{idC + " " + idB}, 24*time.Hour)
+	list := s.file(filepath.Join(s.repo, "rdk-managed/bootstrap/permissions.json"))
+	s.write("rdk-managed/bootstrap/permissions.json", strings.Replace(list, `{"id": "`+idA+`"`, `{"was": "`+idC+`", "id": "`+idA+`"`, 1))
+	for job, want := range map[string]string{"plan": "The apply will stop until an administrator reviews it", "apply": "an administrator must review it"} {
+		if _, out := s.run("check-bootstrap.sh", "dev", job); !strings.Contains(out, "jobs needs Sqsaaaaaaaa") || !strings.Contains(out, want) || strings.Contains(out, "take") {
+			t.Errorf("%s:\n%s", job, out)
+		}
+	}
+}
+
 // A removal is merged before the roles are deployed again, so nothing may tell an
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {

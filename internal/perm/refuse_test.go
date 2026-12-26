@@ -116,6 +116,39 @@ func TestAnApprovedLineIsApprovedAgain(t *testing.T) {
 	}
 }
 
+// A new stage is judged by its own tags, for a function that makes one as for the
+// deployment. So the boundary has the same denials, by the same rule.
+func TestStagesAreDeniedInTheBoundary(t *testing.T) {
+	const reason = "without_tags: a reason that is long enough"
+	denied := func(items ...string) string {
+		var sids []string
+		for _, o := range buildAccess(t, access(t, "x", items...)).Statements() {
+			if text, err := o.JSON(acme.Fill); o.Deny && (err != nil || o.Grant != nil || !strings.Contains(string(text), `"Condition":{"Null":{"aws:RequestTag/rdk:project":"false"}}`)) {
+				t.Errorf("%s, %v", text, err)
+			} else if o.Deny {
+				sids = append(sids, o.Sid)
+			}
+		}
+		return strings.Join(sids, " ")
+	}
+	for item, want := range map[string]string{
+		allow("apigateway:POST", `"arn:aws:apigateway:*::/apis/*"`):                                 "NoTaggedStages",
+		allow(`"APIGateway:*"`, `"*"`):                                                              "NoTaggedStages NoTaggedRestStages",
+		allow("apigateway:POST", byOutput):                                                          "NoTaggedStages NoTaggedRestStages",
+		allow("apigateway:POST", `"arn:aws:apigateway:*::/apis/*/stages"`, reason):                  "",
+		allow("apigateway:GET", `"*"`):                                                              "",
+		allow("apigateway:POST", `"*"`, reason, `Condition: {Bool: {"aws:SecureTransport": true}}`): "NoTaggedStages NoTaggedRestStages",
+	} {
+		if got := denied(item); got != want {
+			t.Errorf("%s\nis denied by %q, want %q", item, got, want)
+		}
+	}
+	// What opens them for one opens them for all.
+	if got := denied(allow(`"apigateway:*"`, `"*"`), allow("apigateway:POST", `"arn:aws:apigateway:*::/apis/*/stages"`, reason)); got != "NoTaggedRestStages" {
+		t.Errorf("beside the statement that opens them: %q", got)
+	}
+}
+
 // Stages are opened by a statement with a reason that can make one, and by nothing else.
 func TestWhatOpensStages(t *testing.T) {
 	const reason = "without_tags: a reason that is long enough"

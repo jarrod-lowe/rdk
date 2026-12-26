@@ -2,29 +2,32 @@
   "grants": [
     {
       "id": "Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e",
+      "was": "Apigatewaya2e676fd392ad0c31084611753ecfad3cef9ab94a8d269559f2f555bdcdaa214",
       "label": "Apigateway228e8490",
       "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
       "lines": [
         "apigateway:POST   (NOT tried by rdk)",
         "on arn:aws:apigateway:*::/apis/*/stages",
         "lets a stage be added to any HTTP API in this account, another project's included",
-        "NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other projects' things in this account included. If it can run or change code, or gives credentials, that code can act as another role, which nothing here limits. If it can set tags, it can put this project's tags on what is not its own, and then lines that say \"this project's tags\" reach that too.",
+        "NOT LIMITED TO THIS PROJECT",
         "for web-api: \"The API needs its own throttling, so the module makes the stage\""
       ]
     },
     {
       "id": "Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b",
+      "was": "Sns4afa0b1f8c9332d0646d1b1c1c104547cb49f8a9bb7323c8102a6b5dd55cb09a",
       "label": "Sns8128d872",
       "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
       "lines": [
         "sns:Unsubscribe   (NOT tried by rdk)",
         "on arn:aws:sns:${region}:${account}:platform-alerts",
-        "NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other projects' things in this account included. If it can run or change code, or gives credentials, that code can act as another role, which nothing here limits. If it can set tags, it can put this project's tags on what is not its own, and then lines that say \"this project's tags\" reach that too.",
+        "NOT LIMITED TO THIS PROJECT",
         "for alerts: \"Removes our subscription. SNS has no condition to hold this to ours\""
       ]
     },
     {
       "id": "Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e",
+      "was": "Sns0fa926c4463b20305ade380fda5f566654547ab91f3eb2705c7392ecc955eb46",
       "label": "Snsf088c4c1",
       "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
       "lines": [
@@ -32,12 +35,13 @@
         "on arn:aws:sns:${region}:${account}:platform-alerts",
         "only if StringEquals \"sns:Protocol\" = \"sqs\"",
         "only if StringLike \"sns:Endpoint\" = \"arn:aws:sqs:${region}:${account}:${prefix}-*\"",
-        "NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other projects' things in this account included. If it can run or change code, or gives credentials, that code can act as another role, which nothing here limits. If it can set tags, it can put this project's tags on what is not its own, and then lines that say \"this project's tags\" reach that too.",
+        "NOT LIMITED TO THIS PROJECT",
         "for alerts: \"The platform team owns the alerts topic. We subscribe our queue to it\""
       ]
     },
     {
       "id": "Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736",
+      "was": "Apigatewayc7a8c175c6b9f7d263fcc04a9cea85a99f3526c7018388eeb246375081c6a76c",
       "label": "Apigatewaybfd7ccb2",
       "group": "THIS PROJECT'S TAGS",
       "lines": [
@@ -49,6 +53,7 @@
     },
     {
       "id": "Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925",
+      "was": "Events83f6668c5f402d296a8e644b62a9177a238e76c20e89ae19c7070c9eb4090726",
       "label": "Eventsbafecf53",
       "group": "THIS PROJECT'S TAGS AND NAMES",
       "lines": [
@@ -59,6 +64,7 @@
     },
     {
       "id": "Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7",
+      "was": "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c",
       "label": "Sqs25df322b",
       "group": "THIS PROJECT'S TAGS AND NAMES",
       "lines": [
@@ -69,6 +75,9 @@
       ]
     }
   ],
+  "about": {
+    "REACHES, OR MAY REACH, PAST THIS PROJECT": "NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
+  },
   "added": [
     "ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.",
     "KeepPermissions: The apply role may read this policy and never change it.",

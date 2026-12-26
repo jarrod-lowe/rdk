@@ -105,18 +105,15 @@ THIS PROJECT'S TAGS AND NAMES
 
 WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
   Later merges can use this without asking you: for other functions, or for a role that someone
-        | outside this account may use. If it can run or change code, or gives credentials, that
-        | code can act as another role, which nothing here limits. If it can set tags, it can put
-        | this project's tags on what is not its own, and then lines that say "this project's tags"
-        | reach that too.
+        | outside this account may use. NOT LIMITED TO THIS PROJECT. Anyone who can merge here can
+        | use this on other projects' things in this account, without asking you again. If it can
+        | run code, change code or give credentials, they may get the rights of anything else in the
+        | account, an administrator's included. If it can set tags, they can mark other projects'
+        | things as this project's, and then every other line here reaches those too.
   AccessSes20e238af  ses:SendEmail   (NOT tried by rdk)
       on arn:${partition}:ses:${region}:${account}:identity/*
       only if StringEquals "ses:FromAddress" = "jobs@example.com"
-      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other
-        | projects' things in this account included. If it can run or change code, or gives
-        | credentials, that code can act as another role, which nothing here limits. If it can set
-        | tags, it can put this project's tags on what is not its own, and then lines that say "this
-        | project's tags" reach that too.
+      NOT LIMITED TO THIS PROJECT
       for jobs, notify: "Tell people that a job failed. For the module's own role"
       without the tags, because: "The address was verified by hand and has no tags"
   AccessSqs05813def  sqs:GetQueueAttributes   (tried by rdk)

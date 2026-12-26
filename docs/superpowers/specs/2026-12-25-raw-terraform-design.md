@@ -603,20 +603,23 @@ Rule 9 also says that no feature may need `${...}`. Its text now names this exce
 rdk works this out from the ARN, not from a setting. A statement with several resources has the
 limit of its weakest.
 
-| Limit | When | The approver sees |
+**Without a reason rdk asks for the project's tags. That is no promise that they are enough**: the screen says where they
+are known to be.
+
+| Limit | When | The approver sees, if it was tried |
 |---|---|---|
 | Names and tags | No reason, and the resource part starts with `${prefix}`, or has it after the sort of thing, as in `table/` or `alarm:`; with no wildcard as its region or account, except for SQS and EventBridge | "this project's tags and names" |
 | Tags | No reason, any other resource: `/apis/*`, `key/*`, `"*"` | "this project's tags" |
-| Names | A reason, and a resource as in the first row, with no wildcard as its region or account | "names that fit, whoever owns them" |
-| None | A reason, and anything else | "**reaches past this project**" |
+| Names | A reason, and a resource as in the first row, with no wildcard as its region or account | never tried: "may reach past this project: its tags are not required, and another project's names can fit too" |
+| None | A reason, and anything else | never tried: "**NOT LIMITED TO THIS PROJECT**" |
 
 - `Resource: "*"` without a reason is allowed. The tags still hold it. An
   action that has no resource in AWS then never matches, and needs a reason.
-- **Tags alone count as a limit only where they were tested in AWS**: `/apis` and `/apis/*`. For
-  any other service or sort of resource the approver sees "**may reach past this project: held by
-  tags alone, not tried**", in the same group as the last row. An action can be judged by the tags in
-  its own request, or be checked on one resource and work on another; rdk cannot know which. REST
-  APIs, but for their stages, and the other parts of API Gateway are among the ones not tried.
+- **The tags and the names count only where they were tested in AWS**: SQS queues and EventBridge rules with the names, and
+  `/apis` and `/apis/*`. For anything else the approver sees "**may reach past this project: rdk has not tried whether
+  the tags hold this**", in the same group as the last row. An action can be judged by the tags in its own request, or be
+  checked on one resource and work on another: `ecs:RunTask` is checked on the task definition, and runs on any cluster.
+  rdk cannot know which. REST APIs and the other parts of API Gateway are among the ones not tried.
 - **`events` with the tags alone may reach past this project**, and the approver is told so. `events:PutRule` on an
   existing rule without tags is judged by the request's tags, so it could change anyone's untagged rule. Use the names.
 - **A name inside something of another project's is not ours.** `rule/other-bus/${prefix}-*` is a rule on someone
@@ -1093,8 +1096,8 @@ quotes". A key called `Null` is read as such, though YAML has another meaning fo
 
 **The tags do not hold every action.** They are asked only of what IAM checks, and what runs can be something else, named
 in a parameter: `ssm:RegisterTaskWithMaintenanceWindow` is checked on the window alone, and `ecs:CreateService` with the
-project's tags succeeded on another project's cluster (measured). So a statement that is held by tags alone, and that
-rdk has not tried, is shown as one that may reach past this project, with a sentence on code. Pull request 2 had lists
+project's tags succeeded on another project's cluster (measured). So a statement that rdk has not tried is shown as
+one that may reach past this project. Pull request 2 had lists
 of such actions, and a denial made from them, `NoCode`. The lists could not be complete, so they are gone.
 
 **Tags in an update.** `codebuild:UpdateReportGroup` and `cognito-idp:UpdateUserPool` replace a thing's tags in the same
@@ -1201,7 +1204,7 @@ environment of 8, and the longest partition.
 | A queue | 404 | 521 |
 | A schedule | 418 | 535 |
 | An HTTP API, stages closed | 777 | 887 |
-| An HTTP API, stages open | 598 | 701 |
+| An HTTP API, stages open | 721 | 824 |
 | The two for another team's topic | 603 | 699 |
 | Queue, schedule and API, closed | 1,199 | 1,393 |
 
@@ -1229,6 +1232,8 @@ what the stack has with what the branch asks for, and asks:
 acme-dev-rdk-bootstrap: what the repository's own Terraform may do in environment dev
 
   REACHES, OR MAY REACH, PAST THIS PROJECT
+  NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects'
+        | things in this account, without asking you again. … (the whole warning)
   + Snse470c826  sns:Subscribe   (NOT tried by rdk)
       on arn:aws:sns:ap-southeast-2:111122223333:platform-alerts
       only if StringEquals "sns:Protocol" = "sqs"
@@ -1236,11 +1241,7 @@ acme-dev-rdk-bootstrap: what the repository's own Terraform may do in environmen
         | "arn:aws:sqs:ap-southeast-2:111122223333:acme-dev-*"
       THE CONDITION ABOVE MAY LIMIT NOTHING: a call without the key is allowed too, so all
         | of them are if the key is mistyped or never sent
-      NOT LIMITED TO THIS PROJECT: later merges can use this on everything that
-        | the line fits, other projects' things in this account included. If it can run or
-        | change code, or gives credentials, that code can act as another role, which nothing
-        | here limits. If it can set tags, it can put this project's tags on what is not its
-        | own, and then lines that say "this project's tags" reach that too.
+      NOT LIMITED TO THIS PROJECT
       for alerts: "The platform team owns the alerts topic. We subscribe our queue to it"
 
   THIS PROJECT'S TAGS AND NAMES
@@ -1269,6 +1270,9 @@ Allow what is marked + in the account workloads-dev (111122223333)? Type yes:
 - **What AWS or its CLI says** is shown in the same way, on one line of visible characters, folded.
 - **There is one warning**, and no list of the actions that it is true of (*One general rule for what rdk cannot limit*).
 - `+` is new, `=` is there already, `-` would go. What reaches furthest comes first.
+- **After an upgrade of rdk that raises the form of the ids**, `permissions.json` has the id that each statement had before.
+  One that is the same but for that is shown as `+`, with "approved again after an upgrade of rdk; nothing needs to be
+  destroyed", and not as something that goes. The pipeline's check does the same.
 - **What is there already is decided by the whole statement**, through a full SHA-256 of it, and
   never by the short id, which is a label. Eight digits can be made to collide on purpose: a new
   statement would then be shown as `=`.
@@ -1640,15 +1644,14 @@ The same script, list and question as for `permissions`, with a group of its own
 ```text
   WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON
   Later merges can use this without asking you: for other functions, or for a role that someone
-  outside this account may use. If it can run or change code, or gives credentials, that code can
-  act as another role, which nothing here limits. If it can set tags, it can put this project's
-  tags on what is not its own, and then lines that say "this project's tags" reach that too.
+  outside this account may use. NOT LIMITED TO THIS PROJECT. … (the whole warning, if an entry may
+  reach past the project)
   + AccessSns3f9a1c20      sns:Publish   (tried by rdk)
       on anything with this project's and environment's tags
       for news, publish: "Announce something"
   + AccessBedrock77b0e4d1  bedrock:InvokeModel   (NOT tried by rdk)
       on arn:aws:bedrock:eu-west-1::foundation-model/example
-      NOT LIMITED TO THIS PROJECT: … (as above)
+      NOT LIMITED TO THIS PROJECT
       for models, summarise: "Summarise a text"
       without the tags, because: "Models are AWS's, and have no tags"
 ```
@@ -1778,21 +1781,22 @@ work together. The README lists them under "What rdk cannot see or limit".
 is the escape hatch: rdk makes it possible and honest, and does not support each service. What a service needs, its own
 kind will do later.
 
-**The rule.** Without `without_tags`, rdk adds the project's tags to a statement, as today. With it and a written reason,
+**The rule.** Without `without_tags`, rdk asks for the project's tags, and the screen says where that is known to be
+enough. With it and a written reason,
 an author may ask for **any action on any resource**, wildcards included. rdk no longer refuses by service or action, but
 for the table below. The administrator reads the statement, the reason and one plain warning, and decides. So a VPC,
 containers, a layer or a shared bucket need no words in rdk.
 
-**The warning**, in place of all the special ones, on a statement that nothing limits:
+**The warning**, in place of all the special ones, once above the group that reaches, or may reach, past the project:
 
-> NOT LIMITED TO THIS PROJECT: later merges can use this on everything that the line fits, other projects' things in this
-> account included. If it can run or change code, or gives credentials, that code can act as another role, which nothing
-> here limits. If it can set tags, it can put this project's tags on what is not its own, and then lines that say "this
-> project's tags" reach that too.
+> NOT LIMITED TO THIS PROJECT. Anyone who can merge here can use this on other projects' things in this account, without
+> asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the
+> account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and
+> then every other line here reaches those too.
 
-A statement that is held by tags alone, and that rdk has not tried, keeps "may reach past this project". The sentence on
-code is on every line that says "NOT tried by rdk". In `access`, the group's heading says both sentences that begin with "If", once for all its entries. (A
-new stage is not held by its API's tags; `access` has only the words on what is not tried.)
+Each statement that nothing holds has "NOT LIMITED TO THIS PROJECT", and any other that rdk has not tried, held by names
+too, has "may reach past this project". `access` has the same lines, and the warning above its group if one of its entries
+has either.
 
 **What stays refused, even with a reason.** These are the direct ways for a merge to get what no administrator approved:
 
@@ -1809,9 +1813,11 @@ settings or another project's state, the two deploy roles, the boundary, `Permis
 a boundary; the OIDC provider; a wrong or removed project tag; `sqs:ReceiveMessage`. The boundary denies the state bucket
 to every other role.
 
-The denials for a stage and for an event source mapping stay too. Both are built and measured, and need no long list. Any
-statement with a reason, and no condition, that can make a stage opens stages. A mapping to a function without the environment's names stays
-denied even with a reason.
+The denials for a stage and for an event source mapping stay too, and are in the boundary as well: a new stage is judged by
+its own tags, whoever makes it. Any statement with a reason, and no condition, that can make a stage opens stages, one of
+`permissions` for the deploy role and one of `access` for the other roles. A mapping to a function without the
+environment's names stays denied even with a reason. The denials were measured for the deploy role. **In the boundary they
+are not tested live yet.**
 
 **What is not closed, and only said.** A list of actions that run code or give credentials cannot be complete, and an
 approval that depends on one promises too much. So `ssm:SendCommand`, `ecs:RunTask`, `lambda:UpdateFunctionCode` on
@@ -1845,13 +1851,14 @@ only.
 
 **Who needs a bootstrap.** Every project with `permissions`, **once**. `NoCode` left its policy, so a line such as
 `ssm:*` allows more than was approved, and must be approved again: `idForm` is 2 for `permissions`, and an apply stops
-until then. The run shows each statement as new and the old one as gone, and brings the new `PassOwnRoles`. `access` keeps
+until then. The run shows each statement as new, says that it is approved again and that nothing needs to be destroyed, and
+brings the new `PassOwnRoles`. `access` keeps
 its ids, as what it allows does not change, and a raised id there would stop the script. A project without `permissions`
 needs no bootstrap. The queue, schedule, HTTP API and topic examples keep their definitions.
 
 **Live test, small:** a schedule of EventBridge Scheduler whose role the module makes; that a role outside the path is
-refused; one statement with a reason and a wildcard; a stage, closed and then opened; the bootstrap of a project that has
-`permissions` from before.
+refused; one statement with a reason and a wildcard; a stage, closed and then opened, by the deploy role and by a function with
+`access`; the bootstrap of a project that has `permissions` from before.
 
 ## 4. Narrowing the roles for built-in kinds
 

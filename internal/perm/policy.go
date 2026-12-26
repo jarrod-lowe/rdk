@@ -39,6 +39,9 @@ type Grant struct {
 	// Opens says on whose APIs it lets a tagged stage be made: it takes a denial out of
 	// the policy.
 	Opens []string
+	// Was is the id that the same statement of `permissions` had in the form before this
+	// one. Who bootstrapped with that has to approve it again, and loses nothing.
+	Was string
 }
 
 // digest is the length of a SHA-256 in an id, and shown what people see of it.
@@ -53,10 +56,10 @@ func Short(id string) string {
 	return id[:len(id)-digest+shown]
 }
 
-// Reaches says whether the statement reaches past the project, or may: nothing
-// limits it, or tags alone do where that was never tried. An action can be judged by
-// the tags in its own request, or be checked on one thing and work on another.
-func (g Grant) Reaches() bool { return g.Limit == Unlimited || g.Limit == Tags && !g.Tried }
+// Reaches says whether the statement reaches past the project, or may: what holds it was
+// not tried in AWS. An action can be judged by the tags in its own request, or be checked
+// on one thing and work on another.
+func (g Grant) Reaches() bool { return !g.Tried }
 
 // tried says whether the statement's limit was tested in AWS.
 func (s Statement) tried() bool {
@@ -115,6 +118,9 @@ func Build(declared []Declared) (Policy, error) {
 				return Policy{}, err
 			}
 			if err := j.add(id, s, Asker{Definition: d.Definition, File: d.File, Label: s.Label, Reason: s.Reason}); err != nil {
+				return Policy{}, err
+			}
+			if j[id].Was, err = s.id(idForm - 1); err != nil {
 				return Policy{}, err
 			}
 		}
@@ -236,15 +242,11 @@ const PolicyName = "Permissions"
 // Statements is the whole policy of the deploy role: each grant's statement, then rdk's own.
 func (p Policy) Statements() []Out {
 	var out []Out
-	opened, needsDenial := map[string]bool{}, map[string]bool{}
 	changesAPI := false
 	var all []string
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		s := g.Statement
-		for _, f := range s.opens() {
-			opened[f.name] = true
-		}
 		cond := s.Condition
 		if !s.Untagged {
 			cond = tagged(cond)
@@ -257,22 +259,12 @@ func (p Policy) Statements() []Out {
 			}
 			changesAPI = changesAPI || canMatch(a, "apigateway:PATCH")
 		}
-		for _, f := range apiFamilies {
-			needsDenial[f.name] = needsDenial[f.name] || s.canDo(createStage, f.pattern())
-		}
 	}
-	const api = "arn:" + phPartition + ":apigateway:*:*:"
 	if changesAPI {
-		out = append(out, Out{Sid: "ApiTags", Actions: tagMethods, Resources: []string{api + "/tags/*"},
+		out = append(out, Out{Sid: "ApiTags", Actions: tagMethods, Resources: []string{anyAPI + "/tags/*"},
 			Why: "An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above."})
 	}
-	for _, f := range apiFamilies {
-		if needsDenial[f.name] && !opened[f.name] {
-			out = append(out, Out{Sid: f.denial, Deny: true, Actions: []string{createStage}, Resources: []string{api + f.stages()},
-				Condition: []Operator{{"Null", []Key{{"aws:RequestTag/rdk:project", []string{"false"}}}}},
-				Why:       "No stage may be made with tags: it would not be held to its API's owner, so it could be on another project's " + f.name + "."})
-		}
-	}
+	out = append(out, stageDenials(p.Grants)...)
 	out = append(out, mappingDenial(all)...)
 	return append(out, Out{Sid: "KeepPermissions", Deny: true, NotAction: []string{"iam:Get*", "iam:List*"}, Resources: []string{"arn:" + phPartition + ":iam::" + phAccount + ":policy/" + phStack + "-" + PolicyName + "-*"},
 		Why: "The apply role may read this policy and never change it."})

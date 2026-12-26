@@ -1573,9 +1573,8 @@ function it calls, so rdk adds a denial of making and changing one, in the polic
 holds both the old function and the new one to it. The policy's was measured by hand, for SQS; the boundary's was *not
 tested live yet*. A mapping that calls another project's function already can be deleted, and not repaired.
 
-A statement that only the tags
-hold is shown to the administrator as one that **may reach past this project**, unless rdk has tried
-that service and resource type in AWS. Few have been: queues, EventBridge rules and HTTP APIs.
+**Without a reason rdk asks for the project's tags, and does not promise that they are enough.** A statement is shown to
+the administrator as one that **may reach past this project**, unless rdk has tried that service and resource type in AWS. Few have been: queues, EventBridge rules and HTTP APIs.
 
 **Spec:** `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, with what is built
 and what is not.
@@ -1588,7 +1587,7 @@ and what is not.
   an ARN that names an account, or the service could call the function for anyone.
 - Tags on SQS queues, EventBridge rules, event source mappings and HTTP APIs limit the deploy
   role as intended, with two exceptions, both measured. A stage can be added to anyone's HTTP
-  API, so that is closed unless a definition opens it with a reason (part 3 above). And a
+  API, so that is closed, for the deploy role and in the boundary, unless a definition opens it with a reason (part 3 above). And a
   rule without tags, whose name fits, can be overwritten.
 
 ## DD-24 — The deploy roles cannot take messages from queues

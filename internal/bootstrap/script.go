@@ -653,11 +653,12 @@ deployed_statements() {
 FILL='def fill: reduce ($values | to_entries[]) as $v (.; split("${" + $v.key + "}") | join($v.value));'
 # SHOW prints every statement by group: + is new, = is there already, and - is
 # there and no longer asked for. It compares ids, which are a SHA-256 of the
-# whole statement; the short label is only for people. What would go is described
+# whole statement; the short label is only for people. A statement whose id was another one
+# before an upgrade of rdk is new, and the old one does not go. What would go is described
 # from the deployed policy, whose Sids are the labels.
 SHOW='
 ($have | split(" ") | map(select(. != ""))) as $have
-| ([.grants[].id]) as $want
+| ([.grants[] | .id, .was]) as $want
 | (.grants | group_by(.group) | map({key: .[0].group, value: .}) | from_entries) as $by
 | .about as $about
 | ([.grants[].group] | reduce .[] as $g ([]; if index([$g]) then . else . + [$g] end)) as $groups
@@ -665,6 +666,7 @@ SHOW='
   | "", "  " + $g, ($about[$g]? // empty | "  " + .),
     ($by[$g][] | . as $grant
       | "  " + (if ($have | index([$grant.id])) then "= " else "+ " end) + .label + "  " + (.lines[0] | fill),
+        (select($have | index([$grant.was]) and (index([$grant.id]) | not)) | "      approved again after an upgrade of rdk; nothing needs to be destroyed"),
         (.lines[1:][] | "      " + fill))),
   (select(((.added // []) | length) > 0) | "", "  RDK ADDS", (.added[] | "    " + fill)),
   (($have - $want) | select(length > 0)
@@ -929,7 +931,7 @@ access_ids() {
 # approve_permissions REGION ENVIRONMENT STACK: shows what the repository's own
 # Terraform may do, and what the roles that it makes may be given, and asks, when that is not what the stack has.
 approve_permissions() {
-  local wanted='' template ids values new gone same=no part file access_gone='' access_kept question
+  local wanted='' template ids values new gone same=no part file was='' access_gone='' access_kept question
   DEPLOYED_IDS=
   if [ "$STACK_STATE" = present ]; then
     deployed_permissions "$1" "$3"
@@ -938,15 +940,16 @@ approve_permissions() {
   if [ -f "$PERMISSIONS" ]; then
     wanted=$(jq -er '[.grants[].id | select(test("^[A-Za-z0-9]+\\z"))] | sort | map(. + " ") | add // ""' "$PERMISSIONS") ||
       die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
+    was=$(jq -r '[.grants[].was // empty] | join(" ")' "$PERMISSIONS") || die "cannot compare the permissions"
   fi
   [ "$wanted" = "$template" ] ||
     die "roles.yaml and permissions.json do not have the same permissions: run rdk apply and commit the result"
   if [ -z "$wanted" ] && [ -z "$DEPLOYED_IDS" ]; then
     return 0
   fi
-  ids=$(jq -rn --arg have "$DEPLOYED_IDS" --arg want "$wanted" '
+  ids=$(jq -rn --arg have "$DEPLOYED_IDS" --arg want "$wanted" --arg was "$was" '
     def ids: split(" ") | map(select(. != ""));
-    "\(($want | ids) - ($have | ids) | length) \(($have | ids) - ($want | ids) | length)"') ||
+    "\(($want | ids) - ($have | ids) | length) \(($have | ids) - ($want | ids) - ($was | ids) | length)"') ||
     die "cannot compare the permissions"
   read -r new gone <<<"$ids"
   access_kept=$(printf '%s' "$wanted" | access_ids) || die "cannot compare the permissions"
