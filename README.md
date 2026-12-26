@@ -69,8 +69,9 @@ pipeline and how to deploy by hand.
 1. Read the notes of each release that you pass.
 2. On a new branch, install the new version, and run `rdk apply`. It says which version
    you come from.
-3. Read the difference with `git diff`, commit it, and open a pull request. Read the plan
-   as well: a new version can change resources that are deployed.
+3. Read the difference with `git add -A` and then `git diff --cached`, which shows new files
+   too. Commit it, and open a pull request. Read the plan as well: a new version can change
+   resources that are deployed.
 4. If the pipeline warns that the roles in AWS are behind, an administrator runs
    `bootstrap.sh` **from this branch, shortly before you merge**. From then until the merge,
    deployments from `main` may stop, as `main` still asks for the old roles. If you merge
@@ -84,8 +85,9 @@ message, they need to install the version that it names.
 
 Revert the commit of the upgrade, with `git revert <commit>`, and install the version
 that you had. If you cannot revert it, install the older version and run
-`rdk apply --allow-older`. Then read the difference and the plan, as for an upgrade. The
-older version may need its own bootstrap.
+`rdk apply --allow-older`. A version from before the flag existed says `unknown flag`: leave
+the flag out, as those versions do not refuse. Then read the difference and the plan, as for
+an upgrade. The older version may need its own bootstrap.
 
 ## What to expect of v0.x
 
