@@ -856,7 +856,7 @@ func TestInstallTerraform(t *testing.T) {
 		if code, out := s.run("install-terraform.sh", "1.2.3", sum); code != 0 {
 			t.Fatalf("exit %d\n%s", code, out)
 		}
-		mustContain(t, "calls", s.log(), "https://releases.hashicorp.com/terraform/1.2.3/terraform_1.2.3_linux_amd64.zip")
+		mustContain(t, "calls", s.log(), "https://releases.hashicorp.com/terraform/1.2.3/terraform_1.2.3_linux_amd64.zip", "--retry 4 --retry-all-errors")
 		dir := strings.TrimSuffix(s.file(filepath.Join(s.tmp, "path")), "\n")
 		out, err := exec.Command(filepath.Join(dir, "terraform")).CombinedOutput()
 		if err != nil || string(out) != "the real terraform\n" {

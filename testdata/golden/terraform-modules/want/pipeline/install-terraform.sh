@@ -21,7 +21,9 @@ fi
 
 archive=$tmp/rdk-terraform.zip
 url=https://releases.hashicorp.com/terraform/$version/terraform_${version}_linux_amd64.zip
-curl --fail --silent --show-error --proto '=https' --retry 4 --retry-connrefused \
+# --retry-all-errors is for a download that is cut off, which curl does not try again
+# by itself. It has curl 7.71 or later; Ubuntu 24.04 has 8.5.
+curl --fail --silent --show-error --proto '=https' --retry 4 --retry-all-errors \
   --connect-timeout 20 --max-time 300 --output "$archive" "$url" ||
   die "could not download Terraform $version from $url: run the job again"
 
