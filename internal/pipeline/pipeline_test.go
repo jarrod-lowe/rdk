@@ -237,8 +237,8 @@ func TestTerraformVersionIsPinnedAndAtLeast1_10(t *testing.T) {
 	r := render(t, sample())
 	for _, a := range []string{"plan", "apply"} {
 		text := string(r.managed["pipeline/actions/"+a+"/action.yml"])
-		if strings.Contains(text, terraformPlaceholder) || !strings.Contains(text, "terraform_version: '"+TerraformVersion+"'") {
-			t.Errorf("%s action does not install Terraform %s", a, TerraformVersion)
+		if strings.Contains(text, "@TERRAFORM") || !strings.Contains(text, "install-terraform.sh\" "+TerraformVersion+" "+TerraformSHA256+"'") {
+			t.Errorf("%s action does not install Terraform %s with its hash", a, TerraformVersion)
 		}
 	}
 }
@@ -537,8 +537,8 @@ func TestComposedActions(t *testing.T) {
 			t.Errorf("%s steps in order %v, want %v", name, got, want)
 		}
 	}
-	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "setup-terraform", "pre-plan", "plan.sh", "plan-comment.sh"})
-	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "setup-terraform", "pre-apply", "apply.sh", "post-apply"})
+	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
+	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "post-apply"})
 	order("build", []string{"pre-build", "build.sh", "post-build", "upload-artifact"})
 	// The role comes from environments.json, through the env step.
 	for name, field := range map[string]string{"plan": "plan_role_arn", "apply": "apply_role_arn"} {
