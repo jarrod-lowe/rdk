@@ -317,9 +317,11 @@ func TestServicesThatNoRoleMayHave(t *testing.T) {
 func TestWhatIsTriedInTheBoundary(t *testing.T) {
 	for item, want := range map[string]bool{
 		allow("sns:Publish", byOutput): true, allow("dynamodb:Query", byOutput): true, allow("ssm:GetParameter", byOutput): true, allow(`"sqs:*"`, byOutput): true,
-		allow("states:DescribeExecution", byOutput):                               false,
-		allow("ssm:StartSession", byOutput):                                       false, // starts something, whatever its tags
-		allow("sns:Publish", `"*"`, "without_tags: a reason that is long enough"): false,
+		allow("states:DescribeExecution", byOutput): false,
+		// Tried for the deploy role, and not here.
+		allow("events:PutRule", `"arn:aws:events:${region}:${account}:rule/${prefix}-job"`): false,
+		allow("ssm:StartSession", byOutput):                                                 false, // starts something, whatever its tags
+		allow("sns:Publish", `"*"`, "without_tags: a reason that is long enough"):           false,
 	} {
 		if g := buildAccess(t, access(t, "x", item)).Grants[0]; g.Tried != want {
 			t.Errorf("%s\ntried: %v", item, g.Tried)
