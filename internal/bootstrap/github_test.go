@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // fakeGH logs every call, and the body of any --input file, to $CALLS. Its
@@ -105,12 +107,12 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 		t.Fatal(err)
 	}
 	script := filepath.Join(root, "rdk-managed", "bootstrap", "github.sh")
-	if err := os.WriteFile(script, body, 0o755); err != nil {
+	if err := testfile.Write(script, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// protect_test.go tests protect.sh. This one only says how it was called.
 	stub := "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n"
-	if err := os.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range deployments {
@@ -122,7 +124,7 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(t.TempDir(), "calls")
@@ -171,6 +173,7 @@ func TestGitHubScriptIsExecutableAndOnlyForEnvironments(t *testing.T) {
 }
 
 func TestGitHubFirstRunCreatesEnvironments(t *testing.T) {
+	t.Parallel()
 	code, stderr, stdout, calls := runGitHub(t, ghSpec())
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -200,6 +203,7 @@ func TestGitHubFirstRunCreatesEnvironments(t *testing.T) {
 }
 
 func TestGitHubRerunAddsNoDuplicateBranchPolicy(t *testing.T) {
+	t.Parallel()
 	code, stderr, stdout, calls := runGitHub(t, ghSpec(), "GH_POLICIES=main:branch release:branch")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -219,6 +223,7 @@ func TestGitHubRerunAddsNoDuplicateBranchPolicy(t *testing.T) {
 }
 
 func TestGitHubBranchPolicyNamedMainButATagIsNotEnough(t *testing.T) {
+	t.Parallel()
 	_, _, _, calls := runGitHub(t, ghSpec(), "GH_POLICIES=main:tag")
 	if posts := lines(calls, "gh api -X POST"); len(posts) != 3 {
 		t.Errorf("POSTs = %v", posts)
@@ -226,6 +231,7 @@ func TestGitHubBranchPolicyNamedMainButATagIsNotEnough(t *testing.T) {
 }
 
 func TestGitHubResolvesUsersAndTeams(t *testing.T) {
+	t.Parallel()
 	code, stderr, _, calls := runGitHub(t, ghSpec())
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -243,6 +249,7 @@ func TestGitHubResolvesUsersAndTeams(t *testing.T) {
 // all (a probe showed even "reviewers": null is a 422 there), so an
 // environment with none is sent neither reviewers nor prevent_self_review.
 func TestGitHubNonProductionGetsNoReviewers(t *testing.T) {
+	t.Parallel()
 	_, _, _, calls := runGitHub(t, ghSpec())
 	want := `body {"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
 	if n := strings.Count(calls, want); n != 2 {
@@ -259,6 +266,7 @@ func TestGitHubNonProductionGetsNoReviewers(t *testing.T) {
 }
 
 func TestGitHubUnknownReviewerNamesItAndTheDefinition(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ env, who string }{
 		{"GH_NO_USER=alice", "alice"},
 		{"GH_NO_TEAM=platform", "Acme-Org/platform"},
@@ -289,6 +297,7 @@ const deploymentFile = "rdk/deployments/github.com/Acme-Org/acme.yaml"
 // name in the listing: another repository's file is not used, and nothing is
 // written when none matches.
 func TestGitHubSelectsTheDeploymentOfTheRepositoryGhReports(t *testing.T) {
+	t.Parallel()
 	t.Run("a copy's own file is chosen over upstream's", func(t *testing.T) {
 		spec := ghSpec()
 		someone := theDeployment(t, func(doc map[string]any) {
@@ -333,6 +342,7 @@ func TestGitHubSelectsTheDeploymentOfTheRepositoryGhReports(t *testing.T) {
 }
 
 func TestGitHubRefusesWithoutAMatchingDeployment(t *testing.T) {
+	t.Parallel()
 	someone := theDeployment(t, func(doc map[string]any) { doc["repository"] = "someone/acme" })
 	someone.rel = "github.com/someone/acme"
 	for name, tc := range map[string]struct {
@@ -380,6 +390,7 @@ func TestGitHubRefusesWithoutAMatchingDeployment(t *testing.T) {
 // for a repository that has since been deleted and recreated, or a fork that
 // copied another's ids, is refused.
 func TestGitHubRefusesWhenTheIdsDiffer(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		env []string
 		got string
@@ -410,6 +421,7 @@ func TestGitHubRefusesWhenTheIdsDiffer(t *testing.T) {
 }
 
 func TestGitHubRefusesAMalformedDeployment(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		mutate func(map[string]any)
 		raw    string
@@ -464,6 +476,7 @@ func TestGitHubRefusesAMalformedDeployment(t *testing.T) {
 // Reviewers, like the ids, come from the deployment: another repository's
 // people, none at all, and only for production.
 func TestGitHubReviewersComeFromTheDeployment(t *testing.T) {
+	t.Parallel()
 	t.Run("those the file lists", func(t *testing.T) {
 		dep := ghDeployment(t, func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"bob"} })
 		code, stderr, stdout, calls := runGitHubWith(t, ghSpec(), []fakeDeployment{dep})
@@ -505,6 +518,7 @@ func TestGitHubScriptHoldsNoDeploymentData(t *testing.T) {
 }
 
 func TestGitHubPlanLimitHints(t *testing.T) {
+	t.Parallel()
 	const raw = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
 	// GitHub's actual answer on a plan without required reviewers.
 	const billing = "gh: Failed to create the environment protection rule. Please ensure the billing plan supports the required reviewers protection rule. (HTTP 422)"
@@ -540,6 +554,7 @@ func TestGitHubPlanLimitHints(t *testing.T) {
 
 // A plan can allow rulesets and not reviewers, so one does not stop the other.
 func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
+	t.Parallel()
 	const limit = "GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)"
 	for name, tt := range map[string]struct {
 		env  []string
@@ -566,6 +581,7 @@ func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
 
 // These errors stop the script before protect.sh, and nothing else would say so.
 func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
+	t.Parallel()
 	const says = "This run stopped before it came to main, so it has not protected it."
 	for name, tt := range map[string]struct{ env, want string }{
 		"an environment is not found": {"GH_PUT_ERR=gh: Not Found (HTTP 404)", "cannot set up environment dev"},
@@ -581,7 +597,7 @@ func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
 					t.Skip("there is no /dev/full")
 				}
 				bin := t.TempDir()
-				if err := os.WriteFile(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nln -s /dev/full \"$0.body\"\necho \"$0.body\"\n"), 0o755); err != nil {
+				if err := testfile.Write(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nln -s /dev/full \"$0.body\"\necho \"$0.body\"\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 				env = append(env, "BEFORE_PATH="+bin)
@@ -600,6 +616,7 @@ func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
 }
 
 func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
+	t.Parallel()
 	spec := ghSpec()
 	code, stderr, _, _ := runGitHub(t, spec, "GH_PUT_ERR=gh: Forbidden (HTTP 403)")
 	if code == 0 {
@@ -618,6 +635,7 @@ func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
 
 // The text GitHub gives for a plan without wait timers is also a plan limit.
 func TestGitHubWaitTimerPlanLimitIsRecognised(t *testing.T) {
+	t.Parallel()
 	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: Failed to create the environment protection rule. Please ensure the billing plan supports the wait timer protection rule.")
 	if code == 0 || !strings.Contains(stderr, "probably a limit of the repository's GitHub plan") {
 		t.Errorf("code %d, stderr %s", code, stderr)
@@ -634,6 +652,7 @@ func mustHave(t *testing.T, got string, wants ...string) {
 }
 
 func TestGitHubOtherPutFailureIsReportedAsIs(t *testing.T) {
+	t.Parallel()
 	code, stderr, _, _ := runGitHub(t, ghSpec(), "GH_PUT_ERR=gh: Resource not accessible (HTTP 500)")
 	if code == 0 || !strings.Contains(stderr, "HTTP 500") || strings.Contains(stderr, "Enterprise") || strings.Contains(stderr, "probably") {
 		t.Errorf("code %d, stderr %s", code, stderr)
@@ -641,13 +660,14 @@ func TestGitHubOtherPutFailureIsReportedAsIs(t *testing.T) {
 }
 
 func TestShellcheckGitHub(t *testing.T) {
+	t.Parallel()
 	sc, err := exec.LookPath("shellcheck")
 	if err != nil {
 		t.Skip("shellcheck is not installed")
 	}
 	dir := t.TempDir()
 	p := filepath.Join(dir, "github.sh")
-	if err := os.WriteFile(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
+	if err := testfile.Write(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {

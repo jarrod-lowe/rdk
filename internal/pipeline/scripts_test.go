@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // The scripts are run for real, in a tree laid out as a checkout, with fake
@@ -136,7 +138,7 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"aws": fakeAWS, "terraform": fakeTerraform, "gh": fakeGH, "go": fakeGo} {
-		if err := os.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -161,7 +163,7 @@ func (s *sandbox) write(rel, content string) string {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+	if err := testfile.Write(p, []byte(content), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
 	return p
@@ -212,6 +214,7 @@ func mustNotContain(t *testing.T, what, got string, nots ...string) {
 }
 
 func TestMatricesAndEnvironmentOutputs(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	if code, out := s.run("matrices.sh"); code != 0 {
 		t.Fatalf("matrices.sh: %d\n%s", code, out)
@@ -238,6 +241,7 @@ func TestMatricesAndEnvironmentOutputs(t *testing.T) {
 }
 
 func TestAssumeFailureMessage(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	code, out := s.run("assume-failed.sh", "prod")
 	if code == 0 {
@@ -338,6 +342,7 @@ const tfErrors = `╷
 // A failed job says what terraform said, and not only its exit code: but only the
 // first line of each error, and never as anything but the annotation's text.
 func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ script, step, status string }{
 		{"apply.sh", "init", "1"}, {"apply.sh", "workspace", "1"}, {"apply.sh", "apply", "3"}, {"plan.sh", "init", "1"}, {"plan.sh", "plan", "2"},
 	} {
@@ -386,6 +391,7 @@ func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 }
 
 func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.write("plan.json", planJSON)
 	s.set("FAKE_LIST=none", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
@@ -408,6 +414,7 @@ func TestFirstPlanUsesEmptyLocalState(t *testing.T) {
 }
 
 func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.write("plan.json", planJSON)
 	s.set("FAKE_PLAN_JSON=" + filepath.Join(s.repo, "plan.json"))
@@ -428,6 +435,7 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 // A near-miss (the lock file, a backup) is not the state: the check is for the
 // exact key, so the plan is a first plan.
 func TestOnlyANearMissKeyCountsAsNoState(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.write("plan.json", planJSON)
 	s.set("FAKE_LIST=near", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
@@ -439,6 +447,7 @@ func TestOnlyANearMissKeyCountsAsNoState(t *testing.T) {
 }
 
 func TestListErrorsFailThePlan(t *testing.T) {
+	t.Parallel()
 	for mode, msg := range map[string]string{"nobucket": "NoSuchBucket", "denied": "AccessDenied"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -459,6 +468,7 @@ func TestListErrorsFailThePlan(t *testing.T) {
 // Replacing or destroying a bucket is the one change a reader must not skim
 // past, so it gets a line of its own, and nothing else does.
 func TestPlanSummaryWarnsWhenABucketIsDeleted(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	change := func(typ, actions string) string {
 		return `{"resource_changes": [{"address": "module.photos.` + typ + `.this", "type": "` + typ + `", "change": {"actions": [` + actions + `], "before": {"bucket": "hunter2"}}}]}`
@@ -584,6 +594,7 @@ func TestPlanFailureCommentIsBestEffort(t *testing.T) {
 // A GITHUB_REPOSITORY that is not an owner/name is refused before any gh
 // call: the comment API path is built from it.
 func TestPlanCommentChecksTheRepositoryBeforeAnyCall(t *testing.T) {
+	t.Parallel()
 	for _, repo := range []string{"../../orgs/x", "Acme-Org/acme/extra", "acme", "Acme-Org/..", "Acme Org/acme", "Acme-Org/acme?x=1"} {
 		s := newSandbox(t, sample())
 		if err := os.WriteFile(filepath.Join(s.tmp, "rdk-plan-dev.md"), []byte("body"), 0o644); err != nil {
@@ -602,6 +613,7 @@ func TestPlanCommentChecksTheRepositoryBeforeAnyCall(t *testing.T) {
 }
 
 func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	body := "<!-- rdk-plan:dev -->\n### Plan for `dev`\n"
 	if err := os.WriteFile(filepath.Join(s.tmp, "rdk-plan-dev.md"), []byte(body), 0o644); err != nil {
@@ -645,6 +657,7 @@ func TestPlanCommentPostsOrUpdatesOnlyItsOwn(t *testing.T) {
 // JSON; the variables file that feeds the provider's account guard is written
 // from the same environment of the same deployment.
 func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testing.T) {
+	t.Parallel()
 	for _, script := range []string{"plan.sh", "apply.sh"} {
 		t.Run(script, func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -688,6 +701,7 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 // An account or region that is missing or malformed never reaches terraform:
 // the script stops first, so there is no variables file for the guard to read.
 func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
+	t.Parallel()
 	for _, script := range []string{"plan.sh", "apply.sh"} {
 		for name, mutate := range map[string]func(*depEnv){
 			"empty account":   func(e *depEnv) { e.Account = "" },
@@ -716,6 +730,7 @@ func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
 // A first plan has no backend (an empty local state), but the guard still
 // applies: the deployment's variables are passed.
 func TestFirstPlanStillPassesTheGuardVariables(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.write("plan.json", planJSON)
 	s.set("FAKE_LIST=none", "FAKE_PLAN_JSON="+filepath.Join(s.repo, "plan.json"))
@@ -726,6 +741,7 @@ func TestFirstPlanStillPassesTheGuardVariables(t *testing.T) {
 }
 
 func TestApplyScript(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	if code, out := s.run("apply.sh", "stage"); code != 0 {
 		t.Fatalf("apply.sh: %d\n%s", code, out)
@@ -744,6 +760,7 @@ func TestApplyScript(t *testing.T) {
 // --- the production reviewer check ---
 
 func TestReviewerCheck(t *testing.T) {
+	t.Parallel()
 	const withRule = `{"name": "prod", "protection_rules": [{"type": "branch_policy"}, {"type": "required_reviewers", "reviewers": [{"type": "User"}]}]}`
 	const noRules = `{"name": "prod", "protection_rules": []}`
 	// prevent_self_review is not looked at: a single owner approves their own.
@@ -832,7 +849,7 @@ while [ "$1" != --output ]; do shift; done
 cp "$FAKE_ARCHIVE" "$2"
 `,
 	} {
-		if err := os.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -841,6 +858,7 @@ cp "$FAKE_ARCHIVE" "$2"
 }
 
 func TestInstallTerraform(t *testing.T) {
+	t.Parallel()
 	// nothingInstalled is what every failure must leave.
 	nothingInstalled := func(t *testing.T, s *sandbox) {
 		t.Helper()
@@ -920,6 +938,7 @@ func driftSandbox(t *testing.T, version string) *sandbox {
 }
 
 func TestDriftCheck(t *testing.T) {
+	t.Parallel()
 	t.Run("a development build is skipped with a notice", func(t *testing.T) {
 		s := driftSandbox(t, "dev")
 		code, out := s.run("check.sh")
@@ -968,6 +987,7 @@ func TestDriftCheck(t *testing.T) {
 // the drift check cannot see it, and Terraform only says that it cannot read a
 // directory. A development build is not compared at all.
 func TestCheckNamesModulesThatAreNotCommitted(t *testing.T) {
+	t.Parallel()
 	const calls = `{"module": {
 		"jobs": {"source": "../../terraform/jobs"}, "exporter": {"source": "../../terraform/exporter"}, "site": {"source": "../../terraform/site"},
 		"photos": {"source": "./modules/s3-bucket"}}}`
@@ -1076,6 +1096,7 @@ func (s *sandbox) setStack(doc string) {
 }
 
 func TestBootstrapCheck(t *testing.T) {
+	t.Parallel()
 	stackFor := func(status, repo, hash string, params map[string]string) func(*sandbox) {
 		return func(s *sandbox) { s.setStack(stackDoc(status, repo, hash, params)) }
 	}
@@ -1159,6 +1180,7 @@ func TestBootstrapCheck(t *testing.T) {
 }
 
 func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
+	t.Parallel()
 	s := checkBootstrap(t, func(sp *depDoc) { sp.StateProfile = "standard@2" })
 	s.setStack(stackDoc("UPDATE_COMPLETE", "1508062318", "deadbeef", map[string]string{"PlanRoleName": "old"}))
 	code, out := s.run("check-bootstrap.sh", "dev", "apply")
@@ -1173,6 +1195,7 @@ func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
 // The path is the naming policy's, and may change with it. Roles deployed for
 // another path cannot make this one's roles, so it is not a warning only.
 func TestBootstrapCheckRolePath(t *testing.T) {
+	t.Parallel()
 	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
 	for param, c := range map[string]struct{ was, want string }{
 		"RolePath":           {"/old/dev/", "/rdk/acme/dev/"},
@@ -1201,6 +1224,7 @@ func TestBootstrapCheckRolePath(t *testing.T) {
 // through, so an apply stops before it; a plan, which changes nothing, says that
 // the apply would.
 func TestBootstrapCheckRolesVersion(t *testing.T) {
+	t.Parallel()
 	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
 	const old = "the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 has roles version "
 	version := func(v string) func(string) string {
@@ -1266,6 +1290,7 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 }
 
 func TestBootstrapCheckUnknownEnvironment(t *testing.T) {
+	t.Parallel()
 	s := checkBootstrap(t, nil)
 	code, out := s.run("check-bootstrap.sh", "qa", "plan")
 	if code == 0 {
@@ -1334,6 +1359,7 @@ func noticeSandbox(t *testing.T, changes map[string]string) *sandbox {
 }
 
 func TestDeploymentNotice(t *testing.T) {
+	t.Parallel()
 	const other = "rdk/deployments/github.com/someone/acme.yaml"
 	t.Run("another repository's file added", func(t *testing.T) {
 		s := noticeSandbox(t, map[string]string{other: "github: {}\n"})

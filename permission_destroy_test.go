@@ -103,7 +103,6 @@ const permissionFunction = "arn:aws:lambda:ap-southeast-2:123456789012:function:
 // The text goes through terraform_data, so its value is known only once that is
 // made: the permission is planned, and only the apply can refuse it.
 const permissionRoot = `
-variable "endpoint" { type = string }
 variable "text" { type = string }
 variable "service" { default = "events.amazonaws.com" }
 variable "account" { default = null }
@@ -116,7 +115,6 @@ provider "aws" {
   skip_requesting_account_id  = true
   skip_metadata_api_check     = true
   max_retries                 = 1
-  endpoints { lambda = var.endpoint }
 }
 
 variable "again" { default = "" }
@@ -168,24 +166,28 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 			api := &fakeLambda{statements: map[string]map[string]any{}}
 			server := httptest.NewServer(api)
 			defer server.Close()
-			vars := func(text string) []string {
-				return []string{"-input=false", "-no-color", "-auto-approve", "-var=endpoint=" + server.URL, "-var=text=" + text}
+			run := func(command, text string) (string, error) {
+				return terraformAt(server.URL, tf, dir, command, "-input=false", "-no-color", "-auto-approve", "-var=text="+text)
 			}
 			want := 0
 			if tc.deployed {
-				runTerraform(t, tf, dir, append([]string{"apply"}, vars(good)...)...)
+				if out, err := run("apply", good); err != nil {
+					t.Fatalf("apply: %v\n%s", err, out)
+				}
 				if want = 1; api.seen().added != 1 {
 					t.Fatalf("a good source made %d permissions", api.seen().added)
 				}
 			}
-			out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"apply"}, vars(tc.bad)...)...))
+			out, err := run("apply", tc.bad)
 			if err == nil || !strings.Contains(out, "The source") {
 				t.Errorf("apply: %v\n%s", err, out)
 			}
 			if api.seen().added != want {
 				t.Errorf("%d permissions were made, want %d", api.seen().added, want)
 			}
-			runTerraform(t, tf, dir, append([]string{"destroy"}, vars(tc.bad)...)...)
+			if out, err := run("destroy", tc.bad); err != nil {
+				t.Fatalf("destroy: %v\n%s", err, out)
+			}
 			if len(api.seen().statements) != 0 || len(api.seen().other) != 0 {
 				t.Errorf("left %v; unexpected requests %v", api.seen().statements, api.seen().other)
 			}
@@ -225,6 +227,13 @@ func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 
 	const one, two = "arn:aws:events:ap-southeast-2:123456789012:rule/one", "arn:aws:events:ap-southeast-2:123456789012:rule/two"
 	var vars []string
+	run := func(command, option string) {
+		t.Helper()
+		args := append([]string{command, option, "-input=false", "-no-color"}, vars...)
+		if out, err := terraformAt(server.URL, tf, dir, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
 	for i, change := range [][]string{
 		{"-var=text=" + one},
 		{"-var=text=" + two},
@@ -233,8 +242,8 @@ func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 		// The source is made again, so its ARN is not known until then, and is the same.
 		{"-var=text=" + two, "-var=service=scheduler.amazonaws.com", "-var=account=123456789012", "-var=again=yes"},
 	} {
-		vars = append([]string{"-input=false", "-no-color", "-var=endpoint=" + server.URL}, change...)
-		runTerraform(t, tf, dir, append([]string{"apply", "-auto-approve"}, vars...)...)
+		vars = change
+		run("apply", "-auto-approve")
 		if api.seen().added != i+1 || len(api.seen().statements) != 1 {
 			t.Fatalf("after %v: %d permissions were made, and there are now %v", change, api.seen().added, api.seen().statements)
 		}
@@ -243,8 +252,8 @@ func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 		t.Errorf("there were at most %d permissions at one time, want 2: the old one was destroyed first, so this test shows nothing", api.seen().most)
 	}
 	// Nothing changed, so nothing is replaced.
-	runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, vars...)...)
-	runTerraform(t, tf, dir, append([]string{"destroy", "-auto-approve"}, vars...)...)
+	run("plan", "-detailed-exitcode")
+	run("destroy", "-auto-approve")
 	if len(api.seen().statements) != 0 || len(api.seen().other) != 0 {
 		t.Errorf("left %v; unexpected requests %v", api.seen().statements, api.seen().other)
 	}

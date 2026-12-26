@@ -112,7 +112,6 @@ func (f *fakeFunctions) change(what, name string, in map[string]any) {
 // (terraform_data's output, when its input changes), as a connection's are when
 // what it connects to is new.
 const lambdaRoot = `
-variable "endpoint" { type = string }
 variable "text" { default = "" }
 variable "description" { default = "d" }
 variable "known" { default = false }
@@ -129,10 +128,6 @@ provider "aws" {
   skip_requesting_account_id  = true
   skip_metadata_api_check     = true
   max_retries                 = 1
-  endpoints {
-    lambda = var.endpoint
-    sts    = var.endpoint
-  }
 }
 
 resource "terraform_data" "source" { input = var.text }
@@ -260,8 +255,8 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 				if s.want != "" {
 					want = append(want, s.want)
 				}
-				args := append([]string{"-input=false", "-no-color", "-refresh=false", "-var=endpoint=" + server.URL}, s.vars...)
-				out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"apply", "-auto-approve"}, args...)...))
+				args := append([]string{"-input=false", "-no-color", "-refresh=false"}, s.vars...)
+				out, err := terraformAt(server.URL, tf, dir, append([]string{"apply", "-auto-approve"}, args...)...)
 				calls, other := api.seen()
 				if err != nil || len(other) != 0 {
 					t.Fatalf("%s: %v, unexpected requests %v\n%s", s.name, err, other, out)
@@ -272,7 +267,10 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 				if strings.Contains(out, "must be replaced") {
 					t.Errorf("%s: something was replaced\n%s", s.name, out)
 				}
-				runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...) // nothing is left to do
+				// Nothing is left to do.
+				if out, err := terraformAt(server.URL, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...); err != nil {
+					t.Fatalf("%s: the plan after it: %v\n%s", s.name, err, out)
+				}
 			}
 		})
 	}

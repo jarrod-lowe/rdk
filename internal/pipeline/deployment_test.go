@@ -86,6 +86,7 @@ func (s *sandbox) outputs() string { return s.file(filepath.Join(s.tmp, "output"
 // An environment's data comes from the selected deployment's JSON, whatever
 // environments.json says.
 func TestEnvironmentReadsTheDeploymentsData(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.changeDeployment(func(d *depDoc) {
 		e := d.Environments["prod"]
@@ -146,6 +147,7 @@ var deploymentScripts = [][]string{
 }
 
 func TestNoDeploymentFileFails(t *testing.T) {
+	t.Parallel()
 	for _, argv := range deploymentScripts {
 		t.Run(argv[0], func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -168,6 +170,7 @@ func TestNoDeploymentFileFails(t *testing.T) {
 // GITHUB_REPOSITORY is exact: a committed path that differs only by case is
 // never selected, and the failure says why.
 func TestCaseOnlyMismatchFailsClearly(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, committed, repository string }{
 		{"lowercased path", "github.com/acme-org/acme", "Acme-Org/acme"},
 		{"uppercased path", "github.com/ACME-ORG/ACME", "Acme-Org/acme"},
@@ -198,6 +201,7 @@ func TestCaseOnlyMismatchFailsClearly(t *testing.T) {
 
 // Every variant is named with the managed directory's prefix, not only the first.
 func TestCaseOnlyMismatchNamesEveryVariant(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	if err := os.RemoveAll(filepath.Join(s.repo, "rdk-managed", "deployments")); err != nil {
 		t.Fatal(err)
@@ -219,6 +223,7 @@ func TestCaseOnlyMismatchNamesEveryVariant(t *testing.T) {
 }
 
 func TestIdMismatchFails(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, repoID, ownerID string
 		want                  string
@@ -248,6 +253,7 @@ func TestIdMismatchFails(t *testing.T) {
 }
 
 func TestMalformedDeploymentFails(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{"not JSON": "{", "no ids": `{"environments": {}}`, "empty ids, as a deployment with none generates": `{"repository": "Acme-Org/acme", "repository_id": "", "owner_id": "", "state_profile": "standard@1", "environments": {}}`, "an id that is a number": `{"repository_id": 1508062318, "owner_id": "41766555", "environments": {}}`} {
 		t.Run(name, func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -266,6 +272,7 @@ func TestMalformedDeploymentFails(t *testing.T) {
 
 // The host comes from GITHUB_SERVER_URL.
 func TestHostSelectsTheDirectory(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.set("GITHUB_SERVER_URL=https://ghe.example.com")
 	code, out := s.run("environment.sh", "dev")
@@ -294,6 +301,7 @@ func TestHostSelectsTheDirectory(t *testing.T) {
 // Nothing is spliced into a path or a command from a runner variable without
 // being checked first.
 func TestUnsafeSelectorsAreRefused(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, url, repo string }{
 		{"dotdot owner", "https://github.com", "../acme"},
 		{"dotdot name", "https://github.com", "Acme-Org/.."},
@@ -329,6 +337,7 @@ func TestUnsafeSelectorsAreRefused(t *testing.T) {
 
 // Another repository's deployment is never read: its values appear nowhere.
 func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	other := sampleDeployment()
 	other.Repository, other.RepositoryID, other.OwnerID = "Evil-Org/evil", "666", "667"
@@ -354,6 +363,7 @@ func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
 // A value from the JSON that holds a newline (or any control character) must not
 // become a second line in $GITHUB_OUTPUT or $GITHUB_ENV.
 func TestControlCharactersInValuesAreRefused(t *testing.T) {
+	t.Parallel()
 	for field, set := range map[string]func(*depEnv){
 		"region":         func(e *depEnv) { e.Region = "ap-southeast-2\nRDK_EVIL=1" },
 		"account":        func(e *depEnv) { e.Account = "111111111111\nRDK_EVIL=1" },
@@ -381,6 +391,7 @@ func TestControlCharactersInValuesAreRefused(t *testing.T) {
 
 // An environment name is data to jq, never a program.
 func TestEnvironmentNameIsNotAJqProgram(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{`dev" | halt_error`, `dev"] | error("pwned") | [.`, `$ENV.HOME`, `.. | .account`, "dev\nprod"} {
 		for _, script := range []string{"environment.sh", "check-bootstrap.sh", "assume-failed.sh", "check-reviewers.sh", "plan.sh", "apply.sh"} {
 			t.Run(script+"/"+strings.NewReplacer("\n", "NL").Replace(name), func(t *testing.T) {
@@ -403,6 +414,7 @@ func TestEnvironmentNameIsNotAJqProgram(t *testing.T) {
 // An environment the definitions have but the deployment lacks fails the same
 // clear way (rdk apply refuses such a deployment; a hand-edited file might).
 func TestEnvironmentMissingFromTheDeploymentFails(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.changeDeployment(func(d *depDoc) { delete(d.Environments, "dev") })
 	code, out := s.run("environment.sh", "dev")
@@ -415,6 +427,7 @@ func TestEnvironmentMissingFromTheDeploymentFails(t *testing.T) {
 // The scripts take the region, bucket, account and reviewers from the
 // deployment.
 func TestScriptsReadTheDeployment(t *testing.T) {
+	t.Parallel()
 	t.Run("plan", func(t *testing.T) {
 		s := newSandbox(t, sample())
 		s.changeDeployment(func(d *depDoc) {
@@ -502,6 +515,7 @@ func TestHooksDocumentAccountName(t *testing.T) {
 // A deployment at the right path with the right ids that names another
 // repository is refused (the ids alone are public, so the name is checked too).
 func TestDeploymentNamingAnotherRepositoryFails(t *testing.T) {
+	t.Parallel()
 	for _, argv := range deploymentScripts {
 		t.Run(argv[0], func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -521,6 +535,7 @@ func TestDeploymentNamingAnotherRepositoryFails(t *testing.T) {
 // The paths are fixed: no environment variable points the scripts at other
 // files.
 func TestNoEnvironmentVariableOverridesThePaths(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	other := sampleDeployment()
 	other.Repository, other.RepositoryID, other.OwnerID = "Evil-Org/evil", "666", "667"
@@ -554,6 +569,7 @@ func TestNoEnvironmentVariableOverridesThePaths(t *testing.T) {
 // Every string in the deployment is free of control characters, and the state
 // profile has the shape the tag check expects.
 func TestWholeDeploymentIsCheckedForControlCharacters(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"state_profile newline":  `"state_profile": "standard@1\nx"`,
 		"state_profile version":  `"state_profile": "standard@one"`,
@@ -589,6 +605,7 @@ func TestWholeDeploymentIsCheckedForControlCharacters(t *testing.T) {
 // \z. The shape check is tested alone, with the control-character check not in
 // play, so it cannot be what refuses the value.
 func TestShapeChecksRefuseATrailingNewline(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(*depDoc){
 		"region":         func(d *depDoc) { e := d.Environments["dev"]; e.Region += "\n"; d.Environments["dev"] = e },
 		"account":        func(d *depDoc) { e := d.Environments["dev"]; e.Account += "\n"; d.Environments["dev"] = e },
@@ -625,6 +642,7 @@ func TestShapeChecksRefuseATrailingNewline(t *testing.T) {
 // Annotations carry a value on one line: %, CR and LF are encoded the way
 // GitHub's workflow commands expect.
 func TestAnnotationsEncodeNewlines(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	code, out := s.run("environment.sh", "dev\r\nprod%x")
 	if code == 0 {
@@ -658,6 +676,7 @@ func TestAnnotationsEncodeNewlines(t *testing.T) {
 // request's earlier plan comment as failed: the comment needs only the
 // definition.
 func TestPlanCommentNeedsNoDeployment(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.set("GITHUB_REPOSITORY=Other-Org/app", "GITHUB_REPOSITORY_ID=999", "GITHUB_REPOSITORY_OWNER_ID=998",
 		"GH_TOKEN=x", "PR_NUMBER=12", "GITHUB_RUN_ID=777",
@@ -682,6 +701,7 @@ func TestPlanCommentNeedsNoDeployment(t *testing.T) {
 // own account and partition: a deployment cannot point a job at another role
 // (an administrator's, say) or have the roles stack create one.
 func TestEnvironmentPinsTheRoleNames(t *testing.T) {
+	t.Parallel()
 	arn := func(role string) string { return "arn:aws:iam::111111111111:role/" + role }
 	for name, tc := range map[string]struct {
 		mutate func(*depEnv)
@@ -742,6 +762,7 @@ func TestEnvironmentPinsTheRoleNames(t *testing.T) {
 // The generated file is read, not trusted: a role name or version that is
 // missing or of another type stops the job before any credentials are used.
 func TestMalformedRoleDefinitionsAreRefused(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ from, to string }{
 		"no plan role":          {`"plan_role": "acme-dev-rdk-plan"`, `"was": ""`},
 		"an apply role number":  {`"apply_role": "acme-dev-rdk-apply"`, `"apply_role": 1`},

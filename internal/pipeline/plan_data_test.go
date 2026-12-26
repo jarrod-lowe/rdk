@@ -17,6 +17,7 @@ const dataWarning = "of your own Terraform"
 // data. So the comment names them, and leaves out those that are often replaced and
 // hold nothing, or people would stop reading it.
 func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
+	t.Parallel()
 	type change struct{ address, typ, actions string }
 	const forced = `"delete", "forced"` // deleted, with force_destroy
 	const (
