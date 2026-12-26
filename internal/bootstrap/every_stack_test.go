@@ -157,5 +157,9 @@ func TestAFailureHalfWaySaysWhatIsDeployed(t *testing.T) {
 		if r.code == 0 || !strings.Contains(r.stderr, "AccessDenied by AWS") || !strings.Contains(r.stderr, want) || !strings.Contains(r.stderr, "run this again") || strings.Contains(r.stdout, "is complete") {
 			t.Errorf("%s: exit %d, want %q:\n%s", match, r.code, want, r.stderr)
 		}
+		stack, _, _ := strings.Cut(strings.SplitN(want, "the stack ", 2)[1], " in ")
+		if events := "aws cloudformation describe-stack-events --region ap-southeast-2 --stack-name " + stack; !strings.Contains(r.stderr, events) {
+			t.Errorf("%s: want %q:\n%s", match, events, r.stderr)
+		}
 	}
 }

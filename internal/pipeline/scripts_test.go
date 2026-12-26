@@ -485,7 +485,7 @@ func TestPlanSummaryWarnsWhenABucketIsDeleted(t *testing.T) {
 				t.Errorf("warned = %v, want %v:\n%s", got, c.warns, out)
 			}
 			if c.warns {
-				mustContain(t, "warning", out, "any objects, old versions included, makes the apply fail")
+				mustContain(t, "warning", out, "objects, old versions included, normally makes the deployment fail until it is emptied")
 			}
 			mustNotContain(t, "summary", out, "hunter2")
 		})

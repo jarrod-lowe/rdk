@@ -435,8 +435,10 @@ func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 		"refused in both":                          {`"news": {}`, queueStdout, queueStderr + elsewere, []string{"The definition jobs is gone", "(sqs:deletequeue)"}, []string{"destroy module.news"}, 3},
 		"with an address and without": {``, queueStdout + alarmStdout, queueStderr + strings.ReplaceAll(strings.ReplaceAll(elsewere, "news", "jobs"), "aws_sns_topic", "aws_sqs_queue"),
 			[]string{"(sqs:deletequeue, SNS:CreateTopic)"}, nil, 3},
-		"an explicit deny": {``, queueStdout, strings.ReplaceAll(queueStderr, "because no identity-based policy allows the sqs:deletequeue action", "with an explicit deny in a service control policy"), nil, []string{"gone"}, 1},
-		"twelve errors":    {``, queueStdout, strings.Repeat(queueStderr, 12), []string{"The definition jobs is gone"}, nil, 10},
+		"an explicit deny":   {``, queueStdout, strings.ReplaceAll(queueStderr, "because no identity-based policy allows the sqs:deletequeue action", "with an explicit deny in a service control policy"), nil, []string{"gone"}, 1},
+		"a bucket's objects": {``, "module.jobs.aws_s3_bucket.this: Destroying... [id=b]\n", strings.NewReplacer("sqs:deletequeue", "s3:DeleteObjectVersion", "arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-jobs", "arn:aws:s3:::b/x").Replace(queueStderr), []string{"s3:DeleteObjectVersion"}, []string{"gone", "too early"}, 1},
+		"S3 names no action": {``, "module.jobs.aws_s3_bucket.this: Destroying... [id=b]\n", "\nError: deleting S3 Bucket (b): operation error S3: DeleteBucket, https response error StatusCode: 403, RequestID: A, HostID: b, api error AccessDenied: Access Denied\n\n", []string{"Access Denied"}, []string{"gone", "too early"}, 1},
+		"twelve errors":      {``, queueStdout, strings.Repeat(queueStderr, 12), []string{"The definition jobs is gone"}, nil, 10},
 	} {
 		out := applyFails(t, c.modules, c.stdout, c.stderr)
 		if n := strings.Count(out, "::error::"); n != c.count {

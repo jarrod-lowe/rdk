@@ -193,10 +193,11 @@ terraform_error() {
     text="${text:0:1000}..."
   fi
   annotations="$annotations::error::$(annotation_escape "$text$(refusal_advice "$said" "$address")")"$'\n'
-  # What a definition allowed is not the reason if another sort of policy refuses.
+  # What a definition allowed is not the reason if another sort of policy refuses, nor
+  # for S3, which no definition can ask for.
   [ "$terraform_command" = apply ] && [[ $said =~ $refusal ]] || return 0
   case $said in
-    *"explicit deny"*) return 0 ;;
+    *"explicit deny"* | *"to perform: s3:"* | *"operation error S3:"*) return 0 ;;
     *"because no identity-based policy allows"*) ;;
     *"because no "*) return 0 ;;
     *) ;;
