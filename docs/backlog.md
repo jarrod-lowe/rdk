@@ -294,7 +294,7 @@ does not do well, all found in review and none urgent:
   that has `permissions` and one that has neither those nor `access`.
 - **After the first tag:** see that `@<tag>` and `@latest` install and report it, and name the tag in the README and in
   `previousRdk` (`upgrade_test.go`), which has to be raised after each release.
-- **Changes that replace a resource without a new address or name** are not found by the upgrade test. It could plan the
+- **Changes that replace a resource by another attribute, or by a name made in a module's locals,** are not found by the upgrade test. It could plan the
   new Terraform over a state of the old, as other tests do for permissions.
 - **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
   version that made the files.

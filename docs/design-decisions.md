@@ -1655,13 +1655,22 @@ that is missing or not one, and two commits of the same second. A development bu
 check job runs the version that the manifest names, so it sees neither the refusal nor the line.
 
 **A test upgrades every golden project** from the previous rdk, which it installs, in CI. An upgraded project must be the
-same as a new one; the user's files must stay; and no address may go without a `moved` block (DD-2), and no physical name
-may change. It does not see an attribute whose change replaces a resource.
+same as a new one, and the user's files must stay. It fails if:
+
+- a Terraform address goes without a `moved` block (DD-2) to something that exists;
+- a name changes in the variables files, or the path of roles;
+- an attribute that names a resource, or `for_each`, is written otherwise in a module or a module call;
+- the state's key, prefix or bucket changes, or the name of a deploy role or of its stack.
+
+It compares names inside modules as they are written, and does not follow one through a module's locals. Nor does it see
+any other attribute whose change replaces a resource. A change made on purpose is accepted by name, with a reason.
 
 **Residual risk / still open.**
 
 - An apply that was killed between its two renames leaves no manifest in place, so the next one compares nothing.
-- rdk versions from before this decision do not refuse.
+- rdk versions from before this decision do not refuse, and do not know the flag.
+- **`rdk-managed/manifest.json` must always be a JSON object with the version as a string in `rdk_version`.** Released
+  versions read only that to refuse, whatever else changes in the file, and they cannot be corrected later.
 
 ---
 

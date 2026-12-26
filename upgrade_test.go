@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,8 @@ import (
 
 // previousRdk is the version that TestUpgradeFromThePreviousRdk upgrades from: the
 // last release, or until there is one a commit of main, as `rdk version` prints it.
-// Raise it after each release, and then empty notReadByThePreviousRdk.
+// Raise it after each release, and then empty notReadByThePreviousRdk and
+// acceptedChanges.
 const previousRdk = "v0.0.0-20261226103424-0c89a2035333"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
@@ -34,18 +36,18 @@ var notReadByThePreviousRdk = map[string]string{}
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
 // rdk, and applies this one over it. An upgrade must work, leave what a new project
 // would get, keep the user's files, and give Terraform no reason to replace what is
-// deployed: no address goes without a `moved` block, and no name changes.
+// deployed, or to look for its state elsewhere: see replacements.
 //
-// It sees names and addresses only. An attribute whose change replaces a resource
-// shows in the pull request's plan, and in the list of changed files that this
-// writes to the summary of the CI job.
+// Any other attribute whose change replaces a resource shows only in the pull
+// request's plan, and in the list of changed files that this writes to the summary of
+// the CI job.
 func TestUpgradeFromThePreviousRdk(t *testing.T) {
 	previous := installRdk(t, previousRdk)
 	cases, err := os.ReadDir(filepath.Join("testdata", "golden"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	unread := maps.Clone(notReadByThePreviousRdk)
+	unread, accepted := maps.Clone(notReadByThePreviousRdk), map[string]bool{}
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "### What changes in an upgrade from rdk %s\n\n", previousRdk)
 	for _, c := range cases {
@@ -92,6 +94,11 @@ func TestUpgradeFromThePreviousRdk(t *testing.T) {
 				}
 			}
 			for _, problem := range replacements(t, before, after) {
+				if reason, ok := acceptedChanges[problem]; ok {
+					accepted[problem] = true
+					fmt.Fprintf(&summary, "- %s (accepted: %s)\n", problem, reason)
+					continue
+				}
 				t.Error(problem)
 			}
 
@@ -101,6 +108,11 @@ func TestUpgradeFromThePreviousRdk(t *testing.T) {
 				fmt.Fprintf(&summary, "  - %s\n", f)
 			}
 		})
+	}
+	for problem := range acceptedChanges {
+		if !accepted[problem] {
+			t.Errorf("acceptedChanges has %q, which does not happen", problem)
+		}
 	}
 	for name := range unread {
 		t.Errorf("notReadByThePreviousRdk names %q, which is not a golden case", name)
@@ -200,45 +212,102 @@ func changedFiles(prefix string, before, after map[string]string) []string {
 	return out
 }
 
-// replacements says what in the Terraform of one generated tree would make
-// Terraform destroy something of an earlier one.
+// acceptedChanges are problems, as the test prints them, that the next release has on
+// purpose, or that change nothing in AWS, each with the reason. The release notes must
+// say the first. Empty it after a release.
+var acceptedChanges = map[string]string{}
+
+// replacements says what in one generated tree would make Terraform lose or replace
+// something that an earlier one deployed.
+//
+// Names are compared as they are written: the values in the variables files, and the
+// expressions inside modules. A name that a module makes in its locals is not followed.
 func replacements(t *testing.T, before, after map[string]string) []string {
 	t.Helper()
 	var out []string
-	old, _ := addresses(t, before)
-	now, moved := addresses(t, after)
-	for _, a := range slices.Sorted(maps.Keys(old)) {
-		if !now[a] && !moved[strings.TrimSuffix(a, "[each]")] {
-			out = append(out, a+" is gone, with no `moved` block: Terraform would destroy it")
+	changed := func(where, was, is, effect string) {
+		if was != is {
+			out = append(out, fmt.Sprintf("%s was %q and is %q: %s", where, was, is, effect))
 		}
 	}
-	for _, p := range slices.Sorted(maps.Keys(before)) {
-		if dir, file := path.Split(p); dir != "terraform/environments/" || !strings.HasSuffix(file, ".tfvars.json") {
-			continue
-		}
-		oldNames, newNames := physicalNames(t, p, before[p]), physicalNames(t, p, after[p])
-		for _, key := range slices.Sorted(maps.Keys(oldNames)) {
-			if newNames[key] != oldNames[key] {
-				out = append(out, fmt.Sprintf("%s: %s was %q and is %q: Terraform would replace what has it", p, key, oldNames[key], newNames[key]))
+	old, now := readTerraform(t, before), readTerraform(t, after)
+	for _, a := range slices.Sorted(maps.Keys(old.blocks)) {
+		to, ok := now.find(a)
+		if ok && to == a && (old.blocks[a]["for_each"] == "") != (now.blocks[a]["for_each"] == "") {
+			ok = false // one with for_each has other addresses
+			if target := now.moved[a]; target != "" && target != a {
+				_, ok = now.blocks[withoutKey(target)]
 			}
 		}
+		if !ok {
+			out = append(out, a+" is gone, with no `moved` block to something that exists: Terraform would destroy it")
+			continue
+		}
+		for _, attr := range attributeNames(old.blocks[a], now.blocks[to]) {
+			if attr == "for_each" && (old.blocks[a][attr] == "" || now.blocks[to][attr] == "") {
+				continue // the addresses, above
+			}
+			changed(a+" "+attr, old.blocks[a][attr], now.blocks[to][attr], "Terraform may replace it")
+		}
+	}
+	oldNames, newNames := physicalNames(t, before), physicalNames(t, after)
+	for _, key := range slices.Sorted(maps.Keys(oldNames)) {
+		changed(key, oldNames[key], newNames[key], "Terraform would replace what has it, or lose its state")
 	}
 	return out
 }
 
-// addresses returns the resources and module calls in a generated tree, each with
-// its directory, as "terraform/modules/lambda: aws_lambda_function.this", and what
-// its `moved` blocks move from. One with for_each ends in [each], as to add or
-// remove that changes the address too. (Terraform follows a new count by itself.)
-func addresses(t *testing.T, tree map[string]string) (all, moved map[string]bool) {
+func attributeNames(a, b map[string]string) []string {
+	all := maps.Clone(a)
+	maps.Copy(all, b)
+	return slices.Sorted(maps.Keys(all))
+}
+
+// terraformTree is what decides which of the deployed things a tree of Terraform
+// means. A block's address has its directory in front, as in
+// "terraform/modules/lambda: aws_lambda_function.this".
+type terraformTree struct {
+	blocks map[string]map[string]string // the resources and module calls: the attributes in deciding, as written
+	moved  map[string]string            // from, to
+}
+
+// find follows `moved` blocks from an address to a block that exists.
+func (tr terraformTree) find(address string) (string, bool) {
+	seen := map[string]bool{}
+	for !seen[address] {
+		if _, ok := tr.blocks[address]; ok {
+			return address, true
+		}
+		seen[address] = true
+		to, ok := tr.moved[address]
+		if !ok {
+			return "", false
+		}
+		address = withoutKey(to)
+	}
+	return "", false
+}
+
+// withoutKey is an address without the key of one instance: x.y["k"] is x.y.
+func withoutKey(address string) string {
+	if i := strings.LastIndex(address, "["); i >= 0 && strings.HasSuffix(address, "]") {
+		return address[:i]
+	}
+	return address
+}
+
+// deciding are the attributes that say which thing in AWS a block is: names, the
+// parts of names, and the keys of its instances.
+var deciding = regexp.MustCompile(`^(name|bucket|path|for_each|.*_(name|prefix|namespace|identifier))$`)
+
+func readTerraform(t *testing.T, tree map[string]string) terraformTree {
 	t.Helper()
-	all, moved = map[string]bool{}, map[string]bool{}
+	out := terraformTree{blocks: map[string]map[string]string{}, moved: map[string]string{}}
 	schema := &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 		{Type: "resource", LabelNames: []string{"type", "name"}},
 		{Type: "module", LabelNames: []string{"name"}},
 		{Type: "moved"},
 	}}
-	inBlock := &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "for_each"}, {Name: "from"}}}
 	for p, content := range tree {
 		read := hclparse.NewParser().ParseHCL
 		if strings.HasSuffix(p, ".tf.json") {
@@ -256,89 +325,169 @@ func addresses(t *testing.T, tree map[string]string) (all, moved map[string]bool
 		}
 		dir := path.Dir(p) + ": "
 		for _, b := range body.Blocks {
-			attrs, _, diags := b.Body.PartialContent(inBlock)
-			if diags.HasErrors() {
-				t.Fatal(diags)
+			// Its only complaint is of blocks inside this one, which are left out.
+			attrs, _ := b.Body.JustAttributes()
+			text := map[string]string{}
+			for name, a := range attrs {
+				r := a.Expr.Range()
+				text[name] = strings.Join(strings.Fields(content[r.Start.Byte:r.End.Byte]), " ")
 			}
-			if b.Type == "moved" {
-				if from := attrs.Attributes["from"]; from != nil {
-					r := from.Expr.Range()
-					moved[dir+strings.Trim(content[r.Start.Byte:r.End.Byte], `"`)] = true
-				}
+			switch b.Type {
+			case "moved":
+				out.moved[dir+strings.Trim(text["from"], `"`)] = dir + strings.Trim(text["to"], `"`)
 				continue
+			case "module":
+				b.Labels = append([]string{"module"}, b.Labels...)
 			}
-			a := strings.Join(b.Labels, ".")
-			if b.Type == "module" {
-				a = "module." + a
-			}
-			if attrs.Attributes["for_each"] != nil {
-				a += "[each]"
-			}
-			all[dir+a] = true
-		}
-	}
-	return all, moved
-}
-
-// physicalNames flattens what an environment's variables file gives as names, and
-// the path of its roles, which a role cannot change either.
-func physicalNames(t *testing.T, file, content string) map[string]string {
-	t.Helper()
-	if content == "" {
-		return nil
-	}
-	var doc struct {
-		Names map[string]map[string]string `json:"names"`
-		Roles struct {
-			Path string `json:"path"`
-		} `json:"roles"`
-	}
-	if err := json.Unmarshal([]byte(content), &doc); err != nil {
-		t.Fatalf("%s: %v", file, err)
-	}
-	out := map[string]string{"roles.path": doc.Roles.Path}
-	for resource, names := range doc.Names {
-		for key, name := range names {
-			out["names."+resource+"."+key] = name
+			maps.DeleteFunc(text, func(name, _ string) bool { return !deciding.MatchString(name) })
+			out.blocks[dir+strings.Join(b.Labels, ".")] = text
 		}
 	}
 	return out
 }
 
-func TestReplacementsAreFound(t *testing.T) {
-	const module, vars = "terraform/modules/x/main.tf", "terraform/environments/dev.tfvars.json"
-	before := map[string]string{
-		module:                   "resource \"aws_x\" \"a\" {}\nresource \"aws_x\" \"b\" {\n  for_each = var.b\n}\ndata \"aws_y\" \"c\" {}\n",
-		"terraform/main.tf.json": `{"module": {"jobs": {"source": "./modules/x"}}, "resource": {"terraform_data": {"check": {}}}}`,
-		vars:                     `{"names": {"jobs": {"name": "acme-dev-jobs"}}, "roles": {"path": "/rdk/acme/dev/"}}`,
-	}
-	with := func(p, old, new string) map[string]string {
-		m := maps.Clone(before)
-		if !strings.Contains(m[p], old) {
-			t.Fatalf("%s lacks %q", p, old)
+// physicalNames flattens the values that say what a deployment is called and where
+// its state is: the names and the path of roles in each environment's variables
+// file, the backend's settings, and what the pipeline and the bootstrap use.
+func physicalNames(t *testing.T, tree map[string]string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for p, content := range tree {
+		dir, file := path.Split(p)
+		var keep *regexp.Regexp
+		switch {
+		case p == "terraform/backend.s3.tfbackend":
+			f, diags := hclparse.NewParser().ParseHCL([]byte(content), p)
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			attrs, diags := f.Body.JustAttributes()
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			for _, name := range []string{"key", "workspace_key_prefix", "bucket", "region"} {
+				out[p+": "+name] = "" // to add one moves the state as well
+				if a := attrs[name]; a != nil {
+					r := a.Expr.Range()
+					out[p+": "+name] = strings.Trim(content[r.Start.Byte:r.End.Byte], `"`)
+				}
+			}
+			continue
+		case p == "terraform/main.tf.json":
+			keep = regexp.MustCompile(`^terraform\.backend\.`)
+		case dir == "terraform/environments/" && strings.HasSuffix(file, ".tfvars.json"):
+			keep = regexp.MustCompile(`^(names\..*|roles\.path)$`)
+		case p == "pipeline/environments.json":
+			keep = regexp.MustCompile(`^(project|environments\.[^.]+\.(state_key|stack|plan_role|apply_role|role_path))$`)
+		case strings.HasPrefix(p, "deployments/") && strings.HasSuffix(p, ".json"):
+			keep = regexp.MustCompile(`^(state_prefix|environments\.[^.]+\.(state_bucket|region|account|plan_role_arn|apply_role_arn))$`)
+		default:
+			continue
 		}
-		m[p] = strings.Replace(m[p], old, new, 1)
-		return m
+		var doc any
+		if err := json.Unmarshal([]byte(content), &doc); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		flatten("", doc, func(key, value string) {
+			if keep.MatchString(key) {
+				out[p+": "+key] = value
+			}
+		})
 	}
+	return out
+}
+
+// flatten calls f with each value in a JSON document and where it is, as in
+// environments.dev.state_key. An item of a list that has a name goes by that.
+func flatten(at string, v any, f func(key, value string)) {
+	join := func(key string) string { return strings.TrimPrefix(at+"."+key, ".") }
+	switch v := v.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			f(join(""), "{}")
+		}
+		for key, x := range v {
+			flatten(join(key), x, f)
+		}
+	case []any:
+		for i, x := range v {
+			key := fmt.Sprint(i)
+			if m, ok := x.(map[string]any); ok && m["name"] != nil {
+				key = fmt.Sprint(m["name"])
+			}
+			flatten(join(key), x, f)
+		}
+	default:
+		f(at, fmt.Sprint(v))
+	}
+}
+
+func TestReplacementsAreFound(t *testing.T) {
+	const (
+		module   = "terraform/modules/x/main.tf"
+		root     = "terraform/main.tf.json"
+		vars     = "terraform/environments/dev.tfvars.json"
+		backend  = "terraform/backend.s3.tfbackend"
+		pipeline = "pipeline/environments.json"
+		deployed = "deployments/github.com/acme/app.json"
+	)
+	before := map[string]string{
+		module:   "resource \"aws_x\" \"a\" {\n  name = var.name\n  tags = {}\n  nested {}\n}\nresource \"aws_x\" \"b\" {\n  for_each = var.b\n}\ndata \"aws_y\" \"c\" {}\n",
+		root:     `{"terraform": {"backend": {"s3": {}}}, "module": {"jobs": {"source": "./modules/x", "name": "${var.names.jobs}"}}, "resource": {"terraform_data": {"check": {}}}}`,
+		vars:     `{"names": {"jobs": {"name": "acme-dev-jobs"}}, "roles": {"path": "/rdk/acme/dev/", "boundary": "b"}}`,
+		backend:  "key = \"terraform.tfstate\"\nworkspace_key_prefix = \"acme\"\nencrypt = true\n",
+		pipeline: `{"project": "acme", "environments": [{"name": "dev", "state_key": "acme/dev/terraform.tfstate", "roles_version": 3}]}`,
+		deployed: `{"environments": {"dev": {"state_bucket": "state-1", "reviewers": []}}}`,
+	}
+	const renamed = "resource \"aws_x\" \"z\" {\n  name = var.name\n  "
+	moved := func(from, to string) string {
+		return "moved {\n  from = " + from + "\n  to   = " + to + "\n}\n"
+	}
+	const a = "resource \"aws_x\" \"a\" {\n  name = var.name\n  "
 	for name, tt := range map[string]struct {
-		after map[string]string
-		want  string // empty: nothing is replaced
+		file, old, new string
+		want           string // empty: nothing is replaced
 	}{
-		"nothing":              {before, ""},
-		"a data source":        {with(module, `data "aws_y" "c" {}`, ""), ""},
-		"a new resource":       {with(module, `data "aws_y" "c" {}`, `resource "aws_x" "d" {}`), ""},
-		"a renamed resource":   {with(module, `"a"`, `"z"`), "x: aws_x.a is gone"},
-		"moved":                {with(module, `resource "aws_x" "a" {}`, "resource \"aws_x\" \"z\" {}\nmoved {\n  from = aws_x.a\n  to   = aws_x.z\n}"), ""},
-		"for_each is new":      {with(module, `"a" {}`, "\"a\" {\n  for_each = var.a\n}"), "x: aws_x.a is gone"},
-		"for_each is gone":     {with(module, "for_each = var.b", ""), "x: aws_x.b[each] is gone"},
-		"a module call":        {with("terraform/main.tf.json", `"jobs"`, `"work"`), "terraform: module.jobs is gone"},
-		"a module call, moved": {with("terraform/main.tf.json", `{"module": {"jobs"`, `{"moved": [{"from": "module.jobs", "to": "module.work"}], "module": {"work"`), ""},
-		"a root resource":      {with("terraform/main.tf.json", `"check"`, `"guard"`), "terraform: terraform_data.check is gone"},
-		"a name":               {with(vars, "acme-dev-jobs", "acme-jobs-dev"), `names.jobs.name was "acme-dev-jobs"`},
-		"the path of roles":    {with(vars, "/rdk/acme/dev/", "/acme/dev/"), "roles.path was"},
+		"nothing":                        {module, "", "", ""},
+		"a data source":                  {module, `data "aws_y" "c" {}`, "", ""},
+		"a new resource":                 {module, `data "aws_y" "c" {}`, `resource "aws_x" "d" {}`, ""},
+		"another attribute":              {module, "tags = {}", "tags = { a = 1 }", ""},
+		"a renamed resource":             {module, a, renamed, "x: aws_x.a is gone"},
+		"moved":                          {module, a, moved("aws_x.a", "aws_x.z") + renamed, ""},
+		"moved twice":                    {module, a, moved("aws_x.a", "aws_x.y") + moved("aws_x.y", "aws_x.z") + renamed, ""},
+		"moved to nothing":               {module, a, moved("aws_x.a", "aws_x.y") + renamed, "x: aws_x.a is gone"},
+		"moved in a circle":              {module, a, moved("aws_x.a", "aws_x.y") + moved("aws_x.y", "aws_x.a") + renamed, "x: aws_x.a is gone"},
+		"moved, and named otherwise":     {module, a, moved("aws_x.a", "aws_x.z") + strings.Replace(renamed, "var.name", "local.n", 1), `x: aws_x.a name was "var.name" and is "local.n"`},
+		"for_each is new":                {module, a, a + "for_each = var.a\n  ", "x: aws_x.a is gone"},
+		"for_each is new, moved":         {module, a, moved("aws_x.a", `aws_x.a["k"]`) + a + "for_each = var.a\n  ", ""},
+		"for_each is gone":               {module, "for_each = var.b", "", "x: aws_x.b is gone"},
+		"other keys":                     {module, "for_each = var.b", "for_each = var.c", "x: aws_x.b for_each was"},
+		"a name in a module":             {module, "name = var.name", `name = "x-${var.name}"`, "x: aws_x.a name was"},
+		"a name in a module, reindented": {module, "name = var.name", "name   =   var.name", ""},
+		"a new part of a name":           {module, "tags = {}", "bucket_namespace = null", "x: aws_x.a bucket_namespace was"},
+		"a module call":                  {root, `"jobs": {`, `"work": {`, "terraform: module.jobs is gone"},
+		"a module call, moved":           {root, `"module": {"jobs"`, `"moved": [{"from": "module.jobs", "to": "module.work"}], "module": {"work"`, ""},
+		"a name given to a module":       {root, "${var.names.jobs}", "x-${var.names.jobs}", "terraform: module.jobs name was"},
+		"a root resource":                {root, `"check"`, `"guard"`, "terraform: terraform_data.check is gone"},
+		"the kind of backend":            {root, `"s3"`, `"gcs"`, "terraform.backend.s3"},
+		"a name":                         {vars, "acme-dev-jobs", "acme-jobs-dev", `names.jobs.name was "acme-dev-jobs"`},
+		"the path of roles":              {vars, "/rdk/acme/dev/", "/acme/dev/", "roles.path was"},
+		"the boundary":                   {vars, `"b"`, `"c"`, ""},
+		"the backend's key":              {backend, "terraform.tfstate", "state", `key was "terraform.tfstate"`},
+		"the backend's prefix":           {backend, `"acme"`, `"rdk/acme"`, "workspace_key_prefix was"},
+		"a bucket in the backend":        {backend, "encrypt = true", "bucket = \"other\"", `bucket was "" and is "other"`},
+		"another setting of the backend": {backend, "encrypt = true", "", ""},
+		"the pipeline's state key":       {pipeline, "acme/dev/", "acme-dev/", "environments.dev.state_key was"},
+		"the roles' version":             {pipeline, "3", "4", ""},
+		"the state bucket":               {deployed, "state-1", "state-2", "environments.dev.state_bucket was"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := replacements(t, before, tt.after)
+			if !strings.Contains(before[tt.file], tt.old) {
+				t.Fatalf("%s lacks %q", tt.file, tt.old)
+			}
+			after := maps.Clone(before)
+			after[tt.file] = strings.Replace(after[tt.file], tt.old, tt.new, 1)
+			got := replacements(t, before, after)
 			if tt.want == "" && len(got) > 0 || tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
