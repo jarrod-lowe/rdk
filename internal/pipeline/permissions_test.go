@@ -81,9 +81,9 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 		"one missing warns a plan":                {[]string{idA}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "The apply will stop"}, []string{"::error::"}},
 		"none there":                              {nil, day, "apply", 1, []string{"Snsbbbbbbbb", "Sqsaaaaaaaa"}, nil},
 		"the label is not what counts":            {[]string{idC + " " + idB}, day, "apply", 1, []string{"jobs needs Sqsaaaaaaaa"}, nil},
-		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permission that", "Sqsaaaaaaaa", "after this deployment", "from the main branch"}, []string{"::error::", "::warning::", "merged"}},
+		"more than is needed":                     {[]string{idA + " " + idB + " " + idC}, day, "apply", 0, []string{"::notice::", "allows 1 permission that", "Sqsaaaaaaaa", "once this is deployed to every environment in this account", "from the main branch", "see rdk-managed/bootstrap/workloads-dev/README.md"}, []string{"::error::", "::warning::", "merged"}},
 		"two more than are needed":                {[]string{idA + " " + idB + " " + idC + " Sns" + strings.Repeat("d", 64)}, day, "plan", 0, []string{"allows 2 permissions that"}, nil},
-		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "after this is merged and deployed", "from the main branch"}, []string{"::error::", "::warning::"}},
+		"more than is needed, in a plan":          {[]string{idA + " " + idB + " " + idC}, day, "plan", 0, []string{"::notice::", "once this is merged and deployed to every environment in this account", "from the main branch"}, []string{"::error::", "::warning::"}},
 		"one to add and one to remove, in a plan": {[]string{idA + " " + idC}, day, "plan", 0, []string{"::warning::", "alerts and jobs needs Snsbbbbbbbb", "make this two pull requests", "add first, then remove", "only changed", "Two branches that each add one", "bootstrap.sh from this branch takes it away"}, []string{"::error::", "::notice::"}},
 		"one to add and one to remove":            {[]string{idA + " " + idC}, day, "apply", 1, []string{"::error::", "Nothing was applied", "To add and remove", "Two branches that each add one", "takes away 1 permission that this commit does not ask for"}, []string{"takes them away"}},
 		"a malformed list":                        {[]string{"a;b"}, day, "apply", 1, []string{"malformed list"}, nil},
@@ -115,8 +115,10 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 // A removal is merged before the roles are deployed again, so nothing may tell an
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {
+	// The script does every environment of the account, such as dev and stage here. When
+	// one is deployed, another may still have to destroy what was made.
 	const early = "so an administrator should update them (see"
-	when := map[string]string{"plan": "after this is merged and deployed", "apply": "after this deployment"}
+	when := map[string]string{"plan": "once this is merged and deployed to every environment in this account", "apply": "once this is deployed to every environment in this account"}
 	for name, change := range map[string]func(string) string{
 		"nothing else":     func(s string) string { return s },
 		"another template": func(s string) string { return strings.ReplaceAll(s, testRolesHash, strings.Repeat("0", 64)) },
@@ -181,7 +183,7 @@ func TestBootstrapCheckOfARemoval(t *testing.T) {
 		}
 		s.setStack(doc)
 		code, out := s.run("check-bootstrap.sh", "dev", "plan")
-		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "after this") || strings.Contains(out, "besides the permissions") || !strings.Contains(out, "as the message about the missing permissions says") {
+		if code != 0 || strings.Count(out, "::warning::") != 2 || strings.Contains(out, "once this") || strings.Contains(out, "besides the permissions") || !strings.Contains(out, "as the message about the missing permissions says") {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}
 	}
@@ -239,9 +241,22 @@ func TestBootstrapCheckWithoutPermissions(t *testing.T) {
 			t.Errorf("%s: exit %d:\n%s\n%s", job, code, out, s.log())
 		}
 	}
+	// The README of a repository without permissions has no section on them, so the
+	// notice has the steps itself.
 	s.setStack(permittedStack(t, []string{idA}, ""))
-	if code, out := s.run("check-bootstrap.sh", "dev", "apply"); code != 0 || !strings.Contains(out, "::notice::") {
-		t.Errorf("exit %d:\n%s", code, out)
+	for job, first := range map[string]string{"plan": "merge this, and see that it is deployed to every environment in this account", "apply": "see that this is deployed to every environment in this account"} {
+		code, out := s.run("check-bootstrap.sh", "dev", job)
+		if code != 0 || !strings.Contains(out, "::notice::") {
+			t.Errorf("%s: exit %d:\n%s", job, code, out)
+		}
+		mustContain(t, job, out, first, "an up-to-date main branch", "rdk-managed/bootstrap/workloads-dev/bootstrap.sh")
+		note, _, _ := strings.Cut(out[strings.Index(out, "::notice::"):], "\n")
+		mustNotContain(t, job, note, "README.md")
+		for _, once := range []string{"every environment", "bootstrap.sh", "main branch", "administrator", "destroyed"} {
+			if n := strings.Count(note, once); n != 1 {
+				t.Errorf("%s: %q is there %d times:\n%s", job, once, n, note)
+			}
+		}
 	}
 }
 
@@ -283,6 +298,8 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 		"one of rdk's":    {strings.Replace(refused, "%s", "photos", 1), "apply", "(module.photos.aws_sqs_queue.this)\n", "permissions in the definition"},
 		"in a plan":       {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue", "add it"},
 		"a closed stage":  {stage, "apply", `beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}`, "docs/"},
+		"in the details":  {"Error: creating EventBridge Rule (x)\n\n  with module.jobs.aws_cloudwatch_event_rule.this,\n  on main.tf line 1:\n\noperation error EventBridge: PutRule, https response error StatusCode: 400,\nRequestID: 1a-2b, AccessDeniedException: User: u is not authorized to perform:\nevents:PutRule on resource: arn:aws:events:r:1:rule/x because no\nidentity-based policy allows the events:PutRule action\n", "apply", "The deploy role may not do events:PutRule here. If the module needs it, add it to permissions in the definition jobs", ""},
+		"passing a role":  {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:PassRole"), "apply", "The deploy role may pass a role only to Lambda, and rdk cannot let a definition pass one to another service yet", "names and tags"},
 		"what rdk denies": {strings.Replace(stage, "/stages", "/x", 1), "apply", "rdk denies the deploy role apigateway:POST", "add it"},
 		"another error":   {"Error: no such thing\n\n  with module.jobs.x.y,\n", "apply", "no such thing (module.jobs.x.y)\n", " -- "},
 	} {
@@ -385,7 +402,7 @@ func applyFails(t *testing.T, modules, stdout, stderr string) string {
 
 func TestWhatIsLeftOfARemovedModule(t *testing.T) {
 	const (
-		section  = `"If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch: git show "$(git log -1 --first-parent -m --format=%25h -S'"jobs": {' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/workloads-dev/README.md"`
+		section  = `"If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch with its whole history (in a shallow clone, first git fetch --unshallow): git show "$(git log -1 --first-parent -m --format=%25h -S'"jobs": {' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/workloads-dev/README.md"`
 		inUse    = "Error: deleting S3 Bucket (b): operation error S3: DeleteBucket, api error BucketNotEmpty: it is not empty\n\n"
 		elsewere = "Error: creating SNS Topic (x): api error AuthorizationError: User: u is not authorized to perform: SNS:CreateTopic on resource: arn:aws:sns:r:1:acme-dev-x\n\n  with module.news.aws_sns_topic.this,\n  on ../x/main.tf line 1:\n"
 	)
@@ -491,12 +508,17 @@ func TestARefusalInTheDetails(t *testing.T) {
 			"::error::Terraform: making it: api error UnauthorizedOperation\n"},
 		"with an id, and what EC2 says": {"Error: making it\n\noperation error EC2: RunInstances, https response error StatusCode: 403,\nRequestID: 9a66ee1a-6334-5767-a5e0-8db23c8cb00f, api error\nUnauthorizedOperation: You are not authorized to perform this operation. User:\narn:aws:sts::1:assumed-role/a/b is not authorized to perform: ec2:RunInstances\non resource: arn:aws:ec2:r:1:instance/* because no identity-based policy allows\nthe ec2:RunInstances action. Encoded authorization failure message: hunter2\n",
 			"::error::Terraform: making it: operation error EC2: RunInstances, https response error StatusCode: 403, api error UnauthorizedOperation: You are not authorized to perform this operation. User: arn:aws:sts::1:assumed-role/a/b is not authorized to perform: ec2:RunInstances on resource: arn:aws:ec2:r:1:instance/* because no identity-based policy allows the ec2:RunInstances action\n"},
-		"words that AWS does not use": {"Error: making it\n\nwith hunter2: operation error S3: PutObject, api error AccessDenied: hunter2\n", "::error::Terraform: making it: operation error S3: PutObject, api error AccessDenied\n"},
-		"without the SDK's words":     {"Error: making it\n\nhunter2 (AccessDenied) when calling\n", "::error::Terraform: making it\n"},
-		"a provisioner":               {provisionerErrors, "::error::Terraform: local-exec provisioner error (terraform_data.a)\n::error::Terraform: local-exec provisioner error (terraform_data.c)\n"},
-		"a program":                   {"Error: External Program Execution Failed\n\nProgram: /bin/x hunter2\nError Message: operation error S3: PutObject, api error AccessDenied: no\n", "::error::Terraform: External Program Execution Failed: operation error S3: PutObject, api error AccessDenied\n"},
-		"no refusal":                  {"Error: making it\n\nThe value hunter2 is not valid.\n", "::error::Terraform: making it\n"},
-		"in quoted configuration":     {"Error: making it\n\n  on main.tf line 3:\n   3:   note = \"hunter2 AccessDenied\"\n", "::error::Terraform: making it\n"},
+		"without api error, as EventBridge": {"Error: deleting EventBridge Target (x)\n\noperation error EventBridge: RemoveTargets, https response error StatusCode:\n400, RequestID: 9a66ee1a-6334-5767-a5e0-8db23c8cb00f, AccessDeniedException:\nUser: arn:aws:sts::1:assumed-role/a/b is not authorized to perform:\nevents:RemoveTargets on resource: arn:aws:events:r:1:rule/x because no\nidentity-based policy allows the events:RemoveTargets action\npassword = hunter2\n",
+			"::error::Terraform: deleting EventBridge Target (x): operation error EventBridge: RemoveTargets, https response error StatusCode: 400, AccessDeniedException: User: arn:aws:sts::1:assumed-role/a/b is not authorized to perform: events:RemoveTargets on resource: arn:aws:events:r:1:rule/x because no identity-based policy allows the events:RemoveTargets action\n"},
+		"without api error, and other words": {"Error: making it\n\nhunter2: operation error EventBridge: PutRule, https response error StatusCode: 400, AccessDeniedException: hunter2\n", "::error::Terraform: making it: operation error EventBridge: PutRule, https response error StatusCode: 400, AccessDeniedException\n"},
+		"the code alone, in a command":       {"Error: making it\n\ncurl -H token=hunter2 AccessDeniedException: User: hunter2 is not authorized to perform: x:Y\n", "::error::Terraform: making it\n"},
+		"another error between":              {"Error: making it\n\noperation error EventBridge: PutRule, hunter2 AccessDeniedException: no\n", "::error::Terraform: making it\n"},
+		"words that AWS does not use":        {"Error: making it\n\nwith hunter2: operation error S3: PutObject, api error AccessDenied: hunter2\n", "::error::Terraform: making it: operation error S3: PutObject, api error AccessDenied\n"},
+		"without the SDK's words":            {"Error: making it\n\nhunter2 (AccessDenied) when calling\n", "::error::Terraform: making it\n"},
+		"a provisioner":                      {provisionerErrors, "::error::Terraform: local-exec provisioner error (terraform_data.a)\n::error::Terraform: local-exec provisioner error (terraform_data.c)\n"},
+		"a program":                          {"Error: External Program Execution Failed\n\nProgram: /bin/x hunter2\nError Message: operation error S3: PutObject, api error AccessDenied: no\n", "::error::Terraform: External Program Execution Failed: operation error S3: PutObject, api error AccessDenied\n"},
+		"no refusal":                         {"Error: making it\n\nThe value hunter2 is not valid.\n", "::error::Terraform: making it\n"},
+		"in quoted configuration":            {"Error: making it\n\n  on main.tf line 3:\n   3:   note = \"hunter2 AccessDenied\"\n", "::error::Terraform: making it\n"},
 	} {
 		if out := applyFails(t, "", "", c.stderr); out != c.want {
 			t.Errorf("%s:\n%s\nwant\n%s", name, out, c.want)
@@ -562,7 +584,7 @@ func TestNoAdviceToAddWhatRdkRefuses(t *testing.T) {
 	}
 	const text = "Error: creating it: api error AccessDenied: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
 	for action, never := range map[string]bool{
-		"iam:PassRole": true, "sts:AssumeRole": true, "lambda:CreateFunction": true, "s3:CreateBucket": true, "SQS:ReceiveMessage": true, "ecs:RunTask": true,
+		"iam:CreateUser": true, "sts:AssumeRole": true, "lambda:CreateFunction": true, "s3:CreateBucket": true, "SQS:ReceiveMessage": true, "ecs:RunTask": true,
 		"sqs:CreateQueue": false, "ecs:CreateCluster": false, "s3tables:CreateTable": false, "ecs:RunTas": false,
 	} {
 		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", fmt.Sprintf(text, action, "arn:aws:x:r:1:acme-dev-x")), "FAKE_LIST=exact")
