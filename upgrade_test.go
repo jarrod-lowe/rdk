@@ -21,9 +21,13 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// previousRdk is the version that TestUpgradeFromThePreviousRdk upgrades from: the
-// last release. Raise it after each release, and then empty notReadByThePreviousRdk
-// and acceptedChanges. scripts/release.sh reads it, and refuses a release if it is old.
+// previousRdk is the version that TestUpgradeFromThePreviousRdk upgrades from. It must
+// be a release, but need not be the last one: a release is not stopped by it, and only
+// warns, as scripts/release.sh tries an upgrade from the last release itself.
+//
+// Raise it to the last release, and then empty notReadByThePreviousRdk and
+// acceptedChanges, when the series in docs/releases/SERIES is raised, or when one of
+// those two names something that is released: until then, no upgrade of it is tested.
 const previousRdk = "v0.1.0"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and

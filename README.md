@@ -106,8 +106,11 @@ enforcement status to **Disabled**, and `main` is then not protected.
 ## What to expect of v0.x
 
 rdk is young. Until v1.0.0, a new version may need a bootstrap, or an edit of your
-definitions, and it may change resources that are deployed. The notes of each release say
-so. They are on GitHub, with each release, and in [docs/releases](docs/releases).
+definitions, and it may change resources that are deployed. The notes say so. They are on
+GitHub, with each release, and in [docs/releases](docs/releases).
+
+A version that needs a bootstrap or an edit has a higher middle number than the one before:
+`v0.3.12` after `v0.2.9`. The last number only says which is newer, and some are left out.
 
 ## Licence
 
