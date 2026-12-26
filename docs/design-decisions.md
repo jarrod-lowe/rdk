@@ -1650,8 +1650,8 @@ take messages.
 
 **What is compared.** The version in the manifest, by the rules of semantic versions. A prerelease is before its release.
 A commit's pseudo-version is after the release before it, and is ordered by its time, so two branches are compared by when
-their commits were made. What cannot be compared never stops an apply: a development build on either side, and a version
-that is missing or not one. A development build over a release's files says also that the pipeline does not check them. The
+their commits were made. What cannot be compared never stops an apply: a development build on either side, a version
+that is missing or not one, and two commits of the same second. A development build over a release's files says also that the pipeline does not check them. The
 check job runs the version that the manifest names, so it sees neither the refusal nor the line.
 
 **A test upgrades every golden project** from the previous rdk, which it installs, in CI. An upgraded project must be the
