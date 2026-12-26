@@ -23,6 +23,7 @@ save() { # id
   jq --argjson id "$1" '. + {id: $id, source_type: "Repository", source: "acme/app", created_at: "2027-01-01"}
     | .rules |= (reverse | map(if .type == "pull_request" then .parameters = {allowed_merge_methods: ["merge", "squash"]} + .parameters
       elif .type == "required_status_checks" then .parameters = {do_not_enforce_on_create: false} + .parameters else . end))' "$body" >"$STATE/rulesets/$1.json"
+  [ ! -f "$STATE/answer" ] || { jq -f "$STATE/answer" "$STATE/rulesets/$1.json" >"$STATE/x"; mv "$STATE/x" "$STATE/rulesets/$1.json"; }
   [ ! -f "$STATE/spoil" ] || { jq '.enforcement = "disabled"' "$STATE/rulesets/$1.json" >"$STATE/x"; mv "$STATE/x" "$STATE/rulesets/$1.json"; }
   cat "$STATE/rulesets/$1.json"
 }
@@ -39,6 +40,12 @@ case "$*" in
 "api --paginate repos/acme/app/rulesets?per_page=100")
   fail list
   for f in "$STATE"/rulesets/*.json; do [ -f "$f" ] || continue; jq '[{id, name, target, source_type, enforcement}]' "$f"; done ;;
+"api --paginate repos/acme/app/rules/branches/main?per_page=100")
+  fail rules
+  echo x >>"$STATE/asked"
+  if [ -f "$STATE/late" ] && [ "$(wc -l <"$STATE/asked")" -le "$(cat "$STATE/late")" ]; then echo '[]'; exit; fi
+  for f in "$STATE"/rulesets/*.json; do [ -f "$f" ] || continue
+    jq '[select(.enforcement == "active" and .target == "branch") | .id as $id | .rules[]? | . + {ruleset_id: $id}]' "$f"; done ;;
 "api repos/acme/app/rulesets/"*) give "rulesets/${2##*/}.json" ;;
 "api -H Accept: application/vnd.github.raw+json repos/acme/app/contents/.github/workflows/"*"?ref=main") give workflow ;;
 "api -X POST repos/acme/app/rulesets --input"*) fail write; save "$((100 + $(ls "$STATE/rulesets" | wc -l)))" ;;
@@ -64,7 +71,7 @@ func newProtected(t *testing.T) *protected {
 	if err := os.MkdirAll(filepath.Join(p.state, "rulesets"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string]string{"protect.sh": string(protectScript), "bin/gh": fakeRulesets} {
+	for name, content := range map[string]string{"protect.sh": string(protectScript), "bin/gh": fakeRulesets, "bin/sleep": "#!/bin/sh\n"} {
 		f := filepath.Join(p.dir, name)
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			t.Fatal(err)
@@ -178,7 +185,7 @@ func TestProtectMakesTheRulesetsAndThenChangesNothing(t *testing.T) {
 			if code != 0 || len(calls) > 0 {
 				t.Errorf("again: exit %d, and it wrote %q", code, calls)
 			}
-			wants(t, out, `= the ruleset "rdk: main" is right`, "Nothing to change.")
+			wants(t, out, `= the ruleset "rdk: main" is right`, "Nothing to change: main is protected in acme/app.")
 		})
 	}
 }
@@ -213,8 +220,8 @@ func TestProtectAsks(t *testing.T) {
 		want   string
 	}{
 		"yes":         {"yes\n", 0, 1, "main is protected"},
-		"no":          {"no\n", 0, 0, "the rules were not changed"},
-		"just enter":  {"\n", 0, 0, "the rules were not changed"},
+		"no":          {"no\n", 1, 0, "the rules were not changed"},
+		"just enter":  {"\n", 1, 0, "the rules were not changed"},
 		"no terminal": {"", 1, 0, "There is no terminal to ask on"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -266,7 +273,7 @@ func TestProtectPutsItsRulesetRight(t *testing.T) {
 			if len(calls) != 1 || !strings.HasPrefix(calls[0], put) || !strings.Contains(calls[0], tt.want) && !sameButMergeMethods(t, strings.TrimPrefix(calls[0], put), tt.want) {
 				t.Errorf("it wrote %q, want %s", calls, tt.want)
 			}
-			if _, out, calls := p.run(""); len(calls) > 0 || !strings.Contains(out, "Nothing to change.") {
+			if _, out, calls := p.run(""); len(calls) > 0 || !strings.Contains(out, "Nothing to change") {
 				t.Errorf("again:\n%s", out)
 			}
 		})
@@ -282,6 +289,61 @@ func sameButMergeMethods(t *testing.T, got, want string) bool {
 		return false
 	}
 	return cmp.Equal(g, w)
+}
+
+// GitHub may answer with defaults, in another order, and without what is off or empty.
+func TestProtectTakesDefaultsForWhatWasAsked(t *testing.T) {
+	for name, tt := range map[string]struct {
+		answer string // what GitHub does to a ruleset that it was sent
+		ok     bool
+	}{
+		"more settings": {`.rules |= map(.parameters += {new_setting: true}) | .conditions.new = {} | .new = 1`, true},
+		"without what is off or empty": {`del(.bypass_actors, .conditions.ref_name.exclude)
+			| .rules |= map(del(.parameters.strict_required_status_checks_policy, .parameters.require_code_owner_review))`, true},
+		"null":                    {`.bypass_actors = null | .conditions.ref_name.exclude = null`, true},
+		"another branch as well":  {`.conditions.ref_name.include += ["refs/heads/x"]`, false},
+		"up to date is asked for": {`(.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy) = true`, false},
+		"an approval":             {`(.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 1`, false},
+		"another rule":            {`.rules += [{type: "required_signatures"}]`, false},
+		"another check":           {`(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) += [{context: "x"}]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProtected(t)
+			p.set("answer", tt.answer)
+			code, out, _ := p.run("", "--release-tags", allow)
+			if tt.ok {
+				if code != 0 {
+					t.Fatalf("exit %d:\n%s", code, out)
+				}
+				_, out, calls := p.run("", "--release-tags")
+				if len(calls) > 0 || !strings.Contains(out, "Nothing to change") {
+					t.Errorf("again, it wrote %q:\n%s", calls, out)
+				}
+			} else if code != 1 || !strings.Contains(out, "but not as asked") {
+				t.Errorf("exit %d:\n%s", code, out)
+			}
+		})
+	}
+}
+
+func TestProtectSeesThatGitHubEnforcesTheRules(t *testing.T) {
+	t.Run("after a moment", func(t *testing.T) {
+		p := newProtected(t)
+		p.set("late", "3")
+		if code, out, _ := p.run("", allow); code != 0 || !strings.Contains(out, "main is protected") {
+			t.Errorf("exit %d:\n%s", code, out)
+		}
+	})
+	t.Run("right, and no longer enforced", func(t *testing.T) {
+		p := newProtected(t)
+		p.run("", allow)
+		p.set("late", "99")
+		code, out, calls := p.run("", allow)
+		if code != 1 || len(calls) > 0 {
+			t.Errorf("exit %d, and it wrote %q", code, calls)
+		}
+		wants(t, out, `= the ruleset "rdk: main" is right`, "main is NOT protected")
+	})
 }
 
 func TestProtectLeavesWhatOthersMade(t *testing.T) {
@@ -304,11 +366,13 @@ func TestProtectSaysWhatIsWrong(t *testing.T) {
 		code  int
 		want  string
 	}{
-		"a plan without rulesets":           {map[string]string{"list.error": upgrade}, 0, "GitHub has no rulesets for a private repository on its Free plan"},
-		"a plan that only refuses to write": {map[string]string{"write.error": upgrade}, 0, "GitHub has no rulesets for a private repository on its Free plan"},
+		"a plan without rulesets":           {map[string]string{"list.error": upgrade}, 1, "GitHub has no rulesets for a private repository on its Free plan"},
+		"a plan that only refuses to write": {map[string]string{"write.error": upgrade}, 1, "GitHub has no rulesets for a private repository on its Free plan"},
 		"not an administrator":              {map[string]string{"repo": `{"default_branch": "main", "permissions": {"admin": false}}`}, 1, "needs an administrator of acme/app"},
 		"a token that may not":              {map[string]string{"write.error": "gh: Resource not accessible by personal access token (HTTP 403)\n"}, 1, "a token needs permission to administer the repository"},
 		"refused":                           {map[string]string{"write.error": "gh: Validation Failed (HTTP 422)\n"}, 1, `GitHub refused the ruleset "rdk: main": gh: Validation Failed`},
+		"saved, and never enforced":         {map[string]string{"late": "99"}, 1, `main is NOT protected: the ruleset "rdk: main" is saved, but GitHub is not enforcing it`},
+		"no answer about what is enforced":  {map[string]string{"rules.error": "gh: Server Error (HTTP 500)\n"}, 1, "GitHub does not say whether it enforces it"},
 		"saved otherwise":                   {map[string]string{"spoil": ""}, 1, "but not as asked"},
 		"no repository":                     {map[string]string{"repo.error": "gh: Not Found (HTTP 404)\n"}, 1, "cannot look up the repository acme/app"},
 		"the list fails":                    {map[string]string{"list.error": "gh: Server Error (HTTP 500)\n"}, 1, "cannot list the rulesets"},

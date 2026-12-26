@@ -153,7 +153,8 @@ case "$*" in
   "api repos/Acme-Org/acme --jq"*) printf '1508062318\n41766555\n' ;;
   *"api orgs/Acme-Org/teams/platform"*) echo 2002 ;;
   "api repos/Acme-Org/acme") echo '{"default_branch": "main", "permissions": {"admin": true}}' ;;
-  "api -X POST repos/Acme-Org/acme/rulesets --input "*) tee -a "$GH_CALLS" <"$6" ;;
+  "api -X POST repos/Acme-Org/acme/rulesets --input "*) tee -a "$GH_CALLS" <"$6"; jq '[.rules[] + {ruleset_id: null}]' "$6" >"$GH_CALLS.rules" ;;
+  "api --paginate repos/Acme-Org/acme/rules/branches/main?per_page=100") cat "$GH_CALLS.rules" ;;
   "api repos/Acme-Org/acme/branches/main/protection") echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
   *"deployment-branch-policies"*"-f name=main"*) ;;
   *"--paginate"*) ;;

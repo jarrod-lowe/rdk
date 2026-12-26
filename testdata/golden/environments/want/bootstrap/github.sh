@@ -13,7 +13,11 @@
 # It does not set a wait timer, and one set by hand is kept.
 #
 # Then it runs protect.sh, which protects main: it shows what it will change, and asks.
-# --allow-protection says that a person has read that and approved it.
+# --allow-protection says that a person has read that and approved it. An environment
+# that the plan of the repository does not allow does not stop the rest.
+#
+# It ends with a summary. The exit code is 0 only if every environment is set up and
+# main is protected.
 #
 # Which repository, its ids and the reviewers come from the deployment file for
 # the repository gh says this directory is in (gh repo view, on github.com),
@@ -228,8 +232,8 @@ reviewers_json() {
   done
 }
 
-# plan_limit_hint NAME DEFINITION REVIEWERS_JSON GITHUB_ERROR: stops, after
-# GitHub's own error, with what the plan limits that probably caused it.
+# plan_limit_hint NAME DEFINITION REVIEWERS_JSON GITHUB_ERROR: says, after GitHub's own
+# error, what the plan limits that probably caused it.
 plan_limit_hint() {
   local msg="cannot set up environment $1: $4
   This is probably a limit of the repository's GitHub plan."
@@ -240,11 +244,11 @@ plan_limit_hint() {
     msg="$msg
   Either make the repository public or upgrade its plan."
   fi
-  die "$msg"
+  printf 'error: %s\n' "$msg" >&2
 }
 
 # put_environment NAME DEFINITION REVIEWERS_JSON: creates or updates the
-# environment. With reviewers, prevent_self_review is false on purpose: a
+# environment. It returns 1 if the repository's plan does not allow it. With reviewers, prevent_self_review is false on purpose: a
 # repository with a single owner lists that owner, who has to be able to
 # approve their own deployment. Without, neither is sent: a plan without
 # required reviewers refuses any request that mentions them, even an empty
@@ -265,7 +269,8 @@ put_environment() {
     # the signal, and the wording (which GitHub may change) an extra one.
     case $out in
       *"(HTTP 403)"* | *"(HTTP 422)"* | *"billing plan supports"* | *[Uu]pgrade* | *[Ee]nterprise* | *"not available"*)
-        plan_limit_hint "$name" "$definition" "$3" "$out" ;;
+        plan_limit_hint "$name" "$definition" "$3" "$out"
+        return 1 ;;
     esac
     die "cannot set up environment $name: $out"
   fi
@@ -302,7 +307,10 @@ main_policy() {
 # environment NAME TYPE: one environment. Only a production environment is
 # given reviewers, those the deployment lists; an environment without any is
 # sent none at all (see put_environment), so a reviewer removed from the
-# deployment stays in GitHub until someone removes it there.
+# deployment stays in GitHub until someone removes it there. It adds the name to DONE,
+# or to NOT_DONE if the plan does not allow it.
+DONE=
+NOT_DONE=
 environment() {
   local name=$1 type=$2 who
   set --
@@ -316,7 +324,10 @@ environment() {
   fi
   log "== $name =="
   reviewers_json "$DEFINITION" "$@"
-  put_environment "$name" "$DEFINITION" "$REVIEWERS_JSON"
+  if ! put_environment "$name" "$DEFINITION" "$REVIEWERS_JSON"; then
+    NOT_DONE="$NOT_DONE $name"
+    return 0
+  fi
   log "  environment: created or updated"
   if [ "$#" -gt 0 ]; then
     log "  required reviewers: $*"
@@ -324,6 +335,7 @@ environment() {
     log "  required reviewers: none"
   fi
   main_policy "$name"
+  DONE="$DONE $name"
 }
 
 case "$#:${1:-}" in
@@ -341,6 +353,13 @@ for entry in "${ENVIRONMENTS[@]}"; do
   environment "$env" "$type"
 done
 
-log "GitHub environments for $REPOSITORY are set up."
+log ""
+MAIN=protected
+bash "$HERE/protect.sh" "$REPOSITORY" .github/workflows/rdk.yml rdk-checks "$@" || MAIN="NOT protected, for the reason above"
 
-bash "$HERE/protect.sh" "$REPOSITORY" .github/workflows/rdk.yml rdk-checks "$@"
+log ""
+log "Summary for $REPOSITORY:"
+log "  environments set up:${DONE:- none}"
+[ -z "$NOT_DONE" ] || log "  environments NOT set up, for the reasons above:$NOT_DONE"
+log "  main: $MAIN"
+[ -z "$NOT_DONE" ] && [ "$MAIN" = protected ] || exit 1

@@ -315,7 +315,7 @@ deployment file lists reviewers and GitHub's environment has none.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script
-stops, and says what it probably is, if GitHub refuses: make the repository
+says what it probably is, if GitHub refuses: make the repository
 public, upgrade, or remove ` + "`reviewers`" + ` from the production environment in
 your deployment file and accept rdk's warning that production then needs no
 one's approval.
@@ -343,15 +343,29 @@ never started, and it cannot be merged. If:
   ` + "`main`" + `;
 - **it has a merge conflict**, resolve that;
 - **its last commit says ` + "`[skip ci]`" + `**, push another commit;
-- **it was first opened to another branch than ` + "`main`" + `**, close and open it again.
+- **it was first opened to another branch than ` + "`main`" + `**, close and open it again;
+- **its run waits for approval**, as for some pull requests from forks, and for those that
+  a workflow made with ` + "`GITHUB_TOKEN`" + `, read the change, and choose **Approve workflows
+  to run** on the pull request;
+- **the workflow is switched off**, in the repository's **Actions** tab or its settings,
+  switch it on.
+
+Any environment whose plan fails stops every merge, so bootstrap them all first.
+Before you remove the last environment, or stop using rdk, switch the rules off: the
+workflow goes, and the check never reports again.
 
 To get out if the rules are wrong, an administrator opens the repository's
 **Settings**, **Rules**, **Rulesets**, ` + "`rdk: main`" + `, and sets **Enforcement status**
 to **Disabled**. The next run of ` + "`github.sh`" + ` offers to switch it on again. Do not
 turn on a merge queue: the pipeline does not run for one.
 
-GitHub has no rulesets for a private repository on its Free plan. The script says
-so, and ` + "`main`" + ` is then not protected.
+GitHub has no rulesets for a private repository on its Free plan: the script says so,
+and ` + "`main`" + ` is then not protected. It also asks GitHub whether the rules are in force,
+and says if they are not.
+
+If the plan does not allow one thing, ` + "`github.sh`" + ` does the others. It ends with a
+summary, and its exit code is 0 only if every environment is set up and ` + "`main`" + ` is
+protected.
 
 ## Hooks
 

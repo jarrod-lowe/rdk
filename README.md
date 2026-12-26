@@ -99,6 +99,10 @@ v0.1.0 has no check called `rdk-checks`. If you go back to it and `main` is prot
 nothing can be merged: first switch off the ruleset `rdk: main`, in the repository's
 settings on GitHub, under **Rules**, then **Rulesets**.
 
+The same is needed before you remove the last environment, or stop using rdk: both take
+away the workflow that reports the check. An administrator deletes the ruleset, or sets its
+enforcement status to **Disabled**, and `main` is then not protected.
+
 ## What to expect of v0.x
 
 rdk is young. Until v1.0.0, a new version may need a bootstrap, or an edit of your

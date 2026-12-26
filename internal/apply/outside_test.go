@@ -741,3 +741,29 @@ func TestOutsideFileFailureDiagnosticsNameTheFileAndWhatState(t *testing.T) {
 		t.Errorf("hints do not say what state the tree is in: %v / %v", w, r)
 	}
 }
+
+// GitHub may require a check of the workflow, and then nothing can be merged without it.
+func TestRemovingThePipelineWarns(t *testing.T) {
+	workflow := outsideSet{files: map[string]string{wfPath: "name: a\n"}}
+	eachStore(t, func(t *testing.T, r outsideRepo) {
+		apply := func(o outsideSet, want bool, what string) {
+			t.Helper()
+			res, err := applyWith(r, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := slices.ContainsFunc(res.Warnings, func(d diag.Diagnostic) bool { return d.Code == diag.CodePipelineRemoved })
+			if got != want {
+				t.Errorf("%s: warned: %v, want %v", what, got, want)
+			}
+		}
+		apply(outsideSet{}, false, "never there")
+		apply(workflow, false, "new")
+		apply(workflow, false, "still there")
+		apply(outsideSet{}, true, "gone")
+		apply(outsideSet{}, false, "gone before")
+		apply(workflow, false, "back")
+		r.del(wfPath)
+		apply(outsideSet{}, true, "gone, and the file was deleted by hand")
+	})
+}

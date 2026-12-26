@@ -106,7 +106,7 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 		t.Fatal(err)
 	}
 	// protect_test.go tests protect.sh. This one only says how it was called.
-	stub := "echo \"protect $*\" >>\"$CALLS\"\n"
+	stub := "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n"
 	if err := os.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -530,6 +530,32 @@ func TestGitHubPlanLimitHints(t *testing.T) {
 	}
 }
 
+// A plan can allow rulesets and not reviewers, so one does not stop the other.
+func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
+	const limit = "GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)"
+	for name, tt := range map[string]struct {
+		env  []string
+		code int
+		want string
+	}{
+		"all is well":       {nil, 0, "  environments set up: dev prod stage\n  main: protected\n"},
+		"main is not":       {[]string{"PROTECT_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: NOT protected, for the reason above\n"},
+		"reviewers are not": {[]string{limit}, 1, "  environments set up: dev\n  environments NOT set up, for the reasons above: prod stage\n  main: protected\n"},
+		"nothing is": {[]string{"GH_PUT_ERR=gh: Forbidden (HTTP 403)", "PROTECT_EXIT=1"}, 1,
+			"  environments set up: none\n  environments NOT set up, for the reasons above: dev prod stage\n  main: NOT protected, for the reason above\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stderr, stdout, calls := runGitHub(t, ghSpec(), tt.env...)
+			if code != tt.code || !strings.HasSuffix(stdout, "Summary for Acme-Org/acme:\n"+tt.want) {
+				t.Errorf("exit %d, want %d and %q:\n%s\n%s", code, tt.code, tt.want, stdout, stderr)
+			}
+			if len(lines(calls, "protect ")) != 1 {
+				t.Errorf("protect.sh did not run:\n%s", calls)
+			}
+		})
+	}
+}
+
 func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
 	spec := ghSpec()
 	code, stderr, _, _ := runGitHub(t, spec, "GH_PUT_ERR=gh: Forbidden (HTTP 403)")
@@ -537,6 +563,7 @@ func TestGitHubPlanLimitHintForNonProductionHasNoReviewerAdvice(t *testing.T) {
 		t.Fatal("succeeded")
 	}
 	// The first environment in name order has no reviewers.
+	stderr, _, _ = strings.Cut(stderr, "error: cannot set up environment prod")
 	if strings.Contains(stderr, "required reviewers on private repositories") || strings.Contains(stderr, "remove the reviewers") {
 		t.Errorf("reviewer advice for an environment with none: %s", stderr)
 	}

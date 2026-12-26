@@ -1699,14 +1699,17 @@ of an earlier commit upgrades to it.
 - **No approval is required.** GitHub lets nobody approve their own pull request, so one would lock out a repository with
   a single owner. A project can ask for more in the ruleset, and that is kept, as is the list of who can bypass it.
   Everything else in the ruleset is put right, after it is shown.
-- **It asks before it changes anything**, and never changes what it did not make.
+- **It asks before it changes anything**, and never changes what it did not make. Afterwards it asks GitHub whether the
+  rules are in force on `main`. Its exit code is 0 only if they are.
+- **A plan of GitHub's that does not allow one thing does not stop the others.** `github.sh` tries each environment and then
+  `main`, ends with a summary, and fails if anything is missing.
 - **One new job, `rdk-checks`, is the only required check.** It changes the workflow of every project. The others cannot be
   required as they are: a plan's name has its environment in it, so the list would change with the environments, and a
   name that no longer reports stops every merge. And GitHub counts a skipped job as passed, so after a failed setup job
   the check and build jobs would pass. `rdk-checks` always runs, and passes only if setup, check and build did, and the
   plans did or had no reason to run. The check is accepted only from the GitHub Actions app.
 - **A plan that fails stops the merge.** So the accounts have to be bootstrapped before the first merge, as the README
-  has always said. A plan with roles that are behind only warns, so an upgrade that needs a bootstrap is not stopped.
+  has always said. That is every environment, as one plan that fails stops every merge. A plan with roles that are behind only warns, so an upgrade that needs a bootstrap is not stopped.
 
 **The order.** A pull request's run uses the workflow of its own branch, so the first one has the check before `main` does.
 The script says so if `main` does not have it yet: until then, other pull requests cannot merge.
@@ -1718,8 +1721,17 @@ repositories on the Free plan have no rulesets. *Seen:* the id of the GitHub Act
 whether GitHub accepts a required check that has never reported in the repository, and the exact words of its refusal on the
 Free plan.
 
+One page of the documentation says that a required check "must have completed successfully in the chosen repository during
+the past seven days". We read that as a condition for choosing a check in the settings page: the same page says that what
+counts for a merge is the latest commit, and the REST API's description of rulesets has no such condition. So a quiet
+project is not affected, and a new one is only if the API has the condition too. `errors.md` says what to do then.
+
 **Residual risk / still open.**
 
+- **The check goes when the workflow does**, and then nothing can be merged: when the last environment is removed
+  (`rdk apply` warns, `pipeline-removed`), when a project stops using rdk or goes back to v0.1.0 (the README says so), and
+  when somebody switches the workflow or Actions off. rdk cannot see the ruleset, so it can only warn.
+- That a tag ruleset is in force is not checked, as GitHub has no such question for tags.
 - An administrator can switch the ruleset off. That is the way out, too.
 - The name `rdk-checks` is now a contract: to rename it stops the merges of every project that is protected.
 - Someone who can push a branch can change what `rdk-checks` does there, and merge it. With no approval required, only
