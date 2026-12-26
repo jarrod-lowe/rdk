@@ -425,7 +425,9 @@ be a cycle: take the function's `role_name` by `ref`, and attach the policy in t
 To feed a function from a queue or a stream, the module makes an event source mapping, for
 which it asks `["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]` on
 `*`, and the function connects to a profile that may read. A mapping can call only this
-environment's functions.
+environment's functions. `input: { aws: DynamoDBEvent }` is not a type that rdk knows, so for
+a table's stream give the function a type of its own, such as `input: { type: TableChanges }`,
+and in the file that rdk makes for it, write `type TableChanges = events.DynamoDBEvent`.
 
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call

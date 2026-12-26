@@ -2226,6 +2226,7 @@ kind: lambda
 name: worker
 description: Does the jobs
 input: { aws: SQSEvent }
+output: { type: JobResult }
 timeout_seconds: 30
 connections:
   jobs:
