@@ -102,6 +102,8 @@ const (
 	CodeOutsideFileRemoved          = "outside-file-removed"
 	CodeManifestUnreadable          = "manifest-unreadable"
 	CodeManagedDirChanged           = "managed-dir-changed"
+	CodeOlderRdk                    = "older-rdk"
+	CodeRdkVersionChanged           = "rdk-version-changed"
 
 	CodeDeploymentPathBad            = "deployment-path-bad"
 	CodeDeploymentPathCase           = "deployment-path-case"
@@ -174,7 +176,7 @@ var all = []string{
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
-	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged,
+	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,

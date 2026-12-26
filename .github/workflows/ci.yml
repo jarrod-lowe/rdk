@@ -26,12 +26,11 @@ jobs:
           tofu_wrapper: false
 
       # TestTerraformChecksTheProviderLock needs Terraform itself (OpenTofu takes
-      # the provider from another registry) and skips without it. The same action
-      # and version as the generated pipeline's.
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: '1.17.3'
-          terraform_wrapper: false
+      # the provider from another registry) and skips without it. The generated
+      # pipeline's own script installs it, with the same version and hash, so a
+      # wrong hash fails here before it is in a release.
+      - name: Install Terraform
+        run: internal/pipeline/static/scripts/install-terraform.sh 1.17.3 c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
 
       # The generated bootstrap is linted by TestShellcheck and TestCfnLint,
       # which skip when their tool is missing; installing them here is what

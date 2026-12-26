@@ -5,6 +5,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 )
 
@@ -18,6 +19,28 @@ const Dev = "dev"
 func Current() string {
 	info, ok := debug.ReadBuildInfo()
 	return From(info, ok)
+}
+
+// Older reports whether running is a lower version than previous, by the rules of
+// semantic versions: a prerelease comes before its release, and a commit's
+// pseudo-version after the release before it, by its time. Only two installable
+// versions can be compared. For a development build on either side, or a previous
+// version that is missing or not one, it is false: rdk cannot know. Nor can it for
+// two commits of the same second, whose pseudo-versions differ in the hash alone.
+func Older(running, previous string) bool {
+	if !semver.IsValid(running) || !semver.IsValid(previous) {
+		return false
+	}
+	return semver.Compare(withoutHash(running), withoutHash(previous)) < 0
+}
+
+// withoutHash is a pseudo-version without its commit's hash, and any other version
+// as it is.
+func withoutHash(v string) string {
+	if module.IsPseudoVersion(v) {
+		return v[:strings.LastIndex(v, "-")]
+	}
+	return v
 }
 
 // From reports the version recorded in info: the main module's version when it

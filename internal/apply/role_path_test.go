@@ -38,7 +38,7 @@ func TestThePolicysRolePathReachesEverything(t *testing.T) {
 		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
 		"rdk/prod.yaml": envYAML("prod", "production", "workloads-prod"), "go.mod": goModText,
 	})
-	if _, err := run(m, "v", connect.Resolve, teamPolicy{}, nil, defaultOutside()); err != nil {
+	if _, err := run(m, Options{Version: "v"}, connect.Resolve, teamPolicy{}, defaultOutside()); err != nil {
 		t.Fatal(err)
 	}
 	const dev, prod = "/Teams/blue/development.dev/demo/", "/Teams/blue/production.prod/demo/"

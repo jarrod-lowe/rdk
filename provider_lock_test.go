@@ -102,31 +102,15 @@ func TestTerraformChecksTheProviderLock(t *testing.T) {
 }
 
 // TestCIUsesThePipelinesTerraform keeps the Terraform that CI checks the lock
-// file with the one the generated pipeline runs: the same action, at the same
-// commit, installing the same version.
+// file with the one the generated pipeline runs. CI installs it with the pipeline's
+// script, which is also what checks the hash against the real release.
 func TestCIUsesThePipelinesTerraform(t *testing.T) {
-	uses := regexp.MustCompile(`uses: (hashicorp/setup-terraform@[0-9a-f]{40}) `)
-	version := regexp.MustCompile(`terraform_version: '([^']+)'`)
-	read := func(p string) (action, tfVersion string) {
-		t.Helper()
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		u, v := uses.FindAllStringSubmatch(string(b), -1), version.FindAllStringSubmatch(string(b), -1)
-		if len(u) != 1 || len(v) != 1 {
-			t.Fatalf("%s: want one SHA-pinned setup-terraform step with one version, got %v and %v", p, u, v)
-		}
-		return u[0][1], v[0][1]
+	ci, err := os.ReadFile(filepath.Join(".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	ciAction, ciVersion := read(filepath.Join(".github", "workflows", "ci.yml"))
-	if ciVersion != pipeline.TerraformVersion {
-		t.Errorf("CI installs Terraform %s, the pipeline %s", ciVersion, pipeline.TerraformVersion)
-	}
-	for _, a := range []string{"plan", "apply"} {
-		p := filepath.Join("internal", "pipeline", "static", "actions", a, "action.yml")
-		if action, _ := read(p); action != ciAction {
-			t.Errorf("CI uses %s, the %s action %s", ciAction, a, action)
-		}
+	want := "run: internal/pipeline/static/scripts/install-terraform.sh " + pipeline.TerraformVersion + " " + pipeline.TerraformSHA256 + "\n"
+	if strings.Count(string(ci), want) != 1 || strings.Contains(string(ci), "setup-terraform") {
+		t.Errorf("CI does not install the pipeline's Terraform; want one step with\n%s", want)
 	}
 }

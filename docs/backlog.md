@@ -114,17 +114,6 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
   `gh` needs the host; `rdk apply` refuses such a file with
   `deployment-host-unsupported`.
 
-## Check the pipeline's Terraform download
-
-The AWS provider is checked against hashes rdk ships
-(`rdk-managed/terraform/.terraform.lock.hcl`), but Terraform itself is pinned
-only by version: `setup-terraform` downloads it without checking a hash, so a
-substituted release would be run with the deploy role's credentials.
-
-**What it touches.** The pipeline's plan and apply actions: verify the download
-against a hash held in Go beside `TerraformVersion`, or against HashiCorp's
-signed SHA256SUMS.
-
 ## OpenTofu as an option
 
 **Why.** The generated Terraform is valid for OpenTofu too (rdk's CI validates it
@@ -139,8 +128,9 @@ hashes.
 - **The lock file:** OpenTofu's registry serves its own builds of the provider,
   so it needs its own hashes, held beside `awsProviderHashes` and raised with
   them.
-- **The pipeline:** its actions install Terraform with `setup-terraform`, and
-  its scripts call `terraform`; so do the README's by-hand commands.
+- **The pipeline:** its actions install Terraform with `install-terraform.sh`, which
+  holds the hash of Terraform's release, and its scripts call `terraform`; so do the
+  README's by-hand commands.
 - **rdk's CI:** it runs `tofu init` without the lock check today, and would run
   it with the check, as it does for Terraform.
 
@@ -238,6 +228,11 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 - **A rebase merge that drops the permissions in one commit and the definition in a later one**: the command in the
   advice shows the README from between the two, which may not have the steps.
 - **Annotations are slow for very long errors**, as the shell reads them line by line.
+- **Stages of REST APIs get wrong advice.** When the deploy role is denied one, the pipeline says that rdk denies it
+  whatever `permissions` say. A statement with a reason for `/restapis/*/stages` opens it, as for HTTP APIs, whose advice is
+  right.
+- **`access` refuses `apigateway:PUT` on `/tags/*`**, and says that rdk adds it. That is so for the deploy role only. A function that
+  makes a tagged stage of a REST API needs it, and has to ask for `Resource: "*"` with a reason.
 
 ## Roles that someone outside the account may use
 
@@ -293,3 +288,34 @@ does not do well, all found in review and none urgent:
   fails every one of those tests. It should retry.
 - **The test that replaces a permission fails slowly.** If the ids clash again, the
   provider retries for five minutes before the test says so.
+
+## Upgrades: what is left
+
+**Why.** DD-25 has what a first release needs. These are left out of it.
+
+- **Pinned defaults (DD-7).** A new version can change resources that are deployed, and only the diff and the plan show
+  it. Accepted for v0.x, and to be decided again before v1.
+- **After the first tag:** see that `@<tag>` and `@latest` install and report it, and name the tag in the README and in
+  `previousRdk` (`upgrade_test.go`), which has to be raised after each release.
+- **Changes that replace a resource by another attribute, or by a name made in a module's locals,** are not found by the upgrade test. It could plan the
+  new Terraform over a state of the old, as other tests do for permissions.
+- **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
+  version that made the files.
+
+## What a first real project, jmail, would need
+
+Found on 27 December 2026 by reading its design, which is not settled. Nothing here is to be
+designed until it is. These hold whichever design it chooses:
+
+- **The plan role reads everything in the account**, production included, and any branch in the
+  repository can use it before a merge. See "Narrow the GitHub deploy roles". Until then, an
+  account with private data should not be one that rdk deploys to.
+- **Account numbers are committed**, which a public repository may not want. See "Option D"
+  under "Deployment data".
+- **The ADOT layer is on every function**, with no switch in the definition.
+- **Kinds:** a queue with a dead letter queue and a trigger; for buckets, versioning, Object
+  Lock and lifecycle rules.
+
+These depend on its design: deploying a pull request to a test environment before it is merged
+(rdk only plans there), and sharing resources between repositories (connections stop at the
+repository's edge).

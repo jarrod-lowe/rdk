@@ -22,8 +22,17 @@ import (
 // TerraformVersion is the Terraform release the pipeline installs. The S3
 // backend's use_lockfile needs 1.10 or later, which the generated root also
 // requires (required_version). It is an exact version so every run uses the
-// one that was tested; raise it deliberately, with the rdk release that does.
+// one that was tested; raise it deliberately, with the rdk release that does, and
+// TerraformSHA256 with it.
 const TerraformVersion = "1.17.3"
+
+// TerraformSHA256 is the hash of that release's archive for the workflow's runner,
+// terraform_<version>_linux_amd64.zip. install-terraform.sh runs nothing from an
+// archive with another one. Take it from the release's terraform_<version>_SHA256SUMS
+// after checking that file's signature (its .sig) with HashiCorp's key, whose
+// fingerprint is C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F. rdk's own CI
+// installs Terraform with the script and this hash, so a wrong one fails there.
+const TerraformSHA256 = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510"
 
 // WorkflowPath is the workflow, an rdk-owned file outside rdk-managed/
 // (DD-14), where GitHub looks for it.
@@ -38,10 +47,10 @@ var workflow []byte
 //go:embed all:static/actions static/scripts
 var static embed.FS
 
-// terraformPlaceholder stands for TerraformVersion in the action templates.
-// A plain replacement, not text/template, which would fight the ${{ }} of
-// GitHub's expressions.
-const terraformPlaceholder = "@TERRAFORM_VERSION@"
+// terraformPlaceholders fills in TerraformVersion and its hash in the action
+// templates. A plain replacement, not text/template, which would fight the ${{ }}
+// of GitHub's expressions.
+var terraformPlaceholders = strings.NewReplacer("@TERRAFORM_VERSION@", TerraformVersion, "@TERRAFORM_SHA256@", TerraformSHA256)
 
 // Environment is one environment's definition as the pipeline needs it. Where
 // it runs (account, region, role ARNs, state bucket, reviewers) is data of a
@@ -118,7 +127,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		target := repofs.Managed(path.Join(Dir, strings.TrimPrefix(rel, "scripts/")))
 		switch {
 		case strings.HasPrefix(rel, "actions/"):
-			content = []byte(strings.ReplaceAll(string(content), terraformPlaceholder, TerraformVersion))
+			content = []byte(terraformPlaceholders.Replace(string(content)))
 			return set.Bytes(target, content)
 		case path.Base(rel) == "lib.sh": // sourced, not run
 			return set.Bytes(target, content)

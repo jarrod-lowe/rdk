@@ -1597,7 +1597,8 @@ updating a mapping, wildcards included, the policy also gets
   one that the mapping has. The tags refused another project's mapping and an untagged one.
 - **A mapping with our tags that calls another project's function can be deleted, and not repaired**: any change of it is
   refused, a move to our own function included. Someone else must have made it. Terraform deletes it and makes a new one.
-- **Not measured**: the denial in the boundary, and sources other than SQS.
+- **The denial in the boundary** was tested live since, and a DynamoDB stream as the source (*What the live tests of D and E
+  found*). **Not tested**: Kinesis as the source.
 
 ### What the boundary must allow (pull request 3)
 
@@ -1777,7 +1778,7 @@ work together. The README lists them under "What rdk cannot see or limit".
 
 ### One general rule for what rdk cannot limit
 
-**Built, and not tested live yet. This replaces E to H** and everything else that was planned for custom Terraform. Custom Terraform
+**Built, and tested live (*What the live tests of D and E found*). This replaces E to H** and everything else that was planned for custom Terraform. Custom Terraform
 is the escape hatch: rdk makes it possible and honest, and does not support each service. What a service needs, its own
 kind will do later.
 
@@ -1816,8 +1817,8 @@ to every other role.
 The denials for a stage and for an event source mapping stay too, and are in the boundary as well: a new stage is judged by
 its own tags, whoever makes it. Any statement with a reason, and no condition, that can make a stage opens stages, one of
 `permissions` for the deploy role and one of `access` for the other roles. A mapping to a function without the
-environment's names stays denied even with a reason. The denials were measured for the deploy role. **In the boundary they
-are not tested live yet.**
+environment's names stays denied even with a reason. Both denials were tested live, for the deploy role and in the
+boundary, a stage's on HTTP APIs only. **For stages of REST APIs they are not tested live.**
 
 **What is not closed, and only said.** A list of actions that run code or give credentials cannot be complete, and an
 approval that depends on one promises too much. So `ssm:SendCommand`, `ecs:RunTask`, `lambda:UpdateFunctionCode` on
@@ -2639,6 +2640,44 @@ environment with reviewers, and the README's second way to recover, for when a p
 written now (its steps in an earlier wording worked, as above). Two changes in `f8d46eb` have only tests: a line of a
 provisioner's output that begins with "Error: ", and the form that an account's name must have.
 
+### What the live tests of D and E found
+
+On 2026-12-26, in the Sandbox, with one environment in one region. "Another project" was a stand-in with its own tags,
+not a second rdk project. Calls made by hand as the deploy role used a role with a copy of the deployed policies.
+
+**D, `lambda` in `permissions`:**
+
+- **A queue fed a function, and so did a DynamoDB stream.** Before the approval the plan warned, and the apply stopped
+  and named all five entries. A new batch size, and a move to another of our functions, worked. The next plan had no
+  changes, and the deploy role destroyed it all.
+- **The deploy role, even with `lambda:*`**, was refused a mapping to another project's function, new or moved, by an
+  explicit deny. A mapping without our tags was refused too.
+- **The boundary, at run time:** a module's function with a policy of `*` could create, move, change and delete mappings
+  among our own functions, and was refused one to another project's by an explicit deny.
+- **With `*` on the role**, another project's tagged topic, parameter and table were each refused, and ours worked.
+- **`lambda:*` could not** publish a new layer, or a new version of an untagged one, nor tag a function, mapping or code
+  signing configuration that was untagged or another project's.
+- **An upgrade** of a project with other permissions and no `lambda` had no changes, and asked for no bootstrap.
+- **Not tested:** Kinesis as the source, a new version of a layer that has our tags, repeated rounds, an upgrade of a
+  project without `permissions`, repairing a mapping that already calls another project's function, and more than one
+  environment or account.
+
+**E, the general rule:**
+
+- **An upgrade of a project with `permissions`:** the plan warned, and the apply stopped, named all three entries and left
+  the roles alone. `bootstrap.sh` showed each as asked again after an upgrade. The apply then ran with no changes.
+- **Stages of HTTP APIs, closed**, for the deploy role and at run time in the boundary: a tagged stage was refused by an
+  explicit deny, on our own API too. An untagged one worked on ours, and was refused on another project's.
+- **Opened with a reason**, the module made its own stage. The warning is true: both roles could then add a stage to
+  another project's API.
+- **A schedule of EventBridge Scheduler called the function**, with a role that the module made and no statement for
+  `iam:PassRole`. Passing another project's role, or one with our names outside the path, was refused. So was creating a
+  role outside the path, and the advice named `var.rdk.role_path`.
+- **With a reason**, `ec2:*` made and destroyed a VPC, a subnet and a security group, and a layer was published.
+- **A project with only `access`** had the same `roles.yaml`, a plan with no changes, and no bootstrap to run.
+- **Not tested:** stages of REST APIs, passing a role to a service other than Scheduler, a stage statement with a
+  `Condition`, a project with neither `permissions` nor `access`, and more than one environment or account.
+
 ### What the live test of pull request 1 found
 
 On 2026-12-25, in the Sandbox, with the roles as rdk makes them: by hand with the
@@ -2746,7 +2785,7 @@ DD-23. The planned choice `poll` and the planned setting `access` of the Lambda'
 | 1 | C | With `Resource: "*"` and both tags in the boundary, and a role's own policy that allows all: is a role refused on another project's, another environment's and an untagged resource? With two services that have tags | Entries by output need a name by hand too |
 | 2 | C | How long until a running function gets what was added to its boundary? | The wait of six minutes changes |
 | 3 | C | Can the administrator's script read the inline and attached policies of the roles in the path? How long for fifty? | The stop needs another way to know |
-| 4 | D | With the statement and the denial above: a mapping to our function is made, changed (its batch size, and to another function of ours), tagged and deleted; one to another project's function is refused at creation **and by an update that moves it there** | **Done: yes**, by hand, for SQS and the deploy role. The boundary is in the live test |
+| 4 | D | With the statement and the denial above: a mapping to our function is made, changed (its batch size, and to another function of ours), tagged and deleted; one to another project's function is refused at creation **and by an update that moves it there** | **Done: yes**, by hand, for SQS and the deploy role, and in the live test for the boundary |
 | 4b | D | **Layers.** With `lambda:*` on `*` and the project's tags: can `PublishLayerVersion` ever pass, for a new layer and for a new version of one that has our tags? | Layers need the names and `without_tags` |
 | 4c | D | **Taking over.** With the same statement: is `lambda:TagResource` refused on an untagged layer, function, mapping and code signing configuration, and on another project's, with our tags in the request? | It is a takeover: tagging needs a denial, or leaves the statement |
 

@@ -37,6 +37,22 @@ func Parse(b []byte) (Manifest, error) {
 	return m, nil
 }
 
+// Version is the rdk_version in a manifest, also in one that Parse refuses, or
+// empty if there is none to read. Every rdk that was ever released reads it in this
+// way to see that a newer one made the files (DD-25). So a manifest must always be a
+// JSON object in this place, with the version as a string under this name; anything
+// else in it may change.
+func Version(b []byte) string {
+	var m struct {
+		RdkVersion json.RawMessage `json:"rdk_version"`
+	}
+	var v string
+	if json.Unmarshal(b, &m) != nil || json.Unmarshal(m.RdkVersion, &v) != nil {
+		return ""
+	}
+	return v
+}
+
 // Tracked is every path rdk has written and not yet confirmed removed, with
 // the hash it wrote: the outside files and the pending removals together.
 func (m Manifest) Tracked() map[string]string {
