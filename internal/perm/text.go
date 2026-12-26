@@ -347,3 +347,11 @@ func Check(statements []Statement, project string, places []Place) []Problem {
 	}
 	return c.problems
 }
+
+func lowerSet(names ...string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range names {
+		out[strings.ToLower(n)] = true
+	}
+	return out
+}

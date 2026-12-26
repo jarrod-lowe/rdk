@@ -94,7 +94,7 @@ func TestApprovingAccess(t *testing.T) {
 			[]string{"WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON", "without asking you", "outside this account may use", "+ AccessSns", "sns:Publish   (tried by rdk)", "on anything with this project's and environment's tags", `for news, publish: "Announce something"`, "There is no terminal", "--allow-new"},
 			[]string{"RDK ADDS", "${", "null", "THIS PROJECT'S TAGS\n"}, 0},
 		"new, allowed":           {options{permissions: news, args: []string{"--allow-new"}}, nil, 0, nil, nil, 2},
-		"with permissions":       {options{permissions: withAccess(t, policyOf(t, queueGrant), publish), args: []string{"--allow-new"}}, nil, 0, []string{"+ Sqs2d5ea5c1", "+ AccessSns", "RDK ADDS"}, nil, 2},
+		"with permissions":       {options{permissions: withAccess(t, policyOf(t, queueGrant), publish), args: []string{"--allow-new"}}, nil, 0, []string{"+ Sqs25df322b", "+ AccessSns", "RDK ADDS"}, nil, 2},
 		"as deployed":            {options{permissions: news}, deployedWith(t, news.Access, nil), 0, []string{"are as deployed"}, []string{"Type yes", "+ "}, 2},
 		"a statement made wider": {options{permissions: news, args: []string{"--allow-new"}, spoil: change("roles.yaml", `Action: "sns:Publish"`, `Action: "*"`)}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
 		"AWS finds an error":     {options{permissions: news, args: []string{"--allow-new"}}, []rule{{match: validator, out: `{"findings":[{"findingType":"ERROR","issueCode":"INVALID_ACTION","findingDetails":"no such action"}]}`}}, 1, []string{"AWS: ERROR INVALID_ACTION"}, nil, 0},

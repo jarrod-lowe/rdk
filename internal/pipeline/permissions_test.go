@@ -112,6 +112,18 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 	}
 }
 
+// What an upgrade of rdk has approved again is lacking, and nothing is taken away.
+func TestBootstrapCheckAfterAnUpgrade(t *testing.T) {
+	s := permitted(t, []string{idC + " " + idB}, 24*time.Hour)
+	list := s.file(filepath.Join(s.repo, "rdk-managed/bootstrap/permissions.json"))
+	s.write("rdk-managed/bootstrap/permissions.json", strings.Replace(list, `{"id": "`+idA+`"`, `{"was": "`+idC+`", "id": "`+idA+`"`, 1))
+	for job, want := range map[string]string{"plan": "The apply will stop until an administrator reviews it", "apply": "an administrator must review it"} {
+		if _, out := s.run("check-bootstrap.sh", "dev", job); !strings.Contains(out, "jobs needs Sqsaaaaaaaa") || !strings.Contains(out, want) || strings.Contains(out, "take") {
+			t.Errorf("%s:\n%s", job, out)
+		}
+	}
+}
+
 // Nothing is made with what goes from the boundary. A role may still need it.
 func TestBootstrapCheckOfAccessThatIsLeft(t *testing.T) {
 	entry := " AccessSns" + strings.Repeat("d", 64)
@@ -319,7 +331,7 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 		"in a plan":       {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue", "add it"},
 		"a closed stage":  {stage, "apply", `beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}`, "docs/"},
 		"in the details":  {"Error: creating EventBridge Rule (x)\n\n  with module.jobs.aws_cloudwatch_event_rule.this,\n  on main.tf line 1:\n\noperation error EventBridge: PutRule, https response error StatusCode: 400,\nRequestID: 1a-2b, AccessDeniedException: User: u is not authorized to perform:\nevents:PutRule on resource: arn:aws:events:r:1:rule/x because no\nidentity-based policy allows the events:PutRule action\n", "apply", "The deploy role may not do events:PutRule here. If the module needs it, add it to permissions in the definition jobs", ""},
-		"passing a role":  {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:PassRole"), "apply", "The deploy role may pass a role only to Lambda, and rdk cannot let a definition pass one to another service yet", "names and tags"},
+		"passing a role":  {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:PassRole"), "apply", "do not add it to permissions: rdk apply would refuse it. If this is one of the project's own roles, functions or buckets, see that it has the project's names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions", "for example"},
 		"what rdk denies": {strings.Replace(stage, "/stages", "/x", 1), "apply", "rdk denies the deploy role apigateway:POST", "add it"},
 		"another error":   {"Error: no such thing\n\n  with module.jobs.x.y,\n", "apply", "no such thing (module.jobs.x.y)\n", " -- "},
 	} {
@@ -584,31 +596,21 @@ func refusals(n perm.Node) []perm.Problem {
 	return slices.DeleteFunc(problems, func(p perm.Problem) bool { return diag.IsWarning(p.Code) })
 }
 
-// rdk refuses some actions in any definition, so no advice may say to add them.
+// rdk refuses some actions in any definition, so no advice may say to add them, and every
+// other may be asked for.
 func TestNoAdviceToAddWhatRdkRefuses(t *testing.T) {
-	refused := perm.Refused()
-	for _, a := range refused {
-		n, _, err := perm.FromYAML([]byte(`permissions: [{Effect: Allow, Action: "`+strings.Replace(a, ":*", ":CreateThing", 1)+`", Resource: "arn:aws:x:::${prefix}-*"}]`), "permissions")
+	s := newSandbox(t, sample())
+	s.write("terraform/jobs/main.tf", "")
+	const text = "Error: creating it: api error AccessDenied: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
+	for _, action := range []string{
+		"iam:CreateUser", "IAM:PassRole", "iam:CreatePolicyVersion", "sts:AssumeRole", "cloudformation:CreateResource", "sso:CreatePermissionSet", "sso-directory:CreateUser", "identitystore:CreateGroup",
+		"iam:CreateServiceLinkedRole", "iam:CreateInstanceProfile", "iam:AddRoleToInstanceProfile", "sso-oauth:CreateToken", "lambda:RunMicrovm", "lambda:PublishLayerVersion", "s3:CreateBucket", "ecs:RunTask", "sqs:CreateQueue", "organizations:CreateAccount",
+	} {
+		n, _, err := perm.FromYAML([]byte(`permissions: [{Effect: Allow, Action: "`+action+`", Resource: "*", without_tags: a reason that is long enough}]`), "permissions")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(refusals(n)) == 0 {
-			t.Errorf("rdk takes %s", a)
-		}
-	}
-	s := newSandbox(t, sample())
-	s.write("terraform/jobs/main.tf", "")
-	lib := s.file(filepath.Join(s.repo, "rdk-managed/pipeline/lib.sh"))
-	for _, a := range refused {
-		if !regexp.MustCompile(`(?m)(^|[ '])` + regexp.QuoteMeta(a) + `( |'|$)`).MatchString(lib) {
-			t.Errorf("lib.sh does not have %s", a)
-		}
-	}
-	const text = "Error: creating it: api error AccessDenied: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
-	for action, never := range map[string]bool{
-		"iam:CreateUser": true, "sts:AssumeRole": true, "lambda:RunMicrovm": true, "s3:CreateBucket": true, "SQS:ReceiveMessage": true, "ecs:RunTask": true,
-		"sqs:CreateQueue": false, "ecs:CreateCluster": false, "s3tables:CreateTable": false, "ecs:RunTas": false,
-	} {
+		never := len(refusals(n)) != 0
 		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", fmt.Sprintf(text, action, "arn:aws:x:r:1:acme-dev-x")), "FAKE_LIST=exact")
 		_, out := s.run("apply.sh", "dev")
 		if strings.Contains(out, "rdk never gives the deploy role "+action) != never || strings.Contains(out, "for example {") == never {

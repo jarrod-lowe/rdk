@@ -406,9 +406,10 @@ For another service, such as SQS or EventBridge, the module's definition asks, i
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an
 administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
 then the apply stops before it changes anything. Do not add and remove permissions in the
-same pull request: add first, then remove, as the bootstrap README says. Some things cannot be asked for, or
-do not work yet if they are, such as Lambda layers, IAM policies that are not part of a role, and
-starting ECS tasks. A deployment that needs what was not asked for fails part way, and
+same pull request: add first, then remove, as the bootstrap README says. What the project's
+tags cannot hold needs `without_tags` and a reason. IAM policies that are not part of a role,
+other roles and CloudFormation cannot be asked for. Once anything is approved, a module can give
+such a role to any service. A deployment that needs what was not asked for fails part way, and
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,
@@ -422,7 +423,9 @@ be a cycle: take the function's `role_name` by `ref`, and attach the policy in t
 To feed a function from a queue or a stream, the module makes an event source mapping, for
 which it asks `["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]` on
 `*`, and the function connects to a profile that may read. A mapping can call only this
-environment's functions.
+environment's functions. `input: { aws: DynamoDBEvent }` is not a type that rdk knows, so for
+a table's stream give the function a type of its own, such as `input: { type: TableChanges }`,
+and in the file that rdk makes for it, write `type TableChanges = events.DynamoDBEvent`.
 
 A connection's `source` is the ARN of what calls the function, and the module
 must make that in every environment. Without an ARN there, a service could call

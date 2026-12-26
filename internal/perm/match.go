@@ -55,13 +55,6 @@ func canReach(r, pattern string) bool {
 	return true
 }
 
-// canBeSame is canReach for two resources of definitions, in which the project's name
-// is the same text, and the region and account could be any.
-func canBeSame(a, b string) bool {
-	fill := Values{Project: "<project>", Environment: "<environment>", Account: "*", Region: "*", Partition: "*", Stack: "*"}.Fill
-	return a == "*" || b == "*" || canReach(fill(a), fill(b))
-}
-
 // canDo says whether the statement could allow an action on a resource.
 func (s Statement) canDo(action, resource string) bool {
 	for _, a := range s.Actions {
