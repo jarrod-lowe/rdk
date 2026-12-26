@@ -170,6 +170,29 @@ func TestApplyRefusesAMoveInOneOfSeveralDeployments(t *testing.T) {
 	wantCodes(t, err, diag.CodeProjectRenamed, diag.CodeEnvironmentMoved)
 }
 
+// The number did not change here: the definition names another account. It is said once,
+// however many deployments there are.
+func TestApplyRefusesAnotherAccountAndNamesTheDefinition(t *testing.T) {
+	m := movesRepo(t)
+	m.Files()[copyPath] = []byte(copyDeployment)
+	if _, err := applyMoves(m, false); err != nil {
+		t.Fatal(err)
+	}
+	edit(t, m, "rdk/dev.yaml", "dev-account", "swap")
+	edit(t, m, "rdk/prod.yaml", "prod-account", "dev-account")
+	edit(t, m, "rdk/dev.yaml", "swap", "prod-account")
+	_, err := applyMoves(m, false)
+	wantCodes(t, err, diag.CodeEnvironmentMoved, diag.CodeEnvironmentMoved)
+	for _, want := range []string{`dev.yaml: the environment "dev" `, `it now uses the account "prod-account"`, `prod.yaml: the environment "prod" `} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "number changed") {
+		t.Error(err)
+	}
+}
+
 func TestApplyRenamesFreelyWithoutEnvironments(t *testing.T) {
 	m := repoOf(t, map[string]string{"rdk/photos.yaml": photosYAML})
 	if _, err := applyMoves(m, false); err != nil {

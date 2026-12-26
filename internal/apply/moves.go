@@ -38,9 +38,13 @@ func checkMoves(store repofs.Store, defs []parse.Definition, deps []deployment.D
 		return nil
 	}
 	project, configFile := "", ""
+	environmentFile := map[string]string{} // by the environment's name
 	for _, d := range defs {
-		if d.Kind == "config" {
+		switch d.Kind {
+		case "config":
 			project, configFile = d.Name, d.File
+		case "environment":
+			environmentFile[d.Name] = d.File
 		}
 	}
 	files, ds := lastDeployments(store)
@@ -62,22 +66,29 @@ func checkMoves(store repofs.Store, defs []parse.Definition, deps []deployment.D
 			if !ok {
 				continue
 			}
-			moved := func(field, change string) {
-				ds = append(ds, diag.Diagnostic{
-					Code: diag.CodeEnvironmentMoved, File: dep.File, Field: field,
+			moved := func(file, field, change string) {
+				d := diag.Diagnostic{
+					Code: diag.CodeEnvironmentMoved, File: file, Field: field,
 					Summary: fmt.Sprintf("the environment %q would start again with an empty Terraform state, as %s", name, change),
 					Hint:    "anything already deployed would stay in AWS with nothing managing it, and the data in it would not move.\n" + movesHint,
-				})
+				}
+				if !slices.ContainsFunc(ds, func(o diag.Diagnostic) bool { return o.File == d.File && o.Summary == d.Summary }) { // one definition, seen from several deployments
+					ds = append(ds, d)
+				}
 			}
 			if env.Account != "" && env.Account != now.Account {
-				// The number is not repeated, as everywhere in rdk's messages.
-				moved("aws.accounts."+now.AccountName, "its AWS account number changed")
+				if env.AccountName != "" && env.AccountName != now.AccountName {
+					moved(environmentFile[name], "account", fmt.Sprintf("it now uses the account %q, which has another number than %q had", now.AccountName, env.AccountName))
+				} else {
+					// The number is not repeated, as everywhere in rdk's messages.
+					moved(dep.File, "aws.accounts."+now.AccountName, "its AWS account number changed")
+				}
 			}
 			if env.Region != "" && env.Region != now.Region {
-				moved("environments."+name+".region", fmt.Sprintf("its region changed from %q to %q", env.Region, now.Region))
+				moved(dep.File, "environments."+name+".region", fmt.Sprintf("its region changed from %q to %q", env.Region, now.Region))
 			}
 			if old.StatePrefix != "" && old.StatePrefix != dep.StatePrefix {
-				moved("aws.state_prefix", fmt.Sprintf("aws.state_prefix changed from %q to %q", old.StatePrefix, dep.StatePrefix))
+				moved(dep.File, "aws.state_prefix", fmt.Sprintf("aws.state_prefix changed from %q to %q", old.StatePrefix, dep.StatePrefix))
 			}
 		}
 	}
