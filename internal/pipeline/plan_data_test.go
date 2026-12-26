@@ -18,7 +18,7 @@ const dataWarning = "of your own Terraform"
 // hold nothing, or people would stop reading it.
 func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 	type change struct{ address, typ, actions string }
-	const empties = `"delete", "forced"` // deleted, with force_destroy
+	const forced = `"delete", "forced"` // deleted, with force_destroy
 	const (
 		replace = `"delete", "create"`
 		destroy = `"delete"`
@@ -45,8 +45,8 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 		"a custom module is now a function": {[]change{{"module.worker.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}, {"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}}, []string{"aws_dynamodb_table"}, false},
 		"a function's log group, alone":     {[]change{{"module.worker.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", replace}}, nil, false},
 		"one of rdk's connections, gone":    {[]change{{"module.worker_from_news.aws_lambda_permission.this", "aws_lambda_permission", destroy}}, nil, false},
-		"a bucket that is emptied":          {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", empties}}, nil, false},
-		"one emptied, and one not":          {[]change{{"module.news.aws_s3_bucket.a", "aws_s3_bucket", empties}, {"module.news.aws_s3_bucket.b", "aws_s3_bucket", replace}}, nil, true},
+		"a bucket with force_destroy":       {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", forced}}, nil, true},
+		"two buckets, one warning":          {[]change{{"module.news.aws_s3_bucket.a", "aws_s3_bucket", forced}, {"module.news.aws_s3_bucket.b", "aws_s3_bucket", replace}}, nil, true},
 		"a bucket has its own warning":      {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", replace}}, nil, true},
 		"what holds nothing": {[]change{
 			{"module.news.aws_sns_topic_policy.a", "aws_sns_topic_policy", replace}, {"module.news.aws_iam_role_policy_attachment.a", "aws_iam_role_policy_attachment", replace},
@@ -72,7 +72,7 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 			var items []string
 			for _, c := range c.changes {
 				b, _ := json.Marshal(c.address)
-				items = append(items, `{"address": `+string(b)+`, "type": "`+c.typ+`", "change": {"actions": [`+strings.TrimSuffix(c.actions, `, "forced"`)+`], "before": {"x": "hunter2", "force_destroy": `+strconv.FormatBool(c.actions == empties)+`}}}`)
+				items = append(items, `{"address": `+string(b)+`, "type": "`+c.typ+`", "change": {"actions": [`+strings.TrimSuffix(c.actions, `, "forced"`)+`], "before": {"x": "hunter2", "force_destroy": `+strconv.FormatBool(c.actions == forced)+`}}}`)
 			}
 			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", `{"resource_changes": [`+strings.Join(items, ",")+`]}`))
 			if code != 0 {
@@ -92,11 +92,12 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 					t.Errorf("want %s in %s", got, line)
 				}
 			}
-			if strings.Contains(out, "makes the apply fail") != c.bucket {
-				t.Errorf("the bucket's own warning:\n%s", out)
+			n := 0
+			if c.bucket {
+				n = 1
 			}
-			if emptied := strings.Contains(out, "with `force_destroy`, and every object in it, old versions included"); emptied != strings.Contains(name, "emptied") {
-				t.Errorf("force_destroy: %v\n%s", emptied, out)
+			if strings.Count(out, "this deletes an S3 bucket") != n || strings.Count(out, "normally makes the deployment fail until it is emptied. With `force_destroy`, do not count on that to protect the objects") != n {
+				t.Errorf("want the buckets' own warning %d times:\n%s", n, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2")
 		})
