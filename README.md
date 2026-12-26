@@ -94,3 +94,10 @@ an upgrade. The older version may need its own bootstrap.
 rdk is young. Until v1.0.0, a new version may need a bootstrap, or an edit of your
 definitions, and it may change resources that are deployed. The notes of each release say
 so. They are in the text of the release on GitHub.
+
+## Licence
+
+Copyright 2026 Jarrod Lowe. rdk is under the Apache License 2.0; see [LICENSE](LICENSE).
+
+The files that rdk writes into your repository are yours. You may use, change and share
+them without any of the licence's conditions.
