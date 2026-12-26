@@ -113,7 +113,7 @@ func TestCheckRejectsInvalidShape(t *testing.T) {
 }
 
 func env(name, account string) Environment {
-	return Environment{Name: name, Type: "production", Account: account, Region: "ap-southeast-2"}
+	return Environment{Name: name, Type: "prod", Account: account, Region: "ap-southeast-2"}
 }
 
 func data(project, e, resource, qualifier string) NameData {

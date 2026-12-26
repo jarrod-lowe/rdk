@@ -53,7 +53,7 @@ that the committed files are what it generates. A build from a checkout calls it
    kind: environment
    name: dev
    description: Development
-   type: development
+   type: dev
    account: workloads-dev
    ```
 

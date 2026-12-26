@@ -47,8 +47,8 @@ func (Kind) Schema() schema.Kind {
 				Description: "What this environment is for.",
 				Example:     "Pre-production; deploys on merge"},
 			{Name: "type", Type: schema.StringType, Required: true,
-				Choices:     []string{"development", "stage", "production"},
-				Description: "The kind of use: development, stage or production. It will drive policy and pipeline gating; today it only has to be one of those.",
+				Choices:     []string{naming.TypeDev, naming.TypeStage, naming.TypeProd},
+				Description: "The kind of use: dev, stage or prod. A prod environment is deployed last, after its reviewers approve. It is not the name: prod-eu and prod-us can both have the type prod.",
 				Example:     "stage"},
 			{Name: "account", Type: schema.IdentifierType, Required: true,
 				Description: "The name of the AWS account this environment deploys to, a resource name such as workloads-dev. Several environments may share one, and one account name is one directory of bootstrap files. The account's 12-digit number is not here: each deployment file gives it, under aws.accounts, so a copy of this repository can use its own accounts. The provider refuses to apply this environment to any other account.",
@@ -63,14 +63,22 @@ const deploymentFile = "rdk/deployments/<host>/<owner>/<repo>.yaml"
 
 var accountNumberRE = regexp.MustCompile(`^[0-9]{12}$`)
 
-// moved reports what an environment definition holds that is now in a
-// deployment file: its region, its reviewers, and an account that is still a
+// OldTypes are what two of the types were called before v0.3, and their names now.
+var OldTypes = map[string]string{"development": naming.TypeDev, "production": naming.TypeProd}
+
+// moved reports a type's old name, and what an environment definition holds that is
+// now in a deployment file: its region, its reviewers, and an account that is still a
 // number (a YAML number of any kind, or 12 digits in quotes). The number is
 // never echoed.
 func moved(doc map[string]any) []schema.FieldError {
 	var out []schema.FieldError
 	add := func(field, summary, hint string) {
 		out = append(out, schema.FieldError{Code: diag.CodeFieldMoved, Field: field, Summary: summary, Hint: hint})
+	}
+	if v, ok := doc["type"].(string); ok && OldTypes[v] != "" {
+		out = append(out, schema.FieldError{Code: diag.CodeOldEnvironmentType, Field: "type",
+			Summary: fmt.Sprintf("the type %q is now called %q", v, OldTypes[v]),
+			Hint:    fmt.Sprintf("write type: %s. Nothing that is deployed changes", OldTypes[v])})
 	}
 	if v, ok := doc["account"]; ok && isAccountNumber(v) {
 		add("account", fmt.Sprintf("field \"account\" is an account number, which has moved: the number is now aws.accounts.<name> in the deployment file %s, and account names it", deploymentFile),

@@ -521,8 +521,8 @@ channels**, none of which change what resources exist:
   `wl1-prod` can share variant branding without repetition. Minimal proposal:
   **type + labels/values**; the exact shape is the open sub-decision (was Q2).
   **Partly resolved (2026-12-22):** environments are declared as
-  `kind: environment` definitions with a closed type (`development`, `stage`,
-  `production`); labels and per-environment values wait for flags and
+  `kind: environment` definitions with a closed type (`dev`, `stage`,
+  `prod`; until v0.3, `development` and `production`: DD-28); labels and per-environment values wait for flags and
   selectors, which need them.
 
 ## DD-10 — Pipeline escape hatch: generated pipeline calls user-owned hooks
@@ -1777,6 +1777,28 @@ message now says when not to.
 
 ---
 
+## DD-28 — The types of environment are `dev`, `stage` and `prod`
+
+**Decision (the user's, 2026-12-27).** They were `development`, `stage` and `production`. Policies will have them as keys,
+so they should be short, and like the names in resources. It is done now, as every project has to edit its environments,
+and no real one exists yet. A type is still not a name: `prod-eu` and `prod-us` both have `type: prod`.
+
+- **The old names are refused**, with the new one in the message. With both allowed, every comparison would have to know
+  both for ever.
+- **Nothing deployed changes.** The type is in no name, tag, role or state path, so no bootstrap is needed. It does reach the
+  user's own modules, as `var.rdk.environment_type`.
+- **Comparisons in the user's code no longer tell production apart**, in hooks and in modules: `= production` is false
+  everywhere, and `!= production` true. rdk cannot tell such a comparison from correct code, such as
+  `if [ "$RDK_ENVIRONMENT_TYPE" = prod ]; then NODE_ENV=production; fi`. So it refuses nothing there. The apply that comes from
+  an rdk before v0.3 gives a warning for each line to look at, and later ones do not. If the version that made the last files
+  is not known, as with a development build, there are no warnings. A script that a hook calls from another directory is not
+  read.
+- **An approval cannot be lost.** GitHub keeps the reviewers under the environment's name, which stays. The pipeline's
+  check of them, and `github.sh`, took any type but `production` for one without approval. Now they stop at a type that they do not
+  know. All of this is in one commit, so a workflow run sees either the old files or the new ones.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1808,5 +1830,6 @@ message now says when not to.
 | — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand numbers and publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
+| — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the old names are refused, also where hooks and modules compare with them |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

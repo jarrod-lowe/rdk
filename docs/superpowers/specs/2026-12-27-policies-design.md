@@ -1,6 +1,6 @@
 # Policies
 
-**Status:** approved on 27 December 2026. Slice 1 is built (DD-27). It follows DD-7, and says where it departs from it.
+**Status:** approved on 27 December 2026. Slices 1 (DD-27) and 2 (DD-28) are built. It follows DD-7, and says where it departs from it.
 
 A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
 type of environment. So a function can differ between stage and production, and its definition still says nothing about
@@ -245,8 +245,8 @@ it comes before real projects exist.
   ever, and the comparisons below would have to know both.
 - **Nothing that is deployed changes, and no bootstrap is needed.** The type is in no name, no tag and no role.
 - **It reaches code that rdk does not own:** `RDK_ENVIRONMENT_TYPE` in the hooks, and `var.rdk.environment_type` in
-  custom Terraform. A comparison with `"production"` there would quietly become false. So `rdk apply` looks for the old
-  words in those files, and refuses until they are gone.
+  custom Terraform. A comparison with `"production"` there no longer tells production apart. So the `rdk apply` that
+  upgrades names each line to look at. It refuses nothing, as the word can be right for another reason.
 - **Production's approval cannot be lost on the way.** GitHub keeps the rule under the environment's name, which does not
   change. And the pipeline's scripts stop at a type that they do not know, where before they took it for one that needs no
   approval.
@@ -266,7 +266,7 @@ Each is one pull request and useful by itself.
 | | What | Live test in AWS |
 |---|---|---|
 | 1 | **Refuse to rename everything.** *Built.* | No: it only refuses, before writing |
-| 2 | **`dev` and `prod` as types.** Soon, as every project needs an edit | Yes, short: an upgrade has an empty plan, and production still waits for approval |
+| 2 | **`dev` and `prod` as types.** *Built.* | Yes, short: an upgrade has an empty plan, and production still waits for approval |
 | 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
 | 4 | **`log_retention_days` and `defaults`** together | Yes, short: an upgrade changes nothing, and a new value arrives |
 | 5 | **`rdk explain`** | No |

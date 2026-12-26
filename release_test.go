@@ -39,6 +39,8 @@ cat >"$GOBIN/rdk" <<EOF
 #!/usr/bin/env bash
 [ "\$1" != version ] || { echo "rdk version ${FAKE_SAYS:-$v}"; exit; }
 echo "$v apply \${PWD##*/}" >>"$FAKE_LOG"
+if [ "$v" = v0.1.0 ] && grep -qsx 'type: prod' rdk/env.yaml; then echo refused; exit 1; fi
+if [ "$v" != v0.1.0 ] && grep -qsx 'type: production' rdk/env.yaml; then echo refused; exit 1; fi
 case " ${FAKE_REFUSES:-} " in *" $v:\${PWD##*/} "* | *" $v:all "*) echo refused; exit 1 ;; esac
 mkdir -p rdk-managed/pipeline
 printf 'echo "check \${PWD##*/}" >>"\$FAKE_LOG"; exit \${FAKE_CHECK:-0}\n' >rdk-managed/pipeline/check.sh
@@ -396,6 +398,7 @@ func TestReleaseVerify(t *testing.T) {
 		// The commit must not go into Go's public proxy.
 		"rehearse":                      {"rehearse", nil, true, "upgrades 2 projects", []string{"@{sha} GOPRIVATE=github.com/jarrod-lowe/rdk\n", "check two"}},
 		"it uses something new":         {"verify", []string{"FAKE_REFUSES=v0.1.0:one"}, true, "refuses the project one, so its upgrade is not tried", []string{"check two"}},
+		"the types have new names":      {"verify", nil, true, "upgrades 2 projects", []string{"v0.1.0 apply two\nv0.1.0 apply two\nv0.2.7 apply two\ncheck two\n"}},
 		"it is all new":                 {"verify", []string{"FAKE_REFUSES=v0.1.0:all"}, false, "refuses every golden project", nil},
 		"not found yet":                 {"verify", []string{"FAKE_UNKNOWN=v0.2.7"}, false, "Go cannot find v0.2.7 yet. Wait 30 minutes", nil},
 		"not in the list of hashes yet": {"verify", []string{"FAKE_UNKNOWN=v0.2.7", "FAKE_ERROR=verifying module: reading https://sum.golang.org/lookup/x: 404 Not Found"}, false, "Go cannot find v0.2.7 yet. Wait 30 minutes", nil},
@@ -407,6 +410,9 @@ func TestReleaseVerify(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseSandbox(t)
+			if name == "the types have new names" {
+				s.write("testdata/golden/two/rdk/env.yaml", "kind: environment\ntype: prod\n")
+			}
 			if name == "from the last release, not previousRdk" {
 				s.git("push", "-q", "origin", "main~1:refs/tags/v0.1.4", "main~1:refs/tags/v0.1.5-rc.1")
 			}

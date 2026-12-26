@@ -10,7 +10,7 @@
 #
 # Environment variables:
 #   RDK_ENVIRONMENT       the environment's name
-#   RDK_ENVIRONMENT_TYPE  development, stage or production
+#   RDK_ENVIRONMENT_TYPE  dev, stage or prod
 #   RDK_ACCOUNT           the AWS account id
 #   RDK_ACCOUNT_NAME      the account's name, as the environment's definition has it
 #   RDK_REGION            the AWS region

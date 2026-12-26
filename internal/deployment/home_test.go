@@ -21,7 +21,7 @@ func TestWhereDeploymentFilesLiveIsSpelledTheSameEverywhere(t *testing.T) {
 	var msg strings.Builder
 	for name, body := range map[string]string{
 		"rdk/config.yaml": "kind: config\nname: demo\nrepository: acme-org/demo\n",
-		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: d\ntype: development\naccount: main\nregion: eu-west-1\n",
+		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: main\nregion: eu-west-1\n",
 	} {
 		m := repofs.NewMem()
 		if err := m.Seed(name, []byte(body)); err != nil {

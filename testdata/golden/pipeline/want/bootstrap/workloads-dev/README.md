@@ -366,7 +366,7 @@ In each region of the account's environments, the account stack named by
 
 One roles stack for each environment:
 
-- `dev` (development)
+- `dev` (dev)
   - stack: `acme-dev-rdk-bootstrap`
   - plan role: `acme-dev-rdk-plan`
   - apply role: `acme-dev-rdk-apply`

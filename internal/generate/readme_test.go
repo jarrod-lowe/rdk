@@ -31,7 +31,7 @@ No environment is defined. Add one as ` + "`rdk/<name>.yaml`" + `, for example:
 kind: environment
 name: dev
 description: Development
-type: development
+type: dev
 account: workloads-dev
 ` + "```" + `
 
@@ -137,7 +137,7 @@ func readmeFor(t *testing.T, defs []parse.Definition, table naming.Table) string
 func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 	stage := envDef("stage", "stage")
 	stage.Attrs["description"] = "Pre-production"
-	got := readmeFor(t, namedDefs(stage, envDef("dev", "development")), tableFor("dev", "stage"))
+	got := readmeFor(t, namedDefs(stage, envDef("dev", "dev")), tableFor("dev", "stage"))
 	want := `
 ## Environments
 
@@ -147,7 +147,7 @@ and each environment's region and reviewers, in its own file under
 
 ### dev
 
-- Type: development
+- Type: dev
 - Account name: ` + "`workloads-dev`" + `
 - Description: dev
 
@@ -475,7 +475,7 @@ terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
@@ -531,7 +531,7 @@ func TestSettingTextRendersMapsAndListsDeterministically(t *testing.T) {
 // writes: characters that would start emphasis, code, links or HTML are
 // escaped, and it still reads as plain text.
 func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
-	dev := envDef("dev", "development")
+	dev := envDef("dev", "dev")
 	dev.Attrs["description"] = "Uses *bold*, `code`, <b> and [a](b) with_underscores\\"
 	got := readmeFor(t, namedDefs(dev), tableFor("dev"))
 	want := "- Description: Uses \\*bold\\*, \\`code\\`, \\<b\\> and \\[a\\](b) with\\_underscores\\\\\n"
@@ -543,7 +543,7 @@ func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
 func TestReadmeHooksSection(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
@@ -576,7 +576,7 @@ func TestReadmeHooksSection(t *testing.T) {
 func TestReadmeGitHubEnvironmentsSection(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")

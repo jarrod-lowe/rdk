@@ -40,8 +40,8 @@ func applyMoves(m *repofs.Mem, allow bool) (Result, error) {
 func movesRepo(t *testing.T) *repofs.Mem {
 	t.Helper()
 	m := repoOf(t, map[string]string{
-		"rdk/dev.yaml":  envYAML("dev", "development", "dev-account"),
-		"rdk/prod.yaml": envYAML("prod", "production", "prod-account"),
+		"rdk/dev.yaml":  envYAML("dev", "dev", "dev-account"),
+		"rdk/prod.yaml": envYAML("prod", "prod", "prod-account"),
 	})
 	if _, err := applyMoves(m, false); err != nil {
 		t.Fatal(err)

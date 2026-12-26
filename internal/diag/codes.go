@@ -108,6 +108,8 @@ const (
 	CodeProjectRenamed              = "project-renamed"
 	CodeEnvironmentMoved            = "environment-moved"
 	CodeMovesUnchecked              = "moves-unchecked"
+	CodeOldEnvironmentType          = "old-environment-type"
+	CodeOldEnvironmentTypeMaybe     = "old-environment-type-maybe"
 
 	CodeDeploymentPathBad            = "deployment-path-bad"
 	CodeDeploymentPathCase           = "deployment-path-case"
@@ -181,7 +183,7 @@ var all = []string{
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
-	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
+	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked, CodeOldEnvironmentType, CodeOldEnvironmentTypeMaybe,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
@@ -201,6 +203,7 @@ var warnings = map[string]bool{
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,
+	CodeOldEnvironmentTypeMaybe:    true,
 	CodeDeploymentMissingForOrigin: true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true,
