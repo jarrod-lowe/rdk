@@ -1637,10 +1637,15 @@ take messages.
 **Decision (the user's, 2026-12-26).**
 
 - **A release is a git tag.** `go install …@<version>` builds it, reports it, and is what the pipeline's check job runs.
-  There is no release workflow and there are no built files. A tag that is published stays: Go's proxy keeps it, so a
-  mistake needs the next number.
-- **The notes of a release are the text of the GitHub release.** There is no file of changes in the repository. They say
-  when a version needs a bootstrap or an edit.
+  There are no built files. A tag that is published stays: Go's proxy keeps it, so a mistake needs the next number.
+- **The notes of a release are a file, `docs/releases/<version>.md`**, which becomes the text of the GitHub release. They
+  say when a version needs a bootstrap or an edit. *Amended:* there was to be no such file. But notes that are written on
+  GitHub are published unreviewed, and a workflow needs them from somewhere; a file is reviewed in a pull request.
+- **A workflow that is started by hand publishes a release** (`.github/workflows/release.yml`; *amended:* there was to be
+  none). It checks the version, runs CI's tests on the commit, and publishes the tag and the release in one call, so that
+  neither is there without the other. It then installs the version from Go's proxy and upgrades projects of the last release to it. Before it
+  publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases only the commit that `main`
+  is at, and only if the upgrade test starts from the last release.
 - **v0.x promises no more than that.** A version may need a bootstrap or an edit of the definitions.
 - **Pinned defaults (DD-7) are not built, and that is accepted for v0.x.** So an upgrade can change what is deployed. The
   diff and the plan show it.
@@ -1708,6 +1713,6 @@ older version, and more than one environment or account.
 | — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
 | — Bucket names (new) | DD-20: S3's account regional namespace by default, per-bucket opt-out, one length limit for every region, no fallback |
 | — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over buckets whose tags do not count, account-wide reads |
-| — Upgrades (new) | DD-25: a release is a tag; an older rdk refuses a newer one's files; CI upgrades every golden project |
+| — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
