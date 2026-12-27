@@ -26,7 +26,8 @@ go_module() {
     printf '%s\n' "$output"
     case $output in
       *"no required module provides"* | *"missing go.sum entry"* | *"is not in std"* | *"updates to go.mod needed"*)
-        echo "If a Lambda is new, or was never applied: run rdk apply, then the go get commands that it prints, then go mod tidy, and commit the result" ;;
+        echo "If a Lambda is new, or was never applied: run rdk apply, then the go get commands that it prints, then go mod tidy, and commit the result"
+        ;;
     esac
     return 1
   fi
