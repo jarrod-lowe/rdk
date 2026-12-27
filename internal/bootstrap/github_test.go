@@ -108,10 +108,15 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	if err := os.WriteFile(script, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// protect_test.go tests protect.sh. This one only says how it was called.
-	stub := "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n"
-	if err := os.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
+	// protect_test.go tests protect.sh, and security_test.go security.sh. These only say
+	// how they were called.
+	for name, stub := range map[string]string{
+		"protect.sh":  "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n",
+		"security.sh": "echo \"security $*\" >>\"$CALLS\"\nexit ${SECURITY_EXIT:-0}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, d := range deployments {
 		p := filepath.Join(root, "rdk-managed", "deployments", filepath.FromSlash(d.rel)+".json")
@@ -127,6 +132,11 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	}
 	log := filepath.Join(t.TempDir(), "calls")
 	cmd := exec.Command("bash", script)
+	for _, kv := range env {
+		if args, ok := strings.CutPrefix(kv, "ARGS="); ok {
+			cmd.Args = append(cmd.Args, strings.Fields(args)...)
+		}
+	}
 	// Run from elsewhere: the repository is whatever gh says, not where the
 	// script is.
 	cmd.Dir = t.TempDir()
@@ -184,9 +194,10 @@ func TestGitHubFirstRunCreatesEnvironments(t *testing.T) {
 			t.Errorf("no PUT for %s in:\n%s", e, calls)
 		}
 	}
-	// main is protected last, and nobody has approved that yet.
-	if p := lines(calls, "protect "); len(p) != 1 || p[0] != "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks" || !strings.HasSuffix(calls, p[0]+"\n") {
-		t.Errorf("protect.sh was run as %q", p)
+	// main is protected last, and then the security features. Nobody has approved them yet.
+	if !strings.HasSuffix(calls, "\nprotect Acme-Org/acme .github/workflows/rdk.yml rdk-checks\nsecurity Acme-Org/acme\n") ||
+		len(lines(calls, "protect ")) != 1 || len(lines(calls, "security ")) != 1 {
+		t.Errorf("protect.sh and security.sh were not run as they should be:\n%s", calls)
 	}
 	// main is added to each environment's branch policies.
 	if posts := lines(calls, "gh api -X POST"); len(posts) != 3 {
@@ -415,23 +426,23 @@ func TestGitHubRefusesAMalformedDeployment(t *testing.T) {
 		raw    string
 		want   string
 	}{
-		"not JSON":                     {raw: "{", want: "error: cannot read rdk-managed/deployments/github.com/Acme-Org/acme.json: it is not valid JSON, or not an object"},
-		"not an object":                {raw: "[]", want: "it is not valid JSON, or not an object"},
-		"a control character":          {mutate: func(d map[string]any) { d["state_prefix"] = "a\u202eb\nc" }, want: "has a control character in a string or key"},
-		"a control character in a key": {mutate: func(d map[string]any) { sub(d, "environments")["x\u0007y"] = 1 }, want: "has a control character in a string or key"},
-		"another repository inside":    {mutate: func(d map[string]any) { d["repository"] = "other/acme" }, want: "has a repository that is not the one its path names"},
+		"not JSON":                                       {raw: "{", want: "error: cannot read rdk-managed/deployments/github.com/Acme-Org/acme.json: it is not valid JSON, or not an object"},
+		"not an object":                                  {raw: "[]", want: "it is not valid JSON, or not an object"},
+		"a control character":                            {mutate: func(d map[string]any) { d["state_prefix"] = "a\u202eb\nc" }, want: "has a control character in a string or key"},
+		"a control character in a key":                   {mutate: func(d map[string]any) { sub(d, "environments")["x\u0007y"] = 1 }, want: "has a control character in a string or key"},
+		"another repository inside":                      {mutate: func(d map[string]any) { d["repository"] = "other/acme" }, want: "has a repository that is not the one its path names"},
 		"empty ids, as a deployment with none generates": {mutate: func(d map[string]any) { d["repository_id"] = ""; d["owner_id"] = "" }, want: "has a missing or malformed repository_id"},
-		"no repository id":            {mutate: func(d map[string]any) { delete(d, "repository_id") }, want: "has a missing or malformed repository_id"},
-		"a non-numeric owner id":      {mutate: func(d map[string]any) { d["owner_id"] = "41766555x" }, want: "has a missing or malformed owner_id"},
-		"a numeric repository id":     {mutate: func(d map[string]any) { d["repository_id"] = 1508062318 }, want: "has a missing or malformed repository_id"},
-		"an environment missing":      {mutate: func(d map[string]any) { delete(sub(d, "environments"), "prod") }, want: "has no environment prod"},
-		"reviewers not a list":        {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = "alice" }, want: "has reviewers for the environment prod that are not a list"},
-		"no reviewers key":            {mutate: func(d map[string]any) { delete(sub(d, "environments", "prod"), "reviewers") }, want: "has reviewers for the environment prod that are not a list"},
-		"a reviewer that is a number": {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{1001} }, want: "has a reviewer for the environment prod that is not well formed"},
-		"a reviewer with a space":     {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"al ice"} }, want: "has a reviewer for the environment prod that is not well formed"},
-		"a reviewer with a newline":   {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"alice\n"} }, want: "has a control character"},
-		"a reviewer path":             {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"../../etc"} }, want: "has a reviewer for the environment prod that is not well formed"},
-		"a reviewer with a query":     {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"a?b=c"} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"no repository id":                               {mutate: func(d map[string]any) { delete(d, "repository_id") }, want: "has a missing or malformed repository_id"},
+		"a non-numeric owner id":                         {mutate: func(d map[string]any) { d["owner_id"] = "41766555x" }, want: "has a missing or malformed owner_id"},
+		"a numeric repository id":                        {mutate: func(d map[string]any) { d["repository_id"] = 1508062318 }, want: "has a missing or malformed repository_id"},
+		"an environment missing":                         {mutate: func(d map[string]any) { delete(sub(d, "environments"), "prod") }, want: "has no environment prod"},
+		"reviewers not a list":                           {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = "alice" }, want: "has reviewers for the environment prod that are not a list"},
+		"no reviewers key":                               {mutate: func(d map[string]any) { delete(sub(d, "environments", "prod"), "reviewers") }, want: "has reviewers for the environment prod that are not a list"},
+		"a reviewer that is a number":                    {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{1001} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"a reviewer with a space":                        {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"al ice"} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"a reviewer with a newline":                      {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"alice\n"} }, want: "has a control character"},
+		"a reviewer path":                                {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"../../etc"} }, want: "has a reviewer for the environment prod that is not well formed"},
+		"a reviewer with a query":                        {mutate: func(d map[string]any) { sub(d, "environments", "prod")["reviewers"] = []any{"a?b=c"} }, want: "has a reviewer for the environment prod that is not well formed"},
 		"too many reviewers": {mutate: func(d map[string]any) {
 			sub(d, "environments", "prod")["reviewers"] = []any{"a", "b", "c", "d", "e", "f", "g"}
 		}, want: "has more than 6 reviewers for the environment prod"},
@@ -541,26 +552,49 @@ func TestGitHubPlanLimitHints(t *testing.T) {
 // A plan can allow rulesets and not reviewers, so one does not stop the other.
 func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
 	const limit = "GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)"
+	const (
+		on    = "  security features: on, except what the list above calls not available or not at work yet\n"
+		notOn = "  security features: NOT all on, for the reasons above\n"
+	)
 	for name, tt := range map[string]struct {
 		env  []string
 		code int
 		want string
 	}{
-		"all is well":       {nil, 0, "  environments set up: dev prod stage\n  main: protected\n"},
-		"main is not":       {[]string{"PROTECT_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: NOT protected, for the reason above\n"},
-		"reviewers are not": {[]string{limit}, 1, "  environments set up: dev\n  environments NOT set up, for the reasons above: prod stage\n  main: protected\n"},
-		"nothing is": {[]string{"GH_PUT_ERR=gh: Forbidden (HTTP 403)", "PROTECT_EXIT=1"}, 1,
-			"  environments set up: none\n  environments NOT set up, for the reasons above: dev prod stage\n  main: NOT protected, for the reason above\n"},
+		"all is well":       {nil, 0, "  environments set up: dev prod stage\n  main: protected\n" + on},
+		"main is not":       {[]string{"PROTECT_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: NOT protected, for the reason above\n" + on},
+		"security is not":   {[]string{"SECURITY_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: protected\n" + notOn},
+		"reviewers are not": {[]string{limit}, 1, "  environments set up: dev\n  environments NOT set up, for the reasons above: prod stage\n  main: protected\n" + on},
+		"nothing is": {[]string{"GH_PUT_ERR=gh: Forbidden (HTTP 403)", "PROTECT_EXIT=1", "SECURITY_EXIT=1"}, 1,
+			"  environments set up: none\n  environments NOT set up, for the reasons above: dev prod stage\n  main: NOT protected, for the reason above\n" + notOn},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, stderr, stdout, calls := runGitHub(t, ghSpec(), tt.env...)
 			if code != tt.code || !strings.HasSuffix(stdout, "Summary for Acme-Org/acme:\n"+tt.want) {
 				t.Errorf("exit %d, want %d and %q:\n%s\n%s", code, tt.code, tt.want, stdout, stderr)
 			}
-			if len(lines(calls, "protect ")) != 1 {
-				t.Errorf("protect.sh did not run:\n%s", calls)
+			if len(lines(calls, "protect ")) != 1 || len(lines(calls, "security ")) != 1 {
+				t.Errorf("protect.sh or security.sh did not run:\n%s", calls)
 			}
 		})
+	}
+}
+
+// Each approval is for what one script showed, so neither stands for the other.
+func TestGitHubPassesEachApprovalToItsScript(t *testing.T) {
+	const protect, security = "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks", "security Acme-Org/acme"
+	for args, want := range map[string]string{
+		"--allow-protection":                  protect + " --allow-protection\n" + security + "\n",
+		"--allow-security":                    protect + "\n" + security + " --allow-security\n",
+		"--allow-security --allow-protection": protect + " --allow-protection\n" + security + " --allow-security\n",
+	} {
+		if code, stderr, _, calls := runGitHub(t, ghSpec(), "ARGS="+args); code != 0 || !strings.HasSuffix(calls, "\n"+want) {
+			t.Errorf("%s: exit %d: %s\n%s", args, code, stderr, calls)
+		}
+	}
+	code, stderr, _, calls := runGitHub(t, ghSpec(), "ARGS=--allow-all")
+	if code != 1 || calls != "" || !strings.Contains(stderr, "usage: ./github.sh [--allow-protection] [--allow-security]") {
+		t.Errorf("exit %d: %s\n%s", code, stderr, calls)
 	}
 }
 
@@ -587,7 +621,7 @@ func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
 				env = append(env, "BEFORE_PATH="+bin)
 			}
 			code, stderr, _, calls := runGitHub(t, ghSpec(), env...)
-			if code != 1 || len(lines(calls, "protect ")) > 0 {
+			if code != 1 || len(lines(calls, "protect ")) > 0 || len(lines(calls, "security ")) > 0 {
 				t.Errorf("exit %d:\n%s", code, calls)
 			}
 			mustHave(t, stderr, tt.want, says)
@@ -650,7 +684,7 @@ func TestShellcheckGitHub(t *testing.T) {
 	if err := os.WriteFile(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {
+	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "static/security.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {
 		t.Errorf("shellcheck: %v\n%s", err, out)
 	}
 }

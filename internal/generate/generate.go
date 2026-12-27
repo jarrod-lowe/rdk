@@ -28,6 +28,15 @@ import (
 //go:embed static/README.md
 var readme string
 
+// dependabot is the first content of DependabotFile.
+//
+//go:embed static/dependabot.yml
+var dependabot []byte
+
+// DependabotFile says what GitHub's Dependabot updates by itself. It is a seed, so it is
+// the user's (DD-3), and only for a project whose generated code imports Go modules.
+const DependabotFile = ".github/dependabot.yml"
+
 // Context is everything Build needs besides the definitions. It is the same
 // type kinds receive in Generate; emit owns it so that kind packages can name
 // it without importing this one.
@@ -161,6 +170,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			}
 		}
 	}
+	if slices.ContainsFunc(defs, requiresGo) {
+		if err := out.Seed(DependabotFile, dependabot); err != nil {
+			return nil, err
+		}
+	}
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -175,6 +189,13 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 	}
 	return set, nil
+}
+
+// requiresGo reports whether d's kind generates Go code that needs modules.
+func requiresGo(d parse.Definition) bool {
+	k, _ := kind.Lookup(d.Kind)
+	_, ok := k.(kind.GoRequirer)
+	return ok
 }
 
 // environmentsOf is the declared environments sorted by name, each with its

@@ -344,7 +344,7 @@ one's approval.
 
 ### Protecting ` + "`main`" + `
 
-Last, ` + "`github.sh`" + ` runs ` + "`protect.sh`" + `, which protects ` + "`main`" + ` with a ruleset called
+Then ` + "`github.sh`" + ` runs ` + "`protect.sh`" + `, which protects ` + "`main`" + ` with a ruleset called
 ` + "`rdk: main`" + `: it changes only by a pull request, the check ` + "`rdk-checks`" + ` has to
 pass, and nobody can force-push or delete it, administrators included. No approval
 is asked for, as GitHub lets nobody approve their own pull request. It shows what it
@@ -386,9 +386,32 @@ GitHub has no rulesets for a private repository on its Free plan: the script say
 and ` + "`main`" + ` is then not protected. It also asks GitHub whether the rules are in force,
 and says if they are not.
 
+### Security features
+
+Last, ` + "`github.sh`" + ` runs ` + "`security.sh`" + `, which switches on GitHub's own security features:
+
+- **Dependabot alerts and security updates**: GitHub tells you when a dependency has a
+  known vulnerability, and opens a pull request that corrects it;
+- **secret scanning and push protection**: it looks for keys and tokens in the
+  repository, and refuses a push that has one;
+- **CodeQL**: it scans the code each week, and on each pull request. If you have a CodeQL
+  workflow of your own, that is left alone;
+- **private vulnerability reporting**: people can tell you of a vulnerability in private.
+
+It shows what it will change, and asks; without a terminal, ` + "`--allow-security`" + ` says that a
+person has approved it. It never switches one off. A private repository has only the
+first, unless you pay GitHub for more: the script names those that are not available, and
+does not count them as a failure. In a new repository CodeQL may start only when there is
+code on ` + "`main`" + `. Run it again if you make the repository public.
+
+` + "`rdk apply`" + ` also creates ` + "`.github/dependabot.yml`" + `, once, if the project has Go code, and
+then it is yours. Dependabot raises the versions in your ` + "`go.mod`" + ` with it, each week. It
+does not touch the versions in rdk's files: a new release of rdk raises those. If it does
+open a pull request that changes ` + "`rdk-managed/`" + ` or ` + "`.github/workflows/rdk.yml`" + `, close it.
+
 If the plan does not allow one thing, ` + "`github.sh`" + ` does the others. It ends with a
-summary, and its exit code is 0 only if every environment is set up and ` + "`main`" + ` is
-protected.
+summary, and its exit code is 0 only if every environment is set up, ` + "`main`" + ` is
+protected, and every security feature that the repository can have is on.
 
 ## Hooks
 
@@ -501,7 +524,7 @@ func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	rdkNames(&table, "dev")
 	got := withoutDeployments(t, readmeFor(t, defs, table))
 	// Only rdk's own names: no resource section but rdk's.
-	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 3 {
+	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 4 {
 		t.Errorf("README:\n%s", got)
 	}
 	if !strings.Contains(got, "terraform workspace select -or-create \"$env\"") || strings.Contains(got, "No environment is defined") {

@@ -60,7 +60,8 @@ that the committed files are what it generates. A build from a checkout calls it
 5. Before the first merge, an administrator prepares each AWS account and GitHub's
    environments, once. `rdk-managed/README.md` says how, under "Bootstrap" and "GitHub
    environments". The second also protects `main`, so that it changes only by pull requests
-   whose checks passed. It shows what it will change, and asks.
+   whose checks passed, and switches on GitHub's security features. It shows what it will
+   change, and asks.
 6. Open a pull request. The pipeline comments what it would change, and deploys when you
    merge.
 

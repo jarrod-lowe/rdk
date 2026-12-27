@@ -260,6 +260,10 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err != nil {
 		return Result{}, err
 	}
+	// Dependabot reads .yaml too, but .yml first, so the seed would hide the user's file.
+	if _, err := store.ReadFile(".github/dependabot.yaml"); err == nil {
+		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
+	}
 
 	// Before anything is published: replacing the managed dir would delete
 	// state that Terraform left there.
