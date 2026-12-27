@@ -126,7 +126,7 @@ func providerMirror(t *testing.T, tf string) string {
 // not wait for each other. The other tests are in part 1, and part 4 is for other packages.
 var slowTests = map[int][]string{
 	2: {"TestAFunctionGetsItsVariablesInOneApply"},
-	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAPermissionCanBeReplacedByANewOneFirst"},
+	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange"},
 }
 
 func TestMain(m *testing.M) {
