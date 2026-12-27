@@ -146,6 +146,7 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 	s.env = []string{
 		"PATH=" + s.bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"CALLS=" + s.calls, "RUNNER_TEMP=" + s.tmp,
+		"GITHUB_ACTIONS=", // as on a laptop, also when the tests run in CI
 		"GITHUB_OUTPUT=" + filepath.Join(s.tmp, "output"), "GITHUB_ENV=" + filepath.Join(s.tmp, "env"),
 		"FAKE_GOPATH=" + filepath.Join(s.tmp, "gopath"),
 		// What a runner sets, for the repository the sample deployment is for.

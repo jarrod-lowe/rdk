@@ -396,6 +396,10 @@ func TestTheProjectsOwnCheckIsAHook(t *testing.T) {
 	if code, out := s.run("code-checks.sh", "hook-check"); code != 6 || !strings.Contains(out, "in "+s.repo) || !strings.Contains(out, "hooks/check, did not pass (exit code 6)") {
 		t.Errorf("failing: exit %d:\n%s", code, out)
 	}
+	s.set("GITHUB_ACTIONS=true")
+	if code, out := s.run("code-checks.sh", "hook-check"); code != 6 || !strings.Contains(out, "::error::this repository's own check, hooks/check, did not pass") {
+		t.Errorf("in the pipeline: exit %d: %s", code, out)
+	}
 }
 
 // --- go-test ---

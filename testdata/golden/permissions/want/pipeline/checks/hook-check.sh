@@ -4,9 +4,11 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../checks-lib.sh
+. "$here/../checks-lib.sh"
+
 status=0
 "$here/../run-hook.sh" check "$PWD" || status=$?
 if [ "$status" -ne 0 ]; then
-  echo "error: this repository's own check, hooks/check, did not pass (exit code $status)" >&2
+  (stop "this repository's own check, hooks/check, did not pass (exit code $status)") || exit "$status"
 fi
-exit "$status"
