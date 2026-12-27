@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,8 +150,8 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	if err := cmd.Run(); err != nil {
-		ee, isExit := err.(*exec.ExitError)
-		if !isExit {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
 			t.Fatal(err)
 		}
 		code = ee.ExitCode()
@@ -293,8 +294,6 @@ func noWrites(t *testing.T, label, calls string) {
 		t.Errorf("%s: wrote something:\n%s", label, calls)
 	}
 }
-
-const deploymentFile = "rdk/deployments/github.com/Acme-Org/acme.yaml"
 
 // The deployment is the file for the repository gh reports, found by exact
 // name in the listing: another repository's file is not used, and nothing is

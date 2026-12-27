@@ -89,10 +89,10 @@ func ExitCode(err error) int {
 
 func hasInternal(err error) bool {
 	for err != nil {
-		if d, ok := err.(*Error); ok && d.Code == CodeInternal {
+		if d, ok := err.(*Error); ok && d.Code == CodeInternal { //nolint:errorlint // this function does the unwrapping, as it needs every error of a join
 			return true
 		}
-		switch u := err.(type) {
+		switch u := err.(type) { //nolint:errorlint // as above
 		case interface{ Unwrap() []error }:
 			for _, m := range u.Unwrap() {
 				if hasInternal(m) {

@@ -371,7 +371,7 @@ func (e *lockNotDurableError) Is(target error) bool { return target == ErrLockNo
 func lockNotDurableErrorFor(info LockInfo, syncErr error) error {
 	return &lockNotDurableError{
 		err: fmt.Errorf("%w: lock %s is on disk and in effect, but its directory entry may not survive a crash before the filesystem flushes it on its own — run rdk unlock %s when you are done, or check .rdk/lock directly if you need to be sure it is still there: %v",
-			ErrLockNotDurable, info.ID, info.ID, syncErr),
+			ErrLockNotDurable, info.ID, info.ID, syncErr), //nolint:errorlint // the cause is only text: errors.Is must not find it
 		info: info,
 	}
 }
@@ -394,7 +394,7 @@ func lockNotDurableErrorFor(info LockInfo, syncErr error) error {
 func lockNotDurableErrorForRemoval(info LockInfo, syncErr error) error {
 	return &lockNotDurableError{
 		err: fmt.Errorf("%w: lock %s was removed, but its directory entry's removal may not survive a crash before the filesystem flushes it on its own — if that happens %s can reappear and block applies again with nobody told; check whether it still exists, and remove it again if so: %v",
-			ErrLockNotDurable, info.ID, ScratchDir+"/lock", syncErr),
+			ErrLockNotDurable, info.ID, ScratchDir+"/lock", syncErr), //nolint:errorlint // the cause is only text: errors.Is must not find it
 		info: info,
 	}
 }

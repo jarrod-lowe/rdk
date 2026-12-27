@@ -173,11 +173,6 @@ func deploymentsFor(defs []parse.Definition) []deployment.Deployment {
 	}
 }
 
-func run(t *testing.T, defs []parse.Definition, build bool) outcome {
-	t.Helper()
-	return runWith(t, defs, deploymentsFor(defs), build)
-}
-
 func runWith(t *testing.T, defs []parse.Definition, deps []deployment.Deployment, build bool) outcome {
 	t.Helper()
 	var o outcome

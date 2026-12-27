@@ -81,7 +81,7 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	if !m.usingLock {
 		if held, err := m.readLockFile(scratchLock); err == nil {
 			return lockedErrorFor(held)
-		} else if err != fs.ErrNotExist {
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -114,7 +114,7 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 	if !m.usingLock {
 		if held, err := m.readLockFile(scratchLock); err == nil {
 			return lockedErrorFor(held)
-		} else if err != fs.ErrNotExist {
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -127,7 +127,7 @@ func (m *Mem) Materialize(managedDir string, set *FileSet) (err error) {
 			// still the lock this run adopted
 		case err == nil:
 			return lockedErrorFor(held)
-		case err == fs.ErrNotExist:
+		case errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("lock %s is gone: it was released or broken after this apply had already begun running under it", m.usingLockID)
 		default:
 			return err
@@ -389,7 +389,7 @@ func (m *Mem) checkStillLocked() error {
 		return nil
 	case err == nil:
 		return &lockLostError{err: fmt.Errorf("lock %s was broken while this apply was running, and %s holds the repository now: nothing was published, re-run when it is free", m.lockID, info.ID)}
-	case err == fs.ErrNotExist:
+	case errors.Is(err, fs.ErrNotExist):
 		return &lockLostError{err: fmt.Errorf("lock %s was broken while this apply was running: nothing was published, re-run", m.lockID)}
 	default:
 		return err
@@ -408,7 +408,7 @@ func (m *Mem) BreakLock(id string) (LockInfo, error) {
 	for _, file := range []string{scratchLock, scratchApplyLock} {
 		info, err := m.readLockFile(file)
 		if err != nil {
-			if err == fs.ErrNotExist {
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			return LockInfo{}, err
@@ -587,7 +587,7 @@ func (m *Mem) Unlock(id string) error {
 		return errors.New("a lock id is required: rdk unlock names the one lock it may release")
 	}
 	held, heldErr := m.readLockFile(scratchLock)
-	if heldErr != nil && heldErr != fs.ErrNotExist {
+	if heldErr != nil && !errors.Is(heldErr, fs.ErrNotExist) {
 		return heldErr
 	}
 	if heldErr == nil && held.ID == id {
@@ -618,7 +618,7 @@ func (m *Mem) UseLock(id string) (LockInfo, error) {
 	}
 	info, err := m.readLockFile(scratchLock)
 	if err != nil {
-		if err == fs.ErrNotExist {
+		if errors.Is(err, fs.ErrNotExist) {
 			return LockInfo{}, fmt.Errorf("no lock is held: %s was broken out from under you", id)
 		}
 		return LockInfo{}, err
