@@ -263,8 +263,22 @@ func TestGolden(t *testing.T) {
 				t.Logf("updated %s, %s and %s", wantDir, wantSeedsDir, wantOutsideDir)
 				return
 			}
-			want := readTree(t, wantDir)
-			if diff := cmp.Diff(want, got); diff != "" {
+			// No want-outside directory means the case promises no files
+			// outside the managed dir.
+			wantOutside := map[string]string{}
+			if _, err := os.Stat(wantOutsideDir); err == nil {
+				wantOutside = readTree(t, wantOutsideDir)
+			}
+			// Without the versions that Dependabot raises: see versions_test.go.
+			want, err := withoutVersions(readTree(t, wantDir), wantOutside)
+			if err != nil {
+				t.Fatalf("%s: %v (go test -run TestGolden -update)", wantDir, err)
+			}
+			generated, err := withoutVersions(got, gotOutside)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(want, generated); diff != "" {
 				t.Errorf("generated tree differs from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 			if diff := cmp.Diff(executableFiles(t, wantDir), gotExec); diff != "" {
@@ -282,13 +296,7 @@ func TestGolden(t *testing.T) {
 				t.Errorf("executable seeds differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 
-			// No want-outside directory means the case promises no files
-			// outside the managed dir.
-			wantOutside := map[string]string{}
-			if _, err := os.Stat(wantOutsideDir); err == nil {
-				wantOutside = readTree(t, wantOutsideDir)
-			}
-			if diff := cmp.Diff(wantOutside, gotOutside); diff != "" {
+			if diff := cmp.Diff(withoutActionVersions(wantOutside), withoutActionVersions(gotOutside)); diff != "" {
 				t.Errorf("outside files differ from golden (-want +got):\n%s\n(review the change, then: go test -run TestGolden -update)", diff)
 			}
 			if diff := cmp.Diff(executableFiles(t, wantOutsideDir), gotOutsideExec); diff != "" {

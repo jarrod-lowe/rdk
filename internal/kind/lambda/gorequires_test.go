@@ -1,31 +1,121 @@
 package lambda
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
-	"regexp"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+
+	"golang.org/x/mod/modfile"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
-// The requirements apply reports and the pins the build enforces are one
-// list; buildtool cannot import this package (it is copied into the user's
-// repo), so a test holds the two together.
-func TestGoRequiresMatchTheBuildToolsPins(t *testing.T) {
-	b, err := os.ReadFile("buildtool/versions.go")
+func init() { testkit.OwnModule() }
+
+// ownVersions is what rdk's go.mod requires, read here again, without ownmod.
+func ownVersions(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(`\{"([^"]+)", "(v[^"]+)"\}`)
-	var want [][2]string
-	for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-		want = append(want, [2]string{m[1], m[2]})
+	f, err := modfile.Parse("go.mod", b, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := Kind{}.GoRequires()
-	if len(got) == 0 || len(got) != len(want) {
-		t.Fatalf("GoRequires = %v, buildtool pins = %v", got, want)
+	have := map[string]string{}
+	for _, r := range f.Require {
+		have[r.Mod.Path] = r.Mod.Version
 	}
-	for i, r := range got {
-		if r.Path != want[i][0] || r.Version != want[i][1] {
-			t.Errorf("[%d] %v, want %v", i, r, want[i])
+	return have
+}
+
+// What apply tells the user to get, what the build program that a project gets asks for,
+// and what lambdaruntime was compiled and tested with here, are the same versions.
+func TestTheVersionsForProjectsAreThoseOfRdksGoMod(t *testing.T) {
+	own := ownVersions(t)
+	requires := Kind{}.GoRequires()
+	if len(requires) == 0 {
+		t.Fatal("no requirements")
+	}
+	for _, r := range requires {
+		if r.Version == "" || r.Version != own[r.Path] {
+			t.Errorf("%s is asked for at %q, and rdk's go.mod requires %q", r.Path, r.Version, own[r.Path])
+		}
+	}
+
+	f, err := parser.ParseFile(token.NewFileSet(), "versions.go", gen(t, "thumbnailer", user("A"), user("B")).shared["build/versions.go"], 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if l, ok := n.(*ast.BasicLit); ok {
+			s, _ := strconv.Unquote(l.Value)
+			words = append(words, s)
+		}
+		return true
+	})
+	var want []string
+	for _, r := range requires {
+		want = append(want, r.Path, r.Version)
+	}
+	if strings.Join(words, " ") != strings.Join(want, " ") {
+		t.Errorf("the build program asks for %v, want %v", words, want)
+	}
+}
+
+// Every module the generated code imports directly must be asked for, or a
+// user's go.mod could satisfy the check at a version nobody tested. The
+// imports come from lambdaruntime's real source plus the events package the
+// main.go and handler templates import; each is mapped to its module by
+// longest prefix against rdk's own go.mod, so a missing one is caught.
+func TestEveryGeneratedImportIsPinned(t *testing.T) {
+	imports := map[string]bool{eventsImport: true}
+	files, err := filepath.Glob("lambdaruntime/*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v %v", files, err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range af.Imports {
+			imports[strings.Trim(imp.Path.Value, `"`)] = true
+		}
+	}
+
+	asked := map[string]bool{}
+	for _, r := range (Kind{}).GoRequires() {
+		asked[r.Path] = true
+	}
+	own := ownVersions(t)
+	for imp := range imports {
+		if first, _, _ := strings.Cut(imp, "/"); !strings.Contains(first, ".") {
+			continue // standard library
+		}
+		if strings.HasPrefix(imp, "github.com/jarrod-lowe/rdk/") {
+			continue // the user's own module in the generated tree
+		}
+		best := ""
+		for module := range own {
+			if (imp == module || strings.HasPrefix(imp, module+"/")) && len(module) > len(best) {
+				best = module
+			}
+		}
+		if best == "" {
+			t.Errorf("%s: no module in rdk's go.mod provides it", imp)
+		} else if !asked[best] {
+			t.Errorf("%s is imported by generated code (package %s) but not asked for", best, imp)
 		}
 	}
 }
