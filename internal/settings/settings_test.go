@@ -78,6 +78,13 @@ func TestDefaults(t *testing.T) {
 			got := map[string]in{}
 			for _, s := range table.Of("f") {
 				got[s.Name] = s.In
+				k, _ := kind.Lookup("lambda")
+				f, _ := k.Schema().Field(s.Name)
+				for _, e := range tt.envs { // rdk explain must say the same
+					if why := table.Why(function("f", tt.attrs), f, e.Attrs["type"].(string)); why[0] != s.In[e.Name] || why[len(why)-1] != (Value{Value: f.RdkDefault}) {
+						t.Errorf("%s in %s: %+v, want %+v first and rdk's own last", s.Name, e.Name, why, s.In[e.Name])
+					}
+				}
 				if s.Same != tt.same {
 					t.Errorf("%s: same everywhere: %v, want %v", s.Name, s.Same, tt.same)
 				}

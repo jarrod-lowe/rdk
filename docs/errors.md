@@ -137,6 +137,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `size-duplicate` | Two policies define the same size for the same kind. | Keep one of the two. |
 | `default-duplicate` | Two policies give the same default for the same type of environment, or both for `default`. | Keep one of the two. The message names the other file. |
 | `policy-type-unknown` | A size or a default in a policy has a value for something that is not a type of environment. Often it is the name of an environment. | Use `dev`, `stage`, `prod` or `default`. The message says which type an environment of that name has. |
+| `resource-unknown` | `rdk explain` was given a name that no resource has. It may be that of an environment or a policy, which the message then says. | Use one of the names that the message lists. |
 | `managed-dir-changed` | Another `rdk apply` published a new `rdk-managed/manifest.json` after this one read it and planned what to write and delete, but before this one took the apply lock. Its plan would be built on a stale picture, so it stopped before writing anything. | Re-run `rdk apply`. |
 | `go-mod-missing` | A definition needs generated Go code, which imports the repository's own packages, but there is no `go.mod` to name the module path. | Run `rdk init --module <path>`, or `go mod init <path>`, then re-run. |
 | `go-mod-invalid` | `go.mod` exists but does not parse, has no `module` line, or its module path is not a valid Go import path (for example it contains a space or a `..` element). The cause names the problem. | Fix `go.mod`, or replace it with `go mod init <path>`, then re-run. |
@@ -195,6 +196,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `module-created` | `rdk apply` made the directory of a new `terraform` definition's module, with a skeleton. It is yours from then on. The hint lists the outputs you must write. If you did not add a definition, look for a renamed one: its old module is reported as `orphaned-module`. |
 | `init-complete` | `rdk init` finished. |
 | `module-ignored` | `--module` was given to `rdk init` but `go.mod` already exists, so it was left alone. Nothing to fix; edit `go.mod` yourself to change the module path. |
+| `explained` | A line of `rdk explain`; carries `resource`. A line about a value also carries `setting`, `value`, `environments` (separated by commas, or `types` if there are no environments yet), and where the value is from: `source` (a file), `size` and `key` (the type of environment, or `default`). Without `source` it is rdk's own default. |
 | `version` | `rdk version` output; carries `version`. |
 | `lock-held` | `rdk lock` took a held lock; carries `lock_id`. It outlives this process — only `rdk unlock` or `--break-lock` ends it. |
 | `unlocked` | `rdk unlock` released a held lock; carries `lock_id`. |

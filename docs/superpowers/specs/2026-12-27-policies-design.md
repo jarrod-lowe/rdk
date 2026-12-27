@@ -1,6 +1,6 @@
 # Policies
 
-**Status:** approved on 27 December 2026. Slices 1 (DD-27), 2 (DD-28), 3 (DD-29) and 4 (DD-30) are built. It follows DD-7, and says where it departs from it.
+**Status:** approved on 27 December 2026. All five slices are built (DD-27 to DD-31). It follows DD-7, and says where it departs from it.
 
 A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
 type of environment. So a function can differ between stage and production, and its definition still says nothing about
@@ -182,13 +182,13 @@ plan.
 
 ```text
 $ rdk explain thumbnailer
-thumbnailer is a lambda, defined in rdk/thumbnailer.yaml
-memory_mb is 384 in dev and stage: size "large" of the policy "sizes" (rdk/sizes.yaml), which has it as default
-memory_mb is 512 in prod: size "large" of the policy "sizes" (rdk/sizes.yaml), for the type prod
+thumbnailer has the kind lambda, and is defined in rdk/thumbnailer.yaml
+memory_mb is 384 in dev and stage: size "large" in rdk/sizes.yaml, under default, in place of 128 (rdk's own default)
+memory_mb is 512 in prod: size "large" in rdk/sizes.yaml, under prod, in place of 128 (rdk's own default)
 timeout_seconds is 10 in every environment: rdk's own default
-log_retention_days is 7 in dev and stage: a default of the policy "house" (rdk/house.yaml), in place of rdk's own 30
-log_retention_days is 365 in prod: a default of the policy "house" (rdk/house.yaml), in place of rdk's own 30
-names begin with shop-<environment>-. rdk-managed/README.md lists them
+log_retention_days is 7 in dev and stage: a default in rdk/house.yaml, under default, in place of 30 (rdk's own default)
+log_retention_days is 365 in prod: a default in rdk/house.yaml, under prod, in place of 30 (rdk's own default)
+its names in AWS and its connections are in rdk-managed/README.md, after rdk apply
 ```
 
 - It takes one resource. It reads the files, writes nothing and calls nothing.
@@ -264,7 +264,7 @@ Each is one pull request and useful by itself.
 | 2 | **`dev` and `prod` as types.** *Built.* | Yes, short: an upgrade has an empty plan, and production still waits for approval |
 | 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type. *Built.* | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
 | 4 | **`log_retention_days` and `defaults`** together. *Built.* | Yes, short: an upgrade changes nothing, and a new value arrives |
-| 5 | **`rdk explain`** | No |
+| 5 | **`rdk explain`.** *Built.* | No |
 
 **Log retention waits until after sizes.** It is 30 days now and can be changed at any time. By itself it would only be
 one more number in a definition. With `defaults` it does what it is for.

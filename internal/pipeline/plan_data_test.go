@@ -160,6 +160,9 @@ func TestPlanSummaryWarnsWhenLogsAreDeleted(t *testing.T) {
 		"not known yet":          {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {}, "after_unknown": {"retention_in_days": true}`, group + " (365 days now, and the plan does not know the new number)."},
 		"another is not known":   {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {"retention_in_days": 365}, "after_unknown": {"arn": true}`, ""},
 		"sensitive":              {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {"retention_in_days": 30}, "before_sensitive": false, "after_sensitive": {"retention_in_days": true}`, "are deleted: " + group + "."},
+		"all of it is sensitive": {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {"retention_in_days": 30}, "before_sensitive": {}, "after_sensitive": true`, "are deleted: " + group + "."},
+		"it was sensitive":       {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {"retention_in_days": 30}, "before_sensitive": true, "after_sensitive": false`, "are deleted: " + group + "."},
+		"nothing is known yet":   {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after_unknown": true`, group + " (365 days now, and the plan does not know the new number)."},
 		"replaced":               {"worker", `"actions": ["delete", "create"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 7}`, deleted + group + "."},
 		"destroyed":              {"worker", `"actions": ["delete"], "before": {"retention_in_days": 30}, "after": null`, deleted + group + "."},
 		"down, in a custom one":  {"news", `"actions": ["update"], "before": {"retention_in_days": 14}, "after": {"retention_in_days": 7}`, "`module.news.aws_cloudwatch_log_group.this` (from 14 days to 7 days)."},
@@ -183,7 +186,7 @@ func TestPlanSummaryWarnsWhenLogsAreDeleted(t *testing.T) {
 				t.Errorf("the warning about a custom module's resources: want %v:\n%s", custom, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2")
-			if name == "sensitive" {
+			if strings.Contains(name, "sensitive") {
 				mustNotContain(t, "summary", out, "365", "30 days")
 			}
 		})
