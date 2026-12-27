@@ -20,14 +20,15 @@ var streamWriters = []string{
 }
 
 func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
-	skipDirs := map[string]bool{".git": true, "testdata": true, "docs": true}
+	// In .claude/worktrees there are other copies of the repository.
+	skipDirs := map[string]bool{".git": true, "testdata": true, "docs": true, filepath.Join(".claude", "worktrees"): true}
 
 	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if skipDirs[d.Name()] {
+			if skipDirs[d.Name()] || skipDirs[p] {
 				return filepath.SkipDir
 			}
 			return nil
