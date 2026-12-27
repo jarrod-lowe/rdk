@@ -14,7 +14,7 @@ import (
 
 const (
 	pipelineConfig = "kind: config\nname: acme\n"
-	pipelineDev    = "kind: environment\nname: dev\ndescription: Development\ntype: development\naccount: workloads-dev\n"
+	pipelineDev    = "kind: environment\nname: dev\ndescription: Development\ntype: dev\naccount: workloads-dev\n"
 )
 
 func TestWorkflowIsOnTheAllowListWithItsDoorAndHistory(t *testing.T) {

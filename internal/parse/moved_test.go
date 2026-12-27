@@ -83,7 +83,7 @@ func TestConfigFieldsThatMovedSayWhereTheyWent(t *testing.T) {
 }
 
 func TestEnvironmentFieldsThatMovedSayWhereTheyWent(t *testing.T) {
-	env := "kind: environment\nname: prod\ndescription: Production\ntype: production\naccount: workloads-prod\nregion: us-east-1\nreviewers: [alice]\n"
+	env := "kind: environment\nname: prod\ndescription: Production\ntype: prod\naccount: workloads-prod\nregion: us-east-1\nreviewers: [alice]\n"
 	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "prod.yaml": env}), "rdk")
 	codes, text := movedErrors(err)
 	if len(codes) != 2 || codes[0] != diag.CodeFieldMoved || codes[1] != diag.CodeFieldMoved {
@@ -100,7 +100,7 @@ func TestEnvironmentFieldsThatMovedSayWhereTheyWent(t *testing.T) {
 // the number moved to aws.accounts and account now names it.
 func TestAnAccountNumberInAnEnvironmentIsMoved(t *testing.T) {
 	for name, account := range map[string]string{"quoted": `"123456789012"`, "unquoted": "123456789012", "octal looking": "012345670123", "short number": "12345"} {
-		env := "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: " + account + "\n"
+		env := "kind: environment\nname: dev\ndescription: Dev\ntype: dev\naccount: " + account + "\n"
 		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "dev.yaml": env}), "rdk")
 		codes, text := movedErrors(err)
 		if len(codes) != 1 || codes[0] != diag.CodeFieldMoved {
@@ -120,7 +120,7 @@ func TestAnAccountNumberInAnEnvironmentIsMoved(t *testing.T) {
 }
 
 func TestAnEnvironmentTakesAnAccountName(t *testing.T) {
-	env := "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\n"
+	env := "kind: environment\nname: dev\ndescription: Dev\ntype: dev\naccount: workloads-dev\n"
 	defs, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "dev.yaml": env}), "rdk")
 	if err != nil {
 		t.Fatal(err)
@@ -144,8 +144,8 @@ func TestAnEnvironmentTakesAnAccountName(t *testing.T) {
 // of several definition files is reported in the one run, not one file per run.
 func TestMovedFieldsInEveryFileAreReportedTogether(t *testing.T) {
 	cfg := "kind: config\nname: demo\nstate: { prefix: my-state }\n"
-	dev := "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\nregion: ap-southeast-2\n"
-	prod := "kind: environment\nname: prod\ndescription: Prod\ntype: production\naccount: workloads-prod\nregion: us-east-1\n"
+	dev := "kind: environment\nname: dev\ndescription: Dev\ntype: dev\naccount: workloads-dev\nregion: ap-southeast-2\n"
+	prod := "kind: environment\nname: prod\ndescription: Prod\ntype: prod\naccount: workloads-prod\nregion: us-east-1\n"
 	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": cfg, "dev.yaml": dev, "prod.yaml": prod}), "rdk")
 	codes, text := movedErrors(err)
 	if len(codes) != 3 {
@@ -186,7 +186,7 @@ func TestMovedFieldsInEveryFileAreReportedTogether(t *testing.T) {
 // Any other error still stops at the first file, as before, and is reported
 // alone.
 func TestAnotherErrorStillStopsAtTheFirstFile(t *testing.T) {
-	dev := "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\nregion: ap-southeast-2\n"
+	dev := "kind: environment\nname: dev\ndescription: Dev\ntype: dev\naccount: workloads-dev\nregion: ap-southeast-2\n"
 	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "a.yaml": "kind: nope\n", "dev.yaml": dev}), "rdk")
 	codes, _ := movedErrors(err)
 	if len(codes) != 1 || codes[0] != diag.CodeUnknownKind {

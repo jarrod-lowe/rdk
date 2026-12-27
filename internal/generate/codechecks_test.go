@@ -41,7 +41,7 @@ func TestCodeChecksAreTheUnionOfWhatTheKindsAskFor(t *testing.T) {
 func TestCodeChecksAreInTheGeneratedListAndTheReadme(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")

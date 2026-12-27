@@ -15,7 +15,7 @@ and each environment's region and reviewers, in its own file under
 
 ### dev
 
-- Type: development
+- Type: dev
 - Account name: `workloads-dev`
 - Description: Development
 
@@ -116,6 +116,10 @@ scoping), the skipped plans for forks and Dependabot, and the state bucket's
 policy.
 
 ## Physical names
+
+The project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses
+to change it, or an environment's account, region or state prefix, after the first apply. If
+nothing is deployed yet, run `rdk apply --allow-renames`.
 
 ### jobs
 

@@ -521,8 +521,8 @@ channels**, none of which change what resources exist:
   `wl1-prod` can share variant branding without repetition. Minimal proposal:
   **type + labels/values**; the exact shape is the open sub-decision (was Q2).
   **Partly resolved (2026-12-22):** environments are declared as
-  `kind: environment` definitions with a closed type (`development`, `stage`,
-  `production`); labels and per-environment values wait for flags and
+  `kind: environment` definitions with a closed type (`dev`, `stage`,
+  `prod`: DD-28); labels and per-environment values wait for flags and
   selectors, which need them.
 
 ## DD-10 — Pipeline escape hatch: generated pipeline calls user-owned hooks
@@ -1748,6 +1748,98 @@ project is not affected, and a new one is only if the API has the condition too.
 
 ---
 
+## DD-27 — Refusing to leave everything behind
+
+**Decision (the user's, 2026-12-27): names stay `<project>-<environment>-<resource>`.** There is no naming scheme to
+choose. The project's name can hold a company or a team, as in `acme-shop`.
+
+**Decision — `rdk apply` refuses a change that would leave behind everything that is deployed**, before it writes
+anything, unless it is given `--allow-renames`. Until now it renamed everything, and said nothing. The pipeline then
+stopped, as the roles had new names too, but its message told an administrator to bootstrap, which opened the way. That
+message now says when not to.
+
+- **What it notices.** The project's name (`project-renamed`), which is in every name and in the state's path; and an
+  environment's account number, region or state prefix (`environment-moved`), which name the state's bucket. In both
+  cases Terraform would start with an empty state.
+- **What it compares with** is the JSON that the last apply wrote for each deployment, in `rdk-managed/deployments/`.
+  Both causes are there, in v0.1.0's files too. It is read only to refuse, never to decide what to generate (rule 13).
+- **One flag for both**, as the question is the same: is anything deployed? rdk calls no AWS, so it has to ask.
+- **It is apart from `--allow-older`**, which is checked first. Neither implies the other.
+- **A file that cannot be read is a warning**, not an error, since a merge conflict there is ordinary and the next apply
+  repairs it.
+
+**What it does not notice.**
+
+- A renamed environment or resource. That is the same as removing one and adding another, which is ordinary. If the
+  project is renamed at the same time, that is still refused.
+- Anything about a deployment whose file was removed.
+- A change made while the last output is missing: deleted, or lost by an apply that was killed between its two renames.
+
+---
+
+## DD-28 — The types of environment are `dev`, `stage` and `prod`
+
+**Decision (the user's, 2026-12-27).** They were `development`, `stage` and `production`. Policies will have them as keys,
+so they should be short, and like the names in resources. A type is still not a name: `prod-eu` and `prod-us` both have
+`type: prod`.
+
+- **The old names are unknown types now**, like any other word, and nothing helps a project to change: none exists yet
+  outside rdk's own tests.
+- **Nothing deployed changes.** The type is in no name, tag, role or state path, so no bootstrap is needed.
+- **A type that is not known never passes for one without approval.** The pipeline's check of the reviewers, and `github.sh`,
+  took any type but `production` for one. Now they stop.
+
+---
+
+## DD-29 — Code checks, and GitHub's own security features
+
+**Decision (the user's, 2026-12-27).** Code that is badly formatted, failing or vulnerable, and secrets, cannot be merged
+or deployed. A repository runs only the checks that suit what is in it, so each kind says which it wants. rdk's own
+repository runs the same ones. The regular checks for security are GitHub's own wherever those do the job.
+
+- **A kind asks with `CodeChecks()`.** `config` asks for `secrets` and `markdown`; `environment`, which brings the pipeline
+  and `hooks/`, for `workflows` and `shell`; `lambda` for `go-test`, `go-lint` and `go-vuln`; `terraform` for `terraform`.
+  `s3-bucket` brings no code to check. `rdk apply` writes the list to `rdk-managed/pipeline/checks.json`.
+- **A project's own check is the hook `hooks/check`** (DD-10), and runs beside them.
+- **They run at the same time**, each in a job of its own, for speed. `code-checks.sh` runs the same ones at the same time
+  on a laptop. The plans do not wait for them. `rdk-checks` (DD-26) and both applies do.
+- **A check that cannot run has failed.** So has a job that was cancelled, or skipped while the list has something in it.
+- **The tools have exact versions, and hashes in `tools.txt`** for Linux and macOS on both processors. Nothing from a
+  download with another hash is run. govulncheck is built by Go, whose checksum database vouches for it, and with the Go
+  version of the project, as what it says of the standard library depends on that. One on the `PATH` is never used.
+- **What rdk generates is checked by rdk**, so `rdk-managed/` is left out, but not of `secrets`, `go-test` and `go-vuln`.
+- **A project's own configuration of a tool wins**, under the tool's usual name. The output says which is in use.
+- **A vulnerability that the code can reach stops merges and deployments**, though nothing in the code has changed. One
+  that has no fix can be accepted in `.govulncheck-accept`, with a reason and a last day, after which it stops them again.
+
+**What GitHub does.** `security.sh`, which `github.sh` runs last, switches on Dependabot's alerts and security updates,
+and, for a public repository, secret scanning, push protection, CodeQL and private reports. It shows the list and asks.
+
+- **It states every setting that we rely on**, also those that GitHub has on by default (the user's rule: what the set-up
+  does not define has not been set).
+- **It buys nothing.** On a private repository, what is not free is named as not available, and does not fail the script.
+- **`.github/dependabot.yml` is seeded once**, for Go only. Dependabot must not change what rdk generates: the versions of
+  actions, Terraform and the provider come with rdk's releases, and rdk's own Dependabot watches them.
+- **What GitHub's features do not see is Go's standard library**, so `rdk-security.yml` runs `go-vuln` each week. It is a
+  file of its own, as GitHub switches off a workflow with a schedule in a public repository that is idle for 60 days.
+
+**Dependabot's pull requests and the plan** (from the user's meal-planner). A run that Dependabot starts has no AWS
+credentials, so no plan. It passes only if nothing but `go.mod` and `go.sum` changes. For anything else, a person pushes a
+commit to the branch, which can be empty; the run is then theirs, and has a plan.
+
+**Left out:** checkov (mostly noise here), merging Dependabot's pull requests by themselves (a merge deploys), an
+allowed list of actions, OpenSSF Scorecard.
+
+**Residual risk / still open.**
+
+- A project without a `lambda` has no Go checks, even if it has Go. `hooks/check` can run them:
+  `rdk-managed/pipeline/code-checks.sh go-test go-lint go-vuln`.
+- An update of `go.mod` changes the code of functions, and Dependabot's has no plan to show it. The checks have to pass.
+- Someone who can push a branch can change what the checks do there, as with `rdk-checks` (DD-26).
+- The versions in `tools.txt` are raised by hand. A golangci-lint built with an older Go may refuse a newer project.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1778,5 +1870,7 @@ project is not affected, and a new one is only if the API has the condition too.
 | — Escalation through created roles (new) | DD-22: an IAM path from the naming policy and a permissions boundary on every role; residual: taking over buckets whose tags do not count, account-wide reads |
 | — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand numbers and publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
+| — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
+| — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

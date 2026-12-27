@@ -17,7 +17,7 @@ func (a *app) applyCmd() *cobra.Command {
 	// every command shares, so they don't belong on app.
 	var breakLock string
 	var withLock string
-	var allowOlder bool
+	var allowOlder, allowRenames bool
 	// Captured from UseLock/BreakLock below so each notice can ride with
 	// whatever apply.Run produces — a result on success, an error on failure
 	// — rather than being announced separately before rdk knows either.
@@ -154,9 +154,10 @@ func (a *app) applyCmd() *cobra.Command {
 				brokeLock = true
 			}
 			res, err := apply.RunWith(store, apply.Options{
-				Version:    a.rdkVersion(),
-				AllowOlder: allowOlder,
-				Origin:     func() (string, bool) { return gitremote.OriginURL(wd) },
+				Version:      a.rdkVersion(),
+				AllowOlder:   allowOlder,
+				AllowRenames: allowRenames,
+				Origin:       func() (string, bool) { return gitremote.OriginURL(wd) },
 			})
 			if err != nil {
 				if brokeLock {
@@ -207,6 +208,7 @@ func (a *app) applyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&breakLock, "break-lock", "", "remove a stranded lock with this id before applying")
 	cmd.Flags().StringVar(&withLock, "with-lock", "", "run this apply under an existing held lock with this id, without acquiring or releasing it")
 	cmd.Flags().BoolVar(&allowOlder, "allow-older", false, "replace files that a newer rdk made")
+	cmd.Flags().BoolVar(&allowRenames, "allow-renames", false, "change the project's name, or an environment's account, region or state prefix, and leave behind what is deployed")
 	return cmd
 }
 

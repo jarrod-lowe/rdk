@@ -328,7 +328,7 @@ In each region of the account's environments, the account stack named by
 
 One roles stack for each environment:
 
-- `prod` (production)
+- `prod` (prod)
   - stack: `acme-prod-rdk-bootstrap`
   - plan role: `acme-prod-rdk-plan`
   - apply role: `acme-prod-rdk-apply`

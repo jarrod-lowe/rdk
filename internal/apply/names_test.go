@@ -50,7 +50,7 @@ func codes(ds []diag.Diagnostic) []string {
 func TestNameTableForLambdaAndBucketInTwoEnvironments(t *testing.T) {
 	defs := defsOf(t, map[string]string{
 		"rdk/photos.yaml": photosYAML, "rdk/thumbnailer.yaml": lambdaYAML,
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "production", "workloads-prod"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "prod", "workloads-prod"),
 	})
 	tb, ds := NameTable(defs, naming.Default{})
 	if len(ds) != 0 {
@@ -96,8 +96,8 @@ func TestBucketTooLongInOneEnvironmentOnly(t *testing.T) {
 	long := strings.Repeat("x", 40)
 	defs := defsOf(t, map[string]string{
 		"rdk/b.yaml":       globalBucketYAML(long),
-		"rdk/dev.yaml":     envYAML("dev", "development", "workloads-dev"),
-		"rdk/sandbox.yaml": envYAML("sandbox", "development", "workloads-dev"),
+		"rdk/dev.yaml":     envYAML("dev", "dev", "workloads-dev"),
+		"rdk/sandbox.yaml": envYAML("sandbox", "dev", "workloads-dev"),
 	})
 	tb, ds := NameTable(defs, naming.Default{})
 	if len(ds) != 1 || ds[0].Code != diag.CodeNameNotPossible {
@@ -181,7 +181,7 @@ func constName(s string) func(naming.NameRequest) (string, error) {
 func twoBucketsOneEnv(t *testing.T) []parse.Definition {
 	return defsOf(t, map[string]string{
 		"rdk/photos.yaml": photosYAML, "rdk/docs.yaml": bucketYAMLNamed("docs"),
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 	})
 }
 
@@ -206,7 +206,7 @@ func TestDefaultPolicyDashCollisionAcrossEnvironmentsIsReported(t *testing.T) {
 	// dev-eu + bucket photos.
 	defs := defsOf(t, map[string]string{
 		"rdk/eu-photos.yaml": globalBucketYAML("eu-photos"), "rdk/photos.yaml": globalBucketYAML("photos"),
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"), "rdk/dev-eu.yaml": envYAML("dev-eu", "development", "workloads-dev"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"), "rdk/dev-eu.yaml": envYAML("dev-eu", "dev", "workloads-dev"),
 	})
 	_, ds := NameTable(defs, naming.Default{})
 	if got := codes(ds); len(got) != 1 || got[0] != diag.CodeNameClash {
@@ -221,7 +221,7 @@ func TestDefaultPolicyDashCollisionAcrossEnvironmentsIsReported(t *testing.T) {
 
 func TestEqualNamesFromOneResourceInOneEnvironmentAreInternal(t *testing.T) {
 	defs := defsOf(t, map[string]string{
-		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 	})
 	// Equal names in one tracked namespace for the function and its role: a
 	// kind that asked twice in one namespace without qualifiers.
@@ -275,7 +275,7 @@ func TestAPolicyErrorIsNameNotPossible(t *testing.T) {
 }
 
 func TestNamingDiagnosticsAreSortedWhateverTheDefinitionOrder(t *testing.T) {
-	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")}
+	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")}
 	for _, n := range []string{"echo", "alpha", "delta", "bravo", "charlie"} {
 		files["rdk/"+n+".yaml"] = bucketYAMLNamed(n)
 	}
@@ -336,7 +336,7 @@ func TestAKindListingOneInputTwiceIsInternal(t *testing.T) {
 func TestRunWithTwoEnvironmentsSucceeds(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/photos.yaml": photosYAML,
-		"rdk/dev.yaml":    envYAML("dev", "development", "workloads-dev"), "rdk/stage.yaml": envYAML("stage", "stage", "workloads-dev"),
+		"rdk/dev.yaml":    envYAML("dev", "dev", "workloads-dev"), "rdk/stage.yaml": envYAML("stage", "stage", "workloads-dev"),
 	})
 	if _, err := Run(m, "v"); err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestRunWithTwoEnvironmentsSucceeds(t *testing.T) {
 func TestRunReportsNamingErrorsAndPublishesNothing(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/b.yaml":   bucketYAMLNamed(strings.Repeat("x", 45)),
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 	})
 	_, err := Run(m, "v")
 	wantCodes(t, err, diag.CodeNameNotPossible)
@@ -360,7 +360,7 @@ func TestRunReportsNamingAndConnectionErrorsTogether(t *testing.T) {
 	m := repoOf(t, map[string]string{
 		"rdk/b.yaml":           bucketYAMLNamed(strings.Repeat("x", 45)),
 		"rdk/thumbnailer.yaml": lambdaWith("connections:\n  nowhere: [{}]\n"),
-		"rdk/dev.yaml":         envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml":         envYAML("dev", "dev", "workloads-dev"),
 	})
 	_, err := Run(m, "v")
 	// Sorted as one set, by file: b.yaml, then thumbnailer.yaml.
@@ -376,7 +376,7 @@ func TestRunReportsNamingAndConnectionErrorsTogether(t *testing.T) {
 func TestRunAnUnnameableTargetAddsNoSizeDiagnostic(t *testing.T) {
 	long := strings.Repeat("x", 45)
 	files := map[string]string{
-		"rdk/dev.yaml":          envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml":          envYAML("dev", "dev", "workloads-dev"),
 		"rdk/" + long + ".yaml": bucketYAMLNamed(long),
 		"rdk/b01.yaml":          bucketYAMLNamed("b01"),
 	}
@@ -391,7 +391,7 @@ func TestRunAnUnnameableTargetAddsNoSizeDiagnostic(t *testing.T) {
 func TestRunNamingFailureElsewhereDoesNotHideASizeError(t *testing.T) {
 	long := strings.Repeat("x", 45)
 	files := map[string]string{
-		"rdk/dev.yaml":          envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml":          envYAML("dev", "dev", "workloads-dev"),
 		"rdk/" + long + ".yaml": bucketYAMLNamed(long), // not connected
 	}
 	conns := "connections:\n"
@@ -432,7 +432,7 @@ func TestRunWithoutEnvironmentsWarnsOnceNotAboutSizes(t *testing.T) {
 // The same connections with every name possible do exceed the quota, so the
 // test above holds something back.
 func TestRunSizeCheckStillRunsWhenNamingSucceeds(t *testing.T) {
-	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")}
+	files := map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")}
 	conns := "connections:\n"
 	for i := 1; i < 60; i++ {
 		b := fmt.Sprintf("b%02d", i)
@@ -448,7 +448,7 @@ func TestRunSizeCheckStillRunsWhenNamingSucceeds(t *testing.T) {
 // execution role, log group), not alphabetically by module input.
 func TestNameTableKeepsTheKindsOrder(t *testing.T) {
 	defs := defsOf(t, map[string]string{
-		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 	})
 	tb, ds := NameTable(defs, naming.Default{})
 	if len(ds) != 0 {
@@ -468,7 +468,7 @@ func TestNameTableKeepsTheKindsOrder(t *testing.T) {
 func TestNamesHoldNoAccountNumberOrRegion(t *testing.T) {
 	defs := defsOf(t, map[string]string{
 		"rdk/photos.yaml": photosYAML, "rdk/docs.yaml": globalBucketYAML("docs"),
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 	})
 	tb, ds := NameTable(defs, naming.Default{})
 	if len(ds) != 0 {
@@ -604,7 +604,7 @@ func TestBucketNameLengthLimits(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			table := func(n int) (naming.Table, []diag.Diagnostic) {
 				return NameTable(defsOf(t, map[string]string{
-					"rdk/b.yaml": c.yaml(strings.Repeat("x", n)), "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+					"rdk/b.yaml": c.yaml(strings.Repeat("x", n)), "rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 				}), naming.Default{})
 			}
 			fits := c.limit - prefix
@@ -642,7 +642,7 @@ func TestThePolicyIsNotToldOfTheSuffix(t *testing.T) {
 		asked = append(asked, r)
 		return "demo-dev-any-name", nil
 	}}
-	tb, ds := NameTable(defsOf(t, map[string]string{"rdk/photos.yaml": photosYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")}), p)
+	tb, ds := NameTable(defsOf(t, map[string]string{"rdk/photos.yaml": photosYAML, "rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")}), p)
 	if len(ds) != 0 || len(asked) != 1 {
 		t.Fatalf("diagnostics %+v, requests %+v", ds, asked)
 	}
@@ -777,7 +777,7 @@ func TestABucketNamedLikeTheStateBucketIsAClash(t *testing.T) {
 func TestANameThePermissionsDoNotCoverIsRefused(t *testing.T) {
 	defs := defsOf(t, map[string]string{
 		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/photos.yaml": photosYAML, "rdk/docs.yaml": globalBucketYAML("docs"),
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
 	})
 	p := fakePolicy{name: func(r naming.NameRequest) (string, error) {
 		if r.Shape.Style == naming.Path {

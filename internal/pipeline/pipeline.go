@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -221,12 +222,12 @@ func environmentsDoc(spec Spec) (document, error) {
 	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions}
 	for _, e := range envs {
 		switch e.Type {
-		case "development", "stage":
+		case naming.TypeDev, naming.TypeStage:
 			doc.FirstWave = append(doc.FirstWave, e.Name)
-		case "production":
+		case naming.TypeProd:
 			doc.Production = append(doc.Production, e.Name)
 		default:
-			return document{}, fmt.Errorf("pipeline: environment %q has type %q, which is not development, stage or production", e.Name, e.Type)
+			return document{}, fmt.Errorf("pipeline: environment %q has type %q, which is not dev, stage or prod", e.Name, e.Type)
 		}
 		doc.All = append(doc.All, e.Name)
 		doc.Environments = append(doc.Environments, environmentJSON{

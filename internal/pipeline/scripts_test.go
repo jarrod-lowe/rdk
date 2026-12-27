@@ -167,6 +167,17 @@ func (s *sandbox) write(rel, content string) string {
 	return p
 }
 
+// replaceInEnvironments changes environments.json.
+func (s *sandbox) replaceInEnvironments(old, now string) {
+	s.t.Helper()
+	const p = "rdk-managed/pipeline/environments.json"
+	text := s.file(filepath.Join(s.repo, p))
+	if !strings.Contains(text, old) {
+		s.t.Fatalf("environments.json has no %s", old)
+	}
+	s.write(p, strings.ReplaceAll(text, old, now))
+}
+
 // run runs a pipeline script and returns its exit code and combined output.
 func (s *sandbox) run(script string, args ...string) (int, string) {
 	s.t.Helper()
@@ -223,12 +234,12 @@ func TestMatricesAndEnvironmentOutputs(t *testing.T) {
 		t.Fatalf("environment.sh: %d\n%s", code, out)
 	}
 	mustContain(t, "outputs", s.file(filepath.Join(s.tmp, "output")),
-		"type=production", "account=222222222222", "region=us-east-1",
+		"type=prod", "account=222222222222", "region=us-east-1",
 		"plan_role_arn=arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
 		"apply_role_arn=arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
 		"state_key=acme/prod/terraform.tfstate")
 	mustContain(t, "RDK_ variables", s.file(filepath.Join(s.tmp, "env")),
-		"RDK_ENVIRONMENT=prod", "RDK_ENVIRONMENT_TYPE=production", "RDK_ACCOUNT=222222222222", "RDK_REGION=us-east-1")
+		"RDK_ENVIRONMENT=prod", "RDK_ENVIRONMENT_TYPE=prod", "RDK_ACCOUNT=222222222222", "RDK_REGION=us-east-1")
 
 	code, out := s.run("environment.sh", "qa")
 	if code == 0 {
@@ -243,7 +254,7 @@ func TestAssumeFailureMessage(t *testing.T) {
 	if code == 0 {
 		t.Error("assume-failed.sh succeeded")
 	}
-	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/workloads-prod/README.md")
+	mustContain(t, "message", out, "environment `prod` (account 222222222222) is not bootstrapped, or its roles trust another repository, or this repository's OIDC subject is not the immutable form (a repository created before GitHub made it the default must opt in): see rdk-managed/bootstrap/workloads-prod/README.md. If it was deployed before, and the project's name or the account has changed since, do not bootstrap: undo that change")
 }
 
 func TestHooks(t *testing.T) {
@@ -751,6 +762,7 @@ func TestReviewerCheck(t *testing.T) {
 	const selfReviewOn = `{"name": "prod", "protection_rules": [{"type": "required_reviewers", "prevent_self_review": true}]}`
 	cases := []struct {
 		name, env, response, err string
+		typ                      string // in place of what environments.json says
 		spec                     func(*depDoc)
 		ok                       bool
 		want                     []string
@@ -767,6 +779,7 @@ func TestReviewerCheck(t *testing.T) {
 		{name: "API failure", env: "prod", err: "gh: Resource not accessible by integration (HTTP 403)", ghCalled: true,
 			want: []string{"could not read production environment prod from GitHub", "Resource not accessible"}},
 		{name: "not production", env: "dev", response: noRules, ok: true},
+		{name: "an old name for the type", env: "prod", response: withRule, typ: "production", want: []string{"the type production, which this pipeline does not know"}},
 		{name: "no reviewers listed never fails", env: "prod", response: noRules, ok: true,
 			spec: func(d *depDoc) { e := d.Environments["prod"]; e.Reviewers = []string{}; d.Environments["prod"] = e },
 			want: []string{"lists no reviewers"}},
@@ -776,6 +789,9 @@ func TestReviewerCheck(t *testing.T) {
 			s := newSandbox(t, sample())
 			if c.spec != nil {
 				s.changeDeployment(c.spec)
+			}
+			if c.typ != "" {
+				s.replaceInEnvironments(`"type": "prod"`, `"type": "`+c.typ+`"`)
 			}
 			s.set("GITHUB_REPOSITORY=Acme-Org/acme", "FAKE_ENV_ERR="+c.err, "FAKE_ENV_RESPONSE="+s.write("env.json", c.response))
 			code, out := s.run("check-reviewers.sh", c.env)

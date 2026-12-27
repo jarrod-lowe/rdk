@@ -31,7 +31,7 @@ No environment is defined. Add one as ` + "`rdk/<name>.yaml`" + `, for example:
 kind: environment
 name: dev
 description: Development
-type: development
+type: dev
 account: workloads-dev
 ` + "```" + `
 
@@ -137,7 +137,7 @@ func readmeFor(t *testing.T, defs []parse.Definition, table naming.Table) string
 func TestReadmeListsEnvironmentsSortedByName(t *testing.T) {
 	stage := envDef("stage", "stage")
 	stage.Attrs["description"] = "Pre-production"
-	got := readmeFor(t, namedDefs(stage, envDef("dev", "development")), tableFor("dev", "stage"))
+	got := readmeFor(t, namedDefs(stage, envDef("dev", "dev")), tableFor("dev", "stage"))
 	want := `
 ## Environments
 
@@ -147,7 +147,7 @@ and each environment's region and reviewers, in its own file under
 
 ### dev
 
-- Type: development
+- Type: dev
 - Account name: ` + "`workloads-dev`" + `
 - Description: dev
 
@@ -162,6 +162,10 @@ and each environment's region and reviewers, in its own file under
 ` + "`{account}`" + ` stands for the deployment's account number, and ` + "`{region}`" + ` for its region. Terraform fills them in when it runs, so these names hold neither.
 
 A bucket name ending ` + "`-{account}-{region}-an`" + ` is reserved by S3 for that account and region: no other account can ever take it. It is the default; ` + "`account_local: false`" + ` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
+
+The project's name is in all of them, and AWS cannot rename anything. So ` + "`rdk apply`" + ` refuses
+to change it, or an environment's account, region or state prefix, after the first apply. If
+nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
 
 ### photos
 
@@ -560,13 +564,13 @@ terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 func TestReadmeOneEnvironmentWithNoNamedResource(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
 	got := withoutDeployments(t, readmeFor(t, defs, table))
 	// Only rdk's own names: no resource section but rdk's.
-	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "## Physical names\n\n### rdk\n") || strings.Count(got, "\n### ") > 4 {
+	if !strings.Contains(got, "### dev\n") || !strings.Contains(got, "--allow-renames`.\n\n### rdk\n") || strings.Count(got, "\n### ") > 4 {
 		t.Errorf("README:\n%s", got)
 	}
 	if !strings.Contains(got, "terraform workspace select -or-create \"$env\"") || strings.Contains(got, "No environment is defined") {
@@ -616,7 +620,7 @@ func TestSettingTextRendersMapsAndListsDeterministically(t *testing.T) {
 // writes: characters that would start emphasis, code, links or HTML are
 // escaped, and it still reads as plain text.
 func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
-	dev := envDef("dev", "development")
+	dev := envDef("dev", "dev")
 	dev.Attrs["description"] = "Uses *bold*, `code`, <b> and [a](b) with_underscores\\"
 	got := readmeFor(t, namedDefs(dev), tableFor("dev"))
 	want := "- Description: Uses \\*bold\\*, \\`code\\`, \\<b\\> and \\[a\\](b) with\\_underscores\\\\\n"
@@ -628,7 +632,7 @@ func TestReadmeEscapesTheEnvironmentDescription(t *testing.T) {
 func TestReadmeHooksSection(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
@@ -661,7 +665,7 @@ func TestReadmeHooksSection(t *testing.T) {
 func TestReadmeGitHubEnvironmentsSection(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")

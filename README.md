@@ -34,7 +34,10 @@ that the committed files are what it generates. A build from a checkout calls it
 1. In a clone of your repository on GitHub, run `rdk init`. It writes `rdk/config.yaml`,
    and a deployment file, `rdk/deployments/github.com/<owner>/<repo>.yaml`.
    Check the project's name in `rdk/config.yaml` now: it comes from the name of the
-   directory, and it goes into the name of every resource in AWS.
+   directory, and it goes into the name of every resource in AWS. It cannot be changed
+   once something is deployed. Nor can an environment's name, account or region.
+   `rdk apply` refuses such a change, except of an environment's name. If nothing is
+   deployed yet, run `rdk apply --allow-renames`.
 2. Add a file for each resource, and one for each environment. For example,
    `rdk/photos.yaml`:
 
@@ -50,7 +53,7 @@ that the committed files are what it generates. A build from a checkout calls it
    kind: environment
    name: dev
    description: Development
-   type: development
+   type: dev
    account: workloads-dev
    ```
 

@@ -103,6 +103,8 @@ type Options struct {
 	Version string
 	// AllowOlder lets it replace what a newer rdk generated.
 	AllowOlder bool
+	// AllowRenames lets it leave behind what may be deployed (checkMoves).
+	AllowRenames bool
 	// Origin returns the origin remote's URL and whether there is one, to compare
 	// the deployment files with. It is injected so a test needs no git, and nil
 	// compares nothing. The URL may hold credentials and is never printed.
@@ -194,6 +196,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all := append(append(slices.Clone(nds), cds...), dds...)
 	// Clashes that only a deployment's real account numbers and regions show.
 	all = append(all, NameClashes(defs, deps, policy)...)
+	moves := checkMoves(store, defs, deps, opts.AllowRenames)
+	all = append(all, moves...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err
@@ -230,6 +234,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	warnings = append(warnings, deployWarnings...)
 	_, moduleWarnings := connect.Split(mds)
 	warnings = append(warnings, moduleWarnings...)
+	_, moveWarnings := connect.Split(moves)
+	warnings = append(warnings, moveWarnings...)
 	_, permissionWarnings := connect.Split(pds)
 	warnings = append(warnings, permissionWarnings...)
 	if len(envNames) == 0 {

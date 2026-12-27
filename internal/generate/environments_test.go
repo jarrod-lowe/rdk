@@ -92,7 +92,7 @@ func parseJSON(t *testing.T, s string) map[string]any {
 }
 
 func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
-	for _, envs := range [][]parse.Definition{nil, {envDef("dev", "development")}} {
+	for _, envs := range [][]parse.Definition{nil, {envDef("dev", "dev")}} {
 		table := naming.Table{}
 		if len(envs) > 0 {
 			table = tableFor("dev")
@@ -120,7 +120,7 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 // Every module that creates roles, of any kind, takes the path and the boundary
 // that the naming policy chose for the environment; no other module does.
 func TestRolesGetThePolicysPathAndBoundary(t *testing.T) {
-	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("prod", "production")), tableFor("dev", "prod"))
+	files := buildFiles(t, namedDefs(envDef("dev", "dev"), envDef("prod", "prod")), tableFor("dev", "prod"))
 	for env, want := range map[string]map[string]any{
 		"dev":  {"path": "/teams/dev/", "boundary": "limits-dev"},
 		"prod": {"path": "/teams/prod/", "boundary": "limits-prod"},
@@ -246,7 +246,7 @@ func TestModuleCallsTakeTheirNamesFromTheNamesVariable(t *testing.T) {
 
 func TestOneVariablesFilePerEnvironment(t *testing.T) {
 	// "prod" has no resource that needs a name: it still gets its file.
-	defs := namedDefs(envDef("stage", "stage"), envDef("dev", "development"))
+	defs := namedDefs(envDef("stage", "stage"), envDef("dev", "dev"))
 	files := buildFiles(t, defs, tableFor("dev", "stage"))
 	var got []string
 	for p := range files {
@@ -259,7 +259,7 @@ func TestOneVariablesFilePerEnvironment(t *testing.T) {
 	}
 	dev := parseJSON(t, files["rdk-managed/terraform/environments/dev.tfvars.json"])
 	env := dev["environment"].(map[string]any)
-	if len(env) != 2 || env["name"] != "dev" || env["type"] != "development" {
+	if len(env) != 2 || env["name"] != "dev" || env["type"] != "dev" {
 		t.Errorf("environment = %v, want only name and type (account and region are the deployment's)", env)
 	}
 	names := dev["names"].(map[string]any)
@@ -275,7 +275,7 @@ func TestOneVariablesFilePerEnvironment(t *testing.T) {
 func TestAnEnvironmentWithNoNamedResourceStillGetsAFile(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
@@ -295,8 +295,8 @@ func TestNoEnvironmentsNoVariablesFiles(t *testing.T) {
 }
 
 func TestEnvironmentsDoNotDependOnDefinitionOrder(t *testing.T) {
-	a := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("stage", "stage")), tableFor("dev", "stage"))
-	b := buildFiles(t, namedDefs(envDef("stage", "stage"), envDef("dev", "development")), tableFor("stage", "dev"))
+	a := buildFiles(t, namedDefs(envDef("dev", "dev"), envDef("stage", "stage")), tableFor("dev", "stage"))
+	b := buildFiles(t, namedDefs(envDef("stage", "stage"), envDef("dev", "dev")), tableFor("stage", "dev"))
 	for p, content := range a {
 		if b[p] != content {
 			t.Errorf("%s differs with definition order", p)
@@ -317,7 +317,7 @@ func TestNameInputClashingWithAModuleInputIsInternal(t *testing.T) {
 
 func rootOf(t *testing.T) map[string]any {
 	t.Helper()
-	files := buildFiles(t, namedDefs(envDef("dev", "development")), tableFor("dev"))
+	files := buildFiles(t, namedDefs(envDef("dev", "dev")), tableFor("dev"))
 	return parseJSON(t, files["rdk-managed/terraform/main.tf.json"])
 }
 
@@ -343,7 +343,7 @@ func TestRootUsesAnEmptyS3Backend(t *testing.T) {
 // roles allow (<project>/<env>/terraform.tfstate and its .tflock); the bucket
 // and region arrive from the deployment at init.
 func TestOneDataFreeBackendFile(t *testing.T) {
-	files := buildFiles(t, namedDefs(envDef("dev", "development"), envDef("stage", "stage")), tableFor("dev", "stage"))
+	files := buildFiles(t, namedDefs(envDef("dev", "dev"), envDef("stage", "stage")), tableFor("dev", "stage"))
 	want := `key                  = "terraform.tfstate"
 workspace_key_prefix = "demo"
 use_lockfile         = true
@@ -376,7 +376,7 @@ func TestRootRefusesAWorkspaceThatIsNotTheEnvironment(t *testing.T) {
 // A Named kind with no name for an input in an environment would deploy with
 // an empty name; that is an rdk bug and generation refuses.
 func TestBuildRefusesAMissingName(t *testing.T) {
-	defs := namedDefs(envDef("dev", "development"))
+	defs := namedDefs(envDef("dev", "dev"))
 	var table naming.Table
 	rdkNames(&table, "dev")
 	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-{account}-{region}-an"})
@@ -392,7 +392,7 @@ func TestBuildRefusesAMissingName(t *testing.T) {
 // rdk's roles and stack are CloudFormation's: Terraform neither needs their
 // names nor should its variables file change when they do.
 func TestVariablesFilesDoNotCarryRdksOwnNames(t *testing.T) {
-	files := buildFiles(t, namedDefs(envDef("dev", "development")), tableFor("dev"))
+	files := buildFiles(t, namedDefs(envDef("dev", "dev")), tableFor("dev"))
 	v := parseJSON(t, files["rdk-managed/terraform/environments/dev.tfvars.json"])
 	names := v["names"].(map[string]any)
 	if _, ok := names["rdk"]; ok || len(names) != 2 {
@@ -412,7 +412,7 @@ func TestBootstrapIsWrittenOnlyForEnvironments(t *testing.T) {
 	if has(buildFiles(t, namedDefs(), naming.Table{})) {
 		t.Error("bootstrap written with no environment")
 	}
-	files := buildFiles(t, namedDefs(envDef("dev", "development")), tableFor("dev"))
+	files := buildFiles(t, namedDefs(envDef("dev", "dev")), tableFor("dev"))
 	// Named by account name, with no parameter files: the deployment's JSON
 	// holds them.
 	if !has(files) || files["rdk-managed/bootstrap/workloads-dev/bootstrap.sh"] == "" {
