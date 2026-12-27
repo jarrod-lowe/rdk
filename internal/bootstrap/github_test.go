@@ -536,6 +536,7 @@ func TestGitHubScriptHoldsNoDeploymentData(t *testing.T) {
 // An environment whose type it does not know might need reviewers, so it is not set up
 // without them.
 func TestGitHubStopsAtATypeItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	spec := ghSpec()
 	spec.Environments = slices.Clone(spec.Environments)
 	for i, e := range spec.Environments {

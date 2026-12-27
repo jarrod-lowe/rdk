@@ -19,17 +19,20 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // --- the list ---
 
 func TestEveryCheckHasOneScriptAndEveryScriptIsACheck(t *testing.T) {
+	t.Parallel()
 	if got, want := ImplementedChecks(), codecheck.All(); !slices.Equal(got, want) {
 		t.Errorf("static/scripts/checks has %v, and internal/codecheck names %v", got, want)
 	}
 }
 
 func TestChecksJSON(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	read := func() []string {
 		t.Helper()
@@ -57,6 +60,7 @@ func TestChecksJSON(t *testing.T) {
 }
 
 func TestACheckWithNoScriptIsRefused(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	spec.Checks = []codecheck.Name{"nope"}
 	set := repofs.NewFileSet()
@@ -67,6 +71,7 @@ func TestACheckWithNoScriptIsRefused(t *testing.T) {
 }
 
 func TestCodeChecksJobAndAction(t *testing.T) {
+	t.Parallel()
 	j := parseWorkflow(t).Jobs["code-checks"]
 	if j.Strategy.FailFast {
 		t.Error("the job fails fast: one check would hide the others")
@@ -133,6 +138,7 @@ func (s *sandbox) exe(rel, content string) {
 }
 
 func TestAllChecksRunAndEachHasOneLineAtTheEnd(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, map[string]string{
 		"aa": "echo aa-1; sleep 0.2; echo aa-2",
 		"bb": "echo bb-1; sleep 0.1; echo bb-2 >&2; exit 3",
@@ -162,6 +168,8 @@ func TestAllChecksRunAndEachHasOneLineAtTheEnd(t *testing.T) {
 }
 
 // Each of these waits for the other, so one after the other would never end.
+// This test and the one of an interrupt wait only for a time, so they do not run beside the
+// others, which could make them too slow.
 func TestChecksRunAtTheSameTime(t *testing.T) {
 	meet := func(me, other string) string {
 		return fmt.Sprintf("touch %s\nfor _ in $(seq 100); do [ ! -e %s ] || exit 0; sleep 0.1; done\nexit 1\n", me, other)
@@ -173,6 +181,7 @@ func TestChecksRunAtTheSameTime(t *testing.T) {
 }
 
 func TestOneCheckRunsAloneAndShowsItsOutput(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, map[string]string{"aa": "echo \"aa in $PWD\"; exit 4", "bb": "echo bb"})
 	code, out := s.run("code-checks.sh", "aa")
 	if code != 4 || !strings.Contains(out, "aa in "+s.repo) || strings.Contains(out, "bb") {
@@ -181,6 +190,7 @@ func TestOneCheckRunsAloneAndShowsItsOutput(t *testing.T) {
 }
 
 func TestSeveralChecksCanBeNamed(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, map[string]string{"aa": "", "bb": "", "cc": "exit 1"})
 	code, out := s.run("code-checks.sh", "aa", "bb")
 	if code != 0 || !strings.Contains(out, "passed  aa\npassed  bb\n") || strings.Contains(out, "cc") {
@@ -190,6 +200,7 @@ func TestSeveralChecksCanBeNamed(t *testing.T) {
 
 // What cannot run is a failure, whatever stops it.
 func TestAnythingThatCannotRunFails(t *testing.T) {
+	t.Parallel()
 	good := map[string]string{"aa": ""}
 	for name, tt := range map[string]struct {
 		checks  map[string]string
@@ -234,6 +245,7 @@ func chmod(s *sandbox, check string, mode os.FileMode) {
 }
 
 func TestAnEmptyListSaysSo(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, map[string]string{})
 	if code, out := s.run("code-checks.sh"); code != 0 || !strings.Contains(out, "no checks") {
 		t.Errorf("exit %d:\n%s", code, out)
@@ -252,6 +264,7 @@ func TestAnEmptyListSaysSo(t *testing.T) {
 func TestAnInterruptStopsTheChecksAndWhatTheyStarted(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
 			s := checksRepo(t, map[string]string{
 				"aa": "sleep 300 &\necho $! >a.child\necho $$ >a.pid\nwait\n",
 				"bb": "trap '' TERM INT HUP\necho $$ >b.pid\nwhile :; do sleep 1; done\n",
@@ -307,6 +320,7 @@ func TestAnInterruptStopsTheChecksAndWhatTheyStarted(t *testing.T) {
 
 // macOS has bash 3.2. This finds only the usual mistakes; CI has no such bash.
 func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
+	t.Parallel()
 	newer := regexp.MustCompile(`\b(mapfile|readarray|coproc)\b|\bwait -n|\b(declare|local|typeset) -[a-zA-Z]*[An]|\$\{[a-zA-Z_]+(\^|,)|&>>|\|&|;;?&|\bEPOCH|\$BASHPID|\$\{[^}]*@[QEPAKa]\}|\bsetsid\b|\btimeout \d|\breadlink -f|\brealpath\b|\bsha256sum\b|\bgrep -P|\bxargs -r|\bsed -i`)
 	// curl's options, and the one place that has shasum for macOS beside it.
 	allowed := strings.NewReplacer("--connect-timeout", "", "command -v sha256sum", "", "have=$(sha256sum <", "")
@@ -330,6 +344,7 @@ func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
 
 // rdk runs the script on itself, from where its source is, with a list of its own.
 func TestTheScriptRunsOnAnyRepositoryWithAnExplicitList(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, nil)
 	script, err := filepath.Abs("static/scripts/code-checks.sh")
 	if err != nil {
@@ -340,7 +355,7 @@ func TestTheScriptRunsOnAnyRepositoryWithAnExplicitList(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(other, "hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(other, "hooks", "check"), []byte("#!/bin/sh\necho \"mine in $PWD\"\nexit 5\n"), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(other, "hooks", "check"), []byte("#!/bin/sh\necho \"mine in $PWD\"\nexit 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	run := func(args ...string) (int, string) {
@@ -364,6 +379,7 @@ func TestTheScriptRunsOnAnyRepositoryWithAnExplicitList(t *testing.T) {
 // --- hook-check ---
 
 func TestTheProjectsOwnCheckIsAHook(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, nil)
 	if code, out := s.run("code-checks.sh", "hook-check"); code != 0 || !strings.Contains(out, "no hook hooks/check") {
 		t.Errorf("missing: exit %d:\n%s", code, out)
@@ -396,7 +412,7 @@ esac
 func goTestRepo(t *testing.T, files ...string) *sandbox {
 	t.Helper()
 	s := checksRepo(t, nil)
-	if err := os.WriteFile(filepath.Join(s.bin, "go"), []byte(fakeGoTest), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte(fakeGoTest), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
@@ -406,6 +422,7 @@ func goTestRepo(t *testing.T, files ...string) *sandbox {
 }
 
 func TestGoTestCoversEveryModule(t *testing.T) {
+	t.Parallel()
 	s := goTestRepo(t, "go.mod", "contract/go.mod", "a b/typekit/go.mod", "x/testdata/m/go.mod", "testdata/go.mod", "vendor/v/go.mod", "ignored/go.mod", "gone/go.mod")
 	s.write(".gitignore", "ignored/\n")
 	gitIn(t, s.repo, "add", "-A")
@@ -427,6 +444,7 @@ func TestGoTestCoversEveryModule(t *testing.T) {
 }
 
 func TestGoTestDoesNotPassOverAStrangeName(t *testing.T) {
+	t.Parallel()
 	s := goTestRepo(t, "a\nb/go.mod", "ok/go.mod")
 	gitIn(t, s.repo, "add", "-A")
 	if code, out := s.run("code-checks.sh", "go-test"); code == 0 || !strings.Contains(out, "a name that this cannot read") {
@@ -435,6 +453,7 @@ func TestGoTestDoesNotPassOverAStrangeName(t *testing.T) {
 }
 
 func TestGoTestWithoutAModulePassesAndSaysSo(t *testing.T) {
+	t.Parallel()
 	s := goTestRepo(t)
 	code, out := s.run("code-checks.sh", "go-test")
 	if code != 0 || !strings.Contains(out, "no go.mod is tracked by git, so there are no Go tests to run") || s.log() != "" {
@@ -443,6 +462,7 @@ func TestGoTestWithoutAModulePassesAndSaysSo(t *testing.T) {
 }
 
 func TestGoTestFailures(t *testing.T) {
+	t.Parallel()
 	s := goTestRepo(t, "a/go.mod", "b/go.mod")
 	gitIn(t, s.repo, "add", "-A")
 
@@ -470,6 +490,7 @@ func TestGoTestFailures(t *testing.T) {
 
 // go.mod is there from rdk init, before the first Lambda is.
 func TestGoTestOfAModuleWithNoPackages(t *testing.T) {
+	t.Parallel()
 	s := goTestRepo(t, "go.mod", "empty")
 	gitIn(t, s.repo, "add", "-A")
 	code, out := s.run("code-checks.sh", "go-test")
@@ -479,6 +500,7 @@ func TestGoTestOfAModuleWithNoPackages(t *testing.T) {
 }
 
 func TestGoTestNeedsGoAndGit(t *testing.T) {
+	t.Parallel()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash is not installed")
@@ -505,6 +527,7 @@ func TestGoTestNeedsGoAndGit(t *testing.T) {
 }
 
 func TestGoTestFailsOutsideARepository(t *testing.T) {
+	t.Parallel()
 	s := goTestRepo(t, "go.mod")
 	if err := os.RemoveAll(filepath.Join(s.repo, ".git")); err != nil {
 		t.Fatal(err)
@@ -517,6 +540,7 @@ func TestGoTestFailsOutsideARepository(t *testing.T) {
 
 // With the real Go: a fake cannot show that a race is found, or that no program is left.
 func TestGoTestWithTheRealGo(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the scripts are for Linux and macOS")
 	}

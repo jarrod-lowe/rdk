@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // toolRow is a line of tools.txt.
@@ -37,6 +39,7 @@ func toolTable(t *testing.T) []toolRow {
 }
 
 func TestToolTable(t *testing.T) {
+	t.Parallel()
 	platforms, versions, hashes := map[string][]string{}, map[string]string{}, map[string]string{}
 	for _, r := range toolTable(t) {
 		platforms[r.name] = append(platforms[r.name], r.platform)
@@ -96,7 +99,7 @@ func toolSandbox(t *testing.T, ext string) (*sandbox, string) {
 	if err := os.MkdirAll(filepath.Join(src, "thing-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(src, "thing-1", "thing"), []byte("#!/bin/sh\necho the real thing\n"), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(src, "thing-1", "thing"), []byte("#!/bin/sh\necho the real thing\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	served, member := filepath.Join(t.TempDir(), "served"), "thing-1/thing"
@@ -132,7 +135,7 @@ while [ "$1" != --output ]; do shift; done
 cp "$FAKE_ARCHIVE" "$2"
 `,
 	} {
-		if err := os.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		if err := testkit.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -151,6 +154,7 @@ func (s *sandbox) installTool(args ...string) (path, said string, err error) {
 }
 
 func TestInstallToolUnpacksEverySortOfDownload(t *testing.T) {
+	t.Parallel()
 	for _, ext := range []string{".tar.gz", ".tar.xz", ".zip", ""} {
 		t.Run("thing"+ext, func(t *testing.T) {
 			s, sum := toolSandbox(t, ext)
@@ -176,6 +180,7 @@ func TestInstallToolUnpacksEverySortOfDownload(t *testing.T) {
 
 // What came from somewhere else is not unpacked, and so not run.
 func TestInstallToolRefuses(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		prepare func(s *sandbox)
 		args    []string
@@ -211,6 +216,7 @@ func TestInstallToolRefuses(t *testing.T) {
 
 // macOS has no sha256sum, and names its processor in another way.
 func TestInstallToolOnAMac(t *testing.T) {
+	t.Parallel()
 	s, sum := toolSandbox(t, ".tar.gz")
 	real, err := exec.LookPath("sha256sum")
 	if err != nil {
@@ -230,7 +236,7 @@ func TestInstallToolOnAMac(t *testing.T) {
 		}
 	}
 	shasum := "#!/bin/sh\n[ \"$1 $2\" = '-a 256' ] || exit 9\nexec " + real + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "shasum"), []byte(shasum), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(bin, "shasum"), []byte(shasum), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
@@ -248,6 +254,7 @@ func TestInstallToolOnAMac(t *testing.T) {
 
 // Two checks can want the same tool, and neither may see half of it.
 func TestInstallToolManyAtOnce(t *testing.T) {
+	t.Parallel()
 	s, _ := toolSandbox(t, ".tar.gz")
 	var wg sync.WaitGroup
 	for range 12 {

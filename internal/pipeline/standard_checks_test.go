@@ -11,6 +11,7 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // The logic of the standard checks, with fake tools: what each looks at, whose settings
@@ -35,11 +36,11 @@ func fakeChecks(t *testing.T, files map[string]string) *sandbox {
 	gitIn(t, s.repo, "add", "-A")
 	gitIn(t, s.repo, "commit", "-qm", "x")
 	for _, r := range toolTable(t) {
-		if err := os.WriteFile(filepath.Join(s.bin, r.name), []byte(fakeTool), 0o755); err != nil {
+		if err := testkit.WriteFile(filepath.Join(s.bin, r.name), []byte(fakeTool), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(s.bin, "go"), []byte(fakeGoList), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte(fakeGoList), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.exe("rdk-managed/pipeline/install-tool.sh", "#!/bin/sh\n[ \"$FAKE_FAILS\" != install ] || { echo 'no download' >&2; exit 1; }\necho "+s.bin+"/$1\n")
@@ -74,6 +75,7 @@ var everySort = map[string]string{
 var downloadedChecks = []codecheck.Name{codecheck.GoLint, codecheck.Markdown, codecheck.Secrets, codecheck.Shell, codecheck.Terraform, codecheck.Workflows}
 
 func TestACheckWhoseToolCannotRunFails(t *testing.T) {
+	t.Parallel()
 	for _, c := range downloadedChecks {
 		s := fakeChecks(t, everySort)
 		if code, out := s.run("code-checks.sh", string(c)); code != 0 {
@@ -89,6 +91,7 @@ func TestACheckWhoseToolCannotRunFails(t *testing.T) {
 // Whichever tool of a check it is that finds something, the check fails, and ends with how
 // to go on. A crash looks the same.
 func TestEveryToolOfACheckCounts(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		check codecheck.Name
 		tool  string
@@ -119,6 +122,7 @@ func TestEveryToolOfACheckCounts(t *testing.T) {
 }
 
 func TestChecksPassWhenThereIsNothingToLookAt(t *testing.T) {
+	t.Parallel()
 	for check, says := range map[codecheck.Name]string{
 		codecheck.GoLint: "no go.mod is tracked", codecheck.GoVuln: "no go.mod is tracked",
 		codecheck.Markdown: "git tracks no Markdown files", codecheck.Shell: "git tracks no shell scripts",
@@ -137,6 +141,7 @@ func TestChecksPassWhenThereIsNothingToLookAt(t *testing.T) {
 }
 
 func TestChecksFailOutsideARepository(t *testing.T) {
+	t.Parallel()
 	for _, c := range []codecheck.Name{codecheck.GoLint, codecheck.GoVuln, codecheck.Markdown, codecheck.Secrets, codecheck.Shell, codecheck.Workflows} {
 		s := fakeChecks(t, everySort)
 		if err := os.RemoveAll(filepath.Join(s.repo, ".git")); err != nil {
@@ -150,6 +155,7 @@ func TestChecksFailOutsideARepository(t *testing.T) {
 }
 
 func TestWhatTheChecksLookAt(t *testing.T) {
+	t.Parallel()
 	s := fakeChecks(t, map[string]string{
 		"README.md": "x", "a b/c.md": "x", "-d.md": "x", "docs/testdata/e.md": "x", "vendor/f.md": "x", "gone.md": "x",
 		"x.sh": "echo\n", "y.bash": "", "bin/env": "#!/usr/bin/env bash\n", "bin/plain": "#! /bin/sh -e\n", "bin/s": "#!/usr/bin/env -S bash -e\n",
@@ -188,6 +194,7 @@ func TestWhatTheChecksLookAt(t *testing.T) {
 }
 
 func TestTheRepositorysOwnSettingsWin(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		check      codecheck.Name
 		file, tool string
@@ -223,6 +230,7 @@ func TestTheRepositorysOwnSettingsWin(t *testing.T) {
 
 // What a laptop has in its environment would give it other results than the pipeline.
 func TestSettingsInTheEnvironmentAreNotUsed(t *testing.T) {
+	t.Parallel()
 	for check, names := range map[codecheck.Name][]string{
 		codecheck.GoLint: {"GOLANGCI_LINT_CACHE"}, codecheck.Markdown: {"RUMDL_CONFIG"},
 		codecheck.Secrets: {"BETTERLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"}, codecheck.Shell: {"SHELLCHECK_OPTS"},
@@ -242,6 +250,7 @@ func TestSettingsInTheEnvironmentAreNotUsed(t *testing.T) {
 }
 
 func TestExitCodesThatMeanNothingToLookAt(t *testing.T) {
+	t.Parallel()
 	s := fakeChecks(t, everySort)
 	s.set("FAKE_FAILS=zizmor", "FAKE_CODE=3")
 	if code, out := s.run("code-checks.sh", "workflows"); code != 0 || !strings.Contains(out, "no workflows for zizmor") {
@@ -256,6 +265,7 @@ func TestExitCodesThatMeanNothingToLookAt(t *testing.T) {
 // --- secrets ---
 
 func TestSecretsLooksInTheWholeHistoryAndWhatIsNotCommitted(t *testing.T) {
+	t.Parallel()
 	s := fakeChecks(t, map[string]string{".gitignore": "ignored\n", "old": "x", "staged": "x", "deleted": "x"})
 	const git = `betterleaks git --log-opts --full-history --diff-merges=remerge HEAD . --no-banner --no-color --redact=100 --verbose --legacy-print --validation=false`
 	// The fake installer is a change. Without it, nothing is.
@@ -285,6 +295,7 @@ func TestSecretsLooksInTheWholeHistoryAndWhatIsNotCommitted(t *testing.T) {
 }
 
 func TestSecretsNeedsTheHistory(t *testing.T) {
+	t.Parallel()
 	s := fakeChecks(t, map[string]string{"a": "x"})
 	gitIn(t, s.repo, "commit", "-qam", "y")
 	shallow := filepath.Join(t.TempDir(), "shallow")
@@ -301,8 +312,9 @@ func TestSecretsNeedsTheHistory(t *testing.T) {
 }
 
 func TestSecretsBeforeTheFirstCommit(t *testing.T) {
+	t.Parallel()
 	s := checksRepo(t, nil)
-	if err := os.WriteFile(filepath.Join(s.bin, "betterleaks"), []byte(fakeTool), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(s.bin, "betterleaks"), []byte(fakeTool), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.exe("rdk-managed/pipeline/install-tool.sh", "#!/bin/sh\necho "+s.bin+"/$1\n")
@@ -314,6 +326,7 @@ func TestSecretsBeforeTheFirstCommit(t *testing.T) {
 // --- terraform ---
 
 func TestTerraformCheckIsOfflineAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	s := fakeChecks(t, everySort)
 	s.write(".trivyignore", "AWS-0001 # mine")
 	s.set("LOOK_FOR=TF_DATA_DIR|TF_PLUGIN_CACHE_DIR|HTTPS_PROXY|GIT_ALLOW_PROTOCOL|CHECKPOINT_DISABLE|TFLINT_PLUGIN_DIR", "HTTPS_PROXY=")
@@ -339,6 +352,7 @@ func TestTerraformCheckIsOfflineAndWritesNothing(t *testing.T) {
 }
 
 func TestTerraformCheckNeedsTheRootModule(t *testing.T) {
+	t.Parallel()
 	s := fakeChecks(t, map[string]string{"terraform/m/main.tf": ""})
 	if err := os.RemoveAll(filepath.Join(s.repo, "rdk-managed", "terraform")); err != nil {
 		t.Fatal(err)
@@ -388,7 +402,7 @@ X
   chmod +x "$GOBIN/govulncheck" ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(s.bin, "go"), []byte(fake), 0o755); err != nil {
+	if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range modules {
@@ -401,6 +415,7 @@ esac
 }
 
 func TestGoVulnFailsForWhatTheCodeReaches(t *testing.T) {
+	t.Parallel()
 	s := vulnRepo(t, ".")
 	code, out := s.run("code-checks.sh", "go-vuln")
 	if code != 0 || !strings.HasSuffix(out, "the code reaches no vulnerability that is not accepted\n") {
@@ -435,6 +450,7 @@ func TestGoVulnFailsForWhatTheCodeReaches(t *testing.T) {
 
 // A module with another Go version needs a govulncheck that can read its code.
 func TestGoVulnIsBuiltWithTheProjectsGo(t *testing.T) {
+	t.Parallel()
 	s := vulnRepo(t, ".")
 	for version, want := range map[string]string{
 		"go1.99.2": "(go1.99.2+auto)", "go1.99.3 X:something": "(go1.99.3+auto)", "devel go1.100-abc": "(local+auto)",
@@ -448,6 +464,7 @@ func TestGoVulnIsBuiltWithTheProjectsGo(t *testing.T) {
 }
 
 func TestGoVulnFailsWhenItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		json string
 		env  string
@@ -479,6 +496,7 @@ func TestGoVulnFailsWhenItDoesNotKnow(t *testing.T) {
 }
 
 func TestGoVulnAcceptsForATime(t *testing.T) {
+	t.Parallel()
 	day := func(days int) string { return time.Now().UTC().AddDate(0, 0, days).Format("2006-01-02") }
 	run := func(accept string) (int, string) {
 		s := vulnRepo(t, ".", "other")
@@ -524,9 +542,10 @@ func TestGoVulnAcceptsForATime(t *testing.T) {
 }
 
 func TestGoTestWantsTidyModulesThatAreWhatTheyWere(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ fails, want string }{{"tidy", "run go mod tidy here, and commit the result"}, {"verify", "error: these Go modules failed: ."}} {
 		s := goTestRepo(t, "go.mod")
-		if err := os.WriteFile(filepath.Join(s.bin, "go"), []byte("#!/bin/sh\necho \"go $*\" >>\"$CALLS\"\n[ \"$1\" != list ] || echo x\n[ \"$2\" != "+tt.fails+" ]\n"), 0o755); err != nil {
+		if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte("#!/bin/sh\necho \"go $*\" >>\"$CALLS\"\n[ \"$1\" != list ] || echo x\n[ \"$2\" != "+tt.fails+" ]\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		gitIn(t, s.repo, "add", "-A")
@@ -539,6 +558,7 @@ func TestGoTestWantsTidyModulesThatAreWhatTheyWere(t *testing.T) {
 // --- the workflows ---
 
 func TestSecurityWorkflow(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	if _, ok := render(t, spec).outside[SecurityWorkflowPath]; ok {
 		t.Error("it is there, and no kind asks for go-vuln")
@@ -585,6 +605,7 @@ func TestSecurityWorkflow(t *testing.T) {
 }
 
 func TestOnlyTheSearchForSecretsGetsTheWholeHistory(t *testing.T) {
+	t.Parallel()
 	j := parseWorkflow(t).Jobs["code-checks"]
 	if got := j.Steps[0].With["fetch-depth"]; got != "${{ matrix.check != 'secrets' && 1 || 0 }}" {
 		t.Errorf("fetch-depth = %v", got)
@@ -594,6 +615,7 @@ func TestOnlyTheSearchForSecretsGetsTheWholeHistory(t *testing.T) {
 // A pull request's run may read a cache, and only main's may write one. Nothing that is
 // deployed comes from a cache of the checks.
 func TestCachesOfTheChecks(t *testing.T) {
+	t.Parallel()
 	type action struct {
 		Runs struct {
 			Steps []step `yaml:"steps"`
