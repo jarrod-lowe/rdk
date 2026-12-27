@@ -44,7 +44,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
 				Example:     "assets"},
 			{Name: "description", Type: schema.StringType, Required: true,
-				Description: "What this bucket is for; feeds generated documentation.",
+				Description: "What this bucket is for. It is also the bucket's Purpose tag, where a character that S3 does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Static assets for the public site"},
 			{Name: accountLocalField, Type: schema.BoolType, Default: true,
 				Description: "Whether the bucket's name is reserved for this AWS account and region " +
