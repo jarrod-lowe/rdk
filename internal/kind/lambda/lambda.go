@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -45,6 +46,9 @@ func New() Kind {
 
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return "lambda" }
+
+// CodeChecks lists the checks for the Go code that a function brings.
+func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.GoTest} }
 
 func intp(n int) *int { return &n }
 

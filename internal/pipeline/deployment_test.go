@@ -490,7 +490,7 @@ func TestPlanSkippedNeedsNothing(t *testing.T) {
 // Hooks learn the account's name as well as its number.
 func TestHooksDocumentAccountName(t *testing.T) {
 	for _, h := range Hooks() {
-		if h.Name == "pre-build" || h.Name == "post-build" {
+		if h.Name == "check" || h.Name == "pre-build" || h.Name == "post-build" {
 			continue
 		}
 		if !strings.Contains(string(h.Content), "RDK_ACCOUNT_NAME") {

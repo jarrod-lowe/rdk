@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestHooksAreTheFiveNoOpScripts(t *testing.T) {
+func TestHooksAreTheSixNoOpScripts(t *testing.T) {
 	hooks := Hooks()
 	var names []string
 	for _, h := range hooks {
@@ -36,22 +36,27 @@ func TestHooksAreTheFiveNoOpScripts(t *testing.T) {
 			}
 		} else {
 			if !strings.Contains(c, "none of the") || !strings.Contains(c, "no AWS credentials") {
-				t.Errorf("%s: does not say a build hook has no environment variables or credentials", h.Name)
+				t.Errorf("%s: does not say that it has no environment variables or credentials", h.Name)
 			}
 			for _, v := range []string{"RDK_ENVIRONMENT ", "RDK_ENVIRONMENT_TYPE", "RDK_ACCOUNT", "RDK_REGION"} {
 				if strings.Contains(c, v) {
-					t.Errorf("%s: names %s, which a build hook does not get", h.Name, v)
+					t.Errorf("%s: names %s, which it does not get", h.Name, v)
 				}
 			}
 		}
 	}
-	if want := "pre-build post-build pre-plan pre-apply post-apply"; strings.Join(names, " ") != want {
+	if want := "check pre-build post-build pre-plan pre-apply post-apply"; strings.Join(names, " ") != want {
 		t.Errorf("hooks = %v, want %s", names, want)
 	}
-	if c := string(hooks[2].Content); !strings.Contains(c, "read-only") {
+	if c := string(hooks[3].Content); !strings.Contains(c, "read-only") {
 		t.Error("pre-plan does not say the plan role is read-only")
 	}
-	for _, h := range hooks[3:] {
+	for _, want := range []string{"laptop", "rdk-managed/pipeline/code-checks.sh", "Linux and macOS", "before anything is deployed", "change no files"} {
+		if c := string(hooks[0].Content); !strings.Contains(c, want) {
+			t.Errorf("check does not say %q:\n%s", want, c)
+		}
+	}
+	for _, h := range hooks[4:] {
 		for _, want := range []string{"the apply role", "read-only (ReadOnlyAccess)", "tagged for", "nothing else"} {
 			if !strings.Contains(string(h.Content), want) {
 				t.Errorf("%s does not say what the apply role can do: no %q", h.Name, want)

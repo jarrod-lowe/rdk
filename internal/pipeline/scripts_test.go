@@ -217,7 +217,7 @@ func TestMatricesAndEnvironmentOutputs(t *testing.T) {
 		t.Fatalf("matrices.sh: %d\n%s", code, out)
 	}
 	mustContain(t, "outputs", s.file(filepath.Join(s.tmp, "output")),
-		`all=["dev","prod","stage"]`, `first_wave=["dev","stage"]`, `production=["prod"]`)
+		`all=["dev","prod","stage"]`, `first_wave=["dev","stage"]`, `production=["prod"]`, `checks=["go-test","hook-check"]`)
 
 	if code, out := s.run("environment.sh", "prod"); code != 0 {
 		t.Fatalf("environment.sh: %d\n%s", code, out)

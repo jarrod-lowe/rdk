@@ -1,0 +1,6 @@
+{
+  "checks": [
+    "go-test",
+    "hook-check"
+  ]
+}

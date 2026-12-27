@@ -22,8 +22,10 @@ type hookSpec struct {
 	when string // when it runs
 	job  string // which job
 	// credentials says what the job's AWS credentials are, as comment lines;
-	// empty for the build job, which has none.
+	// empty for the jobs that have none.
 	credentials []string
+	// environment is the comment on the environment of a job with no credentials.
+	environment string
 }
 
 // applyRole is what hooks in the apply job can do. It is less than an
@@ -38,18 +40,35 @@ var applyRole = []string{
 	"Nor can it receive messages from an SQS queue.",
 }
 
+const buildEnvironment = `# Environment: the build runs once for every environment, so none of the
+# RDK_* environment variables the plan and apply hooks get is set, and the
+# job has no AWS credentials.
+`
+
+// checkEnvironment is the contract of the one hook that also runs outside the pipeline.
+const checkEnvironment = `# Environment: none of the RDK_* environment variables the plan and apply hooks
+# get is set, and the job has no AWS credentials. It has the tools of GitHub's
+# Ubuntu runner.
+#
+# It also runs on laptops, with rdk-managed/pipeline/code-checks.sh, beside the
+# other checks. So keep to what Linux and macOS both have, use no credentials
+# that happen to be there, change no files, and ask no questions. If a tool is
+# missing, say which, and exit with 1: a check that could not run has not passed.
+`
+
 var hookSpecs = []hookSpec{
-	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", nil},
-	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", nil},
+	{"check", "as one of the code checks, on every pull request and before anything is deployed", "code-checks (hook-check)", nil, checkEnvironment},
+	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", nil, buildEnvironment},
+	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", nil, buildEnvironment},
 	{"pre-plan", "in each environment's plan job, after the bootstrap check and before terraform plans", "plan (pull requests)",
-		[]string{"the plan role: read-only (ReadOnlyAccess). It cannot receive messages from", "an SQS queue."}},
+		[]string{"the plan role: read-only (ReadOnlyAccess). It cannot receive messages from", "an SQS queue."}, ""},
 	{"pre-apply", "in each environment's apply job, after the bootstrap check and before terraform applies", "apply (merges to main)",
-		applyRole},
+		applyRole, ""},
 	{"post-apply", "in each environment's apply job, after terraform has applied successfully", "apply (merges to main)",
-		applyRole},
+		applyRole, ""},
 }
 
-// Hooks returns the five seeded hooks, in the order the pipeline reaches
+// Hooks returns the six seeded hooks, in the order the pipeline reaches
 // them. Each is a bash script that does nothing; its comments are the
 // contract: when it runs, where, with what.
 func Hooks() []Hook {
@@ -74,9 +93,7 @@ func (s hookSpec) script() string {
 	w("# Working directory: the repository root.\n")
 	w("#\n")
 	if len(s.credentials) == 0 {
-		w("# Environment: the build runs once for every environment, so none of the\n")
-		w("# RDK_* environment variables the plan and apply hooks get is set, and the\n")
-		w("# job has no AWS credentials.\n")
+		b.WriteString(s.environment)
 	} else {
 		w("# Environment variables:\n")
 		w("#   RDK_ENVIRONMENT       the environment's name\n")

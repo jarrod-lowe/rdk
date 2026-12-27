@@ -17,6 +17,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/google/go-cmp/cmp"
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -33,7 +34,7 @@ func sample() Spec {
 			RolePath: "/rdk/acme/" + name + "/", Boundary: "acme-" + name + "-rdk-boundary",
 		}
 	}
-	return Spec{Project: "acme", Environments: []Environment{
+	return Spec{Project: "acme", Checks: []codecheck.Name{codecheck.GoTest}, Environments: []Environment{
 		env("stage", "stage", "workloads-dev"),
 		env("prod", "production", "workloads-prod"),
 		env("dev", "development", "workloads-dev"),
@@ -337,6 +338,7 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		"setup":            {"contents": "read"},
 		"check":            {"contents": "read"},
 		"build":            {"contents": "read"},
+		"code-checks":      {"contents": "read"},
 		"plan-skipped":     {},
 		"plan":             {"id-token": "write", "contents": "read", "pull-requests": "write"},
 		"rdk-checks":       {},
@@ -356,24 +358,17 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 func TestWorkflowJobGraph(t *testing.T) {
 	w := parseWorkflow(t)
 	for name, want := range map[string][]string{
-		"setup": nil, "check": {"setup"}, "build": {"setup"},
-		"plan": {"build", "check", "setup"}, "apply": {"build", "check", "setup"},
-		"apply-production": {"apply", "build", "check", "setup"},
-		"rdk-checks":       {"build", "check", "plan", "setup"},
+		"setup": nil, "check": {"setup"}, "build": {"setup"}, "code-checks": {"setup"},
+		"plan": {"build", "check", "setup"}, "apply": {"build", "check", "code-checks", "setup"},
+		"apply-production": {"apply", "build", "check", "code-checks", "setup"},
+		"rdk-checks":       {"build", "check", "code-checks", "plan", "setup"},
 	} {
 		if got := needs(w.Jobs[name]); !slices.Equal(got, want) {
 			t.Errorf("%s needs %v, want %v", name, got, want)
 		}
 	}
-	has := func(name string, parts ...string) {
-		t.Helper()
-		for _, p := range parts {
-			if !strings.Contains(w.Jobs[name].If, p) {
-				t.Errorf("%s: if %q lacks %q", name, w.Jobs[name].If, p)
-			}
-		}
-	}
-	// Plans need AWS credentials: a fork's, and Dependabot's, pull requests get none.
+	// Plans need AWS credentials: a fork's pull requests, and runs that Dependabot
+	// starts, get none.
 	wantIf := func(name, want string) {
 		t.Helper()
 		if got := strings.Join(strings.Fields(w.Jobs[name].If), " "); got != want {
@@ -382,18 +377,22 @@ func TestWorkflowJobGraph(t *testing.T) {
 	}
 	wantIf("plan", "github.event_name == 'pull_request' && needs.setup.outputs.all != '[]' && "+
 		"github.event.pull_request.head.repo.full_name == github.repository && "+
-		"github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'")
+		"github.actor != 'dependabot[bot]'")
 	wantIf("plan-skipped", "github.event_name == 'pull_request' && "+
 		"(github.event.pull_request.head.repo.full_name != github.repository || "+
-		"github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')")
+		"github.actor == 'dependabot[bot]')")
 	// Always: a required job that is skipped counts as passed.
 	wantIf("rdk-checks", "always() && github.event_name == 'pull_request'")
-	has("apply", "github.event_name == 'push'", "needs.setup.outputs.first_wave != '[]'")
+	// With no checks their job is skipped, which would skip the applies too, so each
+	// says what it needs. TestNothingIsDeployedUnlessEveryJobBeforePassed plays it out.
+	const passed = "needs.setup.result == 'success' && needs.check.result == 'success' && needs.build.result == 'success' && " +
+		"(needs.code-checks.result == 'success' || (needs.code-checks.result == 'skipped' && needs.setup.outputs.checks == '[]'))"
+	wantIf("code-checks", "needs.setup.outputs.checks != '[]'")
+	wantIf("apply", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.first_wave != '[]' && "+passed)
 	// Production runs when the first wave was skipped for being empty, not
 	// when it failed, and never when check or build did not succeed.
 	wantIf("apply-production", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.production != '[]' && "+
-		"needs.setup.result == 'success' && needs.check.result == 'success' && needs.build.result == 'success' && "+
-		"(needs.apply.result == 'success' || needs.apply.result == 'skipped')")
+		passed+" && (needs.apply.result == 'success' || needs.apply.result == 'skipped')")
 	// Every job with a matrix has the empty guard.
 	for name, j := range w.Jobs {
 		if len(j.Strategy.Matrix) > 0 && !strings.Contains(j.If, "!= '[]'") {
@@ -418,29 +417,49 @@ func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 }
 
 // main's rules ask for this job alone. It passes only if the others did, or if the plans
-// had a reason not to run.
+// had a reason not to run, or if there are no code checks.
 func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
 	j := parseWorkflow(t).Jobs["rdk-checks"]
 	if len(j.Steps) != 1 || j.Steps[0].Uses != "" || strings.Contains(j.Steps[0].Run, "${{") {
 		t.Fatalf("steps = %+v", j.Steps)
 	}
-	if got, want := j.Steps[0].Env["RESULTS"], "${{ needs.setup.result }} ${{ needs.check.result }} ${{ needs.build.result }} ${{ needs.plan.result }}"; got != want {
+	if got, want := j.Steps[0].Env["RESULTS"], "${{ needs.setup.result }} ${{ needs.check.result }} ${{ needs.build.result }} ${{ needs.code-checks.result }} ${{ needs.plan.result }}"; got != want {
 		t.Fatalf("RESULTS = %q, want %q", got, want)
 	}
-	results := []string{"success", "failure", "cancelled", "skipped"}
-	for _, setup := range results {
-		for _, check := range results {
-			for _, build := range results {
-				for _, plan := range results {
-					all := strings.Join([]string{setup, check, build, plan}, " ")
-					cmd := exec.Command("bash", "-e", "-c", j.Steps[0].Run)
-					cmd.Env = append(os.Environ(), "RESULTS="+all)
-					out, err := cmd.CombinedOutput()
-					want := all == "success success success success" || all == "success success success skipped"
-					if (err == nil) != want {
-						t.Errorf("%s: passed: %v\n%s", all, err == nil, out)
+	if got, want := j.Steps[0].Env["CHECKS"], "${{ needs.setup.outputs.checks }}"; got != want {
+		t.Fatalf("CHECKS = %q, want %q", got, want)
+	}
+	passes := func(checks string, results ...string) {
+		t.Helper()
+		all := strings.Join(results, " ")
+		cmd := exec.Command("bash", "-e", "-c", j.Steps[0].Run)
+		cmd.Env = append(os.Environ(), "RESULTS="+all, "CHECKS="+checks)
+		out, err := cmd.CombinedOutput()
+		want := all == "success success success success success" || all == "success success success success skipped" ||
+			checks == "[]" && (all == "success success success skipped success" || all == "success success success skipped skipped")
+		if (err == nil) != want {
+			t.Errorf("%s, checks %q: passed: %v\n%s", all, checks, err == nil, out)
+		}
+	}
+	ends := []string{"success", "failure", "cancelled", "skipped"}
+	for _, setup := range ends {
+		for _, check := range ends {
+			for _, build := range ends {
+				for _, code := range ends {
+					for _, plan := range ends {
+						passes(`["go-test"]`, setup, check, build, code, plan)
 					}
 				}
+			}
+		}
+	}
+	for _, checks := range []string{"[]", ""} { // empty when setup failed
+		for _, one := range ends {
+			for _, plan := range ends {
+				passes(checks, one, "success", "success", "skipped", plan)
+				passes(checks, "success", one, "success", "skipped", plan)
+				passes(checks, "success", "success", one, "skipped", plan)
+				passes(checks, "success", "success", "success", one, plan)
 			}
 		}
 	}
@@ -603,7 +622,7 @@ func TestComposedActions(t *testing.T) {
 	if !strings.Contains(apply[1].Run, "check-reviewers.sh") || apply[1].If != "steps.env.outputs.type == 'production'" {
 		t.Errorf("apply's second step = %+v", apply[1])
 	}
-	for _, o := range []string{"all", "first_wave", "production"} {
+	for _, o := range []string{"all", "first_wave", "production", "checks"} {
 		if _, ok := load("setup").Outputs[o]; !ok {
 			t.Errorf("setup has no %s output", o)
 		}
@@ -632,6 +651,11 @@ func TestActionlintAndShellcheck(t *testing.T) {
 		return
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "rdk-managed", "pipeline", "*.sh"))
+	checks, _ := filepath.Glob(filepath.Join(dir, "rdk-managed", "pipeline", "checks", "*.sh"))
+	if len(checks) != len(codecheck.All()) {
+		t.Fatalf("found %d scripts of checks, want %d", len(checks), len(codecheck.All()))
+	}
+	files = append(files, checks...)
 	if len(files) < 10 {
 		t.Fatalf("found %d scripts", len(files))
 	}
@@ -668,7 +692,7 @@ func TestCheckJobNoticesNeedHistoryAndNoNewPermission(t *testing.T) {
 	for _, s := range action.Runs.Steps {
 		runs = append(runs, s.Run)
 	}
-	if len(runs) != 3 || !strings.Contains(runs[0], "deployment-notice.sh") || !strings.Contains(runs[2], "check.sh") {
-		t.Errorf("check action runs = %q, want the notice, then setup-go, then check.sh", runs)
+	if len(runs) != 4 || !strings.Contains(runs[0], "deployment-notice.sh") || !strings.Contains(runs[1], "dependabot-files.sh") || !strings.Contains(runs[3], "check.sh") {
+		t.Errorf("check action runs = %q, want the notice, then Dependabot's files, then setup-go, then check.sh", runs)
 	}
 }

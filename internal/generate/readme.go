@@ -646,9 +646,10 @@ func githubSection(envs []naming.Environment) string {
 	b.WriteString("asks for, its other settings for pull requests, and who can bypass it. Put rules of\n")
 	b.WriteString("your own in a ruleset of your own: it leaves those alone.\n\n")
 	b.WriteString("`rdk-checks` is the last job of a pull request's run. It passes when the setup, check\n")
-	b.WriteString("and build jobs passed, and the plans of all environments did, so adding or\n")
-	b.WriteString("removing an environment changes no rule. A pull request from a fork or Dependabot\n")
-	b.WriteString("has no plan, and can be merged without one.\n\n")
+	b.WriteString("and build jobs and the code checks passed, and the plans of all environments did, so\n")
+	b.WriteString("adding or removing an environment changes no rule. A pull request from a fork\n")
+	b.WriteString("has no plan, and can be merged without one. So can one of Dependabot's that changes\n")
+	b.WriteString("only `go.mod` and `go.sum` files (see Pipeline).\n\n")
 	b.WriteString("GitHub shows \"Waiting for status to be reported\" on a pull request whose run\n")
 	b.WriteString("never started, and it cannot be merged. If:\n\n")
 	b.WriteString("- **its branch is older than the pipeline, or than `rdk-checks`**, update it from\n")
@@ -677,7 +678,7 @@ func githubSection(envs []naming.Environment) string {
 	return b.String()
 }
 
-// hooksSection documents the five seeded hooks (DD-10). Empty when there are
+// hooksSection documents the six seeded hooks (DD-10). Empty when there are
 // no environments, since nothing is seeded then.
 //
 // permissions says that a definition has some, which a hook can use too.
@@ -687,7 +688,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n## Hooks\n\n")
-	b.WriteString("The pipeline calls five scripts in `hooks/` when they exist. `rdk apply`\n")
+	b.WriteString("The pipeline calls six scripts in `hooks/` when they exist. `rdk apply`\n")
 	b.WriteString("creates each one, doing nothing, the first time and then leaves it alone, its\n")
 	b.WriteString("mode included: they are yours to edit. A file that already exists at\n")
 	b.WriteString("`hooks/<name>` (from another tool, say) is used as that hook; rdk seeds only\n")
@@ -697,12 +698,13 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("executable fails the job: `chmod +x` it and commit it, with\n")
 	b.WriteString("`git update-index --chmod=+x hooks/<name>`. Each runs from the repository\n")
 	b.WriteString("root, and a non-zero exit fails the job.\n\n")
+	b.WriteString("- `hooks/check`: a check of your own, beside the standard ones (see Code checks).\n")
 	b.WriteString("- `hooks/pre-build`: in the build job, before the Lambdas are built.\n")
 	b.WriteString("- `hooks/post-build`: in the build job, after they are built.\n")
 	b.WriteString("- `hooks/pre-plan`: in each environment's plan job, before terraform plans.\n")
 	b.WriteString("- `hooks/pre-apply`: in each environment's apply job, before terraform applies.\n")
 	b.WriteString("- `hooks/post-apply`: in each environment's apply job, after a successful apply.\n\n")
-	b.WriteString("The build hooks run once for all environments, so they have no environment\n")
+	b.WriteString("The check and build hooks run once for all environments, so they have no environment\n")
 	b.WriteString("variables and no AWS credentials. The plan and apply hooks see\n")
 	b.WriteString("`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the\n")
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
@@ -754,9 +756,14 @@ func pipelineSection(envs []naming.Environment) string {
 	b.WriteString("read-only and trusts only pull requests, which bounds that; it is no different\n")
 	b.WriteString("from any repository's workflows.\n\n")
 	b.WriteString("Plans are advisory: they run with `-lock=false`, so a plan never waits for, or\n")
-	b.WriteString("blocks, an apply, and an apply waits up to ten minutes for the lock. Pull\n")
-	b.WriteString("requests from forks, and Dependabot's, get no AWS credentials, so their plans\n")
-	b.WriteString("are skipped with a notice.\n\n")
+	b.WriteString("blocks, an apply, and an apply waits up to ten minutes for the lock.\n\n")
+	b.WriteString("Pull requests from forks, and runs that Dependabot starts, get no AWS credentials, so\n")
+	b.WriteString("their plans are skipped with a notice. A run of Dependabot's then passes only if the pull\n")
+	b.WriteString("request changes nothing but `go.mod` and `go.sum` files, and none of those in\n")
+	b.WriteString("`rdk-managed/`, `rdk/`, `terraform/`, `hooks/` or `.github/`. Anything else could change\n")
+	b.WriteString("what is deployed with nobody having seen a plan. Push a commit to its branch (an empty\n")
+	b.WriteString("one is fine: `git commit --allow-empty`), which makes the run yours. Read the plan, then\n")
+	b.WriteString("merge.\n\n")
 	b.WriteString("A production environment's reviewers are set in GitHub, not in the workflow, so\n")
 	b.WriteString("the apply fails before taking any credentials if GitHub's environment lacks the\n")
 	b.WriteString("required reviewers its deployment file lists. A repository with one owner lists\n")

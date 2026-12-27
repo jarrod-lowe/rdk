@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"sort"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -86,6 +87,14 @@ type Accessor interface {
 type Permitter interface {
 	Module
 	Permissions(attrs map[string]any) []perm.Statement
+}
+
+// CodeChecker is an optional capability of a kind: the standard code checks that suit
+// what a definition of it puts in the repository, generated or written by the user. A
+// repository runs those that its kinds ask for, and no others.
+type CodeChecker interface {
+	Kind
+	CodeChecks() []codecheck.Name
 }
 
 // CodeGen is an optional capability of a kind: it generates source code in

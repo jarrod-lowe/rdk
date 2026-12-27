@@ -237,9 +237,15 @@ read-only and trusts only pull requests, which bounds that; it is no different
 from any repository's workflows.
 
 Plans are advisory: they run with `-lock=false`, so a plan never waits for, or
-blocks, an apply, and an apply waits up to ten minutes for the lock. Pull
-requests from forks, and Dependabot's, get no AWS credentials, so their plans
-are skipped with a notice.
+blocks, an apply, and an apply waits up to ten minutes for the lock.
+
+Pull requests from forks, and runs that Dependabot starts, get no AWS credentials, so
+their plans are skipped with a notice. A run of Dependabot's then passes only if the pull
+request changes nothing but `go.mod` and `go.sum` files, and none of those in
+`rdk-managed/`, `rdk/`, `terraform/`, `hooks/` or `.github/`. Anything else could change
+what is deployed with nobody having seen a plan. Push a commit to its branch (an empty
+one is fine: `git commit --allow-empty`), which makes the run yours. Read the plan, then
+merge.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
@@ -252,6 +258,22 @@ file.
 
 GitHub's Free plan has no environment protection for a private repository, so
 nothing there keeps the apply role to `main`: do not deploy from one.
+
+## Code checks
+
+The pipeline checks the code on every pull request, and again on `main`, where
+nothing is deployed until all of them pass. Which ones run depends on the kinds of
+your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json`.
+Here they are:
+
+- `go-test`: every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. It needs Go and a C compiler.
+- `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
+
+To run them all on your computer (Linux or macOS), at the same time, use
+`rdk-managed/pipeline/code-checks.sh`. It needs `git` and `jq`. It prints what failed,
+and a line for each. With a name, such as
+`rdk-managed/pipeline/code-checks.sh hook-check`, it runs only that one. A check that
+cannot run, as when a tool is missing, fails.
 
 ## GitHub environments
 
@@ -301,9 +323,10 @@ asks for, its other settings for pull requests, and who can bypass it. Put rules
 your own in a ruleset of your own: it leaves those alone.
 
 `rdk-checks` is the last job of a pull request's run. It passes when the setup, check
-and build jobs passed, and the plans of all environments did, so adding or
-removing an environment changes no rule. A pull request from a fork or Dependabot
-has no plan, and can be merged without one.
+and build jobs and the code checks passed, and the plans of all environments did, so
+adding or removing an environment changes no rule. A pull request from a fork
+has no plan, and can be merged without one. So can one of Dependabot's that changes
+only `go.mod` and `go.sum` files (see Pipeline).
 
 GitHub shows "Waiting for status to be reported" on a pull request whose run
 never started, and it cannot be merged. If:
@@ -338,7 +361,7 @@ protected.
 
 ## Hooks
 
-The pipeline calls five scripts in `hooks/` when they exist. `rdk apply`
+The pipeline calls six scripts in `hooks/` when they exist. `rdk apply`
 creates each one, doing nothing, the first time and then leaves it alone, its
 mode included: they are yours to edit. A file that already exists at
 `hooks/<name>` (from another tool, say) is used as that hook; rdk seeds only
@@ -349,13 +372,14 @@ executable fails the job: `chmod +x` it and commit it, with
 `git update-index --chmod=+x hooks/<name>`. Each runs from the repository
 root, and a non-zero exit fails the job.
 
+- `hooks/check`: a check of your own, beside the standard ones (see Code checks).
 - `hooks/pre-build`: in the build job, before the Lambdas are built.
 - `hooks/post-build`: in the build job, after they are built.
 - `hooks/pre-plan`: in each environment's plan job, before terraform plans.
 - `hooks/pre-apply`: in each environment's apply job, before terraform applies.
 - `hooks/post-apply`: in each environment's apply job, after a successful apply.
 
-The build hooks run once for all environments, so they have no environment
+The check and build hooks run once for all environments, so they have no environment
 variables and no AWS credentials. The plan and apply hooks see
 `RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
