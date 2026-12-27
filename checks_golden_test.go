@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,26 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env := append(os.Environ(), "GOVULNDB=file://"+db, "RUNNER_TEMP=", "GITHUB_ACTIONS=", "GOFLAGS=", "GOWORK=off",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	noTool := func(t *testing.T, tool string, out []byte) {
+		t.Helper()
+		if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
+			t.Fatalf("RDK_REQUIRE_TOOLS is set, and %s cannot be had:\n%s", tool, out)
+		}
+		t.Skipf("NOT TESTED: %s cannot be had. Set RDK_REQUIRE_TOOLS=1 to make this a failure.\n%s", tool, out)
+	}
+	// Terraform's cache of providers is not safe for two inits that fill it at once, so
+	// it is full before the projects, which run at the same time, get it.
+	install := exec.Command("internal/pipeline/static/scripts/install-tool.sh", "terraform")
+	install.Env = env
+	var said bytes.Buffer
+	install.Stderr = &said
+	terraform, err := install.Output()
+	if err != nil {
+		noTool(t, "terraform", said.Bytes())
+	}
+	env = append(env, "TF_PLUGIN_CACHE_DIR="+providerMirror(t, strings.TrimSpace(string(terraform))))
 	cases, err := os.ReadDir("testdata/golden")
 	if err != nil {
 		t.Fatal(err)
@@ -64,8 +85,7 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 			run := func(name string, args ...string) (string, error) {
 				cmd := exec.Command(name, args...)
 				cmd.Dir = work
-				cmd.Env = append(os.Environ(), "GOVULNDB=file://"+db, "RUNNER_TEMP=", "GITHUB_ACTIONS=", "GOFLAGS=", "GOWORK=off",
-					"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+				cmd.Env = env
 				out, err := cmd.CombinedOutput()
 				return string(out), err
 			}
@@ -76,10 +96,7 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 			}
 			for _, tool := range []string{"actionlint", "betterleaks", "golangci-lint", "rumdl", "shellcheck", "shfmt", "terraform", "tflint", "tflint-ruleset-aws", "trivy", "zizmor"} {
 				if out, err := run("rdk-managed/pipeline/install-tool.sh", tool); err != nil {
-					if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
-						t.Fatalf("RDK_REQUIRE_TOOLS is set, and %s cannot be had:\n%s", tool, out)
-					}
-					t.Skipf("NOT TESTED: %s cannot be had. Set RDK_REQUIRE_TOOLS=1 to make this a failure.\n%s", tool, out)
+					noTool(t, tool, []byte(out))
 				}
 			}
 			out, err := run("rdk-managed/pipeline/code-checks.sh")

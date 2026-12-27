@@ -1,5 +1,5 @@
 kind: environment
 name: dev
-description: Development
+description: Development, for trying things ("dev") & nothing else
 type: dev
 account: workloads-dev

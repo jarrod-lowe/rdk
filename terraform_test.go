@@ -12,8 +12,8 @@ import (
 )
 
 // Running terraform is most of this package's time, so these helpers share what
-// can be shared. The provider is downloaded once (providerMirror), and tests run
-// in parallel, each in a directory of its own.
+// can be shared. The provider is downloaded once for each program (providerMirror),
+// and tests run in parallel, each in a directory of its own.
 //
 // Nearly all of that time is the AWS provider's own: terraform starts it several
 // times for one plan or apply, and it is a very large program. So each start has to
@@ -94,17 +94,21 @@ func cloneTerraform(t *testing.T, dir string) string {
 	return clone
 }
 
-var mirror struct {
+type mirror struct {
 	once sync.Once
 	dir  string
 	err  error
 }
 
+// mirrors has one for each program, as each takes the provider from its own registry.
+var mirrors = map[string]*mirror{"tofu": {}, "terraform": {}}
+
 // providerMirror downloads the pinned provider from the registry, the first time,
-// and returns the directory it is in, for init's -plugin-dir. Nothing writes to it
-// after that, so any number of tests can use it at once.
+// and returns the directory it is in, for init's -plugin-dir or TF_PLUGIN_CACHE_DIR.
+// Nothing writes to it after that, so any number of tests can use it at once.
 func providerMirror(t *testing.T, tf string) string {
 	t.Helper()
+	mirror := mirrors[filepath.Base(tf)]
 	mirror.once.Do(func() {
 		if mirror.dir, mirror.err = os.MkdirTemp("", "rdk-provider"); mirror.err != nil {
 			return
@@ -131,8 +135,10 @@ var slowTests = map[int][]string{
 
 func TestMain(m *testing.M) {
 	code := testkit.Main(m, 1, slowTests)
-	if mirror.dir != "" {
-		_ = os.RemoveAll(mirror.dir)
+	for _, mirror := range mirrors {
+		if mirror.dir != "" {
+			_ = os.RemoveAll(mirror.dir)
+		}
 	}
 	os.Exit(code)
 }

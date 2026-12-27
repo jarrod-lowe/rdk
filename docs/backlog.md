@@ -285,7 +285,7 @@ does not do well, all found in review and none urgent:
 
 ## The tests that start Terraform: what is left
 
-- **One provider download serves them all**, and is not tried again, so one network failure
+- **One provider download for each program serves them all**, and is not tried again, so one network failure
   fails every one of those tests. It should retry.
 - **The test that replaces a permission fails slowly.** If the ids clash again, the
   provider retries for five minutes before the test says so.
@@ -317,3 +317,8 @@ a pull request's run may read the protection rules of an environment. If it cann
   new Terraform over a state of the old, as other tests do for permissions.
 - **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
   version that made the files.
+
+## The code checks: what is left
+
+- **Two runs of `code-checks.sh` at the same time on one computer**, as in two projects, can collide if the provider is not in
+  the cache yet. Terraform's cache is not safe for two inits that fill it at once. `terraform.sh` could take a lock.

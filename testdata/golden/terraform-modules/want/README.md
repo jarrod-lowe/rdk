@@ -17,7 +17,7 @@ and each environment's region and reviewers, in its own file under
 
 - Type: dev
 - Account name: `workloads-dev`
-- Description: Development
+- Description: Development, for trying things ("dev") & nothing else
 
 ### stage
 
@@ -585,7 +585,7 @@ bucket, leave out only the notification: the bucket is there anyway.
 ### on-upload module
 
 - Directory: `terraform/on-upload/`
-- Description: Calls thumbnailer for each new photo
+- Description: Calls thumbnailer for each new photo, "once" (or more) & no later
 - Input `prefix`: `incoming/`
 - Output `source_arn`: ARN of the bucket that sends the notifications
 
