@@ -32,12 +32,14 @@ forget_settings SHELLCHECK_ ZIZMOR_ GH_ GITHUB_TOKEN
 if [ ${#workflows[@]} -gt 0 ]; then
   own_config .github/actionlint.yaml .github/actionlint.yml # actionlint finds it by itself
   # pyflakes is for scripts in Python, and rdk does not install it.
-  "$actionlint" -no-color -shellcheck "$shellcheck" -pyflakes= "${workflows[@]}" || failed=yes
+  echo "== actionlint"
+  "$actionlint" -no-color -shellcheck "$shellcheck" -pyflakes= "${workflows[@]}" 2>&1 || failed=yes
 fi
 
 own_config .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml
 status=0
-"$zizmor" --offline --no-progress --color never --min-severity medium ${own:+--config "$own"} .github || status=$?
+echo "== zizmor"
+"$zizmor" --offline --no-progress --color never --min-severity medium ${own:+--config "$own"} .github 2>&1 || status=$?
 case $status in
   0) ;;
   3) echo "there are no workflows for zizmor to look at" ;;

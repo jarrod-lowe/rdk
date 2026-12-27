@@ -244,7 +244,7 @@ func TestRealGoLint(t *testing.T) {
 		"package a\n\n// F is one.\nfunc F() { undefined() }\n":                                                 "undefined: undefined",
 	} {
 		s.commit(map[string]string{"a/a.go": bad})
-		s.wants("go-lint", false, says, "a/a.go:", "these Go modules, or could not check them: .")
+		s.wants("go-lint", false, says, "a/a.go:", "these Go modules, or could not check them: go.mod")
 	}
 	s.commit(map[string]string{"a/a.go": "package a\n\nimport \"os\"\n\n// F is one.\nfunc F() {\n\tos.Chdir(\"x\") //nolint:errcheck // a test\n}\n"})
 	s.wants("go-lint", true)
@@ -290,10 +290,10 @@ func TestRealGoVuln(t *testing.T) {
 	s.wants("go-vuln", true)
 	// A database that does not answer, and code that does not build, are not all right.
 	s.commit(map[string]string{"main.go": "package main\n\nfunc main() { undefined() }\n"})
-	s.wants("go-vuln", false, "could not be checked for vulnerabilities: .")
+	s.wants("go-vuln", false, "could not be checked for vulnerabilities: go.mod")
 	s.commit(map[string]string{"main.go": calls})
 	s.set("GOVULNDB=file:///nowhere")
-	s.wants("go-vuln", false, "could not be checked for vulnerabilities: .")
+	s.wants("go-vuln", false, "could not be checked for vulnerabilities: go.mod")
 }
 
 func TestRealGoTestModules(t *testing.T) {

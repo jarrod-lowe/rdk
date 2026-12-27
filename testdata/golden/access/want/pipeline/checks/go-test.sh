@@ -47,13 +47,13 @@ failed=
 go_modules
 while IFS= read -r dir; do
   [ -n "$dir" ] || continue
-  echo "== the Go module in $dir"
+  echo "== the Go module of $(module_file "$dir")"
   status=0
   (cd "$dir" && go_module </dev/null) || status=$?
   case $status in
     0) count=$((count + 1)) ;;
-    3) empty+=" $dir" ;;
-    *) failed+=" $dir" ;;
+    3) empty+=" $(module_file "$dir")" ;;
+    *) failed+=" $(module_file "$dir")" ;;
   esac
 done <<<"$modules"
 

@@ -435,7 +435,7 @@ func TestGoVulnFailsForWhatTheCodeReaches(t *testing.T) {
 		t.Errorf("reached, and it passed:\n%s", out)
 	}
 	mustContain(t, "output", out,
-		"GO-2099-0001: A bad thing\n", "in example.com/dep@v1.0.0, which the module in . uses",
+		"GO-2099-0001: A bad thing\n", "in example.com/dep@v1.0.0, which the module of go.mod uses",
 		"go get example.com/dep@v1.2.3, then go mod tidy", "the code reaches it: x.main -> p.Bad", "https://pkg.go.dev/vuln/GO-2099-0001",
 		"GO-2099-0003: No summary\n", "fixed in Go 1.99.2: raise the go line of go.mod", "x.main -> http.*Client.Do",
 		"nothing to do: GO-2099-0002\n", "error: the code reaches vulnerabilities: GO-2099-0001 GO-2099-0003.", ".govulncheck-accept: its id, the last day")
@@ -543,7 +543,7 @@ func TestGoVulnAcceptsForATime(t *testing.T) {
 
 func TestGoTestWantsTidyModulesThatAreWhatTheyWere(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ fails, want string }{{"tidy", "run go mod tidy here, and commit the result"}, {"verify", "error: these Go modules failed: ."}} {
+	for _, tt := range []struct{ fails, want string }{{"tidy", "run go mod tidy here, and commit the result"}, {"verify", "error: these Go modules failed: go.mod"}} {
 		s := goTestRepo(t, "go.mod")
 		if err := testfile.Write(filepath.Join(s.bin, "go"), []byte("#!/bin/sh\necho \"go $*\" >>\"$CALLS\"\n[ \"$1\" != list ] || echo x\n[ \"$2\" != "+tt.fails+" ]\n"), 0o755); err != nil {
 			t.Fatal(err)

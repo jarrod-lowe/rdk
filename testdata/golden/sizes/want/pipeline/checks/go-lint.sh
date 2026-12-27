@@ -42,13 +42,13 @@ count=0
 failed=
 while IFS= read -r dir; do
   [ -n "$dir" ] || continue
-  echo "== the Go module in $dir"
+  echo "== the Go module of $(module_file "$dir")"
   status=0
   (cd "$dir" && go_module </dev/null) || status=$?
   case $status in
     0) count=$((count + 1)) ;;
     3) echo "it has no Go packages of its own yet, so there is nothing to check" ;;
-    *) failed+=" $dir" ;;
+    *) failed+=" $(module_file "$dir")" ;;
   esac
 done <<<"$modules"
 

@@ -53,6 +53,6 @@ format=()
 "$shfmt" -d ${format[@]+"${format[@]}"} -- "${scripts[@]}" || failed=yes
 
 if [ "$failed" = yes ]; then
-  stop "the shell scripts have mistakes, or are not formatted: see above. $shfmt -w${format[*]+ ${format[*]}} <file> formats one. To accept what shellcheck says, put # shellcheck disable=SC0000 before the line, with its own number and then # and the reason"
+  stop "the shell scripts have mistakes, or are not formatted: see above. $(advise shfmt "$shfmt") -w${format[*]+ ${format[*]}} <file> formats one. To accept what shellcheck says, put # shellcheck disable=SC0000 before the line, with its own number and then # and the reason"
 fi
 echo "${#scripts[@]} shell scripts are correct and formatted"

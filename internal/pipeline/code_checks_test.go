@@ -393,7 +393,7 @@ func TestTheProjectsOwnCheckIsAHook(t *testing.T) {
 		t.Errorf("not executable: exit %d:\n%s", code, out)
 	}
 	s.exe("hooks/check", "#!/bin/sh\necho \"in $PWD\"\nexit 6\n")
-	if code, out := s.run("code-checks.sh", "hook-check"); code != 6 || !strings.Contains(out, "in "+s.repo) {
+	if code, out := s.run("code-checks.sh", "hook-check"); code != 6 || !strings.Contains(out, "in "+s.repo) || !strings.Contains(out, "hooks/check, did not pass (exit code 6)") {
 		t.Errorf("failing: exit %d:\n%s", code, out)
 	}
 }
@@ -468,7 +468,7 @@ func TestGoTestFailures(t *testing.T) {
 
 	s.set("FAKE_GO_FAIL=test")
 	code, out := s.run("code-checks.sh", "go-test")
-	if code != 1 || strings.Count(out, "--- FAIL: TestX") != 2 || !strings.Contains(out, "error: these Go modules failed: a b\n") {
+	if code != 1 || strings.Count(out, "--- FAIL: TestX") != 2 || !strings.Contains(out, "error: these Go modules failed: a/go.mod b/go.mod\n") {
 		t.Errorf("tests that fail, in both modules: exit %d:\n%s", code, out)
 	}
 
@@ -494,7 +494,7 @@ func TestGoTestOfAModuleWithNoPackages(t *testing.T) {
 	s := goTestRepo(t, "go.mod", "empty")
 	gitIn(t, s.repo, "add", "-A")
 	code, out := s.run("code-checks.sh", "go-test")
-	if code != 0 || !strings.Contains(out, "has no Go packages yet") || !strings.Contains(out, "run rdk apply") || strings.Contains(s.log(), "go test") || !strings.HasSuffix(out, "these Go modules have no packages yet: .\n") {
+	if code != 0 || !strings.Contains(out, "has no Go packages yet") || !strings.Contains(out, "run rdk apply") || strings.Contains(s.log(), "go test") || !strings.HasSuffix(out, "these Go modules have no packages yet: go.mod\n") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }

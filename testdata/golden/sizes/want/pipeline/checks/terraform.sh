@@ -84,6 +84,6 @@ elif ! "$terraform" -chdir="$root" validate -no-color; then
 fi
 
 if [ -n "$failed" ]; then
-  stop "the Terraform modules have mistakes, or could not be checked, says${failed%,}: see above. $terraform fmt -recursive terraform corrects the format. To accept a finding, put a comment on the line before it: # tflint-ignore: <rule> or #trivy:ignore:<id>, and the reason in a comment above that"
+  stop "the Terraform modules have mistakes, or could not be checked, says${failed%,}: see above. $(advise terraform "$terraform") fmt -recursive terraform corrects the format. To accept a finding, put a comment on the line before it: # tflint-ignore: <rule> or #trivy:ignore:<id>, and the reason in a comment above that"
 fi
 echo "the Terraform modules are correct"

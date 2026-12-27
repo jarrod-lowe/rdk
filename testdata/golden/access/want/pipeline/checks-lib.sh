@@ -44,6 +44,13 @@ fetch_tools() {
 # on the PATH is not used: the results are then the same everywhere.
 tool() { "$checks_lib_dir/install-tool.sh" "$1"; }
 
+# advise <tool> <path> prints how to name a tool in advice: its path on a laptop, where it
+# can be run, and its name in the pipeline, whose path is of no use to who reads the log.
+advise() { if [ -n "${RUNNER_TEMP:-}" ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+
+# module_file <directory> prints the go.mod of a module, as "." alone says little.
+module_file() { if [ "$1" = . ]; then echo go.mod; else echo "$1/go.mod"; fi; }
+
 # forget_settings <prefix>... unsets the environment variables that begin with these. A
 # tool that reads its options from them would do something else on each computer.
 forget_settings() {

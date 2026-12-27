@@ -149,8 +149,8 @@ go_module() {
 failed=
 while IFS= read -r dir; do
   [ -n "$dir" ] || continue
-  echo "== the Go module in $dir"
-  (cd "$dir" && go_module "$dir" </dev/null) || failed+=" $dir"
+  echo "== the Go module of $(module_file "$dir")"
+  (cd "$dir" && go_module "$dir" </dev/null) || failed+=" $(module_file "$dir")"
 done <<<"$modules"
 
 # --- what it found ---
@@ -174,7 +174,7 @@ while IFS=$tab read -r dir id called summary module fix trace; do
   case $bad in *" $id "*) ;; *) bad+="$id " ;; esac
   printf '\n%s: %s\n' "$id" "$summary"
   [ -z "$until" ] || echo "  it was accepted until $until, which has passed"
-  printf '  in %s, which the module in %s uses\n  %s\n  the code reaches it: %s\n  https://pkg.go.dev/vuln/%s\n' "$module" "$dir" "$fix" "$trace" "$id"
+  printf '  in %s, which the module of %s uses\n  %s\n  the code reaches it: %s\n  https://pkg.go.dev/vuln/%s\n' "$module" "$(module_file "$dir")" "$fix" "$trace" "$id"
 done <"$work/found"
 
 others=

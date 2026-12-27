@@ -25,6 +25,6 @@ fi
 # All in one run, as a link to a heading in another file needs both. --no-cache, as the
 # cache would be in the repository.
 if ! "$rumdl" check --no-cache --color never "${settings[@]}" -- "${files[@]}"; then
-  stop "rumdl found mistakes in the Markdown files: see above. $rumdl check --no-cache ${settings[*]} --fix <file> corrects most of them. To accept one, put <!-- rumdl-disable-next-line MD000 --> before the line, with the rule's own number, and the reason in a comment above that. To switch a rule off, make a .rumdl.toml"
+  stop "rumdl found mistakes in the Markdown files: see above. $(advise rumdl "$rumdl") check --no-cache ${settings[*]} --fix <file> corrects most of them. To accept one, put <!-- rumdl-disable-next-line MD000 --> before the line, with the rule's own number, and the reason in a comment above that. To switch a rule off, make a .rumdl.toml"
 fi
 echo "${#files[@]} Markdown files are correct"
