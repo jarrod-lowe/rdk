@@ -236,7 +236,6 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	warnings = append(warnings, moduleWarnings...)
 	_, moveWarnings := connect.Split(moves)
 	warnings = append(warnings, moveWarnings...)
-	warnings = append(warnings, oldTypeWarnings(store, defs, prev.RdkVersion, opts.Version)...)
 	_, permissionWarnings := connect.Split(pds)
 	warnings = append(warnings, permissionWarnings...)
 	if len(envNames) == 0 {

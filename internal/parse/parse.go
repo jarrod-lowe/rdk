@@ -120,8 +120,8 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 		}
 		def, err := parseFile(store, dir, name, lookup)
 		if err != nil {
-			// A moved field, or a type's old name, is the one error every file
-			// can have at once while migrating, and each is told where it went, so all of them are
+			// A moved field is the one error every file can have at once while
+			// migrating, and each is told where it went, so all of them are
 			// collected and reported together; the file is left out of
 			// everything below. Any other error stops at the first file.
 			if onlyMoved(err) {
@@ -321,8 +321,8 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 	return def, nil
 }
 
-// onlyMoved reports whether err is made up of diagnostics about fields that moved,
-// or a value that has another name, alone (one, or several joined).
+// onlyMoved reports whether err is made up of field-moved diagnostics alone
+// (one, or several joined).
 func onlyMoved(err error) bool {
 	if j, ok := err.(interface{ Unwrap() []error }); ok {
 		for _, e := range j.Unwrap() {
@@ -333,5 +333,5 @@ func onlyMoved(err error) bool {
 		return len(j.Unwrap()) > 0
 	}
 	var d *diag.Error
-	return errors.As(err, &d) && (d.Code == diag.CodeFieldMoved || d.Code == diag.CodeOldEnvironmentType)
+	return errors.As(err, &d) && d.Code == diag.CodeFieldMoved
 }

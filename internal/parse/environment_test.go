@@ -46,6 +46,7 @@ func TestEnvironmentFieldRules(t *testing.T) {
 		in   string // substring of the error
 	}{
 		{"type unknown", "type: stage", "type: staging", diag.CodeFieldNotInChoices, "dev, stage, prod"},
+		{"type of before v0.3", "type: stage", "type: production", diag.CodeFieldNotInChoices, "dev, stage, prod"},
 		{"name too long", "name: stage", "name: abcdefghi", diag.CodeStringTooLong, "limit is 8"},
 		{"name not identifier", "name: stage", "name: Stage", diag.CodeFieldNotIdentifier, "Stage"},
 		{"account upper case", "account: workloads-dev", "account: Workloads", diag.CodeFieldNotIdentifier, "Workloads"},

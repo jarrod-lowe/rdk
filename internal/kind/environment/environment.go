@@ -63,10 +63,7 @@ const deploymentFile = "rdk/deployments/<host>/<owner>/<repo>.yaml"
 
 var accountNumberRE = regexp.MustCompile(`^[0-9]{12}$`)
 
-// OldTypes are what two of the types were called before v0.3, and their names now.
-var OldTypes = map[string]string{"development": naming.TypeDev, "production": naming.TypeProd}
-
-// moved reports a type's old name, and what an environment definition holds that is
+// moved reports what an environment definition holds that is
 // now in a deployment file: its region, its reviewers, and an account that is still a
 // number (a YAML number of any kind, or 12 digits in quotes). The number is
 // never echoed.
@@ -74,11 +71,6 @@ func moved(doc map[string]any) []schema.FieldError {
 	var out []schema.FieldError
 	add := func(field, summary, hint string) {
 		out = append(out, schema.FieldError{Code: diag.CodeFieldMoved, Field: field, Summary: summary, Hint: hint})
-	}
-	if v, ok := doc["type"].(string); ok && OldTypes[v] != "" {
-		out = append(out, schema.FieldError{Code: diag.CodeOldEnvironmentType, Field: "type",
-			Summary: fmt.Sprintf("the type %q is now called %q", v, OldTypes[v]),
-			Hint:    fmt.Sprintf("write type: %s. Nothing that is deployed changes", OldTypes[v])})
 	}
 	if v, ok := doc["account"]; ok && isAccountNumber(v) {
 		add("account", fmt.Sprintf("field \"account\" is an account number, which has moved: the number is now aws.accounts.<name> in the deployment file %s, and account names it", deploymentFile),
