@@ -795,6 +795,12 @@ func mustRead(t *testing.T, path string) []byte {
 func TestLambdaBuildIsReproducible(t *testing.T) {
 	t.Parallel()
 	work := lambdaModule(t, nil)
+	// The commands that rdk apply prints. The build refuses what tidy alone would pick.
+	get := []string{"get"}
+	for _, r := range (lambda.Kind{}).GoRequires() {
+		get = append(get, r.Path+"@"+r.Version)
+	}
+	mustGo(t, work, nil, get...)
 	mustGo(t, work, nil, "mod", "tidy")
 
 	zipPath := filepath.Join(work, ".rdk", "build", "thumbnailer.zip")
@@ -832,6 +838,7 @@ func TestLambdaBuildIsReproducible(t *testing.T) {
 // TestLambdaBuildRejectsUntidyModule runs the build program before go mod
 // tidy: it must refuse, tell the user how to fix go.mod, and write no zip.
 func TestLambdaBuildRejectsUntidyModule(t *testing.T) {
+	t.Parallel()
 	work := lambdaModule(t, nil)
 	out, err := goTool(t, work, nil, "run", "./rdk-managed/build")
 	if err == nil {

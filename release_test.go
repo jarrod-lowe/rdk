@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // scripts/release.sh runs for real here, in a clone of a bare repository that stands
@@ -80,7 +82,7 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"gh": fakeReleaseGH, "go": fakeReleaseGo, "sleep": "#!/bin/sh\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+		if err := testkit.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -148,6 +150,7 @@ func (s *releaseSandbox) run(step string, env ...string) (bool, string, string) 
 }
 
 func TestReleaseChecks(t *testing.T) {
+	t.Parallel()
 	tag := func(v string) func(*releaseSandbox) {
 		return func(s *releaseSandbox) { s.git("push", "-q", "origin", "main~1:refs/tags/"+v) }
 	}
@@ -229,6 +232,7 @@ func TestReleaseChecks(t *testing.T) {
 }
 
 func TestReleaseCheckShowsTheNotesAndPublishesNothing(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		tag, notes, dry string
 		want, not       []string
@@ -283,6 +287,7 @@ func TestReleaseCheckShowsTheNotesAndPublishesNothing(t *testing.T) {
 
 // What gh is given for the notes. It puts GitHub's list after our own text.
 func TestReleaseNotes(t *testing.T) {
+	t.Parallel()
 	const list = " --title v0.2.7 --generate-notes --notes-start-tag "
 	for name, tt := range map[string]struct{ tag, notes, want string }{
 		"the first of a series": {"", "x\n", list + "v0.1.0 --notes-file docs/releases/v0.2.md\n"},
@@ -304,6 +309,7 @@ func TestReleaseNotes(t *testing.T) {
 }
 
 func TestReleasePublish(t *testing.T) {
+	t.Parallel()
 	const once = "gh release create v0.2.7 --repo acme/rdk --target "
 	for name, tt := range map[string]struct {
 		env  string
@@ -341,6 +347,7 @@ func TestReleasePublish(t *testing.T) {
 
 // Re-run failed jobs, after GitHub published but answered with an error.
 func TestReleasePublishAgain(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		elsewhere bool // the tag is at another commit
 		release   string
@@ -381,6 +388,7 @@ func TestReleasePublishAgain(t *testing.T) {
 }
 
 func TestReleaseVerify(t *testing.T) {
+	t.Parallel()
 	const module = "go install github.com/jarrod-lowe/rdk@"
 	for name, tt := range map[string]struct {
 		step string
@@ -406,6 +414,7 @@ func TestReleaseVerify(t *testing.T) {
 		"the check fails":               {"verify", []string{"FAKE_CHECK=1"}, false, "fails the pipeline's check", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newReleaseSandbox(t)
 			if name == "from the last release, not previousRdk" {
 				s.git("push", "-q", "origin", "main~1:refs/tags/v0.1.4", "main~1:refs/tags/v0.1.5-rc.1")

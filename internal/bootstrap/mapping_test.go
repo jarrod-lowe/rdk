@@ -46,6 +46,7 @@ func to(function string) keys { return keys{"lambda:FunctionArn": {function}} }
 // seen to do the same, by hand (measurement 4). An update has two functions there, the old
 // and the new, and each must fit: the model has one, the one that does not.
 func TestWhatADeploymentMayDoToMappings(t *testing.T) {
+	t.Parallel()
 	const esm = "arn:aws:lambda:us-east-1:111111111111:event-source-mapping:x"
 	own, other, send := tags("ResourceTag", "acme", "dev"), tags("ResourceTag", "other", "dev"), tags("RequestTag", "acme", "dev")
 	made := merge(own, send) // a new thing: its tags count as its own
@@ -82,6 +83,7 @@ func TestWhatADeploymentMayDoToMappings(t *testing.T) {
 
 // A function that makes mappings when it runs is held to the same.
 func TestTheBoundaryHoldsMappingsToo(t *testing.T) {
+	t.Parallel()
 	policy := withAccess(t, perm.Policy{}, "  - Effect: Allow\n    Action: \"lambda:*EventSourceMapping\"\n    Resource: \"*\"\n")
 	statements := append(boundaryStatements(t, byDefault(t, "acme", "dev")), added(t, policy.Access.Statements())...)
 	own := tags("ResourceTag", "acme", "dev")
@@ -107,6 +109,7 @@ func TestTheBoundaryHoldsMappingsToo(t *testing.T) {
 
 // The approver sees what rdk adds, wherever it goes.
 func TestTheApproverSeesTheDenials(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		policy perm.Policy
 		want   int

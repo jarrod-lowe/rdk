@@ -213,6 +213,7 @@ func ran(result string) bool { return result != "skipped" }
 const oneCheck = `["go-test"]`
 
 func TestNothingIsDeployedUnlessEveryJobBeforePassed(t *testing.T) {
+	t.Parallel()
 	w := parseWorkflow(t)
 	ends := []string{"success", "failure", "cancelled", "skipped"}
 	deployed := 0
@@ -253,6 +254,7 @@ func TestNothingIsDeployedUnlessEveryJobBeforePassed(t *testing.T) {
 // With no checks the job is skipped, as an empty matrix is an error, and everything
 // that needs it still runs.
 func TestARepositoryWithNoChecksStillDeploys(t *testing.T) {
+	t.Parallel()
 	w := parseWorkflow(t)
 	got := play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: "[]"})
 	if got["code-checks"] != "skipped" || got["apply"] != "success" || got["apply-production"] != "success" {
@@ -265,6 +267,7 @@ func TestARepositoryWithNoChecksStillDeploys(t *testing.T) {
 }
 
 func TestACancelledRunDeploysNothing(t *testing.T) {
+	t.Parallel()
 	got := play(t, parseWorkflow(t), scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, runCancelled: true})
 	if ran(got["apply"]) || ran(got["apply-production"]) {
 		t.Errorf("results = %v", got)
@@ -273,6 +276,7 @@ func TestACancelledRunDeploysNothing(t *testing.T) {
 
 // The plans are for people to read, and slow, so they start whatever the code checks do.
 func TestPlansDoNotWaitForTheCodeChecks(t *testing.T) {
+	t.Parallel()
 	w := parseWorkflow(t)
 	for _, end := range []string{"success", "failure", "cancelled"} {
 		got := play(t, w, scenario{event: "pull_request", checks: oneCheck, ends: map[string]string{"code-checks": end}})
@@ -287,6 +291,7 @@ func TestPlansDoNotWaitForTheCodeChecks(t *testing.T) {
 
 // A fork's code is checked like any other: the job has no credentials to lose.
 func TestCodeChecksRunForForks(t *testing.T) {
+	t.Parallel()
 	got := play(t, parseWorkflow(t), scenario{event: "pull_request", checks: oneCheck, fork: true})
 	if got["code-checks"] != "success" || got["plan"] != "skipped" || got["rdk-checks"] != "success" {
 		t.Errorf("results = %v", got)
@@ -294,6 +299,7 @@ func TestCodeChecksRunForForks(t *testing.T) {
 }
 
 func TestTheExpressionReader(t *testing.T) {
+	t.Parallel()
 	vars := map[string]string{"a.b-c": "x", "d": ""}
 	funcs := map[string]bool{"always": true, "cancelled": false}
 	for text, want := range map[string]bool{

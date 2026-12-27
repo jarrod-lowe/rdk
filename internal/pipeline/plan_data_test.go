@@ -17,6 +17,7 @@ const dataWarning = "of your own Terraform"
 // data. So the comment names them, and leaves out those that are often replaced and
 // hold nothing, or people would stop reading it.
 func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
+	t.Parallel()
 	type change struct{ address, typ, actions string }
 	const forced = `"delete", "forced"` // deleted, with force_destroy
 	const (
@@ -107,6 +108,7 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 // A plan does not say what a definition that is gone was. The script knows rdk's own
 // modules by their resources, which must be all of them.
 func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("static/scripts/plan-summary.sh")
 	if err != nil {
 		t.Fatal(err)

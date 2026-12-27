@@ -41,9 +41,11 @@ func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
 		// the user's Lambda, where stdout is the log stream CloudWatch reads.
 		// And buildtool: a standalone program rdk ships into the user's repo,
 		// whose own stdout and stderr are its user interface.
+		// And testkit, which only tests use.
 		if q := filepath.ToSlash(p); strings.HasPrefix(q, "internal/logger/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/lambdaruntime/") ||
-			strings.HasPrefix(q, "internal/kind/lambda/buildtool/") {
+			strings.HasPrefix(q, "internal/kind/lambda/buildtool/") ||
+			strings.HasPrefix(q, "internal/testkit/") {
 			return nil
 		}
 		body, err := os.ReadFile(p)

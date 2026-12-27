@@ -1,14 +1,16 @@
 package pipeline
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 func TestHooksAreTheSixNoOpScripts(t *testing.T) {
+	t.Parallel()
 	hooks := Hooks()
 	var names []string
 	for _, h := range hooks {
@@ -69,6 +71,7 @@ func TestHooksAreTheSixNoOpScripts(t *testing.T) {
 }
 
 func TestHooksPassShellcheck(t *testing.T) {
+	t.Parallel()
 	sc, err := exec.LookPath("shellcheck")
 	if err != nil {
 		t.Log("shellcheck is not installed; CI installs it")
@@ -78,7 +81,7 @@ func TestHooksPassShellcheck(t *testing.T) {
 	var files []string
 	for _, h := range Hooks() {
 		f := filepath.Join(dir, h.Name)
-		if err := os.WriteFile(f, h.Content, 0o755); err != nil {
+		if err := testkit.WriteFile(f, h.Content, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		files = append(files, f)
@@ -91,10 +94,11 @@ func TestHooksPassShellcheck(t *testing.T) {
 // The hooks are what run-hook.sh runs: they exit 0 and so never fail a job
 // until edited.
 func TestSeededHooksRunAndSucceed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, h := range Hooks() {
 		f := filepath.Join(dir, h.Name)
-		if err := os.WriteFile(f, h.Content, 0o755); err != nil {
+		if err := testkit.WriteFile(f, h.Content, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command(f).CombinedOutput(); err != nil || len(out) != 0 {

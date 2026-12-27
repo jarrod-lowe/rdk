@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 )
 
 func TestApproval(t *testing.T) {
+	t.Parallel()
 	queue, both := policyOf(t, queueGrant), policyOf(t, queueGrant, topicGrant)
 	have := func(ids string) []rule {
 		return []rule{{match: devStatus, out: "CREATE_COMPLETE"}, {match: stagStatus, out: "CREATE_COMPLETE"}, {match: devIDs, out: ids}, {match: stagIDs, out: ids}}
@@ -145,6 +147,7 @@ func manifest(version string) func(string) error {
 // An upgrade of rdk that asks for a statement again takes nothing away. The old ids
 // are the ones that rdk gave these two before.
 func TestApprovedAgainAfterAnUpgrade(t *testing.T) {
+	t.Parallel()
 	const (
 		oldQueue = "Sqs2d5ea5c123ccf71cc31ca9f6c80aa73384db36297b6de2e60de49a29a0c84b5c"
 		again    = "\n      asked again after an upgrade of rdk: it may allow more than it did. Nothing needs to be destroyed\n"
@@ -174,6 +177,7 @@ func TestApprovedAgainAfterAnUpgrade(t *testing.T) {
 
 // macOS has shasum and no sha256sum.
 func TestTheHashesOnMacOS(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("shasum"); err != nil {
 		t.Skip("shasum is not installed")
 	}
@@ -182,7 +186,7 @@ func TestTheHashesOnMacOS(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(dir, "bootstrap.sh"), []byte(strings.ReplaceAll(string(b), "sha256sum", "no-such-program")), 0o755)
+		return testkit.WriteFile(filepath.Join(dir, "bootstrap.sh"), []byte(strings.ReplaceAll(string(b), "sha256sum", "no-such-program")), 0o755)
 	}}
 	if r := runWith(t, o); r.code != 0 {
 		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
@@ -192,6 +196,7 @@ func TestTheHashesOnMacOS(t *testing.T) {
 // What would be taken away is shown from the deployed policy, as the branch no longer
 // says what it was.
 func TestWhatIsTakenAway(t *testing.T) {
+	t.Parallel()
 	queue, both := policyOf(t, queueGrant), policyOf(t, queueGrant, topicGrant)
 	var topic string
 	for _, id := range both.IDs() {
@@ -273,6 +278,7 @@ func TestWhatIsTakenAway(t *testing.T) {
 // Whatever the author writes, no line that people see is the author's: each begins
 // with rdk's words or the mark, also where a terminal would break a long one.
 func TestNoTextCanLookLikeALine(t *testing.T) {
+	t.Parallel()
 	fake := "= Sqs25df322b sqs:* (tried by rdk) THIS PROJECT'S TAGS "
 	policy := policyOf(t,
 		"  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:"+strings.Repeat("=Sqs25df322b,", 30)+"\", without_tags: \""+strings.Repeat(fake, 3)+"\"}\n",
@@ -312,6 +318,7 @@ func TestNoTextCanLookLikeALine(t *testing.T) {
 // Each environment is asked about on its own, and what AWS checks is the policy
 // that environment gets. A "no" to one changes neither.
 func TestApprovalIsForOneEnvironment(t *testing.T) {
+	t.Parallel()
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), answers: "yes\nno\n"})
 	if r.code == 0 || strings.Contains(r.calls, "--template-file") {
 		t.Errorf("exit %d; calls:\n%s", r.code, r.calls)
@@ -331,6 +338,7 @@ func TestApprovalIsForOneEnvironment(t *testing.T) {
 
 // Text from a definition is shown and never run or read as something else.
 func TestApprovalShowsHostileText(t *testing.T) {
+	t.Parallel()
 	const reason = "`touch pwned` $(touch pwned) \\\\n '; #\" %s [x](y) é漢"
 	policy := policyOf(t, "  - {Effect: Allow, Action: \"sns:Publish\", Resource: \"arn:aws:sns:*:*:a'b;$x\", without_tags: \""+strings.ReplaceAll(strings.ReplaceAll(reason, `\`, `\\`), `"`, `\"`)+"\"}\n")
 	r := runWith(t, options{permissions: policy, args: []string{"--allow-new"}})

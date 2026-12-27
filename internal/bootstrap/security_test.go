@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // fakeSecurity is a gh that keeps the security features of one repository in $STATE, and
@@ -89,7 +91,7 @@ func newSecured(t *testing.T) *secured {
 	t.Helper()
 	s := &secured{newProtected(t)}
 	for name, content := range map[string]string{"security.sh": string(securityScript), "bin/gh": fakeSecurity} {
-		if err := os.WriteFile(filepath.Join(s.dir, name), []byte(content), 0o755); err != nil {
+		if err := testkit.WriteFile(filepath.Join(s.dir, name), []byte(content), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -139,6 +141,7 @@ func (s *secured) run(answer string, args ...string) (int, string, []string) {
 }
 
 func TestSecuritySwitchesAllOnAndThenChangesNothing(t *testing.T) {
+	t.Parallel()
 	all := []string{putAlerts, putUpdates, patchScanning, patchPush, patchCodeQL, putReporting}
 	for name, tt := range map[string]struct {
 		args []string
@@ -170,6 +173,7 @@ func TestSecuritySwitchesAllOnAndThenChangesNothing(t *testing.T) {
 }
 
 func TestSecurityChangesOnlyWhatIsOff(t *testing.T) {
+	t.Parallel()
 	s := newSecured(t)
 	s.set("alerts", "")
 	s.set("codeql", `{"state": "configured", "languages": ["go"], "query_suite": "extended"}`)
@@ -181,6 +185,7 @@ func TestSecurityChangesOnlyWhatIsOff(t *testing.T) {
 }
 
 func TestSecurityAsks(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		answer string
 		code   int
@@ -205,6 +210,7 @@ func TestSecurityAsks(t *testing.T) {
 // What a private repository cannot have is never tried, and always named. It does not fail
 // the run, now or ever.
 func TestSecurityOfAPrivateRepository(t *testing.T) {
+	t.Parallel()
 	s := newSecured(t)
 	s.private()
 	missing := []string{
@@ -248,6 +254,7 @@ func TestSecurityOfAPrivateRepository(t *testing.T) {
 
 // One that GitHub refuses, or takes and does not do, does not stop the others.
 func TestSecurityGoesOnAfterARefusal(t *testing.T) {
+	t.Parallel()
 	features := map[string]string{"alerts": "Dependabot alerts", "updates": "Dependabot security updates", "scanning": "secret scanning",
 		"push": "secret scanning push protection", "codeql": "CodeQL code scanning", "reporting": "private vulnerability reporting", "releases": "immutable releases"}
 	for name, title := range features {
@@ -287,6 +294,7 @@ func TestSecurityGoesOnAfterARefusal(t *testing.T) {
 
 // No permission to look is not the same as off: it is not written over, and fails the run.
 func TestSecurityDoesNotTakeUnseenForOff(t *testing.T) {
+	t.Parallel()
 	const old = "2020-01-01T00:00:00Z"
 	for name, tt := range map[string]struct {
 		state map[string]string
@@ -330,6 +338,7 @@ func TestSecurityDoesNotTakeUnseenForOff(t *testing.T) {
 }
 
 func TestSecurityLeavesACodeQLSetupAlone(t *testing.T) {
+	t.Parallel()
 	recent := time.Now().UTC().AddDate(0, 0, -10).Format(time.RFC3339)
 	old := time.Now().UTC().AddDate(0, 0, -100).Format(time.RFC3339)
 	analysis := func(key, at string) string {
@@ -371,6 +380,7 @@ func TestSecurityLeavesACodeQLSetupAlone(t *testing.T) {
 
 // CodeQL that is not at work yet is a note, and not a failure.
 func TestSecurityOfCodeQLThatComesLater(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		state map[string]string
 		want  string
@@ -397,6 +407,7 @@ func TestSecurityOfCodeQLThatComesLater(t *testing.T) {
 // Security updates that GitHub paused are not at work. To switch them on again counts as
 // the interest that GitHub waits for.
 func TestSecurityOfPausedUpdates(t *testing.T) {
+	t.Parallel()
 	s := newSecured(t)
 	s.set("updates", `{"enabled": true, "paused": true}`)
 	code, out, calls := s.run("", allowSecurity)
@@ -414,6 +425,7 @@ func TestSecurityOfPausedUpdates(t *testing.T) {
 }
 
 func TestSecurityStopsBeforeItLooks(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct{ file, content, want string }{
 		"not an administrator":  {"repo", `{"private": false, "permissions": {"admin": false}}`, "need an administrator of acme/app"},
 		"archived":              {"repo", `{"private": false, "archived": true, "permissions": {"admin": true}}`, "is archived"},

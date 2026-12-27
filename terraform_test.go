@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // Running terraform is most of this package's time, so these helpers share what
@@ -33,11 +35,12 @@ func terraformBinary(t *testing.T) string {
 }
 
 // terraformCommand is a command with no credentials that it could use, and no way
-// to find any.
+// to find any. Go's garbage collector, in Terraform and in the provider, runs less often
+// than it would by itself: that took a third of the time, and there is enough memory.
 func terraformCommand(tf, dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command(tf, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
+	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1", "GOGC=400")
 	return cmd
 }
 
@@ -105,8 +108,15 @@ func providerMirror(t *testing.T, tf string) string {
 	return filepath.Join(mirror.dir, ".terraform", "providers")
 }
 
+// slowTests are the parts in which CI runs the slowest of these tests, so that they do
+// not wait for each other. The other tests are in part 1, and part 4 is for other packages.
+var slowTests = map[int][]string{
+	2: {"TestAFunctionGetsItsVariablesInOneApply"},
+	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAPermissionCanBeReplacedByANewOneFirst"},
+}
+
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := testkit.Main(m, 1, slowTests)
 	if mirror.dir != "" {
 		_ = os.RemoveAll(mirror.dir)
 	}

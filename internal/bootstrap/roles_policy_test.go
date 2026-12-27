@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -32,16 +33,16 @@ type request struct {
 
 // glob matches IAM's wildcards; path.Match will not do, as its * stops at "/".
 func glob(pattern, s string) bool {
-	re, ok := globs[pattern]
-	if !ok {
-		re = regexp.MustCompile("^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$")
-		globs[pattern] = re
+	if re, ok := globs.Load(pattern); ok {
+		return re.(*regexp.Regexp).MatchString(s)
 	}
+	re := regexp.MustCompile("^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$")
+	globs.Store(pattern, re)
 	return re.MatchString(s)
 }
 
-// globs holds the compiled patterns; these tests do not run in parallel.
-var globs = map[string]*regexp.Regexp{}
+// globs holds the compiled patterns.
+var globs sync.Map
 
 func list(v any) []string {
 	switch x := v.(type) {
@@ -472,6 +473,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 }
 
 func TestApplyRolePolicies(t *testing.T) {
+	t.Parallel()
 	statements := applyStatements(t, byDefault(t, "acme", "dev"))
 	cases, guarded := applyCases()
 	for _, c := range cases {
@@ -498,6 +500,7 @@ func TestApplyRolePolicies(t *testing.T) {
 // them comes out differently. So an action cannot be dropped by accident, nor
 // one added that no case needs.
 func TestEveryActionIsTested(t *testing.T) {
+	t.Parallel()
 	statements := applyStatements(t, byDefault(t, "acme", "dev"))
 	cases, guarded := applyCases()
 	everyActionMatters(t, statements, func() bool {
@@ -555,6 +558,7 @@ func everyActionMatters(t *testing.T, statements []map[string]any, broken func()
 // is anything refused to the functions' roles here: their boundary has no
 // denial of it, so a kind that lets a function read a queue can allow it.
 func TestDeployRolesCannotTakeMessages(t *testing.T) {
+	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	for _, role := range []string{"PlanRole", "ApplyRole"} {
 		statements := append(roleStatements(t, rolesDoc(t), role, f), map[string]any{"Effect": "Allow", "Action": []any{"*"}, "Resource": "*"})
@@ -584,6 +588,7 @@ func TestDeployRolesCannotTakeMessages(t *testing.T) {
 // shape. A kind whose names the policy makes differently, or a policy that
 // changed, would be refused by AWS; this finds it first.
 func TestDefaultPolicyNamesMatchTheApplyRole(t *testing.T) {
+	t.Parallel()
 	statements := applyStatements(t, byDefault(t, "acme", "dev"))
 	env := naming.Environment{Name: "dev", Account: "workloads-dev"}
 	for _, c := range []struct {
@@ -621,6 +626,7 @@ const roleActions = "AttachRolePolicy CreateRole CreateServiceLinkedRole DeleteR
 // The wildcards for roles are short for these actions, and no others.
 // GetRolePolicy comes with them, but ReadOnlyAccess allows it on every role.
 func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
+	t.Parallel()
 	want := append(strings.Fields(strings.ReplaceAll(changeRole, "iam:", "")), "CreateRole", "GetRolePolicy")
 	slices.Sort(want)
 	for _, s := range applyStatements(t, byDefault(t, "acme", "dev")) {
@@ -644,6 +650,7 @@ func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
 // Every Allow is conditional on both tags, but for the few that cannot be. A
 // new statement has to be conditional too, or be added here with its reason.
 func TestEveryAllowIsHeldToTheTags(t *testing.T) {
+	t.Parallel()
 	exceptions := map[string]string{
 		"PassOwnRoles": "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
 		"State":        "exact keys in the state bucket, which carries no project's tags",
@@ -695,6 +702,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 // Two keys in one StringNotEquals are ANDed: a statement denying "either tag is
 // wrong" would deny only when both are.
 func TestDenialsTestOneTagEach(t *testing.T) {
+	t.Parallel()
 	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "guard-rdk") {
 		conds, _ := s["Condition"].(map[string]any)
 		if block, ok := conds["StringNotEquals"].(map[string]any); ok && len(block) != 1 {
@@ -712,6 +720,7 @@ func longest() fill {
 // IAM counts a role's inline policies together, without whitespace, and takes
 // no more than 10,240 characters.
 func TestApplyRolePoliciesFit(t *testing.T) {
+	t.Parallel()
 	total := 0
 	for _, s := range applyStatements(t, longest()) {
 		b, err := json.Marshal(s)
@@ -739,6 +748,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // from the previous template can still deploy the generated Terraform, and may. If
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
+	t.Parallel()
 	const version, hash = 3, "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
@@ -788,6 +798,7 @@ func boundaryCases() []policyCase {
 }
 
 func TestBoundaryLimitsTheExecutionRoles(t *testing.T) {
+	t.Parallel()
 	// A role's own policies cannot matter: this one allows everything.
 	admin := []map[string]any{{"Effect": "Allow", "Action": []any{"*"}, "Resource": "*"}}
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
@@ -820,6 +831,7 @@ func TestBoundaryLimitsTheExecutionRoles(t *testing.T) {
 // The state's bucket can have a name that fits a project's, as its prefix is the
 // deployment's choice. No function may read it: state holds secrets.
 func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
+	t.Parallel()
 	for _, on := range []string{"/state/dev/terraform.tfstate", ""} {
 		r := request{action: "s3:GetObject", resource: stateARN + on}
 		if on == "" {
@@ -837,6 +849,7 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 // A kind that offers a new action, or on a new sort of resource, fails here until
 // the boundary has it (and RolesVersion is raised).
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
+	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
 	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos"}
 	granted := 0
@@ -906,6 +919,7 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 
 // IAM takes no more than 6,144 characters, without whitespace, in a managed policy.
 func TestBoundaryFits(t *testing.T) {
+	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
 	if err != nil {
 		t.Fatal(err)
@@ -920,6 +934,7 @@ func TestBoundaryFits(t *testing.T) {
 // with another path, the roles under that one can be made and passed, and the
 // default's cannot.
 func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
+	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	f.path, f.boundary = "/teams/blue/dev/of.acme/", "limits-of-dev"
 	statements := applyStatements(t, f)
@@ -951,6 +966,7 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 // Nothing in the template builds the path or the boundary's name itself, and
 // rdk's own roles and policy are not in the path.
 func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
+	t.Parallel()
 	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") {
 		t.Error("roles.yaml builds the default policy's path or boundary name")
 	}
@@ -968,6 +984,7 @@ func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 // Someone who deploys the stack by hand can give it no path that rdk would refuse
 // for its characters, and none that rdk accepts is refused by CloudFormation.
 func TestThePathPatternMatchesTheCheck(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(at(t, rolesDoc(t), "Parameters.RolePath.AllowedPattern").(string))
 	for _, p := range []string{"/", "", "/a", "a/", "/a/", "/a//b/", "/rdk/acme/dev/", "/a*/", "/a?/", "/${x}/", "/a b/", "/A1+=,.@_-/b/", "/a/\n"} {
 		if got, want := re.MatchString(p), naming.CheckRolePath(p) == nil; got != want {
@@ -980,6 +997,7 @@ func TestThePathPatternMatchesTheCheck(t *testing.T) {
 // replace one that has a name: an edit here would fail every update of every
 // stack that is deployed. If this must change, so must the boundary's name.
 func TestTheBoundarysDescriptionNeverChanges(t *testing.T) {
+	t.Parallel()
 	const deployed = "The most that any role rdk deploys in this environment may do."
 	if got := at(t, rolesDoc(t), "Resources.Boundary.Properties.Description"); got != deployed {
 		t.Errorf("the boundary's Description is %q; it can never be anything but %q", got, deployed)
@@ -989,6 +1007,7 @@ func TestTheBoundarysDescriptionNeverChanges(t *testing.T) {
 // NamePrefix is what rdk apply holds the naming policy to, and these are the
 // permissions that make it necessary.
 func TestNamePrefixIsWhatThePermissionsAssume(t *testing.T) {
+	t.Parallel()
 	statements := applyStatements(t, byDefault(t, "acme", "dev"))
 	flat, path := NamePrefix("acme", "dev", naming.Flat), NamePrefix("acme", "dev", naming.Path)
 	k := keys{
@@ -1010,6 +1029,7 @@ func TestNamePrefixIsWhatThePermissionsAssume(t *testing.T) {
 // uses the boundary stops its deletion, and this keeps the plan and apply roles
 // until then, so what is left can still be seen and destroyed.
 func TestTheBoundaryIsDeletedBeforeTheRoles(t *testing.T) {
+	t.Parallel()
 	if got := list(at(t, rolesDoc(t), "Resources.Boundary.DependsOn")); !slices.Equal(got, []string{"PlanRole", "ApplyRole"}) {
 		t.Errorf("the boundary depends on %v, want PlanRole and ApplyRole", got)
 	}

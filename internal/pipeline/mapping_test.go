@@ -8,6 +8,7 @@ import (
 
 // What rdk denies about mappings has a way round, which AWS's error does not say.
 func TestAdviceAboutLambda(t *testing.T) {
+	t.Parallel()
 	const text = "Error: a Lambda thing: api error AccessDeniedException: User: u is not authorized to perform: %s on resource: %s with an explicit deny in an identity-based policy\n\n  with module.jobs.x.y,\n"
 	for name, c := range map[string]struct{ action, resource, want, not string }{
 		"a mapping elsewhere": {"lambda:CreateEventSourceMapping", "*", "only a function of this environment", "whatever permissions say"},

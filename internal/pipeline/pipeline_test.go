@@ -20,6 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // sample is the definitions of three environments, one of them production
@@ -97,7 +98,7 @@ func (r rendered) writeTo(t *testing.T, dir string) {
 		if exec {
 			mode = 0o755
 		}
-		if err := os.WriteFile(p, b, mode); err != nil {
+		if err := testkit.WriteFile(p, b, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -110,6 +111,7 @@ func (r rendered) writeTo(t *testing.T, dir string) {
 }
 
 func TestNoEnvironmentsWritesNothing(t *testing.T) {
+	t.Parallel()
 	r := render(t, Spec{Project: "acme"})
 	if len(r.managed) != 1 /* the manifest */ || len(r.outside) != 0 {
 		t.Errorf("wrote managed %v, outside %v, want nothing", keys(r.managed), keys(r.outside))
@@ -126,6 +128,7 @@ func keys[V any](m map[string]V) []string {
 }
 
 func TestWorkflowIsIdenticalWhateverTheEnvironments(t *testing.T) {
+	t.Parallel()
 	one := Spec{Project: "x", Environments: sample().Environments[:1]}
 	more := render(t, sample())
 	if !bytes.Equal(render(t, one).outside[WorkflowPath], more.outside[WorkflowPath]) {
@@ -140,6 +143,7 @@ func TestWorkflowIsIdenticalWhateverTheEnvironments(t *testing.T) {
 }
 
 func TestAddingAnEnvironmentChangesOnlyTheManagedDirectory(t *testing.T) {
+	t.Parallel()
 	before := sample()
 	after := sample()
 	after.Environments = append(after.Environments, Environment{
@@ -163,6 +167,7 @@ func TestAddingAnEnvironmentChangesOnlyTheManagedDirectory(t *testing.T) {
 }
 
 func TestEnvironmentsJSON(t *testing.T) {
+	t.Parallel()
 	r := render(t, sample())
 	var doc map[string]any
 	if err := json.Unmarshal(r.managed["pipeline/environments.json"], &doc); err != nil {
@@ -198,6 +203,7 @@ func TestEnvironmentsJSON(t *testing.T) {
 }
 
 func TestRoleARNPartition(t *testing.T) {
+	t.Parallel()
 	for region, want := range map[string]string{
 		"ap-southeast-2": "arn:aws:iam::1:role/r", "us-gov-west-1": "arn:aws-us-gov:iam::1:role/r", "cn-north-1": "arn:aws-cn:iam::1:role/r",
 	} {
@@ -208,6 +214,7 @@ func TestRoleARNPartition(t *testing.T) {
 }
 
 func TestEnvironmentsDoNotDependOnOrder(t *testing.T) {
+	t.Parallel()
 	want := render(t, sample()).managed["pipeline/environments.json"]
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 20 {
@@ -220,6 +227,7 @@ func TestEnvironmentsDoNotDependOnOrder(t *testing.T) {
 }
 
 func TestUnknownTypeIsRefused(t *testing.T) {
+	t.Parallel()
 	s := sample()
 	s.Environments[0].Type = "qa"
 	if err := Add(repofs.NewFileSet(), s); err == nil {
@@ -228,6 +236,7 @@ func TestUnknownTypeIsRefused(t *testing.T) {
 }
 
 func TestTerraformVersionIsPinnedAndAtLeast1_10(t *testing.T) {
+	t.Parallel()
 	m := regexp.MustCompile(`^1\.(\d+)\.\d+$`).FindStringSubmatch(TerraformVersion)
 	if m == nil {
 		t.Fatalf("TerraformVersion %q is not an exact 1.x.y", TerraformVersion)
@@ -245,6 +254,7 @@ func TestTerraformVersionIsPinnedAndAtLeast1_10(t *testing.T) {
 }
 
 func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
+	t.Parallel()
 	r := render(t, sample())
 	for p := range r.managed {
 		if !strings.HasPrefix(p, "pipeline/") {
@@ -315,6 +325,7 @@ func needs(j job) []string {
 }
 
 func TestWorkflowTriggersAndPermissions(t *testing.T) {
+	t.Parallel()
 	w := parseWorkflow(t)
 	for _, ev := range []string{"pull_request", "push"} {
 		if got := w.On[ev]["branches"]; !slices.Equal(got, []string{"main"}) {
@@ -356,6 +367,7 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 }
 
 func TestWorkflowJobGraph(t *testing.T) {
+	t.Parallel()
 	w := parseWorkflow(t)
 	for name, want := range map[string][]string{
 		"setup": nil, "check": {"setup"}, "build": {"setup"}, "code-checks": {"setup"},
@@ -405,6 +417,7 @@ func TestWorkflowJobGraph(t *testing.T) {
 }
 
 func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
+	t.Parallel()
 	for name, j := range parseWorkflow(t).Jobs {
 		want := strings.HasPrefix(name, "apply")
 		if got := j.Environment == "${{ matrix.env }}"; got != want {
@@ -419,6 +432,7 @@ func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 // main's rules ask for this job alone. It passes only if the others did, or if the plans
 // had a reason not to run, or if there are no code checks.
 func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
+	t.Parallel()
 	j := parseWorkflow(t).Jobs["rdk-checks"]
 	if len(j.Steps) != 1 || j.Steps[0].Uses != "" || strings.Contains(j.Steps[0].Run, "${{") {
 		t.Fatalf("steps = %+v", j.Steps)
@@ -466,6 +480,7 @@ func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
 }
 
 func TestEveryJobChecksOutThenUsesOneLocalAction(t *testing.T) {
+	t.Parallel()
 	for name, j := range parseWorkflow(t).Jobs {
 		if name == "plan-skipped" {
 			// Prints one notice: nothing to check out, nothing to trust.
@@ -500,6 +515,7 @@ func usesLines(text string) [][2]string {
 }
 
 func TestRemoteActionsArePinnedToACommit(t *testing.T) {
+	t.Parallel()
 	texts := map[string]string{"workflow": string(workflow)}
 	for p, b := range render(t, sample()).managed {
 		if strings.HasSuffix(p, "action.yml") {
@@ -530,6 +546,7 @@ func TestRemoteActionsArePinnedToACommit(t *testing.T) {
 }
 
 func TestComposedActions(t *testing.T) {
+	t.Parallel()
 	r := render(t, sample())
 	type action struct {
 		Inputs  map[string]any `yaml:"inputs"`
@@ -630,6 +647,7 @@ func TestComposedActions(t *testing.T) {
 }
 
 func TestActionlintAndShellcheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	render(t, sample()).writeTo(t, dir)
 	if path, err := exec.LookPath("actionlint"); err != nil {
@@ -669,6 +687,7 @@ func TestActionlintAndShellcheck(t *testing.T) {
 // request's merge commit with its base, so the job checks out two commits and
 // adds no permission; the check action runs the script before the drift check.
 func TestCheckJobNoticesNeedHistoryAndNoNewPermission(t *testing.T) {
+	t.Parallel()
 	j := parseWorkflow(t).Jobs["check"]
 	if len(j.Steps) != 2 || j.Steps[0].With["fetch-depth"] != uint64(2) {
 		t.Errorf("check job steps = %+v, want a checkout with fetch-depth 2 and the action", j.Steps)
