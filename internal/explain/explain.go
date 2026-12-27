@@ -76,7 +76,7 @@ func Resource(store repofs.Store, dir, name string) (lines, warnings []diag.Diag
 // find is the definition of a resource, or an error that lists all there are.
 func find(defs []parse.Definition, dir, name string) (parse.Definition, kind.Kind, error) {
 	var known []string
-	summary := fmt.Sprintf("there is no resource called %q", name)
+	summary := ""
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if _, ok := k.(kind.Module); ok {
@@ -89,6 +89,12 @@ func find(defs []parse.Definition, dir, name string) (parse.Definition, kind.Kin
 		}
 	}
 	slices.Sort(known)
+	if summary == "" {
+		summary = fmt.Sprintf("there is no resource called %q", name)
+		if near, ok := parse.Nearest(name, known); ok {
+			summary += fmt.Sprintf("; did you mean %q?", near)
+		}
+	}
 	hint := "the resources are " + settings.And(known)
 	switch len(known) {
 	case 0:

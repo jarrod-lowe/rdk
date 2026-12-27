@@ -80,8 +80,9 @@ func TestResourceRefuses(t *testing.T) {
 		code, summary, hint string
 	}{
 		"an unknown name": {"apy", map[string]string{"api.yaml": function, "photos.yaml": "kind: s3-bucket\nname: photos\ndescription: d\n"},
-			diag.CodeResourceUnknown, `there is no resource called "apy"`, "the resources are api and photos"},
-		"the only one":   {"apy", map[string]string{"api.yaml": function}, diag.CodeResourceUnknown, `there is no resource called "apy"`, "the only resource is api"},
+			diag.CodeResourceUnknown, `there is no resource called "apy"; did you mean "api"?`, "the resources are api and photos"},
+		"the only one":   {"apy", map[string]string{"api.yaml": function}, diag.CodeResourceUnknown, `there is no resource called "apy"; did you mean "api"?`, "the only resource is api"},
+		"like none":      {"thumbnailer", map[string]string{"api.yaml": function}, diag.CodeResourceUnknown, `there is no resource called "thumbnailer"`, "the only resource is api"},
 		"none yet":       {"api", nil, diag.CodeResourceUnknown, `there is no resource called "api"`, "there are none yet: add a definition in rdk/"},
 		"an environment": {"dev", map[string]string{"dev.yaml": dev, "api.yaml": function}, diag.CodeResourceUnknown, `"dev" is not a resource: its kind is environment (rdk/dev.yaml)`, "the only resource is api"},
 		"a file that is wrong": {"api", map[string]string{"api.yaml": function + "memory_mb: 1\n"},
