@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	prodYAML = "kind: environment\nname: prod\ndescription: Production\ntype: production\naccount: workloads-prod\n"
+	prodYAML = "kind: environment\nname: prod\ndescription: Production\ntype: prod\naccount: workloads-prod\n"
 )
 
 func twoEnvFiles(extra map[string]string) map[string]string {
@@ -175,8 +175,8 @@ func TestANameClashOnlyAnAccountNumberShowsIsReportedAgainstTheDeploymentFile(t 
 	defs := map[string]string{
 		"rdk/eu-photos.yaml": "kind: s3-bucket\nname: eu-photos\ndescription: x\n",
 		"rdk/photos.yaml":    photosYAML,
-		"rdk/dev.yaml":       envIn("dev", "development", "acct-a"),
-		"rdk/dev-eu.yaml":    envIn("dev-eu", "development", "acct-b"),
+		"rdk/dev.yaml":       envIn("dev", "dev", "acct-a"),
+		"rdk/dev-eu.yaml":    envIn("dev-eu", "dev", "acct-b"),
 	}
 	run := func(a, b string) error {
 		files := map[string]string{}

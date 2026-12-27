@@ -46,7 +46,7 @@ through three channels: policy (env-type-resolved settings), feature flags
 as cheaper than divergence), and selectors (per-environment asset/config
 choice, e.g. branding files for white-labels). Each environment is a
 `kind: environment` definition naming its account and region, with a type
-(`development`, `stage`, `production`) that drives policy resolution and
+(`dev`, `stage`, `prod`) that drives policy resolution and
 pipeline gating. Labels are deferred until flags or selectors need them.
 Physical names, and the IAM path of the roles rdk creates, come from a naming
 policy, so the same graph deploys to every environment without collisions.

@@ -80,9 +80,11 @@ jobs:
       matrix:
         check: ${{ fromJSON(needs.setup.outputs.checks) }}
     steps:
+      # The whole history is for the search for secrets. The others need one commit.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.check != 'secrets' && 1 || 0 }}
       - uses: ./rdk-managed/pipeline/actions/code-checks
         with:
           check: ${{ matrix.check }}
@@ -92,7 +94,7 @@ jobs:
   # that counts, not whose pull request it is, so a person's push to Dependabot's branch
   # is planned. The check job fails a run of Dependabot's that needs a plan.
   plan-skipped:
-    if: >-
+    if: >- # zizmor: ignore[bot-conditions] the job only prints a notice, so nothing is won by pretending to be Dependabot
       github.event_name == 'pull_request'
       && (github.event.pull_request.head.repo.full_name != github.repository
       || github.actor == 'dependabot[bot]')

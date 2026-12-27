@@ -37,8 +37,8 @@ func sample() Spec {
 	}
 	return Spec{Project: "acme", Checks: []codecheck.Name{codecheck.GoTest}, Environments: []Environment{
 		env("stage", "stage", "workloads-dev"),
-		env("prod", "production", "workloads-prod"),
-		env("dev", "development", "workloads-dev"),
+		env("prod", "prod", "workloads-prod"),
+		env("dev", "dev", "workloads-dev"),
 	}}
 }
 
@@ -56,7 +56,7 @@ type rendered struct {
 func render(t *testing.T, spec Spec) rendered {
 	t.Helper()
 	set := repofs.NewFileSet()
-	set.AllowOutside(WorkflowPath)
+	set.AllowOutside(WorkflowPath, SecurityWorkflowPath)
 	if err := Add(set, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestAddingAnEnvironmentChangesOnlyTheManagedDirectory(t *testing.T) {
 	before := sample()
 	after := sample()
 	after.Environments = append(after.Environments, Environment{
-		Name: "sandbox", Type: "development", AccountName: "workloads-dev",
+		Name: "sandbox", Type: "dev", AccountName: "workloads-dev",
 		StateKey: "acme/sandbox/terraform.tfstate",
 	})
 	a, b := render(t, before), render(t, after)
@@ -186,7 +186,7 @@ func TestEnvironmentsJSON(t *testing.T) {
 	}
 	prod := doc["environments"].([]any)[1].(map[string]any)
 	for k, want := range map[string]any{
-		"name": "prod", "type": "production", "account_name": "workloads-prod",
+		"name": "prod", "type": "prod", "account_name": "workloads-prod",
 		"state_key": "acme/prod/terraform.tfstate", "stack": "acme-prod-rdk-bootstrap",
 		"roles_template_sha256": testRolesHash, "roles_version": float64(testRolesVersion),
 		"plan_role": "acme-prod-rdk-plan", "apply_role": "acme-prod-rdk-apply",
@@ -260,7 +260,7 @@ func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
 		if !strings.HasPrefix(p, "pipeline/") {
 			continue
 		}
-		wantExec := strings.HasSuffix(p, ".sh") && path.Base(p) != "lib.sh"
+		wantExec := strings.HasSuffix(p, ".sh") && path.Base(p) != "lib.sh" && path.Base(p) != "checks-lib.sh"
 		if r.executable[p] != wantExec {
 			t.Errorf("%s executable = %v, want %v", p, r.executable[p], wantExec)
 		}
@@ -636,7 +636,7 @@ func TestComposedActions(t *testing.T) {
 	}
 	// The reviewer check is for production only and comes first.
 	apply := load("apply").Runs.Steps
-	if !strings.Contains(apply[1].Run, "check-reviewers.sh") || apply[1].If != "steps.env.outputs.type == 'production'" {
+	if !strings.Contains(apply[1].Run, "check-reviewers.sh") || apply[1].If != "steps.env.outputs.type != 'dev' && steps.env.outputs.type != 'stage'" {
 		t.Errorf("apply's second step = %+v", apply[1])
 	}
 	for _, o := range []string{"all", "first_wave", "production", "checks"} {

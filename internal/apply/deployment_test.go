@@ -54,8 +54,8 @@ func TestStatePrefixTooLongReportsTheRoom(t *testing.T) {
 	at := func(n int) string { return strings.Repeat("a", n) }
 	run := func(prefix string) error {
 		_, err := Run(repoOf(t, map[string]string{
-			"rdk/sydney.yaml": envIn("sydney", "development", "main"),
-			"rdk/virgin.yaml": envIn("virgin", "development", "main"),
+			"rdk/sydney.yaml": envIn("sydney", "dev", "main"),
+			"rdk/virgin.yaml": envIn("virgin", "dev", "main"),
 			// Shares sydney's account and region, so its bucket: one error
 			// for the bucket, not one per environment.
 			"rdk/sydney2.yaml": envIn("sydney2", "stage", "main"),
@@ -113,7 +113,7 @@ func TestStatePrefixWithAnS3ReservedPrefixIsRefused(t *testing.T) {
 func TestProductionWithoutReviewersWarnsInTheDeploymentFile(t *testing.T) {
 	run := func(envs string) []string {
 		res, err := Run(repoOf(t, map[string]string{
-			"rdk/prod.yaml": envIn("prod", "production", "workloads-prod"),
+			"rdk/prod.yaml": envIn("prod", "prod", "workloads-prod"),
 			"rdk/dev.yaml":  devYAML,
 			oneDep: depFile(map[string]string{"workloads-dev": "111111111111", "workloads-prod": "222222222222"},
 				map[string]string{"dev": sydney, "prod": envs}, ""),
@@ -156,7 +156,7 @@ func TestDeploymentChecksRunPerDeploymentAndNameItsFile(t *testing.T) {
 	}
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
-		{Kind: "environment", Name: "prod", File: "prod.yaml", Attrs: map[string]any{"name": "prod", "type": "production", "account": "main"}},
+		{Kind: "environment", Name: "prod", File: "prod.yaml", Attrs: map[string]any{"name": "prod", "type": "prod", "account": "main"}},
 	}
 	ds := checkDeployment(defs, []deployment.Deployment{mk("rdk/deployments/github.com/a/one.yaml"), mk("rdk/deployments/github.com/a/two.yaml")})
 	var got []string
@@ -181,8 +181,8 @@ func TestDeploymentChecksRunPerDeploymentAndNameItsFile(t *testing.T) {
 func TestDeploymentChecksDoNotDependOnOrder(t *testing.T) {
 	prefix := strings.Repeat("a", 40)
 	files := map[string]string{
-		"rdk/a.yaml": envIn("a", "production", "main"),
-		"rdk/b.yaml": envIn("b", "production", "main"),
+		"rdk/a.yaml": envIn("a", "prod", "main"),
+		"rdk/b.yaml": envIn("b", "prod", "main"),
 		"rdk/deployments/github.com/acme-org/one.yaml": depFile(map[string]string{"main": "111111111111"}, map[string]string{"a": sydney, "b": "region: us-east-1"}, "  state_prefix: "+prefix+"\n"),
 		"rdk/deployments/github.com/acme-org/two.yaml": depFile(map[string]string{"main": "222222222222"}, map[string]string{"a": sydney, "b": "region: us-east-1"}, "  state_prefix: "+prefix+"\n"),
 	}

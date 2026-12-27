@@ -322,7 +322,7 @@ func environmentsSection(defs []parse.Definition, envs []naming.Environment) str
 	b.WriteString("\n## Environments\n")
 	if len(envs) == 0 {
 		b.WriteString("\nNo environment is defined. Add one as `rdk/<name>.yaml`, for example:\n\n")
-		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: workloads-dev\n```\n")
+		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: dev\naccount: workloads-dev\n```\n")
 		b.WriteString("\nThen say which AWS account `workloads-dev` is, and the environment's region, in a deployment file,\n")
 		b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`:\n\n")
 		b.WriteString("```yaml\ngithub:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\naws:\n  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n```\n")
@@ -447,6 +447,9 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 	if placeholderIn(resources, envs, names, naming.RegionPlaceholder) {
 		b.WriteString("\nA bucket name ending `-" + naming.AccountPlaceholder + "-" + naming.RegionPlaceholder + "-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.\n")
 	}
+	b.WriteString("\nThe project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses\n")
+	b.WriteString("to change it, or an environment's account, region or state prefix, after the first apply. If\n")
+	b.WriteString("nothing is deployed yet, run `rdk apply --allow-renames`.\n")
 	for _, r := range slices.Sorted(maps.Keys(resources)) {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
 		for _, e := range envs {
@@ -693,7 +696,8 @@ func githubSection(envs []naming.Environment) string {
 	b.WriteString("`rdk apply` also creates `.github/dependabot.yml`, once, if the project has Go code, and\n")
 	b.WriteString("then it is yours. Dependabot raises the versions in your `go.mod` with it, each week. It\n")
 	b.WriteString("does not touch the versions in rdk's files: a new release of rdk raises those. If it does\n")
-	b.WriteString("open a pull request that changes `rdk-managed/` or `.github/workflows/rdk.yml`, close it.\n")
+	b.WriteString("open a pull request that changes `rdk-managed/`, or one of rdk's files in\n")
+	b.WriteString("`.github/workflows/` (`rdk.yml` and `rdk-security.yml`), close it.\n")
 	b.WriteString("\n")
 	b.WriteString("If the plan does not allow one thing, `github.sh` does the others. It ends with a\n")
 	b.WriteString("summary, and its exit code is 0 only if every environment is set up, `main` is\n")

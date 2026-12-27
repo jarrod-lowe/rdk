@@ -5,7 +5,7 @@
 # s3.amazonaws.com may call the function for that alone. It must hold an
 # ARN in every environment, so always make what it is the ARN of. To have the
 # function called only in some, turn that off in the others by its state, such as
-#   state = var.rdk.environment_type == "production" ? "ENABLED" : "DISABLED"
+#   state = var.rdk.environment_type == "prod" ? "ENABLED" : "DISABLED"
 # or, for a bucket, leave out only the notification.
 #
 # If what calls the function is itself made from the function's ARN or name, set

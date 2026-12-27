@@ -11,6 +11,7 @@ package config
 import (
 	"fmt"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/ghrepo"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -31,6 +32,11 @@ func New() Kind { return Kind{} }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return "config" }
+
+// CodeChecks lists the checks that suit every repository, as each has a config.
+func (Kind) CodeChecks() []codecheck.Name {
+	return []codecheck.Name{codecheck.Secrets, codecheck.Markdown}
+}
 
 // Schema returns the config kind's field metadata.
 func (Kind) Schema() schema.Kind {

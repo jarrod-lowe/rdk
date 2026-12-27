@@ -16,7 +16,8 @@ runs:
       run: '"$RDK_PIPELINE/environment.sh" "$RDK_ENVIRONMENT_NAME"'
     # Before any credentials are taken: GitHub creates an environment, with no
     # protection, the first time a job names one that does not exist.
-    - if: steps.env.outputs.type == 'production'
+    # A type that is neither dev nor stage is checked, so that nothing gets past.
+    - if: steps.env.outputs.type != 'dev' && steps.env.outputs.type != 'stage'
       shell: bash
       env:
         RDK_PIPELINE: ${{ github.action_path }}/../..

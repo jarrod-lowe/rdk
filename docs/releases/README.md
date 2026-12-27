@@ -31,7 +31,12 @@ there were series.) Write one in the pull request that raises the series. Say wh
 upgrade needs a bootstrap or an edit of the definitions, and whether it changes what is
 deployed. Put each paragraph on one line, as GitHub keeps the line breaks. Do not name the
 exact version, as it is not known yet. Add to the file when a later version of the series
-brings something that users should know.
+brings something that users should know, and then say which versions lack it, by the last
+one that is released: "in versions after v0.2.4".
+
+**Until the first real project exists**, outside rdk's own tests, write no code that helps a
+project to migrate, no one-time warnings and no long upgrade notes. The upgrade test stays.
+Remove this paragraph when one exists.
 
 The first release of a series has the whole file as its notes, and later ones have a link to
 it. GitHub adds a list of the pull requests merged since the last release. Without the file, the

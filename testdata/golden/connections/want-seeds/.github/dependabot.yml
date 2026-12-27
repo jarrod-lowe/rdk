@@ -10,6 +10,10 @@ updates:
       - "**/*"
     schedule:
       interval: weekly
+    # A bad release is usually found out in its first days. A correction of a known
+    # vulnerability does not wait.
+    cooldown:
+      default-days: 7
     groups:
       # One pull request for all of these. A major version gets its own.
       go-minor-and-patch:
@@ -17,7 +21,7 @@ updates:
           - minor
           - patch
 
-# There is no entry for github-actions or terraform on purpose. The workflow rdk.yml and
-# all of rdk-managed are rdk's: a release of rdk raises the versions in them, and the
-# pipeline refuses any other change. For workflows of your own, add an entry for
-# github-actions, with `.github/workflows/rdk.yml` in its `exclude-paths`.
+# There is no entry for github-actions or terraform on purpose. The workflows rdk.yml and
+# rdk-security.yml and all of rdk-managed are rdk's: a release of rdk raises the versions
+# in them, and the pipeline refuses any other change. For workflows of your own, add an
+# entry for github-actions, with `.github/workflows/rdk*.yml` in its `exclude-paths`.

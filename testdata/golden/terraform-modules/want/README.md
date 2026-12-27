@@ -15,7 +15,7 @@ and each environment's region and reviewers, in its own file under
 
 ### dev
 
-- Type: development
+- Type: dev
 - Account name: `workloads-dev`
 - Description: Development
 
@@ -120,6 +120,10 @@ policy.
 `{account}` stands for the deployment's account number, and `{region}` for its region. Terraform fills them in when it runs, so these names hold neither.
 
 A bucket name ending `-{account}-{region}-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
+
+The project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses
+to change it, or an environment's account, region or state prefix, after the first apply. If
+nothing is deployed yet, run `rdk apply --allow-renames`.
 
 ### exporter
 
@@ -273,14 +277,56 @@ nothing is deployed until all of them pass. Which ones run depends on the kinds 
 your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json`.
 Here they are:
 
-- `go-test`: every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. It needs Go and a C compiler.
+- `go-lint`: golangci-lint finds no usual mistakes in the Go code, security among them, and gofmt nothing to change. It needs Go. Your settings: `.golangci.yml`. To accept a finding: `//nolint:<linter> // <reason>` at the end of the line.
+- `go-test`: every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. `go mod tidy` has nothing to change, and the downloaded modules are those in `go.sum`. It needs Go and a C compiler.
+- `go-vuln`: the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.
 - `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
+- `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
+- `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
+- `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
+- `terraform`: the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.
+- `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
 
 To run them all on your computer (Linux or macOS), at the same time, use
 `rdk-managed/pipeline/code-checks.sh`. It needs `git` and `jq`. It prints what failed,
 and a line for each. With a name, such as
 `rdk-managed/pipeline/code-checks.sh hook-check`, it runs only that one. A check that
 cannot run, as when a tool is missing, fails.
+
+The checks look at the files that git tracks, and not in `rdk-managed/`, except that
+`secrets` looks everywhere, and the Go code there is built, tested and searched for
+vulnerabilities with yours. They change no files. A file with your own settings, in the
+place named above, is used instead of rdk's, which are in
+`rdk-managed/pipeline/config/`, and each check says whose it uses.
+
+The first time, they download the tools that `rdk-managed/pipeline/tools.txt` lists, from
+GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used only if it
+has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
+you can delete at any time. A tool of yours, of another version, is not used, so that the
+results are the same everywhere.
+
+### Vulnerabilities
+
+`go-vuln` can fail with no change to the code, as vulnerabilities become known every day.
+Raise the version of the dependency, or of Go in `go.mod`, as it says. If that is not
+possible yet, accept it with a line in `.govulncheck-accept`, a file of yours in the root:
+its id, the last day that you accept it, and the reason.
+
+```text
+GO-2026-1234 2026-12-31 there is no release with the fix yet
+```
+
+After that day the check fails again. A line without a date or a reason is an error.
+
+`.github/workflows/rdk-security.yml` runs this check every week, early on Tuesday in New
+Zealand, and when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`.
+Two things about it are GitHub's:
+
+- **Only one person is told of a failure**: whoever last changed the schedule in the file,
+  which is often who committed what `rdk apply` wrote. Others have to look in the
+  **Actions** tab. Dependabot's alerts, below, reach more people.
+- **In a public repository it stops** after 60 days without activity. The **Actions** tab
+  says so, and has a button to switch it on again.
 
 ## GitHub environments
 
@@ -383,7 +429,8 @@ code on `main`. Run it again if you make the repository public.
 `rdk apply` also creates `.github/dependabot.yml`, once, if the project has Go code, and
 then it is yours. Dependabot raises the versions in your `go.mod` with it, each week. It
 does not touch the versions in rdk's files: a new release of rdk raises those. If it does
-open a pull request that changes `rdk-managed/` or `.github/workflows/rdk.yml`, close it.
+open a pull request that changes `rdk-managed/`, or one of rdk's files in
+`.github/workflows/` (`rdk.yml` and `rdk-security.yml`), close it.
 
 If the plan does not allow one thing, `github.sh` does the others. It ends with a
 summary, and its exit code is 0 only if every environment is set up, `main` is

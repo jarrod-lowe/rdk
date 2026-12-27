@@ -42,13 +42,15 @@ type outsideSpec struct {
 // here is refused, never deleted, however clean it looks.
 var everWrittenOutside = []string{
 	".github/workflows/rdk.yml",
+	".github/workflows/rdk-security.yml",
 }
 
 // defaultOutside is the allow-list: DD-14's rule 12, kept deliberately tiny.
 func defaultOutside() outsideSpec {
 	return outsideSpec{
 		doors: map[string]string{
-			".github/workflows/rdk.yml": "the hooks in hooks/ (DD-10)",
+			".github/workflows/rdk.yml":          "the hooks in hooks/ (DD-10)",
+			".github/workflows/rdk-security.yml": "a workflow of your own beside it, on another schedule",
 		},
 		ever: everWrittenOutside,
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -529,7 +530,26 @@ func TestGitHubScriptHoldsNoDeploymentData(t *testing.T) {
 		}
 	}
 	// What the definitions say is there: the environments and their types.
-	mustHave(t, body, `'dev development'`, `'prod production'`, `'stage stage'`)
+	mustHave(t, body, `'dev dev'`, `'prod prod'`, `'stage stage'`)
+}
+
+// An environment whose type it does not know might need reviewers, so it is not set up
+// without them.
+func TestGitHubStopsAtATypeItDoesNotKnow(t *testing.T) {
+	spec := ghSpec()
+	spec.Environments = slices.Clone(spec.Environments)
+	for i, e := range spec.Environments {
+		if e.Name == "prod" {
+			spec.Environments[i].Type = "production"
+		}
+	}
+	code, stderr, _, calls := runGitHub(t, spec)
+	if code == 0 || !strings.Contains(stderr, "the environment prod has the type production, which this script does not know") {
+		t.Errorf("exit %d:\n%s", code, stderr)
+	}
+	if strings.Contains(calls, "gh api -X PUT repos/Acme-Org/acme/environments/prod ") {
+		t.Errorf("prod was set up:\n%s", calls)
+	}
 }
 
 func TestGitHubPlanLimitHints(t *testing.T) {

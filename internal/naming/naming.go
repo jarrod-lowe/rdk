@@ -67,8 +67,16 @@ func WithShortStandIns(name string) string {
 	return Expand(name, standInAccount, standInShortRegion)
 }
 
-// Environment is a deployment target, as far as naming cares. Type is one of
-// development, stage or production; it is carried for policies and unused by
+// The types of environment. The pipeline's scripts and github.sh have them too, and
+// stop at any other.
+const (
+	TypeDev   = "dev"
+	TypeStage = "stage"
+	TypeProd  = "prod"
+)
+
+// Environment is a deployment target, as far as naming cares. Type is TypeDev,
+// TypeStage or TypeProd; it is carried for policies and unused by
 // the default one.
 type Environment struct {
 	Name    string

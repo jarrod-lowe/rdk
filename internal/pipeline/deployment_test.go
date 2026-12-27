@@ -100,7 +100,7 @@ func TestEnvironmentReadsTheDeploymentsData(t *testing.T) {
 	}
 	mustContain(t, "outputs", s.outputs(), "account=333333333333", "account_name=workloads-prod", "region=eu-west-1",
 		"plan_role_arn=arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "apply_role_arn=arn:aws:iam::333333333333:role/acme-prod-rdk-apply",
-		"state_bucket=bucket-from-deployment", "state_key=acme/prod/terraform.tfstate", "type=production")
+		"state_bucket=bucket-from-deployment", "state_key=acme/prod/terraform.tfstate", "type=prod")
 	mustNotContain(t, "outputs", s.outputs(), "222222222222", "us-east-1")
 	mustContain(t, "RDK_ variables", s.file(filepath.Join(s.tmp, "env")),
 		"RDK_ACCOUNT=333333333333", "RDK_ACCOUNT_NAME=workloads-prod", "RDK_REGION=eu-west-1", "RDK_ENVIRONMENT=prod")

@@ -3,7 +3,7 @@
   "environments": [
     {
       "name": "dev",
-      "type": "development",
+      "type": "dev",
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
@@ -17,7 +17,7 @@
     },
     {
       "name": "prod",
-      "type": "production",
+      "type": "prod",
       "account_name": "workloads-prod",
       "state_key": "demo/prod/terraform.tfstate",
       "stack": "demo-prod-rdk-bootstrap",

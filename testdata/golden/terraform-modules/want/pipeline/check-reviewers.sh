@@ -23,9 +23,11 @@ name=${1:?usage: check-reviewers.sh <environment>}
 require_deployment
 require_environment "$name"
 type=$(env_get "$name" type)
-if [ "$type" != production ]; then
-  exit 0
-fi
+case $type in
+  prod) ;;
+  dev | stage) exit 0 ;;
+  *) die "environment $name has the type $type, which this pipeline does not know, so it cannot tell whether someone has to approve: run rdk apply and commit the result" ;;
+esac
 wanted=$(deploy_reviewers_count "$name")
 if [ "$wanted" = 0 ]; then
   notice "production environment $name lists no reviewers, so no approval is required"

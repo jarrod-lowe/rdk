@@ -250,10 +250,11 @@ try_rdk() {
     if [ -d "$case/filled" ]; then cp -R "$case/filled/." "$project/"; fi
     if [ -f "$case/go.mod" ]; then cp "$case/go.mod" "$project/"; fi
     cd "$project"
-    if "$tmp/old/rdk" apply >old.log 2>&1; then
+    if "$tmp/old/rdk" apply >old.log 2>&1 || with_old_types; then
       rm old.log
       git init -q
       commit_all "rdk $last"
+      cp -R "$root/$case/rdk" . # the edit that an upgrade needs, if any
       "$tmp/new/rdk" apply || die "rdk $got cannot be applied to the project $name of rdk $last"
       commit_all "rdk $got"
       bash rdk-managed/pipeline/check.sh || die "the project $name of rdk $last, upgraded to $got, fails the pipeline's check"
@@ -265,6 +266,13 @@ try_rdk() {
   done
   [ "$tested" -gt 0 ] || die "rdk $last refuses every golden project, so no upgrade was tried"
   summary "rdk $got installs, and upgrades $tested projects from rdk $last."
+}
+
+# with_old_types tries the last release again with the names that the types of environment
+# had before v0.3. Remove it once the last release has the new ones.
+with_old_types() {
+  sed -i -E 's/^type: dev$/type: development/; s/^type: prod$/type: production/' rdk/*.yaml
+  "$tmp/old/rdk" apply >old.log 2>&1
 }
 
 commit_all() {

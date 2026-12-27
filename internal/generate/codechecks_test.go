@@ -16,13 +16,21 @@ import (
 func TestCodeChecksAreTheUnionOfWhatTheKindsAskFor(t *testing.T) {
 	config, env := parse.Definition{Kind: "config"}, parse.Definition{Kind: "environment"}
 	bucket, fn := parse.Definition{Kind: "s3-bucket"}, parse.Definition{Kind: "lambda"}
+	module := parse.Definition{Kind: "terraform"}
+	every := []codecheck.Name{codecheck.Markdown, codecheck.Secrets}
+	project := append(slices.Clone(every), codecheck.Shell, codecheck.Workflows)
+	withGo := append([]codecheck.Name{codecheck.GoLint, codecheck.GoTest, codecheck.GoVuln}, project...)
 	for name, tt := range map[string]struct {
 		defs []parse.Definition
 		want []codecheck.Name
 	}{
-		"no kind that has any": {[]parse.Definition{config, env, bucket}, []codecheck.Name{}},
-		"a lambda":             {[]parse.Definition{config, env, bucket, fn}, []codecheck.Name{codecheck.GoTest}},
-		"two, in front":        {[]parse.Definition{fn, fn, config, env}, []codecheck.Name{codecheck.GoTest}},
+		"no kind that has any":       {[]parse.Definition{bucket}, []codecheck.Name{}},
+		"no environment":             {[]parse.Definition{config, bucket}, every},
+		"an environment":             {[]parse.Definition{config, env, bucket}, project},
+		"a lambda":                   {[]parse.Definition{config, env, bucket, fn}, withGo},
+		"two, in front":              {[]parse.Definition{fn, fn, config, env}, withGo},
+		"a Terraform module":         {[]parse.Definition{config, env, module}, codecheck.Union(project, []codecheck.Name{codecheck.Terraform})},
+		"everything that rdk checks": {[]parse.Definition{config, env, bucket, module, fn}, codecheck.Union(withGo, []codecheck.Name{codecheck.Terraform})},
 	} {
 		if got := codeChecks(tt.defs); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %v, want %v", name, got, tt.want)
@@ -33,7 +41,7 @@ func TestCodeChecksAreTheUnionOfWhatTheKindsAskFor(t *testing.T) {
 func TestCodeChecksAreInTheGeneratedListAndTheReadme(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
-		envDef("dev", "development"),
+		envDef("dev", "dev"),
 	}
 	var table naming.Table
 	rdkNames(&table, "dev")
@@ -69,7 +77,7 @@ func TestCodeChecksAreInTheGeneratedListAndTheReadme(t *testing.T) {
 	if !strings.Contains(with, "- `go-test`: ") {
 		t.Errorf("the section does not name go-test:\n%s", with)
 	}
-	b, err := json.Marshal(codeChecks(defs))
+	b, err := json.Marshal(codeChecks(nil))
 	if err != nil || string(b) != "[]" {
 		t.Errorf("no checks are %s, want []: %v", b, err)
 	}
