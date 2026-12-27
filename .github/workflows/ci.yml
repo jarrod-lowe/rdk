@@ -1,5 +1,11 @@
 name: CI
 
+# rdk checks itself with the scripts that it gives to projects, one job for each check. The
+# jobs do not wait for each other. `test`, at the end, sums them up, and is the one check
+# that main's rules ask for (scripts/setup-repo.sh): its name must stay.
+#
+# There is no job for the terraform check: rdk's own Terraform is the modules that it
+# generates, and the Go tests validate those in the golden projects.
 on:
   pull_request:
   push:
@@ -11,19 +17,105 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  checks:
+    strategy:
+      fail-fast: false # one check's failure does not hide another's
+      matrix:
+        check: [secrets, markdown, workflows, shell, go-lint, go-vuln]
+    name: ${{ matrix.check }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # The secrets check looks at every commit.
+          fetch-depth: ${{ matrix.check == 'secrets' && '0' || '1' }}
 
-      - uses: actions/setup-go@v6
+      - if: startsWith(matrix.check, 'go-')
+        id: go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: false
+      # Each job has a cache of its own, as they compile different things. Only main saves
+      # one, so what a pull request puts in a cache is never used.
+      - if: startsWith(matrix.check, 'go-')
+        id: cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ matrix.check }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: ${{ matrix.check }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+
+      # golangci-lint does much the same, but not for the files under testdata.
+      - name: gofmt
+        if: matrix.check == 'go-lint'
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go vet
+        if: matrix.check == 'go-lint'
+        run: go vet ./...
+
+      - name: Check
+        env:
+          CHECK: ${{ matrix.check }}
+        run: internal/pipeline/static/scripts/code-checks.sh --root . "$CHECK"
+
+      - if: startsWith(matrix.check, 'go-') && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The go-test check, which builds rdk and tests it with the race detector. The slow
+  # packages' tests are in parts (internal/testkit), and each runs in one of these.
+  go-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    name: go-test ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - id: go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-${{ matrix.part }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-test-${{ matrix.part }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      # The cache has the results of tests too, and Go would not run those again. It cannot
+      # tell when a script that a test runs has changed.
+      - name: Forget earlier test results
+        run: go clean -testcache
 
       # TestTerraformValidate fails rather than skips without tofu or
       # terraform: the suite must not pass without validating the generated
       # Terraform.
-      - uses: opentofu/setup-opentofu@v1
+      - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1.0.8
         with:
           tofu_wrapper: false
 
@@ -49,26 +141,40 @@ jobs:
 
       - name: Check the tools the tests skip without are present
         run: |
+          tofu version
           shellcheck --version
           cfn-lint --version
           actionlint -version
           jq --version
           terraform version
 
-      - name: gofmt
+      - name: Check
+        env:
+          RDK_TEST_PART: ${{ matrix.part }}
+        run: internal/pipeline/static/scripts/code-checks.sh --root . go-test
+
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Every other job has to be in `needs` and in RESULTS. It always runs, as GitHub counts
+  # a required job that is skipped as passed.
+  test:
+    if: ${{ always() }}
+    needs: [checks, go-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every other job passed
+        env:
+          RESULTS: ${{ needs.checks.result }} ${{ needs.go-test.result }}
         run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "These files need gofmt:"
-            echo "$unformatted"
+          echo "checks and go-test: $RESULTS"
+          if [ "$RESULTS" != "success success" ]; then
+            echo "::error::a job did not pass, so this does not: see the others"
             exit 1
           fi
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: go build
-        run: go build ./...
-
-      - name: go test
-        run: go test -race ./...

@@ -1,0 +1,27 @@
+name: Vulnerabilities
+
+# Asks once a week whether a vulnerability has become known in what rdk uses, as nothing
+# in the repository changes when one does. CI asks the same for each change. GitHub tells
+# the person who last changed the schedule if it fails, and stops a schedule after 60 days
+# without a commit.
+on:
+  schedule:
+    - cron: "43 17 * * 1" # Monday, in UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go-vuln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: internal/pipeline/static/scripts/code-checks.sh --root . go-vuln
