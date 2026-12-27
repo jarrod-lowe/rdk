@@ -11,7 +11,8 @@ out. An organisation can enforce the namespace in AWS with the
 `s3:x-amz-bucket-namespace` condition key; `account_local: false` then fails at
 apply with `AccessDenied`. A policy (DD-7) could refuse it in `rdk apply`.
 
-**What it touches.** DD-7's policy layer, which does not exist yet.
+**What it touches.** Policies (`kind: policy`, DD-29) exist. What is missing is the rules that no definition may
+break: DD-7's mandates. Section 3 of `docs/superpowers/specs/2026-12-27-policies-design.md` has what is decided.
 
 ## ISO-partition regions
 
@@ -297,6 +298,14 @@ DD-26 has what is built. Not built:
   want it.
 - **Merge queues.** The pipeline would have to run for `merge_group` too, and decide what a plan means there.
 - **The number of approvals in a definition.** It is set on GitHub, and `protect.sh` keeps it.
+
+## A pull request does not say that production will be refused
+
+**Why.** The pipeline refuses to deploy to production if its reviewers are not set up in GitHub. One finds out only
+after the merge, once `dev` has deployed. The pull request could have said so.
+
+**What it touches.** The plan job or its comment, and the check in `check-reviewers.sh`. To find out: whether the token of
+a pull request's run may read the protection rules of an environment. If it cannot tell, it must not say that all is well.
 
 ## Upgrades: what is left
 

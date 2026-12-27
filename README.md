@@ -91,6 +91,14 @@ that the committed files are what it generates. A build from a checkout calls it
    logs that are older. Removing a default can shorten it as well, back to 30 days. The
    plan in the pull request warns of both.
 
+   `rdk explain thumbnailer` says what each of these settings is in each environment, and
+   which file says so. It only reads the definitions. `rdk explain thumbnailer prod` is for
+   one environment. For a script, add `--log-format=jsonl`:
+
+   ```sh
+   rdk explain thumbnailer prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
+   ```
+
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
    region of `dev`. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, and commit everything.

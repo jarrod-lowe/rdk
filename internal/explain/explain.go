@@ -1,0 +1,297 @@
+// Package explain says what each setting of a resource comes to in each environment, and
+// which file says so (DD-31). It only reads the definitions. The values are those that
+// rdk apply uses, as internal/settings decides both.
+package explain
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/settings"
+)
+
+// Explanation is the answer in its two forms: a table for a person, and a record for each
+// setting in each environment for a script.
+type Explanation struct {
+	Text    diag.Diagnostic
+	Records []diag.Diagnostic
+}
+
+// Resource explains one resource, in the environment with the given name, or in all of
+// them if it is empty. The warnings are of files in dir that were passed over, one of
+// which may be what the user is looking for, so they are returned with an error too.
+func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Diagnostic, error) {
+	defs, warnings, err := parse.Dir(store, dir)
+	if err != nil {
+		return Explanation{}, warnings, err
+	}
+	d, k, err := find(defs, dir, name)
+	if err != nil {
+		return Explanation{}, warnings, err
+	}
+	t := table{dir: dir, def: d, one: env != ""}
+	if t.columns, t.byType, err = columns(defs, dir, env); err != nil {
+		return Explanation{}, warnings, err
+	}
+	// With any size or default that rdk apply refuses, no value is certain.
+	resolved, wrong := settings.Resolve(defs)
+	if err := connect.Error(wrong); err != nil {
+		return Explanation{}, warnings, err
+	}
+	for _, f := range k.Schema().Fields {
+		if f.RdkDefault == nil {
+			continue
+		}
+		r := row{setting: f.Name}
+		for _, e := range t.columns {
+			r.cells = append(r.cells, resolved.Why(d, f, e.Type))
+		}
+		t.rows = append(t.rows, r)
+	}
+	if len(t.rows) == 0 {
+		says := diag.Diagnostic{Code: diag.CodeExplained,
+			Summary: fmt.Sprintf("no policy can give a value to a resource of this kind: each setting is as %s/%s says, or is rdk's own default", dir, d.File),
+			Attrs:   []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}}
+		return Explanation{says, []diag.Diagnostic{says}}, warnings, nil
+	}
+	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: t.text()}, t.records()}, warnings, nil
+}
+
+// find is the definition of a resource, or an error that lists all there are.
+func find(defs []parse.Definition, dir, name string) (parse.Definition, kind.Kind, error) {
+	var known []string
+	summary := ""
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if _, ok := k.(kind.Module); ok {
+			if d.Name == name {
+				return d, k, nil
+			}
+			known = append(known, d.Name)
+		} else if d.Name == name {
+			summary = fmt.Sprintf("%q is not a resource: its kind is %s (%s/%s)", name, d.Kind, dir, d.File)
+		}
+	}
+	return parse.Definition{}, nil, unknown(diag.CodeResourceUnknown, "resource", name, summary, known,
+		"there are none yet: add a definition in "+dir+"/")
+}
+
+// columns is the environments to explain. While there are none, it is all the types.
+func columns(defs []parse.Definition, dir, only string) (envs []naming.Environment, byType bool, err error) {
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			envs = append(envs, environment.FromAttrs(d.Attrs))
+		}
+	}
+	slices.SortFunc(envs, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
+	if only != "" {
+		var known []string
+		for _, e := range envs {
+			if e.Name == only {
+				return []naming.Environment{e}, false, nil
+			}
+			known = append(known, e.Name)
+		}
+		return nil, false, unknown(diag.CodeEnvironmentUnknown, "environment", only, "", known,
+			"there are none yet: add a definition in "+dir+"/, or leave the name out to see each type of environment")
+	}
+	if len(envs) > 0 {
+		return envs, false, nil
+	}
+	for _, typ := range settings.Types {
+		envs = append(envs, naming.Environment{Name: typ, Type: typ})
+	}
+	return envs, true, nil
+}
+
+// unknown is the error for a name that is not among those known. A summary replaces the
+// usual one.
+func unknown(code, what, name, summary string, known []string, none string) error {
+	slices.Sort(known)
+	if summary == "" {
+		summary = fmt.Sprintf("there is no %s called %q", what, name)
+		if near, ok := parse.Nearest(name, known); ok {
+			summary += fmt.Sprintf("; did you mean %q?", near)
+		}
+	}
+	hint := fmt.Sprintf("the %ss are %s", what, settings.And(known))
+	switch len(known) {
+	case 0:
+		hint = none
+	case 1:
+		hint = fmt.Sprintf("the only %s is %s", what, known[0])
+	}
+	return diag.New(diag.Diagnostic{Code: code, Summary: summary, Hint: hint})
+}
+
+type table struct {
+	dir     string
+	def     parse.Definition
+	columns []naming.Environment
+	byType  bool // the columns are the types of environment, as there are no environments
+	one     bool // one environment was asked for
+	rows    []row
+}
+
+type row struct {
+	setting string
+	cells   [][]settings.Value // for each column, what gives a value: the first holds
+}
+
+const gap = "  "
+
+// text is the table: a row for each setting, a column for each environment, and then who
+// says so. If that differs between environments, there is a line for each.
+func (t table) text() string {
+	first, width := 0, 0
+	for _, r := range t.rows {
+		first = max(first, len(r.setting))
+		for _, c := range r.cells {
+			width = max(width, utf8.RuneCountInString(cell(c[0])))
+		}
+	}
+	for _, e := range t.columns {
+		width = max(width, len(e.Name))
+	}
+	pad := func(s string, to int) string {
+		return s + strings.Repeat(" ", to-utf8.RuneCountInString(s)) + gap
+	}
+
+	var lines, notes []string
+	if !t.one {
+		line := pad("", first)
+		for _, e := range t.columns {
+			line += pad(e.Name, width)
+		}
+		lines = append(lines, line)
+	}
+	for _, r := range t.rows {
+		line := pad(r.setting, first)
+		var sources []string
+		from := map[string][]string{} // source -> the names of its columns
+		var none []string
+		for i, c := range r.cells {
+			line += pad(cell(c[0]), width)
+			source := t.source(c[0].Source, t.one)
+			if from[source] == nil {
+				sources = append(sources, source)
+			}
+			from[source] = append(from[source], t.columns[i].Name)
+			if c[0].Value == nil {
+				none = append(none, t.columns[i].Name)
+			}
+		}
+		for i, source := range sources {
+			if i > 0 {
+				line = strings.Repeat(" ", utf8.RuneCountInString(line))
+			}
+			says := source
+			if len(sources) > 1 {
+				says = strings.Join(from[source], ", ") + ": " + source
+			}
+			lines = append(lines, line+says)
+		}
+		if len(none) > 0 {
+			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(none)))
+		}
+	}
+	if t.byType {
+		notes = append(notes, "there are no environments yet, so the columns are the types of environment")
+	}
+	if len(notes) > 0 {
+		lines = append(append(lines, ""), notes...)
+	}
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// cell is a value in the table. Without one, rdk apply refuses the environment.
+func cell(v settings.Value) string {
+	if v.Value == nil {
+		return "none"
+	}
+	return fmt.Sprint(v.Value)
+}
+
+// source is where a value came from, in words, and under which key if asked.
+func (t table) source(s settings.Source, key bool) string {
+	var out string
+	switch {
+	case s == settings.Source{}:
+		return "rdk's own default"
+	case s.Size != "":
+		out = fmt.Sprintf("size %q in %s/%s", s.Size, t.dir, s.File)
+	case s.Key != "":
+		out = fmt.Sprintf("a default in %s/%s", t.dir, s.File)
+	default:
+		return "from " + t.dir + "/" + s.File
+	}
+	if key && s.Key != "" {
+		out += ", under " + s.Key
+	}
+	return out
+}
+
+// records is one record for each setting in each environment.
+func (t table) records() []diag.Diagnostic {
+	var out []diag.Diagnostic
+	for _, r := range t.rows {
+		for i, c := range r.cells {
+			e := t.columns[i]
+			attrs := []diag.Attr{diag.Str("resource", t.def.Name), diag.Str("setting", r.setting)}
+			if !t.byType {
+				attrs = append(attrs, diag.Str("environment", e.Name))
+			}
+			attrs = append(append(attrs, diag.Str("type", e.Type)), t.attrs(c[0])...)
+			var lost []string
+			items := [][]diag.Attr{}
+			for _, v := range c[1:] {
+				lost = append(lost, fmt.Sprintf("%v (%s)", v.Value, t.source(v.Source, true)))
+				items = append(items, t.attrs(v))
+			}
+			text := fmt.Sprintf("%s is %v in %s: %s", r.setting, c[0].Value, e.Name, t.source(c[0].Source, true))
+			if c[0].Value == nil {
+				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, t.source(c[0].Source, true))
+			}
+			if len(lost) > 0 {
+				text += ", in place of " + settings.And(lost)
+			}
+			out = append(out, diag.Diagnostic{Code: diag.CodeExplained, Summary: text, Attrs: append(attrs, diag.List("in_place_of", items))})
+		}
+	}
+	return out
+}
+
+// attrs is a value and its source for a script. With no source it is rdk's own
+// default. (The key "file" is the logger's own.)
+func (t table) attrs(v settings.Value) []diag.Attr {
+	var out []diag.Attr
+	switch value := v.Value.(type) {
+	case nil: // a size with none
+	case int:
+		out = append(out, diag.Int("value", value))
+	default:
+		out = append(out, diag.Str("value", fmt.Sprint(value)))
+	}
+	if v.Source.File != "" {
+		out = append(out, diag.Str("source", t.dir+"/"+v.Source.File))
+	}
+	if v.Source.Key != "" {
+		out = append(out, diag.Str("key", v.Source.Key))
+	}
+	if v.Source.Size != "" {
+		out = append(out, diag.Str("size", v.Source.Size))
+	}
+	return out
+}

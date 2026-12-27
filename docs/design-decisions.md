@@ -273,7 +273,7 @@ global catalogue of typed connections to offers owned by kinds (spec:
 - **Effects on a resource originate elsewhere.** To know everything shaping a
   Lambda's IAM, you must find every connection it declares, and to know who
   reaches a bucket, every connection pointing at it. The generated README lists
-  connections in and out until `rdk explain` exists (ties to #4/#5/#12).
+  connections in and out (`rdk explain` leaves them to it, DD-31) (ties to #4/#5/#12).
 - **Built-in triggers.** Only raw Terraform can start a function (DD-23). A bucket's
   notification, when built in, is declared by the bucket, which takes up the Lambda's
   `invoke` offer. A bucket that calls one function for two prefixes will need several
@@ -311,12 +311,12 @@ lowest → highest precedence:
    env-type; wins over everything. A conflicting explicit value is a **surfaced
    error**, never a silent override.
 
-**What is built (2026-12-27, DD-29 and DD-30)** is less, and in places different:
+**What is built (2026-12-27, DD-29 to DD-31)** is less, and in places different:
 
 - The order of layers stays, without pins, and without mandates for now. A size counts as what the definition says
   (layer 4), and not as a policy's default.
 - `size` and `memory_mb` together are refused, so no order is needed between them.
-- `--trace` will not be needed: `rdk explain`, which is not built yet, is to say what lost as well.
+- `--trace` is not needed: `rdk explain` (DD-31) says what lost as well, in its JSONL.
 - Two policies that define the same size, or give the same default for the same type, are an error. That settles the
   conflict within a layer.
 - The example of a mandate, tracing, does not fit rdk today, as tracing is always on.
@@ -1839,6 +1839,27 @@ means in each type of environment. The definition still says nothing about envir
 
 ---
 
+## DD-31 — `rdk explain`
+
+**Decision (the user's, 2026-12-27).** `rdk explain <resource> [environment]` says what each setting is in each environment, or in
+one, and which file says so.
+
+- **The text is a table**, with a column for each environment. If the source differs between them, each is named on a line of its
+  own. The owner chose the layout.
+- **For a script there is `--log-format=jsonl`, and no option of its own:** one record for each setting in each environment. Only
+  there does it say what a value is in place of, as the table has no room for it.
+- **It reads the definitions, and nothing else.** It writes nothing, and calls neither AWS nor the network.
+- **The values are chosen by the code that `rdk apply` uses** (`internal/settings`), so the two cannot disagree.
+- **It explains the settings that a policy can give.** Any other value is as the definition says, or is rdk's own default. For
+  a resource with none of these settings, such as a bucket, it says that.
+- **It fails with the errors of `rdk apply`** if a definition cannot be read, or a size or a default is wrong. It does not check
+  names, connections or deployments, which change none of these values.
+- **Names, connections and permissions are left to the generated README**, which lists them.
+- **With no environments yet, it answers by type of environment.** If a size has no value for a type, the table has
+  "none", and says that `rdk apply` will refuse such an environment.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1847,10 +1868,10 @@ means in each type of environment. The definition still says nothing about envir
 | #6 Managed-vs-editable code boundary | Addressed by DD-3; residual: interface-based contract, orphan handling |
 | Copier-style merge conflicts | Closed by DD-3 + DD-4; residual: manifest/hash guard for outside-managed files |
 | #7 Extension / escape hatch (the 20%) | Addressed by DD-5 and DD-23; residual: what a module does is its author's claim |
-| #9 Connections model / consistency / diagram | Addressed by DD-6; residual: non-local readability (`rdk explain`), provider-constraint validation |
+| #9 Connections model / consistency / diagram | Addressed by DD-6; residual: non-local readability (`rdk explain` says nothing of connections), provider-constraint validation |
 | #4 Policy precedence matrix | Addressed by DD-7 (single ordered stack); residual: intra-layer policy conflicts |
 | #5 Improved Defaults layer | Addressed by DD-7 (pins bounded to "default was winning"), not built, which is accepted for v0.x (DD-25); residual: overlap with DD-2 module-version pinning |
-| #12 AI-friendly (traceability) | Half-addressed by DD-7 (`rdk explain`, provenance); residual: broader "helpful output everywhere" is cross-cutting |
+| #12 AI-friendly (traceability) | Half-addressed by DD-7 and DD-31 (`rdk explain`, provenance); residual: broader "helpful output everywhere" is cross-cutting |
 | #8 State management | Reframed by DD-8 (apply generates; a generated pipeline deploys + owns state); residual: bootstrap chicken-and-egg |
 | #2 Uniformity vs env divergence | Resolved by DD-9 — constraint kept *by design*; variation is values-only (policy/flags/selectors); residual: flag & selector mechanisms, idle-cost tail |
 | #1 Scope (five tools at once) | Addressed by DD-11 — v1 = sequenced multi-PR "compelling minimum"; residual: still large, execution risk managed by phasing |
@@ -1871,6 +1892,6 @@ means in each type of environment. The definition still says nothing about envir
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
-| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; residual: `rdk explain` |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain` |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
