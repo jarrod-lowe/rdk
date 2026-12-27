@@ -158,7 +158,7 @@ look_codeql() {
   if is '.languages == []'; then NO_CODE=yes; else NO_CODE=no; fi
   if is '.state == "configured"'; then
     state on
-    [ "$NO_CODE" = no ] || state on "there is no code that it can scan yet, and it begins when there is"
+    [ "$NO_CODE" = no ] || state on "GitHub has not said what it scans. That takes some minutes after it is switched on. Later, it means that there is no code that it can scan yet"
     return 0
   fi
   if ! is '.state == "not-configured"'; then

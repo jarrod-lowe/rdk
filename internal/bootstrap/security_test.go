@@ -387,7 +387,7 @@ func TestSecurityOfCodeQLThatComesLater(t *testing.T) {
 		"GitHub tries it first":  {map[string]string{"codeql.stuck": ""}, "NOT AT WORK YET: GitHub accepted it, and is still setting it up"},
 		"a run is there already": {map[string]string{"codeql.write": "gh: Conflict (HTTP 409)\n"}, "NOT AT WORK YET: GitHub accepted it, and is still setting it up"},
 		"no code, and refused":   {map[string]string{"codeql": `{"state": "not-configured", "languages": []}`, "codeql.write": "gh: No supported languages (HTTP 422)\n"}, "NOT AT WORK YET: GitHub found no code that it can scan yet"},
-		"no code, and accepted":  {map[string]string{"codeql": `{"state": "not-configured", "languages": []}`}, "CodeQL code scanning: on: there is no code that it can scan yet"},
+		"no code, and accepted":  {map[string]string{"codeql": `{"state": "not-configured", "languages": []}`}, "CodeQL code scanning: on: GitHub has not said what it scans"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSecured(t)
