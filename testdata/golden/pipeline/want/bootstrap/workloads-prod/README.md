@@ -461,7 +461,9 @@ for every environment before you go on.
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
    options in place of `terraform apply`. In a fresh clone, build the Lambdas
    first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform
-   reads their zips to plan the destroy, and fails without them.
+   reads their zips to plan the destroy, and fails without them. If it says that a
+   bucket is not empty, something was written after step 2: empty it again, and run
+   the destroy again.
 4. **Delete the roles stacks**, which affects no other project:
 
    ```sh
@@ -469,20 +471,32 @@ for every environment before you go on.
    aws cloudformation delete-stack --region "$region" --stack-name acme-prod-rdk-bootstrap
    ```
 
-5. **Delete this project's state**, which is under `acme/` in the state bucket of each
-   region. Old versions go after 90 days.
+5. **Delete the state** of these environments. Delete nothing else under `acme/`: another
+   repository can have its state there. Old versions go after 90 days.
 
    ```sh
-   aws s3 rm --recursive "s3://$prefix-$account-$region-an/acme/"
+   region=$(jq -r '.environments["prod"].region' "$deployment")
+   aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/prod/"
    ```
 
 The rest is shared. Do it only if **no other project uses this account**, in any
-repository. A state bucket that shows something after step 5 has another
-project's state. In each region of this account's environments:
+repository. Another project has a roles stack, even if it deployed nothing yet. This looks
+for them in every region, and has to show none:
+
+```sh
+for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
+  aws cloudformation list-stacks --region "$region" --output text --query \
+    "StackSummaries[?ends_with(StackName, '-rdk-bootstrap') && StackStatus!='DELETE_COMPLETE'].[StackName]"
+done
+```
+
+A state bucket that shows something after step 5 has another project's state too. Then,
+in each region of this account's environments:
 
 1. **Delete the account stack**, named by `state_prefix`. It is protected, so first:
 
    ```sh
+   region=<the region>
    aws cloudformation update-termination-protection --region "$region" \
      --stack-name "$prefix" --no-enable-termination-protection
    aws cloudformation delete-stack --region "$region" --stack-name "$prefix"

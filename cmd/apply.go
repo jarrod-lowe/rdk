@@ -3,10 +3,13 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
+	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/spf13/cobra"
 )
@@ -184,6 +187,9 @@ func (a *app) applyCmd() *cobra.Command {
 			for _, w := range res.Warnings {
 				a.log.Warn(w)
 			}
+			for _, w := range ignoredByGit(wd) {
+				a.log.Warn(w)
+			}
 			if res.VersionChanged != nil {
 				a.log.Result(*res.VersionChanged)
 			}
@@ -210,6 +216,29 @@ func (a *app) applyCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&allowOlder, "allow-older", false, "replace files that a newer rdk made")
 	cmd.Flags().BoolVar(&allowRenames, "allow-renames", false, "change the project's name, or an environment's account, region or state prefix, and leave behind what is deployed")
 	return cmd
+}
+
+// ignoredByGit warns of what apply wrote that a .gitignore hides from git, so that it would
+// be missing from the commit. rdk-managed/ has a .gitignore of its own that prevents this
+// inside it, but not when the whole directory is ignored. It says nothing without git, or
+// outside a repository.
+func ignoredByGit(root string) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	for _, path := range []string{apply.ManagedDir + "/", pipeline.WorkflowPath} {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			continue
+		}
+		cmd := exec.Command("git", "check-ignore", "--quiet", path) // it succeeds if git ignores the path
+		cmd.Dir = root
+		if cmd.Run() == nil {
+			ds = append(ds, diag.Diagnostic{
+				Code:    diag.CodeIgnoredByGit,
+				Summary: "git ignores " + path + ", so it will be missing from your commit and the pipeline will fail",
+				Hint:    "change the line that `git check-ignore -v " + path + "` shows",
+			})
+		}
+	}
+	return ds
 }
 
 // withUnderLockNotice folds the under-lock announcement into the apply result

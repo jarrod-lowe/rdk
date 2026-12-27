@@ -116,6 +116,42 @@ func TestApplyReportsIgnoredFiles(t *testing.T) {
 	}
 }
 
+// Generated files that git ignores are missing from the commit, and nothing else says so
+// until the pipeline fails.
+func TestApplyWarnsWhenGitIgnoresWhatItWrote(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, "init"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rdk", "dev.yaml"),
+		[]byte("kind: environment\nname: dev\ndescription: Development\ntype: dev\naccount: workloads-dev\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for gitignore, want := range map[string][]string{
+		"":                          nil,
+		"*.json\n*.md\n.terraform*": nil,
+		"rdk-managed/\n":            {"rdk-managed/"},
+		".*\n":                      {".github/workflows/rdk.yml"},
+		"*\n":                       {"rdk-managed/", ".github/workflows/rdk.yml"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(gitignore), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, errOut, err := runSplit(t, dir, "apply")
+		if err != nil {
+			t.Fatalf("%q: %v", gitignore, err)
+		}
+		if n := strings.Count(errOut, "git ignores"); n != len(want) {
+			t.Errorf("%q: %d warnings, want %v:\n%s", gitignore, n, want, errOut)
+		}
+		for _, p := range want {
+			if !strings.Contains(errOut, "git ignores "+p) {
+				t.Errorf("%q: no warning of %s:\n%s", gitignore, p, errOut)
+			}
+		}
+	}
+}
+
 // An unprocessable file fails the apply outright.
 func TestApplyRejectsStrayFile(t *testing.T) {
 	dir := t.TempDir()

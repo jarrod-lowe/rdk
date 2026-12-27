@@ -165,6 +165,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 
 | Code | Means | Fix |
 |---|---|---|
+| `ignored-by-git` | A `.gitignore` of yours, or git's settings on your computer, hide `rdk-managed/` or the workflow file from git. They would be missing from your commit, and the pipeline would fail. | Change the line that the `git check-ignore -v` command in the message shows. |
 | `set-aside` | A file is parked with `.disabled` or `.example`, so nothing is generated for it. | Intentional — rename to `.yaml` to enable it. |
 | `editor-artifact` | An editor or merge leftover (`.orig`, `.rej`, `.bak`, `~`) sits in `rdk/`. | Delete it, or move it out of the definitions dir. |
 | `machine-file` | A file nobody chose to create (`.DS_Store`, `Thumbs.db`, a vim swap file) or a git housekeeping file (`.gitignore`, `.gitkeep`) sits in `rdk/`. | Delete it, or move it out of the definitions dir. |

@@ -63,12 +63,14 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. The comments in the file show how.
+   region of `dev`. If `rdk init` could not look up GitHub's ids of the repository, they are
+   needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
    once, from this branch: the plan needs what this makes. Read
-   `rdk-managed/bootstrap/<account name>/README.md` first. The script checks everything and
-   then deploys without asking, unless your definitions ask for permissions of their own:
+   `rdk-managed/bootstrap/<account name>/README.md` first. The script needs AWS CLI 2 and
+   `jq`. It checks everything and then deploys without asking, unless your definitions ask
+   for permissions of their own:
 
    ```sh
    AWS_PROFILE=<an administrator's profile> ./rdk-managed/bootstrap/<account name>/bootstrap.sh
@@ -77,10 +79,10 @@ is empty, make one, with a `README.md` for example, and push it.
 6. Open a pull request to `main`. The pipeline comments what it would change in each
    environment. Read that.
 7. **Before you merge**, an administrator of the repository runs
-   `rdk-managed/bootstrap/github.sh`, once. It makes GitHub's environments, with who approves
-   production. It also protects `main`, so that it changes only by pull requests whose
-   checks passed, and switches on GitHub's security features. For these two it shows what
-   it will change, and asks.
+   `rdk-managed/bootstrap/github.sh`, once. It needs GitHub's CLI, `gh`, logged in, and
+   `jq`. It makes GitHub's environments, with who approves production. It also protects
+   `main`, so that it changes only by pull requests whose checks passed, and switches on
+   GitHub's security features. For these two it shows what it will change, and asks.
 8. Merge. The pipeline deploys to `dev` and `stage` environments, and then to production,
    [when someone approves](#approve-production).
 

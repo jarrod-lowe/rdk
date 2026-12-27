@@ -780,6 +780,35 @@ func tableRows(text, key string) []string {
 	return rows
 }
 
+// The steps that remove a repository delete the state of its own environments and nothing
+// beside it: another repository with the same project name can have live state there.
+func TestReadmeRemovesOnlyThisReadmesState(t *testing.T) {
+	r := file(t, render(t, sample()), "workloads-dev/README.md")
+	removal := r[strings.Index(r, "## Removing this repository"):]
+	var got []string
+	for _, line := range strings.Split(removal, "\n") {
+		if strings.Contains(line, "s3://") && !strings.Contains(line, "<bucket>") || strings.Contains(line, "region=$(") {
+			got = append(got, strings.TrimSpace(line))
+		}
+	}
+	want := []string{
+		// The roles stacks.
+		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
+		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
+		// The state.
+		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
+		`aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/dev/"`,
+		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
+		`aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/stage/"`,
+	}
+	if !strings.Contains(removal, "ends_with(StackName, '-rdk-bootstrap')") {
+		t.Error("nothing looks for the roles stacks of other projects")
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the commands are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // The README's parameter tables come from the same functions as the
 // deployment's JSON: every parameter of a stack of the account has a row, and
 // a parameter that is deployment data says where it is read from instead of
