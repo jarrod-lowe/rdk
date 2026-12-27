@@ -12,6 +12,10 @@ import (
 // Running terraform is most of this package's time, so these helpers share what
 // can be shared. The provider is downloaded once (providerMirror), and tests run
 // in parallel, each in a directory of its own.
+//
+// Nearly all of that time is the AWS provider's own: terraform starts it several
+// times for one plan or apply, and it is a very large program. So each start has to
+// be cheap. See terraformCommand and terraformAt for what makes it so.
 
 // terraformSlots bounds how many terraform processes run at once, whatever
 // -parallel says: each starts the AWS provider, which takes a core and a good part
@@ -33,11 +37,13 @@ func terraformBinary(t *testing.T) string {
 }
 
 // terraformCommand is a command with no credentials that it could use, and no way
-// to find any.
+// to find any. It lives for seconds, so it does not collect garbage unless its
+// memory gets large: that was a quarter of the work.
 func terraformCommand(tf, dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command(tf, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1")
+	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1",
+		"GOGC=off", "GOMEMLIMIT=1536MiB")
 	return cmd
 }
 
@@ -47,6 +53,15 @@ func terraformOutput(cmd *exec.Cmd) (string, error) {
 	defer func() { <-terraformSlots }()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// terraformAt runs terraform with api, a fake, in place of all of AWS. A provider's
+// "endpoints" block would do the same, but the provider then takes some three
+// seconds of CPU to check its configuration, each time that terraform starts it.
+func terraformAt(api, tf, dir string, args ...string) (string, error) {
+	cmd := terraformCommand(tf, dir, args...)
+	cmd.Env = append(cmd.Env, "AWS_ENDPOINT_URL="+api)
+	return terraformOutput(cmd)
 }
 
 // runTerraform runs terraform, which must succeed.

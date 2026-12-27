@@ -716,6 +716,7 @@ func writeAccountOf(t *testing.T, spec Spec, account string, deployments ...fake
 }
 
 func TestShellcheck(t *testing.T) {
+	t.Parallel()
 	sc, err := exec.LookPath("shellcheck")
 	if err != nil {
 		t.Skip("shellcheck is not installed")
@@ -730,6 +731,7 @@ func TestShellcheck(t *testing.T) {
 }
 
 func TestCfnLint(t *testing.T) {
+	t.Parallel()
 	lint, err := exec.LookPath("cfn-lint")
 	if err != nil {
 		t.Skip("cfn-lint is not installed")

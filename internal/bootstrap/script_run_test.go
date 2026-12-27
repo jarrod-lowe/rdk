@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // rule makes the fake aws answer any call whose arguments contain match.
@@ -214,7 +215,7 @@ case "$*" in
 		fmt.Fprintf(&fake, "exit %d ;;\n", r.rc)
 	}
 	fake.WriteString("esac\nexit 0\n")
-	if err := os.WriteFile(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "bootstrap.sh")}, o.args...)...)
@@ -260,6 +261,7 @@ const (
 )
 
 func TestScriptFailsLoudly(t *testing.T) {
+	t.Parallel()
 	deny := "An error occurred (AccessDenied) when calling the operation: not allowed"
 	for _, tc := range []struct {
 		name     string
@@ -330,6 +332,7 @@ func TestScriptFailsLoudly(t *testing.T) {
 }
 
 func TestScriptCarriesOn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		rules      []rule
@@ -381,6 +384,7 @@ const (
 // An existing roles stack is another repository's when its RepositoryId
 // parameter differs; the script must refuse before deploying it.
 func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
+	t.Parallel()
 	ok := []rule{
 		{match: statusCall, out: "CREATE_COMPLETE"},
 		{match: tagCall, out: "standard@1"},

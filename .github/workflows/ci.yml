@@ -23,7 +23,7 @@ jobs:
       # TestTerraformValidate fails rather than skips without tofu or
       # terraform: the suite must not pass without validating the generated
       # Terraform.
-      - uses: opentofu/setup-opentofu@v1
+      - uses: opentofu/setup-opentofu@v2
         with:
           tofu_wrapper: false
 

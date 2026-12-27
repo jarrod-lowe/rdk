@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -32,16 +33,16 @@ type request struct {
 
 // glob matches IAM's wildcards; path.Match will not do, as its * stops at "/".
 func glob(pattern, s string) bool {
-	re, ok := globs[pattern]
+	re, ok := globs.Load(pattern)
 	if !ok {
 		re = regexp.MustCompile("^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$")
-		globs[pattern] = re
+		globs.Store(pattern, re)
 	}
-	return re.MatchString(s)
+	return re.(*regexp.Regexp).MatchString(s)
 }
 
-// globs holds the compiled patterns; these tests do not run in parallel.
-var globs = map[string]*regexp.Regexp{}
+// globs holds the compiled patterns, for tests that run in parallel.
+var globs sync.Map
 
 func list(v any) []string {
 	switch x := v.(type) {
@@ -472,6 +473,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 }
 
 func TestApplyRolePolicies(t *testing.T) {
+	t.Parallel()
 	statements := applyStatements(t, byDefault(t, "acme", "dev"))
 	cases, guarded := applyCases()
 	for _, c := range cases {
@@ -498,6 +500,7 @@ func TestApplyRolePolicies(t *testing.T) {
 // them comes out differently. So an action cannot be dropped by accident, nor
 // one added that no case needs.
 func TestEveryActionIsTested(t *testing.T) {
+	t.Parallel()
 	statements := applyStatements(t, byDefault(t, "acme", "dev"))
 	cases, guarded := applyCases()
 	everyActionMatters(t, statements, func() bool {
