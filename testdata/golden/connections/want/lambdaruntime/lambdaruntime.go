@@ -6,14 +6,22 @@
 package lambdaruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-lambda-go/lambda/messages"
 	"github.com/aws/aws-lambda-go/lambdacontext"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig"
@@ -35,7 +43,8 @@ type Handler[In, Out any] interface {
 // non-zero status, which Lambda reports as an init error. It never panics: a
 // stack trace in the log would bury the one line that says what went wrong.
 func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error)) {
-	slog.SetDefault(slog.New(newLogHandler(os.Stdout)))
+	slog.SetDefault(slog.New(newLogHandler(os.Stdout))) // also what the log package writes, as INFO
+	log.SetOutput(&libraryLog{next: log.Writer()})
 	ctx := context.Background()
 
 	err := serve(ctx, newHandler) // it returns only with an error
@@ -74,9 +83,80 @@ func prepare[In, Out any](ctx context.Context, newHandler func(context.Context) 
 		// interface is the mistake a constructor makes by returning early.
 		return nil, errors.New("lambdaruntime: New returned a nil handler")
 	}
-	// The handler's own error goes back to the runtime unchanged: Lambda
-	// reports its type and message, and wrapping would change both.
-	return h.Handle, nil
+	return func(ctx context.Context, in In) (Out, error) {
+		out, err := h.Handle(ctx, in)
+		if err != nil {
+			reported := asReported(err)
+			// Text, not the error itself: slog would let the error choose what to show.
+			slog.ErrorContext(ctx, "the handler returned an error", "error", reported.Message, "error_type", reported.Type)
+			if l, ok := log.Writer().(*libraryLog); ok {
+				l.expect(reported)
+			}
+		}
+		// The handler's own error goes back to the runtime unchanged: Lambda
+		// reports its type and message, and wrapping would change both.
+		return out, err
+	}, nil
+}
+
+// asReported is what the Lambda library makes of an error that the handler returned. The
+// caller gets it, as JSON.
+func asReported(err error) messages.InvokeResponse_Error {
+	if e, ok := err.(messages.InvokeResponse_Error); ok { //nolint:errorlint // the library does not unwrap it either
+		return e
+	}
+	t := reflect.TypeOf(err)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return messages.InvokeResponse_Error{Message: err.Error(), Type: t.Name()}
+}
+
+// libraryLog is what the log package writes to. The Lambda library logs each error that
+// it gives to a caller there, as JSON in a plain line: without a level, and without the
+// ids, as it has no context to give. So prepare logs an error that the handler returned,
+// and this leaves out the library's line, if it is what prepare expects, byte for byte. Of a
+// panic, or an input that is not what the definition says, there is only the library's line,
+// and this makes it an error. Every other line stays as it is.
+type libraryLog struct {
+	next     io.Writer
+	mu       sync.Mutex
+	expected []string // the library's lines that are still to come
+}
+
+func (l *libraryLog) expect(reported messages.InvokeResponse_Error) {
+	// The line will be another if the function changed how the log package writes. And only
+	// the library's line has the stack trace.
+	if log.Flags() != 0 || log.Prefix() != "" || len(reported.StackTrace) > 0 {
+		return
+	}
+	line, err := json.Marshal(reported)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.expected = append(l.expected, string(line)+"\n")
+}
+
+func (l *libraryLog) Write(line []byte) (int, error) {
+	l.mu.Lock()
+	i := slices.Index(l.expected, string(line))
+	if i >= 0 {
+		l.expected = slices.Delete(l.expected, i, i+1)
+	}
+	l.mu.Unlock()
+	if i >= 0 {
+		return len(line), nil
+	}
+	// The function's own flags and prefix, if any, are before the JSON.
+	var reported messages.InvokeResponse_Error
+	start := max(bytes.IndexByte(line, '{'), 0)
+	if json.Unmarshal(line[start:], &reported) != nil || reported.Type == "" {
+		return l.next.Write(line)
+	}
+	slog.Error(strings.TrimSuffix(string(line), "\n"))
+	return len(line), nil
 }
 
 // newLogHandler is a JSON slog handler that adds the request id and trace id

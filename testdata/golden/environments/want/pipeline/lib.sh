@@ -205,11 +205,12 @@ terraform_detail() {
 # terraform_error ends an error: it adds its annotation, and notes what it says about
 # a definition that is gone.
 terraform_error() {
-  local text said
+  local text said definition
   [ -n "$title" ] || return 0
   said=$(redact "$title${detail:+: $detail}")
   text="Terraform: $said"
-  [ -z "$address" ] || text="$text ($address)"
+  definition=$(definition_of "$address")
+  [ -z "$address" ] || text="$text ($address${definition:+, of the definition \"$definition\"})"
   if [ "${#text}" -gt 1000 ]; then
     text="${text:0:1000}..."
   fi

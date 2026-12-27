@@ -19,8 +19,9 @@ type Handler struct{}
 func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
 
 // Handle serves one invocation. Log with the invocation's context, as in
-// slog.InfoContext(ctx, ...), so lines carry the request and trace ids. Handle
-// may be called concurrently if the function is configured for concurrency.
+// slog.InfoContext(ctx, ...), so lines carry the request and trace ids. An error
+// that it returns is logged for you. Handle may be called concurrently if the
+// function is configured for concurrency.
 func (h *Handler) Handle(
 	ctx context.Context, in S3Event,
 ) (Result, error) {

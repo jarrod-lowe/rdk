@@ -371,9 +371,9 @@ func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 			mustContain(t, "log", out, "some progress\n", tfErrors)
 			rest := strings.Replace(out, tfErrors, "", 1)
 			mustContain(t, "annotations", rest,
-				"::error::Terraform: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, api error AccessDenied: 100%25 not allowed. Encoded authorization failure message: (in the log) (module.api.aws_iam_role.this)\n",
+				"::error::Terraform: creating IAM Role (acme-dev-api): operation error IAM: CreateRole, https response error StatusCode: 403, api error AccessDenied: 100%25 not allowed. Encoded authorization failure message: (in the log) (module.api.aws_iam_role.this, of the definition \"api\")\n",
 				"::error::Terraform: ::error::bad%0D::set-env name=X::y\n",
-				"::error::Terraform: deleting IAM Role (acme-dev-api): api error AccessDenied: no identity-based policy allows the iam:DeleteRole action. (module.api.aws_iam_role.this)\n",
+				"::error::Terraform: deleting IAM Role (acme-dev-api): api error AccessDenied: no identity-based policy allows the iam:DeleteRole action. (module.api.aws_iam_role.this, of the definition \"api\")\n",
 				"::error::Terraform: in other words, see (link in the log) Authorization ID: (in the log), then more\n",
 				"::error::Terraform: one wrapped., or call\n",
 				"::error::Terraform: an id with more in it. and then some\n")

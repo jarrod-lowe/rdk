@@ -29,6 +29,7 @@ const (
 	CodeUnprocessableFile  = "unprocessable-file"
 	CodeSetAside           = "set-aside"
 	CodeEditorArtifact     = "editor-artifact"
+	CodeIgnoredByGit       = "ignored-by-git"
 	CodeMachineFile        = "machine-file"
 	CodeReadDefsDir        = "read-defs-dir"
 	CodeReadFile           = "read-file"
@@ -168,7 +169,7 @@ var all = []string{
 	CodeEmptyKind, CodeUnknownKind, CodeUnknownField, CodeMissingField,
 	CodeFieldNotString, CodeEmptyField, CodeFieldNotIdentifier, CodeTemplateSyntax, CodeFieldNotInt, CodeFieldNotBool, CodeIntOutOfRange, CodeBadTypeRef, CodeUnknownAWSType, CodeMultiDocument, CodeDuplicateName,
 	CodeConfigCardinality, CodeDirInDefs, CodeWrongExtension,
-	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeMachineFile,
+	CodeUnprocessableFile, CodeSetAside, CodeEditorArtifact, CodeIgnoredByGit, CodeMachineFile,
 	CodeReadDefsDir,
 	CodeReadFile, CodeGitInit, CodeGitUnusable, CodeWriteManagedDir, CodePublishFailed,
 	CodeScratchNotRemoved, CodeScratchTarget, CodeStateInManagedDir, CodeUnsafePath, CodeSeedNotAFile, CodeSeedFailed,
@@ -206,7 +207,7 @@ var all = []string{
 // warnings are the codes that are warnings, not errors: they never stop an
 // apply. It must match the Warnings section of docs/errors.md (a test checks).
 var warnings = map[string]bool{
-	CodeSetAside: true, CodeEditorArtifact: true, CodeMachineFile: true,
+	CodeSetAside: true, CodeEditorArtifact: true, CodeIgnoredByGit: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
 	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
