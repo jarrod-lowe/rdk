@@ -190,25 +190,55 @@ func TestProtectMakesTheRulesetsAndThenChangesNothing(t *testing.T) {
 	}
 }
 
-// rdk's own repository: its CI's check, and the tags of releases.
+// rdk's own repository: its CI's check, the tags of releases, and the security features
+// with immutable releases.
 func TestSetupRepo(t *testing.T) {
-	p := newProtected(t)
-	p.set("workflow", "jobs:\n  test:\n    needs: x\n")
-	cmd := exec.Command("bash", "../../scripts/setup-repo.sh", allow)
-	calls := filepath.Join(p.dir, "calls")
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(p.dir, "bin")+":"+os.Getenv("PATH"), "STATE="+p.state, "CALLS="+calls)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if strings.Contains(string(out), "does not have the check") {
-		t.Errorf("it does not find the check:\n%s", out)
-	}
-	got, _ := os.ReadFile(calls)
 	const post = "api -X POST repos/acme/app/rulesets "
-	want := post + strings.Replace(mainRules, CheckJob, "test", 1) + "\n" + post + tagRules + "\n"
-	if diff := cmp.Diff(want, string(got)); diff != "" {
-		t.Errorf("calls (-want +got):\n%s", diff)
+	rules := []string{post + strings.Replace(mainRules, CheckJob, "test", 1), post + tagRules}
+	features := []string{putAlerts, putUpdates, patchScanning, patchPush, patchCodeQL, putReporting, putReleases}
+	for name, tt := range map[string]struct {
+		args  []string
+		state map[string]string
+		code  int
+		want  []string
+		says  string
+	}{
+		"all":                        {[]string{allow, allowSecurity}, nil, 0, append(rules[:2:2], features...), "immutable releases: on"},
+		"only the rules are allowed": {[]string{allow}, nil, 1, rules, "not done, for the reasons above: the security features"},
+		"only the features are":      {[]string{allowSecurity}, nil, 1, features, "not done, for the reasons above: protecting main"},
+		"none is":                    {nil, nil, 1, nil, "not done, for the reasons above: protecting main, the security features"},
+		"the rules cannot be read":   {[]string{allow, allowSecurity}, map[string]string{"list.error": "gh: no (HTTP 500)"}, 1, features, "not done, for the reasons above: protecting main"},
+		"another argument":           {[]string{"--yes"}, nil, 1, nil, "usage: setup-repo.sh"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newSecured(t)
+			if err := os.WriteFile(filepath.Join(p.dir, "bin", "gh-rulesets"), []byte(fakeRulesets), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			p.set("workflow", "jobs:\n  test:\n    needs: x\n")
+			for k, v := range tt.state {
+				p.set(k, v)
+			}
+			cmd := exec.Command("bash", append([]string{"../../scripts/setup-repo.sh"}, tt.args...)...)
+			calls := filepath.Join(p.dir, "calls")
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(p.dir, "bin")+":"+os.Getenv("PATH"), "STATE="+p.state, "CALLS="+calls)
+			out, _ := cmd.CombinedOutput()
+			if code := cmd.ProcessState.ExitCode(); code != tt.code {
+				t.Errorf("exit %d, want %d:\n%s", code, tt.code, out)
+			}
+			if strings.Contains(string(out), "does not have the check") {
+				t.Errorf("it does not find the check:\n%s", out)
+			}
+			wants(t, string(out), tt.says)
+			var want string
+			for _, w := range tt.want {
+				want += w + "\n"
+			}
+			got, _ := os.ReadFile(calls)
+			if diff := cmp.Diff(want, string(got)); diff != "" {
+				t.Errorf("calls (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

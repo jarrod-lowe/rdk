@@ -125,7 +125,8 @@ func TestBootstrapTreeHoldsNoDeploymentData(t *testing.T) {
 // TestGitHubScriptReadsTheGeneratedDeployment joins the real generator to the
 // real github.sh: with a fake gh that reports the case's repository and ids,
 // the script sets up every environment, and production gets the reviewers of
-// the deployment file. Then the generated protect.sh protects main.
+// the deployment file. Then the generated protect.sh protects main, and the generated
+// security.sh finds the security features on.
 func TestGitHubScriptReadsTheGeneratedDeployment(t *testing.T) {
 	caseDir := filepath.Join("testdata", "golden", "bootstrap")
 	work := t.TempDir()
@@ -152,7 +153,11 @@ case "$*" in
   "repo view"*) echo Acme-Org/acme ;;
   "api repos/Acme-Org/acme --jq"*) printf '1508062318\n41766555\n' ;;
   *"api orgs/Acme-Org/teams/platform"*) echo 2002 ;;
-  "api repos/Acme-Org/acme") echo '{"default_branch": "main", "permissions": {"admin": true}}' ;;
+  "api repos/Acme-Org/acme") echo '{"default_branch": "main", "permissions": {"admin": true}, "private": false, "security_and_analysis":
+    {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}' ;;
+  "api repos/Acme-Org/acme/automated-security-fixes") echo '{"enabled": true, "paused": false}' ;;
+  "api repos/Acme-Org/acme/code-scanning/default-setup") echo '{"state": "configured", "languages": ["go"]}' ;;
+  "api repos/Acme-Org/acme/private-vulnerability-reporting") echo '{"enabled": true}' ;;
   "api -X POST repos/Acme-Org/acme/rulesets --input "*) tee -a "$GH_CALLS" <"$6"; jq '[.rules[] + {ruleset_id: null}]' "$6" >"$GH_CALLS.rules" ;;
   "api --paginate repos/Acme-Org/acme/rules/branches/main?per_page=100") cat "$GH_CALLS.rules" ;;
   "api repos/Acme-Org/acme/branches/main/protection") echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
@@ -177,6 +182,9 @@ esac
 		if !strings.Contains(string(got), want) {
 			t.Errorf("no call %q in:\n%s", want, got)
 		}
+	}
+	if !strings.Contains(out.String(), "  main: protected\n  security features: on") {
+		t.Errorf("output:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "Configuring the GitHub environments of Acme-Org/acme (repository id 1508062318, owner id 41766555)") {
 		t.Errorf("output:\n%s", out.String())

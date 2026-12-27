@@ -1,0 +1,36 @@
+# What Dependabot updates in rdk's own repository. A project of rdk's gets another file:
+# internal/generate/static/dependabot.yml.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    # The go.mod files there are test data.
+    exclude-paths:
+      - testdata/**
+    groups:
+      go-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  # "/" is .github/workflows. In any other directory, Dependabot reads every *.yml, so it
+  # finds workflow.yml in internal/pipeline/static, which projects get as rdk.yml.
+  #
+  # A change under internal/pipeline/static changes what rdk generates, so its tests fail
+  # until someone runs `go test -run TestGolden -update .` on the branch.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /internal/pipeline/static
+      - /internal/pipeline/static/actions/*
+    schedule:
+      interval: weekly
+    exclude-paths:
+      - testdata/**
+    groups:
+      actions-minor-and-patch:
+        update-types:
+          - minor
+          - patch

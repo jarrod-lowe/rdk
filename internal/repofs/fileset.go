@@ -246,6 +246,13 @@ func (s *FileSet) Seed(p Path, data []byte) error {
 	return nil
 }
 
+// DropSeed takes a seed out again, for a caller that finds the user has the same thing
+// under another name. A path that is not a seed is left as it is.
+func (s *FileSet) DropSeed(p Path) {
+	delete(s.seeds, p)
+	delete(s.seedExecutable, p)
+}
+
 // SeedExecutable is Seed for a file that must be created executable (0o755),
 // such as a hook the user is expected to edit. Like Seed it is written once
 // and never touched again, mode included: if the user later clears the bit,

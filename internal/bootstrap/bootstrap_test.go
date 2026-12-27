@@ -111,7 +111,7 @@ func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
 	slices.Sort(got)
 	// Named by account name, with no parameter files: their content is in the
 	// deployment's JSON, and bootstrap.sh writes what it deploys with.
-	want := []string{"github.sh", "protect.sh"} // one per repository, not per account
+	want := []string{"github.sh", "protect.sh", "security.sh"} // one per repository, not per account
 	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
 		for _, f := range []string{"README.md", "account.yaml", "bootstrap.sh", "roles.yaml"} {
 			want = append(want, acct+"/"+f)
