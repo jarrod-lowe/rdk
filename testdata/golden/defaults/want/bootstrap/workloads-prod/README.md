@@ -138,7 +138,9 @@ roles stacks that use its bucket.
 AWS_PROFILE=<an admin profile for the account> ./bootstrap.sh
 ```
 
-Run it from this directory's branch once you have reviewed it. It needs the
+Run it from this directory's branch once you have reviewed it: before the first pull
+request, as its plan needs these stacks. It does not ask before it deploys, unless the
+definitions ask for permissions of their own. It needs the
 AWS CLI (version 2) and `jq`. It uses the one deployment in
 `rdk-managed/deployments/` whose `accounts` include `workloads-prod`. When several do (a
 copy of this repository sits beside it, say), it stops and lists them, and you
@@ -440,25 +442,69 @@ protection on. Do not delete either while any repository still deploys here.
 
 ## Removing this repository
 
-First, as an administrator, destroy what Terraform deployed to each
-environment: set it up as under "Deploying by hand" in
-`rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
-options in place of `terraform apply`. In a fresh clone, build the Lambdas
-first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform
-reads their zips to plan the destroy, and fails without them. Then delete the
-roles stacks, which affects nothing shared:
+There is no command for this. An administrator does it, in this order. Finish step 3
+for every environment before you go on.
 
-```sh
-region=$(jq -r '.environments["prod"].region' "$deployment")
-aws cloudformation delete-stack --region "$region" --stack-name demo-prod-rdk-bootstrap
-```
+1. **Stop the pipeline**, or the next merge deploys again: in the repository's
+   **Actions** tab, choose the workflow `rdk`, then **Disable workflow** in its menu.
+2. **Empty the buckets**, in each environment, after you copied what you want to keep.
+   Their names are in `rdk-managed/README.md`, under "Physical names". Do the same
+   for a bucket that a module of your own made. S3 deletes no bucket that holds something:
 
-A stack deleted too early ends as `DELETE_FAILED`, because the roles that
+   ```sh
+   aws s3 rm --recursive "s3://<bucket>"
+   ```
+
+   If you switched on versioning, this leaves old versions: choose **Empty** in the S3
+   console instead.
+3. **Destroy each environment**: set it up as under "Deploying by hand" in
+   `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
+   options in place of `terraform apply`. In a fresh clone, build the Lambdas
+   first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform
+   reads their zips to plan the destroy, and fails without them.
+4. **Delete the roles stacks**, which affects no other project:
+
+   ```sh
+   region=$(jq -r '.environments["prod"].region' "$deployment")
+   aws cloudformation delete-stack --region "$region" --stack-name demo-prod-rdk-bootstrap
+   ```
+
+5. **Delete this project's state**, which is under `demo/` in the state bucket of each
+   region. Old versions go after 90 days.
+
+   ```sh
+   aws s3 rm --recursive "s3://$prefix-$account-$region-an/demo/"
+   ```
+
+The rest is shared. Do it only if **no other project uses this account**, in any
+repository. A state bucket that shows something after step 5 has another
+project's state. In each region of this account's environments:
+
+1. **Delete the account stack**, named by `state_prefix`. It is protected, so first:
+
+   ```sh
+   aws cloudformation update-termination-protection --region "$region" \
+     --stack-name "$prefix" --no-enable-termination-protection
+   aws cloudformation delete-stack --region "$region" --stack-name "$prefix"
+   ```
+
+2. **Delete the state bucket**, `<prefix>-<account>-<region>-an`, which the stack leaves
+   behind. In the S3 console choose **Empty**, which deletes old versions too, and then
+   **Delete**.
+3. **Delete the GitHub OIDC provider**, which the stack leaves behind too, after the last
+   region. There is one for the whole account, and roles that rdk did not make may use it:
+   in the IAM console, under **Identity providers**, it is
+   `token.actions.githubusercontent.com`.
+
+If you keep the repository without rdk, an administrator also removes the ruleset
+`rdk: main` in its settings on GitHub, or nothing can be merged once the workflow is gone.
+
+### If a roles stack was deleted too early
+
+It ends as `DELETE_FAILED`, because the roles that
 Terraform created still use its permissions boundary. Its plan and apply roles
 are kept, but the pipeline stops at its bootstrap check, and `bootstrap.sh` will
 not update such a stack. To recover, build the Lambdas and destroy the
 environment by hand, as above, then delete the stack again. If you still want
 the environment, deploy its roles stack and then the environment, as if both
 were new.
-
-Its state stays in the bucket, under `demo/`, until you remove it.

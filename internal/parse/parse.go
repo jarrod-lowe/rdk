@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"strings"
@@ -279,8 +280,12 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 	// the kind's validation, its Validate hook or its ModuleCall attrs. Its
 	// shape is checked below, once the definition's own name is known.
 	rawConns, hasConns := doc[connectionsField]
+	var reserved []string // that this kind takes
+	if _, ok := ki.(kind.Consumer); ok {
+		reserved = []string{connectionsField}
+	}
 	if hasConns {
-		if _, ok := ki.(kind.Consumer); !ok {
+		if len(reserved) == 0 {
 			return Definition{}, diag.New(diag.Diagnostic{
 				Code:    diag.CodeConnectionsNotAccepted,
 				File:    name,
@@ -289,20 +294,16 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 				Hint:    "remove 'connections', or use a kind that connects to other resources, such as lambda",
 			})
 		}
-		rest := make(map[string]any, len(doc))
-		for key, v := range doc {
-			if key != connectionsField {
-				rest[key] = v
-			}
-		}
-		doc = rest
 	}
+	doc = maps.Clone(doc)
+	delete(doc, connectionsField)
+	delete(doc, "kind")
 
 	doc, warnings, statementErrs, err := withStatements(name, k, raw, doc)
 	if err != nil {
 		return Definition{}, err
 	}
-	attrs, err := validateFields(name, kindVal, k, doc)
+	attrs, err := validateFields(name, kindVal, k, doc, reserved...)
 	if err != nil {
 		return Definition{}, err
 	}

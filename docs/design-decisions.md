@@ -1727,7 +1727,7 @@ of an earlier commit upgrades to it.
   name that no longer reports stops every merge. And GitHub counts a skipped job as passed, so after a failed setup job
   the check and build jobs would pass. `rdk-checks` always runs, and passes only if setup, check and build did, and the
   plans did or had no reason to run. The check is accepted only from the GitHub Actions app.
-- **A plan that fails stops the merge.** So the accounts have to be bootstrapped before the first merge, as the README
+- **A plan that fails stops the merge.** So the accounts have to be bootstrapped before the first pull request, as the README
   has always said. That is every environment, as one plan that fails stops every merge. A plan with roles that are behind only warns, so an upgrade that needs a bootstrap is not stopped.
 
 **The order.** A pull request's run uses the workflow of its own branch, so the first one has the check before `main` does.

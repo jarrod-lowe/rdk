@@ -7,13 +7,19 @@ package lambdaruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-lambda-go/lambda/messages"
 	"github.com/aws/aws-lambda-go/lambdacontext"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig"
@@ -35,7 +41,8 @@ type Handler[In, Out any] interface {
 // non-zero status, which Lambda reports as an init error. It never panics: a
 // stack trace in the log would bury the one line that says what went wrong.
 func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error)) {
-	slog.SetDefault(slog.New(newLogHandler(os.Stdout)))
+	slog.SetDefault(slog.New(newLogHandler(os.Stdout))) // also what the log package writes, as INFO
+	log.SetOutput(&libraryLog{next: log.Writer()})
 	ctx := context.Background()
 
 	err := serve(ctx, newHandler) // it returns only with an error
@@ -74,9 +81,57 @@ func prepare[In, Out any](ctx context.Context, newHandler func(context.Context) 
 		// interface is the mistake a constructor makes by returning early.
 		return nil, errors.New("lambdaruntime: New returned a nil handler")
 	}
-	// The handler's own error goes back to the runtime unchanged: Lambda
-	// reports its type and message, and wrapping would change both.
-	return h.Handle, nil
+	return func(ctx context.Context, in In) (Out, error) {
+		out, err := h.Handle(ctx, in)
+		if err != nil {
+			slog.ErrorContext(ctx, "the handler returned an error", "error", err)
+			if l, ok := log.Writer().(*libraryLog); ok {
+				l.expect(err)
+			}
+		}
+		// The handler's own error goes back to the runtime unchanged: Lambda
+		// reports its type and message, and wrapping would change both.
+		return out, err
+	}, nil
+}
+
+// libraryLog is what the log package writes to. The Lambda library logs each error that
+// it gives to a caller there, as JSON in a plain line: without a level, and without the
+// ids, as it has no context to give. So prepare logs an error that the handler returned,
+// and this leaves the library's line out. Of a panic, or an input that is not what the
+// definition says, there is only the library's line, and this makes it an error.
+type libraryLog struct {
+	next     io.Writer
+	mu       sync.Mutex
+	expected []string // the errors that are logged already
+}
+
+func (l *libraryLog) expect(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// The library writes an unusual error in other words (one that is not UTF-8, say), so
+	// that its line never comes. Such errors must not fill the memory.
+	if len(l.expected) == 100 {
+		l.expected = slices.Delete(l.expected, 0, 1)
+	}
+	l.expected = append(l.expected, err.Error())
+}
+
+func (l *libraryLog) Write(line []byte) (int, error) {
+	var reported messages.InvokeResponse_Error
+	if json.Unmarshal(line, &reported) != nil || reported.Type == "" {
+		return l.next.Write(line)
+	}
+	l.mu.Lock()
+	i := slices.Index(l.expected, reported.Message)
+	if i >= 0 {
+		l.expected = slices.Delete(l.expected, i, i+1)
+	}
+	l.mu.Unlock()
+	if i < 0 {
+		slog.Error(strings.TrimSuffix(string(line), "\n"))
+	}
+	return len(line), nil
 }
 
 // newLogHandler is a JSON slog handler that adds the request id and trace id

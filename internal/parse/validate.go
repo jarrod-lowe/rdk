@@ -19,7 +19,7 @@ import (
 // integers as int and type references as schema.TypeRef. It is separate from parseFile so
 // the field rules can be tested against a schema literal, without the kind
 // registry.
-func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (map[string]any, error) {
+func validateFields(file, kindName string, k schema.Kind, doc map[string]any, also ...string) (map[string]any, error) {
 	// First, so a field that moved is told where it went and every one is
 	// reported together, instead of the first being rejected as unknown.
 	if k.Moved != nil {
@@ -43,7 +43,7 @@ func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (m
 			return nil, errors.Join(out...)
 		}
 	}
-	attrs, err := checkFields(file, "", fmt.Sprintf("kind %q", kindName), k.Fields, doc, "kind")
+	attrs, err := checkFields(file, "", fmt.Sprintf("kind %q", kindName), k.Fields, doc, also...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func validateFields(file, kindName string, k schema.Kind, doc map[string]any) (m
 // empty prefix names bare fields. The input is not modified. The returned error
 // is a *diag.Error.
 func ValidateSettings(file, prefix string, fields []schema.Field, doc map[string]any) (map[string]any, error) {
-	return checkFields(file, prefix, "this connection", fields, doc, "")
+	return checkFields(file, prefix, "this connection", fields, doc)
 }
 
 // ValidateDocument checks a decoded document that is not a definition (a
@@ -90,15 +90,15 @@ func ValidateSettings(file, prefix string, fields []schema.Field, doc map[string
 // fields in messages ("a deployment file"). The input is not modified. The
 // returned error is a *diag.Error.
 func ValidateDocument(file, subject string, fields []schema.Field, doc map[string]any) (map[string]any, error) {
-	return checkFields(file, "", subject, fields, doc, "")
+	return checkFields(file, "", subject, fields, doc)
 }
 
 // checkFields is the per-field validation shared by definitions and
-// connection settings. subject names what owns the fields in messages; skip
-// is a key to ignore (a definition's "kind", which is not a schema field).
+// connection settings. subject names what owns the fields in messages; also
+// names valid fields that the caller has taken out of doc and checks itself.
 // Defaults are applied before the required check, so a field with a Default is
 // never missing, and the default goes through the same validation.
-func checkFields(file, prefix, subject string, fields []schema.Field, doc map[string]any, skip string) (map[string]any, error) {
+func checkFields(file, prefix, subject string, fields []schema.Field, doc map[string]any, also ...string) (map[string]any, error) {
 	qualify := func(name string) string {
 		if prefix == "" {
 			return name
@@ -107,12 +107,20 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 	}
 	byName := make(map[string]schema.Field, len(fields))
 	names := make([]string, 0, len(fields)) // declaration order, as the kind lists them
+	var valid []string                      // the same, with what each may be if it is one of a few
 	for _, f := range fields {
 		byName[f.Name] = f
 		if !f.Planned {
 			names = append(names, f.Name)
+			if f.Type == schema.StringType && len(f.Choices) > 0 {
+				valid = append(valid, fmt.Sprintf("%s (%s)", f.Name, strings.Join(f.Choices, ", ")))
+			} else {
+				valid = append(valid, f.Name)
+			}
 		}
 	}
+	names = append(names, also...)
+	valid = append(valid, also...)
 	// Sorted, not map order: with two unknown fields, Go's randomised map
 	// iteration would report a different one each run, so identical input
 	// would produce different diagnostics (rule 1).
@@ -124,9 +132,6 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 
 	attrs := map[string]any{}
 	for _, key := range keys {
-		if key == skip && skip != "" {
-			continue
-		}
 		if byName[key].Planned {
 			return nil, notSupportedYet(file, qualify(key), fmt.Sprintf("field %q", qualify(key)))
 		}
@@ -136,7 +141,7 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				File:    file,
 				Field:   qualify(key),
 				Summary: fmt.Sprintf("unknown field %q for %s%s", qualify(key), subject, didYouMean(key, names)),
-				Hint:    "valid fields: " + strings.Join(names, ", "),
+				Hint:    "valid fields: " + strings.Join(valid, ", "),
 			})
 		}
 		attrs[key] = doc[key]
@@ -221,7 +226,7 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 					Hint:    "example: " + f.Example,
 				})
 			}
-			nested, err := checkFields(file, f.Name, fmt.Sprintf("field %q", f.Name), f.Fields, m, "")
+			nested, err := checkFields(file, f.Name, fmt.Sprintf("field %q", f.Name), f.Fields, m)
 			if err != nil {
 				return nil, err
 			}
@@ -439,7 +444,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 					Hint:    "example: " + it.Example,
 				})
 			}
-			nested, err := checkFields(file, it.Name, fmt.Sprintf("field %q", it.Name), it.Fields, obj, "")
+			nested, err := checkFields(file, it.Name, fmt.Sprintf("field %q", it.Name), it.Fields, obj)
 			if err != nil {
 				return nil, err
 			}

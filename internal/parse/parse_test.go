@@ -536,6 +536,7 @@ func validateFake(t *testing.T, fields []schema.Field, body string) (map[string]
 	if err := yaml.Unmarshal([]byte("kind: fake\nname: f\n"+body), &doc); err != nil {
 		t.Fatal(err)
 	}
+	delete(doc, "kind") // as parseFile does
 	return validateFields("f.yaml", "fake", schema.Kind{Name: "fake", Fields: fields}, doc)
 }
 
@@ -706,6 +707,7 @@ func TestKindValidateHook(t *testing.T) {
 		if err := yaml.Unmarshal([]byte("kind: fake\nname: f\n"+body), &doc); err != nil {
 			t.Fatal(err)
 		}
+		delete(doc, "kind") // as parseFile does
 		_, err := validateFields("f.yaml", "fake", k, doc)
 		return err
 	}

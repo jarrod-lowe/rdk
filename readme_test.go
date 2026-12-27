@@ -1,0 +1,77 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+)
+
+// Someone new copies what the README shows. Its definitions together are a project that
+// rdk takes, and with its Go files the function compiles, in the module that they import.
+func TestTheReadmesExamplesWork(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"rdk/config.yaml": "kind: config\nname: notes\n",
+		// A function's modules, in versions that were tried: the README's go get takes the newest.
+		"go.mod": "module github.com/acme/notes\n\ngo 1.24\n\nrequire (\n\tgithub.com/aws/aws-sdk-go-v2 v1.51.2\n\tgithub.com/aws/aws-sdk-go-v2/config v1.34.3\n\tgithub.com/aws/aws-sdk-go-v2/service/s3 v1.119.3\n)\n",
+	}
+	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
+	declares := regexp.MustCompile(`(?m)^type (\w+) struct`)
+	for _, m := range regexp.MustCompile("(?ms)^( *)```(yaml|go)\n(.*?)^ *```$").FindAllStringSubmatch(string(b), -1) {
+		text := regexp.MustCompile(`(?m)^`+m[1]).ReplaceAllString(m[3], "")
+		var file string
+		if m[2] == "yaml" {
+			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
+		} else {
+			file = "handlers/save-note/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go"}[declares.FindStringSubmatch(text)[1]]
+		}
+		if _, twice := files[file]; twice {
+			t.Errorf("the README has two examples of %s", file)
+		}
+		if !strings.Contains(string(b), "`"+filepath.Base(file)+"`") && !strings.Contains(string(b), "`"+file+"`") {
+			t.Errorf("the README does not say that an example is %s", file)
+		}
+		files[file] = text
+	}
+	if len(files) != 10 {
+		t.Fatalf("found %d files, want 10: the README's examples are not where this test looks", len(files))
+	}
+	work := t.TempDir()
+	writeFiles(t, work, files)
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := apply.Run(store, "golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var get []string // the command that rdk prints
+	for _, w := range result.Warnings {
+		if m := regexp.MustCompile(`(?m)^ *go (get .*)$`).FindStringSubmatch(w.Hint); m != nil {
+			get = strings.Fields(m[1])
+		}
+	}
+	if get == nil {
+		t.Fatalf("rdk does not say to run go get, as the README says: %v", result.Warnings)
+	}
+	mustGo(t, work, nil, get...)
+	if !strings.Contains(readTree(t, filepath.Join(work, apply.ManagedDir))["README.md"], "`NOTES_BUCKET_NAME`") {
+		t.Error("the function does not get the bucket's name in NOTES_BUCKET_NAME")
+	}
+	mustGo(t, work, nil, "mod", "tidy")
+	mustGo(t, work, nil, "vet", "./...")
+	mustGo(t, work, nil, "run", "./rdk-managed/build")
+	if out := mustGo(t, work, nil, "fmt", "./handlers/..."); out != "" { // it names what it changed
+		t.Errorf("the README's Go is not formatted: %s", out)
+	}
+}
