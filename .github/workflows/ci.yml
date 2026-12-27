@@ -151,6 +151,8 @@ jobs:
       - name: Check
         env:
           RDK_TEST_PART: ${{ matrix.part }}
+          # Without a tool, the tests of the real checks fail, and do not skip.
+          RDK_REQUIRE_TOOLS: "1"
         run: internal/pipeline/static/scripts/code-checks.sh --root . go-test
 
       - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
