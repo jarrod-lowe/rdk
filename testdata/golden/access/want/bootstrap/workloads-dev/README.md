@@ -489,22 +489,31 @@ has no GitHub OIDC provider, or this stack created it.
 region=<a region of this account>
 jq --arg a workloads-dev --arg r "$region" ".account_stacks[\$a][\$r].without_oidc_provider | $tofile" "$deployment" >"$params/account-$region.json"
 jq --arg a workloads-dev --arg r "$region" ".account_stacks[\$a][\$r].with_oidc_provider | $tofile" "$deployment" >"$params/account-$region-oidc.json"
+```
 
-# The account stack, when the account already has a GitHub OIDC provider
+If the account already has a GitHub OIDC provider:
+
+```sh
 aws cloudformation deploy \
   --region "$region" --stack-name "$prefix" \
   --template-file account.yaml \
   --parameter-overrides file://"$params/account-$region.json" \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
+```
 
-# Or, when it has none, or this stack created it
+Or, if it has none, or this stack created it:
+
+```sh
 aws cloudformation deploy \
   --region "$region" --stack-name "$prefix" \
   --template-file account.yaml \
   --parameter-overrides file://"$params/account-$region-oidc.json" \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
+```
 
-# Then, whichever you ran
+Then, whichever you ran:
+
+```sh
 aws cloudformation update-termination-protection \
   --region "$region" --stack-name "$prefix" \
   --enable-termination-protection
@@ -753,15 +762,20 @@ for every environment before you go on.
    ```
 
 The rest is shared. Do it only if **no other project uses this account**, in any
-repository. Another project has a roles stack, even if it deployed nothing yet. This looks
-for them in every region, and has to show none:
+repository. Another project has a roles stack, even if it deployed nothing yet. This
+shows each region, and under it the roles stacks there:
 
 ```sh
-for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
-  aws cloudformation list-stacks --region "$region" --output text --query \
+region=$(jq -r '.environments["dev"].region' "$deployment")
+for r in $(aws ec2 describe-regions --region "$region" --query 'Regions[].RegionName' --output text); do
+  echo "$r"
+  aws cloudformation list-stacks --region "$r" --output text --query \
     "StackSummaries[?ends_with(StackName, '-rdk-bootstrap') && StackStatus!='DELETE_COMPLETE'].[StackName]"
 done
 ```
+
+Go on only if it shows the regions, and no stack under any of them. An error is not an answer:
+correct it, and look again.
 
 A state bucket that shows something after step 5 has another project's state too. Then,
 in each region of this account's environments:

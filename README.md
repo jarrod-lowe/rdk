@@ -86,6 +86,9 @@ is empty, make one, with a `README.md` for example, and push it.
 8. Merge. The pipeline deploys to `dev` and `stage` environments, and then to production,
    [when someone approves](#approve-production).
 
+`rdk-managed/README.md` describes your own project: its names, its connections, its
+pipeline and how to deploy by hand.
+
 ## Write a function
 
 `rdk/save-note.yaml` describes a function, and connects it to the bucket:
@@ -255,9 +258,6 @@ AI agent included, can approve.
 The run says what went wrong, and in which definition. What was already made stays, and if it
 was `dev` or `stage`, production is not started. Correct it in a new pull request, and merge
 that: the deployment carries on from there.
-
-`rdk-managed/README.md` describes your own project: its names, its connections, its
-pipeline and how to deploy by hand.
 
 ## Upgrade
 

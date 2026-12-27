@@ -800,12 +800,33 @@ func TestReadmeRemovesOnlyThisReadmesState(t *testing.T) {
 		`aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/dev/"`,
 		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
 		`aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/stage/"`,
+		// The search for other projects.
+		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
 	}
 	if !strings.Contains(removal, "ends_with(StackName, '-rdk-bootstrap')") {
 		t.Error("nothing looks for the roles stacks of other projects")
 	}
+	// Without a region the list of regions fails, and nothing found looks like nothing there.
+	if !strings.Contains(removal, `aws ec2 describe-regions --region "$region"`) || !strings.Contains(removal, "An error is not an answer") {
+		t.Error("the search for other projects can fail without a word")
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the commands are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// zsh, the shell of a Mac, takes a typed comment for a command, and quotes in it for the
+// start of a string.
+func TestReadmeCommandsHaveNoComments(t *testing.T) {
+	inBlock := false
+	for i, line := range strings.Split(file(t, render(t, sample()), "workloads-dev/README.md"), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") {
+			inBlock = line == "```sh"
+		}
+		if inBlock && strings.HasPrefix(line, "#") {
+			t.Errorf("line %d: %s", i+1, line)
+		}
 	}
 }
 

@@ -150,6 +150,36 @@ func TestApplyWarnsWhenGitIgnoresWhatItWrote(t *testing.T) {
 			}
 		}
 	}
+
+	// Once files are committed, git still hides the new ones in the directory. A workflow that
+	// is committed stays in the commits.
+	if err := os.Remove(filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) []byte {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	git("add", "-A")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("rdk-managed/\n.github/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, err := runSplit(t, dir, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(errOut, "git ignores") != 1 || !strings.Contains(errOut, "git ignores rdk-managed/") {
+		t.Errorf("with the files committed:\n%s", errOut)
+	}
+	const hint = "git check-ignore -v --no-index rdk-managed/"
+	if !strings.Contains(errOut, "`"+hint+"`") || !strings.Contains(string(git(strings.Fields(hint)[1:]...)), ".gitignore:1:") {
+		t.Errorf("the hint is not a command that shows the line:\n%s", errOut)
+	}
 }
 
 // An unprocessable file fails the apply outright.

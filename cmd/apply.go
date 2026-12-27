@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -224,17 +225,23 @@ func (a *app) applyCmd() *cobra.Command {
 // outside a repository.
 func ignoredByGit(root string) []diag.Diagnostic {
 	var ds []diag.Diagnostic
-	for _, path := range []string{apply.ManagedDir + "/", pipeline.WorkflowPath} {
+	for _, args := range [][]string{
+		// git takes changes to committed files, but in this directory it would miss new ones.
+		// Without --no-index it says nothing of a directory with committed files.
+		{"--no-index", apply.ManagedDir + "/"},
+		{pipeline.WorkflowPath},
+	} {
+		path := args[len(args)-1]
 		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
 			continue
 		}
-		cmd := exec.Command("git", "check-ignore", "--quiet", path) // it succeeds if git ignores the path
+		cmd := exec.Command("git", append([]string{"check-ignore", "--quiet"}, args...)...) // it succeeds if git ignores the path
 		cmd.Dir = root
 		if cmd.Run() == nil {
 			ds = append(ds, diag.Diagnostic{
 				Code:    diag.CodeIgnoredByGit,
-				Summary: "git ignores " + path + ", so it will be missing from your commit and the pipeline will fail",
-				Hint:    "change the line that `git check-ignore -v " + path + "` shows",
+				Summary: "git ignores " + path + ", so generated files will be missing from your commit and the pipeline will fail",
+				Hint:    "change the line that `git check-ignore -v " + strings.Join(args, " ") + "` shows",
 			})
 		}
 	}
