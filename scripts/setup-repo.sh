@@ -18,7 +18,10 @@ for arg in "$@"; do
   case $arg in
     --allow-protection) protection=$arg ;;
     --allow-security) security=$arg ;;
-    *) echo "usage: setup-repo.sh [--allow-protection] [--allow-security]" >&2; exit 1 ;;
+    *)
+      echo "usage: setup-repo.sh [--allow-protection] [--allow-security]" >&2
+      exit 1
+      ;;
   esac
 done
 
@@ -31,4 +34,7 @@ bash internal/bootstrap/static/protect.sh "$repository" .github/workflows/ci.yml
 echo
 bash internal/bootstrap/static/security.sh "$repository" --immutable-releases ${security:+"$security"} ||
   failed="${failed:+$failed, }the security features"
-[ -z "$failed" ] || { echo "error: not done, for the reasons above: $failed" >&2; exit 1; }
+[ -z "$failed" ] || {
+  echo "error: not done, for the reasons above: $failed" >&2
+  exit 1
+}

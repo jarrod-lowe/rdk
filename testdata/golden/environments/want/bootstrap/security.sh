@@ -33,7 +33,10 @@
 set -euo pipefail
 
 log() { printf '%s\n' "$*"; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
 
 command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -97,20 +100,26 @@ look() {
     alerts)
       # For this and the next, GitHub's documentation gives 404 the meaning "not enabled".
       # A token that may not ask usually gets 403.
-      if ask /vulnerability-alerts; then state on; else off_if_404; fi ;;
+      if ask /vulnerability-alerts; then state on; else off_if_404; fi
+      ;;
     updates)
-      if ! ask /automated-security-fixes; then off_if_404
+      if ! ask /automated-security-fixes; then
+        off_if_404
       elif is '.enabled == true and .paused == true'; then
         state off "GitHub paused it, as nobody has touched Dependabot's pull requests for 90 days"
-      elif is '.enabled == true and .paused == false'; then state on
-      elif is '.enabled == false'; then state off
-      else unseen; fi ;;
+      elif is '.enabled == true and .paused == false'; then
+        state on
+      elif is '.enabled == false'; then
+        state off
+      else unseen; fi
+      ;;
     scanning) look_status secret_scanning ;;
     push) look_status secret_scanning_push_protection ;;
     codeql) look_codeql ;;
     reporting) look_enabled /private-vulnerability-reporting ;;
     releases)
-      if ask /immutable-releases; then is_enabled; else off_if_404; fi ;;
+      if ask /immutable-releases; then is_enabled; else off_if_404; fi
+      ;;
   esac
   [ "$PRIVATE" = yes ] || return 0
   case $1:$FOUND in
@@ -130,15 +139,21 @@ look_enabled() { if ask "$1"; then is_enabled; else unseen; fi; }
 # look_status NAME: a feature that is in GitHub's answer about the repository. It leaves
 # them out for someone who may not see them.
 look_status() {
-  if ! ask ""; then unseen
-  elif is ".security_and_analysis.$1.status == \"enabled\""; then state on
-  elif is ".security_and_analysis.$1.status == \"disabled\""; then state off
+  if ! ask ""; then
+    unseen
+  elif is ".security_and_analysis.$1.status == \"enabled\""; then
+    state on
+  elif is ".security_and_analysis.$1.status == \"disabled\""; then
+    state off
   else unseen; fi
 }
 
 look_codeql() {
   local file files
-  if ! ask /code-scanning/default-setup; then unseen; return 0; fi
+  if ! ask /code-scanning/default-setup; then
+    unseen
+    return 0
+  fi
   # What GitHub would scan, for enable.
   if is '.languages == []'; then NO_CODE=yes; else NO_CODE=no; fi
   if is '.state == "configured"'; then
@@ -146,7 +161,10 @@ look_codeql() {
     [ "$NO_CODE" = no ] || state on "there is no code that it can scan yet, and it begins when there is"
     return 0
   fi
-  if ! is '.state == "not-configured"'; then unseen; return 0; fi
+  if ! is '.state == "not-configured"'; then
+    unseen
+    return 0
+  fi
 
   # Default setup would switch off a CodeQL workflow of the repository's own, so look for
   # one: for its results, of the last 90 days as GitHub does, and for the workflow. The
@@ -156,11 +174,17 @@ look_codeql() {
       state on "with a setup of the repository's own, which is left alone"
       return 0
     fi
-    if ! is 'type == "array" and all(.[]; .created_at | fromdateiso8601 | true)'; then unseen; return 0; fi
+    if ! is 'type == "array" and all(.[]; .created_at | fromdateiso8601 | true)'; then
+      unseen
+      return 0
+    fi
   else
     case $ERROR in
       *[Nn]"o analysis found"*"(HTTP 404)"*) ;;
-      *) maybe_own; return 0 ;;
+      *)
+        maybe_own
+        return 0
+        ;;
     esac
   fi
   if ! ask /contents/.github/workflows; then
@@ -226,7 +250,8 @@ switch_on() {
       codeql:*"(HTTP 409)"*) state later "$accepted" ;;
       codeql:yes:*"(HTTP 422)"*) state later "GitHub found no code that it can scan yet. Run this again when there is some on the default branch" ;;
       *"(HTTP 403)"* | *"(HTTP 404)"*)
-        state off "GitHub refused it: ${ERROR% }. gh may not be allowed to change it: a token needs permission to administer the repository. Or the organization decides it" ;;
+        state off "GitHub refused it: ${ERROR% }. gh may not be allowed to change it: a token needs permission to administer the repository. Or the organization decides it"
+        ;;
       *) state off "GitHub refused it: ${ERROR% }" ;;
     esac
     return 0
@@ -239,8 +264,12 @@ switch_on() {
   case $1:$FOUND in
     codeql:off) state later "$accepted" ;;
     updates:off)
-      [ -z "$WHY" ] || { state off "$WHY. Merge or close one of those pull requests, and it goes on by itself"; return 0; }
-      state off "GitHub accepted it, but says that it is still off" ;;
+      [ -z "$WHY" ] || {
+        state off "$WHY. Merge or close one of those pull requests, and it goes on by itself"
+        return 0
+      }
+      state off "GitHub accepted it, but says that it is still off"
+      ;;
     *:off) state off "GitHub accepted it, but says that it is still off" ;;
   esac
 }
@@ -251,8 +280,10 @@ ask "" || die "cannot look up the repository $REPOSITORY on GitHub: $ERROR"
 is '.permissions.admin == true' ||
   die "the security features need an administrator of $REPOSITORY, and gh is not signed in as one: ask an administrator to run this"
 is '.archived != true' || die "$REPOSITORY is archived, so its security features cannot be changed"
-if is '.private == false'; then PRIVATE=no
-elif is '.private == true'; then PRIVATE=yes
+if is '.private == false'; then
+  PRIVATE=no
+elif is '.private == true'; then
+  PRIVATE=yes
 else die "GitHub does not say whether $REPOSITORY is private"; fi
 
 CHANGES=
@@ -264,7 +295,8 @@ for f in $FEATURES; do
     on) log "  = $(title "$f")${WHY:+: $WHY}" ;;
     off)
       CHANGES="$CHANGES $f"
-      log "  + $(title "$f")${WHY:+: $WHY}" ;;
+      log "  + $(title "$f")${WHY:+: $WHY}"
+      ;;
     none) log "  - $(title "$f"): $WHY" ;;
     *) log "  ! $(title "$f"): $WHY" ;;
   esac
@@ -291,14 +323,18 @@ FAILED=
 log ""
 log "Security features of $REPOSITORY now:"
 for f in $FEATURES; do
-  { read -r FOUND; IFS= read -r WHY; } <"$WORK/$f.state" || die "cannot read a temporary file"
+  {
+    read -r FOUND
+    IFS= read -r WHY
+  } <"$WORK/$f.state" || die "cannot read a temporary file"
   case $FOUND in
     on) log "  $(title "$f"): on${WHY:+: $WHY}" ;;
     later) log "  $(title "$f"): NOT AT WORK YET: $WHY" ;;
     none) log "  $(title "$f"): NOT AVAILABLE: $WHY" ;;
     *)
       FAILED="${FAILED:+$FAILED, }$(title "$f")"
-      if [ "$FOUND" = off ]; then log "  $(title "$f"): NOT ON: $WHY"; else log "  $(title "$f"): NOT KNOWN: $WHY"; fi ;;
+      if [ "$FOUND" = off ]; then log "  $(title "$f"): NOT ON: $WHY"; else log "  $(title "$f"): NOT KNOWN: $WHY"; fi
+      ;;
   esac
 done
 [ -z "$FAILED" ] || die "not everything is on in $REPOSITORY, for the reasons above: $FAILED. Correct that, and run this again"

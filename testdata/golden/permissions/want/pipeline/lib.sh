@@ -72,7 +72,10 @@ run_terraform() {
   for argument in "$@"; do
     case $argument in
       -*) ;;
-      *) terraform_command=$argument; break ;;
+      *)
+        terraform_command=$argument
+        break
+        ;;
     esac
   done
   errors=$(mktemp) || die "could not create a temporary file"
