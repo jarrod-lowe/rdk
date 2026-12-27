@@ -1,0 +1,5 @@
+kind: lambda
+name: sweeper
+description: Removes old thumbnails
+input: { type: SweepRequest }
+output: { type: SweepResult }

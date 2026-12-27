@@ -58,12 +58,12 @@ const (
 	ListType FieldType = "list"
 
 	// MapType is a mapping from names to values that all follow Field.Item's
-	// rules: a value that is a string (StringType, IdentifierType) or an
-	// object (ObjectType, described by Item.Fields). The keys are free, so they
+	// rules: a value that is a string (StringType, IdentifierType), a whole number
+	// (IntType) or an object (ObjectType, described by Item.Fields). The keys are free, so they
 	// are not fields; each must follow the resource-name rule, or the field's own
 	// KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
-	// deployment file. The parsed value is a map[string]any holding strings or
+	// deployment file. The parsed value is a map[string]any holding strings, ints or
 	// map[string]any. Diagnostics name an entry by its dotted path
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
@@ -122,6 +122,9 @@ type Field struct {
 	// rejects Choices on them.
 	Choices []string
 
+	// IntChoices is Choices for an IntType field, and only for one.
+	IntChoices []int
+
 	// Planned marks a field that is designed and not built: giving it is a
 	// not-supported-yet error, whatever its value, and no message lists it. The
 	// author who read of it learns that they are early and not mistaken.
@@ -135,6 +138,17 @@ type Field struct {
 	// Choices, a string). Parse applies it, so a kind receives the field
 	// present; kinds that default in their own code simply leave it nil.
 	Default any
+
+	// Sized marks a setting that a size gives: `size: large` in a definition, with a
+	// policy to say what large means (DD-29). The kind must also have a field `size`, and
+	// its ModuleCall an input with the setting's name. A test over the registry checks.
+	Sized bool
+
+	// RdkDefault marks a setting that a policy's `defaults` can give (DD-30). It is rdk's
+	// own value, for where neither the definition nor a policy says anything. Unlike
+	// Default, parse does not apply it: a policy comes first. ModuleCall must have an
+	// input with the setting's name. A test over the registry checks.
+	RdkDefault any
 
 	// Fields describes the settings of an ObjectType field; ignored for other
 	// types, and a registry test rejects it on them.

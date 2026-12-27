@@ -1,0 +1,67 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "auditor": {
+      "description": "Keeps a record of every change",
+      "log_group_name": "${replace(replace(var.names[\"auditor\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_retention_days": 731,
+      "memory_mb": "${var.settings[\"auditor\"][\"memory_mb\"]}",
+      "name": "${replace(replace(var.names[\"auditor\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"auditor\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 60,
+      "zip_path": "${path.module}/../../.rdk/build/auditor.zip"
+    },
+    "labeller": {
+      "description": "Labels images",
+      "log_group_name": "${replace(replace(var.names[\"labeller\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_retention_days": "${var.settings[\"labeller\"][\"log_retention_days\"]}",
+      "memory_mb": "${var.settings[\"labeller\"][\"memory_mb\"]}",
+      "name": "${replace(replace(var.names[\"labeller\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"labeller\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 20,
+      "zip_path": "${path.module}/../../.rdk/build/labeller.zip"
+    },
+    "thumbnailer": {
+      "description": "Makes thumbnails of uploaded images",
+      "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_retention_days": "${var.settings[\"thumbnailer\"][\"log_retention_days\"]}",
+      "memory_mb": "${var.settings[\"thumbnailer\"][\"memory_mb\"]}",
+      "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"thumbnailer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 20,
+      "zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip"
+    }
+  }
+}

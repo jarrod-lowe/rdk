@@ -136,3 +136,56 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		t.Errorf("the script has\n%v\nand the modules have\n%v", got, want)
 	}
 }
+
+// Logs are lost when a log group keeps them for a shorter time, and "(update)" does not
+// say so. It can come from an edit far from the function, such as a policy that is gone.
+func TestPlanSummaryWarnsWhenLogsAreDeleted(t *testing.T) {
+	const (
+		shorter = "**Warning:** this keeps logs for a shorter time"
+		deleted = "**Warning:** this deletes log groups, with all the logs in them: "
+		group   = "`module.worker.aws_cloudwatch_log_group.this`"
+	)
+	for name, c := range map[string]struct {
+		module, change string
+		want           string // with the group, or nothing at all
+	}{
+		"down":                   {"worker", `"actions": ["update"], "before": {"retention_in_days": 365, "name": "hunter2"}, "after": {"retention_in_days": 30}, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {"tags_all": {}}`, "are deleted: " + group + " (from 365 days to 30 days)."},
+		"from for ever":          {"worker", `"actions": ["update"], "before": {"retention_in_days": 0}, "after": {"retention_in_days": 3653}`, group + " (from for ever to 3653 days)."},
+		"up":                     {"worker", `"actions": ["update"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 365}`, ""},
+		"to for ever":            {"worker", `"actions": ["update"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 0}`, ""},
+		"another change":         {"worker", `"actions": ["update"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 30}`, ""},
+		"no change":              {"worker", `"actions": ["no-op"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 30}`, ""},
+		"new":                    {"worker", `"actions": ["create"], "before": null, "after": {"retention_in_days": 7}`, ""},
+		"forgotten":              {"worker", `"actions": ["forget"], "before": {"retention_in_days": 7}, "after": null`, ""},
+		"not known yet":          {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {}, "after_unknown": {"retention_in_days": true}`, group + " (365 days now, and the plan does not know the new number)."},
+		"another is not known":   {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {"retention_in_days": 365}, "after_unknown": {"arn": true}`, ""},
+		"sensitive":              {"worker", `"actions": ["update"], "before": {"retention_in_days": 365}, "after": {"retention_in_days": 30}, "before_sensitive": false, "after_sensitive": {"retention_in_days": true}`, "are deleted: " + group + "."},
+		"replaced":               {"worker", `"actions": ["delete", "create"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 7}`, deleted + group + "."},
+		"destroyed":              {"worker", `"actions": ["delete"], "before": {"retention_in_days": 30}, "after": null`, deleted + group + "."},
+		"down, in a custom one":  {"news", `"actions": ["update"], "before": {"retention_in_days": 14}, "after": {"retention_in_days": 7}`, "`module.news.aws_cloudwatch_log_group.this` (from 14 days to 7 days)."},
+		"destroyed, in a custom": {"news", `"actions": ["delete"], "before": {"retention_in_days": 14}, "after": null`, ""}, // in the other warning
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}, "worker": {"source": "./modules/lambda"}}}`)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "module.`+c.module+`.aws_cloudwatch_log_group.this", "type": "aws_cloudwatch_log_group", "change": {`+c.change+`}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if got := strings.Count(out, shorter) + strings.Count(out, deleted); got != 0 && c.want == "" || got != 1 && c.want != "" {
+				t.Errorf("%d warnings about logs:\n%s", got, out)
+			}
+			if !strings.Contains(out, c.want) {
+				t.Errorf("want %s in\n%s", c.want, out)
+			}
+			if custom := name == "destroyed, in a custom"; strings.Contains(out, dataWarning) != custom {
+				t.Errorf("the warning about a custom module's resources: want %v:\n%s", custom, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2")
+			if name == "sensitive" {
+				mustNotContain(t, "summary", out, "365", "30 days")
+			}
+		})
+	}
+}

@@ -1,0 +1,6 @@
+kind: lambda
+name: labeller
+description: Labels images
+input: { type: LabelRequest }
+output: { type: LabelResult }
+size: small

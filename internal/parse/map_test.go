@@ -18,6 +18,8 @@ var mapFields = []schema.Field{
 			{Name: "region", Type: schema.StringType, Required: true, Description: "r", Example: "x"},
 			{Name: "tier", Type: schema.StringType, Default: "std", Description: "t", Example: "std"},
 		}}},
+	{Name: "memory", Type: schema.MapType, Description: "numbers", Example: "{ dev: 128 }",
+		Item: &schema.Field{Type: schema.IntType, Min: intp(128), Description: "m", Example: "128"}},
 }
 
 func TestMapFieldParsesStringsAndObjects(t *testing.T) {
@@ -35,6 +37,16 @@ func TestMapFieldParsesStringsAndObjects(t *testing.T) {
 	}
 	if !reflect.DeepEqual(attrs["envs"], wantEnvs) {
 		t.Errorf("envs = %#v, want %#v", attrs["envs"], wantEnvs)
+	}
+}
+
+func TestMapFieldParsesWholeNumbers(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "memory: { dev: 128, prod: 512.0 }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"dev": 128, "prod": 512}; !reflect.DeepEqual(attrs["memory"], want) {
+		t.Errorf("memory = %#v, want %#v", attrs["memory"], want)
 	}
 }
 
@@ -56,6 +68,8 @@ func TestMapFieldDiagnosticsUseDottedPaths(t *testing.T) {
 		{"accounts: { dev: \"1\" }\n", diag.CodeFieldBadFormat, "accounts.dev"},
 		{"accounts: { dev: 111111111111 }\n", diag.CodeNumberNotString, "accounts.dev"},
 		{"accounts: { dev: [a] }\n", diag.CodeFieldNotString, "accounts.dev"},
+		{"memory: { dev: a }\n", diag.CodeFieldNotInt, "memory.dev"},
+		{"memory: { dev: 64 }\n", diag.CodeIntOutOfRange, "memory.dev"},
 		{"envs: { dev: nope }\n", diag.CodeFieldNotObject, "envs.dev"},
 		{"envs: { dev: {} }\n", diag.CodeMissingField, "envs.dev.region"},
 		{"envs: { dev: { region: a, bogus: 1 } }\n", diag.CodeUnknownField, "envs.dev.bogus"},

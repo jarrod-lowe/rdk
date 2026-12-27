@@ -1,0 +1,56 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
+      "roles_version": 3,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary"
+    },
+    {
+      "name": "prod-eu",
+      "type": "prod",
+      "account_name": "workloads-prod",
+      "state_key": "demo/prod-eu/terraform.tfstate",
+      "stack": "demo-prod-eu-rdk-bootstrap",
+      "roles_template_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
+      "roles_version": 3,
+      "plan_role": "demo-prod-eu-rdk-plan",
+      "apply_role": "demo-prod-eu-rdk-apply",
+      "role_path": "/rdk/demo/prod-eu/",
+      "role_boundary": "demo-prod-eu-rdk-boundary"
+    },
+    {
+      "name": "prod-us",
+      "type": "prod",
+      "account_name": "workloads-prod",
+      "state_key": "demo/prod-us/terraform.tfstate",
+      "stack": "demo-prod-us-rdk-bootstrap",
+      "roles_template_sha256": "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74",
+      "roles_version": 3,
+      "plan_role": "demo-prod-us-rdk-plan",
+      "apply_role": "demo-prod-us-rdk-apply",
+      "role_path": "/rdk/demo/prod-us/",
+      "role_boundary": "demo-prod-us-rdk-boundary"
+    }
+  ],
+  "all": [
+    "dev",
+    "prod-eu",
+    "prod-us"
+  ],
+  "first_wave": [
+    "dev"
+  ],
+  "production": [
+    "prod-eu",
+    "prod-us"
+  ]
+}

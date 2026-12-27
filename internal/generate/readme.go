@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // connectionsSection is the README's "Connections" section for the graph, or
@@ -464,6 +466,78 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 		}
 	}
 	return b.String()
+}
+
+// settingsSection says what each setting that a policy gives comes to in each
+// environment, and who says so. It lists every definition that has such a setting, so
+// that a value from elsewhere is seen too. It is empty for a project whose policies give
+// nothing.
+func settingsSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
+	type about struct{ kind, setting string }
+	listed := map[about]bool{}
+	for _, d := range defs {
+		for _, s := range given.Of(d.Name) {
+			listed[about{d.Kind, s.Name}] = true
+		}
+	}
+	if len(envs) == 0 || len(listed) == 0 {
+		return ""
+	}
+	defs = slices.Clone(defs)
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var b strings.Builder
+	b.WriteString("\n## Settings from policies\n\n")
+	b.WriteString("A `kind: policy` in `rdk/` says what a size means in each type of environment, and what\n")
+	b.WriteString("holds where a definition says nothing. A value in a definition comes before a default.\n\n")
+	for _, d := range defs {
+		k, ok := kind.Lookup(d.Kind)
+		if !ok {
+			continue
+		}
+		for _, f := range k.Schema().Fields {
+			if !listed[about{d.Kind, f.Name}] {
+				continue
+			}
+			i := slices.IndexFunc(given.Of(d.Name), func(s settings.Setting) bool { return s.Name == f.Name })
+			var says string
+			if i >= 0 {
+				says = policyText(given.Of(d.Name)[i], envs)
+			} else if own, ok := d.Attrs[f.Name]; ok {
+				says = fmt.Sprintf("%v in every environment (from %s)", own, codeSpan("rdk/"+d.File))
+			} else {
+				says = fmt.Sprintf("%v in every environment (rdk's default)", f.RdkDefault)
+			}
+			b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(f.Name), says))
+		}
+	}
+	return b.String()
+}
+
+// policyText is one setting in each environment, with its source once if all have the
+// same one.
+func policyText(s settings.Setting, envs []naming.Environment) string {
+	var values, sources []string
+	for _, e := range envs {
+		v := s.In[e.Name]
+		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
+		source := "rdk's default"
+		if v.Source.Size != "" {
+			source = "size " + codeSpan(v.Source.Size) + ", from " + codeSpan("rdk/"+v.Source.File)
+		} else if v.Source.File != "" {
+			source = "a default, from " + codeSpan("rdk/"+v.Source.File)
+		}
+		sources = append(sources, source)
+	}
+	if slices.ContainsFunc(sources, func(source string) bool { return source != sources[0] }) {
+		for i := range values {
+			values[i] += " (" + sources[i] + ")"
+		}
+		return strings.Join(values, ", ")
+	}
+	if s.Same != nil {
+		values = []string{fmt.Sprintf("%v in every environment", s.Same)}
+	}
+	return strings.Join(values, ", ") + " (" + sources[0] + ")"
 }
 
 // placeholderIn reports whether any listed name holds the placeholder.
