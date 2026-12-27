@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -112,6 +113,14 @@ func parseInt(file string, f schema.Field, v any) (int, error) {
 	}
 	if (f.Min != nil && n < int64(*f.Min)) || (f.Max != nil && n > int64(*f.Max)) {
 		return 0, outOfRange(n < 0)
+	}
+	if len(f.IntChoices) > 0 && !slices.Contains(f.IntChoices, int(n)) {
+		return 0, diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldNotInChoices,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q must be one of %s, got %d", f.Name, strings.Trim(strings.ReplaceAll(fmt.Sprint(f.IntChoices), " ", ", "), "[]"), n),
+		})
 	}
 	// int is 64-bit on every platform rdk ships for; refuse rather than wrap
 	// if that ever stops being true.

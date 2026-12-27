@@ -1,0 +1,5 @@
+kind: environment
+name: prod-us
+description: Production in America
+type: prod
+account: workloads-prod

@@ -151,6 +151,7 @@ var inDev = perm.Values{Project: "acme", Environment: "dev", Account: "111111111
 // policies: the statements reach only this project's things, and what rdk adds
 // cannot be got round.
 func TestWhatPermissionsAllow(t *testing.T) {
+	t.Parallel()
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
 	other := keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
 	sibling := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}
@@ -287,6 +288,7 @@ func TestALongStackNameWithPermissionsIsRefused(t *testing.T) {
 }
 
 func TestCfnLintWithPermissions(t *testing.T) {
+	t.Parallel()
 	lint, err := exec.LookPath("cfn-lint")
 	if err != nil {
 		t.Skip("cfn-lint is not installed")
@@ -347,6 +349,7 @@ func TestTheReadmeHasThePermissions(t *testing.T) {
 // A module may give the environment's own roles to any service, and only where something
 // has been approved: then an apply waits for the roles with it. No other role, ever.
 func TestWhoMayPassRoles(t *testing.T) {
+	t.Parallel()
 	to := func(service string) keys { return keys{"iam:PassedToService": {service + ".amazonaws.com"}} }
 	for name, c := range map[string]struct {
 		policy perm.Policy

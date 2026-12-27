@@ -12,6 +12,7 @@ import (
 // The deployment is chosen by the files that mention the account's name, and
 // by nothing else (never by origin): the only one, or the one named.
 func TestScriptSelectsItsDeployment(t *testing.T) {
+	t.Parallel()
 	reached := func(r result, repoID string) bool { // whose data reached the roles stack
 		return strings.Contains(r.params["roles-dev.json"], `"ParameterValue": "`+repoID+`"`)
 	}
@@ -112,6 +113,7 @@ func otherAccounts(t *testing.T) fakeDeployment {
 // bucket the state goes to, so anything wrong with it stops the script before
 // it so much as asks AWS who is calling.
 func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
+	t.Parallel()
 	envDev := func(d map[string]any) map[string]any { return sub(d, "environments", "dev") }
 	param := func(d map[string]any, k string, v any) { sub(envDev(d), "stack_parameters")[k] = v }
 	for name, tc := range map[string]struct {
@@ -221,6 +223,7 @@ func TestScriptTakesTheRoleNamesFromThePolicy(t *testing.T) {
 
 // The credentials must be for the account the deployment gives this name.
 func TestScriptRefusesAnotherAccountsCredentials(t *testing.T) {
+	t.Parallel()
 	r := runWith(t, options{caller: "999999999999"})
 	want := "error: these credentials are for account 999999999999, but the account workloads-dev is 111111111111 in the deployment github.com/Acme-Org/acme"
 	if r.code == 0 || !strings.Contains(r.stderr, want) {
@@ -234,6 +237,7 @@ func TestScriptRefusesAnotherAccountsCredentials(t *testing.T) {
 // What is deployed comes from the deployment's JSON, written to a temporary
 // directory only its owner can read, and removed afterwards, even on failure.
 func TestScriptWritesItsParametersToATemporaryDirectory(t *testing.T) {
+	t.Parallel()
 	check := func(t *testing.T, r result) {
 		t.Helper()
 		if len(r.paramDirs) == 0 {
@@ -300,6 +304,7 @@ func TestScriptWritesItsParametersToATemporaryDirectory(t *testing.T) {
 // Two account names that share a number: the script says so, because it
 // deploys the one account stack once for each directory it is run from.
 func TestScriptNotesAnotherNameWithTheSameNumber(t *testing.T) {
+	t.Parallel()
 	r := runWith(t, options{deployments: []fakeDeployment{theDeployment(t, func(d map[string]any) {
 		sub(d, "accounts")["workloads-prod"] = "111111111111"
 	})}})
@@ -345,6 +350,7 @@ func sharing(t *testing.T, name string) fakeDeployment {
 // run is silently chosen for. Both are refused, whichever is named, before
 // AWS is called.
 func TestScriptRefusesAnAccountAnotherDeploymentShares(t *testing.T) {
+	t.Parallel()
 	both := []fakeDeployment{sharing(t, ""), theDeployment(t, nil)}
 	for arg, want := range map[string]string{
 		"github.com/someone/acme":  "error: the deployment github.com/Acme-Org/acme maps the account name workloads-dev to the account 111111111111, which the deployment github.com/someone/acme also uses: two deployments cannot share an account",
@@ -401,6 +407,7 @@ func TestScriptRefusesAnAccountAnotherDeploymentShares(t *testing.T) {
 // Before the credentials are even looked at, the script says exactly what the
 // roles it deploys will trust.
 func TestScriptSaysWhatItWillTrust(t *testing.T) {
+	t.Parallel()
 	want := "Trusting Acme-Org/acme (repository id 1508062318, owner id 41766555) for environments dev, stage in account workloads-dev (111111111111), regions ap-southeast-2"
 	r := runWith(t, options{caller: "999999999999"})
 	if r.code == 0 || !strings.Contains(r.stdout, want+"\n") {

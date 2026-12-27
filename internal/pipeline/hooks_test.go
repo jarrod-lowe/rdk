@@ -1,11 +1,12 @@
 package pipeline
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 func TestHooksAreTheSixNoOpScripts(t *testing.T) {
@@ -78,7 +79,7 @@ func TestHooksPassShellcheck(t *testing.T) {
 	var files []string
 	for _, h := range Hooks() {
 		f := filepath.Join(dir, h.Name)
-		if err := os.WriteFile(f, h.Content, 0o755); err != nil {
+		if err := testfile.Write(f, h.Content, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		files = append(files, f)
@@ -94,7 +95,7 @@ func TestSeededHooksRunAndSucceed(t *testing.T) {
 	dir := t.TempDir()
 	for _, h := range Hooks() {
 		f := filepath.Join(dir, h.Name)
-		if err := os.WriteFile(f, h.Content, 0o755); err != nil {
+		if err := testfile.Write(f, h.Content, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command(f).CombinedOutput(); err != nil || len(out) != 0 {

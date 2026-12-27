@@ -3,7 +3,6 @@ package pipeline
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 var (
@@ -38,7 +38,7 @@ func permitted(t *testing.T, have []string, ago time.Duration) *sandbox {
   {"id": "`+idA+`", "label": "Sqsaaaaaaaa", "group": "g", "lines": ["sqs:*   (tried by rdk)", "on x"]}],
   "added": [], "policy": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sqs:${region}:${account}:${prefix}-${aws:userid}"}]}}`)
 	s.setStack(permittedStack(t, have, time.Now().Add(-ago).UTC().Format("2006-01-02T15:04:05.000000+00:00")))
-	if err := os.WriteFile(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -66,6 +66,7 @@ func permittedStack(t *testing.T, have []string, changed string) string {
 }
 
 func TestBootstrapCheckPermissions(t *testing.T) {
+	t.Parallel()
 	const day = 24 * time.Hour
 	for name, c := range map[string]struct {
 		have []string
@@ -114,6 +115,7 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 
 // What an upgrade of rdk has approved again is lacking, and nothing is taken away.
 func TestBootstrapCheckAfterAnUpgrade(t *testing.T) {
+	t.Parallel()
 	s := permitted(t, []string{idC + " " + idB}, 24*time.Hour)
 	list := s.file(filepath.Join(s.repo, "rdk-managed/bootstrap/permissions.json"))
 	s.write("rdk-managed/bootstrap/permissions.json", strings.Replace(list, `{"id": "`+idA+`"`, `{"was": "`+idC+`", "id": "`+idA+`"`, 1))
@@ -126,6 +128,7 @@ func TestBootstrapCheckAfterAnUpgrade(t *testing.T) {
 
 // Nothing is made with what goes from the boundary. A role may still need it.
 func TestBootstrapCheckOfAccessThatIsLeft(t *testing.T) {
+	t.Parallel()
 	entry := " AccessSns" + strings.Repeat("d", 64)
 	const role, made = "if a role still needs what goes from the boundary, AWS refuses its calls and nothing would report it", "must be destroyed first"
 	for extra, want := range map[string][2]bool{entry: {true, false}, entry + " " + idC: {true, true}, " " + idC: {false, true}, " Accessanalyzer" + strings.Repeat("d", 64): {false, true}} {
@@ -147,6 +150,7 @@ func TestBootstrapCheckOfAccessThatIsLeft(t *testing.T) {
 // A removal is merged before the roles are deployed again, so nothing may tell an
 // administrator to do that now, whatever else is out of date.
 func TestBootstrapCheckOfARemoval(t *testing.T) {
+	t.Parallel()
 	// The script does every environment of the account, such as dev and stage here. When
 	// one is deployed, another may still have to destroy what was made.
 	const early = "so an administrator should update them (see"
@@ -229,6 +233,7 @@ func TestBootstrapCheckOfARemoval(t *testing.T) {
 
 // A stack that was never updated says only when it was created.
 func TestBootstrapCheckWaitsAfterACreation(t *testing.T) {
+	t.Parallel()
 	s := permitted(t, nil, 0)
 	doc := strings.Replace(permittedStack(t, []string{idA + " " + idB}, ""), "2020-01-01T00:00:00.000000+00:00", time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00"), 1)
 	s.setStack(doc)
@@ -239,6 +244,7 @@ func TestBootstrapCheckWaitsAfterACreation(t *testing.T) {
 
 // A time that cannot be true or read is no reason to go on at once.
 func TestBootstrapCheckWaitsWhenItCannotTell(t *testing.T) {
+	t.Parallel()
 	for _, changed := range []string{"yesterday", "2999-01-01T00:00:00.000000+00:00"} {
 		s := permitted(t, nil, 0)
 		s.setStack(permittedStack(t, []string{idA + " " + idB}, changed))
@@ -252,8 +258,9 @@ func TestBootstrapCheckWaitsWhenItCannotTell(t *testing.T) {
 // Someone who took a last permission away too early gives it back, and the deployment
 // that destroys what it made must wait for IAM as well.
 func TestBootstrapCheckWaitsForWhatIsToBeRemoved(t *testing.T) {
+	t.Parallel()
 	s := checkBootstrap(t, nil)
-	if err := os.WriteFile(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.setStack(permittedStack(t, []string{idA}, time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")))
@@ -265,6 +272,7 @@ func TestBootstrapCheckWaitsForWhatIsToBeRemoved(t *testing.T) {
 // Without permissions in the definitions nothing is asked, waited for or said,
 // but that the stack has some.
 func TestBootstrapCheckWithoutPermissions(t *testing.T) {
+	t.Parallel()
 	s := checkBootstrap(t, nil)
 	s.setStack(permittedStack(t, nil, time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")))
 	for _, job := range []string{"plan", "apply"} {
@@ -293,6 +301,7 @@ func TestBootstrapCheckWithoutPermissions(t *testing.T) {
 }
 
 func TestBootstrapCheckValidatesThePolicy(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		answer string
 		code   int
@@ -308,7 +317,7 @@ func TestBootstrapCheckValidatesThePolicy(t *testing.T) {
 		"refused":       {`echo AccessDenied >&2; exit 254`, 0, "::notice::AWS could not check the policy that this repository's permissions make: AccessDenied"},
 	} {
 		s := permitted(t, []string{idA + " " + idB}, 24*time.Hour)
-		if err := os.WriteFile(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n", "case \"$*\" in\n*accessanalyzer*) "+c.answer+" ;;\n", 1)), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n", "case \"$*\" in\n*accessanalyzer*) "+c.answer+" ;;\n", 1)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		code, out := s.run("check-bootstrap.sh", "dev", "plan")
@@ -320,6 +329,7 @@ func TestBootstrapCheckValidatesThePolicy(t *testing.T) {
 
 // An access error in a module of the repository's own says where to ask for it.
 func TestAccessErrorsSayWhereToAsk(t *testing.T) {
+	t.Parallel()
 	const refused = "Error: creating SQS Queue (x): api error AccessDenied: User: u is not authorized to perform: sqs:createqueue on resource: arn:aws:sqs:r:1:x because no identity-based policy allows the sqs:createqueue action\n\n  with module.%s.aws_sqs_queue.this,\n"
 	const stage = "Error: creating API Gateway v2 Stage: api error AccessDeniedException: User: u is not authorized to perform: apigateway:POST on resource: arn:aws:apigateway:r::/apis/abc/stages with an explicit deny in an identity-based policy\n\n  with module.jobs.aws_apigatewayv2_stage.this,\n"
 	for name, c := range map[string]struct {
@@ -348,6 +358,7 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 // The deployment destroys what a module made when its definition is gone. If the roles
 // were deployed too early, the definition that asked for the permission is no help.
 func TestAccessErrorsOfARemovedModule(t *testing.T) {
+	t.Parallel()
 	const refused = "Error: deleting EventBridge Target (x): AccessDeniedException: User: u is not authorized to perform: events:RemoveTargets on resource: arn:aws:events:r:1:rule/x %s\n\n  with module.nightly.aws_cloudwatch_event_target.this,\n"
 	const none, gone = "because no identity-based policy allows the events:RemoveTargets action", "taken away too early"
 	for name, c := range map[string]struct {
@@ -433,6 +444,7 @@ func applyFails(t *testing.T, modules, stdout, stderr string) string {
 }
 
 func TestWhatIsLeftOfARemovedModule(t *testing.T) {
+	t.Parallel()
 	const (
 		section  = `"If something cannot be destroyed" in the bootstrap README as it was then. On an up-to-date main branch with its whole history (in a shallow clone, first git fetch --unshallow): git show "$(git log -1 --first-parent -m --format=%25h -S'"jobs": {' -- :/rdk-managed/terraform/main.tf.json)~1:rdk-managed/bootstrap/workloads-dev/README.md"`
 		inUse    = "Error: deleting S3 Bucket (b): operation error S3: DeleteBucket, api error BucketNotEmpty: it is not empty\n\n"
@@ -523,6 +535,7 @@ const (
 )
 
 func TestALineOfOutputIsNoError(t *testing.T) {
+	t.Parallel()
 	for name, text := range map[string]string{"plain": plainErrors, "coloured": colouredErrors} {
 		out := applyFails(t, "", "", text)
 		mustContain(t, name, out, "::error::Terraform: local-exec provisioner error (terraform_data.a)\n", "::error::Terraform: local-exec provisioner error (terraform_data.b)\n")
@@ -534,6 +547,7 @@ func TestALineOfOutputIsNoError(t *testing.T) {
 
 // The refusal can be in an error's details, which can also quote configuration.
 func TestARefusalInTheDetails(t *testing.T) {
+	t.Parallel()
 	const encoded = "aGVsbG8"
 	for name, c := range map[string]struct{ stderr, want string }{
 		"broken at a space": {"Error: making it\n\noperation error SNS: CreateTopic, https response error StatusCode: 403, api error\nAuthorizationError: User: arn:aws:sts::1:assumed-role/a/b is not authorized to\nperform: SNS:CreateTopic on resource: arn:aws:sns:r:1:x\npassword = hunter2\n",
@@ -562,6 +576,7 @@ func TestARefusalInTheDetails(t *testing.T) {
 
 // The advice has a statement to copy, and rdk takes it.
 func TestTheExampleStatement(t *testing.T) {
+	t.Parallel()
 	const refused = "Error: creating it: api error AuthorizationError: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
 	for _, c := range []struct{ action, resource, want string }{
 		{"SNS:CreateTopic", "arn:aws:sns:ap-southeast-2:111111111111:acme-dev-news", `{Effect: Allow, Action: "sns:CreateTopic", Resource: "arn:aws:sns:${region}:${account}:${prefix}-*"}`},
@@ -599,6 +614,7 @@ func refusals(n perm.Node) []perm.Problem {
 // rdk refuses some actions in any definition, so no advice may say to add them, and every
 // other may be asked for.
 func TestNoAdviceToAddWhatRdkRefuses(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.write("terraform/jobs/main.tf", "")
 	const text = "Error: creating it: api error AccessDenied: User: u is not authorized to perform: %s on resource: %s because no identity-based policy allows it\n\n  with module.jobs.x.y,\n"
@@ -622,6 +638,7 @@ func TestNoAdviceToAddWhatRdkRefuses(t *testing.T) {
 // The command in the advice finds the README of the last commit that had the definition,
 // also when nothing on the main branch asks for permissions any more.
 func TestTheCommandInTheAdvice(t *testing.T) {
+	t.Parallel()
 	out := applyFails(t, "", queueStdout, queueStderr)
 	command := regexp.MustCompile(`git show "[^"]*'"jobs": \{'[^"]*"`).FindString(out)
 	if command == "" {
@@ -664,6 +681,7 @@ func TestEnvironmentsJSONListsThePermissions(t *testing.T) {
 // What the boundary gets has the same free check as the deploy role's policy, with or
 // without one.
 func TestBootstrapCheckOfTheBoundary(t *testing.T) {
+	t.Parallel()
 	idD := "AccessSns" + strings.Repeat("d", 64)
 	const policy = `"policy": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sqs:${region}:${account}:${prefix}-x"}]}, `
 	for name, c := range map[string]struct {
@@ -683,7 +701,7 @@ func TestBootstrapCheckOfTheBoundary(t *testing.T) {
 			s.write("rdk-managed/bootstrap/permissions.json", `{"grants": [{"id": "`+idD+`", "label": "AccessSnsdddddddd", "group": "g", "lines": ["sns:Publish   (NOT tried by rdk)"]}], `+c.policy+
 				`"boundary": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sns:${region}:${account}:${prefix}-topic"}]}}`)
 			if c.finding != "" {
-				if err := os.WriteFile(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n",
+				if err := testfile.Write(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n",
 					"case \"$*\" in\n*accessanalyzer*-topic*) echo '{\"findings\": [{\"findingType\": \""+c.finding+"\", \"issueCode\": \"INVALID\", \"findingDetails\": \"no\"}]}' ;;\n", 1)), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -701,6 +719,7 @@ func TestBootstrapCheckOfTheBoundary(t *testing.T) {
 
 // An apply stops, and says which module declares what the boundary lacks.
 func TestBootstrapCheckOfAccessThatIsMissing(t *testing.T) {
+	t.Parallel()
 	idD := "AccessSns" + strings.Repeat("d", 64)
 	spec := sample()
 	spec.Permissions = []Permission{{idD, []string{"news"}}}

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // fakeRulesets is a gh that keeps the rulesets of one repository as files in $STATE, and
@@ -76,7 +78,7 @@ func newProtected(t *testing.T) *protected {
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(f, []byte(content), 0o755); err != nil {
+		if err := testfile.Write(f, []byte(content), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,6 +161,7 @@ const (
 )
 
 func TestProtectMakesTheRulesetsAndThenChangesNothing(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		args []string
 		want []string
@@ -193,6 +196,7 @@ func TestProtectMakesTheRulesetsAndThenChangesNothing(t *testing.T) {
 // rdk's own repository: its CI's check, the tags of releases, and the security features
 // with immutable releases.
 func TestSetupRepo(t *testing.T) {
+	t.Parallel()
 	const post = "api -X POST repos/acme/app/rulesets "
 	rules := []string{post + strings.Replace(mainRules, CheckJob, "test", 1), post + tagRules}
 	features := []string{putAlerts, putUpdates, patchScanning, patchPush, patchCodeQL, putReporting, putReleases}
@@ -212,7 +216,7 @@ func TestSetupRepo(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newSecured(t)
-			if err := os.WriteFile(filepath.Join(p.dir, "bin", "gh-rulesets"), []byte(fakeRulesets), 0o755); err != nil {
+			if err := testfile.Write(filepath.Join(p.dir, "bin", "gh-rulesets"), []byte(fakeRulesets), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			p.set("workflow", "jobs:\n  test:\n    needs: x\n")
@@ -243,6 +247,7 @@ func TestSetupRepo(t *testing.T) {
 }
 
 func TestProtectAsks(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		answer string
 		code   int
@@ -265,6 +270,7 @@ func TestProtectAsks(t *testing.T) {
 }
 
 func TestProtectPutsItsRulesetRight(t *testing.T) {
+	t.Parallel()
 	const put = "api -X PUT repos/acme/app/rulesets/100 "
 	for name, tt := range map[string]struct {
 		edit string // of what GitHub has
@@ -323,6 +329,7 @@ func sameButMergeMethods(t *testing.T, got, want string) bool {
 
 // GitHub may answer with defaults, in another order, and without what is off or empty.
 func TestProtectTakesDefaultsForWhatWasAsked(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		answer string // what GitHub does to a ruleset that it was sent
 		ok     bool
@@ -357,6 +364,7 @@ func TestProtectTakesDefaultsForWhatWasAsked(t *testing.T) {
 }
 
 func TestProtectSeesThatGitHubEnforcesTheRules(t *testing.T) {
+	t.Parallel()
 	t.Run("after a moment", func(t *testing.T) {
 		p := newProtected(t)
 		p.set("late", "3")
@@ -377,6 +385,7 @@ func TestProtectSeesThatGitHubEnforcesTheRules(t *testing.T) {
 }
 
 func TestProtectLeavesWhatOthersMade(t *testing.T) {
+	t.Parallel()
 	p := newProtected(t)
 	p.set("rulesets/7.json", `{"id": 7, "name": "mine", "target": "branch", "source_type": "Repository", "enforcement": "active"}`)
 	// An organization's ruleset can have the same name, and is not this repository's.
@@ -390,6 +399,7 @@ func TestProtectLeavesWhatOthersMade(t *testing.T) {
 }
 
 func TestProtectSaysWhatIsWrong(t *testing.T) {
+	t.Parallel()
 	const upgrade = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n"
 	for name, tt := range map[string]struct {
 		state map[string]string

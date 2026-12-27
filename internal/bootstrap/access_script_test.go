@@ -81,6 +81,7 @@ func deployedWith(t *testing.T, access perm.Access, roles []obj, policies ...obj
 }
 
 func TestApprovingAccess(t *testing.T) {
+	t.Parallel()
 	news := withAccess(t, perm.Policy{}, publish)
 	for name, c := range map[string]struct {
 		o        options
@@ -131,6 +132,7 @@ func TestApprovingAccess(t *testing.T) {
 // If the boundary loses what a function uses, nothing reports it. So that is looked for
 // first, in both environments, as one run does them all.
 func TestAccessThatIsStillInUse(t *testing.T) {
+	t.Parallel()
 	news := withAccess(t, perm.Policy{}, publish)
 	both := withAccess(t, perm.Policy{}, publish, startAny)
 	label := func(p perm.Policy, service string) string {
@@ -213,6 +215,7 @@ func TestAccessThatIsStillInUse(t *testing.T) {
 
 // The question can be open for long, and a deployment can use the entry meanwhile.
 func TestAccessThatIsUsedWhileTheQuestionIsOpen(t *testing.T) {
+	t.Parallel()
 	both, news := withAccess(t, perm.Policy{}, publish, startAny), withAccess(t, perm.Policy{}, publish)
 	var start string
 	for _, id := range both.IDs() {
@@ -240,6 +243,7 @@ func TestAccessThatIsUsedWhileTheQuestionIsOpen(t *testing.T) {
 
 // A service whose name begins with "access" is the deploy role's, and not the boundary's.
 func TestAPermissionThatIsNamedLikeAccess(t *testing.T) {
+	t.Parallel()
 	analyzer := policyOf(t, "  - {Effect: Allow, Action: \"access-analyzer:*\", Resource: \"*\"}\n")
 	ids := strings.Join(analyzer.IDs(), " ")
 	r := runWith(t, options{args: []string{"--allow-removal"}}, rule{match: devStatus, out: "CREATE_COMPLETE"}, rule{match: stagStatus, out: "CREATE_COMPLETE"}, rule{match: devIDs, out: ids}, rule{match: stagIDs, out: ids})
@@ -261,6 +265,7 @@ func labelOf(t *testing.T, p perm.Policy, prefix string) string {
 
 // The first look comes before any question, so that nobody approves what cannot be done.
 func TestTheRolesAreLookedAtBeforeTheQuestion(t *testing.T) {
+	t.Parallel()
 	both, news := withAccess(t, perm.Policy{}, publish, startAny), withAccess(t, perm.Policy{}, publish)
 	roles := []obj{aRole("fn-role", devBoundary, policyDoc(allows(labelOf(t, both, "AccessStates"), "states:StartExecution")))}
 	r := runWith(t, options{permissions: news, args: []string{"--allow-removal"}}, deployedWith(t, both.Access, roles)...)
@@ -274,6 +279,7 @@ func TestTheRolesAreLookedAtBeforeTheQuestion(t *testing.T) {
 }
 
 func TestWhatTheBoundaryLoses(t *testing.T) {
+	t.Parallel()
 	const startOne = "  - Effect: Allow\n    Action: \"states:StartExecution\"\n    Resource: \"${outputs.machine_arn}\"\n"
 	const email = "  - Effect: Allow\n    Action: \"ses:SendEmail\"\n    Resource: \"*\"\n    without_tags: \"An address has no tags\"\n    Condition: { StringEquals: { \"ses:FromAddress\": [a@example.com, b@example.com] } }\n"
 	const lost, may = "THE BOUNDARY WOULD NO LONGER ALLOW", "may still need it"
@@ -320,6 +326,7 @@ func TestWhatTheBoundaryLoses(t *testing.T) {
 // When something is new too, the removal cannot be deployed first: every apply stops for
 // lack of the new entry, so the roles would keep the old one for ever.
 func TestTheWayOutWhenAccessIsStillInUse(t *testing.T) {
+	t.Parallel()
 	old, changed := withAccess(t, perm.Policy{}, startAny), withAccess(t, perm.Policy{}, publish)
 	role := []obj{aRole("fn-role", devBoundary, policyDoc(allows(labelOf(t, old, "AccessStates"), "states:StartExecution")))}
 	const back, wait = "Put the old statement back beside the new one", "merge this branch and see it deployed"

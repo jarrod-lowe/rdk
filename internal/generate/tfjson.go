@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // The AWS provider pin applied to every generated stack. Held here so the
@@ -142,7 +143,7 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 // block per resource definition, plus the stack-level provider pin. Non-resource
 // kinds (e.g. config) contribute no module block. Serialized to deterministic
 // JSON by repofs (DD-1); this function does not encode.
-func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
+func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (tfRoot, error) {
 	modules := map[string]moduleCall{}
 	var data map[string]any
 	outputs := map[string]any{}
@@ -159,6 +160,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
+		inputs = withSettings(d, inputs, given.Of(d.Name))
 		if c, isConsumer := consumer(d); isConsumer {
 			node, connected := graph.Node(d.Name)
 			if !connected && len(d.Connections) > 0 {
@@ -221,6 +223,20 @@ func tfDoc(defs []parse.Definition, graph connect.Graph) (tfRoot, error) {
 		Data:     data,
 		Output:   outputs,
 	}, nil
+}
+
+// withSettings puts what policies give to d in place of its kind's own values. One that
+// is the same in every environment is written as it is; one that differs is a
+// reference to the settings variable. base is not modified.
+func withSettings(d parse.Definition, base map[string]any, given []settings.Setting) map[string]any {
+	out := maps.Clone(base)
+	for _, s := range given {
+		out[s.Name] = s.Same
+		if s.Same == nil {
+			out[s.Name] = fmt.Sprintf("${var.settings[%q][%q]}", d.Name, s.Name)
+		}
+	}
+	return out
 }
 
 // roleInputs are the inputs of a module that creates IAM roles, whatever its
@@ -311,8 +327,10 @@ func nameExpression(resource, input string) string {
 // or region stops the plan at the variable, and never becomes an
 // allowed_account_ids that allows the wrong account (or, if it were empty, any).
 // The patterns are RE2, where $ matches only at the end of the text.
-func variablesDoc() map[string]any {
-	return map[string]any{"variable": map[string]any{
+//
+// The settings variable is there only when a setting differs between environments.
+func variablesDoc(given settings.Table) map[string]any {
+	variables := map[string]any{
 		"environment": map[string]any{
 			"type":        "object({name=string,type=string})",
 			"description": "The environment this stack is deployed to, from the file for it in environments/.",
@@ -339,7 +357,15 @@ func variablesDoc() map[string]any {
 			"type":        "map(map(string))",
 			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" and \"{region}\" in a name with the deployment's account number and region.",
 		},
-	}}
+	}
+	if given.Varies() {
+		variables["settings"] = map[string]any{
+			// Not map(map(any)): Terraform would then want all values of one type.
+			"type":        "any",
+			"description": "What the project's policies give to this environment, where it differs between environments: definition, setting, then value.",
+		}
+	}
+	return map[string]any{"variable": variables}
 }
 
 // providersDoc is providers.tf.json. Region and allowed account come from the
@@ -382,7 +408,7 @@ func checkNames(defs []parse.Definition, env naming.Environment, names naming.Ta
 
 // tfvarsDoc is one environment's variables file. It holds no account or region:
 // they are the deployment's, passed in a second variables file.
-func tfvarsDoc(env naming.Environment, names naming.Table) (map[string]any, error) {
+func tfvarsDoc(env naming.Environment, names naming.Table, given settings.Table) (map[string]any, error) {
 	own := bootstrap.Environment{Environment: env}
 	if err := own.FillNames(names); err != nil {
 		return nil, fmt.Errorf("internal error: %w", err)
@@ -398,9 +424,13 @@ func tfvarsDoc(env naming.Environment, names naming.Table) (map[string]any, erro
 		}
 		byResource[r] = byInput
 	}
-	return map[string]any{
+	doc := map[string]any{
 		"environment": map[string]string{"name": env.Name, "type": env.Type},
 		"roles":       map[string]string{"path": own.RolePath, "boundary": own.Boundary},
 		"names":       byResource,
-	}, nil
+	}
+	if given.Varies() {
+		doc["settings"] = given.Varying(env.Name)
+	}
+	return doc, nil
 }

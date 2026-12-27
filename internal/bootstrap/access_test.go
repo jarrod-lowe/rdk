@@ -53,6 +53,7 @@ func boundaryPolicy(t *testing.T, text []byte) []any {
 }
 
 func TestTheBoundaryHasTheAccess(t *testing.T) {
+	t.Parallel()
 	for name, permissions := range map[string]perm.Policy{"alone": {}, "with permissions": policyOf(t, queueGrant)} {
 		t.Run(name, func(t *testing.T) {
 			policy := withAccess(t, permissions, publish, getAndPut, model)
@@ -211,6 +212,7 @@ func TestTheApprovalsTextForAccess(t *testing.T) {
 }
 
 func TestTheReadmeHasTheAccess(t *testing.T) {
+	t.Parallel()
 	const role = "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON"
 	spec := sample()
 	spec.Permissions = withAccess(t, perm.Policy{}, publish)
@@ -250,6 +252,7 @@ func TestALongStackNameWithAccess(t *testing.T) {
 }
 
 func TestCfnLintWithAccess(t *testing.T) {
+	t.Parallel()
 	lint, err := exec.LookPath("cfn-lint")
 	if err != nil {
 		t.Skip("cfn-lint is not installed")

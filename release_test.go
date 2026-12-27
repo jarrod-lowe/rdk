@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // scripts/release.sh runs for real here, in a clone of a bare repository that stands
@@ -82,7 +84,7 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"gh": fakeReleaseGH, "go": fakeReleaseGo, "sleep": "#!/bin/sh\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // sample is the definitions of three environments, one of them production
@@ -97,7 +98,7 @@ func (r rendered) writeTo(t *testing.T, dir string) {
 		if exec {
 			mode = 0o755
 		}
-		if err := os.WriteFile(p, b, mode); err != nil {
+		if err := testfile.Write(p, b, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -419,6 +420,7 @@ func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 // main's rules ask for this job alone. It passes only if the others did, or if the plans
 // had a reason not to run, or if there are no code checks.
 func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
+	t.Parallel()
 	j := parseWorkflow(t).Jobs["rdk-checks"]
 	if len(j.Steps) != 1 || j.Steps[0].Uses != "" || strings.Contains(j.Steps[0].Run, "${{") {
 		t.Fatalf("steps = %+v", j.Steps)
@@ -630,6 +632,7 @@ func TestComposedActions(t *testing.T) {
 }
 
 func TestActionlintAndShellcheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	render(t, sample()).writeTo(t, dir)
 	if path, err := exec.LookPath("actionlint"); err != nil {

@@ -34,7 +34,10 @@ const previousRdk = "v0.2.4"
 // why: it uses something new, or a definition had to be edited. The release notes
 // must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
-var notReadByThePreviousRdk = map[string]string{}
+var notReadByThePreviousRdk = map[string]string{
+	"defaults": "it has a policy, which is new",
+	"sizes":    "it has a policy, which is new",
+}
 
 // previousHasOldTypes says that previousRdk calls the types of environment development
 // and production, so that an upgrade has to edit them. Remove it, and useOldTypes, when

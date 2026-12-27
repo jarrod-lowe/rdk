@@ -1,11 +1,12 @@
 package pipeline
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 const dependabot = "dependabot[bot]"
@@ -13,6 +14,7 @@ const dependabot = "dependabot[bot]"
 // Who started the run decides, and not whose pull request it is: a person's push to
 // Dependabot's branch gets credentials, and so a plan.
 func TestWhichPullRequestsArePlanned(t *testing.T) {
+	t.Parallel()
 	w := parseWorkflow(t)
 	for name, tt := range map[string]struct {
 		s       scenario
@@ -49,6 +51,7 @@ func dependabotRun(t *testing.T, changes map[string]string) *sandbox {
 }
 
 func TestDependabotMayChangeOnlyGoModules(t *testing.T) {
+	t.Parallel()
 	const push = "Push a commit to this branch (an empty one is fine: git commit --allow-empty)"
 	for name, tt := range map[string]struct {
 		changes map[string]string
@@ -92,6 +95,7 @@ func TestDependabotMayChangeOnlyGoModules(t *testing.T) {
 }
 
 func TestDependabotFilesAreCounted(t *testing.T) {
+	t.Parallel()
 	changes := map[string]string{}
 	for _, c := range "abcdefghijklm" {
 		changes["terraform/"+string(c)] = "x"
@@ -103,6 +107,7 @@ func TestDependabotFilesAreCounted(t *testing.T) {
 
 // .gitmodules, which the pull request can change, can hide a submodule from git diff.
 func TestASubmoduleCannotBeHidden(t *testing.T) {
+	t.Parallel()
 	s := dependabotRun(t, map[string]string{"go.mod": "x"})
 	s.write(".gitmodules", "[submodule \"m\"]\n\tpath = m\n\turl = https://example.com/m\n\tignore = all\n")
 	gitIn(t, s.repo, "add", ".gitmodules")
@@ -118,6 +123,7 @@ func TestASubmoduleCannotBeHidden(t *testing.T) {
 }
 
 func TestDependabotRunFailsWhenItCannotCompare(t *testing.T) {
+	t.Parallel()
 	s := dependabotRun(t, map[string]string{"go.mod": "x"})
 	shallow := t.TempDir()
 	if out, err := exec.Command("git", "clone", "-q", "--depth", "1", "file://"+s.repo, shallow).CombinedOutput(); err != nil {
@@ -134,7 +140,7 @@ func TestDependabotRunFailsWhenItCannotCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := "#!/bin/sh\nif [ \"$1\" = diff ]; then printf 'go.mod\\0'; exit 128; fi\nexec " + real + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(s.bin, "git"), []byte(fake), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "git"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := s.run("dependabot-files.sh"); code == 0 || !strings.Contains(out, "git could not compare") {
@@ -144,6 +150,7 @@ func TestDependabotRunFailsWhenItCannotCompare(t *testing.T) {
 
 // The plan ran, or the change is merged already.
 func TestTheFileRuleIsOnlyForRunsThatDependabotStarted(t *testing.T) {
+	t.Parallel()
 	for _, env := range [][]string{{"GITHUB_ACTOR=someone"}, {"GITHUB_EVENT_NAME=push"}} {
 		s := dependabotRun(t, map[string]string{"terraform/jobs/main.tf": "x"})
 		s.set(env...)

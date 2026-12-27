@@ -24,6 +24,7 @@ func twoRegions(t *testing.T) []fakeDeployment {
 // The script does all of an account's environments, so a "no" or a problem at the
 // last must not leave the first changed.
 func TestNothingIsChangedUntilEveryStackIsChecked(t *testing.T) {
+	t.Parallel()
 	queue, both := policyOf(t, queueGrant), policyOf(t, queueGrant, topicGrant)
 	ids := strings.Join(both.IDs(), " ")
 	present := []rule{{match: devStatus, out: "CREATE_COMPLETE"}, {match: devIDs, out: ids}}
@@ -57,6 +58,7 @@ func TestNothingIsChangedUntilEveryStackIsChecked(t *testing.T) {
 const stageElsewhere = "--region eu-west-1 --stack-name acme-stage-rdk-bootstrap --query Stacks[0].StackStatus"
 
 func TestEveryQuestionComesBeforeTheFirstChange(t *testing.T) {
+	t.Parallel()
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), deployments: twoRegions(t), answers: "yes\nyes\n"})
 	before, after, _ := strings.Cut(r.calls, firstDeploy)
 	if r.code != 0 || strings.Count(before, "validate-policy") != 2 || strings.Contains(after, "describe-") || strings.Contains(after, "list-") || strings.Contains(after, "validate-policy") {
@@ -74,6 +76,7 @@ func TestEveryQuestionComesBeforeTheFirstChange(t *testing.T) {
 // The account has one GitHub provider for all regions. Both regions are looked at before
 // either is changed, so the second must know that the first will make it.
 func TestOneRegionMakesTheProvider(t *testing.T) {
+	t.Parallel()
 	r := runWith(t, options{deployments: twoRegions(t)})
 	if r.code != 0 {
 		t.Fatalf("exit %d:\n%s", r.code, r.stderr)
@@ -98,6 +101,7 @@ func TestOneRegionMakesTheProvider(t *testing.T) {
 // What is shown must be what is deployed, also if someone runs rdk apply or git
 // checkout in the same directory while the questions are open.
 func TestWhatWasShownIsDeployed(t *testing.T) {
+	t.Parallel()
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), deployments: twoRegions(t), args: []string{"--allow-new"}},
 		rule{match: validator, out: `{"findings":[]}`, do: `(cd "$DIR" && for f in roles.yaml account.yaml ../permissions.json ../../deployments/*/*/*.json bootstrap.sh; do echo swapped > "$f"; done)`})
 	if r.code != 0 || strings.Count(r.calls, firstDeploy) != 4 {
@@ -113,6 +117,7 @@ func TestWhatWasShownIsDeployed(t *testing.T) {
 // The questions can be open for long. A stack that someone else changed meanwhile is
 // not what was shown.
 func TestAStackThatChangedMeanwhile(t *testing.T) {
+	t.Parallel()
 	const mark = "--stack-name acme-stage-rdk-bootstrap --query Stacks[0].[StackId"
 	second := `[ "$(grep -cF -- '` + mark + `' "$AWS_CALLS")" = 2 ]`
 	for name, c := range map[string]struct {
@@ -146,6 +151,7 @@ func TestAStackThatChangedMeanwhile(t *testing.T) {
 }
 
 func TestAFailureHalfWaySaysWhatIsDeployed(t *testing.T) {
+	t.Parallel()
 	const account, dev, stage = "rdk-terraform-state in ap-southeast-2", "acme-dev-rdk-bootstrap in ap-southeast-2", "acme-stage-rdk-bootstrap in ap-southeast-2"
 	for match, want := range map[string]string{
 		"deploy --region ap-southeast-2 --stack-name rdk-terraform-state": "the stack " + account + " was not deployed. Done before it: none. Not reached: " + dev + ", " + stage + ".",
