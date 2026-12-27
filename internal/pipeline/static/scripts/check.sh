@@ -15,8 +15,8 @@ cd "$repo_root"
 # comes first because a development build is not compared below.
 root=rdk-managed/terraform/main.tf.json
 if [ -f "$root" ]; then
-  sources=$(jq -r '[.module[]?.source | select(startswith("../../")) | ltrimstr("../../")] | sort[]' "$root") \
-    || die "cannot read $root to find the Terraform modules it calls: run rdk apply and commit the result"
+  sources=$(jq -r '[.module[]?.source | select(startswith("../../")) | ltrimstr("../../")] | sort[]' "$root") ||
+    die "cannot read $root to find the Terraform modules it calls: run rdk apply and commit the result"
   missing=
   while IFS= read -r dir; do
     [ -z "$dir" ] || [ -d "$dir" ] || missing+=" $dir/"

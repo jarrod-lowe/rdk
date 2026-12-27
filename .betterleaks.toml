@@ -1,0 +1,29 @@
+# What betterleaks finds in rdk's repository that is not a secret. It looks in all of the
+# history, so an entry stays when the file or the line is gone. Each is for one rule, in
+# the files named, and for the made-up values named. All three have to fit, so a real
+# secret in the same file is still found. A path begins with ./ in what is not committed.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up passwords in the URLs of Git remotes, in the tests that show that rdk drops or hides them, and in the plan of one"
+targetRules = ["generic-credential-uri"]
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^(s3cret|tok3n|pw|token)$''']
+paths = [
+  '''^(\./)?cmd/cli_test\.go$''',
+  '''^(\./)?docs/superpowers/plans/2026-12-21-lambda\.md$''',
+  '''^(\./)?internal/apply/(deployments|origin)_test\.go$''',
+  '''^(\./)?internal/gitremote/gitremote_test\.go$''',
+  '''^(\./)?internal/initialize/initialize_test\.go$''',
+  '''^(\./)?internal/pipeline/deployment_test\.go$''',
+]
+
+[[allowlists]]
+description = "Made-up passwords in a test that shows that a plan's comment has no values"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^hunter[23]$''']
+paths = ['''^(\./)?internal/pipeline/scripts_test\.go$''']

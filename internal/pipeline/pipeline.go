@@ -3,8 +3,8 @@
 // runs, which lives in rdk-managed/pipeline/ (DD-8). The workflow is a static
 // skeleton (GitHub does not run a symlinked workflow, and reusable workflows
 // must also live in .github/workflows), so what varies between repositories is
-// the generated environments.json (definitions) and the deployment's JSON (its
-// data), read by the actions and scripts at run time.
+// the generated environments.json and checks.json (definitions) and the deployment's
+// JSON (its data), read by the actions and scripts at run time.
 // Like bootstrap, the package does no I/O: it adds files to a repofs.FileSet.
 package pipeline
 
@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -39,11 +40,18 @@ const TerraformSHA256 = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded0
 // (DD-14), where GitHub looks for it.
 const WorkflowPath = ".github/workflows/rdk.yml"
 
+// SecurityWorkflowPath is the workflow that runs go-vuln every week, another rdk-owned
+// file outside rdk-managed/. It is there only if a kind asks for that check.
+const SecurityWorkflowPath = ".github/workflows/rdk-security.yml"
+
 // Dir is where the pipeline's files go, relative to the managed directory.
 const Dir = "pipeline"
 
 //go:embed static/workflow.yml
 var workflow []byte
+
+//go:embed static/security.yml
+var securityWorkflow []byte
 
 //go:embed all:static/actions static/scripts
 var static embed.FS
@@ -87,6 +95,9 @@ type Spec struct {
 	// Permissions is what the definitions need the deployed roles to allow beyond
 	// what every repository's do, sorted by id.
 	Permissions []Permission
+	// Checks are the standard code checks that the definitions' kinds ask for. Add puts
+	// the project's own beside them.
+	Checks []codecheck.Name
 }
 
 // Permission is one statement that the deployed roles must have, by its id in the
@@ -96,7 +107,27 @@ type Permission struct {
 	Definitions []string `json:"definitions"`
 }
 
-// Add writes the pipeline into set: the workflow (outside the managed dir) and
+// ImplementedChecks lists the code checks that have a script, sorted.
+func ImplementedChecks() []codecheck.Name {
+	scripts, err := fs.Glob(static, "static/scripts/checks/*.sh")
+	if err != nil {
+		panic(err) // unreachable: the pattern is a constant
+	}
+	var names []codecheck.Name
+	for _, p := range scripts {
+		names = append(names, codecheck.Name(strings.TrimSuffix(path.Base(p), ".sh")))
+	}
+	return codecheck.Union(names)
+}
+
+// checksDocument is checks.json: the code checks that suit this repository. It is a file
+// of its own, and not part of environments.json, because code-checks.sh also reads it on
+// a laptop, and it has nothing to do with where anything is deployed.
+type checksDocument struct {
+	Checks []codecheck.Name `json:"checks"`
+}
+
+// Add writes the pipeline into set: the workflows (outside the managed dir) and
 // the files under Dir. With no environments it writes nothing, so a previously
 // written workflow is removed as stale.
 func Add(set *repofs.FileSet, spec Spec) error {
@@ -113,14 +144,25 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err := set.JSON(repofs.Managed(path.Join(Dir, "environments.json")), doc); err != nil {
 		return err
 	}
+	checks := codecheck.Union(spec.Checks, []codecheck.Name{codecheck.Hook})
+	for _, n := range checks {
+		if !slices.Contains(ImplementedChecks(), n) {
+			return fmt.Errorf("pipeline: a kind asks for the code check %q, which has no script", n)
+		}
+	}
+	if slices.Contains(checks, codecheck.GoVuln) {
+		if err := set.Bytes(repofs.AtRepoRoot(SecurityWorkflowPath), securityWorkflow); err != nil {
+			return err
+		}
+	}
+	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks}); err != nil {
+		return err
+	}
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		rel := strings.TrimPrefix(p, "static/")
-		if rel == "workflow.yml" {
-			return nil
-		}
 		content, err := static.ReadFile(p)
 		if err != nil {
 			return err
@@ -130,10 +172,10 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		case strings.HasPrefix(rel, "actions/"):
 			content = []byte(terraformPlaceholders.Replace(string(content)))
 			return set.Bytes(target, content)
-		case path.Base(rel) == "lib.sh": // sourced, not run
-			return set.Bytes(target, content)
-		default:
+		case strings.HasSuffix(rel, ".sh") && !strings.HasSuffix(rel, "lib.sh"):
 			return set.Executable(target, content)
+		default: // sourced or read, not run
+			return set.Bytes(target, content)
 		}
 	})
 }

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // Running terraform is most of this package's time, so these helpers share what
@@ -120,8 +122,15 @@ func providerMirror(t *testing.T, tf string) string {
 	return filepath.Join(mirror.dir, ".terraform", "providers")
 }
 
+// slowTests are the parts in which CI runs the slowest of these tests, so that they do
+// not wait for each other. The other tests are in part 1, and part 4 is for other packages.
+var slowTests = map[int][]string{
+	2: {"TestAFunctionGetsItsVariablesInOneApply"},
+	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange"},
+}
+
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := testkit.Main(m, 1, slowTests)
 	if mirror.dir != "" {
 		_ = os.RemoveAll(mirror.dir)
 	}

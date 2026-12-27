@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -145,6 +146,7 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 	s.env = []string{
 		"PATH=" + s.bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"CALLS=" + s.calls, "RUNNER_TEMP=" + s.tmp,
+		"GITHUB_ACTIONS=", // as on a laptop, also when the tests run in CI
 		"GITHUB_OUTPUT=" + filepath.Join(s.tmp, "output"), "GITHUB_ENV=" + filepath.Join(s.tmp, "env"),
 		"FAKE_GOPATH=" + filepath.Join(s.tmp, "gopath"),
 		// What a runner sets, for the repository the sample deployment is for.
@@ -188,7 +190,8 @@ func (s *sandbox) run(script string, args ...string) (int, string) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	if ee, ok := err.(*exec.ExitError); ok {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
 		return ee.ExitCode(), out.String()
 	} else if err != nil {
 		s.t.Fatal(err)
@@ -231,7 +234,7 @@ func TestMatricesAndEnvironmentOutputs(t *testing.T) {
 		t.Fatalf("matrices.sh: %d\n%s", code, out)
 	}
 	mustContain(t, "outputs", s.file(filepath.Join(s.tmp, "output")),
-		`all=["dev","prod","stage"]`, `first_wave=["dev","stage"]`, `production=["prod"]`)
+		`all=["dev","prod","stage"]`, `first_wave=["dev","stage"]`, `production=["prod"]`, `checks=["go-test","hook-check"]`)
 
 	if code, out := s.run("environment.sh", "prod"); code != 0 {
 		t.Fatalf("environment.sh: %d\n%s", code, out)
@@ -262,6 +265,7 @@ func TestAssumeFailureMessage(t *testing.T) {
 }
 
 func TestHooks(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.set("RDK_ENVIRONMENT=dev")
 	if code, out := s.run("run-hook.sh", "pre-plan"); code != 0 || !strings.Contains(out, "no hook hooks/pre-plan") {
@@ -516,6 +520,7 @@ func TestPlanSummaryWarnsWhenABucketIsDeleted(t *testing.T) {
 }
 
 func TestPlanSummaryHoldsChangesNeverValues(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	plan := s.write("plan.json", planJSON)
 	code, out := s.run("plan-summary.sh", "dev", "false", plan)
@@ -534,6 +539,7 @@ func TestPlanSummaryHoldsChangesNeverValues(t *testing.T) {
 }
 
 func TestPlanSummaryTruncatesALongList(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	var b strings.Builder
 	b.WriteString(`{"resource_changes": [`)
@@ -552,6 +558,7 @@ func TestPlanSummaryTruncatesALongList(t *testing.T) {
 }
 
 func TestPlanSummarySanitisesAddresses(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	plan := s.write("odd.json", `{"resource_changes": [{"address": "a.b[\"x`+"`"+`y\nz\"]", "change": {"actions": ["create"]}}]}`)
 	_, out := s.run("plan-summary.sh", "dev", "false", plan)
@@ -560,6 +567,7 @@ func TestPlanSummarySanitisesAddresses(t *testing.T) {
 }
 
 func TestPlanSummaryStaysUnderTheCommentLimit(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	var b strings.Builder
 	b.WriteString(`{"resource_changes": [`)
@@ -578,6 +586,7 @@ func TestPlanSummaryStaysUnderTheCommentLimit(t *testing.T) {
 }
 
 func TestPlanFailureUpdatesTheComment(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.set("GH_TOKEN=x", "GITHUB_REPOSITORY=Acme-Org/acme", "PR_NUMBER=12",
 		"GITHUB_SERVER_URL=https://github.com", "GITHUB_RUN_ID=777",
@@ -591,6 +600,7 @@ func TestPlanFailureUpdatesTheComment(t *testing.T) {
 }
 
 func TestPlanFailureCommentIsBestEffort(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	s.set("GH_TOKEN=x", "GITHUB_REPOSITORY=Acme-Org/acme", "PR_NUMBER=12",
 		"GITHUB_SERVER_URL=https://github.com", "GITHUB_RUN_ID=777",
@@ -1051,6 +1061,7 @@ func TestCheckNamesModulesThatAreNotCommitted(t *testing.T) {
 }
 
 func TestBuildScript(t *testing.T) {
+	t.Parallel()
 	s := newSandbox(t, sample())
 	if code, out := s.run("build.sh"); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
@@ -1316,6 +1327,7 @@ func TestBootstrapCheckUnknownEnvironment(t *testing.T) {
 }
 
 func TestEnvironmentsJSONCarriesTheBootstrapCheckFacts(t *testing.T) {
+	t.Parallel()
 	r := render(t, sample())
 	var doc struct {
 		Environments []struct {

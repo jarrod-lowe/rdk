@@ -607,7 +607,7 @@ Points for later tasks: in Task 9 the account names stop being numbers; delete
 the `bootstrap/` entry of `dataStillInTree` then (and the other two as they
 clear). `github.sh` is untouched (Task 8). Task 12 documents these messages.
 The pipeline package's hand-built deployment (`depEnv`) gained
-`stack_parameters`. 
+`stack_parameters`.
 
 Review fixes (step 7, an Opus security review of the commit): (1) `bootstrap.sh`
 refuses when any other deployment under `rdk-managed/deployments` maps any
@@ -896,7 +896,6 @@ for origin only; say that a fork or copy adds its own file, that a re-run of
 fails to load until they are uncommented, and that `docs/errors.md`'s
 `deployment-missing-for-origin` row could mention `rdk init` as a fix (it does
 not yet).
-
 
 Note from Task 9's review: the `deployment-missing-for-origin` hint says "add it
 (rdk init writes it for origin)", which is false until this task lands. Once it

@@ -25,7 +25,10 @@
 set -euo pipefail
 
 log() { printf '%s\n' "$*"; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
 
 command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -235,7 +238,8 @@ write() {
     no_rulesets "$out"
     case $out in
       *"(HTTP 403)"* | *"(HTTP 404)"*)
-        die "GitHub does not let gh change the rulesets of $REPOSITORY. It has to be signed in as an administrator, and a token needs permission to administer the repository: $out" ;;
+        die "GitHub does not let gh change the rulesets of $REPOSITORY. It has to be signed in as an administrator, and a token needs permission to administer the repository: $out"
+        ;;
     esac
     die "GitHub refused the ruleset \"$name\": $out"
   fi

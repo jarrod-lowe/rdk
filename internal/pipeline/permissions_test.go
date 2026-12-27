@@ -664,6 +664,7 @@ cd rdk-managed/bootstrap
 }
 
 func TestEnvironmentsJSONListsThePermissions(t *testing.T) {
+	t.Parallel()
 	if strings.Contains(string(render(t, sample()).managed["pipeline/environments.json"]), "permissions") {
 		t.Error("the field is there without any")
 	}

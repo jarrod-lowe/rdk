@@ -291,9 +291,15 @@ read-only and trusts only pull requests, which bounds that; it is no different
 from any repository's workflows.
 
 Plans are advisory: they run with `-lock=false`, so a plan never waits for, or
-blocks, an apply, and an apply waits up to ten minutes for the lock. Pull
-requests from forks, and Dependabot's, get no AWS credentials, so their plans
-are skipped with a notice.
+blocks, an apply, and an apply waits up to ten minutes for the lock.
+
+Pull requests from forks, and runs that Dependabot starts, get no AWS credentials, so
+their plans are skipped with a notice. A run of Dependabot's then passes only if the pull
+request changes nothing but `go.mod` and `go.sum` files, and none of those in
+`rdk-managed/`, `rdk/`, `terraform/`, `hooks/` or `.github/`. Anything else could change
+what is deployed with nobody having seen a plan. Push a commit to its branch (an empty
+one is fine: `git commit --allow-empty`), which makes the run yours. Read the plan, then
+merge.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
@@ -306,6 +312,63 @@ file.
 
 GitHub's Free plan has no environment protection for a private repository, so
 nothing there keeps the apply role to `main`: do not deploy from one.
+
+## Code checks
+
+The pipeline checks the code on every pull request, and again on `main`, where
+nothing is deployed until all of them pass. Which ones run depends on the kinds of
+your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json`.
+Here they are:
+
+- `go-lint`: golangci-lint finds no usual mistakes in the Go code, security among them, and gofmt nothing to change. It needs Go. Your settings: `.golangci.yml`. To accept a finding: `//nolint:<linter> // <reason>` at the end of the line.
+- `go-test`: every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. `go mod tidy` has nothing to change, and the downloaded modules are those in `go.sum`. It needs Go and a C compiler.
+- `go-vuln`: the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.
+- `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
+- `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
+- `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
+- `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
+- `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
+
+To run them all on your computer (Linux or macOS), at the same time, use
+`rdk-managed/pipeline/code-checks.sh`. It needs `git` and `jq`. It prints what failed,
+and a line for each. With a name, such as
+`rdk-managed/pipeline/code-checks.sh hook-check`, it runs only that one. A check that
+cannot run, as when a tool is missing, fails.
+
+The checks look at the files that git tracks, and not in `rdk-managed/`, except that
+`secrets` looks everywhere, and the Go code there is built, tested and searched for
+vulnerabilities with yours. They change no files. A file with your own settings, in the
+place named above, is used instead of rdk's, which are in
+`rdk-managed/pipeline/config/`, and each check says whose it uses.
+
+The first time, they download the tools that `rdk-managed/pipeline/tools.txt` lists, from
+GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used only if it
+has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
+you can delete at any time. A tool of yours, of another version, is not used, so that the
+results are the same everywhere.
+
+### Vulnerabilities
+
+`go-vuln` can fail with no change to the code, as vulnerabilities become known every day.
+Raise the version of the dependency, or of Go in `go.mod`, as it says. If that is not
+possible yet, accept it with a line in `.govulncheck-accept`, a file of yours in the root:
+its id, the last day that you accept it, and the reason.
+
+```text
+GO-2026-1234 2026-12-31 there is no release with the fix yet
+```
+
+After that day the check fails again. A line without a date or a reason is an error.
+
+`.github/workflows/rdk-security.yml` runs this check every week, early on Tuesday in New
+Zealand, and when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`.
+Two things about it are GitHub's:
+
+- **Only one person is told of a failure**: whoever last changed the schedule in the file,
+  which is often who committed what `rdk apply` wrote. Others have to look in the
+  **Actions** tab. Dependabot's alerts, below, reach more people.
+- **In a public repository it stops** after 60 days without activity. The **Actions** tab
+  says so, and has a button to switch it on again.
 
 ## GitHub environments
 
@@ -345,7 +408,7 @@ one's approval.
 
 ### Protecting `main`
 
-Last, `github.sh` runs `protect.sh`, which protects `main` with a ruleset called
+Then `github.sh` runs `protect.sh`, which protects `main` with a ruleset called
 `rdk: main`: it changes only by a pull request, the check `rdk-checks` has to
 pass, and nobody can force-push or delete it, administrators included. No approval
 is asked for, as GitHub lets nobody approve their own pull request. It shows what it
@@ -355,9 +418,10 @@ asks for, its other settings for pull requests, and who can bypass it. Put rules
 your own in a ruleset of your own: it leaves those alone.
 
 `rdk-checks` is the last job of a pull request's run. It passes when the setup, check
-and build jobs passed, and the plans of all environments did, so adding or
-removing an environment changes no rule. A pull request from a fork or Dependabot
-has no plan, and can be merged without one.
+and build jobs and the code checks passed, and the plans of all environments did, so
+adding or removing an environment changes no rule. A pull request from a fork
+has no plan, and can be merged without one. So can one of Dependabot's that changes
+only `go.mod` and `go.sum` files (see Pipeline).
 
 GitHub shows "Waiting for status to be reported" on a pull request whose run
 never started, and it cannot be merged. If:
@@ -386,13 +450,37 @@ GitHub has no rulesets for a private repository on its Free plan: the script say
 and `main` is then not protected. It also asks GitHub whether the rules are in force,
 and says if they are not.
 
+### Security features
+
+Last, `github.sh` runs `security.sh`, which switches on GitHub's own security features:
+
+- **Dependabot alerts and security updates**: GitHub tells you when a dependency has a
+  known vulnerability, and opens a pull request that corrects it;
+- **secret scanning and push protection**: it looks for keys and tokens in the
+  repository, and refuses a push that has one;
+- **CodeQL**: it scans the code each week, and on each pull request. If you have a CodeQL
+  workflow of your own, that is left alone;
+- **private vulnerability reporting**: people can tell you of a vulnerability in private.
+
+It shows what it will change, and asks; without a terminal, `--allow-security` says that a
+person has approved it. It never switches one off. A private repository has only the
+first, unless you pay GitHub for more: the script names those that are not available, and
+does not count them as a failure. In a new repository CodeQL may start only when there is
+code on `main`. Run it again if you make the repository public.
+
+`rdk apply` also creates `.github/dependabot.yml`, once, if the project has Go code, and
+then it is yours. Dependabot raises the versions in your `go.mod` with it, each week. It
+does not touch the versions in rdk's files: a new release of rdk raises those. If it does
+open a pull request that changes `rdk-managed/`, or one of rdk's files in
+`.github/workflows/` (`rdk.yml` and `rdk-security.yml`), close it.
+
 If the plan does not allow one thing, `github.sh` does the others. It ends with a
-summary, and its exit code is 0 only if every environment is set up and `main` is
-protected.
+summary, and its exit code is 0 only if every environment is set up, `main` is
+protected, and every security feature that the repository can have is on.
 
 ## Hooks
 
-The pipeline calls five scripts in `hooks/` when they exist. `rdk apply`
+The pipeline calls six scripts in `hooks/` when they exist. `rdk apply`
 creates each one, doing nothing, the first time and then leaves it alone, its
 mode included: they are yours to edit. A file that already exists at
 `hooks/<name>` (from another tool, say) is used as that hook; rdk seeds only
@@ -403,13 +491,14 @@ executable fails the job: `chmod +x` it and commit it, with
 `git update-index --chmod=+x hooks/<name>`. Each runs from the repository
 root, and a non-zero exit fails the job.
 
+- `hooks/check`: a check of your own, beside the standard ones (see Code checks).
 - `hooks/pre-build`: in the build job, before the Lambdas are built.
 - `hooks/post-build`: in the build job, after they are built.
 - `hooks/pre-plan`: in each environment's plan job, before terraform plans.
 - `hooks/pre-apply`: in each environment's apply job, before terraform applies.
 - `hooks/post-apply`: in each environment's apply job, after a successful apply.
 
-The build hooks run once for all environments, so they have no environment
+The check and build hooks run once for all environments, so they have no environment
 variables and no AWS credentials. The plan and apply hooks see
 `RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials

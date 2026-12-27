@@ -9,7 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-var hookNames = []string{"pre-build", "post-build", "pre-plan", "pre-apply", "post-apply"}
+var hookNames = []string{"check", "pre-build", "post-build", "pre-plan", "pre-apply", "post-apply"}
 
 func hookRepo(t *testing.T, withEnvironment bool) (repofs.Store, string) {
 	t.Helper()

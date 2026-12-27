@@ -310,7 +310,7 @@ All on 2026-12-24, besides the option itself:
 
 ## Tests
 
-**Unit**
+**Unit.**
 
 - schema and parse: `BoolType` accepts `true` and `false`, rejects strings,
   numbers and null with `field-not-bool`, applies its default; the registry

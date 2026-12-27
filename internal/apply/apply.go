@@ -269,6 +269,10 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err != nil {
 		return Result{}, err
 	}
+	// Dependabot reads .yaml too, but .yml first, so the seed would hide the user's file.
+	if _, err := store.ReadFile(".github/dependabot.yaml"); err == nil {
+		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
+	}
 
 	// Before anything is published: replacing the managed dir would delete
 	// state that Terraform left there.
@@ -756,7 +760,7 @@ func (r Result) Diagnostic() diag.Diagnostic {
 	}
 }
 
-// goModGaps warns when go.mod lacks modules the generated code imports. go.mod
+// goModGaps warns when go.mod lacks modules the generated code needs, or has too old a version. go.mod
 // is the user's and go.sum needs the network, so apply cannot complete them
 // (it is offline, and never edits go.mod); it says exactly what to run. The
 // build program checks the same list and prints the same commands.
@@ -793,7 +797,7 @@ func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, 
 	return []diag.Diagnostic{{
 		Code:    diag.CodeGoModIncomplete,
 		File:    "go.mod",
-		Summary: "go.mod does not require everything the generated code imports, so `go build ./...` will fail: " + strings.Join(names, ", "),
+		Summary: "go.mod lacks modules that the generated code needs, or has versions that are too old, so the Lambdas cannot be built: " + strings.Join(names, ", "),
 		Hint:    "run, in the repository root:\n  " + get + "\n  go mod tidy",
 	}}, nil
 }

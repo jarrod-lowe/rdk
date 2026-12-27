@@ -1860,6 +1860,55 @@ one, and which file says so.
 
 ---
 
+## DD-32 — Code checks, and GitHub's own security features
+
+**Decision (the user's, 2026-12-27).** Code that is badly formatted, failing or vulnerable, and secrets, cannot be merged
+or deployed. A repository runs only the checks that suit what is in it, so each kind says which it wants. rdk's own
+repository runs the same ones. The regular checks for security are GitHub's own wherever those do the job.
+
+- **A kind asks with `CodeChecks()`.** `config` asks for `secrets` and `markdown`; `environment`, which brings the pipeline
+  and `hooks/`, for `workflows` and `shell`; `lambda` for `go-test`, `go-lint` and `go-vuln`; `terraform` for `terraform`.
+  `s3-bucket` brings no code to check. `rdk apply` writes the list to `rdk-managed/pipeline/checks.json`.
+- **A project's own check is the hook `hooks/check`** (DD-10), and runs beside them.
+- **They run at the same time**, each in a job of its own, for speed. `code-checks.sh` runs the same ones at the same time
+  on a laptop. The plans do not wait for them. `rdk-checks` (DD-26) and both applies do.
+- **A check that cannot run has failed.** So has a job that was cancelled, or skipped while the list has something in it.
+- **The tools have exact versions, and hashes in `tools.txt`** for Linux and macOS on both processors. Nothing from a
+  download with another hash is run. govulncheck is built by Go, whose checksum database vouches for it, and with the Go
+  version of the project, as what it says of the standard library depends on that. One on the `PATH` is never used.
+- **What rdk generates is checked by rdk**, so `rdk-managed/` is left out, but not of `secrets`, `go-test` and `go-vuln`.
+- **A project's own configuration of a tool wins**, under the tool's usual name. The output says which is in use.
+- **A vulnerability that the code can reach stops merges and deployments**, though nothing in the code has changed. One
+  that has no fix can be accepted in `.govulncheck-accept`, with a reason and a last day, after which it stops them again.
+
+**What GitHub does.** `security.sh`, which `github.sh` runs last, switches on Dependabot's alerts and security updates,
+and, for a public repository, secret scanning, push protection, CodeQL and private reports. It shows the list and asks.
+
+- **It states every setting that we rely on**, also those that GitHub has on by default (the user's rule: what the set-up
+  does not define has not been set).
+- **It buys nothing.** On a private repository, what is not free is named as not available, and does not fail the script.
+- **`.github/dependabot.yml` is seeded once**, for Go only. Dependabot must not change what rdk generates: the versions of
+  actions, Terraform and the provider come with rdk's releases, and rdk's own Dependabot watches them.
+- **What GitHub's features do not see is Go's standard library**, so `rdk-security.yml` runs `go-vuln` each week. It is a
+  file of its own, as GitHub switches off a workflow with a schedule in a public repository that is idle for 60 days.
+
+**Dependabot's pull requests and the plan** (from the user's meal-planner). A run that Dependabot starts has no AWS
+credentials, so no plan. It passes only if nothing but `go.mod` and `go.sum` changes. For anything else, a person pushes a
+commit to the branch, which can be empty; the run is then theirs, and has a plan.
+
+**Left out:** checkov (mostly noise here), merging Dependabot's pull requests by themselves (a merge deploys), an
+allowed list of actions, OpenSSF Scorecard.
+
+**Residual risk / still open.**
+
+- A project without a `lambda` has no Go checks, even if it has Go. `hooks/check` can run them:
+  `rdk-managed/pipeline/code-checks.sh go-test go-lint go-vuln`.
+- An update of `go.mod` changes the code of functions, and Dependabot's has no plan to show it. The checks have to pass.
+- Someone who can push a branch can change what the checks do there, as with `rdk-checks` (DD-26).
+- The versions in `tools.txt` are raised by hand. A golangci-lint built with an older Go may refuse a newer project.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |

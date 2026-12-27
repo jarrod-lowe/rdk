@@ -10,6 +10,8 @@ repo_root=$(cd "$pipeline_dir/../.." && pwd)
 # is in the deployment's JSON, which require_deployment selects. Both paths are
 # fixed: no environment variable moves them.
 environments_json=$pipeline_dir/environments.json
+# shellcheck disable=SC2034 # used by the scripts that source this file
+checks_json=$pipeline_dir/checks.json
 deployment_json=
 deployment_name=
 
@@ -29,6 +31,22 @@ annotation_escape() {
 die() {
   printf '::error::%s\n' "$(annotation_escape "$*")"
   exit 1
+}
+# stop is die for the scripts that people run on a laptop too: an annotation in the
+# pipeline, and plain words elsewhere.
+stop() {
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    die "$@"
+  fi
+  printf 'error: %s\n' "$*"
+  exit 1
+}
+# need <tool>... stops if one of them is not installed.
+need() {
+  local tool
+  for tool in "$@"; do
+    command -v "$tool" >/dev/null 2>&1 || stop "$tool is not installed (or not on the PATH), and this needs it"
+  done
 }
 warn() { printf '::warning::%s\n' "$(annotation_escape "$*")"; }
 notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
@@ -54,7 +72,10 @@ run_terraform() {
   for argument in "$@"; do
     case $argument in
       -*) ;;
-      *) terraform_command=$argument; break ;;
+      *)
+        terraform_command=$argument
+        break
+        ;;
     esac
   done
   errors=$(mktemp) || die "could not create a temporary file"

@@ -33,7 +33,7 @@ environments:
 `
 
 func applyMoves(m *repofs.Mem, allow bool) (Result, error) {
-	return run(m, Options{Version: "v0.2.0", AllowRenames: allow}, connect.Resolve, naming.Default{}, outsideSet{}.spec())
+	return run(m, Options{Version: "v0.2.0", AllowRenames: allow}, connect.Resolve, naming.Default{}, defaultOutside())
 }
 
 // movesRepo has been applied, with the environments dev and prod.

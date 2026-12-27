@@ -108,6 +108,7 @@ func TestEnvironmentReadsTheDeploymentsData(t *testing.T) {
 
 // environments.json holds definitions only.
 func TestEnvironmentsJSONHoldsNoDeploymentData(t *testing.T) {
+	t.Parallel()
 	r := render(t, sample())
 	var doc struct {
 		Environments []map[string]any `json:"environments"`
@@ -486,6 +487,7 @@ func TestScriptsReadTheDeployment(t *testing.T) {
 
 // The fork and Dependabot skip needs nothing from the deployment.
 func TestPlanSkippedNeedsNothing(t *testing.T) {
+	t.Parallel()
 	j := parseWorkflow(t).Jobs["plan-skipped"]
 	if n := needs(j); len(n) != 0 {
 		t.Errorf("plan-skipped needs %v", n)
@@ -502,8 +504,9 @@ func TestPlanSkippedNeedsNothing(t *testing.T) {
 
 // Hooks learn the account's name as well as its number.
 func TestHooksDocumentAccountName(t *testing.T) {
+	t.Parallel()
 	for _, h := range Hooks() {
-		if h.Name == "pre-build" || h.Name == "post-build" {
+		if h.Name == "check" || h.Name == "pre-build" || h.Name == "post-build" {
 			continue
 		}
 		if !strings.Contains(string(h.Content), "RDK_ACCOUNT_NAME") {

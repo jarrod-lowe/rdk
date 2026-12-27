@@ -23,6 +23,7 @@ Relying on "`rdk lock` must remember not to call `setStore`" is exactly the conv
 ## Task 1: `repofs` learns held locks
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`, `internal/repofs/mem.go`
 - Test: `internal/repofs/store_test.go`, `internal/repofs/mem_test.go`
 
@@ -165,6 +166,7 @@ The kind-aware release is the load-bearing change: record the kind alongside `lo
 Run: `go test ./internal/repofs/ -count=1` → PASS.
 
 Then two deliberate regressions, restoring after each, pasting all four outputs:
+
 1. Make `ReleaseLock` ignore the kind; confirm `TestReleaseLockLeavesAHeldLockAlone` fails.
 2. Make `UseLock` skip its id comparison; confirm `TestUseLockRejectsAMismatchedOrAbsentLock` fails.
 
@@ -180,6 +182,7 @@ git commit -m "feat(repofs): locks that outlive the process that took them"
 ## Task 2: `rdk lock` and `rdk unlock`
 
 **Files:**
+
 - Create: `cmd/lock.go`
 - Modify: `cmd/root.go` (register the commands), `internal/diag/codes.go`, `docs/errors.md`
 - Test: `cmd/cli_test.go`
@@ -195,7 +198,7 @@ Rows in the **Results** table of `docs/errors.md` — both are successful outcom
 
 - [ ] **Step 2: The commands**
 
-```
+```text
 rdk lock -m "<message>"     takes a held lock, prints the id, exits 0
 rdk unlock <id>             releases a held lock
 ```
@@ -204,7 +207,7 @@ rdk unlock <id>             releases a held lock
 
 `lock` reports through the logger like everything else — the id has to be on **stdout** as part of the result, since the caller (very often a script or an agent) needs to capture it:
 
-```
+```text
 rdk lock: held 9f3a1c4e7b2d8a05 — agent refactoring the s3-bucket module
 ```
 
@@ -276,6 +279,7 @@ git commit -m "feat(cmd): rdk lock and rdk unlock"
 ## Task 3: `rdk apply --with-lock`
 
 **Files:**
+
 - Modify: `cmd/apply.go`, `internal/diag/codes.go`, `docs/errors.md`
 - Test: `cmd/cli_test.go`
 
@@ -287,7 +291,7 @@ git commit -m "feat(cmd): rdk lock and rdk unlock"
 
 **It announces what it is running under.** This is the point of the whole flag from a safety perspective, not decoration. rdk cannot tell a legitimate holder from someone who copied the id out of a blocked apply's error message — the token is the same either way — so the guarantee is visibility:
 
-```
+```text
 warning: running under lock 9f3a1c4e7b2d8a05, held by pid 4127 on builder-3: agent refactoring the s3-bucket module
 rdk apply: wrote 6 files to rdk-managed/
 ```

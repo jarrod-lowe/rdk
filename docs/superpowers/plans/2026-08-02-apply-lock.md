@@ -17,6 +17,7 @@
 ## File Structure
 
 **Modified:**
+
 - `internal/repofs/store.go` — `LockInfo`, `ErrLocked`, acquire/release/break, wired into `Materialize`
 - `internal/repofs/mem.go` — the same behaviour in the fake
 - `internal/repofs/store_test.go`, `internal/repofs/mem_test.go`
@@ -31,6 +32,7 @@
 ## Task 1: The lock itself
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`, `internal/repofs/mem.go`
 - Test: `internal/repofs/store_test.go`, `internal/repofs/mem_test.go`
 
@@ -243,6 +245,7 @@ git commit -m "feat(repofs): one apply at a time, per repository"
 ## Task 2: The diagnostic and the flag
 
 **Files:**
+
 - Modify: `internal/diag/codes.go`, `docs/errors.md`, `internal/apply/apply.go`, `cmd/apply.go`
 - Test: `cmd/cli_test.go`
 
@@ -273,7 +276,7 @@ A branch before the generic one, in the same shape as the existing
 line — so a multi-line hint renders badly. The hint stays one line and must warn
 off the wrong door:
 
-```
+```text
 error: another rdk apply holds this repository (lock 9f3a1c4e7b2d8a05, pid 4127 on builder-3 since 2026-08-02T10:04:11Z): agent refactoring the s3-bucket module
   wait for it; if it is stranded use --break-lock=9f3a1c4e7b2d8a05 — never --with-lock, which is only for the process that took the lock
 ```
@@ -367,6 +370,7 @@ git commit -m "feat(cmd): report a held lock and allow breaking a named one"
 ## Task 3: Ctrl-C must not strand a lock
 
 **Files:**
+
 - Modify: `cmd/root.go`, `docs/errors.md`
 
 - [ ] **Step 1: Implement**

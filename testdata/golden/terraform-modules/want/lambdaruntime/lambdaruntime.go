@@ -38,10 +38,9 @@ func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], erro
 	slog.SetDefault(slog.New(newLogHandler(os.Stdout)))
 	ctx := context.Background()
 
-	if err := serve(ctx, newHandler); err != nil {
-		slog.ErrorContext(ctx, "lambda start-up failed", "error", err)
-		os.Exit(1)
-	}
+	err := serve(ctx, newHandler) // it returns only with an error
+	slog.ErrorContext(ctx, "lambda start-up failed", "error", err)
+	os.Exit(1)
 }
 
 // serve returns only an error: lambda.Start does not come back.

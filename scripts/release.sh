@@ -58,7 +58,10 @@ set_version() {
 read_tags() {
   tags=$(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||') ||
     die "cannot read the tags from GitHub: run the job again"
-  last=$({ grep -Ex -- "$plain" <<<"$tags" || true; echo "$version"; } |
+  last=$({
+    grep -Ex -- "$plain" <<<"$tags" || true
+    echo "$version"
+  } |
     sort -V | sed "/^$version\$/,\$d" | tail -n 1)
 }
 
@@ -154,19 +157,19 @@ show() {
     warn "docs/releases/v$series.md is missing or empty, so the release will have only GitHub's list of pull requests. If an upgrade needs a bootstrap or an edit, write that file first"
   summary "GitHub makes a list of the pull requests merged since $last when the release is published. It cannot be shown here, as GitHub gives it only to a job that can write. It comes from [these changes](https://$module/compare/$last...$commit)."
   case $notes_file in
-  "") ;;
-  link)
-    summary ""
-    summary "Before the list there will be a link to docs/releases/v$series.md, as $last is of the same series."
-    ;;
-  *)
-    summary ""
-    summary "Before the list there will be all of $notes_file, as this is the first release of v$series:"
-    summary ""
-    summary "---"
-    summary ""
-    summary "$(<"$notes_file")"
-    ;;
+    "") ;;
+    link)
+      summary ""
+      summary "Before the list there will be a link to docs/releases/v$series.md, as $last is of the same series."
+      ;;
+    *)
+      summary ""
+      summary "Before the list there will be all of $notes_file, as this is the first release of v$series:"
+      summary ""
+      summary "---"
+      summary ""
+      summary "$(<"$notes_file")"
+      ;;
   esac
 }
 
@@ -272,16 +275,16 @@ commit_all() {
 
 set_version
 case ${1:-} in
-check)
-  check
-  show
-  ;;
-rehearse)
-  # Straight from GitHub: Go's proxy would keep the commit's version for ever.
-  export GOPRIVATE=$module
-  try_rdk "$commit"
-  ;;
-publish) publish ;;
-verify) try_rdk "$version" ;;
-*) die "usage: release.sh check|rehearse|publish|verify" ;;
+  check)
+    check
+    show
+    ;;
+  rehearse)
+    # Straight from GitHub: Go's proxy would keep the commit's version for ever.
+    export GOPRIVATE=$module
+    try_rdk "$commit"
+    ;;
+  publish) publish ;;
+  verify) try_rdk "$version" ;;
+  *) die "usage: release.sh check|rehearse|publish|verify" ;;
 esac

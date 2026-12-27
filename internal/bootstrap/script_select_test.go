@@ -205,6 +205,7 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 // The role names are the naming policy's, written into the script when it is
 // generated: it knows no shape of its own.
 func TestScriptTakesTheRoleNamesFromThePolicy(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	for i := range spec.Environments {
 		e := &spec.Environments[i]
@@ -321,6 +322,7 @@ func TestScriptNotesAnotherNameWithTheSameNumber(t *testing.T) {
 // The script never reads or parses the repository's origin, so it needs no
 // git, and a remote's credentials cannot reach its output.
 func TestScriptDoesNotUseGit(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"workloads-dev", "workloads-prod"} {
 		text := file(t, render(t, sample()), name+"/bootstrap.sh")
 		for _, banned := range []string{"git ", "origin", "remote"} {

@@ -13,11 +13,12 @@
 # It does not set a wait timer, and one set by hand is kept.
 #
 # Then it runs protect.sh, which protects main: it shows what it will change, and asks.
-# --allow-protection says that a person has read that and approved it. An environment
-# that the plan of the repository does not allow does not stop the rest.
+# --allow-protection says that a person has read that and approved it. Last, it runs
+# security.sh, which does the same for GitHub's security features, with --allow-security.
+# An environment that the plan of the repository does not allow does not stop the rest.
 #
-# It ends with a summary. The exit code is 0 only if every environment is set up and
-# main is protected.
+# It ends with a summary. The exit code is 0 only if every environment is set up,
+# main is protected, and every security feature that the repository can have is on.
 #
 # Which repository, its ids and the reviewers come from the deployment file for
 # the repository gh says this directory is in (gh repo view, on github.com),
@@ -45,7 +46,7 @@ log() { printf '%s\n' "$*"; }
 MAIN_WAITS=
 die() {
   printf 'error: %s\n' "$*" >&2
-  [ -z "$MAIN_WAITS" ] || printf '%s\n' "This run stopped before it came to main, so it has not protected it. Correct the error, and run this again." >&2
+  [ -z "$MAIN_WAITS" ] || printf '%s\n' "This run stopped before it came to main, so it has not protected it. Nor has it come to the security features. Correct the error, and run this again." >&2
   exit 1
 }
 
@@ -350,10 +351,15 @@ environment() {
   DONE="$DONE $name"
 }
 
-case "$#:${1:-}" in
-  0: | 1:--allow-protection) ;;
-  *) die "usage: ./github.sh [--allow-protection] (the repository is the one gh reports)" ;;
-esac
+ALLOW_PROTECTION=
+ALLOW_SECURITY=
+for arg in "$@"; do
+  case $arg in
+    --allow-protection) ALLOW_PROTECTION=$arg ;;
+    --allow-security) ALLOW_SECURITY=$arg ;;
+    *) die "usage: ./github.sh [--allow-protection] [--allow-security] (the repository is the one gh reports)" ;;
+  esac
+done
 which_repository
 select_deployment
 load_deployment
@@ -369,11 +375,16 @@ MAIN_WAITS=
 
 log ""
 MAIN=protected
-bash "$HERE/protect.sh" "$REPOSITORY" .github/workflows/rdk.yml rdk-checks "$@" || MAIN="NOT protected, for the reason above"
+bash "$HERE/protect.sh" "$REPOSITORY" .github/workflows/rdk.yml rdk-checks ${ALLOW_PROTECTION:+"$ALLOW_PROTECTION"} || MAIN="NOT protected, for the reason above"
+
+log ""
+SECURITY="on, except what the list above calls not available or not at work yet"
+bash "$HERE/security.sh" "$REPOSITORY" ${ALLOW_SECURITY:+"$ALLOW_SECURITY"} || SECURITY="NOT all on, for the reasons above"
 
 log ""
 log "Summary for $REPOSITORY:"
 log "  environments set up:${DONE:- none}"
 [ -z "$NOT_DONE" ] || log "  environments NOT set up, for the reasons above:$NOT_DONE"
 log "  main: $MAIN"
-[ -z "$NOT_DONE" ] && [ "$MAIN" = protected ] || exit 1
+log "  security features: $SECURITY"
+[ -z "$NOT_DONE" ] && [ "$MAIN" = protected ] && [ "${SECURITY#NOT}" = "$SECURITY" ] || exit 1

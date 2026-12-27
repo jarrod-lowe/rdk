@@ -145,6 +145,9 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err := set.Executable(repofs.Managed(path.Join(Dir, "protect.sh")), protectScript); err != nil {
 		return err
 	}
+	if err := set.Executable(repofs.Managed(path.Join(Dir, "security.sh")), securityScript); err != nil {
+		return err
+	}
 	for _, acct := range byAccount(spec.Environments) {
 		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.name, name)) }
 		if err := set.Bytes(file("account.yaml"), accountYAML); err != nil {

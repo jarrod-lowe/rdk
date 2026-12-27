@@ -51,6 +51,7 @@ func withPermissions(t *testing.T, statements ...string) Spec {
 // Without permissions nothing in AWS changes: the template and every other file
 // are what they were.
 func TestNoPermissionsChangeNothing(t *testing.T) {
+	t.Parallel()
 	got, err := RolesTemplate(perm.Policy{})
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestNoPermissionsChangeNothing(t *testing.T) {
 }
 
 func TestTheTemplateHasThePermissions(t *testing.T) {
+	t.Parallel()
 	spec := withPermissions(t, queueGrant, apiGrant, topicGrant)
 	text := file(t, render(t, spec), "workloads-dev/roles.yaml")
 	doc := parseYAML(t, text)
@@ -119,6 +121,7 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 // What the template says is what IAM gets: CloudFormation's Sub gives the policy
 // that Document does.
 func TestTheTemplatesPolicyIsTheDocument(t *testing.T) {
+	t.Parallel()
 	policy := policyOf(t, queueGrant, scheduleGrant, apiGrant, openGrant, topicGrant,
 		"  - Effect: Allow\n    Action: [\"ssm:*\"]\n    Resource: \"arn:${partition}:ssm:*:*:parameter/${project}/${environment}/*\"\n    Condition: { StringEquals: { \"aws:RequestTag/a\": [\"${aws:PrincipalTag/x}\", \"it's \\\"q\\\" # ${prefix}\"] } }\n")
 	text, err := RolesTemplate(policy)
@@ -217,6 +220,7 @@ func TestWhatPermissionsAllow(t *testing.T) {
 
 // The person who approves sees the whole of each statement, the widest first.
 func TestTheApprovalsText(t *testing.T) {
+	t.Parallel()
 	doc, err := permissionsJSON(policyOf(t, queueGrant, apiGrant, openGrant, topicGrant, "  - {Effect: Allow, Action: \"kms:*\", Resource: \"*\"}\n",
 		"  - {Effect: Allow, Action: [\"ssm:*\"], Resource: \"arn:aws:ssm:*:*:parameter/${prefix}-*\"}\n",
 		"  - {Effect: Allow, Action: \"ecs:RunTask\", Resource: \"arn:aws:ecs:${region}:${account}:task-definition/${prefix}-*\"}\n",
@@ -259,6 +263,7 @@ func TestTheApprovalsText(t *testing.T) {
 }
 
 func TestManyIDsTakeSeveralOutputs(t *testing.T) {
+	t.Parallel()
 	var ids []string
 	for i := range 40 {
 		ids = append(ids, "Dynamodb"+strings.Repeat(string(rune('a'+i%6)), 64))
@@ -275,6 +280,7 @@ func TestManyIDsTakeSeveralOutputs(t *testing.T) {
 }
 
 func TestALongStackNameWithPermissionsIsRefused(t *testing.T) {
+	t.Parallel()
 	spec := withPermissions(t, queueGrant)
 	spec.Environments = slices.Clone(spec.Environments)
 	spec.Environments[0].Stack = strings.Repeat("s", 91)
@@ -307,6 +313,7 @@ func TestCfnLintWithPermissions(t *testing.T) {
 }
 
 func TestTheReadmeHasThePermissions(t *testing.T) {
+	t.Parallel()
 	const plain = "What this repository's own Terraform may do"
 	if strings.Contains(file(t, render(t, sample()), "workloads-dev/README.md"), plain) {
 		t.Error("the section is there without permissions")

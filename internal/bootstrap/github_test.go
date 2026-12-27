@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,10 +112,15 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	if err := testfile.Write(script, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// protect_test.go tests protect.sh. This one only says how it was called.
-	stub := "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n"
-	if err := testfile.Write(filepath.Join(root, "rdk-managed", "bootstrap", "protect.sh"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
+	// protect_test.go tests protect.sh, and security_test.go security.sh. These only say
+	// how they were called.
+	for name, stub := range map[string]string{
+		"protect.sh":  "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n",
+		"security.sh": "echo \"security $*\" >>\"$CALLS\"\nexit ${SECURITY_EXIT:-0}\n",
+	} {
+		if err := testfile.Write(filepath.Join(root, "rdk-managed", "bootstrap", name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, d := range deployments {
 		p := filepath.Join(root, "rdk-managed", "deployments", filepath.FromSlash(d.rel)+".json")
@@ -130,6 +136,11 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	}
 	log := filepath.Join(t.TempDir(), "calls")
 	cmd := exec.Command("bash", script)
+	for _, kv := range env {
+		if args, ok := strings.CutPrefix(kv, "ARGS="); ok {
+			cmd.Args = append(cmd.Args, strings.Fields(args)...)
+		}
+	}
 	// Run from elsewhere: the repository is whatever gh says, not where the
 	// script is.
 	cmd.Dir = t.TempDir()
@@ -142,8 +153,8 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	if err := cmd.Run(); err != nil {
-		ee, isExit := err.(*exec.ExitError)
-		if !isExit {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
 			t.Fatal(err)
 		}
 		code = ee.ExitCode()
@@ -163,6 +174,7 @@ func lines(calls, prefix string) []string {
 }
 
 func TestGitHubScriptIsExecutableAndOnlyForEnvironments(t *testing.T) {
+	t.Parallel()
 	mem := render(t, ghSpec())
 	if _, ok := mem.Files()["rdk-managed/bootstrap/github.sh"]; !ok {
 		t.Fatal("no github.sh")
@@ -188,9 +200,10 @@ func TestGitHubFirstRunCreatesEnvironments(t *testing.T) {
 			t.Errorf("no PUT for %s in:\n%s", e, calls)
 		}
 	}
-	// main is protected last, and nobody has approved that yet.
-	if p := lines(calls, "protect "); len(p) != 1 || p[0] != "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks" || !strings.HasSuffix(calls, p[0]+"\n") {
-		t.Errorf("protect.sh was run as %q", p)
+	// main is protected last, and then the security features. Nobody has approved them yet.
+	if !strings.HasSuffix(calls, "\nprotect Acme-Org/acme .github/workflows/rdk.yml rdk-checks\nsecurity Acme-Org/acme\n") ||
+		len(lines(calls, "protect ")) != 1 || len(lines(calls, "security ")) != 1 {
+		t.Errorf("protect.sh and security.sh were not run as they should be:\n%s", calls)
 	}
 	// main is added to each environment's branch policies.
 	if posts := lines(calls, "gh api -X POST"); len(posts) != 3 {
@@ -291,8 +304,6 @@ func noWrites(t *testing.T, label, calls string) {
 		t.Errorf("%s: wrote something:\n%s", label, calls)
 	}
 }
-
-const deploymentFile = "rdk/deployments/github.com/Acme-Org/acme.yaml"
 
 // The deployment is the file for the repository gh reports, found by exact
 // name in the listing: another repository's file is not used, and nothing is
@@ -433,7 +444,10 @@ func TestGitHubRefusesAMalformedDeployment(t *testing.T) {
 		"a control character":          {mutate: func(d map[string]any) { d["state_prefix"] = "a\u202eb\nc" }, want: "has a control character in a string or key"},
 		"a control character in a key": {mutate: func(d map[string]any) { sub(d, "environments")["x\u0007y"] = 1 }, want: "has a control character in a string or key"},
 		"another repository inside":    {mutate: func(d map[string]any) { d["repository"] = "other/acme" }, want: "has a repository that is not the one its path names"},
-		"empty ids, as a deployment with none generates": {mutate: func(d map[string]any) { d["repository_id"] = ""; d["owner_id"] = "" }, want: "has a missing or malformed repository_id"},
+		"empty ids, as a deployment with none generates": {mutate: func(d map[string]any) {
+			d["repository_id"] = ""
+			d["owner_id"] = ""
+		}, want: "has a missing or malformed repository_id"},
 		"no repository id":            {mutate: func(d map[string]any) { delete(d, "repository_id") }, want: "has a missing or malformed repository_id"},
 		"a non-numeric owner id":      {mutate: func(d map[string]any) { d["owner_id"] = "41766555x" }, want: "has a missing or malformed owner_id"},
 		"a numeric repository id":     {mutate: func(d map[string]any) { d["repository_id"] = 1508062318 }, want: "has a missing or malformed repository_id"},
@@ -508,6 +522,7 @@ func TestGitHubReviewersComeFromTheDeployment(t *testing.T) {
 }
 
 func TestGitHubScriptHoldsNoDeploymentData(t *testing.T) {
+	t.Parallel()
 	body := string(render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"])
 	for _, data := range []string{"Acme-Org", "alice", "platform", "mallory", "1508062318", "41766555", "111111111111", "ap-southeast-2"} {
 		if strings.Contains(body, data) {
@@ -521,6 +536,7 @@ func TestGitHubScriptHoldsNoDeploymentData(t *testing.T) {
 // An environment whose type it does not know might need reviewers, so it is not set up
 // without them.
 func TestGitHubStopsAtATypeItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	spec := ghSpec()
 	spec.Environments = slices.Clone(spec.Environments)
 	for i, e := range spec.Environments {
@@ -576,26 +592,50 @@ func TestGitHubPlanLimitHints(t *testing.T) {
 func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
 	t.Parallel()
 	const limit = "GH_PUT_ERR_REVIEWERS=gh: Forbidden (HTTP 403)"
+	const (
+		on    = "  security features: on, except what the list above calls not available or not at work yet\n"
+		notOn = "  security features: NOT all on, for the reasons above\n"
+	)
 	for name, tt := range map[string]struct {
 		env  []string
 		code int
 		want string
 	}{
-		"all is well":       {nil, 0, "  environments set up: dev prod stage\n  main: protected\n"},
-		"main is not":       {[]string{"PROTECT_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: NOT protected, for the reason above\n"},
-		"reviewers are not": {[]string{limit}, 1, "  environments set up: dev\n  environments NOT set up, for the reasons above: prod stage\n  main: protected\n"},
-		"nothing is": {[]string{"GH_PUT_ERR=gh: Forbidden (HTTP 403)", "PROTECT_EXIT=1"}, 1,
-			"  environments set up: none\n  environments NOT set up, for the reasons above: dev prod stage\n  main: NOT protected, for the reason above\n"},
+		"all is well":       {nil, 0, "  environments set up: dev prod stage\n  main: protected\n" + on},
+		"main is not":       {[]string{"PROTECT_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: NOT protected, for the reason above\n" + on},
+		"security is not":   {[]string{"SECURITY_EXIT=1"}, 1, "  environments set up: dev prod stage\n  main: protected\n" + notOn},
+		"reviewers are not": {[]string{limit}, 1, "  environments set up: dev\n  environments NOT set up, for the reasons above: prod stage\n  main: protected\n" + on},
+		"nothing is": {[]string{"GH_PUT_ERR=gh: Forbidden (HTTP 403)", "PROTECT_EXIT=1", "SECURITY_EXIT=1"}, 1,
+			"  environments set up: none\n  environments NOT set up, for the reasons above: dev prod stage\n  main: NOT protected, for the reason above\n" + notOn},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, stderr, stdout, calls := runGitHub(t, ghSpec(), tt.env...)
 			if code != tt.code || !strings.HasSuffix(stdout, "Summary for Acme-Org/acme:\n"+tt.want) {
 				t.Errorf("exit %d, want %d and %q:\n%s\n%s", code, tt.code, tt.want, stdout, stderr)
 			}
-			if len(lines(calls, "protect ")) != 1 {
-				t.Errorf("protect.sh did not run:\n%s", calls)
+			if len(lines(calls, "protect ")) != 1 || len(lines(calls, "security ")) != 1 {
+				t.Errorf("protect.sh or security.sh did not run:\n%s", calls)
 			}
 		})
+	}
+}
+
+// Each approval is for what one script showed, so neither stands for the other.
+func TestGitHubPassesEachApprovalToItsScript(t *testing.T) {
+	t.Parallel()
+	const protect, security = "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks", "security Acme-Org/acme"
+	for args, want := range map[string]string{
+		"--allow-protection":                  protect + " --allow-protection\n" + security + "\n",
+		"--allow-security":                    protect + "\n" + security + " --allow-security\n",
+		"--allow-security --allow-protection": protect + " --allow-protection\n" + security + " --allow-security\n",
+	} {
+		if code, stderr, _, calls := runGitHub(t, ghSpec(), "ARGS="+args); code != 0 || !strings.HasSuffix(calls, "\n"+want) {
+			t.Errorf("%s: exit %d: %s\n%s", args, code, stderr, calls)
+		}
+	}
+	code, stderr, _, calls := runGitHub(t, ghSpec(), "ARGS=--allow-all")
+	if code != 1 || calls != "" || !strings.Contains(stderr, "usage: ./github.sh [--allow-protection] [--allow-security]") {
+		t.Errorf("exit %d: %s\n%s", code, stderr, calls)
 	}
 }
 
@@ -623,7 +663,7 @@ func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
 				env = append(env, "BEFORE_PATH="+bin)
 			}
 			code, stderr, _, calls := runGitHub(t, ghSpec(), env...)
-			if code != 1 || len(lines(calls, "protect ")) > 0 {
+			if code != 1 || len(lines(calls, "protect ")) > 0 || len(lines(calls, "security ")) > 0 {
 				t.Errorf("exit %d:\n%s", code, calls)
 			}
 			mustHave(t, stderr, tt.want, says)
@@ -690,7 +730,7 @@ func TestShellcheckGitHub(t *testing.T) {
 	if err := testfile.Write(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {
+	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "static/security.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {
 		t.Errorf("shellcheck: %v\n%s", err, out)
 	}
 }

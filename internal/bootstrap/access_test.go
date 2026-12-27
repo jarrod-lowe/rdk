@@ -104,6 +104,7 @@ func TestTheBoundaryHasTheAccess(t *testing.T) {
 // The boundary by the model that the other roles are tested with. The tests in AWS found
 // the same for these services.
 func TestWhatTheBoundaryAllowsWithAccess(t *testing.T) {
+	t.Parallel()
 	added, err := perm.Document(profile1(t, publish, model).Statements(), inDev.Fill)
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +134,7 @@ func TestWhatTheBoundaryAllowsWithAccess(t *testing.T) {
 
 // What rdk counts of its own is what the template has, with the longest names.
 func TestTheBoundarysOwnSize(t *testing.T) {
+	t.Parallel()
 	doc := at(t, rolesDoc(t), "Resources.Boundary.Properties.PolicyDocument")
 	b, err := json.Marshal(doc)
 	if err != nil {
@@ -166,6 +168,7 @@ func TestTheBoundarysOwnSize(t *testing.T) {
 }
 
 func TestTheApprovalsTextForAccess(t *testing.T) {
+	t.Parallel()
 	doc, err := permissionsJSON(withAccess(t, perm.Policy{}, publish, getAndPut, model, startAny))
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +245,7 @@ func TestTheReadmeHasTheAccess(t *testing.T) {
 
 // CloudFormation cuts only the name of the deploy role's own policy.
 func TestALongStackNameWithAccess(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	spec.Permissions = withAccess(t, perm.Policy{}, publish)
 	spec.Environments = slices.Clone(spec.Environments)
@@ -273,6 +277,7 @@ func TestCfnLintWithAccess(t *testing.T) {
 // How far an entry reaches is said for each: all that has the tags, one thing and only
 // with the tags, or one thing whoever's it is.
 func TestHowFarAnEntryReaches(t *testing.T) {
+	t.Parallel()
 	const reason = "    without_tags: \"The address is not a resource of ours\"\n"
 	const tags = "on anything with this project's and environment's tags"
 	for name, c := range map[string]struct {

@@ -129,7 +129,7 @@ A custom `slog.Handler` (~80 lines). Info prints the summary bare — `rdk versi
 and `Field` compose into the line, `Hint` follows it, `Cause` is appended once,
 and `Attrs` is dropped because the summary already carries it.
 
-```
+```text
 rdk apply: wrote 4 files to rdk-managed/
 warning: rdk/logs.yaml.disabled: ignored (.disabled); rdk generates nothing for it
 error: rdk/notes.txt: rdk cannot process this file

@@ -314,7 +314,7 @@ func TestDeliveredLatchesTheFirstFailure(t *testing.T) {
 		t.Fatal("Delivered after a failed write = nil, want the error")
 	}
 	l.Result(diag.Diagnostic{Code: diag.CodeVersion, Summary: "second"})
-	if got := l.Delivered(); got != first {
+	if got := l.Delivered(); got != first { //nolint:errorlint // it must be the same value, not a wrapped one
 		t.Errorf("Delivered = %v, want the first failure (%v) to survive a later successful write", got, first)
 	}
 }

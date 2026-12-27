@@ -61,6 +61,7 @@ Task order is dependency order. Task 2 depends on Task 1's `lockPathUsable` help
 **Why:** A dangling symlink at `.rdk/lock` makes the held lock silently stop excluding — `readLockFile` follows it, gets ENOENT, and reports "no lock". That is exactly the failure mode `flock` was rejected for (goal 4's whole argument), reached through a different door. At `.rdk/apply.lock` the same symlink makes the lock *unbreakable and invisible*: the exclusive create sees it (EEXIST, so applies block) but every reader says it is not there, so no id can ever be printed. A directory at either path is worse: today it exits 2, "an rdk bug. Report it", for a state the user can fix in one command.
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`
 - Modify: `internal/repofs/mem.go`
 - Modify: `internal/apply/apply.go`
@@ -392,6 +393,7 @@ The fix uses the pattern `seedNew` already uses (rule 7): write the whole record
 **What Task 1 already changed under this task's feet:** `acquireLock`'s signature is now `acquireLock(file, message string)` — the `kind` argument was dropped once `lockKindFor(file)` became the single authority for a lock's kind — and its pre-create guard is `lockPathUsable(file)`, not a `readLockFile` call. The listings below are written against that. Read the current `internal/repofs/store.go` rather than assuming; where this plan and the code disagree, the code is right and the disagreement is worth reporting.
 
 **Files:**
+
 - Create: `internal/repofs/seams.go`
 - Modify: `internal/repofs/store.go`
 - Modify: `internal/repofs/mem.go` (Step 5 — the ownership scoping Task 4 depends on)
@@ -852,6 +854,7 @@ rdk cannot make `--break-lock` safe without a heuristic it has ruled out. What i
 The re-read is not a fix for the race — it narrows it to the width of one rename — and the plan says so rather than claiming otherwise (see Task 6's doc correction, which exists because the last such claim was false).
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`
 - Modify: `internal/repofs/mem.go`
 - Modify: `internal/apply/apply.go`
@@ -1163,6 +1166,7 @@ design is enough."
 The fix uses the mechanism already there rather than a second one (rule 7): `HoldLock` acquires the transaction lock, creates the held lock under it, and releases. Two mutually-checking creates become one create inside a lock, and the interleaving has nowhere to happen. This depends on Task 2 having scoped ownership to the transaction lock — without that, the second acquisition overwrites `lockID` and the deferred release strands the transaction lock.
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`
 - Modify: `internal/repofs/mem.go`
 - Test: `internal/repofs/store_test.go`
@@ -1388,6 +1392,7 @@ would be describing rdk's plumbing back at the user."
 The fix is two-sided. `Flags().Changed` makes "given but empty" distinguishable, and an empty id is then rejected as a flag error — because compare-and-swap on an empty id is not compare-and-swap at all, and `BreakLock` must never become "remove whatever is there" (goal 3). That leaves the state the empty id was standing in for, and it needs a recovery that can actually be typed: a lock file whose id is unreadable is named by *path* in the diagnostic, so the instruction is "remove `.rdk/apply.lock`" rather than a command that cannot work. Task 1's `LockInfo.Path` is what makes that possible, and Task 2 makes the state itself vanishingly rare going forward — but a lock file written by an older binary, or truncated by a power loss, still has to have a way out.
 
 **Files:**
+
 - Modify: `cmd/apply.go`
 - Modify: `internal/repofs/store.go`
 - Modify: `internal/repofs/mem.go`
@@ -1652,13 +1657,13 @@ Add `diag.Str("lock_path", info.Path)` to the `Attrs` slice at the end of `Locke
 
 In `docs/errors.md`, extend the `apply-locked` row's Fix column with:
 
-```
+```text
 If the message says the lock file carries no readable id, no `--break-lock` can name it: check nothing is running and delete the path the message gives.
 ```
 
 and extend the `lock-mismatch` row's Meaning column with:
 
-```
+```text
 An empty id (`--break-lock=`, `--with-lock=`) is rejected as `invalid-flag` rather than treated as absent: it can name no lock, and a break that names nothing would remove whatever it found.
 ```
 
@@ -1700,6 +1705,7 @@ that cannot work."
 **Beyond the five, and cheap.** `ReleaseLock` treats a *read* failure as success: it returns nil, clears ownership, and leaves the file. Its `Remove`-error branch keeps ownership "so a retry can see it", but there is no retry — both callers discard the error, so an apply exits 0 with its lock still on disk and the next apply blocks on a lock nobody holds. That is goal 5 failing on a path with no signal involved at all, and it is a few lines to fix, so it goes in with the rest rather than into a list.
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`
 - Modify: `internal/apply/apply.go`
 - Modify: `internal/diag/codes.go`
@@ -1942,6 +1948,7 @@ the fact that the tree is correct — the same shape as ErrSweep."
 **Why:** Two claims in the spec are false, and one of them was the entire argument for the sufficiency of the previous P1 fix. Leaving them would mean the next person to reason about this starts from the same wrong premise. This task changes no code.
 
 **Files:**
+
 - Modify: `docs/superpowers/specs/2026-08-02-apply-lock-design.md`
 
 - [x] **Step 1: Correct the false "structurally cannot" claim**
@@ -1980,7 +1987,7 @@ rather than to the locked span.
 
 Replace the numbered sequence block with:
 
-```
+```text
 1. reject outside entries
 2. check and create .rdk/, write .rdk/.gitignore   ← must precede the lock; the dir must exist
 3. check .rdk/lock is absent (skipped if this run adopted it via UseLock)

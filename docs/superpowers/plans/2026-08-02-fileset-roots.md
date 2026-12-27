@@ -15,6 +15,7 @@
 ## File Structure
 
 **Modified:**
+
 - `internal/repofs/fileset.go` — `Path`, the two constructors, validation, `Bytes`/`JSON`
 - `internal/repofs/fileset_test.go` — validation cases
 - `internal/repofs/store.go` — `Materialize` re-checks, rejects outside entries
@@ -30,6 +31,7 @@ No new files.
 ## Task 1: `Path` and validation on add
 
 **Files:**
+
 - Modify: `internal/repofs/fileset.go`
 - Test: `internal/repofs/fileset_test.go`
 
@@ -198,6 +200,7 @@ Task 2 commits both together. Do not commit a broken tree.
 ## Task 2: Both stores enforce it
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`, `internal/repofs/mem.go`
 - Modify: `internal/generate/generate.go`, `internal/apply/apply.go`
 - Test: `internal/repofs/store_test.go`, `internal/repofs/mem_test.go`

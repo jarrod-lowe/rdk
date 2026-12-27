@@ -13,8 +13,6 @@ func statement(action, resource, more string) string {
 	return fmt.Sprintf("  - Effect: Allow\n    Action: %q\n    Resource: %q\n%s", action, resource, more)
 }
 
-const queueStatement = "  - Effect: Allow\n    Action: \"sqs:*\"\n    Resource: \"arn:aws:sqs:*:*:${prefix}-*\"\n"
-
 func TestPermissionsAreCheckedAgainstTheProject(t *testing.T) {
 	for name, tc := range map[string]struct{ statements, code, says string }{
 		"one partition in another": {statement("sqs:*", "arn:aws-cn:sqs:*:*:${prefix}-*", ""), diag.CodePermissionPartition, "is in the partition aws"},

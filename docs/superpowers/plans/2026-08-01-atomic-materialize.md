@@ -15,6 +15,7 @@
 ## File Structure
 
 **Modified:**
+
 - `internal/repofs/store.go` — the scratch constants, `ErrSweep`, and the rewritten `Materialize`
 - `internal/repofs/store_test.go` — the recovery test deleted; failure-state tests added
 - `internal/diag/codes.go` — two new codes
@@ -29,6 +30,7 @@ No new files.
 ## Task 1: The atomic swap
 
 **Files:**
+
 - Modify: `internal/repofs/store.go`
 - Test: `internal/repofs/store_test.go`
 
@@ -245,6 +247,7 @@ git commit -m "fix(repofs): displace the managed tree by rename, never by delete
 ## Task 2: Prove the failure states
 
 **Files:**
+
 - Test: `internal/repofs/store_test.go`
 
 The point of Task 1 is what happens when steps fail, and nothing yet exercises that. These tests force real filesystem failures.
@@ -350,6 +353,7 @@ git commit -m "test(repofs): pin what each materialize failure leaves on disk"
 ## Task 3: Report the failures as diagnostics
 
 **Files:**
+
 - Modify: `internal/diag/codes.go`, `docs/errors.md`
 - Modify: `internal/apply/apply.go`
 - Test: `internal/apply/apply_test.go`
@@ -464,7 +468,7 @@ Expected: PASS, both silent.
 
 Build the binary, apply once in a temp repo, make `rdk-managed/terraform` unwritable, apply again, and read what a user would see. Paste it into the report. Expected shape:
 
-```
+```text
 error: rdk apply: wrote 3 files to rdk-managed/, but could not remove the displaced copy: unlinkat ...: permission denied
   the generated tree is correct; clear .rdk/old, then re-run
 ```

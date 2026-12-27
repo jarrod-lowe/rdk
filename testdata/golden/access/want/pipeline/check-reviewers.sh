@@ -39,9 +39,11 @@ fix="run rdk-managed/bootstrap/github.sh before merging. If the repository is pr
 if ! response=$(gh api "repos/$repo/environments/$name" 2>&1); then
   case $response in
     *"HTTP 404"* | *"Not Found"*)
-      die "production environment $name does not exist in GitHub; $fix" ;;
+      die "production environment $name does not exist in GitHub; $fix"
+      ;;
     *)
-      die "could not read production environment $name from GitHub: $response" ;;
+      die "could not read production environment $name from GitHub: $response"
+      ;;
   esac
 fi
 rules=$(printf '%s' "$response" | jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')

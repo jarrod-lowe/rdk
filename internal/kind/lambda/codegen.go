@@ -60,8 +60,8 @@ type codeData struct {
 	Imports []string
 }
 
-// GoRequires lists the modules the generated code imports, at the versions the
-// runtime was tested with. It is buildtool/versions.go's list; a test keeps the
+// GoRequires lists the modules the generated code imports, directly or not, at the
+// versions the runtime was tested with. It is buildtool/versions.go's list; a test keeps the
 // two equal, since buildtool is copied into the user's repo and cannot import
 // this package. It implements kind.GoRequirer.
 func (Kind) GoRequires() []emit.GoRequire {
@@ -72,6 +72,7 @@ func (Kind) GoRequires() []emit.GoRequire {
 		{Path: "go.opentelemetry.io/contrib/propagators/aws", Version: "v1.48.0"},
 		{Path: "go.opentelemetry.io/otel", Version: "v1.48.0"},
 		{Path: "go.opentelemetry.io/otel/trace", Version: "v1.48.0"},
+		{Path: "golang.org/x/net", Version: "v0.64.0"},
 	}
 }
 

@@ -1,0 +1,316 @@
+package pipeline
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// These tests work out which jobs GitHub would run, from the workflow itself, for every
+// way that the jobs before them can end. GitHub's rules that matter here:
+//
+//   - a job whose `if` calls none of success, failure, always and cancelled runs only if
+//     every job it needs, directly or not, succeeded: one that was skipped stops it;
+//   - a job that calls one runs when the expression says so.
+
+// expr evaluates the part of GitHub's expression language that the workflow uses.
+type expr struct {
+	t      *testing.T
+	tokens []string
+	vars   map[string]string
+	funcs  map[string]bool
+}
+
+var exprToken = regexp.MustCompile(`'[^']*'|==|!=|&&|\|\||[!()]|[A-Za-z_][\w.-]*`)
+
+func evaluate(t *testing.T, text string, vars map[string]string, funcs map[string]bool) bool {
+	t.Helper()
+	if rest := strings.TrimSpace(exprToken.ReplaceAllString(text, "")); rest != "" {
+		t.Fatalf("cannot read %q in the expression %q", rest, text)
+	}
+	e := &expr{t: t, tokens: exprToken.FindAllString(text, -1), vars: vars, funcs: funcs}
+	got := e.or()
+	if len(e.tokens) != 0 {
+		t.Fatalf("%q is left of the expression %q", e.tokens, text)
+	}
+	return got == "true"
+}
+
+func (e *expr) peek() string {
+	if len(e.tokens) == 0 {
+		return ""
+	}
+	return e.tokens[0]
+}
+
+func (e *expr) next() string {
+	tok := e.peek()
+	if tok == "" {
+		e.t.Fatal("the expression ends too early")
+	}
+	e.tokens = e.tokens[1:]
+	return tok
+}
+
+func (e *expr) or() string {
+	got := e.and()
+	for e.peek() == "||" {
+		e.next()
+		right := e.and()
+		got = fmt.Sprint(got == "true" || right == "true")
+	}
+	return got
+}
+
+func (e *expr) and() string {
+	got := e.compare()
+	for e.peek() == "&&" {
+		e.next()
+		right := e.compare()
+		got = fmt.Sprint(got == "true" && right == "true")
+	}
+	return got
+}
+
+func (e *expr) compare() string {
+	got := e.unary()
+	switch e.peek() {
+	case "==":
+		e.next()
+		return fmt.Sprint(got == e.unary())
+	case "!=":
+		e.next()
+		return fmt.Sprint(got != e.unary())
+	}
+	return got
+}
+
+func (e *expr) unary() string {
+	switch tok := e.next(); {
+	case tok == "!":
+		return fmt.Sprint(e.unary() != "true")
+	case tok == "(":
+		got := e.or()
+		if e.next() != ")" {
+			e.t.Fatal("a bracket is not closed")
+		}
+		return got
+	case tok[0] == '\'':
+		return strings.Trim(tok, "'")
+	case e.peek() == "(":
+		e.next()
+		if e.next() != ")" {
+			e.t.Fatalf("%s has arguments", tok)
+		}
+		got, ok := e.funcs[tok]
+		if !ok {
+			e.t.Fatalf("the function %s is not known", tok)
+		}
+		return fmt.Sprint(got)
+	default:
+		got, ok := e.vars[tok]
+		if !ok {
+			e.t.Fatalf("the value %s is not known", tok)
+		}
+		return got
+	}
+}
+
+var statusFunction = regexp.MustCompile(`\b(success|failure|always|cancelled)\(\)`)
+
+type scenario struct {
+	event                     string
+	first, production, checks string            // setup's outputs
+	ends                      map[string]string // how a job ends if it runs; success if not here
+	actor, author             string            // someone, if not here
+	fork, runCancelled        bool
+}
+
+// play is the result of every job.
+func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
+	t.Helper()
+	results := map[string]string{}
+	head := "acme/app"
+	if s.fork {
+		head = "other/app"
+	}
+	person := func(name string) string {
+		if name == "" {
+			return "someone"
+		}
+		return name
+	}
+	var run func(name string) string
+	ancestors := func(name string) []string {
+		var out []string
+		var walk func(string)
+		walk = func(n string) {
+			for _, need := range needs(w.Jobs[n]) {
+				out = append(out, need)
+				walk(need)
+			}
+		}
+		walk(name)
+		return out
+	}
+	run = func(name string) string {
+		if r, ok := results[name]; ok {
+			return r
+		}
+		j := w.Jobs[name]
+		vars := map[string]string{
+			"github.event_name": s.event, "github.repository": "acme/app", "github.actor": person(s.actor),
+			"github.event.pull_request.head.repo.full_name": head, "github.event.pull_request.user.login": person(s.author),
+		}
+		for _, n := range needs(j) {
+			vars["needs."+n+".result"] = run(n)
+		}
+		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks}
+		for k, v := range outputs {
+			if _, ok := w.Jobs["setup"].Outputs[k]; !ok || run("setup") != "success" {
+				v = ""
+			}
+			if name != "setup" && slices.Contains(needs(j), "setup") {
+				vars["needs.setup.outputs."+k] = v
+			}
+		}
+		succeeded := true
+		for _, a := range ancestors(name) {
+			succeeded = succeeded && run(a) == "success"
+		}
+		funcs := map[string]bool{"always": true, "cancelled": s.runCancelled, "success": succeeded && !s.runCancelled}
+		runs := true
+		if j.If != "" {
+			runs = evaluate(t, j.If, vars, funcs)
+		}
+		if !statusFunction.MatchString(j.If) {
+			runs = runs && funcs["success"]
+		}
+		switch {
+		case !runs:
+			results[name] = "skipped"
+		case s.ends[name] != "":
+			results[name] = s.ends[name]
+		default:
+			results[name] = "success"
+		}
+		return results[name]
+	}
+	results["setup"] = "success"
+	if r := s.ends["setup"]; r != "" {
+		results["setup"] = r
+	}
+	for name := range w.Jobs {
+		run(name)
+	}
+	return results
+}
+
+func ran(result string) bool { return result != "skipped" }
+
+const oneCheck = `["go-test"]`
+
+func TestNothingIsDeployedUnlessEveryJobBeforePassed(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	ends := []string{"success", "failure", "cancelled", "skipped"}
+	deployed := 0
+	for _, setup := range ends[:3] {
+		for _, check := range ends[:3] {
+			for _, build := range ends[:3] {
+				for _, code := range ends { // a runner can lose a job, so any end is possible
+					for _, first := range []string{`["dev"]`, "[]"} {
+						for _, firstEnds := range ends[:3] {
+							s := scenario{event: "push", first: first, production: `["prod"]`, checks: oneCheck,
+								ends: map[string]string{"setup": setup, "check": check, "build": build, "code-checks": code, "apply": firstEnds}}
+							got := play(t, w, s)
+							passed := setup == "success" && check == "success" && build == "success" && code == "success"
+							if want := passed && first != "[]"; ran(got["apply"]) != want {
+								t.Errorf("%+v: apply is %s, want it to run: %v", s, got["apply"], want)
+							}
+							want := passed && (first == "[]" || firstEnds == "success")
+							if ran(got["apply-production"]) != want {
+								t.Errorf("%+v: apply-production is %s, want it to run: %v", s, got["apply-production"], want)
+							}
+							if want {
+								deployed++
+							}
+							if got["plan"] != "skipped" || got["rdk-checks"] != "skipped" {
+								t.Errorf("%+v: a push planned or made the check for pull requests: %v", s, got)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if deployed == 0 {
+		t.Error("nothing was ever deployed; the test proves nothing")
+	}
+}
+
+// With no checks the job is skipped, as an empty matrix is an error, and everything
+// that needs it still runs.
+func TestARepositoryWithNoChecksStillDeploys(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	got := play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: "[]"})
+	if got["code-checks"] != "skipped" || got["apply"] != "success" || got["apply-production"] != "success" {
+		t.Errorf("results = %v", got)
+	}
+	got = play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: "[]", ends: map[string]string{"build": "failure"}})
+	if ran(got["apply"]) || ran(got["apply-production"]) {
+		t.Errorf("a failed build was deployed: %v", got)
+	}
+}
+
+func TestACancelledRunDeploysNothing(t *testing.T) {
+	t.Parallel()
+	got := play(t, parseWorkflow(t), scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, runCancelled: true})
+	if ran(got["apply"]) || ran(got["apply-production"]) {
+		t.Errorf("results = %v", got)
+	}
+}
+
+// The plans are for people to read, and slow, so they start whatever the code checks do.
+func TestPlansDoNotWaitForTheCodeChecks(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	for _, end := range []string{"success", "failure", "cancelled"} {
+		got := play(t, w, scenario{event: "pull_request", checks: oneCheck, ends: map[string]string{"code-checks": end}})
+		if got["code-checks"] != end || got["plan"] != "success" || got["rdk-checks"] != "success" {
+			t.Errorf("code-checks ends with %s: %v", end, got)
+		}
+	}
+	if slices.Contains(needs(w.Jobs["plan"]), "code-checks") {
+		t.Error("plan needs the code checks")
+	}
+}
+
+// A fork's code is checked like any other: the job has no credentials to lose.
+func TestCodeChecksRunForForks(t *testing.T) {
+	t.Parallel()
+	got := play(t, parseWorkflow(t), scenario{event: "pull_request", checks: oneCheck, fork: true})
+	if got["code-checks"] != "success" || got["plan"] != "skipped" || got["rdk-checks"] != "success" {
+		t.Errorf("results = %v", got)
+	}
+}
+
+func TestTheExpressionReader(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"a.b-c": "x", "d": ""}
+	funcs := map[string]bool{"always": true, "cancelled": false}
+	for text, want := range map[string]bool{
+		"a.b-c == 'x'":                         true,
+		"a.b-c != 'x' || always()":             true,
+		"!cancelled() && d == ''":              true,
+		"(a.b-c == 'y' || d == '') && d != ''": false,
+		"a.b-c == 'x' || always() && d != ''":  true, // && binds tighter
+	} {
+		if got := evaluate(t, text, vars, funcs); got != want {
+			t.Errorf("%s = %v, want %v", text, got, want)
+		}
+	}
+}

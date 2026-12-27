@@ -47,7 +47,7 @@ func TestHandlerErrorReturnedUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, got := invoke(context.Background(), "x"); got != sentinel {
+	if _, got := invoke(context.Background(), "x"); got != sentinel { //nolint:errorlint // it must be the same value, not a wrapped one
 		t.Errorf("error = %v, want the very same error value", got)
 	}
 }

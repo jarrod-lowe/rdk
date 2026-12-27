@@ -169,7 +169,7 @@ to explain; write to one.
 The user-visible surface is exactly the pre-split one; only the storage
 underneath it changed:
 
-```
+```text
 rdk apply                        .rdk/lock must be absent; takes .rdk/apply.lock, releases on exit, defer and signal
 rdk apply --with-lock=<id>       .rdk/lock must match <id> now and again once .rdk/apply.lock is held, left untouched; takes .rdk/apply.lock, releases on exit
 rdk apply --break-lock=<id>      removes a stranded lock (either file, by id), warns whose it was, then applies
@@ -236,7 +236,7 @@ the same token either way. So the guarantee is visibility.
 because the text handler indents only a hint's first line, so the holder's
 details go in the summary:
 
-```
+```text
 error: another rdk apply is running (lock 9f3a1c4e7b2d8a05, pid 4127 on builder-3 since 2026-08-02T10:04:11Z)
   wait for it; if it is stranded use --break-lock=9f3a1c4e7b2d8a05
 ```
@@ -246,7 +246,7 @@ achieve. Without it the two bypasses are backwards in loudness: `--break-lock`
 warns, while `--with-lock` would proceed in silence — the more dangerous misuse
 being the quieter one.
 
-```
+```text
 warning: running under lock 9f3a1c4e7b2d8a05, held by pid 4127 on builder-3: agent refactoring the s3-bucket module
 rdk apply: wrote 6 files to rdk-managed/
 ```
@@ -278,7 +278,7 @@ the per-file manifest hash check for outside files — when that lands.
 
 ### Where the lock sits in the sequence
 
-```
+```text
 1. reject outside entries
 2. check and create .rdk/, write .rdk/.gitignore   ← must precede the lock; the dir must exist
 3. check .rdk/lock is absent (skipped if this run adopted it via UseLock)

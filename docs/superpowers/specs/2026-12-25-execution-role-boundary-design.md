@@ -332,7 +332,7 @@ change the roles' boundary.
   live test found that another version makes a different zip.
 - **A failed Terraform command** now gives an annotation for each error: its
   first line and the resource's address. The rest can quote values, so it stays
-  in the log (but a line of it that itself begins `Error: ` cannot be told from
+  in the log (but a line of it that itself begins `Error: ` cannot be told from <!-- rumdl-disable-line MD038 -->
   another error). The text is escaped, so it cannot be a workflow command. The log
   and the exit code do not change. A provider's first line can hold resource
   names and AWS's own message, as the log always has; AWS's request ids and

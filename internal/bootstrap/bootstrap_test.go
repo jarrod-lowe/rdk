@@ -71,6 +71,7 @@ func fsKeys(mem *repofs.Mem) func(func(string) bool) {
 }
 
 func TestNeedsAskForTheRolesAndTheStack(t *testing.T) {
+	t.Parallel()
 	env := naming.Environment{Name: "prod", Account: "222222222222", Region: "us-east-1"}
 	needs, err := Needs(env)
 	if err != nil {
@@ -101,6 +102,7 @@ func TestNeedsAskForTheRolesAndTheStack(t *testing.T) {
 }
 
 func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
+	t.Parallel()
 	mem := render(t, sample())
 	var got []string
 	for p := range mem.Files() {
@@ -111,7 +113,7 @@ func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
 	slices.Sort(got)
 	// Named by account name, with no parameter files: their content is in the
 	// deployment's JSON, and bootstrap.sh writes what it deploys with.
-	want := []string{"github.sh", "protect.sh"} // one per repository, not per account
+	want := []string{"github.sh", "protect.sh", "security.sh"} // one per repository, not per account
 	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
 		for _, f := range []string{"README.md", "account.yaml", "bootstrap.sh", "roles.yaml"} {
 			want = append(want, acct+"/"+f)
@@ -139,6 +141,7 @@ func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
 // Two account names that share a number get a directory each: the directory is
 // the name's, and what the number is belongs to the deployment.
 func TestAccountNamesSharingANumberGetOwnDirectories(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	spec.Environments[2].Account = "111111111111"
 	spec.Environments[2].Region = "ap-southeast-2"
@@ -149,6 +152,7 @@ func TestAccountNamesSharingANumberGetOwnDirectories(t *testing.T) {
 }
 
 func TestNoEnvironmentsWritesNothing(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	spec.Environments = nil
 	set := repofs.NewFileSet()
@@ -161,6 +165,7 @@ func TestNoEnvironmentsWritesNothing(t *testing.T) {
 }
 
 func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(*Spec){
 		"unknown profile": func(s *Spec) { s.Profile = "paranoid" },
 		"no role name":    func(s *Spec) { s.Environments[0].PlanRole = "" },
@@ -185,6 +190,7 @@ func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 // The files Add writes hold nothing of a deployment, so they are written for
 // a spec that has none; what a deployment's parameters need is checked apart.
 func TestAddWritesTheSameFilesWhateverTheDeploymentIs(t *testing.T) {
+	t.Parallel()
 	want := render(t, sample()).Files()
 	spec := sample()
 	spec.Repository, spec.RepositoryID, spec.RepositoryOwnerID, spec.StatePrefix = "", "", "", ""
@@ -200,6 +206,7 @@ func TestAddWritesTheSameFilesWhateverTheDeploymentIs(t *testing.T) {
 }
 
 func TestCheckDeploymentRefusesWhatCannotNameTheTrust(t *testing.T) {
+	t.Parallel()
 	if err := CheckDeployment(sample()); err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +225,7 @@ func TestCheckDeploymentRefusesWhatCannotNameTheTrust(t *testing.T) {
 }
 
 func TestOutputDoesNotDependOnEnvironmentOrder(t *testing.T) {
+	t.Parallel()
 	want := render(t, sample()).Files()
 	spec := sample()
 	slices.Reverse(spec.Environments)
@@ -246,6 +254,7 @@ var pinned = map[string]string{
 }
 
 func TestProfilesArePinned(t *testing.T) {
+	t.Parallel()
 	newest := map[string]profile{}
 	for _, p := range profiles {
 		newest[p.Name] = p
@@ -317,6 +326,7 @@ func at(t *testing.T, doc any, p string) any {
 }
 
 func TestAccountTemplate(t *testing.T) {
+	t.Parallel()
 	text := file(t, render(t, sample()), "workloads-dev/account.yaml")
 	doc := parseYAML(t, text)
 	b := func(p string) any { return at(t, doc, "Resources.StateBucket."+p) }
@@ -428,6 +438,7 @@ func actions(s map[string]any) []string {
 }
 
 func TestRolesTrust(t *testing.T) {
+	t.Parallel()
 	doc := rolesDoc(t)
 	for role, sub := range map[string]string{
 		"PlanRole":  "repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:pull_request",
@@ -463,6 +474,7 @@ func TestRolesTrust(t *testing.T) {
 
 // Plans run with -lock=false, so the plan role writes nothing, not even a lock.
 func TestPlanRoleCannotWrite(t *testing.T) {
+	t.Parallel()
 	const bucket = "arn:${AWS::Partition}:s3:::${StateBucket}"
 	sts := statements(t, rolesDoc(t), "PlanRole", "terraform-state")
 	if len(sts) != 2 {
@@ -483,6 +495,7 @@ func TestPlanRoleCannotWrite(t *testing.T) {
 // The parameters are values rdk writes, but a roles stack run by hand with
 // others must not be able to build a trust policy or a state path from them.
 func TestRolesParametersAreConstrained(t *testing.T) {
+	t.Parallel()
 	doc := rolesDoc(t)
 	for param, pattern := range map[string]string{
 		"Environment": `^[a-z]([a-z0-9-]{0,6}[a-z0-9])?$`,
@@ -495,6 +508,7 @@ func TestRolesParametersAreConstrained(t *testing.T) {
 }
 
 func TestRolesAreTaggedWithTheProject(t *testing.T) {
+	t.Parallel()
 	doc := rolesDoc(t)
 	for _, role := range []string{"PlanRole", "ApplyRole"} {
 		tags := at(t, doc, "Resources."+role+".Properties.Tags").([]any)
@@ -515,6 +529,7 @@ func TestRolesAreTaggedWithTheProject(t *testing.T) {
 // but the functions that give them still say what the roles template and the
 // account template are deployed with.
 func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	roles := parametersMap(rolesParameters(spec, spec.Environments[2]))
 	want := map[string]string{
@@ -551,6 +566,7 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 // not change without one. (The roles template's pin is in
 // roles_policy_test.go.)
 func TestAccountTemplateIsUnchanged(t *testing.T) {
+	t.Parallel()
 	prof, _ := latest("standard")
 	text, err := renderAccount(prof)
 	if err != nil {
@@ -562,6 +578,7 @@ func TestAccountTemplateIsUnchanged(t *testing.T) {
 }
 
 func TestScriptShape(t *testing.T) {
+	t.Parallel()
 	text := file(t, render(t, sample()), "workloads-dev/bootstrap.sh")
 	for _, want := range []string{
 		"#!/usr/bin/env bash\n", "set -euo pipefail", "ACCOUNT_NAME=workloads-dev", "PROJECT=acme",
@@ -605,6 +622,7 @@ func TestScriptShape(t *testing.T) {
 }
 
 func TestShellQuote(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"abc-1.2/x": "abc-1.2/x",
 		"":          "''",
@@ -619,6 +637,7 @@ func TestShellQuote(t *testing.T) {
 }
 
 func TestReadmeNamesWhatItCovers(t *testing.T) {
+	t.Parallel()
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"workloads-dev", "`dev`", "`stage`", "capitalisation", "renamed",
@@ -637,6 +656,7 @@ func TestReadmeNamesWhatItCovers(t *testing.T) {
 // The person who deploys the roles is told what they can do, and what the limits
 // do not stop.
 func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
+	t.Parallel()
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`", "do no more than the boundary allows",
@@ -662,6 +682,7 @@ func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
 // state prefix is a placeholder, read from the deployment's JSON, so the
 // committed README is the same for every copy of the repository.
 func TestReadmeHoldsNoDeploymentData(t *testing.T) {
+	t.Parallel()
 	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
 		text := file(t, render(t, sample()), acct+"/README.md")
 		for _, data := range []string{"111111111111", "222222222222", "ap-southeast-2", "us-east-1", "Acme-Org", "1508062318", "41766555", "rdk-terraform-state"} {
@@ -764,6 +785,7 @@ func tableRows(text, key string) []string {
 // a parameter that is deployment data says where it is read from instead of
 // showing a value, so the table cannot show a value the JSON does not hold.
 func TestReadmeTablesListEveryParameter(t *testing.T) {
+	t.Parallel()
 	spec := sample()
 	text := file(t, render(t, spec), "workloads-dev/README.md")
 	data := map[string]bool{"RepositoryId": true, "RepositoryName": true, "RepositoryOwner": true, "RepositoryOwnerId": true, "StateBucket": true, "StatePrefix": true}
@@ -792,6 +814,7 @@ func TestReadmeTablesListEveryParameter(t *testing.T) {
 }
 
 func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
+	t.Parallel()
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"## With the script", "## With the CloudFormation console", "## With the AWS CLI",
@@ -825,6 +848,7 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 // or a valid config generates an account stack that refuses its own
 // parameter file.
 func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
+	t.Parallel()
 	doc := parseYAML(t, file(t, render(t, sample()), "workloads-dev/account.yaml"))
 	pattern, ok := at(t, doc, "Parameters.StatePrefix.AllowedPattern").(string)
 	if !ok {
@@ -851,6 +875,7 @@ func TestStatePrefixPatternMatchesTheParser(t *testing.T) {
 // hand a template back byte for byte. The hash is of the template source, with
 // its placeholder where the hash goes.
 func TestRolesTemplateCarriesItsHash(t *testing.T) {
+	t.Parallel()
 	got := file(t, render(t, sample()), "workloads-dev/roles.yaml")
 	hash, err := RolesTemplateSHA256(perm.Policy{})
 	if err != nil {
@@ -874,6 +899,7 @@ func TestRolesTemplateCarriesItsHash(t *testing.T) {
 }
 
 func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
+	t.Parallel()
 	was := hashOf(rolesTemplate)
 	changed := append(slices.Clone(rolesTemplate), []byte("# changed\n")...)
 	if hashOf(changed) == was {
@@ -885,6 +911,7 @@ func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
 }
 
 func TestProfileTag(t *testing.T) {
+	t.Parallel()
 	if tag, ok := ProfileTag("standard"); !ok || tag != "standard@1" {
 		t.Errorf("ProfileTag(standard) = %q, %v", tag, ok)
 	}
@@ -897,6 +924,7 @@ func TestProfileTag(t *testing.T) {
 // would let a recycled name be trusted. Every parameter the subject uses must
 // exist and be digits-only where it is an id, or the subject could be bent.
 func TestRolesTrustOnlyTheImmutableSubject(t *testing.T) {
+	t.Parallel()
 	doc := rolesDoc(t)
 	params := at(t, doc, "Parameters").(map[string]any)
 	for _, name := range []string{"RepositoryOwnerId", "RepositoryId"} {
@@ -939,6 +967,7 @@ func TestRolesTrustOnlyTheImmutableSubject(t *testing.T) {
 // The script accepts only the parameters its templates take, so its list is
 // the templates' own.
 func TestTemplatesTakeTheParametersTheScriptAllows(t *testing.T) {
+	t.Parallel()
 	names := func(file string) []string {
 		b, err := os.ReadFile(file)
 		if err != nil {

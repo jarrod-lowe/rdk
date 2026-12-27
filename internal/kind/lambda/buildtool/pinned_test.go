@@ -26,9 +26,7 @@ func TestPinnedVersionsMatchRdksGoMod(t *testing.T) {
 	}
 	have := map[string]string{}
 	for _, r := range f.Require {
-		if !r.Indirect {
-			have[r.Mod.Path] = r.Mod.Version
-		}
+		have[r.Mod.Path] = r.Mod.Version
 	}
 	for _, p := range pinned {
 		if have[p.Path] != p.Version {
