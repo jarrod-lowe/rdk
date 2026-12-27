@@ -1,0 +1,11 @@
+# rumdl's settings for rdk's own Markdown. A project of rdk's has others: see
+# internal/pipeline/static/scripts/checks/markdown.sh. The first two rules are off there too.
+[global]
+disable = [
+  "MD013", # the length of lines
+  "MD076", # empty lines between the items of a list
+]
+
+[per-file-ignores]
+# These are the text of a release on GitHub, which has a title of its own.
+"docs/releases/v*.md" = ["MD041"]

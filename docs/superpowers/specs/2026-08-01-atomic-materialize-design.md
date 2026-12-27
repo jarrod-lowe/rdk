@@ -53,7 +53,7 @@ One non-atomic destructive step, whose partial failure reads as success.
 
 ### Scratch lives in one rdk-owned, self-ignoring directory
 
-```
+```text
 .rdk/               # rdk-owned scratch
   .gitignore        # contains "*"
   new/              # the tree being built
@@ -82,7 +82,7 @@ write, never diff (rule 13) — so a deleted or edited one is restored.
 
 ### The sequence
 
-```
+```text
 0. MkdirAll(.rdk) + write .rdk/.gitignore ("*")
 1. RemoveAll(.rdk/new)                mandatory: the name must be free
 2. RemoveAll(.rdk/old)                only when the managed dir exists — see below
@@ -176,7 +176,7 @@ message." The precedent for environmental failures is `read-defs-dir`,
 **The message leads with the success.** This is the only failure in the sequence
 that happens after the tree is correct, so the wording carries real weight:
 
-```
+```text
 error: rdk apply: wrote 3 files to rdk-managed/, but could not remove .rdk/old: permission denied
   the generated tree is correct; clear .rdk/old, then re-run
 ```

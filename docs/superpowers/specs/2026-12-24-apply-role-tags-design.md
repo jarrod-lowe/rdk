@@ -332,7 +332,7 @@ actions*. Its backlog entry stays, less the part about `AdministratorAccess`.
 
 ## Tests
 
-**Unit**
+**Unit.**
 
 - bootstrap: the apply role has no `AdministratorAccess`; the policies are
   evaluated, as IAM's rules say, for every call the modules make and for each

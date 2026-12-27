@@ -1747,7 +1747,6 @@ name, the script takes it for a function or a bucket of rdk's. The same test is 
 definition of another kind. A custom module with only an `aws_lambda_function.this` and
 an `aws_cloudwatch_log_group.this` looks the same, and is not named.
 
-
 The pipeline reads the plan's list of changes for that comment already, and warns of a bucket today. To move the
 data first, make the new resource beside the old, move over, and remove the old in a later merge. `prevent_destroy`
 in the module stops the plan.
@@ -2874,7 +2873,7 @@ roles' statements with the stop in `bootstrap.sh`, every stack checked first, an
 
 - **DD-5:** settles its open points on inputs and outputs, and on providers. A raw
   definition takes part in connections as a consumer and as a target.
-- **DD-6:** an offer can come from a definition, not only from a kind. The Lambda gets an offer.  "Consumer" now
+- **DD-6:** an offer can come from a definition, not only from a kind. The Lambda gets an offer. "Consumer" now
   means the definition that holds the permission, so a trigger is declared by its source. DD-6 and the connections
   spec had expected the function to declare a bucket's notification (decision 6).
 - **DD-12 and philosophy rule 9:** definitions hold no `${...}`, with one exception, the IAM

@@ -14,9 +14,10 @@
 
 ---
 
-### Task 1: Create the `kind` registry, interfaces, and the `config` kind
+## Task 1: Create the `kind` registry, interfaces, and the `config` kind
 
 **Files:**
+
 - Create: `internal/kind/kind.go`
 - Create: `internal/kind/register.go`
 - Create: `internal/kind/config/config.go`
@@ -207,9 +208,10 @@ git commit -m "feat(kind): registry + interfaces + config kind"
 
 ---
 
-### Task 2: Add the `s3-bucket` resource kind (move its HCL into the package)
+## Task 2: Add the `s3-bucket` resource kind (move its HCL into the package)
 
 **Files:**
+
 - Create: `internal/kind/s3bucket/module/main.tf` (copy of `internal/generate/modules/s3-bucket/main.tf`)
 - Create: `internal/kind/s3bucket/module/outputs.tf` (copy)
 - Create: `internal/kind/s3bucket/module/variables.tf` (copy)
@@ -433,9 +435,10 @@ git commit -m "feat(kind): s3-bucket resource kind with embedded module"
 
 ---
 
-### Task 3: Point `parse` at the kind registry
+## Task 3: Point `parse` at the kind registry
 
 **Files:**
+
 - Modify: `internal/parse/parse.go:72` (and the import block)
 
 - [ ] **Step 1: Run the existing parse tests (baseline green)**
@@ -509,9 +512,10 @@ git commit -m "refactor(parse): validate via kind.Lookup instead of schema.Looku
 
 ---
 
-### Task 4: Dispatch `generate` through the registry; delete the old module dir
+## Task 4: Dispatch `generate` through the registry; delete the old module dir
 
 **Files:**
+
 - Modify: `internal/generate/generate.go`
 - Modify: `internal/generate/tfjson.go`
 - Modify: `internal/generate/generate_test.go`
@@ -702,9 +706,10 @@ git commit -m "refactor(generate): dispatch via kind.Resource; drop modules embe
 
 ---
 
-### Task 5: Slim `schema` to types-only
+## Task 5: Slim `schema` to types-only
 
 **Files:**
+
 - Modify: `internal/schema/schema.go` (remove `registry` + `Lookup`)
 - Modify: `internal/schema/schema_test.go` (drop registry tests; keep a `Field` helper test)
 
@@ -805,7 +810,7 @@ git commit -m "refactor(schema): slim to types-only; registry now lives in kind"
 
 ---
 
-### Task 6: Final verification
+## Task 6: Final verification
 
 **Files:** none (verification only)
 
