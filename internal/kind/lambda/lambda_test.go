@@ -1,6 +1,7 @@
 package lambda
 
 import (
+	"fmt"
 	"io/fs"
 	"reflect"
 	"sort"
@@ -25,13 +26,14 @@ func TestSchemaFields(t *testing.T) {
 	}
 	ip := func(n int) *int { return &n }
 	cases := map[string]want{
-		"name":            {schema.IdentifierType, true, nil, nil},
-		"description":     {schema.StringType, true, nil, nil},
-		"input":           {schema.TypeRefType, true, nil, nil},
-		"output":          {schema.TypeRefType, true, nil, nil},
-		"size":            {schema.IdentifierType, false, nil, nil},
-		"memory_mb":       {schema.IntType, false, ip(128), ip(10240)},
-		"timeout_seconds": {schema.IntType, false, ip(1), ip(900)},
+		"name":               {schema.IdentifierType, true, nil, nil},
+		"description":        {schema.StringType, true, nil, nil},
+		"input":              {schema.TypeRefType, true, nil, nil},
+		"output":             {schema.TypeRefType, true, nil, nil},
+		"size":               {schema.IdentifierType, false, nil, nil},
+		"memory_mb":          {schema.IntType, false, ip(128), ip(10240)},
+		"timeout_seconds":    {schema.IntType, false, ip(1), ip(900)},
+		"log_retention_days": {schema.IntType, false, nil, nil},
 	}
 	if len(s.Fields) != len(cases) {
 		t.Errorf("schema has %d fields, want %d", len(s.Fields), len(cases))
@@ -130,6 +132,18 @@ func TestModuleCallAppliesDefaults(t *testing.T) {
 	got["description"] = "mutated"
 	if attrs["description"] != "Makes thumbnails" {
 		t.Error("ModuleCall aliased attrs")
+	}
+}
+
+// With nothing said, the module's own default holds, and main.tf.json has no value.
+func TestLogRetentionDefaultIsTheModules(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`variable "log_retention_days" { type = number default = %d `, defaultLogRetentionDays)
+	if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), want) {
+		t.Errorf("variables.tf has no %s", want)
 	}
 }
 

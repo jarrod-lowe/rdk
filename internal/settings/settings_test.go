@@ -33,6 +33,62 @@ func sizes(file string, bySize map[string]values) parse.Definition {
 		Attrs: map[string]any{"sizes": map[string]any{"lambda": byName}}}
 }
 
+// defaults is a policy with defaults for lambda.
+func defaults(file string, bySetting map[string]values) parse.Definition {
+	m := map[string]any{}
+	for name, v := range bySetting {
+		m[name] = v
+	}
+	return parse.Definition{Kind: "policy", Name: strings.TrimSuffix(file, ".yaml"), File: file,
+		Attrs: map[string]any{"defaults": map[string]any{"lambda": m}}}
+}
+
+// The first that says something: the definition or its size, a policy's default for the
+// type, its `default`, and rdk's own.
+func TestDefaults(t *testing.T) {
+	envs := []parse.Definition{env("dev", "dev"), env("stage", "stage"), env("prod-eu", "prod")}
+	logs := func(v values) map[string]values { return map[string]values{"log_retention_days": v} }
+	type in = map[string]Value
+	for name, tt := range map[string]struct {
+		envs     []parse.Definition
+		attrs    map[string]any
+		policies []parse.Definition
+		want     map[string]in // by setting
+		same     any           // of the first
+	}{
+		"by type, and default for the rest": {envs, nil, []parse.Definition{defaults("house.yaml", logs(values{"default": 7, "prod": 365}))},
+			map[string]in{"log_retention_days": {"dev": {7, Source{File: "house.yaml", Key: "default"}}, "stage": {7, Source{File: "house.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "house.yaml", Key: "prod"}}}}, nil},
+		"rdk's own for a type that is not listed": {envs, nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))},
+			map[string]in{"log_retention_days": {"dev": {30, Source{}}, "stage": {30, Source{}}, "prod-eu": {365, Source{File: "house.yaml", Key: "prod"}}}}, nil},
+		"from two policies": {envs, nil, []parse.Definition{defaults("a.yaml", logs(values{"default": 7})), defaults("b.yaml", logs(values{"prod": 365}))},
+			map[string]in{"log_retention_days": {"dev": {7, Source{File: "a.yaml", Key: "default"}}, "stage": {7, Source{File: "a.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "b.yaml", Key: "prod"}}}}, nil},
+		"the definition's own value is first": {envs, map[string]any{"log_retention_days": 14}, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{}, nil},
+		"a size is first": {envs, map[string]any{"size": "large"}, []parse.Definition{defaults("house.yaml", map[string]values{"memory_mb": {"default": 256}}), sizes("sizes.yaml", map[string]values{"large": {"default": 384}})},
+			map[string]in{"memory_mb": {"dev": {384, Source{"sizes.yaml", "large", "default"}}, "stage": {384, Source{"sizes.yaml", "large", "default"}}, "prod-eu": {384, Source{"sizes.yaml", "large", "default"}}}}, 384},
+		"only for a type that no environment has": {envs[:1], nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))}, map[string]in{}, nil},
+		"no environment, one value":               {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{"log_retention_days": {}}, 7},
+		"no environment, and rdk's own for some":  {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))}, map[string]in{"log_retention_days": {}}, nil},
+		"no environment, and a value for each":    {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"dev": 7, "stage": 7, "prod": 7}))}, map[string]in{"log_retention_days": {}}, 7},
+	} {
+		t.Run(name, func(t *testing.T) {
+			table, ds := Resolve(append(append(slices.Clone(tt.envs), tt.policies...), function("f", tt.attrs)))
+			if len(ds) > 0 {
+				t.Fatalf("%+v", ds)
+			}
+			got := map[string]in{}
+			for _, s := range table.Of("f") {
+				got[s.Name] = s.In
+				if s.Same != tt.same {
+					t.Errorf("%s: same everywhere: %v, want %v", s.Name, s.Same, tt.same)
+				}
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
 func TestResolve(t *testing.T) {
 	large := function("f", map[string]any{"size": "large"})
 	for name, tt := range map[string]struct {
@@ -114,8 +170,13 @@ func TestMessages(t *testing.T) {
 			diag.CodeSizeIncomplete, "sizes.yaml", `"sizes.lambda.large.memory_mb" has no value for the type dev, which the environment dev has`,
 			"add dev, or add default for every type that is not listed"},
 		"the name of an environment": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"default": 384, "prod-eu": 512}})},
-			diag.CodeSizeTypeUnknown, "sizes.yaml", `"sizes.lambda.large.memory_mb" has the key "prod-eu", which is not a type of environment`,
+			diag.CodePolicyTypeUnknown, "sizes.yaml", `"sizes.lambda.large.memory_mb" has the key "prod-eu", which is not a type of environment`,
 			"the keys are dev, stage, prod and default. The environment prod-eu has the type prod"},
+		"the name of an environment, in a default": {[]parse.Definition{defaults("house.yaml", map[string]values{"log_retention_days": {"prod-eu": 365}})},
+			diag.CodePolicyTypeUnknown, "house.yaml", `"defaults.lambda.log_retention_days" has the key "prod-eu", which is not a type of environment`,
+			"the keys are dev, stage, prod and default. The environment prod-eu has the type prod"},
+		"one default, twice": {[]parse.Definition{defaults("house.yaml", map[string]values{"log_retention_days": {"default": 7, "prod": 365}}), defaults("more.yaml", map[string]values{"log_retention_days": {"prod": 731}})},
+			diag.CodeDefaultDuplicate, "more.yaml", `"defaults.lambda.log_retention_days.prod" is also given in house.yaml`, "keep one of the two"},
 		"twice": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"default": 384}}), sizes("more.yaml", map[string]values{"large": {"default": 512}})},
 			diag.CodeSizeDuplicate, "sizes.yaml", `the size "large" for lambda is also defined in more.yaml`, "keep one of the two"},
 	} {
@@ -168,6 +229,40 @@ func TestKindsWithSizes(t *testing.T) {
 		for _, s := range sized {
 			if _, ok := inputs[s]; !ok {
 				t.Errorf("%s: its module has no input %q", k.Name(), s)
+			}
+			if f, _ := k.Schema().Field(s); f.RdkDefault == nil {
+				t.Errorf("%s: %s has no RdkDefault, which the README names", k.Name(), s)
+			}
+		}
+	}
+}
+
+// What a policy gives goes to the module as it is, so the module's input must have the
+// setting's name, and take the value of a definition as it is. RdkDefault must be what
+// the module gets with nothing said, unless it is left to the module.
+func TestKindsWithDefaults(t *testing.T) {
+	for _, k := range kind.All() {
+		for _, f := range k.Schema().Fields {
+			if f.RdkDefault == nil {
+				continue
+			}
+			m, ok := k.(kind.Module)
+			if !ok {
+				t.Fatalf("%s has a default for %s and no module", k.Name(), f.Name)
+			}
+			given, err := m.ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: 12345})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if given[f.Name] != 12345 {
+				t.Errorf("%s: %s: the module gets %v, want the definition's 12345", k.Name(), f.Name, given[f.Name])
+			}
+			left, err := m.ModuleCall(map[string]any{"name": "x", "description": "x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v, ok := left[f.Name]; ok && v != f.RdkDefault {
+				t.Errorf("%s: %s: rdk's own default is %v and the module gets %v", k.Name(), f.Name, f.RdkDefault, v)
 			}
 		}
 	}

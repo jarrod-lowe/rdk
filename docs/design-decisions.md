@@ -311,13 +311,14 @@ lowest → highest precedence:
    env-type; wins over everything. A conflicting explicit value is a **surfaced
    error**, never a silent override.
 
-**What is built (2026-12-27, DD-29)** is less, and in places different:
+**What is built (2026-12-27, DD-29 and DD-30)** is less, and in places different:
 
 - The order of layers stays, without pins, and without mandates for now. A size counts as what the definition says
   (layer 4), and not as a policy's default.
 - `size` and `memory_mb` together are refused, so no order is needed between them.
 - `--trace` will not be needed: `rdk explain`, which is not built yet, is to say what lost as well.
-- Two policies that define the same size are an error, which settles the conflict within a layer for sizes.
+- Two policies that define the same size, or give the same default for the same type, are an error. That settles the
+  conflict within a layer.
 - The example of a mandate, tracing, does not fit rdk today, as tracing is always on.
 
 **Decision — provenance is a first-class output.** The resolver is a function
@@ -1820,6 +1821,22 @@ means in each type of environment. The definition still says nothing about envir
 
 ---
 
+## DD-30 — Defaults, in policies
+
+**Decision (the user's, 2026-12-27).** A policy's `defaults` say what a function gets for `memory_mb`, `timeout_seconds` or
+`log_retention_days` when its definition says nothing. `log_retention_days` is new. The design is the same as DD-29's.
+
+- **The first that says something holds:** the definition (its own number, or its size), then a policy's default, then rdk's
+  own. A kind marks these settings in its schema with rdk's own value (`RdkDefault`).
+- **A type with no value gets rdk's own default.** A size is refused there, and this is not, as nobody asked for anything.
+- **Two policies can each give a default for one setting, but not for the same type**, nor both for `default`.
+- **Only the numbers of days that CloudWatch Logs accepts** are allowed, so that `rdk apply` refuses the rest and not the
+  deployment. There is no value for "for ever".
+- **With nothing said, the 30 days are the module's own default** and not in `main.tf.json`, which is then the same as before.
+- **`account_local` of a bucket cannot have a default.** It is true already, and changing it replaces the bucket.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1852,6 +1869,6 @@ means in each type of environment. The definition still says nothing about envir
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
-| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; residual: `defaults` and `rdk explain` |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; residual: `rdk explain` |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

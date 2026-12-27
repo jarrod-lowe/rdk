@@ -330,6 +330,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if len(f.Choices) > 0 && f.Type != schema.StringType && f.Type != schema.IdentifierType && f.Type != schema.TypeRefType {
 			bad("has Choices but type %q does not use them", f.Type)
 		}
+		if len(f.IntChoices) > 0 && f.Type != schema.IntType {
+			bad("has IntChoices but type %q does not use them", f.Type)
+		}
 		if f.Pattern != "" {
 			if _, err := regexp.Compile(f.Pattern); err != nil {
 				bad("pattern does not compile: %v", err)

@@ -38,6 +38,12 @@ variable "timeout_seconds" {
   description = "Longest a single invocation may run, in seconds."
 }
 
+variable "log_retention_days" {
+  type        = number
+  default     = 30
+  description = "How many days the function's logs are kept."
+}
+
 variable "zip_path" {
   type        = string
   description = "Path to the zip holding the compiled bootstrap binary; written by the build step before terraform runs."

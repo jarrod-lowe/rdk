@@ -20,9 +20,10 @@ const sizesOverride = `{
 
 // How a function gets its memory can change with nothing to do in AWS: from a number to
 // a size, and from one value everywhere to one by type of environment. Only an
-// environment whose number changes has a change, and nothing is replaced. This applies
+// environment whose number changes has a change, and nothing is replaced. The same holds
+// for how long logs are kept, which was 30 days before there was a setting. This applies
 // what rdk generates, with the variables files that it generates.
-func TestAFunctionThatMovesToASizeHasNothingToChange(t *testing.T) {
+func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 	t.Parallel()
 	tf := terraformBinary(t)
 	registry := "registry.terraform.io/hashicorp/aws"
@@ -32,14 +33,21 @@ func TestAFunctionThatMovesToASizeHasNothingToChange(t *testing.T) {
 	const (
 		function = "kind: lambda\nname: thumbnailer\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
 		policy   = "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: %s }\n"
+		house    = "kind: policy\nname: house\ndescription: d\ndefaults:\n  lambda:\n    log_retention_days: %s\n"
 	)
 	steps := []struct {
-		name, setting, size string
-		memory              map[string]float64 // by environment
+		name, setting, size, logs string
+		memory                    map[string]float64 // by environment
+		// If given, the only change that the plan may have, by environment. It is not
+		// applied, as there is no server for logs.
+		plan map[string]string
 	}{
-		{"a number", "memory_mb: 384\n", "", map[string]float64{"dev": 384, "prod": 384}},
-		{"a size, the same everywhere", "size: large\n", "{ default: 384 }", map[string]float64{"dev": 384, "prod": 384}},
-		{"a size by type", "size: large\n", "{ default: 384, prod: 512 }", map[string]float64{"dev": 384, "prod": 512}},
+		{"a number", "memory_mb: 384\n", "", "", map[string]float64{"dev": 384, "prod": 384}, nil},
+		{"a size, the same everywhere", "size: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil},
+		{"a size by type", "size: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil},
+		{"a default that is rdk's own", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil},
+		{"a default by type", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
+			map[string]string{"dev": "retention_in_days = 30 -> 7", "prod": "retention_in_days = 30 -> 365"}},
 	}
 	for _, env := range []string{"dev", "prod"} {
 		t.Run(env, func(t *testing.T) {
@@ -73,6 +81,9 @@ func TestAFunctionThatMovesToASizeHasNothingToChange(t *testing.T) {
 				if s.size != "" {
 					writeFiles(t, work, map[string]string{"rdk/sizes.yaml": strings.Replace(policy, "%s", s.size, 1)})
 				}
+				if s.logs != "" {
+					writeFiles(t, work, map[string]string{"rdk/house.yaml": strings.Replace(house, "%s", s.logs, 1)})
+				}
 				if _, err := apply.Run(store, "v999.0.0"); err != nil { // writes the whole directory again
 					t.Fatalf("%s: %v", s.name, err)
 				}
@@ -83,6 +94,17 @@ func TestAFunctionThatMovesToASizeHasNothingToChange(t *testing.T) {
 
 				args := []string{"-input=false", "-no-color", "-refresh=false",
 					"-var-file=environments/" + env + ".tfvars.json", "-var-file=" + filepath.Join(work, "deployment.json")}
+				if s.plan != nil {
+					out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"plan"}, args...)...))
+					if err != nil {
+						t.Fatalf("%s: %v\n%s", s.name, err, out)
+					}
+					out = strings.Join(strings.Fields(out), " ")
+					if !strings.Contains(out, s.plan[env]) || !strings.Contains(out, "0 to add, 1 to change, 0 to destroy") {
+						t.Errorf("%s: want only %s\n%s", s.name, s.plan[env], out)
+					}
+					break // the last step
+				}
 				want := s.memory[env]
 				if before == want { // -detailed-exitcode: any change is a failure
 					runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...)

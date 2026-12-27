@@ -29,17 +29,44 @@ func TestOnlySizedSettingsCanBeInASize(t *testing.T) {
 	}
 }
 
+func TestOnlySettingsWithAnRdkDefaultCanHaveADefault(t *testing.T) {
+	k := New(
+		schema.Kind{Name: "bucket", Fields: []schema.Field{{Name: "local", Type: schema.BoolType, Default: true}}},
+		schema.Kind{Name: "function", Fields: []schema.Field{
+			{Name: "handler", Type: schema.StringType},
+			{Name: "logs", Type: schema.IntType, RdkDefault: 30, IntChoices: []int{7, 30}, Example: "30"},
+		}},
+	)
+	defaults, _ := k.Schema().Field("defaults")
+	if len(defaults.Fields) != 1 || defaults.Fields[0].Name != "function" {
+		t.Fatalf("the kinds with defaults are %+v", defaults.Fields)
+	}
+	settings := defaults.Fields[0].Fields
+	if len(settings) != 1 || settings[0].Name != "logs" || settings[0].Required {
+		t.Fatalf("the settings with defaults are %+v", settings)
+	}
+	if value := settings[0].Item; value.Type != schema.IntType || len(value.IntChoices) != 2 {
+		t.Errorf("a value does not have the setting's own rules: %+v", value)
+	}
+}
+
 func TestAPolicyThatSaysNothingIsRefused(t *testing.T) {
 	for name, attrs := range map[string]map[string]any{
 		"no sizes": {},
 		"no kind":  {"sizes": map[string]any{}},
 		"no size":  {"sizes": map[string]any{"lambda": map[string]any{}}},
+		"no value": {"defaults": map[string]any{"lambda": map[string]any{"memory_mb": map[string]any{}}}},
 	} {
 		if fe := validate(attrs); fe == nil || fe.Code != diag.CodeMissingField || fe.Field != "sizes" {
 			t.Errorf("%s: %+v", name, fe)
 		}
 	}
-	if fe := validate(map[string]any{"sizes": map[string]any{"lambda": map[string]any{"large": map[string]any{}}}}); fe != nil {
-		t.Errorf("%+v", fe)
+	for name, attrs := range map[string]map[string]any{
+		"only sizes":    {"sizes": map[string]any{"lambda": map[string]any{"large": map[string]any{}}}},
+		"only defaults": {"defaults": map[string]any{"lambda": map[string]any{"memory_mb": map[string]any{"prod": 256}}}},
+	} {
+		if fe := validate(attrs); fe != nil {
+			t.Errorf("%s: %+v", name, fe)
+		}
 	}
 }

@@ -27,7 +27,13 @@ var moduleFS embed.FS
 const (
 	defaultMemoryMB       = 128
 	defaultTimeoutSeconds = 10
+	// defaultLogRetentionDays is also the default in the module's variables.tf. A test
+	// compares the two.
+	defaultLogRetentionDays = 30
 )
+
+// logRetentionDays is every value that CloudWatch Logs accepts.
+var logRetentionDays = []int{1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653}
 
 // Kind is the lambda resource kind.
 type Kind struct {
@@ -71,11 +77,14 @@ func (Kind) Schema() schema.Kind {
 			{Name: "size", Type: schema.IdentifierType,
 				Description: "How much memory the function gets, by a name that a policy of yours defines. The policy can give each type of environment its own number, where memory_mb is the same everywhere. A function has one or the other.",
 				Example:     "large"},
-			{Name: "memory_mb", Type: schema.IntType, Min: intp(128), Max: intp(10240), Sized: true,
-				Description: fmt.Sprintf("Memory in MB, which also scales CPU. Default %d.", defaultMemoryMB),
+			{Name: "memory_mb", Type: schema.IntType, Min: intp(128), Max: intp(10240), Sized: true, RdkDefault: defaultMemoryMB,
+				Description: fmt.Sprintf("Memory in MB, which also scales CPU. The default is a policy's, or %d.", defaultMemoryMB),
 				Example:     "256"},
-			{Name: "timeout_seconds", Type: schema.IntType, Min: intp(1), Max: intp(900),
-				Description: fmt.Sprintf("Longest a single invocation may run, in seconds. Default %d.", defaultTimeoutSeconds),
+			{Name: "timeout_seconds", Type: schema.IntType, Min: intp(1), Max: intp(900), RdkDefault: defaultTimeoutSeconds,
+				Description: fmt.Sprintf("Longest a single invocation may run, in seconds. The default is a policy's, or %d.", defaultTimeoutSeconds),
+				Example:     "30"},
+			{Name: "log_retention_days", Type: schema.IntType, IntChoices: logRetentionDays, RdkDefault: defaultLogRetentionDays,
+				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
 		},
 	}
@@ -252,6 +261,10 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	}
 	if v, ok := attrs["timeout_seconds"]; ok {
 		inputs["timeout_seconds"] = v
+	}
+	// Left to the module if nobody says, as it was before there was a setting.
+	if v, ok := attrs["log_retention_days"]; ok {
+		inputs["log_retention_days"] = v
 	}
 	return inputs, nil
 }
@@ -495,7 +508,7 @@ func (Kind) CheckKey(key string) error {
 
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
-var moduleCallInputs = []string{"description", "memory_mb", "timeout_seconds", "zip_path"}
+var moduleCallInputs = []string{"description", "log_retention_days", "memory_mb", "timeout_seconds", "zip_path"}
 
 // ownEnvironment is the environment variables the definition itself sets.
 //

@@ -74,6 +74,22 @@ that the committed files are what it generates. A build from a checkout calls it
    `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
    whatever the environments are called.
 
+   A policy can also give defaults, for what a definition leaves out. rdk keeps a
+   function's logs for 30 days. This keeps them for a year in production, and for a week
+   elsewhere:
+
+   ```yaml
+   kind: policy
+   name: house
+   description: What holds unless a definition says otherwise
+   defaults:
+     lambda:
+       log_retention_days: { default: 7, prod: 365 }
+   ```
+
+   `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
+   logs that are older.
+
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
    region of `dev`. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, and commit everything.

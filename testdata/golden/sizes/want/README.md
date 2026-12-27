@@ -208,10 +208,10 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - execution role: `demo-prod-us-thumbnailer`
   - log group: `/demo/prod-us/thumbnailer`
 
-## Sizes
+## Settings from policies
 
-A definition asks for a size by name, and a `kind: policy` in `rdk/` says what the name
-means in each type of environment.
+A `kind: policy` in `rdk/` says what a size means in each type of environment, and what
+holds where a definition says nothing. A value in a definition comes before a default.
 
 - `labeller`: `memory_mb` is 256 in every environment (size `small`, from `rdk/sizes.yaml`)
 - `reporter`: `memory_mb` is 1024 in every environment (from `rdk/reporter.yaml`)

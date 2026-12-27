@@ -33,3 +33,36 @@ func TestApplyRefusesASizeAndWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRefusesLogRetentionThatCloudWatchDoesNotHave(t *testing.T) {
+	const (
+		function = "kind: lambda\nname: api\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
+		house    = "kind: policy\nname: house\ndescription: d\ndefaults:\n  lambda:\n    log_retention_days: { default: 7, prod: %s }\n"
+	)
+	for name, tt := range map[string]struct {
+		own, prod, field string
+	}{
+		"in a definition": {"log_retention_days: 8\n", "365", "log_retention_days"},
+		"for ever":        {"log_retention_days: 0\n", "365", "log_retention_days"},
+		"in a policy":     {"", "360", "defaults.lambda.log_retention_days.prod"},
+		"both are good":   {"log_retention_days: 14\n", "365", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := movesRepo(t)
+			m.Files()["go.mod"] = []byte("module example.com/x\n\ngo 1.24\n")
+			m.Files()["rdk/api.yaml"] = []byte(function + tt.own)
+			m.Files()["rdk/house.yaml"] = []byte(strings.Replace(house, "%s", tt.prod, 1))
+			_, err := applyMoves(m, false)
+			if tt.field == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			wantCodes(t, err, diag.CodeFieldNotInChoices)
+			if !strings.Contains(err.Error(), `field "`+tt.field+`" must be one of 1, 3, 5, 7, `) {
+				t.Error(err)
+			}
+		})
+	}
+}

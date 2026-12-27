@@ -1,6 +1,6 @@
 # Policies
 
-**Status:** approved on 27 December 2026. Slices 1 (DD-27), 2 (DD-28) and 3 (DD-29) are built. It follows DD-7, and says where it departs from it.
+**Status:** approved on 27 December 2026. Slices 1 (DD-27), 2 (DD-28), 3 (DD-29) and 4 (DD-30) are built. It follows DD-7, and says where it departs from it.
 
 A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
 type of environment. So a function can differ between stage and production, and its definition still says nothing about
@@ -263,7 +263,7 @@ Each is one pull request and useful by itself.
 | 1 | **Refuse to rename everything.** *Built.* | No: it only refuses, before writing |
 | 2 | **`dev` and `prod` as types.** *Built.* | Yes, short: an upgrade has an empty plan, and production still waits for approval |
 | 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type. *Built.* | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
-| 4 | **`log_retention_days` and `defaults`** together | Yes, short: an upgrade changes nothing, and a new value arrives |
+| 4 | **`log_retention_days` and `defaults`** together. *Built.* | Yes, short: an upgrade changes nothing, and a new value arrives |
 | 5 | **`rdk explain`** | No |
 
 **Log retention waits until after sizes.** It is 30 days now and can be changed at any time. By itself it would only be

@@ -143,7 +143,7 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 // block per resource definition, plus the stack-level provider pin. Non-resource
 // kinds (e.g. config) contribute no module block. Serialized to deterministic
 // JSON by repofs (DD-1); this function does not encode.
-func tfDoc(defs []parse.Definition, graph connect.Graph, sized settings.Table) (tfRoot, error) {
+func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (tfRoot, error) {
 	modules := map[string]moduleCall{}
 	var data map[string]any
 	outputs := map[string]any{}
@@ -160,9 +160,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, sized settings.Table) (
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
-		if inputs, err = withSettings(d, inputs, sized.Of(d.Name)); err != nil {
-			return tfRoot{}, err
-		}
+		inputs = withSettings(d, inputs, given.Of(d.Name))
 		if c, isConsumer := consumer(d); isConsumer {
 			node, connected := graph.Node(d.Name)
 			if !connected && len(d.Connections) > 0 {
@@ -230,18 +228,15 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, sized settings.Table) (
 // withSettings puts what policies give to d in place of its kind's own values. One that
 // is the same in every environment is written as it is; one that differs is a
 // reference to the settings variable. base is not modified.
-func withSettings(d parse.Definition, base map[string]any, given []settings.Setting) (map[string]any, error) {
+func withSettings(d parse.Definition, base map[string]any, given []settings.Setting) map[string]any {
 	out := maps.Clone(base)
 	for _, s := range given {
-		if _, ok := base[s.Name]; !ok {
-			return nil, fmt.Errorf("%s: internal error: kind %q has no module input for the setting %q", d.File, d.Kind, s.Name)
-		}
 		out[s.Name] = s.Same
 		if s.Same == nil {
 			out[s.Name] = fmt.Sprintf("${var.settings[%q][%q]}", d.Name, s.Name)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // roleInputs are the inputs of a module that creates IAM roles, whatever its
@@ -334,7 +329,7 @@ func nameExpression(resource, input string) string {
 // The patterns are RE2, where $ matches only at the end of the text.
 //
 // The settings variable is there only when a setting differs between environments.
-func variablesDoc(sized settings.Table) map[string]any {
+func variablesDoc(given settings.Table) map[string]any {
 	variables := map[string]any{
 		"environment": map[string]any{
 			"type":        "object({name=string,type=string})",
@@ -363,7 +358,7 @@ func variablesDoc(sized settings.Table) map[string]any {
 			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" and \"{region}\" in a name with the deployment's account number and region.",
 		},
 	}
-	if sized.Varies() {
+	if given.Varies() {
 		variables["settings"] = map[string]any{
 			// Not map(map(any)): Terraform would then want all values of one type.
 			"type":        "any",
@@ -413,7 +408,7 @@ func checkNames(defs []parse.Definition, env naming.Environment, names naming.Ta
 
 // tfvarsDoc is one environment's variables file. It holds no account or region:
 // they are the deployment's, passed in a second variables file.
-func tfvarsDoc(env naming.Environment, names naming.Table, sized settings.Table) (map[string]any, error) {
+func tfvarsDoc(env naming.Environment, names naming.Table, given settings.Table) (map[string]any, error) {
 	own := bootstrap.Environment{Environment: env}
 	if err := own.FillNames(names); err != nil {
 		return nil, fmt.Errorf("internal error: %w", err)
@@ -434,8 +429,8 @@ func tfvarsDoc(env naming.Environment, names naming.Table, sized settings.Table)
 		"roles":       map[string]string{"path": own.RolePath, "boundary": own.Boundary},
 		"names":       byResource,
 	}
-	if sized.Varies() {
-		doc["settings"] = sized.Varying(env.Name)
+	if given.Varies() {
+		doc["settings"] = given.Varying(env.Name)
 	}
 	return doc, nil
 }
