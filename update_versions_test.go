@@ -334,6 +334,13 @@ func TestUpdateVersionsRaisesHashiCorpsWhenTheyAreNamed(t *testing.T) {
 		p.unchanged(why)
 	}
 	p.env = append(p.env, "GPG_SAYS="+goodSignature)
+	// The last download is wrong. If it changed some files by then, it could not run again.
+	p.serve(tf+"darwin_arm64.zip", "something else", 30)
+	if code, out := p.run("terraform"); code != 1 || !strings.Contains(out, "and its publisher's list says") {
+		t.Errorf("a wrong last download: exit %d:\n%s", code, out)
+	}
+	p.unchanged("a wrong last download")
+	p.serve(tf+"darwin_arm64.zip", "terraform darwin_arm64", 30)
 	if code, out = p.run("terraform", "aws-provider"); code != 0 || strings.Contains(out, "NOT CHECKED") {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}

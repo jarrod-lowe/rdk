@@ -265,21 +265,27 @@ download() { # <name> <version> <url>
   [ "$listed" = "$hash" ] || die "$3 has the hash $hash, and its publisher's list says ${listed:-nothing about it}"
 }
 
+# raise_tool changes the files only when it has every download, and each is right. A stop
+# half-way would leave files that this could not raise again.
 raise_tool() { # <name> <current version> <version>
-  local lines platform old_hash member url
+  local lines platform old_hash member url runner_old='' runner_new=''
   lines=$(awk -v name="$1" '$1 == name' "$tools_txt")
   : >"$work/raised"
   while read -r _ _ platform old_hash member url; do
     url=${url//"$2"/$3}
     download "$1" "$3" "$url"
     printf '%s\n' "$1 $3 $platform $hash ${member//"$2"/$3} $url" >>"$work/raised"
-    if [ "$1 $platform" = "terraform linux_amd64" ]; then
-      replace "$pipeline_go" "TerraformVersion = \"$2\"" "TerraformVersion = \"$3\""
-      replace "$pipeline_go" "$old_hash" "$hash"
-      replace "$ci_yml" "install-terraform.sh $2 $old_hash" "install-terraform.sh $3 $hash"
+    if [ "$platform" = linux_amd64 ]; then
+      runner_old=$old_hash
+      runner_new=$hash
     fi
   done <<<"$lines"
   [ -n "$(checksums "$1" "$3" x/y)" ] || say "NOT CHECKED: $1 has no list of checksums, so the hashes are those of the files today"
+  if [ "$1" = terraform ]; then
+    replace "$pipeline_go" "TerraformVersion = \"$2\"" "TerraformVersion = \"$3\""
+    replace "$pipeline_go" "$runner_old" "$runner_new"
+    replace "$ci_yml" "install-terraform.sh $2 $runner_old" "install-terraform.sh $3 $runner_new"
+  fi
   awk -v name="$1" -v raised="$work/raised" '$1 == name { getline < raised } { print }' "$tools_txt" >"$work/tools"
   cat "$work/tools" >"$tools_txt"
 }
