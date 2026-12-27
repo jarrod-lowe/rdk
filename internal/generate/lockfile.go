@@ -12,15 +12,8 @@ import (
 // pin of the provider's bytes, not only of its version number: a release that
 // is substituted or signed again later no longer matches.
 //
-// Raise them with awsProviderVersion. In an empty directory whose main.tf.json
-// requires the new version:
-//
-//	terraform providers lock -platform=linux_amd64 -platform=linux_arm64 \
-//	  -platform=darwin_amd64 -platform=darwin_arm64
-//
-// and copy the hashes, in the order Terraform writes them, from the
-// .terraform.lock.hcl it makes. That trusts the registry once, on the day it is
-// run, so compare the zh hashes with the SHA256SUMS on releases.hashicorp.com.
+// scripts/update-versions.sh raises them, with awsProviderVersion. It makes an h1 itself,
+// from the zip, and takes the zh from the list, after checking its signature.
 var awsProviderHashes = []string{
 	"h1:/FPftqWq3R9DtdAAJ4i5E9xT6H8i1VIrvueU4alm0EY=",
 	"h1:Pe5Gi5kqiPJT+iyswyufgK/KgH6GMYw4avtaEwERMwU=",

@@ -101,7 +101,8 @@ func TestGenerateSharedRuntimeIsRdksOwnPackageByteForByte(t *testing.T) {
 }
 
 // The build program ships the same way as the runtime: rdk's own tested
-// package main, byte for byte, as rdk-managed/build/.
+// package main, byte for byte, as rdk-managed/build/. versions.go is the exception, and
+// has a test of its own.
 func TestGenerateSharedBuildProgramIsRdksOwnPackageByteForByte(t *testing.T) {
 	r := gen(t, "thumbnailer", user("A"), user("B"))
 	files, err := filepath.Glob("buildtool/*.go")
@@ -118,6 +119,9 @@ func TestGenerateSharedBuildProgramIsRdksOwnPackageByteForByte(t *testing.T) {
 			continue
 		}
 		wantKeys = append(wantKeys, key)
+		if key == "build/versions.go" {
+			continue
+		}
 		b, _ := os.ReadFile(f)
 		if got, ok := r.shared[key]; !ok || got != string(b) {
 			t.Errorf("%s: emitted = %v, identical to rdk's source = %v", key, ok, got == string(b))

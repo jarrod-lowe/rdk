@@ -1868,7 +1868,8 @@ repository runs the same ones. The regular checks for security are GitHub's own 
 
 - **A kind asks with `CodeChecks()`.** `config` asks for `secrets` and `markdown`; `environment`, which brings the pipeline
   and `hooks/`, for `workflows` and `shell`; `lambda` for `go-test`, `go-lint` and `go-vuln`; `terraform` for `terraform`.
-  `s3-bucket` brings no code to check. `rdk apply` writes the list to `rdk-managed/pipeline/checks.json`.
+  `s3-bucket` brings no code to check. `rdk apply` writes the list to `rdk-managed/pipeline/checks.json`. Go code and a
+  `terraform/` directory also bring their checks with no kind asking (DD-33).
 - **A project's own check is the hook `hooks/check`** (DD-10), and runs beside them.
 - **They run at the same time**, each in a job of its own, for speed. `code-checks.sh` runs the same ones at the same time
   on a laptop. The plans do not wait for them. `rdk-checks` (DD-26) and both applies do.
@@ -1888,24 +1889,81 @@ and, for a public repository, secret scanning, push protection, CodeQL and priva
   does not define has not been set).
 - **It buys nothing.** On a private repository, what is not free is named as not available, and does not fail the script.
 - **`.github/dependabot.yml` is seeded once**, for Go only. Dependabot must not change what rdk generates: the versions of
-  actions, Terraform and the provider come with rdk's releases, and rdk's own Dependabot watches them.
-- **What GitHub's features do not see is Go's standard library**, so `rdk-security.yml` runs `go-vuln` each week. It is a
+  actions, Terraform and the provider come with rdk's releases. DD-33 says how rdk raises them: its own Dependabot sees
+  only the actions and the Go modules.
+- **What GitHub's features do not see is Go's standard library, and actions that a hash pins**, so `rdk-security.yml` looks
+  for vulnerabilities in both each week. It is a
   file of its own, as GitHub switches off a workflow with a schedule in a public repository that is idle for 60 days.
 
 **Dependabot's pull requests and the plan** (from the user's meal-planner). A run that Dependabot starts has no AWS
-credentials, so no plan. It passes only if nothing but `go.mod` and `go.sum` changes. For anything else, a person pushes a
-commit to the branch, which can be empty; the run is then theirs, and has a plan.
+credentials, so no plan, and does not pass. A person pushes a commit to the branch, which can be empty; the run is then
+theirs, and has a plan. A change of only `go.mod` and `go.sum` passed at first, though it deploys the functions again
+(DD-33).
 
 **Left out:** checkov (mostly noise here), merging Dependabot's pull requests by themselves (a merge deploys), an
 allowed list of actions, OpenSSF Scorecard.
 
 **Residual risk / still open.**
 
-- A project without a `lambda` has no Go checks, even if it has Go. `hooks/check` can run them:
-  `rdk-managed/pipeline/code-checks.sh go-test go-lint go-vuln`.
-- An update of `go.mod` changes the code of functions, and Dependabot's has no plan to show it. The checks have to pass.
 - Someone who can push a branch can change what the checks do there, as with `rdk-checks` (DD-26).
-- The versions in `tools.txt` are raised by hand. A golangci-lint built with an older Go may refuse a newer project.
+- The versions in `tools.txt` are raised by a script that a person runs (DD-33). A golangci-lint built with an older Go may refuse a newer project.
+
+---
+
+## DD-33 — Who raises a version
+
+**Decision (the user's, 2026-12-28).** What rdk generates changes only through an upgrade of rdk, and a project cannot
+override a version in it. A project's `go.mod`, and the workflows that it writes itself, are its own, and Dependabot's there.
+Where it is not certain that a test is needed, it runs.
+
+**In rdk.**
+
+- **Dependabot raises the Go modules and the actions**, in one pull request for each, major versions too, after a week. Its
+  pull requests pass with nobody's help. Actions are in one group over all the directories, since a test asks that each action
+  has one version everywhere.
+- **The golden files do not have to have the newest versions.** `TestGolden` leaves out the hash and version of an action, and
+  the versions of the Go modules that projects need, and nothing else. In `manifest.json` it first checks each hash against its
+  file, and then compares the hash of the file without its versions. The versions have a test of their own: a full hash, an
+  exact version in the comment, and one version for each action.
+- **The Go versions that projects need come from rdk's own `go.mod`**, which is in the program (`internal/ownmod`). So
+  `rdk apply` stays offline, and there is no second list to keep equal.
+- **`scripts/update-versions.sh` raises what Dependabot does not see**: the tools in `tools.txt`, Terraform, the AWS provider
+  and its hashes, govulncheck and cfn-lint. It compares each download with its publisher's list of checksums, if there is one,
+  and HashiCorp's lists with their signature. It never runs a download. A person runs it, reads the change, and tests it.
+- **Terraform and its provider have to be named**, since HashiCorp's CI was broken into on 5 December 2026 (HCSEC-2026-64). A
+  signature from after that day may prove nothing, until HashiCorp says that its key is safe or has another.
+- **A workflow asks each week what is behind, and keeps one issue about it** (`versions.yml`). It is the only one of rdk's that
+  can write issues. If it cannot find out, it fails, and leaves the issue as it is.
+
+**In a project.**
+
+- **The weekly run keeps one issue, "rdk vX is out"**, with the commands to upgrade, and closes it after the upgrade. Only its
+  job can write, and only issues. It warns, and does not fail, if GitHub does not answer. A version that is not a release is
+  not compared.
+- **The weekly run asks about vulnerable actions**, with zizmor, in rdk and in projects. Dependabot's alerts do not cover an
+  action that a hash pins. zizmor asks the action's repository which tag is at the hash, and looks that version up.
+  `rdk-security.yml` is now in every project with a pipeline, as each has actions.
+- **No run that Dependabot started passes**, also when only `go.mod` and `go.sum` change: the functions are built from
+  those, so a merge deploys them again. Its updates come each month, in one pull request, so that this is seldom. A correction
+  of a vulnerability still comes at once.
+- **The Go checks run when git tracks a `go.mod` outside `rdk-managed/`, and `terraform` when there is a `terraform/`
+  directory**, as well as when a kind asks. The pipeline looks at the start of each run, and `code-checks.sh` does the same.
+  `rdk apply` does not write this down: the list would be wrong from the commit that adds the first `go.mod` until the next
+  apply, and apply would have to ask git, so its result would no longer depend only on the files.
+
+**Left out:** merging by itself; a script that makes the pull request of `update-versions.sh` (it would need more
+permissions, and a person has to read the change anyway); overrides in a project.
+
+**Residual risk / still open.**
+
+- That a pull request of Dependabot's passes is not the live test that `CLAUDE.md` asks for when an action of the pipeline
+  changes.
+- zizmor says nothing of a hash that no tag is at. In rdk, a second audit refuses a hash that is not that of the version in
+  its comment. In a project it does not run, as people write `# v4` for a tag that moves.
+- An action in a repository that the job's token cannot read, such as a private one, makes that job fail every week.
+- shellcheck, shfmt and zizmor publish no checksums, so their hashes are of the files on the day that the script ran.
+- The script does not raise the version of Go in `go.mod`, or OpenTofu's, which CI takes as the newest.
+- GitHub stops both weekly runs in a public repository that is idle for 60 days.
 
 ---
 

@@ -1,0 +1,32 @@
+name: Versions
+
+# Asks once a week whether there are newer versions of what rdk pins and Dependabot does not
+# see, and keeps an issue about it (DD-33). It is apart from vulnerabilities.yml, so that a
+# failure there is always about a vulnerability.
+on:
+  schedule:
+    - cron: "13 18 * * 1" # Monday, in UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at once could each open an issue.
+concurrency:
+  group: versions
+
+jobs:
+  # It can write issues, so it runs nothing from a download: it only looks at when each file
+  # came out.
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/versions-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

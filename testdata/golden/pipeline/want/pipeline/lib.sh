@@ -48,6 +48,32 @@ need() {
     command -v "$tool" >/dev/null 2>&1 || stop "$tool is not installed (or not on the PATH), and this needs it"
   done
 }
+# read_checks sets checks to the code checks of this repository, one on each line, sorted:
+# those that the kinds of the definitions ask for, which are in checks.json, and those for
+# what there is, whoever put it there. The Go ones run if git tracks a go.mod outside
+# rdk-managed, and terraform if there is a directory of that name.
+#
+# It looks every time, and rdk apply does not write the second sort down: a list would be
+# wrong from the commit that adds the first go.mod until the next apply. Nor does rdk
+# apply ask git what it tracks, so that it writes the same files everywhere. One check
+# too many finds nothing to look at, and passes.
+read_checks() {
+  local tracked script
+  # Not one filter that prints nothing for a file it does not understand: that would
+  # look like a repository with no checks.
+  checks=$(jq -er 'if (.checks | type) == "array" and all(.checks[]; type == "string") then .checks | join("\n") else error("checks is not a list of names") end' "$checks_json") ||
+    stop "cannot read the list of checks in rdk-managed/pipeline/checks.json: run rdk apply and commit the result"
+  tracked=$(cd "$repo_root" && git ls-files -- go.mod '*/go.mod' ':(exclude)rdk-managed') ||
+    stop "git cannot say whether there is Go code in $repo_root, so nothing says which checks to run"
+  if [ -n "$tracked" ]; then
+    for script in "$pipeline_dir"/checks/go-*.sh; do
+      script=${script##*/}
+      checks+=$'\n'${script%.sh}
+    done
+  fi
+  if [ -d "$repo_root/terraform" ]; then checks+=$'\nterraform'; fi
+  checks=$(printf '%s\n' "$checks" | LC_ALL=C sort -u | sed '/^$/d')
+}
 warn() { printf '::warning::%s\n' "$(annotation_escape "$*")"; }
 notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 

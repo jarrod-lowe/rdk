@@ -137,8 +137,8 @@ func TestWorkflowIsIdenticalWhateverTheEnvironments(t *testing.T) {
 	if !bytes.Equal(more.outside[WorkflowPath], workflow) {
 		t.Error("the workflow is not the embedded skeleton")
 	}
-	if got := keys(more.outside); !slices.Equal(got, []string{WorkflowPath}) {
-		t.Errorf("outside files = %v, want only the workflow", got)
+	if got := keys(more.outside); !slices.Equal(got, []string{SecurityWorkflowPath, WorkflowPath}) {
+		t.Errorf("outside files = %v, want only the workflows", got)
 	}
 }
 
@@ -711,7 +711,7 @@ func TestCheckJobNoticesNeedHistoryAndNoNewPermission(t *testing.T) {
 	for _, s := range action.Runs.Steps {
 		runs = append(runs, s.Run)
 	}
-	if len(runs) != 4 || !strings.Contains(runs[0], "deployment-notice.sh") || !strings.Contains(runs[1], "dependabot-files.sh") || !strings.Contains(runs[3], "check.sh") {
-		t.Errorf("check action runs = %q, want the notice, then Dependabot's files, then setup-go, then check.sh", runs)
+	if len(runs) != 4 || !strings.Contains(runs[0], "deployment-notice.sh") || !strings.Contains(runs[1], "dependabot.sh") || !strings.Contains(runs[3], "check.sh") {
+		t.Errorf("check action runs = %q, want the notice, then Dependabot's run, then setup-go, then check.sh", runs)
 	}
 }

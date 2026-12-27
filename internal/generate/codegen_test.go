@@ -9,7 +9,10 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
+
+func init() { testkit.OwnModule() }
 
 // materialize publishes set into an in-memory repo so a test can read back
 // what Build produced; FileSet has no read API by design.

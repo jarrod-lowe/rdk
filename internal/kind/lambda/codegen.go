@@ -11,6 +11,7 @@ import (
 	"text/template"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/ownmod"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -22,7 +23,8 @@ import (
 var runtimeFS embed.FS
 
 // buildFS holds the build program's source, shipped the same way: it is a real
-// package main in rdk's module, tested there, emitted as rdk-managed/build/.
+// package main in rdk's module, tested there, emitted as rdk-managed/build/. Only its
+// versions.go is another in projects, from a template (GoRequires).
 //
 //go:embed buildtool/*.go
 var buildFS embed.FS
@@ -38,6 +40,8 @@ const (
 	// buildOut is where the build program lands under rdk-managed/, so that
 	// `go run ./rdk-managed/build` works.
 	buildOut = "build"
+	// versionsFile is the file of the build program that a template makes.
+	versionsFile = "versions.go"
 	// handlerAlias is how main.go refers to the user's handler package.
 	handlerAlias = "userhandler"
 )
@@ -60,20 +64,30 @@ type codeData struct {
 	Imports []string
 }
 
-// GoRequires lists the modules the generated code imports, directly or not, at the
-// versions the runtime was tested with. It is buildtool/versions.go's list; a test keeps the
-// two equal, since buildtool is copied into the user's repo and cannot import
-// this package. It implements kind.GoRequirer.
+// goRequires are the modules that the generated code imports, directly or not.
+//
+// golang.org/x/net is here although only the others import it: they ask for a
+// version with a known vulnerability (GO-2026-7051). `go mod tidy` keeps the
+// higher one, as an indirect requirement. Take it out when they ask for no less.
+var goRequires = []string{
+	"github.com/aws/aws-lambda-go",
+	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda",
+	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig",
+	"go.opentelemetry.io/contrib/propagators/aws",
+	"go.opentelemetry.io/otel",
+	"go.opentelemetry.io/otel/trace",
+	"golang.org/x/net",
+}
+
+// GoRequires lists those modules at the versions the runtime was tested with, which are
+// the ones in rdk's own go.mod. The build program gets the same list. It implements
+// kind.GoRequirer.
 func (Kind) GoRequires() []emit.GoRequire {
-	return []emit.GoRequire{
-		{Path: "github.com/aws/aws-lambda-go", Version: "v1.55.1"},
-		{Path: "go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda", Version: "v0.73.0"},
-		{Path: "go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig", Version: "v0.73.0"},
-		{Path: "go.opentelemetry.io/contrib/propagators/aws", Version: "v1.48.0"},
-		{Path: "go.opentelemetry.io/otel", Version: "v1.48.0"},
-		{Path: "go.opentelemetry.io/otel/trace", Version: "v1.48.0"},
-		{Path: "golang.org/x/net", Version: "v0.64.0"},
+	var out []emit.GoRequire
+	for _, p := range goRequires {
+		out = append(out, emit.GoRequire{Path: p, Version: ownmod.Version(p)})
 	}
+	return out
 }
 
 // Generate emits the Lambda's entrypoint, the shared runtime package and the
@@ -114,10 +128,13 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	handler := d
 	handler.Imports = sorted(base)
 
-	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir); err != nil {
+	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir, ""); err != nil {
 		return err
 	}
-	if err := emitSource(out, buildFS, buildDir, buildOut); err != nil {
+	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
+		return err
+	}
+	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", Kind{}.GoRequires()); err != nil {
 		return err
 	}
 	if err := emitGo(out.Managed, path.Join("lambda", name, "main.go"), "main.go.tmpl", main); err != nil {
@@ -175,14 +192,14 @@ func sorted(s []string) []string {
 // emitSource copies the non-test source of a package embedded in fsys under
 // dir into the shared managed tree at outDir. Tests are left out: they need
 // packages the user's module does not otherwise depend on, and they are rdk's
-// to run, not the user's.
-func emitSource(out emit.Emitter, fsys embed.FS, dir, outDir string) error {
+// to run, not the user's. So is the file except, if it is not empty.
+func emitSource(out emit.Emitter, fsys embed.FS, dir, outDir, except string) error {
 	entries, err := fsys.ReadDir(dir) // sorted by name
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), "_test.go") {
+		if strings.HasSuffix(e.Name(), "_test.go") || e.Name() == except {
 			continue
 		}
 		b, err := fsys.ReadFile(path.Join(dir, e.Name()))
