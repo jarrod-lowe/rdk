@@ -81,7 +81,7 @@
     },
     "photos": {
       "account_local": true,
-      "description": "Original photos",
+      "description": "Original photos, \"as uploaded\" (100% of them) \u0026 nothing else; café's too",
       "name": "${replace(replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
     },
@@ -94,7 +94,7 @@
       "source_arn": "${module.on-upload.source_arn}"
     },
     "thumbnailer": {
-      "description": "Makes thumbnails of uploaded images",
+      "description": "Makes thumbnails of uploaded images,\n\"small\" \u0026 'large' (one of each); café's too.\n",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

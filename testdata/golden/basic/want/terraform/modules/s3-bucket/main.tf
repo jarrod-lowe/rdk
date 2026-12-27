@@ -6,6 +6,18 @@ terraform {
   }
 }
 
+locals {
+  # S3 refuses a tag's value with anything but letters, digits, spaces and
+  # + - = . _ : / @, or over 256 characters, and only when it creates the bucket. A
+  # description that it takes is the tag as it is. In any other, what S3 refuses is a
+  # space, and the end is cut. If that leaves nothing, the tag is the bucket's name.
+  # The count is in a pattern because substr counts some letters together.
+  purpose = can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{0,256}$", var.description)) ? var.description : coalesce(
+    trimspace(regex("^.{0,256}", trimspace(replace(var.description, "/[^\\p{L}\\p{N}_.:/=+@-]+/", " ")))),
+    var.name,
+  )
+}
+
 resource "aws_s3_bucket" "this" {
   bucket = var.name
   # An account-local name already ends -<account>-<region>-an; S3 also needs to
@@ -17,7 +29,7 @@ resource "aws_s3_bucket" "this" {
   # still holds objects must fail the apply, never lose them.
 
   tags = {
-    Purpose = var.description
+    Purpose = local.purpose
   }
 }
 

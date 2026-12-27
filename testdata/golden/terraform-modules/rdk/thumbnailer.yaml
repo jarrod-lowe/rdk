@@ -1,5 +1,7 @@
 kind: lambda
 name: thumbnailer
-description: Makes thumbnails of uploaded images
+description: |
+  Makes thumbnails of uploaded images,
+  "small" & 'large' (one of each); café's too.
 input: { type: S3Event }
 output: { type: Result }

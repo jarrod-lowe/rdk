@@ -1,6 +1,6 @@
 kind: terraform
 name: on-upload
-description: Calls thumbnailer for each new photo
+description: Calls thumbnailer for each new photo, "once" (or more) & no later
 inputs:
   bucket: { ref: photos.name }
   bucket_arn: { ref: photos.arn }
