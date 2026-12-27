@@ -275,12 +275,29 @@ your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json
 Here they are:
 
 - `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
+- `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
+- `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
+- `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
+- `terraform`: the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.
+- `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
 
 To run them all on your computer (Linux or macOS), at the same time, use
 `rdk-managed/pipeline/code-checks.sh`. It needs `git` and `jq`. It prints what failed,
 and a line for each. With a name, such as
 `rdk-managed/pipeline/code-checks.sh hook-check`, it runs only that one. A check that
 cannot run, as when a tool is missing, fails.
+
+The checks look at the files that git tracks, and not in `rdk-managed/`, except that
+`secrets` looks everywhere, and the Go code there is built, tested and searched for
+vulnerabilities with yours. They change no files. A file with your own settings, in the
+place named above, is used instead of rdk's, which are in
+`rdk-managed/pipeline/config/`, and each check says whose it uses.
+
+The first time, they download the tools that `rdk-managed/pipeline/tools.txt` lists, from
+GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used only if it
+has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
+you can delete at any time. A tool of yours, of another version, is not used, so that the
+results are the same everywhere.
 
 ## GitHub environments
 
@@ -383,7 +400,8 @@ code on `main`. Run it again if you make the repository public.
 `rdk apply` also creates `.github/dependabot.yml`, once, if the project has Go code, and
 then it is yours. Dependabot raises the versions in your `go.mod` with it, each week. It
 does not touch the versions in rdk's files: a new release of rdk raises those. If it does
-open a pull request that changes `rdk-managed/` or `.github/workflows/rdk.yml`, close it.
+open a pull request that changes `rdk-managed/`, or one of rdk's files in
+`.github/workflows/` (`rdk.yml` and `rdk-security.yml`), close it.
 
 If the plan does not allow one thing, `github.sh` does the others. It ends with a
 summary, and its exit code is 0 only if every environment is set up, `main` is

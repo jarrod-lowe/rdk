@@ -211,7 +211,7 @@ func runWith(t *testing.T, defs []parse.Definition, deps []deployment.Deployment
 	// Materialising into a Mem store exposes the managed files and the seeds
 	// alike, as bytes.
 	mem := repofs.NewMem()
-	set.AllowOutside(".github/workflows/rdk.yml") // the pipeline's workflow, outside the managed dir
+	set.AllowOutside(".github/workflows/rdk.yml", ".github/workflows/rdk-security.yml") // the pipeline's, outside the managed dir
 	if err := mem.Materialize(apply.ManagedDir, set); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}

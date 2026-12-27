@@ -55,7 +55,7 @@ type rendered struct {
 func render(t *testing.T, spec Spec) rendered {
 	t.Helper()
 	set := repofs.NewFileSet()
-	set.AllowOutside(WorkflowPath)
+	set.AllowOutside(WorkflowPath, SecurityWorkflowPath)
 	if err := Add(set, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
 		if !strings.HasPrefix(p, "pipeline/") {
 			continue
 		}
-		wantExec := strings.HasSuffix(p, ".sh") && path.Base(p) != "lib.sh"
+		wantExec := strings.HasSuffix(p, ".sh") && path.Base(p) != "lib.sh" && path.Base(p) != "checks-lib.sh"
 		if r.executable[p] != wantExec {
 			t.Errorf("%s executable = %v, want %v", p, r.executable[p], wantExec)
 		}

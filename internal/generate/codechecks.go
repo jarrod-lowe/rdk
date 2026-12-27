@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
@@ -25,8 +26,15 @@ func codeChecks(defs []parse.Definition) []codecheck.Name {
 // checkDescriptions says in the README what each check does, and what it needs on a
 // laptop. A test holds it to the list of checks.
 var checkDescriptions = map[codecheck.Name]string{
-	codecheck.GoTest: "every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. It needs Go and a C compiler.",
-	codecheck.Hook:   "your own, `hooks/check`. Until you write one it does nothing.",
+	codecheck.GoLint:    "golangci-lint finds no usual mistakes in the Go code, security among them, and gofmt nothing to change. It needs Go. Your settings: `.golangci.yml`. To accept a finding: `//nolint:<linter> // <reason>` at the end of the line.",
+	codecheck.GoTest:    "every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. `go mod tidy` has nothing to change, and the downloaded modules are those in `go.sum`. It needs Go and a C compiler.",
+	codecheck.GoVuln:    "the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.",
+	codecheck.Hook:      "your own, `hooks/check`. Until you write one it does nothing.",
+	codecheck.Markdown:  "rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.",
+	codecheck.Secrets:   "betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.",
+	codecheck.Shell:     "shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.",
+	codecheck.Terraform: "the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.",
+	codecheck.Workflows: "actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.",
 }
 
 // checksSection documents the code checks of this repository. Empty when there are no
@@ -35,19 +43,47 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 	if len(envs) == 0 {
 		return ""
 	}
+	names := codecheck.Union(asked, []codecheck.Name{codecheck.Hook})
 	var b strings.Builder
 	b.WriteString("\n## Code checks\n\n")
 	b.WriteString("The pipeline checks the code on every pull request, and again on `main`, where\n")
 	b.WriteString("nothing is deployed until all of them pass. Which ones run depends on the kinds of\n")
 	b.WriteString("your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json`.\n")
 	b.WriteString("Here they are:\n\n")
-	for _, n := range codecheck.Union(asked, []codecheck.Name{codecheck.Hook}) {
+	for _, n := range names {
 		b.WriteString("- `" + string(n) + "`: " + checkDescriptions[n] + "\n")
 	}
 	b.WriteString("\nTo run them all on your computer (Linux or macOS), at the same time, use\n")
 	b.WriteString("`rdk-managed/pipeline/code-checks.sh`. It needs `git` and `jq`. It prints what failed,\n")
 	b.WriteString("and a line for each. With a name, such as\n")
 	b.WriteString("`rdk-managed/pipeline/code-checks.sh hook-check`, it runs only that one. A check that\n")
-	b.WriteString("cannot run, as when a tool is missing, fails.\n")
+	b.WriteString("cannot run, as when a tool is missing, fails.\n\n")
+	b.WriteString("The checks look at the files that git tracks, and not in `rdk-managed/`, except that\n")
+	b.WriteString("`secrets` looks everywhere, and the Go code there is built, tested and searched for\n")
+	b.WriteString("vulnerabilities with yours. They change no files. A file with your own settings, in the\n")
+	b.WriteString("place named above, is used instead of rdk's, which are in\n")
+	b.WriteString("`rdk-managed/pipeline/config/`, and each check says whose it uses.\n\n")
+	b.WriteString("The first time, they download the tools that `rdk-managed/pipeline/tools.txt` lists, from\n")
+	b.WriteString("GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used only if it\n")
+	b.WriteString("has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which\n")
+	b.WriteString("you can delete at any time. A tool of yours, of another version, is not used, so that the\n")
+	b.WriteString("results are the same everywhere.\n")
+	if slices.Contains(names, codecheck.GoVuln) {
+		b.WriteString("\n### Vulnerabilities\n\n")
+		b.WriteString("`go-vuln` can fail with no change to the code, as vulnerabilities become known every day.\n")
+		b.WriteString("Raise the version of the dependency, or of Go in `go.mod`, as it says. If that is not\n")
+		b.WriteString("possible yet, accept it with a line in `.govulncheck-accept`, a file of yours in the root:\n")
+		b.WriteString("its id, the last day that you accept it, and the reason.\n\n")
+		b.WriteString("```text\nGO-2026-1234 2026-12-31 there is no release with the fix yet\n```\n\n")
+		b.WriteString("After that day the check fails again. A line without a date or a reason is an error.\n\n")
+		b.WriteString("`.github/workflows/rdk-security.yml` runs this check every week, early on Tuesday in New\n")
+		b.WriteString("Zealand, and when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`.\n")
+		b.WriteString("Two things about it are GitHub's:\n\n")
+		b.WriteString("- **Only one person is told of a failure**: whoever last changed the schedule in the file,\n")
+		b.WriteString("  which is often who committed what `rdk apply` wrote. Others have to look in the\n")
+		b.WriteString("  **Actions** tab. Dependabot's alerts, below, reach more people.\n")
+		b.WriteString("- **In a public repository it stops** after 60 days without activity. The **Actions** tab\n")
+		b.WriteString("  says so, and has a button to switch it on again.\n")
+	}
 	return b.String()
 }

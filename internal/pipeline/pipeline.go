@@ -39,11 +39,18 @@ const TerraformSHA256 = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded0
 // (DD-14), where GitHub looks for it.
 const WorkflowPath = ".github/workflows/rdk.yml"
 
+// SecurityWorkflowPath is the workflow that runs go-vuln every week, another rdk-owned
+// file outside rdk-managed/. It is there only if a kind asks for that check.
+const SecurityWorkflowPath = ".github/workflows/rdk-security.yml"
+
 // Dir is where the pipeline's files go, relative to the managed directory.
 const Dir = "pipeline"
 
 //go:embed static/workflow.yml
 var workflow []byte
+
+//go:embed static/security.yml
+var securityWorkflow []byte
 
 //go:embed all:static/actions static/scripts
 var static embed.FS
@@ -119,7 +126,7 @@ type checksDocument struct {
 	Checks []codecheck.Name `json:"checks"`
 }
 
-// Add writes the pipeline into set: the workflow (outside the managed dir) and
+// Add writes the pipeline into set: the workflows (outside the managed dir) and
 // the files under Dir. With no environments it writes nothing, so a previously
 // written workflow is removed as stale.
 func Add(set *repofs.FileSet, spec Spec) error {
@@ -142,6 +149,11 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return fmt.Errorf("pipeline: a kind asks for the code check %q, which has no script", n)
 		}
 	}
+	if slices.Contains(checks, codecheck.GoVuln) {
+		if err := set.Bytes(repofs.AtRepoRoot(SecurityWorkflowPath), securityWorkflow); err != nil {
+			return err
+		}
+	}
 	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks}); err != nil {
 		return err
 	}
@@ -150,9 +162,6 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return err
 		}
 		rel := strings.TrimPrefix(p, "static/")
-		if rel == "workflow.yml" {
-			return nil
-		}
 		content, err := static.ReadFile(p)
 		if err != nil {
 			return err
@@ -162,10 +171,10 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		case strings.HasPrefix(rel, "actions/"):
 			content = []byte(terraformPlaceholders.Replace(string(content)))
 			return set.Bytes(target, content)
-		case path.Base(rel) == "lib.sh": // sourced, not run
-			return set.Bytes(target, content)
-		default:
+		case strings.HasSuffix(rel, ".sh") && !strings.HasSuffix(rel, "lib.sh"):
 			return set.Executable(target, content)
+		default: // sourced or read, not run
+			return set.Bytes(target, content)
 		}
 	})
 }

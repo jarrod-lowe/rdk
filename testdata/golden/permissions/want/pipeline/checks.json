@@ -1,5 +1,10 @@
 {
   "checks": [
-    "hook-check"
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "terraform",
+    "workflows"
   ]
 }

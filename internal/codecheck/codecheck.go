@@ -12,15 +12,32 @@ import "slices"
 type Name string
 
 const (
+	// GoLint finds usual mistakes in the Go code, and checks its format.
+	GoLint Name = "go-lint"
 	// GoTest builds and tests every Go module.
 	GoTest Name = "go-test"
+	// GoVuln looks for known vulnerabilities that the Go code reaches. It also runs every
+	// week, as they become known without a change to the code.
+	GoVuln Name = "go-vuln"
+	// Markdown checks the Markdown files, and the links in them.
+	Markdown Name = "markdown"
+	// Secrets looks for secrets in the whole history.
+	Secrets Name = "secrets"
+	// Shell checks the shell scripts.
+	Shell Name = "shell"
+	// Terraform checks the user's Terraform modules.
+	Terraform Name = "terraform"
+	// Workflows checks the GitHub Actions workflows.
+	Workflows Name = "workflows"
 	// Hook is the project's own check, hooks/check (DD-10). Every repository has it, and
 	// no kind asks for it.
 	Hook Name = "hook-check"
 )
 
 // All lists every check there is, sorted.
-func All() []Name { return Union([]Name{GoTest, Hook}) }
+func All() []Name {
+	return Union([]Name{GoLint, GoTest, GoVuln, Hook, Markdown, Secrets, Shell, Terraform, Workflows})
+}
 
 // Union is every name in the lists, once, sorted. It is never nil.
 func Union(lists ...[]Name) []Name {
