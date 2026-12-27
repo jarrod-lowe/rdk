@@ -49,7 +49,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `empty-kind` | `kind` is an empty string. | Name a kind, e.g. `kind: s3-bucket`. |
 | `unknown-kind` | The named kind is not registered. | Use one of the kinds the message lists. |
 | `unknown-field` | A field is not valid for the definition's kind. | Remove it, or use one of the fields the message lists. |
-| `missing-field` | A required field is absent. | Add the field the message names. |
+| `missing-field` | A required field is absent, or a `kind: policy` says nothing: it has no sizes and no defaults, or a default with no value (`log_retention_days: {}`). | Add the field or the value that the message names. |
 | `field-not-string` | A string field holds another YAML type. | Quote the value. |
 | `field-bad-format` | A string field must follow a fixed shape (the account id, the region code) and does not. The message says what is accepted. | Write it in the form the hint shows. |
 | `number-not-string` | A field that must be a string of digits, such as an account number or an id in a deployment file, was written as a YAML number (`repository_id: 1508062318`). YAML reads an unquoted number as a number and drops leading zeros, so the value may already differ from what was typed. | Quote it: `repository_id: "1508062318"`. |

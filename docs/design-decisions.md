@@ -1833,6 +1833,8 @@ means in each type of environment. The definition still says nothing about envir
 - **Only the numbers of days that CloudWatch Logs accepts** are allowed, so that `rdk apply` refuses the rest and not the
   deployment. There is no value for "for ever".
 - **With nothing said, the 30 days are the module's own default** and not in `main.tf.json`, which is then the same as before.
+- **The plan in a pull request warns when a log group will keep its logs for a shorter time**, with both numbers, as an edit to a
+  policy or to an environment's type can do that to every function. It warns as well when a log group is deleted.
 - **`account_local` of a bucket cannot have a default.** It is true already, and changing it replaces the bucket.
 
 ---

@@ -52,10 +52,10 @@ func TestOnlySettingsWithAnRdkDefaultCanHaveADefault(t *testing.T) {
 
 func TestAPolicyThatSaysNothingIsRefused(t *testing.T) {
 	for name, attrs := range map[string]map[string]any{
-		"no sizes": {},
-		"no kind":  {"sizes": map[string]any{}},
-		"no size":  {"sizes": map[string]any{"lambda": map[string]any{}}},
-		"no value": {"defaults": map[string]any{"lambda": map[string]any{"memory_mb": map[string]any{}}}},
+		"no sizes":   {},
+		"no kind":    {"sizes": map[string]any{}},
+		"no size":    {"sizes": map[string]any{"lambda": map[string]any{}}},
+		"no default": {"defaults": map[string]any{"lambda": map[string]any{}}},
 	} {
 		if fe := validate(attrs); fe == nil || fe.Code != diag.CodeMissingField || fe.Field != "sizes" {
 			t.Errorf("%s: %+v", name, fe)
@@ -66,6 +66,20 @@ func TestAPolicyThatSaysNothingIsRefused(t *testing.T) {
 		"only defaults": {"defaults": map[string]any{"lambda": map[string]any{"memory_mb": map[string]any{"prod": 256}}}},
 	} {
 		if fe := validate(attrs); fe != nil {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+}
+
+// Beside others too, where it would otherwise be passed over in silence.
+func TestADefaultWithNoValueIsRefused(t *testing.T) {
+	empty := map[string]any{}
+	for name, settings := range map[string]map[string]any{
+		"alone":          {"log_retention_days": empty},
+		"beside another": {"log_retention_days": empty, "timeout_seconds": map[string]any{"default": 20}},
+	} {
+		fe := validate(map[string]any{"defaults": map[string]any{"lambda": settings}})
+		if fe == nil || fe.Code != diag.CodeMissingField || fe.Field != "defaults.lambda.log_retention_days" || fe.Summary != `"defaults.lambda.log_retention_days" has no value` {
 			t.Errorf("%s: %+v", name, fe)
 		}
 	}

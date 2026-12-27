@@ -88,7 +88,8 @@ that the committed files are what it generates. A build from a checkout calls it
    ```
 
    `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
-   logs that are older.
+   logs that are older. Removing a default can shorten it as well, back to 30 days. The
+   plan in the pull request warns of both.
 
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
    region of `dev`. The comments in the file show how.

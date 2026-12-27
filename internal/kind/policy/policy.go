@@ -10,6 +10,9 @@
 package policy
 
 import (
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -100,21 +103,30 @@ func (k Kind) Schema() schema.Kind {
 	}
 }
 
-// validate refuses a policy that says nothing, which is more likely a mistake.
+// validate refuses a policy that says nothing, or a default with no value, as either is
+// more likely a mistake.
 func validate(attrs map[string]any) *schema.FieldError {
+	defaults, _ := attrs["defaults"].(map[string]any)
+	some := false
+	for _, k := range slices.Sorted(maps.Keys(defaults)) {
+		bySetting, _ := defaults[k].(map[string]any)
+		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
+			if values, _ := bySetting[setting].(map[string]any); len(values) == 0 {
+				field := "defaults." + k + "." + setting
+				return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
+					Summary: fmt.Sprintf("%q has no value", field),
+					Hint:    "add one for " + Default + " or for a type of environment, or remove the setting"}
+			}
+			some = true
+		}
+	}
+	if some {
+		return nil
+	}
 	sizes, _ := attrs["sizes"].(map[string]any)
 	for _, byName := range sizes {
 		if m, _ := byName.(map[string]any); len(m) > 0 {
 			return nil
-		}
-	}
-	defaults, _ := attrs["defaults"].(map[string]any)
-	for _, bySetting := range defaults {
-		m, _ := bySetting.(map[string]any)
-		for _, values := range m {
-			if v, _ := values.(map[string]any); len(v) > 0 {
-				return nil
-			}
 		}
 	}
 	return &schema.FieldError{Code: diag.CodeMissingField, Field: "sizes",

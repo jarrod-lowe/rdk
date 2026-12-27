@@ -3,6 +3,7 @@ package main
 import (
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,13 +96,26 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				args := []string{"-input=false", "-no-color", "-refresh=false",
 					"-var-file=environments/" + env + ".tfvars.json", "-var-file=" + filepath.Join(work, "deployment.json")}
 				if s.plan != nil {
-					out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"plan"}, args...)...))
+					out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"plan", "-out=p.tfplan"}, args...)...))
 					if err != nil {
 						t.Fatalf("%s: %v\n%s", s.name, err, out)
 					}
 					out = strings.Join(strings.Fields(out), " ")
 					if !strings.Contains(out, s.plan[env]) || !strings.Contains(out, "0 to add, 1 to change, 0 to destroy") {
 						t.Errorf("%s: want only %s\n%s", s.name, s.plan[env], out)
+					}
+					// The pull request says so where the logs get a shorter time.
+					plan, err := terraformOutput(terraformCommand(tf, dir, "show", "-json", "p.tfplan"))
+					if err != nil {
+						t.Fatalf("%v\n%s", err, plan)
+					}
+					writeFiles(t, dir, map[string]string{"plan.json": plan})
+					comment, err := exec.Command("bash", filepath.Join(work, apply.ManagedDir, "pipeline", "plan-summary.sh"), env, "false", filepath.Join(dir, "plan.json")).CombinedOutput()
+					if err != nil {
+						t.Fatalf("%v\n%s", err, comment)
+					}
+					if got := strings.Contains(string(comment), "`module.thumbnailer.aws_cloudwatch_log_group.this` (from 30 days to 7 days)"); got != (env == "dev") {
+						t.Errorf("the comment warns: %v\n%s", got, comment)
 					}
 					break // the last step
 				}
