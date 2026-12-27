@@ -7,6 +7,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 func demoDefs() []parse.Definition {
@@ -28,7 +29,7 @@ func TestBuildFileSet(t *testing.T) {
 }
 
 func TestTFDocPinsProviderAndModules(t *testing.T) {
-	doc, err := tfDoc(demoDefs(), connect.Graph{})
+	doc, err := tfDoc(demoDefs(), connect.Graph{}, settings.Table{})
 	if err != nil {
 		t.Fatal(err)
 	}

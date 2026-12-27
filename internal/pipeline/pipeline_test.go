@@ -20,7 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // sample is the definitions of three environments, one of them production
@@ -98,7 +98,7 @@ func (r rendered) writeTo(t *testing.T, dir string) {
 		if exec {
 			mode = 0o755
 		}
-		if err := testkit.WriteFile(p, b, mode); err != nil {
+		if err := testfile.Write(p, b, mode); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,0 +1,6 @@
+kind: lambda
+name: reporter
+description: Reports what was made
+input: { type: ReportRequest }
+output: { type: ReportResult }
+memory_mb: 1024

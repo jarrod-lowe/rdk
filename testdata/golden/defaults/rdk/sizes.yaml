@@ -1,0 +1,6 @@
+kind: policy
+name: sizes
+description: What each size means
+sizes:
+  lambda:
+    large: { memory_mb: { default: 384, prod: 512 } }

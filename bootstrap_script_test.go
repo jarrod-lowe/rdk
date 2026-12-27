@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // TestBootstrapScriptDeploysWithTheParametersItAlwaysDid generates the
@@ -59,7 +60,7 @@ case "$*" in
 esac
 exit 0
 `
-	if err := os.WriteFile(filepath.Join(bin, "aws"), []byte(fake), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "aws"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -166,7 +167,7 @@ case "$*" in
   *) ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fake), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "gh"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")

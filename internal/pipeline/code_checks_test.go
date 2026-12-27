@@ -19,7 +19,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // --- the list ---
@@ -168,9 +168,8 @@ func TestAllChecksRunAndEachHasOneLineAtTheEnd(t *testing.T) {
 }
 
 // Each of these waits for the other, so one after the other would never end.
-// This test and the one of an interrupt wait only for a time, so they do not run beside the
-// others, which could make them too slow.
 func TestChecksRunAtTheSameTime(t *testing.T) {
+	t.Parallel()
 	meet := func(me, other string) string {
 		return fmt.Sprintf("touch %s\nfor _ in $(seq 100); do [ ! -e %s ] || exit 0; sleep 0.1; done\nexit 1\n", me, other)
 	}
@@ -262,6 +261,7 @@ func TestAnEmptyListSaysSo(t *testing.T) {
 // Ctrl-C reaches only the script: the checks are in groups of their own. Everything that
 // they started has to go too, even what ignores the first signal.
 func TestAnInterruptStopsTheChecksAndWhatTheyStarted(t *testing.T) {
+	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
 			t.Parallel()
@@ -355,7 +355,7 @@ func TestTheScriptRunsOnAnyRepositoryWithAnExplicitList(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(other, "hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := testkit.WriteFile(filepath.Join(other, "hooks", "check"), []byte("#!/bin/sh\necho \"mine in $PWD\"\nexit 5\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(other, "hooks", "check"), []byte("#!/bin/sh\necho \"mine in $PWD\"\nexit 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	run := func(args ...string) (int, string) {
@@ -412,7 +412,7 @@ esac
 func goTestRepo(t *testing.T, files ...string) *sandbox {
 	t.Helper()
 	s := checksRepo(t, nil)
-	if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte(fakeGoTest), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "go"), []byte(fakeGoTest), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {

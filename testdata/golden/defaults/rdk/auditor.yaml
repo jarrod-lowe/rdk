@@ -1,0 +1,7 @@
+kind: lambda
+name: auditor
+description: Keeps a record of every change
+input: { type: AuditRequest }
+output: { type: AuditResult }
+timeout_seconds: 60
+log_retention_days: 731

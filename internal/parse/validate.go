@@ -389,7 +389,7 @@ func checkMapKey(file string, f schema.Field, name, key string) error {
 
 // checkMap validates a MapType value: a mapping whose keys follow the
 // resource-name rule (or the field's KeyPattern) and whose every value follows the field's Item rules (a
-// string, or an object checked field by field). Entries are named by their
+// string, a whole number, or an object checked field by field). Entries are named by their
 // dotted path (environments.dev.region). Keys are visited in sorted order, so
 // identical input always reports the same first problem. A map that declares
 // no usable Item is the kind's mistake, reported as internal.
@@ -404,7 +404,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.ObjectType) {
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ObjectType) {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeInternal,
 			File:    file,
@@ -444,6 +444,14 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 				return nil, err
 			}
 			out[key] = nested
+			continue
+		}
+		if it.Type == schema.IntType {
+			n, err := parseInt(file, it, m[key])
+			if err != nil {
+				return nil, err
+			}
+			out[key] = n
 			continue
 		}
 		if err := checkString(file, it, m[key]); err != nil {
@@ -499,7 +507,8 @@ func checkString(file string, f schema.Field, v any) error {
 			File:    file,
 			Field:   f.Name,
 			Summary: fmt.Sprintf("field %q must be one of %s, got %q%s", f.Name, strings.Join(f.Choices, ", "), s, didYouMean(s, f.Choices)),
-			Hint:    "example: " + f.Example,
+			// No example: it is only one of the choices, and may be a wrong one to copy,
+			// as stage is for an environment whose type should be prod.
 		})
 	}
 	switch f.Type {

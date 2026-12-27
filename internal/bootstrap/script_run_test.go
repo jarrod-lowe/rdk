@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // rule makes the fake aws answer any call whose arguments contain match.
@@ -216,7 +216,7 @@ case "$*" in
 		fmt.Fprintf(&fake, "exit %d ;;\n", r.rc)
 	}
 	fake.WriteString("esac\nexit 0\n")
-	if err := testkit.WriteFile(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "bootstrap.sh")}, o.args...)...)

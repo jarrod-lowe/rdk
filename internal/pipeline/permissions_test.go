@@ -13,7 +13,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/perm"
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 var (
@@ -38,7 +38,7 @@ func permitted(t *testing.T, have []string, ago time.Duration) *sandbox {
   {"id": "`+idA+`", "label": "Sqsaaaaaaaa", "group": "g", "lines": ["sqs:*   (tried by rdk)", "on x"]}],
   "added": [], "policy": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sqs:${region}:${account}:${prefix}-${aws:userid}"}]}}`)
 	s.setStack(permittedStack(t, have, time.Now().Add(-ago).UTC().Format("2006-01-02T15:04:05.000000+00:00")))
-	if err := testkit.WriteFile(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -260,7 +260,7 @@ func TestBootstrapCheckWaitsWhenItCannotTell(t *testing.T) {
 func TestBootstrapCheckWaitsForWhatIsToBeRemoved(t *testing.T) {
 	t.Parallel()
 	s := checkBootstrap(t, nil)
-	if err := testkit.WriteFile(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.setStack(permittedStack(t, []string{idA}, time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")))
@@ -317,7 +317,7 @@ func TestBootstrapCheckValidatesThePolicy(t *testing.T) {
 		"refused":       {`echo AccessDenied >&2; exit 254`, 0, "::notice::AWS could not check the policy that this repository's permissions make: AccessDenied"},
 	} {
 		s := permitted(t, []string{idA + " " + idB}, 24*time.Hour)
-		if err := testkit.WriteFile(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n", "case \"$*\" in\n*accessanalyzer*) "+c.answer+" ;;\n", 1)), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n", "case \"$*\" in\n*accessanalyzer*) "+c.answer+" ;;\n", 1)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		code, out := s.run("check-bootstrap.sh", "dev", "plan")
@@ -702,7 +702,7 @@ func TestBootstrapCheckOfTheBoundary(t *testing.T) {
 			s.write("rdk-managed/bootstrap/permissions.json", `{"grants": [{"id": "`+idD+`", "label": "AccessSnsdddddddd", "group": "g", "lines": ["sns:Publish   (NOT tried by rdk)"]}], `+c.policy+
 				`"boundary": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sns:${region}:${account}:${prefix}-topic"}]}}`)
 			if c.finding != "" {
-				if err := testkit.WriteFile(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n",
+				if err := testfile.Write(filepath.Join(s.bin, "aws"), []byte(strings.Replace(fakeAWS, "case \"$*\" in\n",
 					"case \"$*\" in\n*accessanalyzer*-topic*) echo '{\"findings\": [{\"findingType\": \""+c.finding+"\", \"issueCode\": \"INVALID\", \"findingDetails\": \"no\"}]}' ;;\n", 1)), 0o755); err != nil {
 					t.Fatal(err)
 				}

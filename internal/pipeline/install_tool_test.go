@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // toolRow is a line of tools.txt.
@@ -99,7 +99,7 @@ func toolSandbox(t *testing.T, ext string) (*sandbox, string) {
 	if err := os.MkdirAll(filepath.Join(src, "thing-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := testkit.WriteFile(filepath.Join(src, "thing-1", "thing"), []byte("#!/bin/sh\necho the real thing\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(src, "thing-1", "thing"), []byte("#!/bin/sh\necho the real thing\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	served, member := filepath.Join(t.TempDir(), "served"), "thing-1/thing"
@@ -135,7 +135,7 @@ while [ "$1" != --output ]; do shift; done
 cp "$FAKE_ARCHIVE" "$2"
 `,
 	} {
-		if err := testkit.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,7 +236,7 @@ func TestInstallToolOnAMac(t *testing.T) {
 		}
 	}
 	shasum := "#!/bin/sh\n[ \"$1 $2\" = '-a 256' ] || exit 9\nexec " + real + "\n"
-	if err := testkit.WriteFile(filepath.Join(bin, "shasum"), []byte(shasum), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "shasum"), []byte(shasum), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()

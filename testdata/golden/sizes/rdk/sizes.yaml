@@ -1,0 +1,8 @@
+kind: policy
+name: sizes
+description: What each size means
+sizes:
+  lambda:
+    # The same everywhere, so it is a plain number in Terraform.
+    small: { memory_mb: { default: 256 } }
+    large: { memory_mb: { default: 384, prod: 512 } }

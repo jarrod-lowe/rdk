@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // fakeGH logs every call, and the body of any --input file, to $CALLS. Its
@@ -109,7 +109,7 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 		t.Fatal(err)
 	}
 	script := filepath.Join(root, "rdk-managed", "bootstrap", "github.sh")
-	if err := testkit.WriteFile(script, body, 0o755); err != nil {
+	if err := testfile.Write(script, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// protect_test.go tests protect.sh, and security_test.go security.sh. These only say
@@ -118,7 +118,7 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 		"protect.sh":  "echo \"protect $*\" >>\"$CALLS\"\nexit ${PROTECT_EXIT:-0}\n",
 		"security.sh": "echo \"security $*\" >>\"$CALLS\"\nexit ${SECURITY_EXIT:-0}\n",
 	} {
-		if err := testkit.WriteFile(filepath.Join(root, "rdk-managed", "bootstrap", name), []byte(stub), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(root, "rdk-managed", "bootstrap", name), []byte(stub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,7 +131,7 @@ func runGitHubWith(t *testing.T, spec Spec, deployments []fakeDeployment, env ..
 			t.Fatal(err)
 		}
 	}
-	if err := testkit.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(t.TempDir(), "calls")
@@ -657,7 +657,7 @@ func TestGitHubSaysThatItDidNotComeToMain(t *testing.T) {
 					t.Skip("there is no /dev/full")
 				}
 				bin := t.TempDir()
-				if err := testkit.WriteFile(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nln -s /dev/full \"$0.body\"\necho \"$0.body\"\n"), 0o755); err != nil {
+				if err := testfile.Write(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nln -s /dev/full \"$0.body\"\necho \"$0.body\"\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 				env = append(env, "BEFORE_PATH="+bin)
@@ -727,7 +727,7 @@ func TestShellcheckGitHub(t *testing.T) {
 	}
 	dir := t.TempDir()
 	p := filepath.Join(dir, "github.sh")
-	if err := testkit.WriteFile(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
+	if err := testfile.Write(p, render(t, ghSpec()).Files()["rdk-managed/bootstrap/github.sh"], 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(sc, "--shell=bash", "--severity=style", p, "static/protect.sh", "static/security.sh", "../../scripts/setup-repo.sh").CombinedOutput(); err != nil {

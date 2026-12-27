@@ -1,6 +1,6 @@
 # Policies
 
-**Status:** approved on 27 December 2026. Slices 1 (DD-27) and 2 (DD-28) are built. It follows DD-7, and says where it departs from it.
+**Status:** approved on 27 December 2026. Slices 1 (DD-27), 2 (DD-28), 3 (DD-29) and 4 (DD-30) are built. It follows DD-7, and says where it departs from it.
 
 A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
 type of environment. So a function can differ between stage and production, and its definition still says nothing about
@@ -262,8 +262,8 @@ Each is one pull request and useful by itself.
 |---|---|---|
 | 1 | **Refuse to rename everything.** *Built.* | No: it only refuses, before writing |
 | 2 | **`dev` and `prod` as types.** *Built.* | Yes, short: an upgrade has an empty plan, and production still waits for approval |
-| 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
-| 4 | **`log_retention_days` and `defaults`** together | Yes, short: an upgrade changes nothing, and a new value arrives |
+| 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type. *Built.* | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
+| 4 | **`log_retention_days` and `defaults`** together. *Built.* | Yes, short: an upgrade changes nothing, and a new value arrives |
 | 5 | **`rdk explain`** | No |
 
 **Log retention waits until after sizes.** It is 30 days now and can be changed at any time. By itself it would only be
@@ -287,7 +287,7 @@ All made by the owner, on 27 December 2026:
 
 ## What changes in the earlier decisions
 
-When sizes are built, DD-7 gets a note with these points:
+DD-7 has a note with these points:
 
 - Its order of layers stays, without pins, and without mandates for now. A size counts as what the definition says.
 - `size` and `memory_mb` together are refused, so no order is needed between them.

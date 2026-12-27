@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -77,13 +76,4 @@ func only(tests []string) string {
 		names = append(names, regexp.QuoteMeta(name))
 	}
 	return "^(" + strings.Join(names, "|") + ")$"
-}
-
-// WriteFile is os.WriteFile, for a program that a test then runs. While the file is open
-// for writing, no other test can start a process, which would have it open for a moment
-// too: to run the program then fails with "text file busy" (https://go.dev/issue/22315).
-func WriteFile(name string, data []byte, perm os.FileMode) error {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	return os.WriteFile(name, data, perm)
 }

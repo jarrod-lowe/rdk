@@ -33,15 +33,15 @@ type request struct {
 
 // glob matches IAM's wildcards; path.Match will not do, as its * stops at "/".
 func glob(pattern, s string) bool {
-	if re, ok := globs.Load(pattern); ok {
-		return re.(*regexp.Regexp).MatchString(s)
+	re, ok := globs.Load(pattern)
+	if !ok {
+		re = regexp.MustCompile("^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$")
+		globs.Store(pattern, re)
 	}
-	re := regexp.MustCompile("^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$")
-	globs.Store(pattern, re)
-	return re.MatchString(s)
+	return re.(*regexp.Regexp).MatchString(s)
 }
 
-// globs holds the compiled patterns.
+// globs holds the compiled patterns, for tests that run in parallel.
 var globs sync.Map
 
 func list(v any) []string {

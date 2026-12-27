@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 const (
@@ -186,7 +186,7 @@ func TestTheHashesOnMacOS(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return testkit.WriteFile(filepath.Join(dir, "bootstrap.sh"), []byte(strings.ReplaceAll(string(b), "sha256sum", "no-such-program")), 0o755)
+		return testfile.Write(filepath.Join(dir, "bootstrap.sh"), []byte(strings.ReplaceAll(string(b), "sha256sum", "no-such-program")), 0o755)
 	}}
 	if r := runWith(t, o); r.code != 0 {
 		t.Errorf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)

@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // fakeRulesets is a gh that keeps the rulesets of one repository as files in $STATE, and
@@ -79,7 +79,7 @@ func newProtected(t *testing.T) *protected {
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := testkit.WriteFile(f, []byte(content), 0o755); err != nil {
+		if err := testfile.Write(f, []byte(content), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -217,7 +217,7 @@ func TestSetupRepo(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newSecured(t)
-			if err := testkit.WriteFile(filepath.Join(p.dir, "bin", "gh-rulesets"), []byte(fakeRulesets), 0o755); err != nil {
+			if err := testfile.Write(filepath.Join(p.dir, "bin", "gh-rulesets"), []byte(fakeRulesets), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			p.set("workflow", "jobs:\n  test:\n    needs: x\n")

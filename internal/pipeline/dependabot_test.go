@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 const dependabot = "dependabot[bot]"
@@ -140,7 +140,7 @@ func TestDependabotRunFailsWhenItCannotCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := "#!/bin/sh\nif [ \"$1\" = diff ]; then printf 'go.mod\\0'; exit 128; fi\nexec " + real + " \"$@\"\n"
-	if err := testkit.WriteFile(filepath.Join(s.bin, "git"), []byte(fake), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "git"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := s.run("dependabot-files.sh"); code == 0 || !strings.Contains(out, "git could not compare") {

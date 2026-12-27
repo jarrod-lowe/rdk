@@ -12,8 +12,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // fakeSecurity is a gh that keeps the security features of one repository in $STATE, and
@@ -91,7 +90,7 @@ func newSecured(t *testing.T) *secured {
 	t.Helper()
 	s := &secured{newProtected(t)}
 	for name, content := range map[string]string{"security.sh": string(securityScript), "bin/gh": fakeSecurity} {
-		if err := testkit.WriteFile(filepath.Join(s.dir, name), []byte(content), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.dir, name), []byte(content), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

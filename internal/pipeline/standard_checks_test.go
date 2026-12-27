@@ -11,7 +11,7 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // The logic of the standard checks, with fake tools: what each looks at, whose settings
@@ -36,11 +36,11 @@ func fakeChecks(t *testing.T, files map[string]string) *sandbox {
 	gitIn(t, s.repo, "add", "-A")
 	gitIn(t, s.repo, "commit", "-qm", "x")
 	for _, r := range toolTable(t) {
-		if err := testkit.WriteFile(filepath.Join(s.bin, r.name), []byte(fakeTool), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, r.name), []byte(fakeTool), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte(fakeGoList), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "go"), []byte(fakeGoList), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.exe("rdk-managed/pipeline/install-tool.sh", "#!/bin/sh\n[ \"$FAKE_FAILS\" != install ] || { echo 'no download' >&2; exit 1; }\necho "+s.bin+"/$1\n")
@@ -314,7 +314,7 @@ func TestSecretsNeedsTheHistory(t *testing.T) {
 func TestSecretsBeforeTheFirstCommit(t *testing.T) {
 	t.Parallel()
 	s := checksRepo(t, nil)
-	if err := testkit.WriteFile(filepath.Join(s.bin, "betterleaks"), []byte(fakeTool), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "betterleaks"), []byte(fakeTool), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.exe("rdk-managed/pipeline/install-tool.sh", "#!/bin/sh\necho "+s.bin+"/$1\n")
@@ -402,7 +402,7 @@ X
   chmod +x "$GOBIN/govulncheck" ;;
 esac
 `
-	if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte(fake), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(s.bin, "go"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range modules {
@@ -545,7 +545,7 @@ func TestGoTestWantsTidyModulesThatAreWhatTheyWere(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ fails, want string }{{"tidy", "run go mod tidy here, and commit the result"}, {"verify", "error: these Go modules failed: ."}} {
 		s := goTestRepo(t, "go.mod")
-		if err := testkit.WriteFile(filepath.Join(s.bin, "go"), []byte("#!/bin/sh\necho \"go $*\" >>\"$CALLS\"\n[ \"$1\" != list ] || echo x\n[ \"$2\" != "+tt.fails+" ]\n"), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, "go"), []byte("#!/bin/sh\necho \"go $*\" >>\"$CALLS\"\n[ \"$1\" != list ] || echo x\n[ \"$2\" != "+tt.fails+" ]\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		gitIn(t, s.repo, "add", "-A")

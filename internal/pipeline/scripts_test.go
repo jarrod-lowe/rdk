@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jarrod-lowe/rdk/internal/testkit"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // The scripts are run for real, in a tree laid out as a checkout, with fake
@@ -139,7 +139,7 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"aws": fakeAWS, "terraform": fakeTerraform, "gh": fakeGH, "go": fakeGo} {
-		if err := testkit.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -164,7 +164,7 @@ func (s *sandbox) write(rel, content string) string {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := testkit.WriteFile(p, []byte(content), 0o644); err != nil { // it may be a hook
+	if err := testfile.Write(p, []byte(content), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
 	return p
@@ -874,7 +874,7 @@ while [ "$1" != --output ]; do shift; done
 cp "$FAKE_ARCHIVE" "$2"
 `,
 	} {
-		if err := testkit.WriteFile(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
