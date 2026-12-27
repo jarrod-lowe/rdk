@@ -115,6 +115,7 @@ const (
 	CodeDefaultDuplicate            = "default-duplicate"
 	CodePolicyTypeUnknown           = "policy-type-unknown"
 	CodeResourceUnknown             = "resource-unknown"
+	CodeEnvironmentUnknown          = "environment-unknown"
 	CodeExplained                   = "explained"
 
 	CodeDeploymentPathBad            = "deployment-path-bad"
@@ -190,7 +191,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodeResourceUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,

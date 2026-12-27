@@ -3,12 +3,15 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 )
@@ -48,36 +51,59 @@ func TestExplainOnlyReads(t *testing.T) {
 	if err != nil || errOut != "" {
 		t.Fatalf("%v\n%s", err, errOut)
 	}
-	if want := "memory_mb is 384 in dev and stage: size \"large\" in rdk/sizes.yaml, under default, in place of 128 (rdk's own default)\n"; !strings.Contains(out, want) {
-		t.Errorf("want %q in\n%s", want, out)
+	want := `                    dev    prod   stage
+memory_mb           384    512    384    size "large" in rdk/sizes.yaml
+timeout_seconds     20     20     20     a default in rdk/house.yaml
+log_retention_days  7      365    7      a default in rdk/house.yaml
+`
+	if out != want {
+		t.Errorf("got\n%s\nwant\n%s", out, want)
 	}
 	if !maps.Equal(before, tree(t, dir)) {
 		t.Error("rdk explain changed the repository")
 	}
 }
 
-func TestExplainForAScript(t *testing.T) {
-	out, _, err := runSplit(t, explainRepo(t), "explain", "labeller", "--log-format=jsonl")
+// explainRecords runs rdk explain for a script, and returns each record by its setting
+// and type of environment.
+func explainRecords(t *testing.T, dir string, args ...string) map[string]map[string]any {
+	t.Helper()
+	out, _, err := runSplit(t, dir, append([]string{"explain", "--log-format=jsonl"}, args...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
+	records := map[string]map[string]any{}
 	for line := range strings.Lines(out) {
 		var got map[string]any
 		if err := json.Unmarshal([]byte(line), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got["setting"] == "log_retention_days" && got["environments"] == "prod" {
-			if got["code"] != "explained" || got["value"] != 365.0 || got["source"] != "rdk/house.yaml" || got["key"] != "prod" || got["resource"] != "labeller" {
-				t.Errorf("%v", got)
-			}
-			return
-		}
+		delete(got, "msg")
+		delete(got, "level")
+		records[fmt.Sprint(got["setting"], " ", got["type"])] = got
 	}
-	t.Errorf("no line for production\n%s", out)
+	return records
 }
 
-func TestExplainNeedsOneResource(t *testing.T) {
-	for _, args := range [][]string{{"explain"}, {"explain", "a", "b"}} {
+func TestExplainForAScript(t *testing.T) {
+	dir := explainRepo(t)
+	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 9 {
+		t.Errorf("%d records, want one for each setting in each environment", len(got))
+	}
+	got := explainRecords(t, dir, "thumbnailer", "prod")
+	if len(got) != 3 {
+		t.Errorf("%d records, want one for each setting", len(got))
+	}
+	want := map[string]any{"code": "explained", "resource": "thumbnailer", "setting": "memory_mb", "environment": "prod", "type": "prod",
+		"value": 512.0, "source": "rdk/sizes.yaml", "key": "prod", "size": "large",
+		"in_place_of": []any{map[string]any{"value": 256.0, "source": "rdk/house.yaml", "key": "prod"}, map[string]any{"value": 128.0}}}
+	if diff := cmp.Diff(want, got["memory_mb prod"]); diff != "" {
+		t.Error(diff)
+	}
+}
+
+func TestExplainArguments(t *testing.T) {
+	for _, args := range [][]string{{"explain"}, {"explain", "labeller", "dev", "prod"}, {"explain", "labeller", ""}} {
 		_, err := run(t, explainRepo(t), args...)
 		var d *diag.Error
 		if !errors.As(err, &d) || diag.ExitCode(err) != 1 {
@@ -98,21 +124,9 @@ func TestExplainASizeWithNoValueForAScript(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rdk", "sizes.yaml"), []byte(policy), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := runSplit(t, dir, "explain", "thumbnailer", "--log-format=jsonl")
-	if err != nil {
-		t.Fatal(err)
+	want := map[string]any{"code": "explained", "resource": "thumbnailer", "setting": "memory_mb", "type": "stage",
+		"source": "rdk/sizes.yaml", "size": "large", "in_place_of": []any{}}
+	if diff := cmp.Diff(want, explainRecords(t, dir, "thumbnailer")["memory_mb stage"]); diff != "" {
+		t.Error(diff)
 	}
-	for line := range strings.Lines(out) {
-		var got map[string]any
-		if err := json.Unmarshal([]byte(line), &got); err != nil {
-			t.Fatal(err)
-		}
-		if got["setting"] == "memory_mb" && got["types"] == "stage,prod" {
-			if _, has := got["value"]; has || got["size"] != "large" || got["source"] != "rdk/sizes.yaml" {
-				t.Errorf("%v", got)
-			}
-			return
-		}
-	}
-	t.Errorf("no line for stage and prod\n%s", out)
 }

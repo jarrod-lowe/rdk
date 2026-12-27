@@ -182,18 +182,20 @@ plan.
 
 ```text
 $ rdk explain thumbnailer
-thumbnailer has the kind lambda, and is defined in rdk/thumbnailer.yaml
-memory_mb is 384 in dev and stage: size "large" in rdk/sizes.yaml, under default, in place of 128 (rdk's own default)
-memory_mb is 512 in prod: size "large" in rdk/sizes.yaml, under prod, in place of 128 (rdk's own default)
-timeout_seconds is 10 in every environment: rdk's own default
-log_retention_days is 7 in dev and stage: a default in rdk/house.yaml, under default, in place of 30 (rdk's own default)
-log_retention_days is 365 in prod: a default in rdk/house.yaml, under prod, in place of 30 (rdk's own default)
-its names in AWS and its connections are in rdk-managed/README.md, after rdk apply
+                    dev   prod
+memory_mb           384   512   size "large" in rdk/sizes.yaml
+timeout_seconds     10    10    rdk's own default
+log_retention_days  7     365   a default in rdk/house.yaml
+
+$ rdk explain thumbnailer prod
+memory_mb           512   size "large" in rdk/sizes.yaml, under prod
+timeout_seconds     10    rdk's own default
+log_retention_days  365   a default in rdk/house.yaml, under prod
 ```
 
-- It takes one resource. It reads the files, writes nothing and calls nothing.
-- It says what lost as well as what won, so DD-7's `--trace` is not needed.
-- `--log-format=jsonl` gives one record for each line, as with rdk's other commands.
+- It takes one resource, and an environment if one is enough. It reads the files, writes nothing and calls nothing.
+- `--log-format=jsonl` gives one record for each setting in each environment. It also says what each value is in place of, so
+  DD-7's `--trace` is not needed.
 - It uses the same code that `rdk apply` uses to choose the values, so the two cannot disagree.
 - Left out: connections and permissions, which the generated README lists already.
 

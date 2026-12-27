@@ -316,7 +316,7 @@ lowest → highest precedence:
 - The order of layers stays, without pins, and without mandates for now. A size counts as what the definition says
   (layer 4), and not as a policy's default.
 - `size` and `memory_mb` together are refused, so no order is needed between them.
-- `--trace` is not needed: `rdk explain` (DD-31) says what lost as well.
+- `--trace` is not needed: `rdk explain` (DD-31) says what lost as well, in its JSONL.
 - Two policies that define the same size, or give the same default for the same type, are an error. That settles the
   conflict within a layer.
 - The example of a mandate, tracing, does not fit rdk today, as tracing is always on.
@@ -1841,9 +1841,13 @@ means in each type of environment. The definition still says nothing about envir
 
 ## DD-31 — `rdk explain`
 
-**Decision (the user's, 2026-12-27).** `rdk explain <resource>` says what each setting is in each environment, which file says
-so, and what it is in place of.
+**Decision (the user's, 2026-12-27).** `rdk explain <resource> [environment]` says what each setting is in each environment, or in
+one, and which file says so.
 
+- **The text is a table**, with a column for each environment. If the source differs between them, each is named on a line of its
+  own. The owner chose the layout.
+- **For a script there is `--log-format=jsonl`, and no option of its own:** one record for each setting in each environment. Only
+  there does it say what a value is in place of, as the table has no room for it.
 - **It reads the definitions, and nothing else.** It writes nothing, and calls neither AWS nor the network.
 - **The values are chosen by the code that `rdk apply` uses** (`internal/settings`), so the two cannot disagree.
 - **It explains the settings that a policy can give.** Any other value is as the definition says, or is rdk's own default. For
@@ -1851,8 +1855,8 @@ so, and what it is in place of.
 - **It fails with the errors of `rdk apply`** if a definition cannot be read, or a size or a default is wrong. It does not check
   names, connections or deployments, which change none of these values.
 - **Names, connections and permissions are left to the generated README**, which lists them.
-- **With no environments yet, it answers by type of environment.** If a size has no value for a type, it says so, and that
-  `rdk apply` will refuse such an environment.
+- **With no environments yet, it answers by type of environment.** If a size has no value for a type, the table has
+  "none", and says that `rdk apply` will refuse such an environment.
 
 ---
 

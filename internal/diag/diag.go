@@ -15,11 +15,23 @@ type Attr struct {
 // Value is how the logger reads an attr it cannot construct.
 func (a Attr) Value() any { return a.val }
 
-// Str, Int and Bool are the complete set of attr types. Anything else wants
+// Str, Int, Bool and List are the complete set of attr types. Anything else wants
 // to be prose in the summary.
 func Str(key, val string) Attr       { return Attr{Key: key, val: val} }
 func Int(key string, val int) Attr   { return Attr{Key: key, val: val} }
 func Bool(key string, val bool) Attr { return Attr{Key: key, val: val} }
+
+// List is a list of items that each have attrs of their own. It is there if empty too.
+func List(key string, items [][]Attr) Attr {
+	out := make([]map[string]any, len(items))
+	for i, item := range items {
+		out[i] = map[string]any{}
+		for _, a := range item {
+			out[i][a.Key] = a.val
+		}
+	}
+	return Attr{Key: key, val: out}
+}
 
 // Diagnostic is one thing rdk has to say. Summary must stand alone — Attrs is
 // a machine-readable duplicate of what it says, never the only place a fact
