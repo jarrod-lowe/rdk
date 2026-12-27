@@ -31,7 +31,7 @@ jobs:
       production: ${{ steps.matrices.outputs.production }}
       checks: ${{ steps.matrices.outputs.checks }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: matrices
@@ -47,7 +47,7 @@ jobs:
       # Two commits of history, so that a pull request's merge commit can be
       # compared with its base (the notice for other deployments). No token is
       # kept, and no permission is added.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/build
@@ -81,7 +81,7 @@ jobs:
         check: ${{ fromJSON(needs.setup.outputs.checks) }}
     steps:
       # The whole history is for the search for secrets. The others need one commit.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.check != 'secrets' && 1 || 0 }}
@@ -123,7 +123,7 @@ jobs:
       matrix:
         env: ${{ fromJSON(needs.setup.outputs.all) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/plan
@@ -182,7 +182,7 @@ jobs:
       matrix:
         env: ${{ fromJSON(needs.setup.outputs.first_wave) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/apply
@@ -217,7 +217,7 @@ jobs:
       matrix:
         env: ${{ fromJSON(needs.setup.outputs.production) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/apply
