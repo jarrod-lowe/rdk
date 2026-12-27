@@ -171,7 +171,8 @@ Each account needs the shared Terraform state bucket and the deployment roles
 before anything can deploy to it. They are CloudFormation stacks, generated
 here and deployed by someone with administrator access to the account, once,
 from a reviewed branch. The pipeline never creates or updates them: it only
-reads them, and says when they are out of date. Each account name's README gives
+reads them, and says when they are out of date. Deploy them before the first pull
+request, as its plan needs them already. Each account name's README gives
 the templates, the order, and four ways to deploy them: its
 `bootstrap.sh`, the CloudFormation console, the AWS CLI, or your own stacks and
 pipelines:
@@ -260,6 +261,21 @@ file.
 
 GitHub's Free plan has no environment protection for a private repository, so
 nothing there keeps the apply role to `main`: do not deploy from one.
+
+### Approving production
+
+Read the plan for production in the pipeline's comment on the pull request, before
+you merge. After the merge, and the development and stage environments, the run on
+`main` waits. A reviewer opens it in the repository's **Actions** tab, and chooses
+**Review deployments**, the environment, and **Approve and deploy**. GitHub knows only
+the account: any person or program that acts with a reviewer's account, an AI agent
+included, can approve.
+
+### If a deployment fails
+
+The run says what went wrong, and in which definition. What was already made stays, and
+production is not started if an earlier environment failed. Correct it in a new pull
+request, and merge that: the deployment carries on from there.
 
 ## Code checks
 
@@ -354,8 +370,8 @@ It does not set a wait timer, and one set by hand is kept
 (it changes nothing else). It is safe to run again.
 
 An administrator of the repository runs it, with the GitHub CLI (`gh`)
-signed in as themselves, from a clone of the repository: before the first
-merge to `main`, and again after adding an environment or changing reviewers.
+signed in as themselves, from a clone of the repository: before the first pull request
+is merged to `main`, and again after adding an environment or changing reviewers.
 It uses the deployment file of the repository `gh` says it is in (the
 reviewers come from its JSON), refuses a repository that has none or whose ids GitHub
 contradicts, and names any reviewer GitHub does not know.
@@ -515,8 +531,9 @@ against them, as the pipeline does. If init reports that the provider does not
 match, stop: do not delete the lock file, run init with `-upgrade`, or drop
 `-lockfile=readonly`, even if Terraform suggests it. `rdk apply` puts the file
 back if it changes, and a new rdk release is what raises the provider. The file
-must be committed with the rest of `rdk-managed/`, so make sure no `.gitignore`
-rule hides it: without it, init fails in the pipeline.
+must be committed with the rest of `rdk-managed/`: without it, init fails in the
+pipeline. `rdk-managed/.gitignore` sees to that, and leaves out what Terraform
+downloads and any state.
 
 These commands are for Terraform. OpenTofu takes the provider from its own
 registry, which this lock file does not cover, so it refuses to initialise with
@@ -526,7 +543,7 @@ Set `deployment` to the path of your deployment's JSON and `env` to one of:
 `dev`, `stage`.
 
 ```sh
-deployment=../deployments/<host>/<owner>/<repo>.json
+deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 env=<environment>
 
 vars=$(mktemp -d)/deployment.tfvars.json

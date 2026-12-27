@@ -207,11 +207,24 @@ func TestValidateSettingsErrors(t *testing.T) {
 				t.Errorf("code/field/file = %q/%q/%q, want %q/%q/c.yaml", d.Code, d.Field, d.File, c.code, c.field)
 			}
 			errContains(t, err, c.text...)
-			if c.code == diag.CodeUnknownField && !strings.Contains(d.Hint, "valid fields: profile, prefix, n") {
+			if c.code == diag.CodeUnknownField && !strings.Contains(d.Hint, "valid fields: profile (read-only, write-only, read-write), prefix, n") {
 				t.Errorf("hint = %q", d.Hint)
 			}
 		})
 	}
+}
+
+// Only a kind that takes connections says so, whichever of its fields was wrong.
+func TestUnknownFieldListsConnections(t *testing.T) {
+	fn := "kind: lambda\nname: x\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
+	for text, want := range map[string]bool{fn + "colour: red\n": true, fn + "connections: {}\ncolour: red\n": true, "kind: s3-bucket\nname: x\ndescription: d\ncolour: red\n": false} {
+		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": text}), "rdk")
+		if d := diagOf(t, err); d.Code != diag.CodeUnknownField || strings.HasSuffix(d.Hint, ", connections") != want {
+			t.Errorf("%s\n%v, hint %q", text, err, d.Hint)
+		}
+	}
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": fn + "conections: { photos: [{}] }\n"}), "rdk")
+	errContains(t, err, `did you mean "connections"?`)
 }
 
 func TestValidateSettingsEmptyPrefixUsesBareNames(t *testing.T) {

@@ -31,20 +31,24 @@ that the committed files are what it generates. A build from a checkout calls it
 
 ## Start a project
 
-1. In a clone of your repository on GitHub, run `rdk init`. It writes `rdk/config.yaml`,
-   and a deployment file, `rdk/deployments/github.com/<owner>/<repo>.yaml`.
+GitHub needs a first commit on `main` before it can take a pull request. If the repository
+is empty, make one, with a `README.md` for example, and push it.
+
+1. In a clone of the repository, on a new branch, run `rdk init`. It writes
+   `rdk/config.yaml`, a `go.mod` if there is none, and a deployment file,
+   `rdk/deployments/github.com/<owner>/<repo>.yaml`.
    Check the project's name in `rdk/config.yaml` now: it comes from the name of the
    directory, and it goes into the name of every resource in AWS. It cannot be changed
    once something is deployed. Nor can an environment's name, account or region.
    `rdk apply` refuses such a change, except of an environment's name. If nothing is
    deployed yet, run `rdk apply --allow-renames`.
 2. Add a file for each resource, and one for each environment. For example,
-   `rdk/photos.yaml`:
+   `rdk/notes.yaml`:
 
    ```yaml
    kind: s3-bucket
-   name: photos
-   description: Original photos
+   name: notes
+   description: Notes, as text files
    ```
 
    and `rdk/dev.yaml`:
@@ -57,61 +61,203 @@ that the committed files are what it generates. A build from a checkout calls it
    account: workloads-dev
    ```
 
-   A function can ask for its memory by the name of a size, such as `size: large`, and
-   `rdk/sizes.yaml` then says what each size means in each type of environment. The names
-   and the numbers are yours:
-
-   ```yaml
-   kind: policy
-   name: sizes
-   description: What each size means
-   sizes:
-     lambda:
-       small: { memory_mb: { default: 128, prod: 256 } }
-       large: { memory_mb: { default: 384, prod: 512 } }
-   ```
-
-   `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
-   whatever the environments are called.
-
-   A policy can also give defaults, for what a definition leaves out. rdk keeps a
-   function's logs for 30 days. This keeps them for a year in production, and for a week
-   elsewhere:
-
-   ```yaml
-   kind: policy
-   name: house
-   description: What holds unless a definition says otherwise
-   defaults:
-     lambda:
-       log_retention_days: { default: 7, prod: 365 }
-   ```
-
-   `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
-   logs that are older. Removing a default can shorten it as well, back to 30 days. The
-   plan in the pull request warns of both.
-
-   `rdk explain thumbnailer` says what each of these settings is in each environment, and
-   which file says so. It only reads the definitions. `rdk explain thumbnailer prod` is for
-   one environment. For a script, add `--log-format=jsonl`:
+   [Write a function](#write-a-function) adds one that uses the bucket.
+3. In the deployment file, give the number of the AWS account `workloads-dev` and the
+   region of `dev`. If `rdk init` could not look up GitHub's ids of the repository, they are
+   needed too. The comments in the file show how.
+4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
+5. **Before you open the pull request**, an administrator of each AWS account prepares it,
+   once, from this branch: the plan needs what this makes. Read
+   `rdk-managed/bootstrap/<account name>/README.md` first. The script needs AWS CLI 2 and
+   `jq`. It checks everything and then deploys without asking, unless your definitions ask
+   for permissions of their own:
 
    ```sh
-   rdk explain thumbnailer prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
+   AWS_PROFILE=<an administrator's profile> ./rdk-managed/bootstrap/<account name>/bootstrap.sh
    ```
 
-3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. The comments in the file show how.
-4. Run `rdk apply`, read what it wrote, and commit everything.
-5. Before the first merge, an administrator prepares each AWS account and GitHub's
-   environments, once. `rdk-managed/README.md` says how, under "Bootstrap" and "GitHub
-   environments". The second also protects `main`, so that it changes only by pull requests
-   whose checks passed, and switches on GitHub's security features. It shows what it will
-   change, and asks.
-6. Open a pull request. The pipeline comments what it would change, and deploys when you
-   merge.
+6. Open a pull request to `main`. The pipeline comments what it would change in each
+   environment. Read that.
+7. **Before you merge**, an administrator of the repository runs
+   `rdk-managed/bootstrap/github.sh`, once. It needs GitHub's CLI, `gh`, logged in, and
+   `jq`. It makes GitHub's environments, with who approves production. It also protects
+   `main`, so that it changes only by pull requests whose checks passed, and switches on
+   GitHub's security features. For these two it shows what it will change, and asks.
+8. Merge. The pipeline deploys to `dev` and `stage` environments, and then to production,
+   [when someone approves](#approve-production).
 
 `rdk-managed/README.md` describes your own project: its names, its connections, its
 pipeline and how to deploy by hand.
+
+## Write a function
+
+`rdk/save-note.yaml` describes a function, and connects it to the bucket:
+
+```yaml
+kind: lambda
+name: save-note
+description: Keeps a note in the bucket
+input: { type: Note }
+output: { type: Saved }
+connections:
+  notes: [{ profile: write-only }]
+```
+
+`input` and `output` are Go types of your own. For an event of AWS's, write
+`{ aws: S3Event }`. The `profile` says what the function may do with the bucket: `read-only`,
+`write-only` or `read-write`. rdk makes an IAM role that
+allows that, logs and traces, and nothing more.
+
+1. Run `rdk apply`. It writes the start of the function in `handlers/save-note/`, once, and
+   then that code is yours. It also prints a `go get` command, for the modules that the
+   generated code needs: run it.
+2. Say what is in the two types, in `note_type.go`:
+
+   ```go
+   package savenote
+
+   // Note is the input of the save-note function.
+   type Note struct {
+   	ID   string `json:"id"`
+   	Text string `json:"text"`
+   }
+   ```
+
+   and in `saved_type.go`:
+
+   ```go
+   package savenote
+
+   // Saved is the output of the save-note function.
+   type Saved struct {
+   	Key string `json:"key"`
+   }
+   ```
+
+3. Write what the function does, in `handler.go`. `New` runs once, when Lambda starts a copy
+   of the function, and `Handle` runs for each call. The connection gives the bucket's name
+   in an environment variable. `rdk-managed/README.md` lists each function's, under
+   "Connections".
+
+   ```go
+   package savenote
+
+   import (
+   	"context"
+   	"fmt"
+   	"log/slog"
+   	"os"
+   	"strings"
+
+   	"github.com/aws/aws-sdk-go-v2/aws"
+   	"github.com/aws/aws-sdk-go-v2/config"
+   	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+   	"github.com/acme/notes/rdk-managed/lambdaruntime" // your module's path, from go.mod
+   )
+
+   // The compiler checks this line against the types in the rdk definition.
+   var _ lambdaruntime.Handler[Note, Saved] = (*Handler)(nil)
+
+   // Handler keeps notes in a bucket.
+   type Handler struct {
+   	bucket string
+   	client *s3.Client
+   }
+
+   // New runs once per cold start.
+   func New(ctx context.Context) (*Handler, error) {
+   	cfg, err := config.LoadDefaultConfig(ctx)
+   	if err != nil {
+   		return nil, fmt.Errorf("load the AWS configuration: %w", err)
+   	}
+   	return &Handler{bucket: os.Getenv("NOTES_BUCKET_NAME"), client: s3.NewFromConfig(cfg)}, nil
+   }
+
+   // Handle keeps one note.
+   func (h *Handler) Handle(ctx context.Context, in Note) (Saved, error) {
+   	key := in.ID + ".txt"
+   	_, err := h.client.PutObject(ctx, &s3.PutObjectInput{
+   		Bucket: aws.String(h.bucket), Key: aws.String(key), Body: strings.NewReader(in.Text),
+   	})
+   	if err != nil {
+   		return Saved{}, fmt.Errorf("save the note: %w", err)
+   	}
+   	slog.InfoContext(ctx, "note saved", "key", key)
+   	return Saved{Key: key}, nil
+   }
+   ```
+
+   An error that `Handle` returns goes to the caller, and to the function's log.
+4. Get the modules that your code uses, check that it compiles, and commit everything:
+
+   ```sh
+   go get github.com/aws/aws-sdk-go-v2/config github.com/aws/aws-sdk-go-v2/service/s3
+   go mod tidy
+   go vet ./...
+   ```
+
+## Sizes and defaults
+
+A function can ask for its memory by the name of a size, such as `size: large`, and
+`rdk/sizes.yaml` then says what each size means in each type of environment. The names
+and the numbers are yours:
+
+```yaml
+kind: policy
+name: sizes
+description: What each size means
+sizes:
+  lambda:
+    small: { memory_mb: { default: 128, prod: 256 } }
+    large: { memory_mb: { default: 384, prod: 512 } }
+```
+
+`default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
+whatever the environments are called.
+
+A policy can also give defaults, for what a definition leaves out. rdk keeps a
+function's logs for 30 days. With this in `rdk/house.yaml`, it is a year in
+production, and a week elsewhere:
+
+```yaml
+kind: policy
+name: house
+description: What holds unless a definition says otherwise
+defaults:
+  lambda:
+    log_retention_days: { default: 7, prod: 365 }
+```
+
+`memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
+logs that are older. Removing a default can shorten it as well, back to 30 days. The
+plan in the pull request warns of both.
+
+`rdk explain save-note` says what each of these settings is in each environment, and
+which file says so. It only reads the definitions. `rdk explain save-note prod` is for
+one environment. For a script, add `--log-format=jsonl`:
+
+```sh
+rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
+```
+
+## Approve production
+
+An environment of type `prod` waits for one of the `reviewers` in your deployment file.
+
+1. Read the plan for it before you merge: it is in the pipeline's comment on the pull request.
+2. After the merge and the deployment to `dev` and `stage`, open the run on `main`, in the
+   repository's **Actions** tab. Choose **Review deployments**, then the environment, then
+   **Approve and deploy**.
+
+GitHub knows only the account: any person or program that acts with a reviewer's account, an
+AI agent included, can approve.
+
+## If a deployment fails
+
+The run says what went wrong, and in which definition. What was already made stays, and if it
+was `dev` or `stage`, production is not started. Correct it in a new pull request, and merge
+that: the deployment carries on from there.
 
 ## Upgrade
 
@@ -155,6 +301,11 @@ settings on GitHub, under **Rules**, then **Rulesets**.
 The same is needed before you remove the last environment, or stop using rdk: both take
 away the workflow that reports the check. An administrator deletes the ruleset, or sets its
 enforcement status to **Disabled**, and `main` is then not protected.
+
+## Remove a project
+
+`rdk-managed/bootstrap/<account name>/README.md` has the steps, under "Removing this
+repository": the buckets, what is deployed, and then what the bootstrap made.
 
 ## What to expect of v0.x
 
