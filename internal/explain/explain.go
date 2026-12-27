@@ -52,6 +52,12 @@ func Resource(store repofs.Store, dir, name string) (lines, warnings []diag.Diag
 		hasSettings = true
 		for _, g := range group(in, func(typ string) []settings.Value { return table.Why(d, f, typ) }) {
 			won := g.values[0]
+			about := append(attrs(dir, d, won), diag.Str("setting", f.Name), diag.Str(in.attr, strings.Join(g.in, ",")))
+			if won.Value == nil { // only for types that no environment has yet
+				say(fmt.Sprintf("%s has no value in %s: size %q in %s/%s gives none, so rdk apply will refuse such an environment",
+					f.Name, g.where(in), won.Source.Size, dir, won.Source.File), about...)
+				continue
+			}
 			text := fmt.Sprintf("%s is %v in %s: %s", f.Name, won.Value, g.where(in), source(dir, d, won.Source))
 			var lost []string
 			for _, v := range g.values[1:] {
@@ -60,7 +66,7 @@ func Resource(store repofs.Store, dir, name string) (lines, warnings []diag.Diag
 			if len(lost) > 0 {
 				text += ", in place of " + settings.And(lost)
 			}
-			say(text, append(attrs(dir, d, won), diag.Str("setting", f.Name), diag.Str(in.attr, strings.Join(g.in, ",")))...)
+			say(text, about...)
 		}
 	}
 	if !hasSettings {
@@ -171,9 +177,13 @@ func source(dir string, d parse.Definition, s settings.Source) string {
 // attrs is a value and its source for a script. With no source it is rdk's own
 // default. (The key "file" is the logger's own.)
 func attrs(dir string, d parse.Definition, v settings.Value) []diag.Attr {
-	out := []diag.Attr{diag.Str("value", fmt.Sprint(v.Value))}
-	if n, ok := v.Value.(int); ok {
-		out[0] = diag.Int("value", n)
+	var out []diag.Attr
+	switch value := v.Value.(type) {
+	case nil: // a size with none
+	case int:
+		out = append(out, diag.Int("value", value))
+	default:
+		out = append(out, diag.Str("value", fmt.Sprint(value)))
 	}
 	for _, a := range []struct{ key, value string }{{"size", v.Source.Size}, {"key", v.Source.Key}} {
 		if a.value != "" {

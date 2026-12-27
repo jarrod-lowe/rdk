@@ -57,6 +57,14 @@ func TestResource(t *testing.T) {
 			"log_retention_days is 7 in dev and stage: a default in rdk/house.yaml, under default, in place of 30 (rdk's own default)",
 			"log_retention_days is 365 in prod: a default in rdk/house.yaml, under prod, in place of 30 (rdk's own default)",
 			"there are no environments yet, so this is by type of environment", last}},
+		// rdk's own default never takes the place of a size (DD-29).
+		"no environments, and a size without some types": {"api", map[string]string{"api.yaml": function + "size: large\n",
+			"sizes.yaml": "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: { dev: 256 } }\ndefaults:\n  lambda:\n    memory_mb: { default: 512 }\n"}, []string{api,
+			"memory_mb is 256 in dev: size \"large\" in rdk/sizes.yaml, under dev, in place of 512 (a default in rdk/sizes.yaml, under default) and 128 (rdk's own default)",
+			"memory_mb has no value in stage and prod: size \"large\" in rdk/sizes.yaml gives none, so rdk apply will refuse such an environment",
+			"timeout_seconds is 10 in every environment: rdk's own default",
+			"log_retention_days is 30 in every environment: rdk's own default",
+			"there are no environments yet, so this is by type of environment", last}},
 		"a kind that no policy is about": {"photos", map[string]string{"photos.yaml": "kind: s3-bucket\nname: photos\ndescription: d\n", "dev.yaml": dev}, []string{
 			"photos has the kind s3-bucket, and is defined in rdk/photos.yaml",
 			"no policy can give a value to a resource of this kind: each setting is as rdk/photos.yaml says, or is rdk's own default", last}},

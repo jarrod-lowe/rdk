@@ -85,3 +85,34 @@ func TestExplainNeedsOneResource(t *testing.T) {
 		}
 	}
 }
+
+// A script must not find a value where rdk apply would refuse the environment.
+func TestExplainASizeWithNoValueForAScript(t *testing.T) {
+	dir := explainRepo(t)
+	for _, env := range []string{"dev", "stage", "prod"} {
+		if err := os.Remove(filepath.Join(dir, "rdk", env+".yaml")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: { dev: 256 } }\n"
+	if err := os.WriteFile(filepath.Join(dir, "rdk", "sizes.yaml"), []byte(policy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runSplit(t, dir, "explain", "thumbnailer", "--log-format=jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(out) {
+		var got map[string]any
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["setting"] == "memory_mb" && got["types"] == "stage,prod" {
+			if _, has := got["value"]; has || got["size"] != "large" || got["source"] != "rdk/sizes.yaml" {
+				t.Errorf("%v", got)
+			}
+			return
+		}
+	}
+	t.Errorf("no line for stage and prod\n%s", out)
+}

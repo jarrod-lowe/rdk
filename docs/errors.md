@@ -196,7 +196,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `module-created` | `rdk apply` made the directory of a new `terraform` definition's module, with a skeleton. It is yours from then on. The hint lists the outputs you must write. If you did not add a definition, look for a renamed one: its old module is reported as `orphaned-module`. |
 | `init-complete` | `rdk init` finished. |
 | `module-ignored` | `--module` was given to `rdk init` but `go.mod` already exists, so it was left alone. Nothing to fix; edit `go.mod` yourself to change the module path. |
-| `explained` | A line of `rdk explain`; carries `resource`. A line about a value also carries `setting`, `value`, `environments` (separated by commas, or `types` if there are no environments yet), and where the value is from: `source` (a file), `size` and `key` (the type of environment, or `default`). Without `source` it is rdk's own default. |
+| `explained` | A line of `rdk explain`; carries `resource`. A line about a value also carries `setting`, `value`, `environments` (separated by commas, or `types` if there are no environments yet), and where the value is from: `source` (a file), `size` and `key` (the type of environment, or `default`). Without `source` it is rdk's own default. Without `value`, the size has none for these types, and `rdk apply` will refuse an environment that has one of them. |
 | `version` | `rdk version` output; carries `version`. |
 | `lock-held` | `rdk lock` took a held lock; carries `lock_id`. It outlives this process — only `rdk unlock` or `--break-lock` ends it. |
 | `unlocked` | `rdk unlock` released a held lock; carries `lock_id`. |

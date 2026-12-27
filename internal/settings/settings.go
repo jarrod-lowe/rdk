@@ -37,7 +37,7 @@ type Source struct {
 
 // Value is one setting's value in one environment.
 type Value struct {
-	Value  any
+	Value  any // nil if a size has none for the type, which Resolve refuses once an environment has it
 	Source Source
 }
 
@@ -115,16 +115,20 @@ type rules struct {
 }
 
 // says is everything that gives d a value for one setting in environments of one type.
-// The first holds, and it is over the others. The last is always rdk's own default.
+// The first holds, and it is over the others. The last is rdk's own default, unless d asks
+// for a size that has no value for the type: then that is all, as nothing takes its place.
 func (r rules) says(d parse.Definition, f schema.Field, typ string) []Value {
 	var out []Value
 	if v, ok := d.Attrs[f.Name]; ok {
 		out = append(out, Value{Value: v, Source: Source{File: d.File}})
 	}
 	if name, asked := d.Attrs[SizeField].(string); asked && f.Sized {
-		if v, ok := r.sizes[d.Kind][name].settings[f.Name].in(typ); ok {
-			out = append(out, v)
+		s := r.sizes[d.Kind][name]
+		v, ok := s.settings[f.Name].in(typ)
+		if !ok {
+			return []Value{{Source: Source{File: s.file, Size: name}}}
 		}
+		out = append(out, v)
 	}
 	if v, ok := r.defaults[d.Kind][f.Name].in(typ); ok {
 		out = append(out, v)

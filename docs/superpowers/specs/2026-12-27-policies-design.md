@@ -266,11 +266,11 @@ Each is one pull request and useful by itself.
 | 4 | **`log_retention_days` and `defaults`** together. *Built.* | Yes, short: an upgrade changes nothing, and a new value arrives |
 | 5 | **`rdk explain`.** *Built.* | No |
 
-**Log retention waits until after sizes.** It is 30 days now and can be changed at any time. By itself it would only be
+**Log retention came after sizes.** It was 30 days, and can be changed at any time. By itself it would only have been
 one more number in a definition. With `defaults` it does what it is for.
 
-**`rdk explain` waits too.** With sizes alone there are three places a value can come from, and the variables files show the
-result. It earns its place when `defaults` arrive. The code of slice 3 keeps where each value came from, from the start.
+**`rdk explain` came last.** With sizes alone there were three places a value could come from, and the variables files show the
+result. It earned its place when `defaults` arrived. The code kept where each value came from since slice 3.
 
 **A real project can start after slice 2.** The rest can be added while it runs, and replaces nothing.
 

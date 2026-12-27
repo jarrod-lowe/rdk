@@ -1851,7 +1851,8 @@ so, and what it is in place of.
 - **It fails with the errors of `rdk apply`** if a definition cannot be read, or a size or a default is wrong. It does not check
   names, connections or deployments, which change none of these values.
 - **Names, connections and permissions are left to the generated README**, which lists them.
-- **With no environments yet, it answers by type of environment.**
+- **With no environments yet, it answers by type of environment.** If a size has no value for a type, it says so, and that
+  `rdk apply` will refuse such an environment.
 
 ---
 
