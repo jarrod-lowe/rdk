@@ -24,24 +24,22 @@ import (
 // TerraformVersion is the Terraform release the pipeline installs. The S3
 // backend's use_lockfile needs 1.10 or later, which the generated root also
 // requires (required_version). It is an exact version so every run uses the
-// one that was tested; raise it deliberately, with the rdk release that does, and
-// TerraformSHA256 with it.
+// one that was tested. scripts/update-versions.sh raises it, and TerraformSHA256 with it.
 const TerraformVersion = "1.17.3"
 
 // TerraformSHA256 is the hash of that release's archive for the workflow's runner,
 // terraform_<version>_linux_amd64.zip. install-terraform.sh runs nothing from an
-// archive with another one. Take it from the release's terraform_<version>_SHA256SUMS
-// after checking that file's signature (its .sig) with HashiCorp's key, whose
-// fingerprint is C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F. rdk's own CI
-// installs Terraform with the script and this hash, so a wrong one fails there.
+// archive with another one. It is in a list that HashiCorp signs, which
+// scripts/update-versions.sh checks. rdk's own CI installs Terraform with the script and
+// this hash, so a wrong one fails there.
 const TerraformSHA256 = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510"
 
 // WorkflowPath is the workflow, an rdk-owned file outside rdk-managed/
 // (DD-14), where GitHub looks for it.
 const WorkflowPath = ".github/workflows/rdk.yml"
 
-// SecurityWorkflowPath is the workflow that runs go-vuln every week, another rdk-owned
-// file outside rdk-managed/. It is there only if a kind asks for that check.
+// SecurityWorkflowPath is the workflow that asks every week for known vulnerabilities and
+// for a new release of rdk, another rdk-owned file outside rdk-managed/.
 const SecurityWorkflowPath = ".github/workflows/rdk-security.yml"
 
 // Dir is where the pipeline's files go, relative to the managed directory.
@@ -122,7 +120,8 @@ func ImplementedChecks() []codecheck.Name {
 
 // checksDocument is checks.json: the code checks that suit this repository. It is a file
 // of its own, and not part of environments.json, because code-checks.sh also reads it on
-// a laptop, and it has nothing to do with where anything is deployed.
+// a laptop, and it has nothing to do with where anything is deployed. The scripts add the
+// checks for what git tracks (read_checks in lib.sh), which rdk apply does not know.
 type checksDocument struct {
 	Checks []codecheck.Name `json:"checks"`
 }
@@ -137,6 +136,9 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err := set.Bytes(repofs.AtRepoRoot(WorkflowPath), workflow); err != nil {
 		return err
 	}
+	if err := set.Bytes(repofs.AtRepoRoot(SecurityWorkflowPath), securityWorkflow); err != nil {
+		return err
+	}
 	doc, err := environmentsDoc(spec)
 	if err != nil {
 		return err
@@ -148,11 +150,6 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	for _, n := range checks {
 		if !slices.Contains(ImplementedChecks(), n) {
 			return fmt.Errorf("pipeline: a kind asks for the code check %q, which has no script", n)
-		}
-	}
-	if slices.Contains(checks, codecheck.GoVuln) {
-		if err := set.Bytes(repofs.AtRepoRoot(SecurityWorkflowPath), securityWorkflow); err != nil {
-			return err
 		}
 	}
 	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks}); err != nil {

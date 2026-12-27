@@ -92,7 +92,7 @@ jobs:
   # Pull requests from forks, and runs that Dependabot starts, get a read-only token and
   # no secrets, and no AWS credentials: a plan could only fail. It is who started the run
   # that counts, not whose pull request it is, so a person's push to Dependabot's branch
-  # is planned. The check job fails a run of Dependabot's that needs a plan.
+  # is planned. The check job fails every run of Dependabot's (dependabot.sh).
   plan-skipped:
     if: >- # zizmor: ignore[bot-conditions] the job only prints a notice, so nothing is won by pretending to be Dependabot
       github.event_name == 'pull_request'
@@ -102,7 +102,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - run: echo "::notice::plans are skipped for pull requests from forks and for runs that Dependabot starts - they get no AWS credentials. Review the change. For a plan, put a fork's change on a branch in this repository, or push a commit to Dependabot's branch."
+      - run: echo "::notice::plans are skipped for pull requests from forks and for runs that Dependabot starts - they get no AWS credentials. Review the change. For a plan, put a fork's change on a branch in this repository, or push a commit, which can be empty, to Dependabot's branch."
 
   # Does not wait for the code checks, so that the plan is there sooner.
   plan:

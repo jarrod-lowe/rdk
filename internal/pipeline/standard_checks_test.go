@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -183,7 +185,7 @@ func TestWhatTheChecksLookAt(t *testing.T) {
 		"rumdl":         "rumdl check --no-cache --color never --isolated --disable MD013,MD076 -- -d.md README.md a b/c.md",
 		"shellcheck":    "shellcheck -x -P SCRIPTDIR --color=never --norc -- ./bin/env ./bin/plain ./bin/s ./x.sh ./y.bash",
 		"shfmt":         "shfmt -d -i 2 -ci -- ./bin/env ./bin/plain ./bin/s ./x.sh ./y.bash",
-		"actionlint":    "actionlint -no-color -shellcheck " + s.bin + "/shellcheck -pyflakes= .github/workflows/mine.yaml .github/workflows/rdk.yml",
+		"actionlint":    "actionlint -no-color -shellcheck " + s.bin + "/shellcheck -pyflakes= .github/workflows/mine.yaml .github/workflows/rdk-security.yml .github/workflows/rdk.yml",
 		"zizmor":        "zizmor --offline --no-progress --color never --min-severity medium .github",
 		"golangci-lint": "golangci-lint run --allow-parallel-runners --color never --config " + s.repo + "/rdk-managed/pipeline/config/golangci.yml . ./a",
 	} {
@@ -414,6 +416,20 @@ esac
 	return s
 }
 
+// govulncheckVersion is the one in the script, which scripts/update-versions.sh raises.
+func govulncheckVersion(t *testing.T) string {
+	t.Helper()
+	raw, err := static.ReadFile("static/scripts/checks/go-vuln.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^version=(v\d+\.\d+\.\d+)$`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("go-vuln.sh has no exact version of govulncheck")
+	}
+	return string(m[1])
+}
+
 func TestGoVulnFailsForWhatTheCodeReaches(t *testing.T) {
 	t.Parallel()
 	s := vulnRepo(t, ".")
@@ -422,7 +438,7 @@ func TestGoVulnFailsForWhatTheCodeReaches(t *testing.T) {
 		t.Errorf("none: exit %d:\n%s", code, out)
 	}
 	// In JSON it exits with 0 whatever it finds.
-	mustContain(t, "calls", s.log(), "go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 (go1.99.1+auto)", "govulncheck -format json ./...\n")
+	mustContain(t, "calls", s.log(), "go install golang.org/x/vuln/cmd/govulncheck@"+govulncheckVersion(t)+" (go1.99.1+auto)", "govulncheck -format json ./...\n")
 
 	s.write("govulncheck.json", vulnHead+vulnUnreached)
 	if code, out = s.run("code-checks.sh", "go-vuln"); code != 0 || strings.Count(out, "GO-2099-0002") != 1 || !strings.Contains(out, "nothing to do: GO-2099-0002\n") {
@@ -459,7 +475,7 @@ func TestGoVulnIsBuiltWithTheProjectsGo(t *testing.T) {
 		if code, out := s.run("code-checks.sh", "go-vuln"); code != 0 {
 			t.Errorf("%s: exit %d:\n%s", version, code, out)
 		}
-		mustContain(t, "calls", s.log(), "go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 "+want)
+		mustContain(t, "calls", s.log(), "go install golang.org/x/vuln/cmd/govulncheck@"+govulncheckVersion(t)+" "+want)
 	}
 }
 
@@ -559,14 +575,10 @@ func TestGoTestWantsTidyModulesThatAreWhatTheyWere(t *testing.T) {
 
 func TestSecurityWorkflow(t *testing.T) {
 	t.Parallel()
-	spec := sample()
-	if _, ok := render(t, spec).outside[SecurityWorkflowPath]; ok {
-		t.Error("it is there, and no kind asks for go-vuln")
-	}
-	spec.Checks = append(spec.Checks, codecheck.GoVuln)
+	spec := sample() // no kind of it asks for go-vuln
 	raw := render(t, spec).outside[SecurityWorkflowPath]
 	if raw == nil {
-		t.Fatal("it is not there, and a kind asks for go-vuln")
+		t.Fatal("it is not there")
 	}
 	var w struct {
 		On struct {
@@ -584,17 +596,27 @@ func TestSecurityWorkflow(t *testing.T) {
 	if len(w.On.Schedule) != 1 || w.On.Schedule[0].Cron != "43 17 * * 1" || !strings.Contains(string(raw), "\n  workflow_dispatch:\n") {
 		t.Errorf("on = %+v", w.On)
 	}
-	if len(w.Permissions) != 0 || w.Concurrency != nil || len(w.Jobs) != 1 {
+	if len(w.Permissions) != 0 || w.Concurrency != nil || len(w.Jobs) != 3 {
 		t.Errorf("%+v", w)
 	}
-	j := w.Jobs["go-vuln"]
-	if len(j.Permissions) != 1 || j.Permissions["contents"] != "read" || len(j.Steps) != 2 ||
-		j.Steps[0].With["persist-credentials"] != false || j.Steps[1].Uses != "./rdk-managed/pipeline/actions/code-checks" || j.Steps[1].With["check"] != "go-vuln" {
-		t.Errorf("job = %+v", j)
+	for name, want := range map[string]struct {
+		uses        string
+		check       any
+		permissions map[string]string
+	}{
+		"go-vuln":            {"code-checks", "go-vuln", map[string]string{"contents": "read"}},
+		"vulnerable-actions": {"vulnerable-actions", nil, map[string]string{"contents": "read"}},
+		"rdk-release":        {"rdk-release", nil, map[string]string{"contents": "read", "issues": "write"}},
+	} {
+		j := w.Jobs[name]
+		if !maps.Equal(j.Permissions, want.permissions) || len(j.Steps) != 2 || j.If != "" || j.Needs != nil ||
+			j.Steps[0].With["persist-credentials"] != false || j.Steps[1].Uses != "./rdk-managed/pipeline/actions/"+want.uses || j.Steps[1].With["check"] != want.check {
+			t.Errorf("%s = %+v", name, j)
+		}
 	}
 	// The same versions of the actions as the other workflow has.
 	for _, u := range usesLines(string(raw)) {
-		if !slices.Contains(usesLines(string(workflow)), u) {
+		if !strings.HasPrefix(u[0], "./") && !slices.Contains(usesLines(string(workflow)), u) {
 			t.Errorf("%v is not in the main workflow", u)
 		}
 	}

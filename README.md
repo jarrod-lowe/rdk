@@ -116,10 +116,17 @@ pipeline and how to deploy by hand.
 ## Upgrade
 
 1. Read the notes of each release that you pass.
-2. On a new branch, install the new version, and run `rdk apply`. It says which version
-   you come from.
-3. Read the difference with `git add -A` and then `git diff --cached`, which shows new files
-   too. Commit it, and open a pull request. Read the plan as well: a new version can change
+2. On a new branch, install the new version, apply it, and read the difference:
+
+   ```sh
+   go install github.com/jarrod-lowe/rdk@latest
+   rdk apply
+   git add -A
+   git diff --cached
+   ```
+
+   `rdk apply` says which version you come from. With `git add -A`, git shows new files too.
+3. Commit it, and open a pull request. Read the plan as well: a new version can change
    resources that are deployed.
 4. If the pipeline warns that the roles in AWS are behind, an administrator runs
    `bootstrap.sh` **from this branch, shortly before you merge**. From then until the merge,

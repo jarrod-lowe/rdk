@@ -116,7 +116,6 @@ func TestCodeChecksJobAndAction(t *testing.T) {
 func checksRepo(t *testing.T, checks map[string]string) *sandbox {
 	t.Helper()
 	s := newSandbox(t, sample())
-	gitIn(t, s.repo, "init", "-q")
 	if checks != nil {
 		b, err := json.Marshal(map[string][]string{"checks": append([]string{}, keys(checks)...)})
 		if err != nil {
@@ -258,6 +257,72 @@ func TestAnEmptyListSaysSo(t *testing.T) {
 	}
 }
 
+// What there is to check does not have to come from a kind, nor from before the last
+// rdk apply.
+func TestTheChecksFollowWhatIsInTheRepository(t *testing.T) {
+	t.Parallel()
+	const pass = "echo ran\n"
+	all := map[string]string{"go-lint": pass, "go-test": pass, "go-vuln": pass, "terraform": pass, "secrets": pass}
+	for name, tt := range map[string]struct {
+		files   []string // that git tracks
+		prepare func(*sandbox)
+		want    string
+	}{
+		"only what is asked for":           {nil, nil, `["secrets"]`},
+		"a go.mod":                         {[]string{"go.mod"}, nil, `["go-lint","go-test","go-vuln","secrets"]`},
+		"a go.mod further down":            {[]string{"a b/c/go.mod"}, nil, `["go-lint","go-test","go-vuln","secrets"]`},
+		"rdk's own":                        {[]string{"rdk-managed/x/go.mod"}, nil, `["secrets"]`},
+		"names that are alike":             {[]string{"xgo.mod", "go.mod.txt", "go.mod.d/x"}, nil, `["secrets"]`},
+		"a go.mod that git does not track": {nil, func(s *sandbox) { s.write("go.mod", "module x\n") }, `["secrets"]`},
+		"terraform":                        {[]string{"terraform/jobs/main.tf"}, nil, `["secrets","terraform"]`},
+		"a file called terraform":          {[]string{"terraform"}, nil, `["secrets"]`},
+		"both, and asked for already": {[]string{"go.mod", "terraform/x"}, func(s *sandbox) {
+			s.write("rdk-managed/pipeline/checks.json", `{"checks": ["go-test", "secrets", "terraform"]}`)
+		}, `["go-lint","go-test","go-vuln","secrets","terraform"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := checksRepo(t, all)
+			s.write("rdk-managed/pipeline/checks.json", `{"checks": ["secrets"]}`)
+			for _, f := range tt.files {
+				s.write(f, "x\n")
+				gitIn(t, s.repo, "add", "-f", f)
+			}
+			if tt.prepare != nil {
+				tt.prepare(s)
+			}
+			if code, out := s.run("matrices.sh"); code != 0 || !strings.Contains(s.outputs(), "\nchecks="+tt.want+"\n") {
+				t.Errorf("exit %d, want %s:\n%s%s", code, tt.want, out, s.outputs())
+			}
+			// The same on a laptop.
+			code, out := s.run("code-checks.sh")
+			var ran []string
+			for _, c := range keys(all) {
+				if regexp.MustCompile(`(?m)^.*\b` + c + `\b.*$`).MatchString(out) {
+					ran = append(ran, c)
+				}
+			}
+			if b, err := json.Marshal(ran); err != nil || code != 0 || string(b) != tt.want {
+				t.Errorf("code-checks.sh: exit %d, ran %s, want %s:\n%s", code, b, tt.want, out)
+			}
+		})
+	}
+}
+
+// No answer from git is not the answer that there is no Go code.
+func TestTheChecksNeedGitsAnswer(t *testing.T) {
+	t.Parallel()
+	s := checksRepo(t, map[string]string{"secrets": "true\n"})
+	if err := os.RemoveAll(filepath.Join(s.repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	for _, script := range []string{"matrices.sh", "code-checks.sh"} {
+		if code, out := s.run(script); code == 0 || !strings.Contains(out, "git cannot say whether there is Go code") {
+			t.Errorf("%s: exit %d:\n%s", script, code, out)
+		}
+	}
+}
+
 // Ctrl-C reaches only the script: the checks are in groups of their own. Everything that
 // they started has to go too, even what ignores the first signal.
 func TestAnInterruptStopsTheChecksAndWhatTheyStarted(t *testing.T) {
@@ -325,14 +390,14 @@ func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
 	// curl's options, and the one place that has shasum for macOS beside it.
 	allowed := strings.NewReplacer("--connect-timeout", "", "command -v sha256sum", "", "have=$(sha256sum <", "")
 	files, _ := filepath.Glob("static/scripts/checks/*.sh")
-	files = append(files, "static/scripts/code-checks.sh", "static/scripts/run-hook.sh", "static/scripts/checks-lib.sh", "static/scripts/install-tool.sh")
+	files = append(files, "static/scripts/code-checks.sh", "static/scripts/run-hook.sh", "static/scripts/checks-lib.sh", "static/scripts/install-tool.sh", "static/scripts/keep-issue.sh", "../../scripts/update-versions.sh")
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if strings.HasSuffix(f, "/install-tool.sh") {
+			if strings.HasSuffix(f, "/install-tool.sh") || strings.HasSuffix(f, "/update-versions.sh") {
 				line = allowed.Replace(line)
 			}
 			if m := newer.FindString(line); m != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {

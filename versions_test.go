@@ -147,7 +147,7 @@ func TestEveryActionIsPinnedAndHasOneVersion(t *testing.T) {
 
 	type version struct{ hash, tag string }
 	versions, first, found := map[string]version{}, map[string]string{}, map[string]int{}
-	uses := regexp.MustCompile(`\buses["']?\s*:`)
+	uses := regexp.MustCompile(`(^|[^-\w])uses["']?\s*:`)
 	for p, content := range texts {
 		if !strings.HasSuffix(p, ".yml") && !strings.HasSuffix(p, ".yaml") {
 			continue

@@ -245,7 +245,7 @@ func TestTheTwoFlagsAreApart(t *testing.T) {
 		{true, false, diag.CodeProjectRenamed},
 		{true, true, ""},
 	} {
-		_, err := run(m, Options{Version: "v0.1.0", AllowOlder: tt.older, AllowRenames: tt.renames}, connect.Resolve, naming.Default{}, outsideSet{}.spec())
+		_, err := run(m, Options{Version: "v0.1.0", AllowOlder: tt.older, AllowRenames: tt.renames}, connect.Resolve, naming.Default{}, defaultOutside())
 		if tt.want == "" {
 			if err != nil {
 				t.Fatal(err)
