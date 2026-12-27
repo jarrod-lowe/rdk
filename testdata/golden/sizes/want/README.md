@@ -574,7 +574,7 @@ Set `deployment` to the path of your deployment's JSON and `env` to one of:
 `dev`, `prod-eu`, `prod-us`.
 
 ```sh
-deployment=../deployments/<host>/<owner>/<repo>.json
+deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 env=<environment>
 
 vars=$(mktemp -d)/deployment.tfvars.json

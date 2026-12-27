@@ -48,12 +48,14 @@ Use the deployment whose `accounts` include `workloads-dev`. A copy of this repo
 run from another GitHub account has its own file there, with its own numbers;
 it is chosen by name (`github.com/acme/app`), never from the repository's
 remote. Every command below reads the file with `jq`, from any directory,
-after you set where it is (an absolute path, found from the repository's root):
+after you set where it is (an absolute path, found from the repository's root). The last
+line stops the AWS CLI from opening each answer in a pager:
 
 ```sh
 deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 account=$(jq -r --arg a workloads-dev '.accounts[$a]' "$deployment")
 prefix=$(jq -r '.state_prefix' "$deployment")
+export AWS_PAGER=""
 ```
 
 The account stacks go in each region in which this account has an
@@ -721,7 +723,17 @@ protection on. Do not delete either while any repository still deploys here.
 ## Removing this repository
 
 There is no command for this. An administrator does it, in this order. Finish step 3
-for every environment before you go on.
+for every environment before you go on. Use administrator credentials for this account,
+and run this first, in a clone of the repository, and again in each new terminal:
+
+```sh
+deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
+account=$(jq -r --arg a workloads-dev '.accounts[$a]' "$deployment")
+prefix=$(jq -r '.state_prefix' "$deployment")
+export AWS_PAGER=""
+```
+
+A command that says that a parameter is `not set` did nothing: run the lines above.
 
 1. **Stop the pipeline**, or the next merge deploys again: in the repository's
    **Actions** tab, choose the workflow `rdk`, then **Disable workflow** in its menu.
@@ -746,9 +758,9 @@ for every environment before you go on.
 
    ```sh
    region=$(jq -r '.environments["dev"].region' "$deployment")
-   aws cloudformation delete-stack --region "$region" --stack-name demo-dev-rdk-bootstrap
+   aws cloudformation delete-stack --region "${region:?}" --stack-name demo-dev-rdk-bootstrap
    region=$(jq -r '.environments["stage"].region' "$deployment")
-   aws cloudformation delete-stack --region "$region" --stack-name demo-stage-rdk-bootstrap
+   aws cloudformation delete-stack --region "${region:?}" --stack-name demo-stage-rdk-bootstrap
    ```
 
 5. **Delete the state** of these environments. Delete nothing else under `demo/`: another
@@ -756,9 +768,9 @@ for every environment before you go on.
 
    ```sh
    region=$(jq -r '.environments["dev"].region' "$deployment")
-   aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/demo/dev/"
+   aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/demo/dev/"
    region=$(jq -r '.environments["stage"].region' "$deployment")
-   aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/demo/stage/"
+   aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/demo/stage/"
    ```
 
 The rest is shared. Do it only if **no other project uses this account**, in any
@@ -767,14 +779,17 @@ shows each region, and under it the roles stacks there:
 
 ```sh
 region=$(jq -r '.environments["dev"].region' "$deployment")
-for r in $(aws ec2 describe-regions --region "$region" --query 'Regions[].RegionName' --output text); do
+for r in $(aws ec2 describe-regions --region "${region:?}" --query 'Regions[].RegionName' --output text); do
   echo "$r"
   aws cloudformation list-stacks --region "$r" --output text --query \
     "StackSummaries[?ends_with(StackName, '-rdk-bootstrap') && StackStatus!='DELETE_COMPLETE'].[StackName]"
 done
 ```
 
-Go on only if it shows the regions, and no stack under any of them. An error is not an answer:
+Go on only if it shows the regions, and no stack under any of them. `AccessDenied` with
+`an explicit deny in a service control policy` means that your organization blocks the
+region: nobody can set up rdk there now, but someone could have before. Ask whoever runs the
+organization, unless you know that it was always blocked. Any other error is not an answer:
 correct it, and look again.
 
 A state bucket that shows something after step 5 has another project's state too. Then,
@@ -784,9 +799,9 @@ in each region of this account's environments:
 
    ```sh
    region=<the region>
-   aws cloudformation update-termination-protection --region "$region" \
-     --stack-name "$prefix" --no-enable-termination-protection
-   aws cloudformation delete-stack --region "$region" --stack-name "$prefix"
+   aws cloudformation update-termination-protection --region "${region:?}" \
+     --stack-name "${prefix:?}" --no-enable-termination-protection
+   aws cloudformation delete-stack --region "${region:?}" --stack-name "${prefix:?}"
    ```
 
 2. **Delete the state bucket**, `<prefix>-<account>-<region>-an`, which the stack leaves

@@ -664,7 +664,7 @@ func deploySection(envs []naming.Environment) string {
 	}
 	b.WriteString("Set `deployment` to the path of your deployment's JSON and `env` to one of:\n" + strings.Join(names, ", ") + ".\n\n")
 	b.WriteString("```sh\n")
-	b.WriteString("deployment=../deployments/<host>/<owner>/<repo>.json\n")
+	b.WriteString("deployment=\"$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json\"\n")
 	b.WriteString("env=<environment>\n\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
 	b.WriteString("jq -e --arg e \"$env\" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \"$deployment\" >\"$vars\"\n")

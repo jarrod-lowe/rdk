@@ -797,9 +797,9 @@ func TestReadmeRemovesOnlyThisReadmesState(t *testing.T) {
 		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
 		// The state.
 		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
-		`aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/dev/"`,
+		`aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/acme/dev/"`,
 		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
-		`aws s3 rm --recursive --region "$region" "s3://$prefix-$account-$region-an/acme/stage/"`,
+		`aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/acme/stage/"`,
 		// The search for other projects.
 		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
 	}
@@ -807,11 +807,81 @@ func TestReadmeRemovesOnlyThisReadmesState(t *testing.T) {
 		t.Error("nothing looks for the roles stacks of other projects")
 	}
 	// Without a region the list of regions fails, and nothing found looks like nothing there.
-	if !strings.Contains(removal, `aws ec2 describe-regions --region "$region"`) || !strings.Contains(removal, "An error is not an answer") {
+	if !strings.Contains(removal, `aws ec2 describe-regions --region "${region:?}"`) || !strings.Contains(removal, "error is not an answer") {
 		t.Error("the search for other projects can fail without a word")
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the commands are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A person can open a new terminal at any step. The section sets every variable that it uses,
+// and a command that deletes stops if one is empty, in place of deleting something else.
+func TestReadmeRemovalStandsOnItsOwn(t *testing.T) {
+	r := file(t, render(t, sample()), "workloads-dev/README.md")
+	removal := r[strings.Index(r, "## Removing this repository"):]
+	blocks := regexp.MustCompile("(?s) *```sh\n(.*?) *```").FindAllStringSubmatch(removal, -1)
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	fake := "#!/bin/sh\necho \"pager=${AWS_PAGER-unset} $*\" >>'" + calls + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// As in a terminal, where a command that stops does not stop the ones after it.
+	run := func(script string) string {
+		_ = os.Remove(calls)
+		script = strings.NewReplacer("<bucket>", "b", "<the region>", "eu-west-1", "<host>/<owner>/<repo>", "github.com/a/b",
+			"$(git rev-parse --show-toplevel)", dir).Replace(script)
+		cmd := exec.Command("bash", "--norc", "--noprofile", "-i")
+		cmd.Stdin = strings.NewReader(script + "\nexit\n")
+		cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir}
+		out, _ := cmd.CombinedOutput()
+		b, err := os.ReadFile(calls)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return string(b)
+	}
+	if len(blocks) < 6 {
+		t.Fatalf("%d blocks of commands", len(blocks))
+	}
+	for _, b := range blocks[1:] {
+		if strings.Contains(b[1], "<bucket>") {
+			continue // it uses no variable
+		}
+		if got := run(b[1]); got != "" {
+			t.Errorf("without its variables\n%s\ncalls\n%s", b[1], got)
+		}
+	}
+
+	path := filepath.Join(dir, "rdk-managed/deployments/github.com/a")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"accounts": {"workloads-dev": "111111111111"}, "state_prefix": "state", "environments": {"dev": {"region": "eu-west-1"}, "stage": {"region": "eu-west-2"}}}`
+	if err := os.WriteFile(filepath.Join(path, "b.json"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, b := range blocks[1:] {
+		got += run(blocks[0][1] + b[1])
+	}
+	for _, want := range []string{
+		"cloudformation delete-stack --region eu-west-1 --stack-name acme-dev-rdk-bootstrap\n",
+		"cloudformation delete-stack --region eu-west-2 --stack-name acme-stage-rdk-bootstrap\n",
+		"s3 rm --recursive --region eu-west-1 s3://state-111111111111-eu-west-1-an/acme/dev/\n",
+		"s3 rm --recursive --region eu-west-2 s3://state-111111111111-eu-west-2-an/acme/stage/\n",
+		"cloudformation delete-stack --region eu-west-1 --stack-name state\n",
+	} {
+		if !strings.Contains(got, "pager= "+want) {
+			t.Errorf("no call without a pager of %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "pager=unset") {
+		t.Errorf("a command can wait in a pager:\n%s", got)
+	}
+	if !strings.Contains(removal, "service control policy") {
+		t.Error("nothing says what to do with a region that the organization blocks")
 	}
 }
 
