@@ -48,6 +48,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
+            ${{ runner.temp }}/rdk-tools/govulncheck-*
           key: ${{ matrix.check }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: ${{ matrix.check }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
 
@@ -77,6 +78,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
+            ${{ runner.temp }}/rdk-tools/govulncheck-*
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The go-test check, which builds rdk and tests it with the race detector. The slow
@@ -136,8 +138,8 @@ jobs:
       # TestActionlintAndShellcheck, which skips when actionlint is missing.
       - name: Install actionlint
         run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          actionlint=$(internal/pipeline/static/scripts/install-tool.sh actionlint)
+          dirname "$actionlint" >> "$GITHUB_PATH"
 
       - name: Check the tools the tests skip without are present
         run: |
