@@ -1,11 +1,16 @@
 # What Dependabot updates in rdk's own repository. A project of rdk's gets another file:
 # internal/generate/static/dependabot.yml.
+#
+# A new version waits a week, in which a bad one is usually found (cooldown). One that
+# corrects a vulnerability does not wait.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     # The go.mod files there are test data.
     exclude-paths:
       - testdata/**
@@ -27,6 +32,8 @@ updates:
       - /internal/pipeline/static/actions/*
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     exclude-paths:
       - testdata/**
     groups:
