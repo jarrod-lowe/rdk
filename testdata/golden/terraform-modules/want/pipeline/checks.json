@@ -1,6 +1,13 @@
 {
   "checks": [
+    "go-lint",
     "go-test",
-    "hook-check"
+    "go-vuln",
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "terraform",
+    "workflows"
   ]
 }

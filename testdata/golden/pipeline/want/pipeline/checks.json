@@ -1,5 +1,9 @@
 {
   "checks": [
-    "hook-check"
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "workflows"
   ]
 }

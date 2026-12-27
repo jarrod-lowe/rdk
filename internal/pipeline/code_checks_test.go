@@ -92,9 +92,10 @@ func TestCodeChecksJobAndAction(t *testing.T) {
 		}
 	}
 	steps := action.Runs.Steps
-	last := steps[len(steps)-1]
+	i := slices.IndexFunc(steps, func(s step) bool { return s.Run != "" })
+	last := steps[i]
 	if last.Run != `"$RDK_PIPELINE/code-checks.sh" "$RDK_CHECK"` || last.Env["RDK_CHECK"] != "${{ inputs.check }}" {
-		t.Errorf("last step = %+v", last)
+		t.Errorf("the step that runs = %+v", last)
 	}
 	// A module may ask for a newer Go than the one that setup-go installs, and setup-go
 	// stops Go from getting it.
@@ -307,14 +308,19 @@ func TestAnInterruptStopsTheChecksAndWhatTheyStarted(t *testing.T) {
 // macOS has bash 3.2. This finds only the usual mistakes; CI has no such bash.
 func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
 	newer := regexp.MustCompile(`\b(mapfile|readarray|coproc)\b|\bwait -n|\b(declare|local|typeset) -[a-zA-Z]*[An]|\$\{[a-zA-Z_]+(\^|,)|&>>|\|&|;;?&|\bEPOCH|\$BASHPID|\$\{[^}]*@[QEPAKa]\}|\bsetsid\b|\btimeout \d|\breadlink -f|\brealpath\b|\bsha256sum\b|\bgrep -P|\bxargs -r|\bsed -i`)
+	// curl's options, and the one place that has shasum for macOS beside it.
+	allowed := strings.NewReplacer("--connect-timeout", "", "command -v sha256sum", "", "have=$(sha256sum <", "")
 	files, _ := filepath.Glob("static/scripts/checks/*.sh")
-	files = append(files, "static/scripts/code-checks.sh", "static/scripts/run-hook.sh")
+	files = append(files, "static/scripts/code-checks.sh", "static/scripts/run-hook.sh", "static/scripts/checks-lib.sh", "static/scripts/install-tool.sh")
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
+			if strings.HasSuffix(f, "/install-tool.sh") {
+				line = allowed.Replace(line)
+			}
 			if m := newer.FindString(line); m != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {
 				t.Errorf("%s:%d uses %q: %s", f, i+1, m, line)
 			}
@@ -413,7 +419,7 @@ func TestGoTestCoversEveryModule(t *testing.T) {
 	}
 	var want string
 	for _, m := range []string{"typekit", "contract", filepath.Base(s.repo)} {
-		want += m + ": go list ./...\n" + m + ": go build -o /dev/null ./...\n" + m + ": go test -race ./...\n"
+		want += m + ": go list ./...\n" + m + ": go build -o /dev/null ./...\n" + m + ": go mod tidy -diff\n" + m + ": go mod verify\n" + m + ": go test -race ./...\n"
 	}
 	if got := s.log(); got != want {
 		t.Errorf("calls:\n%swant:\n%s", got, want)

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -33,6 +34,12 @@ func New() Kind { return Kind{} }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return "environment" }
+
+// CodeChecks lists the checks for what an environment brings: the pipeline's workflow
+// and the scripts in hooks/.
+func (Kind) CodeChecks() []codecheck.Name {
+	return []codecheck.Name{codecheck.Workflows, codecheck.Shell}
+}
 
 // Schema returns the environment kind's field metadata.
 func (Kind) Schema() schema.Kind {

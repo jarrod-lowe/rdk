@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -50,6 +51,9 @@ func New() Kind { return Kind{} }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return "terraform" }
+
+// CodeChecks lists the check for the module that the user writes.
+func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.Terraform} }
 
 const (
 	variablePattern = `^[a-z][a-z0-9_]*$`

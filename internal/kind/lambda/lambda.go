@@ -48,7 +48,9 @@ func New() Kind {
 func (Kind) Name() string { return "lambda" }
 
 // CodeChecks lists the checks for the Go code that a function brings.
-func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.GoTest} }
+func (Kind) CodeChecks() []codecheck.Name {
+	return []codecheck.Name{codecheck.GoTest, codecheck.GoLint, codecheck.GoVuln}
+}
 
 func intp(n int) *int { return &n }
 

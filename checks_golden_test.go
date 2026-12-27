@@ -1,0 +1,97 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+)
+
+// A project passes its own code checks as rdk made it, with the real tools: the hooks, the
+// handlers, the modules and the workflows are all rdk's, and nobody should have to correct
+// them first. The checks change nothing in it.
+//
+// The vulnerabilities are a small copy, with one in it, so that this does not fail on the
+// day that one is found in what a new project uses.
+func TestGoldenProjectsPassTheirChecks(t *testing.T) {
+	t.Parallel()
+	db, err := filepath.Abs("internal/pipeline/testdata/vulndb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := os.ReadDir("testdata/golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	for _, c := range cases {
+		caseDir := filepath.Join("testdata", "golden", c.Name())
+		if _, err := os.Stat(filepath.Join(caseDir, "want", "pipeline")); err != nil {
+			continue // it has no environment, and so no pipeline
+		}
+		ran++
+		t.Run(c.Name(), func(t *testing.T) {
+			t.Parallel()
+			work := t.TempDir()
+			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod"))
+			if hasGo := err == nil; hasGo {
+				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := repofs.New(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apply.Run(store, "golden"); err != nil {
+				t.Fatal(err)
+			}
+			// The outputs of a module, which its author writes.
+			if filled := filepath.Join(caseDir, "filled"); dirExists(filled) {
+				copyDir(t, filled, work)
+			}
+			if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("# A project\n\nIt is [explained](rdk-managed/README.md).\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if mod != nil {
+				mustGo(t, work, nil, "mod", "tidy")
+			}
+			run := func(name string, args ...string) (string, error) {
+				cmd := exec.Command(name, args...)
+				cmd.Dir = work
+				cmd.Env = append(os.Environ(), "GOVULNDB=file://"+db, "RUNNER_TEMP=", "GITHUB_ACTIONS=", "GOFLAGS=", "GOWORK=off",
+					"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+				out, err := cmd.CombinedOutput()
+				return string(out), err
+			}
+			for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-qm", "Made by rdk"}} {
+				if out, err := run("git", args...); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			for _, tool := range []string{"actionlint", "betterleaks", "golangci-lint", "rumdl", "shellcheck", "shfmt", "terraform", "tflint", "tflint-ruleset-aws", "trivy", "zizmor"} {
+				if out, err := run("rdk-managed/pipeline/install-tool.sh", tool); err != nil {
+					if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
+						t.Fatalf("RDK_REQUIRE_TOOLS is set, and %s cannot be had:\n%s", tool, out)
+					}
+					t.Skipf("NOT TESTED: %s cannot be had. Set RDK_REQUIRE_TOOLS=1 to make this a failure.\n%s", tool, out)
+				}
+			}
+			out, err := run("rdk-managed/pipeline/code-checks.sh")
+			if err != nil {
+				t.Errorf("the project does not pass its own checks: %v\n%s", err, out)
+			}
+			if changed, err := run("git", "status", "--porcelain"); err != nil || strings.TrimSpace(changed) != "" {
+				t.Errorf("the checks changed the project: %v\n%s", err, changed)
+			}
+		})
+	}
+	if ran == 0 {
+		t.Error("no golden project has a pipeline")
+	}
+}

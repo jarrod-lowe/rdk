@@ -16,8 +16,8 @@ import (
 func materialize(t *testing.T, set *repofs.FileSet) *repofs.Mem {
 	t.Helper()
 	m := repofs.NewMem()
-	// Build adds the pipeline's workflow, an outside file apply allow-lists.
-	set.AllowOutside(".github/workflows/rdk.yml")
+	// Build adds the pipeline's workflows, outside files that apply allow-lists.
+	set.AllowOutside(".github/workflows/rdk.yml", ".github/workflows/rdk-security.yml")
 	if err := m.Materialize("rdk-managed", set); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}
