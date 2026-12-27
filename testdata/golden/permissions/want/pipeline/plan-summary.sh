@@ -60,14 +60,12 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
   def log_groups: .resource_changes[]? | select(.type == "aws_cloudwatch_log_group");
   # The log groups that will keep their logs for a shorter time. 0 is for ever.
   def shorter:
-    # The whole resource can be marked, or this value.
-    def marked: if type == "object" then .retention_in_days == true else . == true end;
     def days: if . == 0 then "for ever" else "\(.) days" end;
     [log_groups | select(.change.actions == ["update"])
       | (.change.before.retention_in_days // 0) as $from
       | (.change.after.retention_in_days // 0) as $to
-      | (.change.after_unknown | marked) as $unknown
-      | any(.change | .before_sensitive, .after_sensitive; marked) as $sensitive
+      | ((.change.after_unknown | objects | .retention_in_days) // false) as $unknown
+      | any(.change | .before_sensitive, .after_sensitive; (objects | .retention_in_days) // false) as $sensitive
       | select($unknown or ($to != 0 and ($from == 0 or $to < $from)))
       | "`\(.address | shown_address)`" +
         (if $sensitive then ""
