@@ -322,7 +322,7 @@ func environmentsSection(defs []parse.Definition, envs []naming.Environment) str
 	b.WriteString("\n## Environments\n")
 	if len(envs) == 0 {
 		b.WriteString("\nNo environment is defined. Add one as `rdk/<name>.yaml`, for example:\n\n")
-		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: development\naccount: workloads-dev\n```\n")
+		b.WriteString("```yaml\nkind: environment\nname: dev\ndescription: Development\ntype: dev\naccount: workloads-dev\n```\n")
 		b.WriteString("\nThen say which AWS account `workloads-dev` is, and the environment's region, in a deployment file,\n")
 		b.WriteString("`rdk/deployments/<host>/<owner>/<repo>.yaml`:\n\n")
 		b.WriteString("```yaml\ngithub:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\naws:\n  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n```\n")

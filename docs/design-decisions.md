@@ -521,8 +521,8 @@ channels**, none of which change what resources exist:
   `wl1-prod` can share variant branding without repetition. Minimal proposal:
   **type + labels/values**; the exact shape is the open sub-decision (was Q2).
   **Partly resolved (2026-12-22):** environments are declared as
-  `kind: environment` definitions with a closed type (`development`, `stage`,
-  `production`); labels and per-environment values wait for flags and
+  `kind: environment` definitions with a closed type (`dev`, `stage`,
+  `prod`: DD-28); labels and per-environment values wait for flags and
   selectors, which need them.
 
 ## DD-10 — Pipeline escape hatch: generated pipeline calls user-owned hooks
@@ -1777,6 +1777,20 @@ message now says when not to.
 
 ---
 
+## DD-28 — The types of environment are `dev`, `stage` and `prod`
+
+**Decision (the user's, 2026-12-27).** They were `development`, `stage` and `production`. Policies will have them as keys,
+so they should be short, and like the names in resources. A type is still not a name: `prod-eu` and `prod-us` both have
+`type: prod`.
+
+- **The old names are unknown types now**, like any other word, and nothing helps a project to change: none exists yet
+  outside rdk's own tests.
+- **Nothing deployed changes.** The type is in no name, tag, role or state path, so no bootstrap is needed.
+- **A type that is not known never passes for one without approval.** The pipeline's check of the reviewers, and `github.sh`,
+  took any type but `production` for one. Now they stop.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -1808,5 +1822,6 @@ message now says when not to.
 | — Upgrades (new) | DD-25: a release is a tag; a workflow started by hand numbers and publishes it; an older rdk refuses a newer one's files; CI upgrades every golden project |
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
+| — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -367,7 +367,11 @@ NOT_DONE=
 environment() {
   local name=$1 type=$2 who
   set --
-  if [ "$type" = production ]; then
+  case $type in
+    prod | dev | stage) ;;
+    *) die "the environment $name has the type $type, which this script does not know: run rdk apply" ;;
+  esac
+  if [ "$type" = prod ]; then
     deployment_value --arg e "$name" '[.environments[$e].reviewers[]] | join("\n")'
     while IFS= read -r who; do
       if [ -n "$who" ]; then

@@ -15,7 +15,7 @@ and each environment's region and reviewers, in its own file under
 
 ### dev
 
-- Type: development
+- Type: dev
 - Account name: `workloads-dev`
 - Description: Development
 

@@ -13,7 +13,7 @@ import (
 
 func TestNameTableNamesRdksOwnRolesAndStackInEveryEnvironment(t *testing.T) {
 	defs := defsOf(t, map[string]string{
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "production", "workloads-prod"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "prod", "workloads-prod"),
 	})
 	tb, ds := NameTable(defs, naming.Default{})
 	if len(ds) != 0 {
@@ -47,7 +47,7 @@ func TestAResourceNamedLikeTheRolePlanRoleClashes(t *testing.T) {
 	// A Lambda called rdk-plan has the execution role demo-dev-rdk-plan, which
 	// is also the plan role of environment dev, in the same IAM namespace.
 	defs := defsOf(t, map[string]string{
-		"rdk/dev.yaml":      envYAML("dev", "development", "workloads-dev"),
+		"rdk/dev.yaml":      envYAML("dev", "dev", "workloads-dev"),
 		"rdk/rdk-plan.yaml": "kind: lambda\nname: rdk-plan\ndescription: x\ninput: { type: In }\noutput: { type: Out }\n",
 	})
 	_, ds := NameTable(defs, naming.Default{})
@@ -80,7 +80,7 @@ func TestARdkNameThePolicyCannotMakeIsReportedWithoutAResourceHint(t *testing.T)
 		}
 		return "ok-" + req.Data.Resource, nil
 	}}
-	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")})
+	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")})
 	_, ds := NameTable(defs, p)
 	if len(ds) != 4 {
 		t.Fatalf("diagnostics = %+v", ds)

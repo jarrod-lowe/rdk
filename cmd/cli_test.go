@@ -1905,7 +1905,7 @@ func TestApplyAfterInitWithoutIDsNeedsThemOnlyOnceThereIsAnEnvironment(t *testin
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "rdk", "dev.yaml"),
-		[]byte("kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\n"), 0o644); err != nil {
+		[]byte("kind: environment\nname: dev\ndescription: Dev\ntype: dev\naccount: workloads-dev\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	withEnv := strings.Replace(string(dep), "accounts: {}", "accounts:\n    workloads-dev: \"111111111111\"", 1)
@@ -1997,7 +1997,7 @@ func TestApplyRefusesToRenameTheProject(t *testing.T) {
 		}
 	}
 	write("rdk/config.yaml", "kind: config\nname: shop\n")
-	write("rdk/dev.yaml", "kind: environment\nname: dev\ndescription: d\ntype: development\naccount: workloads\n")
+	write("rdk/dev.yaml", "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: workloads\n")
 	write("rdk/deployments/github.com/acme/shop.yaml", "github: {repository_id: \"1\", owner_id: \"2\"}\naws: {accounts: {workloads: \"123456789012\"}}\nenvironments: {dev: {region: eu-west-2}}\n")
 	if out, err := run(t, dir, "apply"); err != nil {
 		t.Fatalf("%v\n%s", err, out)

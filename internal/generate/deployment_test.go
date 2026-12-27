@@ -40,7 +40,7 @@ func TestBuildReadsDeploymentDataNotDefinitions(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
 		bucketDef("photos"), lambdaDef("thumbnailer", "In", "Out"),
-		dataFreeEnv("dev", "development"), dataFreeEnv("prod", "production"),
+		dataFreeEnv("dev", "dev"), dataFreeEnv("prod", "prod"),
 	}
 	dep := demoDeployment(map[string]deployment.DeployedEnvironment{
 		"dev":  {AccountName: "main", Account: "210987654321", Region: "eu-west-1", Reviewers: []string{}, File: "rdk/deployments/github.com/Fork-Org/demo-fork.yaml"},
@@ -119,7 +119,7 @@ func TestEveryFileButTheDeploymentJSONIsTheSameWhateverTheDeployments(t *testing
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
 		bucketDef("photos"), lambdaDef("thumbnailer", "In", "Out"),
-		dataFreeEnv("dev", "development"), dataFreeEnv("prod", "production"),
+		dataFreeEnv("dev", "dev"), dataFreeEnv("prod", "prod"),
 	}
 	own := demoDeployment(map[string]deployment.DeployedEnvironment{
 		"dev":  {AccountName: "main", Account: "210987654321", Region: "eu-west-1", Reviewers: []string{}},
@@ -176,7 +176,7 @@ func TestEveryFileButTheDeploymentJSONIsTheSameWhateverTheDeployments(t *testing
 func TestBuildWithADeploymentThatLacksAnEnvironment(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
-		dataFreeEnv("dev", "development"), dataFreeEnv("prod", "production"),
+		dataFreeEnv("dev", "dev"), dataFreeEnv("prod", "prod"),
 	}
 	dep := demoDeployment(map[string]deployment.DeployedEnvironment{
 		"dev": {AccountName: "main", Account: "210987654321", Region: "eu-west-1", Reviewers: []string{}},
@@ -192,7 +192,7 @@ func TestBuildWithADeploymentThatLacksAnEnvironment(t *testing.T) {
 func TestBuildRefusesADeploymentWithoutIDs(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
-		dataFreeEnv("dev", "development"),
+		dataFreeEnv("dev", "dev"),
 	}
 	dep := demoDeployment(map[string]deployment.DeployedEnvironment{"dev": {AccountName: "main", Account: "210987654321", Region: "eu-west-1"}})
 	dep.RepositoryID = ""
@@ -208,7 +208,7 @@ var _ = naming.Table{}
 func TestBuildWritesOneJSONFilePerDeployment(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
-		dataFreeEnv("dev", "development"),
+		dataFreeEnv("dev", "dev"),
 	}
 	dep := demoDeployment(map[string]deployment.DeployedEnvironment{
 		"dev": {AccountName: "main", Account: "210987654321", Region: "eu-west-1", Reviewers: []string{}, File: "rdk/deployments/github.com/Fork-Org/demo-fork.yaml"},
@@ -230,7 +230,7 @@ func TestBuildWritesOneJSONFilePerDeployment(t *testing.T) {
 func TestBuildWritesNoDeploymentJSONWithoutADeployment(t *testing.T) {
 	defs := []parse.Definition{
 		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: map[string]any{"name": "demo"}},
-		dataFreeEnv("dev", "development"),
+		dataFreeEnv("dev", "dev"),
 	}
 	files := buildFilesFor(t, defs, nil, tableFor("dev"))
 	for p := range files {

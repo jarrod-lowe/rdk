@@ -15,7 +15,7 @@ No environment is defined. Add one as `rdk/<name>.yaml`, for example:
 kind: environment
 name: dev
 description: Development
-type: development
+type: dev
 account: workloads-dev
 ```
 

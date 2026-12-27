@@ -3,7 +3,7 @@
   "environments": [
     {
       "name": "dev",
-      "type": "development",
+      "type": "dev",
       "account_name": "workloads-dev",
       "state_key": "acme/dev/terraform.tfstate",
       "stack": "acme-dev-rdk-bootstrap",
@@ -16,7 +16,7 @@
     },
     {
       "name": "prod",
-      "type": "production",
+      "type": "prod",
       "account_name": "workloads-prod",
       "state_key": "acme/prod/terraform.tfstate",
       "stack": "acme-prod-rdk-bootstrap",

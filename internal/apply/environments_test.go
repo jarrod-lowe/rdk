@@ -15,12 +15,12 @@ import (
 
 const (
 	stageYAML = "kind: environment\nname: stage\ndescription: Pre-production\ntype: stage\naccount: workloads-dev\n"
-	devYAML   = "kind: environment\nname: dev\ndescription: Dev\ntype: development\naccount: workloads-dev\n"
+	devYAML   = "kind: environment\nname: dev\ndescription: Dev\ntype: dev\naccount: workloads-dev\n"
 )
 
 func envDef(name, account string) parse.Definition {
 	return parse.Definition{Kind: "environment", Name: name, File: name + ".yaml", Attrs: map[string]any{
-		"name": name, "type": "development", "account": account, "description": "x"}}
+		"name": name, "type": "dev", "account": account, "description": "x"}}
 }
 
 func TestEnvironmentsAreSortedByNameAndSkipOtherKinds(t *testing.T) {
@@ -30,9 +30,9 @@ func TestEnvironmentsAreSortedByNameAndSkipOtherKinds(t *testing.T) {
 	}
 	got := environments(defs)
 	want := []naming.Environment{
-		{Name: "dev", Type: "development", Account: "2", Region: "unknown-region-of-dev"},
-		{Name: "prod", Type: "development", Account: "3", Region: "unknown-region-of-prod"},
-		{Name: "stage", Type: "development", Account: "1", Region: "unknown-region-of-stage"},
+		{Name: "dev", Type: "dev", Account: "2", Region: "unknown-region-of-dev"},
+		{Name: "prod", Type: "dev", Account: "3", Region: "unknown-region-of-prod"},
+		{Name: "stage", Type: "dev", Account: "1", Region: "unknown-region-of-stage"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)

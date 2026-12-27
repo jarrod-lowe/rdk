@@ -765,7 +765,7 @@ func realNames(t *testing.T, defs []parse.Definition, envs ...string) Names {
 	var table naming.Table
 	namer := naming.Default{}.NewNamer()
 	for _, e := range envs {
-		env := naming.Environment{Name: e, Type: "development", Account: "123456789012", Region: "ap-southeast-2"}
+		env := naming.Environment{Name: e, Type: "dev", Account: "123456789012", Region: "ap-southeast-2"}
 		for _, d := range defs {
 			if d.Kind != "s3-bucket" {
 				continue

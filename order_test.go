@@ -158,7 +158,7 @@ func deploymentsFor(defs []parse.Definition) []deployment.Deployment {
 				continue
 			}
 			region, reviewers := regions[0], []string{}
-			if str(d.Attrs, "type") == "production" {
+			if str(d.Attrs, "type") == "prod" {
 				region, reviewers = regions[1], []string{reviewer}
 			}
 			dep.Environments[d.Name] = deployment.DeployedEnvironment{
@@ -308,11 +308,11 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	files["reporter.yaml"] = lambdaYAML("reporter", "  archive: [{ profile: read-only }]\n  uploads: [{ profile: read-only }]\n")
 	files["uploads.yaml"] = bucketYAML("uploads")
 	files["config.yaml"] = "kind: config\nname: demo\n"
-	files["dev.yaml"] = envYAML("dev", "development", "workloads-dev")
+	files["dev.yaml"] = envYAML("dev", "dev", "workloads-dev")
 	files["stage.yaml"] = envYAML("stage", "stage", "workloads-dev")
 	// A third environment in another account, so bootstrap has two
 	// directories, and each deployment two regions, to keep in order.
-	files["prod.yaml"] = envYAML("prod", "production", "workloads-prod")
+	files["prod.yaml"] = envYAML("prod", "prod", "workloads-prod")
 	// Two modules of the user's that use each other's outputs, both starting one
 	// function.
 	files["raw-a.yaml"] = rawYAML("raw-a", "inputs:\n  other: { ref: raw-b.rule_arn }\n  bucket: { ref: uploads.name }\n  days: { value: 14 }\n"+rawInvokes)
@@ -402,7 +402,7 @@ func TestConnectionErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 		"d-badkey.yaml":     lambdaYAML("d-badkey", "  aws-lambda-x: [{}]\n"),
 		"e-mixed.yaml":      lambdaYAML("e-mixed", "  photos: [{ profile: nonsense }]\n  aws-lambda-x: [{}]\n  gone: [{}]\n"),
 		"z-fine.yaml":       lambdaYAML("z-fine", "  photos: [{}]\n"),
-		"dev.yaml":          envYAML("dev", "development", "workloads-dev"),
+		"dev.yaml":          envYAML("dev", "dev", "workloads-dev"),
 		"raw-bad.yaml": rawYAML("raw-bad", "inputs:\n  a: { ref: gone.x }\n  b: { ref: raw-bad.x }\n  c: { ref: photos.url }\n  photos: { value: 1 }\n"+
 			"connections:\n  photos: [{}]\n  target-fn: [{ profile: invoke, service: events.amazonaws.com, source: rule_arn }]\n"),
 	}
@@ -428,9 +428,9 @@ func envYAML(name, typ, account string) string {
 func TestNamingErrorsDoNotDependOnDefinitionOrder(t *testing.T) {
 	files := map[string]string{
 		"config.yaml":  "kind: config\nname: demo\n",
-		"dev.yaml":     envYAML("dev", "development", "workloads-dev"),
-		"dev-eu.yaml":  envYAML("dev-eu", "development", "workloads-dev"),
-		"sandbox.yaml": envYAML("sandbox", "development", "workloads-dev"),
+		"dev.yaml":     envYAML("dev", "dev", "workloads-dev"),
+		"dev-eu.yaml":  envYAML("dev-eu", "dev", "workloads-dev"),
+		"sandbox.yaml": envYAML("sandbox", "dev", "workloads-dev"),
 		// dev + eu-photos and dev-eu + photos are both demo-dev-eu-photos-<account>.
 		"eu-photos.yaml": bucketYAML("eu-photos"),
 		"photos.yaml":    bucketYAML("photos"),

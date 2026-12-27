@@ -35,13 +35,13 @@ func (n teamNamer) Name(req naming.NameRequest) (string, error) {
 // of it has the default's.
 func TestThePolicysRolePathReachesEverything(t *testing.T) {
 	m := repoOf(t, map[string]string{
-		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"),
-		"rdk/prod.yaml": envYAML("prod", "production", "workloads-prod"), "go.mod": goModText,
+		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
+		"rdk/prod.yaml": envYAML("prod", "prod", "workloads-prod"), "go.mod": goModText,
 	})
 	if _, err := run(m, Options{Version: "v"}, connect.Resolve, teamPolicy{}, defaultOutside()); err != nil {
 		t.Fatal(err)
 	}
-	const dev, prod = "/Teams/blue/development.dev/demo/", "/Teams/blue/production.prod/demo/"
+	const dev, prod = "/Teams/blue/dev.dev/demo/", "/Teams/blue/prod.prod/demo/"
 	for file, want := range map[string][]string{
 		"rdk-managed/terraform/environments/dev.tfvars.json":    {`"path": "` + dev + `"`, `"boundary": "limits-of-dev"`},
 		"rdk-managed/terraform/environments/prod.tfvars.json":   {`"path": "` + prod + `"`, `"boundary": "limits-of-prod"`},
@@ -74,7 +74,7 @@ func TestThePolicysRolePathReachesEverything(t *testing.T) {
 // Permissions are built on the path, so rdk checks what the policy returns.
 func TestABadRolePathIsRefused(t *testing.T) {
 	defs := defsOf(t, map[string]string{
-		"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "production", "workloads-prod"),
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "prod", "workloads-prod"),
 	})
 	path := func(f func(project, env string) string) func(string, naming.Environment) (string, error) {
 		return func(p string, e naming.Environment) (string, error) { return f(p, e.Name), nil }
@@ -117,9 +117,9 @@ func TestABadRolePathIsRefused(t *testing.T) {
 // The path is the same for every deployment, so the policy is not given what
 // differs between them.
 func TestTheRolePathCannotDependOnTheDeployment(t *testing.T) {
-	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "development", "workloads-dev")})
+	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")})
 	_, ds := NameTable(defs, fakePolicy{name: constName("x"), path: func(p string, e naming.Environment) (string, error) {
-		if e.Account != "" || e.Region != "" || e.Type != "development" {
+		if e.Account != "" || e.Region != "" || e.Type != "dev" {
 			t.Errorf("the policy was given %+v", e)
 		}
 		return "/" + p + "/" + e.Name + "/", nil

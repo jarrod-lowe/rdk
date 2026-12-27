@@ -196,7 +196,7 @@ func checkOneDeployment(dep deployment.Deployment, types map[string]string) []di
 		})
 	}
 	for _, n := range names {
-		if env := dep.Environments[n]; types[n] == "production" && len(env.Reviewers) == 0 {
+		if env := dep.Environments[n]; types[n] == naming.TypeProd && len(env.Reviewers) == 0 {
 			ds = append(ds, diag.Diagnostic{
 				Code:    diag.CodeProductionUnreviewed,
 				File:    env.File,

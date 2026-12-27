@@ -28,13 +28,36 @@ import (
 // Raise it to the last release, and then empty notReadByThePreviousRdk and
 // acceptedChanges, when the series in docs/releases/SERIES is raised, or when one of
 // those two names something that is released: until then, no upgrade of it is tested.
-const previousRdk = "v0.1.0"
+const previousRdk = "v0.2.4"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
 // why: it uses something new, or a definition had to be edited. The release notes
 // must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{}
+
+// previousHasOldTypes says that previousRdk calls the types of environment development
+// and production, so that an upgrade has to edit them. Remove it, and useOldTypes, when
+// previousRdk is a version that has the new names.
+const previousHasOldTypes = true
+
+func useOldTypes(t *testing.T, work string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(work, "rdk", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.NewReplacer("\ntype: dev\n", "\ntype: development\n", "\ntype: prod\n", "\ntype: production\n").Replace(string(b))
+		if err := os.WriteFile(f, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
 // rdk, and applies this one over it. An upgrade must work, leave what a new project
@@ -59,6 +82,9 @@ func TestUpgradeFromThePreviousRdk(t *testing.T) {
 		t.Run(c.Name(), func(t *testing.T) {
 			upgraded, fresh := goldenProject(t, c.Name()), goldenProject(t, c.Name())
 
+			if previousHasOldTypes {
+				useOldTypes(t, upgraded)
+			}
 			cmd := exec.Command(previous, "apply")
 			cmd.Dir = upgraded
 			out, err := cmd.CombinedOutput()
@@ -72,6 +98,7 @@ func TestUpgradeFromThePreviousRdk(t *testing.T) {
 			if err != nil {
 				t.Fatalf("rdk %s refuses this case, so its upgrade cannot be tested; see notReadByThePreviousRdk: %v\n%s", previousRdk, err, out)
 			}
+			copyDir(t, filepath.Join("testdata", "golden", c.Name(), "rdk"), filepath.Join(upgraded, "rdk")) // the edit
 			before, beforeOutside, seeds := managed(t, upgraded), outsideTree(t, upgraded), seedTree(t, upgraded)
 
 			res := applyNew(t, upgraded)
