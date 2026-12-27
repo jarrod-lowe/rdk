@@ -29,6 +29,8 @@ type Logger struct {
 	// is no equivalent field for err: see Delivered's doc for why a stderr
 	// failure does not need the same treatment.
 	outErr *streamError
+
+	jsonl bool
 }
 
 // New builds a logger from resolved options.
@@ -48,6 +50,7 @@ func New(o Options) *Logger {
 	mu := &sync.Mutex{}
 	outErr := &streamError{}
 	return &Logger{
+		jsonl: o.Format == FormatJSONL,
 		// --log-level is a filter over diagnostics — "don't tell me about
 		// warnings" — not over a command's answer. Building the stdout handler
 		// at the lowest level, unconditionally, is what makes a result
@@ -150,6 +153,19 @@ func dropTime(groups []string, a slog.Attr) slog.Attr {
 // Result reports what a command did. Results go to stdout so a script can read
 // them.
 func (l *Logger) Result(d diag.Diagnostic) { emit(l.out, slog.LevelInfo, d, nil) }
+
+// Answer is Result for a command whose answer has two shapes: text, such as a table for a
+// person, or records for a script, which can say more than a table has room for. Only that
+// of the format in use is written.
+func (l *Logger) Answer(text diag.Diagnostic, records []diag.Diagnostic) {
+	if !l.jsonl {
+		l.Result(text)
+		return
+	}
+	for _, r := range records {
+		l.Result(r)
+	}
+}
 
 // Warn reports something surprising that did not stop the run (rule 6).
 func (l *Logger) Warn(d diag.Diagnostic) { emit(l.err, slog.LevelWarn, d, nil) }

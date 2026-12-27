@@ -348,3 +348,19 @@ func TestFailOnAnEmptyJoinStillReportsIt(t *testing.T) {
 		t.Errorf("an empty join vanished: %q", errBuf.String())
 	}
 }
+
+func TestAnswerWritesOneShape(t *testing.T) {
+	text := diag.Diagnostic{Code: diag.CodeExplained, Summary: "a  table"}
+	records := []diag.Diagnostic{{Code: diag.CodeExplained, Summary: "one"}, {Code: diag.CodeExplained, Summary: "two",
+		Attrs: []diag.Attr{diag.List("items", [][]diag.Attr{{diag.Str("b", "x"), diag.Int("a", 1)}}), diag.List("none", nil)}}}
+	for format, want := range map[Format]string{
+		FormatText:  "a  table\n",
+		FormatJSONL: `{"level":"INFO","msg":"one","code":"explained"}` + "\n" + `{"level":"INFO","msg":"two","code":"explained","items":[{"a":1,"b":"x"}],"none":[]}` + "\n",
+	} {
+		var out bytes.Buffer
+		New(Options{Format: format, Stdout: &out}).Answer(text, records)
+		if out.String() != want {
+			t.Errorf("got  %q\nwant %q", out.String(), want)
+		}
+	}
+}

@@ -1,6 +1,6 @@
 # Policies
 
-**Status:** approved on 27 December 2026. Slices 1 (DD-27), 2 (DD-28), 3 (DD-29) and 4 (DD-30) are built. It follows DD-7, and says where it departs from it.
+**Status:** approved on 27 December 2026. All five slices are built (DD-27 to DD-31). It follows DD-7, and says where it departs from it.
 
 A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
 type of environment. So a function can differ between stage and production, and its definition still says nothing about
@@ -182,18 +182,20 @@ plan.
 
 ```text
 $ rdk explain thumbnailer
-thumbnailer is a lambda, defined in rdk/thumbnailer.yaml
-memory_mb is 384 in dev and stage: size "large" of the policy "sizes" (rdk/sizes.yaml), which has it as default
-memory_mb is 512 in prod: size "large" of the policy "sizes" (rdk/sizes.yaml), for the type prod
-timeout_seconds is 10 in every environment: rdk's own default
-log_retention_days is 7 in dev and stage: a default of the policy "house" (rdk/house.yaml), in place of rdk's own 30
-log_retention_days is 365 in prod: a default of the policy "house" (rdk/house.yaml), in place of rdk's own 30
-names begin with shop-<environment>-. rdk-managed/README.md lists them
+                    dev   prod
+memory_mb           384   512   size "large" in rdk/sizes.yaml
+timeout_seconds     10    10    rdk's own default
+log_retention_days  7     365   a default in rdk/house.yaml
+
+$ rdk explain thumbnailer prod
+memory_mb           512   size "large" in rdk/sizes.yaml, under prod
+timeout_seconds     10    rdk's own default
+log_retention_days  365   a default in rdk/house.yaml, under prod
 ```
 
-- It takes one resource. It reads the files, writes nothing and calls nothing.
-- It says what lost as well as what won, so DD-7's `--trace` is not needed.
-- `--log-format=jsonl` gives one record for each line, as with rdk's other commands.
+- It takes one resource, and an environment if one is enough. It reads the files, writes nothing and calls nothing.
+- `--log-format=jsonl` gives one record for each setting in each environment. It also says what each value is in place of, so
+  DD-7's `--trace` is not needed.
 - It uses the same code that `rdk apply` uses to choose the values, so the two cannot disagree.
 - Left out: connections and permissions, which the generated README lists already.
 
@@ -264,13 +266,13 @@ Each is one pull request and useful by itself.
 | 2 | **`dev` and `prod` as types.** *Built.* | Yes, short: an upgrade has an empty plan, and production still waits for approval |
 | 3 | **Sizes,** for a function's memory: the `policy` kind, `size`, and values that differ by type. *Built.* | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
 | 4 | **`log_retention_days` and `defaults`** together. *Built.* | Yes, short: an upgrade changes nothing, and a new value arrives |
-| 5 | **`rdk explain`** | No |
+| 5 | **`rdk explain`.** *Built.* | No |
 
-**Log retention waits until after sizes.** It is 30 days now and can be changed at any time. By itself it would only be
+**Log retention came after sizes.** It was 30 days, and can be changed at any time. By itself it would only have been
 one more number in a definition. With `defaults` it does what it is for.
 
-**`rdk explain` waits too.** With sizes alone there are three places a value can come from, and the variables files show the
-result. It earns its place when `defaults` arrive. The code of slice 3 keeps where each value came from, from the start.
+**`rdk explain` came last.** With sizes alone there were three places a value could come from, and the variables files show the
+result. It earned its place when `defaults` arrived. The code kept where each value came from since slice 3.
 
 **A real project can start after slice 2.** The rest can be added while it runs, and replaces nothing.
 
