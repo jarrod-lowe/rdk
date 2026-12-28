@@ -1961,6 +1961,7 @@ permissions, and a person has to read the change anyway); overrides in a project
   changes.
 - zizmor says nothing of a hash that no tag is at. In rdk, a second audit refuses a hash that is not that of the version in
   its comment. In a project it does not run, as people write `# v4` for a tag that moves.
+- zizmor leaves out a job with `if: false`, so nothing is said of an action there until the job is switched on.
 - An action in a repository that the job's token cannot read, such as a private one, makes that job fail every week.
 - shellcheck, shfmt and zizmor publish no checksums, so their hashes are of the files on the day that the script ran.
 - The script does not raise the version of Go in `go.mod`, or OpenTofu's, which CI takes as the newest.

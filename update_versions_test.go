@@ -271,6 +271,29 @@ func TestUpdateVersionsRaisesATool(t *testing.T) {
 	p.unchanged("another hash")
 }
 
+// A new major version that would break projects is not offered, and newer ones of the old are.
+func TestUpdateVersionsHoldsAMajorVersion(t *testing.T) {
+	t.Parallel()
+	p := newPublisher(t)
+	now := pinnedIn(t, updatedFiles[0], `(?m)^betterleaks (\S+)`)
+	url := regexp.MustCompile(`(?m)^betterleaks \S+ linux_amd64 \S+ \S+ https://(\S+)`).FindStringSubmatch(p.read(updatedFiles[0]))[1]
+	p.tag("betterleaks", now, "2.0.3")
+	p.serve(strings.ReplaceAll(url, now, "2.0.3"), "x", 30)
+	if code, out := p.run("--check"); code != 0 || !strings.Contains(out, "betterleaks stays at version 1, and there is 2.0.3: see docs/backlog.md") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if code, out := p.run(); code != 0 || !strings.Contains(out, "nothing to raise") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	p.unchanged("only a new major version")
+
+	p.tag("betterleaks", now, "1.99.0", "2.0.3")
+	p.serve(strings.ReplaceAll(url, now, "1.99.0"), "x", 30)
+	if code, out := p.run("--check"); code != 10 || !strings.Contains(out, "- betterleaks "+now+": there is 1.99.0\n") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
 // Terraform and the provider, with the hash that Terraform itself makes of a provider.
 func TestUpdateVersionsRaisesHashiCorpsWhenTheyAreNamed(t *testing.T) {
 	t.Parallel()

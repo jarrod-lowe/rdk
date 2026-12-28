@@ -247,8 +247,8 @@ blocks, an apply, and an apply waits up to ten minutes for the lock.
 Pull requests from forks, and runs that Dependabot starts, get no AWS credentials, so
 their plans are skipped with a notice. A run of Dependabot's then fails, whatever it
 changes: new versions in `go.mod` alone deploy the Lambdas again, and nobody has seen a
-plan. Push a commit to its branch (an empty one is fine: `git commit --allow-empty`), which
-makes the run yours. Read the plan, then merge.
+plan. Push a commit to its branch, which can be empty, and the run is yours: the error of the
+`check` job has the commands. Read the plan, then merge.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
@@ -337,7 +337,7 @@ jobs:
 - `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,
   which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow
   of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash
-  that no version of the action has.
+  that no version of the action has, and does not look in a job with `if: false`.
 - `rdk-release` keeps an issue open while there is a newer release of rdk, with the commands
   to upgrade, and closes it when you have upgraded. If you close it yourself, the next run
   opens another. If issues are switched off, or GitHub does not answer, it says so and

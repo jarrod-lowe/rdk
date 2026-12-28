@@ -157,6 +157,7 @@ func TestRealVulnerableActions(t *testing.T) {
 	// What zizmor cannot do, as the script and the documents say.
 	check("a hash with no tag", "bad/action@"+strings.Repeat("ab", 20)+" # v1.2.3", nil, true, "no action here", "")
 	check("a hash with no tag, by its comment", "bad/action@"+strings.Repeat("ab", 20)+" # v1.2.3", []string{"--versions"}, false, "w.yml:8: v1.2.3: action's hash pin has mismatched", "")
+	check("a job that never runs", "good/action@"+good+"\n  b:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - uses: bad/action@"+bad, nil, true, "no action here", "good/action@v1.0.0")
 	check("accepted", "bad/action@"+bad+" # zizmor: ignore[known-vulnerable-actions] a test", nil, true, "no action here", "bad/action@v1.2.3")
 
 	// In every place that the generated workflow, and rdk's own, look at.
@@ -194,4 +195,80 @@ func TestRealVulnerableActions(t *testing.T) {
 	check("GitHub refuses", "good/action@"+good+" # v1.0.0", nil, false, "nothing is known about the actions", "")
 	s.set("GH_TOKEN=")
 	check("no token", "good/action@"+good+" # v1.0.0", nil, false, "GH_TOKEN is not set", "")
+}
+
+// The annotation is what GitHub shows without the log, so it names the actions, in one line
+// that is not too long to read.
+func TestTheErrorNamesTheVulnerableActions(t *testing.T) {
+	t.Parallel()
+	type place = map[string]any
+	at := func(file, kind, feature, annotation string) place {
+		return place{
+			"symbolic": place{"kind": kind, "annotation": annotation, "key": place{"Local": place{"verbatim_path": file}}},
+			"concrete": place{"feature": feature, "location": place{"start_point": place{"row": 7}}},
+		}
+	}
+	vulnerable := func(file, uses string) place {
+		return place{"ident": "known-vulnerable-actions", "ignored": false, "desc": "x", "locations": []place{at(file, "Primary", "uses: "+uses, "GHSA-aaaa-bbbb-cccc")}}
+	}
+	mismatch := func(file, uses string) place {
+		return place{"ident": "ref-version-mismatch", "ignored": false, "desc": "the comment is wrong", "locations": []place{
+			at(file, "Hidden", "name: a@b\n        uses: "+uses, "this step"), at(file, "Related", uses, "is pointed to by"), at(file, "Primary", "v1.0.1", "tag points to"),
+		}}
+	}
+	var many []place
+	for _, action := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		for _, file := range []string{"1.yml", "2.yml", "3.yml", "4.yml", "5.yml"} {
+			many = append(many, vulnerable(file, "o/"+action+"@v1"))
+		}
+	}
+	const raise, correct = "raise the version", "Correct the hash or the comment"
+	for name, tt := range map[string]struct {
+		found       []place
+		args        []string
+		says, never []string
+	}{
+		"one": {[]place{vulnerable("w.yml", "bad/action@v1")}, nil,
+			[]string{"these actions have known vulnerabilities: bad/action (w.yml). ", raise}, []string{"comment"}},
+		"in quotes, in a part of the action, twice in a file": {
+			[]place{vulnerable("w.yml", `"bad/action/sub@v1"`), vulnerable("w.yml", `'bad/action/sub@v2'`), vulnerable("x.yml", "bad/action/sub@v1")}, nil,
+			[]string{": bad/action/sub (w.yml, x.yml). "}, nil},
+		"versions, and nobody asked": {[]place{vulnerable("w.yml", "bad/action@v1"), mismatch("w.yml", "good/action@v1")}, nil,
+			[]string{"bad/action (w.yml)"}, []string{"good/action", "comment"}},
+		"only versions": {[]place{mismatch("w.yml", "good/action@v1")}, []string{"--versions"},
+			[]string{"these actions do not have the version that the comment says: good/action (w.yml). ", correct}, []string{"vulnerabilities", raise}},
+		"both": {[]place{vulnerable("w.yml", "bad/action@v1"), mismatch("w.yml", "good/action@v1")}, []string{"--versions"},
+			[]string{"vulnerabilities: bad/action (w.yml). ", raise, "the comment says: good/action (w.yml). ", correct}, nil},
+		"many": {many, nil,
+			[]string{"o/a (1.yml, 2.yml, 3.yml, 2 more files), o/b (", "o/e (1.yml, 2.yml, 3.yml, 2 more files), 2 more actions. "}, []string{"o/f", "4.yml"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSandbox(t, sample())
+			answer, err := json.Marshal(tt.found)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.write("answer.json", string(answer))
+			if err := testfile.Write(filepath.Join(s.repo, "rdk-managed/pipeline/install-tool.sh"), []byte("#!/bin/sh\necho \"$FAKE_ZIZMOR\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			fake := filepath.Join(s.bin, "zizmor")
+			if err := testfile.Write(fake, []byte("#!/bin/sh\ncat \"$ANSWER\"\nexit 14\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s.set("GITHUB_ACTIONS=true", "GH_TOKEN=x", "FAKE_ZIZMOR="+fake, "ANSWER="+filepath.Join(s.repo, "answer.json"))
+			code, out := s.run("vulnerable-actions.sh", append(tt.args, "x")...)
+			_, annotation, _ := strings.Cut(out, "::error::")
+			if code == 0 || strings.Count(out, "::error::") != 1 || strings.Count(annotation, "\n") != 1 || len(annotation) > 800 {
+				t.Errorf("exit %d, and not one short annotation:\n%s", code, out)
+			}
+			mustContain(t, "annotation", annotation, tt.says...)
+			for _, never := range tt.never {
+				if strings.Contains(annotation, never) {
+					t.Errorf("%q is in the annotation:\n%s", never, annotation)
+				}
+			}
+		})
+	}
 }

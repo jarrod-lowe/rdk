@@ -322,14 +322,16 @@ a pull request's run may read the protection rules of an environment. If it cann
 
 - **Two runs of `code-checks.sh` at the same time on one computer**, as in two projects, can collide if the provider is not in
   the cache yet. Terraform's cache is not safe for two inits that fill it at once. `terraform.sh` could take a lock.
-
-## The weekly checks and Dependabot: what is left
-
-- **The error of `vulnerable-actions` names no action.** The log above it does, but the annotation that GitHub shows does
-  not. It also speaks of version comments in projects, where they are not checked.
-- **The commands for Dependabot's branch fail in a clone that fetches only `main`**, because `git switch` does not find the
-  branch there. `git fetch origin <branch>:<branch>` would work in both.
-- **`vulnerable-actions` says nothing of an action in a job with `if: false`**, as zizmor leaves out jobs that never run.
+- **betterleaks stays at version 1.** Version 2.0.3 was tried, and it breaks what projects have. It refuses a `.betterleaks.toml`
+  with `[[allowlists]]`, or any other setting that is gone. It ignores the entries in `.betterleaksignore`, which name a commit,
+  a file, a rule and a line: its own are SHA-256 hashes of the secret, so every accepted finding comes back. It finds a little
+  more, and is faster.
+  - To raise it: let a project change its two files with one command, and say in the release what to do. Its report has the hash
+    and the place of each finding, so the old entries can be translated. A hash of a weak password can be guessed, and it is in
+    the repository. `--log-opts`, `--legacy-print`, `--verbose` and `dir` are gone. `git --revision HEAD --include=merges` finds
+    the same as now. `--validate=false --analyze=false` has to be there, as `BETTERLEAKS_VALIDATE` sends secrets out, and `-v`
+    now does too.
+  - Until then, `scripts/update-versions.sh` holds it at version 1 (`stays_at`), and offers newer ones of that.
 
 ## Commands that empty the state bucket
 

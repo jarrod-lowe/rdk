@@ -17,6 +17,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [ "${GITHUB_EVENT_NAME-}" = pull_request ] || exit 0
 [ "${GITHUB_ACTOR-}" = 'dependabot[bot]' ] || exit 0
 
-# %q, as the name goes into a command that somebody will copy.
+# %q, as the name goes into a command that somebody will copy. The commands use no local
+# branch, so they work in a clone that fetches only main, and where there is an old branch
+# of that name, which Dependabot has replaced since.
 branch=$(printf '%q' "${GITHUB_HEAD_REF:-<its branch>}")
-die "nobody has seen what this pull request would deploy: Dependabot started this run, and such a run gets no AWS credentials, so there is no plan. Push a commit of yours to the branch, which can be empty: git fetch origin && git switch $branch && git commit --allow-empty -m 'Run the plan' && git push. The run is then yours, and has a plan. Read it, then merge"
+die "nobody has seen what this pull request would deploy: Dependabot started this run, and such a run gets no AWS credentials, so there is no plan. Push a commit of yours to the branch, which can be empty: git fetch origin $branch && git switch --detach FETCH_HEAD && git commit --allow-empty -m 'Run the plan' && git push origin HEAD:$branch. The run is then yours, and has a plan. Read it, then merge"
