@@ -97,28 +97,43 @@ check() {
     die "$version is not higher than $highest, which has a tag. If a later run was published, start a new one. If the runs count from 1 again, or the series was lowered, raise the series in $series_file, in a pull request"
   fi
   need_last
-  at=$(remote_ref "refs/tags/$last") || die "cannot read the tags from GitHub: run the job again"
-  [ "$at" != "$commit" ] || die "there is nothing new to release: $last was published from the same commit, $commit"
+  last_commit=$(remote_ref "refs/tags/$last") || die "cannot read the tags from GitHub: run the job again"
+  [ "$last_commit" != "$commit" ] || die "there is nothing new to release: $last was published from the same commit, $commit"
 
   echo "$version can be published from $commit; the last release is $last"
 }
 
-# choose_notes sets `notes`, the arguments of gh for the release's notes. The list that
-# GitHub makes of the merged pull requests is always there, after our own text.
+# choose_notes sets `notes`, the text that comes before GitHub's list of the merged pull
+# requests. It has each file of docs/releases/v*/ that was added since the last release:
+# those named upgrade-*.md first, and each group in the order in which main got the files.
+# A published file that was edited or renamed since is not new. `any` is empty if there
+# are no such files.
 choose_notes() {
-  local file=docs/releases/v$series.md
-  notes=(--generate-notes --notes-start-tag "$last")
-  if ! [ -f "$file" ] || ! grep -q '[^[:space:]]' "$file"; then
-    notes_file=
-    # Without a list, gh publishes all the same, and there must be some text.
-    notes+=(--notes "[What changed since $last](https://$module/compare/$last...$version)"$'\n')
-  elif [[ $last == v$series.* ]]; then
-    notes_file="link"
-    notes+=(--notes "[The notes of v$series](https://$module/blob/$version/$file) are for the whole series. They say what an upgrade from an earlier one needs."$'\n')
-  else
-    notes_file=$file
-    notes+=(--notes-file "$file")
+  local files=':(glob)docs/releases/v*/*.md' added order file text upgrade='' other='' newline=$'\n'
+  [ "$(git rev-parse --is-shallow-repository)" = false ] ||
+    die "the notes are chosen by the history of main, and this checkout does not have all of it: give actions/checkout fetch-depth: 0"
+  added=$(git -c core.quotePath=false diff --find-renames --diff-filter=A --name-only "$last_commit" "$commit" -- "$files") ||
+    die "cannot compare $commit with $last"
+  # A merge counts, and not the commits that it brings, whose dates can be older.
+  order=$(git -c core.quotePath=false log --first-parent -m --no-renames --reverse --diff-filter=A --format= --name-only "$commit" -- "$files") ||
+    die "cannot read the history of $commit"
+  while IFS= read -r file; do
+    if [ -z "$file" ] || ! grep -Fqx -- "$file" <<<"$added"; then continue; fi
+    text=$(git show "$commit:$file") || die "cannot read $file"
+    [[ $text == *[![:space:]]* ]] || continue
+    case ${file##*/} in
+      upgrade-*) upgrade+=$text$newline ;;
+      *) other+=$text$newline ;;
+    esac
+  done < <(awk '!seen[$0]++' <<<"$order")
+  any=$upgrade$other
+  notes=$other
+  if [ -n "$upgrade" ]; then
+    notes="## To do when you upgrade$newline$newline$upgrade"
+    [ -z "$other" ] || notes+="$newline## What is new$newline$newline$other"
   fi
+  [ -z "$any" ] || notes+=$newline
+  notes+="[What changed since $last](https://$module/compare/$last...$version). If you upgrade from an earlier version, read the notes of [each release](https://$module/releases) after that one."
 }
 
 # warn puts a warning on the run's page and in the summary. It stops nothing.
@@ -153,24 +168,13 @@ show() {
   choose_notes
   summary "## The notes"
   summary ""
-  [ -n "$notes_file" ] ||
-    warn "docs/releases/v$series.md is missing or empty, so the release will have only GitHub's list of pull requests. If an upgrade needs a bootstrap or an edit, write that file first"
-  summary "GitHub makes a list of the pull requests merged since $last when the release is published. It cannot be shown here, as GitHub gives it only to a job that can write. It comes from [these changes](https://$module/compare/$last...$commit)."
-  case $notes_file in
-    "") ;;
-    link)
-      summary ""
-      summary "Before the list there will be a link to docs/releases/v$series.md, as $last is of the same series."
-      ;;
-    *)
-      summary ""
-      summary "Before the list there will be all of $notes_file, as this is the first release of v$series:"
-      summary ""
-      summary "---"
-      summary ""
-      summary "$(<"$notes_file")"
-      ;;
-  esac
+  [ -n "$any" ] ||
+    warn "no file with notes was added to docs/releases/v$series since $last. If an upgrade needs a bootstrap or an edit, or users should know of something new, add one first"
+  summary "GitHub makes a list of the pull requests merged since $last when the release is published. It cannot be shown here, as GitHub gives it only to a job that can write. It comes from [these changes](https://$module/compare/$last...$commit). Before the list there will be this:"
+  summary ""
+  summary "---"
+  summary ""
+  summary "$notes"
 }
 
 # release_there says whether GitHub has a release for the tag. A draft does not count.
@@ -192,7 +196,8 @@ publish() {
   fi
   choose_notes
   if ! gh release create "$version" --repo "$repository" \
-    --target "$commit" --title "$version" "${notes[@]}"; then
+    --target "$commit" --title "$version" \
+    --generate-notes --notes-start-tag "$last" --notes "$notes"; then
     at=$(remote_ref "refs/tags/$version") ||
       die "publishing failed, and GitHub does not say whether the tag $version is there. Look at the repository's tags. If it is there, $version IS published. Either way, use Re-run failed jobs"
     [ -z "$at" ] || die "$version IS published, as its tag is there, but GitHub reported an error. Use Re-run failed jobs: it goes on if all is there, and says what to do if not. Do not move or delete the tag"

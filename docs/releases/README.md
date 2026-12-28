@@ -26,21 +26,31 @@ Raise the series, in a pull request, when:
 
 ## The notes
 
-The files `v<series>.md` beside this one are the notes of each series. (v0.1.0 is from before
-there were series.) Write one in the pull request that raises the series. Say whether an
-upgrade needs a bootstrap or an edit of the definitions, and whether it changes what is
-deployed. Put each paragraph on one line, as GitHub keeps the line breaks. Do not name the
-exact version, as it is not known yet. Add to the file when a later version of the series
-brings something that users should know, and then say which versions lack it, by the last
-one that is released: "in versions after v0.2.4".
+Each change that users should know of has a small file of its own, so that pull requests do
+not conflict. Add it in the pull request of the change, as `v<series>/<short-name>.md`:
+
+- **Name it `upgrade-<short-name>.md`** if a person has to do something when upgrading: a
+  bootstrap, an edit or a command. The text says what.
+- Write one item of a list, which starts with `- **`, in the style of the others. Say whether it
+  changes what is deployed. Put each paragraph on one line, as GitHub keeps the line breaks.
+- Do not name the version: it is not known yet, and the release says it.
+- You can correct a file. Once it is released, that changes no release, and it is not to be
+  renamed or deleted.
+
+A change that users do not notice needs no file.
+
+A release has the files that were added since the last one, whatever their series: **first those
+named `upgrade-`, and then all others. Each group is in the order in which `main` got the
+files, the oldest first**, and by name within one pull request. A link to the changes and GitHub's
+list of the merged pull requests follow. Without a file there is only that, and the workflow warns.
+A practice run shows the text just as it will be published, but for the version.
+
+`v0.1.0.md`, `v0.2.md` and `v0.3.md` are from before, and `v0.3.md` is for v0.3.7 and earlier.
+Do not add to them.
 
 **Until the first real project exists**, outside rdk's own tests, write no code that helps a
 project to migrate, no one-time warnings and no long upgrade notes. The upgrade test stays.
 Remove this paragraph when one exists.
-
-The first release of a series has the whole file as its notes, and later ones have a link to
-it. GitHub adds a list of the pull requests merged since the last release. Without the file, the
-release has only that list and a link to the changes, and the workflow warns.
 
 ## If something goes wrong
 

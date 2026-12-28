@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +66,6 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 	for p, content := range map[string]string{
 		"scripts/release.sh":                          string(script),
 		"docs/releases/SERIES":                        "0.2\n",
-		"docs/releases/v0.2.md":                       "What is new.\n",
 		"upgrade_test.go":                             "package main\n\nconst previousRdk = \"v0.1.0\"\n",
 		"testdata/golden/one/rdk/config.yaml":         "a",
 		"testdata/golden/one/want/pipeline/check.sh":  "",
@@ -91,6 +91,7 @@ func newReleaseSandbox(t *testing.T) *releaseSandbox {
 	s.git("remote", "add", "origin", s.origin)
 	s.commit()
 	s.git("push", "-q", "origin", "main:refs/tags/v0.1.0")
+	s.write("docs/releases/v0.2/new.md", "- What is new.\n")
 	s.commit()
 	s.git("push", "-q", "origin", "main")
 	s.env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "GOPRIVATE=", "GITHUB_STEP_SUMMARY=",
@@ -110,17 +111,6 @@ func (s *releaseSandbox) write(p, content string) {
 	}
 }
 
-// notes writes the notes of the series, or takes the file away if there are none.
-func (s *releaseSandbox) notes(content string) {
-	s.t.Helper()
-	s.write("docs/releases/v0.2.md", content)
-	if content == "" {
-		if err := os.Remove(filepath.Join(s.repo, "docs/releases/v0.2.md")); err != nil {
-			s.t.Fatal(err)
-		}
-	}
-}
-
 func (s *releaseSandbox) git(args ...string) string {
 	s.t.Helper()
 	cmd := exec.Command("git", args...)
@@ -136,6 +126,25 @@ func (s *releaseSandbox) commit() {
 	s.git("add", "-A")
 	s.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x")
 	s.sha = s.git("rev-parse", "HEAD")
+}
+
+// note commits a file of notes.
+func (s *releaseSandbox) note(p, content string) {
+	s.write("docs/releases/"+p, content)
+	s.commit()
+}
+
+// merge merges a branch into main, as a pull request does.
+func (s *releaseSandbox) merge(branch string) {
+	s.git("switch", "-q", "main")
+	s.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m", "x", branch)
+	s.sha = s.git("rev-parse", "HEAD")
+}
+
+// pushed puts main on GitHub, for a run of its last commit.
+func (s *releaseSandbox) pushed() string {
+	s.git("push", "-q", "origin", "main")
+	return "GITHUB_SHA=" + s.sha
 }
 
 // run runs a step and returns whether it passed, what it printed and what it called.
@@ -171,7 +180,11 @@ func TestReleaseChecks(t *testing.T) {
 		"v1":                      {change: series("1.0\n"), want: "v1.0.7", published: true},
 		"its prerelease is there": {change: tag("v0.2.7-rc.1"), want: "v0.2.7", published: true},
 		"another kind of tag":     {change: tag("nightly"), want: "v0.2.7", published: true},
-		"no notes":                {change: file("docs/releases/v0.2.md", ""), want: "v0.2.7", published: true},
+		"no notes": {change: func(s *releaseSandbox) {
+			s.git("push", "-q", "origin", "main:refs/tags/v0.2.6")
+			s.commit()
+			s.env = append(s.env, s.pushed())
+		}, want: "v0.2.7", published: true},
 		"previousRdk is old":      {change: tag("v0.1.1"), want: "v0.2.7", published: true},
 		"no series":               {change: func(s *releaseSandbox) { os.Remove(filepath.Join(s.repo, "docs/releases/SERIES")) }, want: "docs/releases/SERIES, which has the series of the version, is missing"},
 		"an empty series":         {change: series(""), want: "has '', which is not a series"},
@@ -231,32 +244,37 @@ func TestReleaseChecks(t *testing.T) {
 	}
 }
 
+// after ends the text of each release. GitHub's list comes after it.
+const after = "[What changed since {last}](https://github.com/jarrod-lowe/rdk/compare/{last}...v0.2.7). If you upgrade from an earlier version, read the notes of [each release](https://github.com/jarrod-lowe/rdk/releases) after that one."
+
 func TestReleaseCheckShowsTheNotesAndPublishesNothing(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
-		tag, notes, dry string
-		want, not       []string
+		change    func(*releaseSandbox)
+		dry       string
+		want, not []string
 	}{
-		"a practice run": {"", "What is new.\n", "true",
-			[]string{"# rdk v0.2.7\n", "practice run", "**The real run has a higher number**: v0.2.8", "first release of v0.2", "What is new.", "It cannot be shown here", "/compare/v0.1.0..."}, []string{"Warning"}},
-		"a real run": {"", "What is new.\n", "false",
+		"a practice run": {nil, "true",
+			[]string{"# rdk v0.2.7\n", "practice run", "**The real run has a higher number**: v0.2.8", "---\n\n- What is new.\n\n" + strings.ReplaceAll(after, "{last}", "v0.1.0") + "\n", "It cannot be shown here", "/compare/v0.1.0..."}, []string{"Warning"}},
+		"a real run": {nil, "false",
 			[]string{"# rdk v0.2.7\n", "This run publishes v0.2.7"}, []string{"Warning", "practice"}},
-		"a later one": {"v0.2.6", "What is new.\n", "true",
-			[]string{"a link to docs/releases/v0.2.md", "raise previousRdk in upgrade_test.go"}, []string{"What is new."}},
-		"no notes": {"", "", "true",
-			[]string{"**Warning:** docs/releases/v0.2.md is missing or empty"}, []string{"Before the list"}},
-		"empty notes": {"", " \n\n", "true",
-			[]string{"**Warning:** docs/releases/v0.2.md is missing or empty"}, []string{"Before the list"}},
+		"previousRdk is old": {func(s *releaseSandbox) { s.git("push", "-q", "origin", "main~1:refs/tags/v0.2.6") }, "true",
+			[]string{"raise previousRdk in upgrade_test.go", "- What is new."}, nil},
+		"no notes": {func(s *releaseSandbox) { s.git("rm", "-q", "docs/releases/v0.2/new.md"); s.commit() }, "true",
+			[]string{"**Warning:** no file with notes was added", strings.ReplaceAll(after, "{last}", "v0.1.0")}, []string{"What is new."}},
+		"empty notes": {func(s *releaseSandbox) { s.note("v0.2/new.md", " \n\n") }, "true",
+			[]string{"**Warning:** no file with notes was added"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newReleaseSandbox(t)
-			s.notes(tt.notes)
-			if tt.tag != "" {
-				s.git("push", "-q", "origin", "main~1:refs/tags/"+tt.tag)
+			if tt.change != nil {
+				tt.change(s)
 			}
+			sha := s.pushed()
 			before := s.git("ls-remote", "origin")
 			summary := filepath.Join(t.TempDir(), "summary")
-			ok, out, log := s.run("check", "GITHUB_STEP_SUMMARY="+summary, "DRY_RUN="+tt.dry)
+			ok, out, log := s.run("check", sha, "GITHUB_STEP_SUMMARY="+summary, "DRY_RUN="+tt.dry)
 			if !ok || log != "" {
 				t.Errorf("passed: %v, called %q:\n%s", ok, log, out)
 			}
@@ -285,26 +303,102 @@ func TestReleaseCheckShowsTheNotesAndPublishesNothing(t *testing.T) {
 	}
 }
 
-// What gh is given for the notes. It puts GitHub's list after our own text.
+// Which notes a release has, and in which order. gh puts GitHub's list after them.
 func TestReleaseNotes(t *testing.T) {
 	t.Parallel()
-	const list = " --title v0.2.7 --generate-notes --notes-start-tag "
-	for name, tt := range map[string]struct{ tag, notes, want string }{
-		"the first of a series": {"", "x\n", list + "v0.1.0 --notes-file docs/releases/v0.2.md\n"},
-		"a later one":           {"v0.2.6", "x\n", list + "v0.2.6 --notes [The notes of v0.2](https://github.com/jarrod-lowe/rdk/blob/v0.2.7/docs/releases/v0.2.md) are for"},
-		"no notes":              {"", "", list + "v0.1.0 --notes [What changed since v0.1.0](https://github.com/jarrod-lowe/rdk/compare/v0.1.0...v0.2.7)\n"},
-		"empty notes":           {"", "\n", list + "v0.1.0 --notes [What changed since v0.1.0](https://github.com/jarrod-lowe/rdk/compare/v0.1.0...v0.2.7)\n"},
+	released := func(s *releaseSandbox) { s.git("push", "-q", "origin", "main:refs/tags/v0.2.6") }
+	for name, tt := range map[string]struct {
+		change     func(*releaseSandbox)
+		last, want string
+	}{
+		"the first of a series": {func(*releaseSandbox) {}, "v0.1.0", "- What is new.\n\n"},
+		"none":                  {func(s *releaseSandbox) { released(s); s.commit() }, "v0.2.6", ""},
+		"only what was added": {func(s *releaseSandbox) {
+			released(s)
+			s.note("v0.2/b.md", "- B, `$(touch pwned)` and\n  its second line.")
+		}, "v0.2.6", "- B, `$(touch pwned)` and\n  its second line.\n\n"},
+		"published ones that are edited or renamed": {func(s *releaseSandbox) {
+			s.note("v0.2/another.md", "- Another.\n")
+			released(s)
+			s.note("v0.2/another.md", "- Another one.\n")
+			s.git("mv", "docs/releases/v0.2/new.md", "docs/releases/v0.2/renamed.md")
+			s.commit()
+		}, "v0.2.6", ""},
+		"one that is edited, renamed or removed before its release": {func(s *releaseSandbox) {
+			released(s)
+			s.note("v0.2/a.md", "- Draft.\n")
+			s.note("v0.2/gone.md", "- Not after all.\n")
+			s.git("mv", "docs/releases/v0.2/a.md", "docs/releases/v0.2/z.md")
+			s.git("rm", "-q", "docs/releases/v0.2/gone.md")
+			s.note("v0.2/z.md", "- Final.\n")
+		}, "v0.2.6", "- Final.\n\n"},
+		"the series is raised before a file is released": {func(s *releaseSandbox) {
+			s.note("v0.3/later.md", "- Later.\n")
+		}, "v0.1.0", "- What is new.\n- Later.\n\n"},
+		"not the notes of a whole series": {func(s *releaseSandbox) {
+			s.write("docs/releases/v0.2.md", "Old.\n")
+			s.note("README.md", "How to release.\n")
+		}, "v0.1.0", "- What is new.\n\n"},
+		// The branch z is the older one by its commits, and is merged last. The file names
+		// are not in the order either.
+		"the order of the merges": {func(s *releaseSandbox) {
+			released(s)
+			s.git("branch", "z")
+			s.git("branch", "y")
+			s.git("switch", "-q", "z")
+			s.note("v0.2/a-merged-last.md", "- 4.\n")
+			s.git("switch", "-q", "y")
+			s.note("v0.2/n.md", "- 2.\n")
+			s.note("v0.2/m.md", "- 1.\n")
+			s.merge("y")
+			// z takes main in before it is merged, as its author does.
+			s.git("switch", "-q", "z")
+			s.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "merge", "-q", "-m", "x", "main")
+			s.git("switch", "-q", "main")
+			s.note("v0.2/k.md", "- 3.\n") // a pull request that is squashed
+			s.merge("z")
+		}, "v0.2.6", "- 1.\n- 2.\n- 3.\n- 4.\n\n"},
+		"upgrades are first": {func(s *releaseSandbox) {
+			s.note("v0.2/upgrade-z.md", "- Bootstrap.\n")
+			s.note("v0.2/also.md", "- Also.\n")
+			s.note("v0.2/upgrade-a.md", "- Edit.\n")
+		}, "v0.1.0", "## To do when you upgrade\n\n- Bootstrap.\n- Edit.\n\n## What is new\n\n- What is new.\n- Also.\n\n"},
+		"only an upgrade": {func(s *releaseSandbox) {
+			released(s)
+			s.note("v0.2/upgrade-a.md", "- Edit.\n")
+		}, "v0.2.6", "## To do when you upgrade\n\n- Edit.\n\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newReleaseSandbox(t)
-			s.notes(tt.notes)
-			if tt.tag != "" {
-				s.git("push", "-q", "origin", "main~1:refs/tags/"+tt.tag)
+			tt.change(s)
+			sha := s.pushed()
+			body := tt.want + strings.ReplaceAll(after, "{last}", tt.last) + "\n"
+			_, shown, _ := s.run("check", sha)
+			if !strings.HasSuffix(shown, "---\n\n"+body) {
+				t.Errorf("the check shows\n%s\nwant at its end\n%s", shown, body)
 			}
-			if ok, out, log := s.run("publish"); !ok || !strings.Contains(log, tt.want) {
-				t.Errorf("passed: %v, called\n%swant\n%s\n%s", ok, log, tt.want, out)
+			want := " --title v0.2.7 --generate-notes --notes-start-tag " + tt.last + " --notes " + body
+			if ok, out, log := s.run("publish", sha); !ok || !strings.HasSuffix(log, want) {
+				t.Errorf("passed: %v, called\n%swant\n%s\n%s", ok, log, want, out)
 			}
 		})
+	}
+}
+
+// Without the whole history, a file has no order, and may look new.
+func TestReleaseNeedsTheHistory(t *testing.T) {
+	t.Parallel()
+	s := newReleaseSandbox(t)
+	s.commit()
+	sha := s.pushed()
+	shallow := filepath.Join(t.TempDir(), "repo")
+	s.git("clone", "-q", "--depth=1", "file://"+s.origin, shallow)
+	s.repo = shallow
+	for _, step := range []string{"check", "publish"} {
+		if ok, out, log := s.run(step, sha); ok || log != "" || !strings.Contains(out, "fetch-depth: 0") {
+			t.Errorf("%s: passed: %v, called %q:\n%s", step, ok, log, out)
+		}
 	}
 }
 
@@ -335,7 +429,7 @@ func TestReleasePublish(t *testing.T) {
 					t.Errorf("it does not say %q:\n%s", want, out)
 				}
 			}
-			if want := once + s.sha + " --title v0.2.7 --generate-notes --notes-start-tag v0.1.0 --notes-file docs/releases/v0.2.md\n"; log != want {
+			if want := once + s.sha + " --title v0.2.7 --generate-notes --notes-start-tag v0.1.0 --notes - What is new.\n\n" + strings.ReplaceAll(after, "{last}", "v0.1.0") + "\n"; log != want {
 				t.Errorf("called\n%swant\n%s", log, want)
 			}
 			if tt.env == "" && !strings.Contains(s.git("ls-remote", "--tags", "origin"), s.sha+"\trefs/tags/v0.2.7") {
@@ -454,7 +548,10 @@ func TestReleaseWorkflow(t *testing.T) {
 			If          string
 			Uses        string
 			Permissions permissions
-			Steps       []struct{ Run string }
+			Steps       []struct {
+				Run  string
+				With map[string]any
+			}
 		}
 	}
 	if err := yaml.Unmarshal(b, &w); err != nil {
@@ -483,6 +580,12 @@ func TestReleaseWorkflow(t *testing.T) {
 	if needs, _ := p.Needs.([]any); len(needs) != 2 || needs[0] != "check" || needs[1] != "test" {
 		t.Errorf("publish needs %v", p.Needs)
 	}
+	// The notes are chosen by the history.
+	for _, name := range []string{"check", "publish"} {
+		if d := fmt.Sprint(w.Jobs[name].Steps[0].With["fetch-depth"]); d != "0" {
+			t.Errorf("the job %s checks out with fetch-depth %s", name, d)
+		}
+	}
 	if w.Jobs["test"].Uses != "./.github/workflows/ci.yml" || w.Jobs["verify"].Needs != "publish" {
 		t.Errorf("test uses %q, and verify needs %v", w.Jobs["test"].Uses, w.Jobs["verify"].Needs)
 	}
@@ -497,9 +600,42 @@ func TestReleaseSeries(t *testing.T) {
 	if !regexp.MustCompile(`^[01]\.(0|[1-9][0-9]*)\n*$`).Match(b) {
 		t.Fatalf("docs/releases/SERIES has %q, which is not a series such as 0.2", b)
 	}
-	notes := "docs/releases/v" + strings.TrimSpace(string(b)) + ".md"
-	if _, err := os.Stat(notes); err != nil {
-		t.Logf("the series has no notes, and a release will warn: %v", err)
+}
+
+// A file with no text, or in a directory that is not of a series, has no place in a
+// release. A change needs no file.
+func TestReleaseNoteFiles(t *testing.T) {
+	entries, err := os.ReadDir("docs/releases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("docs/releases/SERIES")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(string(b), "%d.%d", &major, &minor); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range entries {
+		if !d.IsDir() {
+			continue
+		}
+		dir := filepath.Join("docs/releases", d.Name())
+		var x, y int
+		if _, err := fmt.Sscanf(d.Name(), "v%d.%d", &x, &y); err != nil || d.Name() != fmt.Sprintf("v%d.%d", x, y) || x > major || x == major && y > minor {
+			t.Errorf("%s is not of the series v%d.%d, or of one before it", dir, major, minor)
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			p := filepath.Join(dir, f.Name())
+			if b, err := os.ReadFile(p); err != nil || filepath.Ext(p) != ".md" || strings.TrimSpace(string(b)) == "" {
+				t.Errorf("%s is not a file .md with some text (%v)", p, err)
+			}
+		}
 	}
 }
 

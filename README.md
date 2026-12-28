@@ -262,7 +262,7 @@ that: the deployment carries on from there.
 
 ## Upgrade
 
-1. Read the notes of each release that you pass.
+1. Read the notes of [each release](https://github.com/jarrod-lowe/rdk/releases) that you pass.
 2. On a new branch, install the new version, and apply it:
 
    ```sh
@@ -320,8 +320,8 @@ repository": the buckets, what is deployed, what the bootstrap made, and what st
 ## What to expect of v0.x
 
 rdk is young. Until v1.0.0, a new version may need a bootstrap, or an edit of your
-definitions, and it may change resources that are deployed. The notes say so. They are on
-GitHub, with each release, and in [docs/releases](docs/releases).
+definitions, and it may change resources that are deployed. The notes say so: read
+those of [each release](https://github.com/jarrod-lowe/rdk/releases) after the one that you have.
 
 A version that needs a bootstrap or an edit has a higher middle number than the one before:
 `v0.3.12` after `v0.2.9`. The last number only says which is newer, and some are left out.

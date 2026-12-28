@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the notes are chosen by the history
       - name: Check that the version can be published
         env:
           DRY_RUN: ${{ inputs.dry_run }}
@@ -61,6 +62,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the notes are chosen by the history
       - name: Publish the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
