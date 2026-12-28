@@ -194,7 +194,7 @@ func TestSecurityAsks(t *testing.T) {
 		"yes":         {"yes\n", 0, 6, "private vulnerability reporting: on"},
 		"no":          {"no\n", 1, 0, "not approved, so no security feature was changed"},
 		"just enter":  {"\n", 1, 0, "not approved, so no security feature was changed"},
-		"no terminal": {"", 1, 0, "There is no terminal to ask on"},
+		"no terminal": {"", 1, 0, "There is no terminal to ask on: run this in one, or give --yes (or --allow-security, for this alone)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out, calls := newSecured(t).run(tt.answer)
@@ -203,6 +203,19 @@ func TestSecurityAsks(t *testing.T) {
 			}
 			wants(t, out, tt.want)
 		})
+	}
+}
+
+// Without a question, it still shows what it will change, and says why it did not ask.
+func TestSecurityShowsTheListWithoutAsking(t *testing.T) {
+	t.Parallel()
+	for _, arg := range []string{"--yes", allowSecurity} {
+		code, out, calls := newSecured(t).run("", arg)
+		if code != 0 || len(calls) != 6 || strings.Contains(out, "Type yes") {
+			t.Errorf("%s: exit %d, %q:\n%s", arg, code, calls, out)
+		}
+		list, _, _ := strings.Cut(out, "Allowed by "+arg+".")
+		wants(t, list, "+ Dependabot alerts", "+ private vulnerability reporting")
 	}
 }
 
@@ -387,7 +400,7 @@ func TestSecurityOfCodeQLThatComesLater(t *testing.T) {
 		"GitHub tries it first":  {map[string]string{"codeql.stuck": ""}, "NOT AT WORK YET: GitHub accepted it, and is still setting it up"},
 		"a run is there already": {map[string]string{"codeql.write": "gh: Conflict (HTTP 409)\n"}, "NOT AT WORK YET: GitHub accepted it, and is still setting it up"},
 		"no code, and refused":   {map[string]string{"codeql": `{"state": "not-configured", "languages": []}`, "codeql.write": "gh: No supported languages (HTTP 422)\n"}, "NOT AT WORK YET: GitHub found no code that it can scan yet"},
-		"no code, and accepted":  {map[string]string{"codeql": `{"state": "not-configured", "languages": []}`}, "CodeQL code scanning: on: GitHub has not said what it scans"},
+		"no code, and accepted":  {map[string]string{"codeql": `{"state": "not-configured", "languages": []}`}, "CodeQL code scanning: on: it is still starting, which takes some minutes, or there is no code yet that it can scan"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSecured(t)

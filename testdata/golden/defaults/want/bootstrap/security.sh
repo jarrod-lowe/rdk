@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# security.sh OWNER/REPO [--immutable-releases] [--allow-security]
+# security.sh OWNER/REPO [--immutable-releases] [--allow-security | --yes]
 #
 # Switches on GitHub's own security features for a repository:
 #
@@ -16,8 +16,8 @@
 #
 # Some are on by default for some repositories. This script relies on none of that: it
 # reads each, shows what it will change, asks, changes only what is off, and reads it
-# again. --allow-security says that a person has read that and approved it. It is safe to
-# run again. It never switches anything off, and leaves a CodeQL workflow of yours alone.
+# again. With --allow-security, or --yes, it shows it and does not ask. It is safe to run
+# again. It never switches anything off, and leaves a CodeQL workflow of yours alone.
 #
 # If GitHub refuses one, the others are still done. The exit code is 0 only if everything
 # that the repository can have is on. What a private repository cannot have does not count,
@@ -42,16 +42,16 @@ command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 export GH_HOST=github.com
 
-usage="usage: security.sh OWNER/REPO [--immutable-releases] [--allow-security]"
+usage="usage: security.sh OWNER/REPO [--immutable-releases] [--allow-security | --yes]"
 [ "$#" -ge 1 ] || die "$usage"
 REPOSITORY=$1
 shift
 FEATURES="alerts updates scanning push codeql reporting"
-ALLOWED=no
+ALLOWED=
 for arg in "$@"; do
   case $arg in
     --immutable-releases) FEATURES="$FEATURES releases" ;;
-    --allow-security) ALLOWED=yes ;;
+    --allow-security | --yes) ALLOWED=$arg ;;
     *) die "$usage" ;;
   esac
 done
@@ -158,7 +158,7 @@ look_codeql() {
   if is '.languages == []'; then NO_CODE=yes; else NO_CODE=no; fi
   if is '.state == "configured"'; then
     state on
-    [ "$NO_CODE" = no ] || state on "GitHub has not said what it scans. That takes some minutes after it is switched on. Later, it means that there is no code that it can scan yet"
+    [ "$NO_CODE" = no ] || state on "it is still starting, which takes some minutes, or there is no code yet that it can scan"
     return 0
   fi
   if ! is '.state == "not-configured"'; then
@@ -303,11 +303,11 @@ for f in $FEATURES; do
 done
 
 if [ -n "$CHANGES" ]; then
-  if [ "$ALLOWED" = yes ]; then
-    log "Allowed by --allow-security."
+  if [ -n "$ALLOWED" ]; then
+    log "Allowed by $ALLOWED."
   else
     question="Switch these on, on GitHub?"
-    [ -t 0 ] || die "$question There is no terminal to ask on: run this in one, or give --allow-security when a person has read the list and approved it. No security feature was changed"
+    [ -t 0 ] || die "$question There is no terminal to ask on: run this in one, or give --yes (or --allow-security, for this alone) when a person has read the list and approved it. No security feature was changed"
     printf '%s Type yes: ' "$question"
     answer=
     read -r answer || true

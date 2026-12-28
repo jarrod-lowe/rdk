@@ -795,9 +795,10 @@ func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, 
 		names = append(names, r.Path)
 	}
 	return []diag.Diagnostic{{
-		Code:    diag.CodeGoModIncomplete,
-		File:    "go.mod",
-		Summary: "go.mod lacks modules that the generated code needs, or has versions that are too old, so the Lambdas cannot be built: " + strings.Join(names, ", "),
-		Hint:    "run, in the repository root:\n  " + get + "\n  go mod tidy",
+		Code: diag.CodeGoModIncomplete,
+		File: "go.mod",
+		Summary: "go.mod lacks modules that the generated code needs, or has versions that are too old: " + strings.Join(names, ", ") +
+			". `go run ./rdk-managed/build`, and so the pipeline, will refuse to build the Lambdas until you run the commands below",
+		Hint: "run, in the repository root:\n  " + get + "\n  go mod tidy",
 	}}, nil
 }
