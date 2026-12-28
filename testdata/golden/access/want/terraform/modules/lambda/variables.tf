@@ -77,5 +77,11 @@ variable "access_policies" {
 variable "connection_values" {
   type        = map(string)
   default     = {}
-  description = "Environment variables the function receives from its connections; empty means only RDK_CONNECTIONS, which says that there are none."
+  description = "Environment variables the function receives from its connections."
+}
+
+variable "variables" {
+  type        = map(string)
+  default     = {}
+  description = "Environment variables that the function's definition sets. If connection_values is empty too, the function has only RDK_CONNECTIONS, which says that there are none."
 }

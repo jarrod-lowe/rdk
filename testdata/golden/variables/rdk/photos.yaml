@@ -1,0 +1,3 @@
+kind: s3-bucket
+name: photos
+description: Original photos

@@ -59,11 +59,11 @@ const (
 
 	// MapType is a mapping from names to values that all follow Field.Item's
 	// rules: a value that is a string (StringType, IdentifierType), a whole number
-	// (IntType) or an object (ObjectType, described by Item.Fields). The keys are free, so they
+	// (IntType), either of those or true or false (ScalarType), or an object (ObjectType, described by Item.Fields). The keys are free, so they
 	// are not fields; each must follow the resource-name rule, or the field's own
 	// KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
-	// deployment file. The parsed value is a map[string]any holding strings, ints or
+	// deployment file. The parsed value is a map[string]any holding strings, ints, bools or
 	// map[string]any. Diagnostics name an entry by its dotted path
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
