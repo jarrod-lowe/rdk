@@ -56,11 +56,18 @@ timeout_seconds     60   from rdk/api.yaml
 log_retention_days  30   rdk's own default`},
 		"other sources, and a longer name": {"", map[string]string{"api.yaml": function, "a.yaml": strings.Replace(strings.Replace(house, "{ default: 7, prod: 365 }", "{ prod: 365 }", 1), "house", "a", 1),
 			"dev.yaml": dev, "test.yaml": strings.Replace(dev, "name: dev", "name: test", 1), "prod.yaml": prod}, `
-                    dev      prod-eu  test
+                    dev      test     prod-eu
 memory_mb           128      128      128      rdk's own default
 timeout_seconds     10       10       10       rdk's own default
-log_retention_days  30       365      30       dev, test: rdk's own default
+log_retention_days  30       30       365      dev, test: rdk's own default
                                                prod-eu: a default in rdk/a.yaml`},
+		"environments by type, and then by name": {"", map[string]string{"api.yaml": function,
+			"a.yaml": strings.Replace(prod, "prod-eu", "a-live", 1), "b.yaml": prod, "c.yaml": strings.ReplaceAll(dev, "dev", "stage"),
+			"d.yaml": strings.Replace(dev, "name: dev", "name: z", 1), "e.yaml": strings.Replace(dev, "name: dev", "name: test", 1)}, `
+                    test     z        stage    a-live   prod-eu
+memory_mb           128      128      128      128      128      rdk's own default
+timeout_seconds     10       10       10       10       10       rdk's own default
+log_retention_days  30       30       30       30       30       rdk's own default`},
 		"no environments": {"", map[string]string{"api.yaml": function, "house.yaml": house}, `
                     dev    stage  prod
 memory_mb           128    128    128    rdk's own default
@@ -105,6 +112,19 @@ func TestRecords(t *testing.T) {
 		last := got.Records[len(got.Records)-1]
 		if want := "log_retention_days is 14 in prod-eu: from rdk/api.yaml, in place of 365 (a default in rdk/house.yaml, under prod) and 30 (rdk's own default)"; last.Summary != want {
 			t.Errorf("got  %s\nwant %s", last.Summary, want)
+		}
+	}
+}
+
+// A script gets the environments in the order of the table.
+func TestRecordsAreInTheOrderOfTheTable(t *testing.T) {
+	got, _, err := resource(t, "api", "", map[string]string{"api.yaml": function, "a.yaml": strings.Replace(prod, "prod-eu", "a-live", 1), "c.yaml": strings.ReplaceAll(dev, "dev", "stage"), "d.yaml": dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, env := range []string{"dev", "stage", "a-live"} {
+		if want := "memory_mb is 128 in " + env + ":"; !strings.HasPrefix(got.Records[i].Summary, want) {
+			t.Errorf("record %d is %q, want %q", i, got.Records[i].Summary, want)
 		}
 	}
 }

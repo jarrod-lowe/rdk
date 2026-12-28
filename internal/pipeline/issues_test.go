@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -256,12 +257,14 @@ func TestTheRdkIssueSaysHowToUpgrade(t *testing.T) {
 	_, upgrade, _ := strings.Cut(string(readme), "\n## Upgrade\n")
 	upgrade, _, _ = strings.Cut(upgrade, "\n## ")
 	commands := func(what, text string) string {
-		_, rest, ok := strings.Cut(text, "   ```sh\n")
-		block, _, closed := strings.Cut(rest, "   ```\n")
-		if !ok || !closed {
-			t.Fatalf("%s has no commands:\n%s", what, text)
+		var blocks []string
+		for _, m := range regexp.MustCompile("(?s)   ```sh\n(.*?)   ```\n").FindAllStringSubmatch(text, -1) {
+			blocks = append(blocks, m[1])
 		}
-		return block
+		if len(blocks) != 2 {
+			t.Fatalf("%s has %d blocks of commands, want 2:\n%s", what, len(blocks), text)
+		}
+		return strings.Join(blocks, "\n")
 	}
 	if got, want := commands("the issue", body), strings.ReplaceAll(commands("the README", upgrade), "@latest", "@v0.4.0"); got != want {
 		t.Errorf("the issue has\n%s\nand the README\n%s", got, want)

@@ -53,18 +53,25 @@ cat >"$body" <<END
 This project uses rdk $have, and **[rdk $latest](https://$rdk/releases/tag/$latest) is out**. The versions of the actions, Terraform, the AWS provider and the tools in this project's pipeline change only with rdk, and so do corrections of them.
 
 1. Read the notes of [each release](https://$rdk/releases) after $have.
-2. On a new branch, install the new version, apply it, and read the difference:
+2. On a new branch, install the new version, and apply it:
 
    \`\`\`sh
    go install $rdk@$latest
    rdk apply
+   \`\`\`
+
+   If it warns of something, such as a \`go get\` to run, do that now.
+3. Read the difference:
+
+   \`\`\`sh
    git add -A
    git diff --cached
    \`\`\`
 
-3. Commit it, and open a pull request. Read the plan as well: a new version can change resources that are deployed.
-4. If the pipeline warns that the roles in AWS are behind, an administrator runs \`bootstrap.sh\` **from that branch, shortly before you merge**.
-5. Merge.
+4. Commit it, and open a pull request. Read the plan as well: a new version can change resources that are deployed.
+5. If the pipeline warns that the roles in AWS are behind, an administrator runs \`bootstrap.sh\` **from that branch, shortly before you merge**.
+6. Merge.
+7. After the deployment, if there is one, an administrator of the repository runs \`rdk-managed/bootstrap/github.sh\` again, from the new \`main\`: a new version can add settings.
 
 [The README](https://$rdk/blob/$latest/README.md#upgrade) says more, also about how to go back. The weekly run of \`rdk-security.yml\` changes this issue when there is a newer release, and closes it when this project uses the latest.
 END

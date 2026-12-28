@@ -620,7 +620,7 @@ func TestGitHubDoesTheRestAndSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
-// Each approval is for what one script showed, so neither stands for the other.
+// Each approval is for what one script showed, so neither stands for the other. --yes is both.
 func TestGitHubPassesEachApprovalToItsScript(t *testing.T) {
 	t.Parallel()
 	const protect, security = "protect Acme-Org/acme .github/workflows/rdk.yml rdk-checks", "security Acme-Org/acme"
@@ -628,13 +628,15 @@ func TestGitHubPassesEachApprovalToItsScript(t *testing.T) {
 		"--allow-protection":                  protect + " --allow-protection\n" + security + "\n",
 		"--allow-security":                    protect + "\n" + security + " --allow-security\n",
 		"--allow-security --allow-protection": protect + " --allow-protection\n" + security + " --allow-security\n",
+		"--yes":                               protect + " --yes\n" + security + " --yes\n",
+		"":                                    protect + "\n" + security + "\n",
 	} {
 		if code, stderr, _, calls := runGitHub(t, ghSpec(), "ARGS="+args); code != 0 || !strings.HasSuffix(calls, "\n"+want) {
 			t.Errorf("%s: exit %d: %s\n%s", args, code, stderr, calls)
 		}
 	}
 	code, stderr, _, calls := runGitHub(t, ghSpec(), "ARGS=--allow-all")
-	if code != 1 || calls != "" || !strings.Contains(stderr, "usage: ./github.sh [--allow-protection] [--allow-security]") {
+	if code != 1 || calls != "" || !strings.Contains(stderr, "usage: ./github.sh [--yes] [--allow-protection] [--allow-security]") {
 		t.Errorf("exit %d: %s\n%s", code, stderr, calls)
 	}
 }

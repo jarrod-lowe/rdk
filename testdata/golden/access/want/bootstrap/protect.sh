@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection]
+# protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection | --yes]
 #
 # Protects main on GitHub with a ruleset called "rdk: main": it changes only by pull
 # request, CHECK has to pass first, and nobody can force-push or delete it. No approval is
 # asked for, as GitHub lets nobody approve their own pull request. With --release-tags, a
 # second ruleset, "rdk: release tags", lets nobody move or delete a tag v*.
 #
-# It shows what it will change, and asks. --allow-protection says that a person has read
-# that and approved it. It is safe to run again: it finds its rulesets by their names and
+# It shows what it will change, and asks. With --allow-protection, or --yes, it shows it and
+# does not ask. It is safe to run again: it finds its rulesets by their names and
 # puts them right. In them, it keeps the settings of the pull request rule (how many
-# approvals, for example) and the list of who can bypass the rules, so change those as you
-# like. Rules of your own belong in a ruleset of your own. It never changes another
+# approvals, for example), the settings of the other rules that it does not ask for, and the
+# list of who can bypass the rules, so change those as you like. Rules of your own belong in a ruleset of your own. It never changes another
 # ruleset, or a classic branch protection.
 #
 # The exit code is 0 only if main is protected at the end: the ruleset is right, and GitHub
@@ -34,18 +34,18 @@ command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 export GH_HOST=github.com
 
-usage="usage: protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection]"
+usage="usage: protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection | --yes]"
 [ "$#" -ge 3 ] || die "$usage"
 REPOSITORY=$1
 WORKFLOW=$2
 CHECK=$3
 shift 3
 TAGS=no
-ALLOWED=no
+ALLOWED=
 for arg in "$@"; do
   case $arg in
     --release-tags) TAGS=yes ;;
-    --allow-protection) ALLOWED=yes ;;
+    --allow-protection | --yes) ALLOWED=$arg ;;
     *) die "$usage" ;;
   esac
 done
@@ -120,16 +120,31 @@ tags_ruleset() {
 }
 
 # KEEP makes the ruleset to send: what it has to be, with what a person may have changed.
+# GitHub drops a setting that an update leaves out, so each setting that this script does not
+# ask for goes back as it was.
 KEEP='$have[0] as $h
 | .bypass_actors = ($h.bypass_actors // [])
-| ([$h.rules[]? | select(.type == "pull_request") | .parameters // empty][0]) as $pr
-| if $pr then (.rules[] | select(.type == "pull_request") | .parameters) = $pr else . end'
+| .conditions = ($h.conditions // {}) * .conditions
+| .rules |= map(.type as $type
+  | ([$h.rules[]? | select(.type == $type) | .parameters // {}][0] // {} | with_entries(select(.value != null))) as $old
+  | if $old == {} then .
+    elif $type == "pull_request" then .parameters = $old
+    else .parameters = $old * (.parameters // {}) end
+  | if $type == "required_status_checks" then
+      .parameters.required_status_checks |= map(. as $check
+        | ([$old.required_status_checks[]? | select(.context == $check.context)][0] // {}) * $check)
+    else . end)'
 
 # SHAPE is what counts in a ruleset, in one order. GitHub adds other things to what it was
 # sent: ids, dates, and settings that are newer than this script, which are left out. A
 # setting that is off, empty or not there is the same. What is kept is left out too, but
 # for the number of approvals, as one too many would lock out a repository with one owner.
-SHAPE='def shape($w):
+SHOW='def order:
+  del(.bypass_actors)
+  | .rules |= ((. // []) | sort_by(.type) | map(
+      if .type == "pull_request" then .parameters |= {required_approving_review_count} else . end));'
+SHAPE=$SHOW'
+def shape($w):
   if type == "object" and ($w | type) == "object" then
     with_entries(select(.key as $k | $w | has($k)) | .key as $k | .value |= shape($w[$k]))
   elif type == "array" and ($w | type) == "array" then
@@ -140,17 +155,18 @@ def tidy:
     with_entries(.value |= tidy | select(.value != null and .value != false and .value != [] and .value != {}))
   elif type == "array" then map(tidy) | if all(.[]; type == "string") then sort else . end
   else . end;
-def order:
-  del(.bypass_actors)
-  | .rules |= ((. // []) | sort_by(.type) | map(
-      if .type == "pull_request" then {type, parameters: {required_approving_review_count: .parameters.required_approving_review_count}}
-      else . end));
 order | shape($want[0] | order) | tidy'
+# SHOW is for people, when something will change. It leaves out only what is kept, and what
+# GitHub says of the ruleset itself, so a setting that this script does not know, and cannot
+# keep, is in the list of what goes.
+SHOW=$SHOW'
+order | del(.id, .node_id, .source, .source_type, .created_at, .updated_at, ._links, .current_user_can_bypass)
+| .conditions.ref_name |= ((. // {}) | map_values((. // []) | if type == "array" then sort else . end))'
 
 # prepare FILE: with what a ruleset has to be in FILE.want, finds the one of that name, and
 # says what will change. It sets CHANGES to yes if anything will.
 prepare() {
-  local file=$WORK/$1 name ids id
+  local file=$WORK/$1 name ids id status=0
   name=$(jq -r .name "$file.want")
   ids=$(jq -r --arg n "$name" '.[] | select(.name == $n and .source_type == "Repository") | .id' "$WORK/list") ||
     die "cannot read GitHub's list of rulesets"
@@ -181,7 +197,12 @@ prepare() {
   else
     CHANGES=yes
     log "~ the ruleset \"$name\", which is not as it should be (- is what GitHub has, + is what it will have):"
-    diff -U 3 "$file.shaped" "$file.wanted" | sed -e 1,2d -e 's/^/    /' || true
+    jq -S "$SHOW" "$file.have" >"$file.old" || die "cannot read a ruleset that GitHub gave"
+    jq -S "$SHOW" "$file.want" >"$file.new" || die "cannot read a ruleset"
+    diff -U 3 "$file.old" "$file.new" >"$file.diff" || status=$?
+    if [ "$status" -gt 1 ] || ! sed -e 1,2d -e 's/^/    /' "$file.diff"; then
+      die "cannot show what would change in the ruleset \"$name\", so nothing was changed in the rules"
+    fi
   fi
   if [ "$(jq '.bypass_actors | length' "$file.want")" != 0 ]; then
     log "  note: some people or apps can bypass this ruleset, and that is kept"
@@ -293,11 +314,11 @@ fi
 check_note
 log "$WAY_OUT"
 
-if [ "$ALLOWED" = yes ]; then
-  log "Allowed by --allow-protection."
+if [ -n "$ALLOWED" ]; then
+  log "Allowed by $ALLOWED."
 else
   question="Make these changes on GitHub?"
-  [ -t 0 ] || die "$question There is no terminal to ask on: run this in one, or give --allow-protection when a person has read the list and approved it. Nothing was changed in the rules"
+  [ -t 0 ] || die "$question There is no terminal to ask on: run this in one, or give --yes (or --allow-protection, for this alone) when a person has read the list and approved it. Nothing was changed in the rules"
   printf '%s Type yes: ' "$question"
   answer=
   read -r answer || true

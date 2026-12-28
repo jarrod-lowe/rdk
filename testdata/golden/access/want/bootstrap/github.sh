@@ -13,8 +13,9 @@
 # It does not set a wait timer, and one set by hand is kept.
 #
 # Then it runs protect.sh, which protects main: it shows what it will change, and asks.
-# --allow-protection says that a person has read that and approved it. Last, it runs
-# security.sh, which does the same for GitHub's security features, with --allow-security.
+# Last, it runs security.sh, which does the same for GitHub's security features. With
+# --yes, both show it and do not ask. --allow-protection and --allow-security are for one each.
+# The environments are always set up without a question, with or without --yes.
 # An environment that the plan of the repository does not allow does not stop the rest.
 #
 # It ends with a summary. The exit code is 0 only if every environment is set up,
@@ -357,7 +358,8 @@ for arg in "$@"; do
   case $arg in
     --allow-protection) ALLOW_PROTECTION=$arg ;;
     --allow-security) ALLOW_SECURITY=$arg ;;
-    *) die "usage: ./github.sh [--allow-protection] [--allow-security] (the repository is the one gh reports)" ;;
+    --yes) ALLOW_PROTECTION=$arg ALLOW_SECURITY=$arg ;;
+    *) die "usage: ./github.sh [--yes] [--allow-protection] [--allow-security] (the repository is the one gh reports)" ;;
   esac
 done
 which_repository
