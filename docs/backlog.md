@@ -330,3 +330,12 @@ a pull request's run may read the protection rules of an environment. If it cann
 - **The commands for Dependabot's branch fail in a clone that fetches only `main`**, because `git switch` does not find the
   branch there. `git fetch origin <branch>:<branch>` would work in both.
 - **`vulnerable-actions` says nothing of an action in a job with `if: false`**, as zizmor leaves out jobs that never run.
+
+## Commands that empty the state bucket
+
+**Why.** The steps to remove a repository show what is in the state bucket, and then use the S3 console to empty it. A
+command has to delete every version and delete marker, 1,000 at a time, and only those of the project. That is too long to
+type from a README, and a mistake deletes another project's state.
+
+**What it touches.** A generated script, such as `remove.sh`, that looks, asks and then deletes. It could do the other steps
+of the removal too.

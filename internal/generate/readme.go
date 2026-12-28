@@ -666,6 +666,7 @@ func deploySection(envs []naming.Environment) string {
 	b.WriteString("```sh\n")
 	b.WriteString("deployment=\"$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json\"\n")
 	b.WriteString("env=<environment>\n\n")
+	b.WriteString("cd \"$(git rev-parse --show-toplevel)/rdk-managed/terraform\"\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
 	b.WriteString("jq -e --arg e \"$env\" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \"$deployment\" >\"$vars\"\n")
 	b.WriteString("terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \\\n")
@@ -673,7 +674,8 @@ func deploySection(envs []naming.Environment) string {
 	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")
 	b.WriteString("terraform workspace select -or-create \"$env\"\n")
 	b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
-	b.WriteString("```\n")
+	b.WriteString("```\n\n")
+	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
 	return b.String()
 }
 

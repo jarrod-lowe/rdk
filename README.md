@@ -315,7 +315,7 @@ enforcement status to **Disabled**, and `main` is then not protected.
 ## Remove a project
 
 `rdk-managed/bootstrap/<account name>/README.md` has the steps, under "Removing this
-repository": the buckets, what is deployed, and then what the bootstrap made.
+repository": the buckets, what is deployed, what the bootstrap made, and what stays on GitHub.
 
 ## What to expect of v0.x
 
