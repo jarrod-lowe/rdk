@@ -15,8 +15,9 @@
 #   RDK_ACCOUNT_NAME      the account's name, as the environment's definition has it
 #   RDK_REGION            the AWS region
 #
-# AWS credentials: the job's own are active, for the plan role: read-only (ReadOnlyAccess). It cannot receive messages from
-# an SQS queue.
+# AWS credentials: the job's own are active, for the plan role. It is read-only, for the settings of what this project has in
+# this environment. It cannot read what is stored in the account, the project's
+# own data included, nor call a Lambda function.
 #
 # A non-zero exit fails the job.
 #

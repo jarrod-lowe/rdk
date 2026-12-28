@@ -93,7 +93,7 @@ inside it, and no rdk behaviour may come to depend on it.
 
 There is one exception: a raw definition's `permissions` (DD-23). They are IAM policy
 statements, which have to name things by patterns, such as every queue whose name begins with
-this project's. There, and nowhere else, rdk fills in six fixed names, such as `${prefix}`, and
+this project's. There, and nowhere else, rdk fills in seven fixed names, such as `${prefix}`, and
 refuses any other. They are names, not expressions: nothing is computed, and a definition still
 has no value that differs by environment (rule 4).
 

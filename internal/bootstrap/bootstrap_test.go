@@ -666,7 +666,7 @@ func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
 	text := file(t, render(t, sample()), "workloads-dev/README.md")
 	for _, want := range []string{
 		"path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`", "do no more than the boundary allows",
-		"Neither role can take messages from an SQS queue",
+		"Neither role can read what is stored in the account", "call a function", "Any branch can read this environment's state",
 		"not a complete wall", "`DELETE_FAILED`", "`terraform destroy`", "`go run ./rdk-managed/build`", "To recover, build the Lambdas",
 		"`rdk:project` = `acme`", "`acme-<environment>-*`", "`/acme/<environment>/*`", "`RolesVersion`",
 	} {
@@ -679,8 +679,10 @@ func TestReadmeSaysWhatTheApplyRoleCanDo(t *testing.T) {
 			t.Errorf("README still says %q, which the boundary changed", old)
 		}
 	}
-	if strings.Contains(text, "AdministratorAccess") {
-		t.Error("README mentions AdministratorAccess, which no role has")
+	for _, managed := range []string{"AdministratorAccess", "ReadOnlyAccess"} {
+		if strings.Contains(text, managed) {
+			t.Errorf("README mentions %s, which no role has", managed)
+		}
 	}
 }
 

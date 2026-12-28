@@ -1,6 +1,8 @@
 # Deploy roles that cannot read data
 
-**Status:** decided (2026-12-29), and not built. Nothing here was tried in AWS except where it says so.
+**Status:** decided and built (2026-12-29, DD-34), all of it. The policies were tested against rdk's model of IAM, and
+nothing here was tried in AWS except where it says so: [the live test](#live-in-the-sandbox) is still to do.
+[What building it changed](#what-building-it-changed) is in the text below too.
 It meets R2 of [what jmail needs from rdk](https://github.com/jarrod-lowe/jmail-core/blob/main/docs/design/RDK-REQUIREMENTS.md).
 It builds on DD-21, DD-22 and DD-24, and does the reading half of the backlog's "Narrow the GitHub deploy roles to
 what each repo uses".
@@ -54,7 +56,7 @@ jmail needs it before rdk is set up in the account that holds stored email.
 
 ### What both roles may read
 
-One statement for the environment's own things, and two short ones for what is not its own. They replace `ReadOnlyAccess`.
+One statement for the environment's own things, and three short ones for what is not its own. They replace `ReadOnlyAccess`.
 
 ```yaml
 - Sid: ReadOwnSettings
@@ -89,8 +91,12 @@ One statement for the environment's own things, and two short ones for what is n
     - cloudformation:DescribeStacks
     - s3:GetBucketTagging
   Resource:
-    - !Ref AWS::StackId
+    - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
     - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+- Sid: ReadTracingLayer
+  Effect: Allow
+  Action: lambda:GetLayerVersion
+  Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
 ```
 
 - **Wildcards for actions, and names for resources.** A list of single actions would break a deploy when the provider
@@ -110,7 +116,14 @@ One statement for the environment's own things, and two short ones for what is n
 - **`s3:ListBucket` is needed,** as it is what allows `HeadBucket`, which the provider calls. IAM cannot tell that from a
   listing, so the names of files in the project's own buckets stay visible. Other buckets' are not.
 - **`cloudformation:DescribeStacks` is for the roles' own stack,** which is the one that `check-bootstrap.sh` reads.
-- The statements for the state stay as they are in both roles.
+- **`lambda:GetLayerVersion` is for the tracing layer,** which is in an account of AWS's. Lambda asks it of whoever gives a function
+  a layer.
+- **The apply role's statements for the state gain `s3:ListBucket` on the state bucket.** It had that only by
+  `ReadOnlyAccess`. Terraform lists the workspaces, and S3 answers "not found" for a state that is not there yet only to a role
+  that may list. It has no condition of a prefix, as S3 may not count one there. So code on `main` can list the names of all
+  states in the bucket. The plan role's stay as they are, with the prefix.
+- **`terraform init` runs with `TF_WORKSPACE`.** Without it, `init` asks for the state of the workspace `default`, at the top of the
+  bucket. That is nobody's, and is refused now, so every deploy would have failed.
 
 ### What both roles are denied
 
@@ -169,8 +182,7 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
     - cognito-idp:AdminGet*
     - cognito-idp:AdminList*
     - cognito-idp:ListUserPoolClientSecrets
-    - cognito-idp:ListUserSessions
-    - cognito-idp:ListUsers*
+    - cognito-idp:ListUsers*  # and ListUserSessions, as IAM ignores case
     - identitystore:DescribeUser
     - identitystore:ListUsers
     # Someone else's access: a function's answer, or another role
@@ -196,7 +208,7 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
   be assumed with no permission of the caller's. The workflow's own login is another action,
   `sts:AssumeRoleWithWebIdentity`, which this does not touch.
 - **`lambda:Invoke*` is refused** because a function can return what it reads. R5 (tests after a deploy) has to add calls that are
-  declared. A `post-apply` hook that calls a function would stop working.
+  declared. A `post-apply` hook that calls a function would stop working. A module's `lambda:*` does not help.
 - **Parameters are refused everywhere, unless a definition opens a path** of the project's own. Only `ssm:GetParameter` can be
   opened. AWS does not apply a denial of single parameters to `GetParametersByPath`, so that stays refused.
 
@@ -205,6 +217,7 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
 What both may read and what both are denied is the same, so it is written once: a customer managed policy in the roles stack, attached to
 both roles.
 
+- **Its name** is `<project>-<environment>-rdk-read` by the default policy.
 - **It has its own limit,** of 6,144 characters, and takes nothing from the 10,240 of a role's inline policies. The apply role needs those
   for the kinds to come.
 - **The apply role cannot change it or detach it.** Its ARN joins the boundary's in `KeepRdk`, which protects both roles already.
@@ -223,7 +236,12 @@ queue could not be planned.
   shows none, can be read: its settings, and not the contents that the denial lists.
 - **`iam`, `lambda`, `logs` and `s3` are held to the statement's own `Resource`** as well, in one more statement for the four. The base
   covers the environment's own things already, and settings of functions outside rdk, which have no tags, should stay closed.
+  Each has only the ARNs of its own service. One that is asked for with `Resource: "*"` goes with the other services.
 - **The administrator sees it.** `permissions.json`, `bootstrap.sh` and the README list the services that both roles may read.
+- **AWS's `ValidatePolicy` is not asked about these reads,** as it is about `permissions`. rdk writes them, and a service may have no
+  `Describe*`. An error from it would stop the bootstrap for something that no definition can correct.
+- **The ids of the statements do not change,** so an upgrade does not ask for the same `permissions` again. The roles can read less than
+  before.
 - **No new field.** A module that only reads another service, such as a data source for a VPC, declares a statement with that
   read, such as `ec2:DescribeVpcs`.
 - A project without `permissions` gets none of this. jmail is one.
@@ -261,6 +279,8 @@ permissions:
 - **Only a path of the environment's own.** In a statement whose actions include `ssm:GetParameter`, by a wildcard too, every
   resource must be `parameter${parameter_path}` and what follows it, with `${region}` and `${account}` before it. `rdk apply` refuses
   anything else, **with `without_tags` and a reason too.** Otherwise one definition could open another project's login tokens.
+  So `ssm:*` is refused on `*`. An IAM variable, such as `${aws:PrincipalTag/team}`, is refused in the path too: a denial that depends
+  on who asks could be open.
 - **Only plain values.** An encrypted one is refused still, by `NeverDecrypt`. So a secret put under the path by hand stays closed, if it
   is a `SecureString`.
 - **An administrator approves it.** The bootstrap says that any branch can read the plain parameters under the path.
@@ -285,14 +305,15 @@ answer goes to:
 | Where | How |
 | --- | --- |
 | the roles stack | a parameter, `ParameterPath`, in every project, so that the template stays the same for each environment |
-| `permissions` | a seventh placeholder, `${parameter_path}` |
+| `permissions`, and `access` | a seventh placeholder, `${parameter_path}` |
 | a custom module | `var.rdk.parameter_path`, to name its parameters with |
 | the pipeline, `bootstrap.sh` and the READMEs | as the path of roles |
 
 **rdk does not trust the answer,** as the denial is built on it. It checks what it checks of a role's path:
 
 - it begins and ends with `/`, has no empty segment, and holds only what SSM takes in a name, so no `*`, `?` or `$`;
-- it is not `/`, and is not under `/aws/` or `/ssm/`, which AWS keeps;
+- it is not `/`, and is not under `/aws/` or `/ssm/`, which AWS keeps. So a project cannot be called `aws` or `ssm`;
+- it has 128 characters at most;
 - no environment's path is equal to another's, or the start of it, and nor is a made-up second project's.
 
 As for roles, that is a probe: rdk cannot see the other projects in the account. **An apply stops before Terraform when the deployed stack has
@@ -335,18 +356,33 @@ statement opens them. R9 has to deal with the last one.
 
 ### Sizes
 
-Measured from the text above, with the longest names:
+Measured in the code, with the longest names:
 
-| | Now | With this | Limit |
+| | Before | With this | Limit |
 | --- | --- | --- | --- |
-| The shared policy | none | about 2,900 characters | 6,144 |
-| Apply role, inline | about 4,630 | about 4,800, for the shared policy's ARN in `KeepRdk` | 10,240, and a test stops at 4,900 |
-| Plan role, inline | about 500 | less, as its `guard-rdk` goes | 10,240 |
-| `roles.yaml` | 21.6 KB | a few KB more | 51,200 bytes, and a test stops at 45,000 |
+| The shared policy | none | 2,931 characters | 6,144 |
+| Apply role, inline | about 4,630 | 4,886, for the shared policy's ARN in `KeepRdk` and the listing of the state bucket | 10,240, and a test stops at 4,900 |
+| Plan role, inline | about 500 | 470, as its `guard-rdk` goes | 10,240 |
+| `roles.yaml` | 21.6 KB | 29.1 KB, and 34.3 KB in the golden project with the most `permissions` | 51,200 bytes, and a test stops at 45,000 |
 
-Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds some 60
-characters to the shared policy for each service it names, and the length of each path that it opens. `rdk apply` has to refuse what does not
+Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds to the shared policy, at the longest: 230
+characters for a queue, 617 for a queue, an API and a layer, and 549 for a path of parameters and a schedule. `rdk apply` refuses what does not
 fit, as it does for the boundary.
+
+### What building it changed
+
+The code showed the first text of this design wrong, or silent, in these places. Each is corrected above.
+
+1. `terraform init` asked for a state that nobody has.
+2. The apply role could list the state bucket only by `ReadOnlyAccess`.
+3. A function's tracing layer needs `lambda:GetLayerVersion`.
+4. A call that names a stack may be checked with `*` for its id, so the stack is by name.
+5. `cognito-idp:ListUserSessions` was there twice.
+6. IAM variables in an opened path, and projects called `aws` and `ssm`, are refused.
+7. A module's `lambda:*` no longer lets the apply role call the module's functions.
+8. `check-bootstrap.sh` only warns if the shared policy has another name than the naming policy now gives: the roles have it all the same.
+9. cfn-lint's list of actions lacks `logs:GetLogObject`, and it does not take a `Describe*` that a service has none of. Its check
+   of actions (W3037) is off for this policy, and rdk's test of the template checks the others.
 
 ## What it does not stop
 
