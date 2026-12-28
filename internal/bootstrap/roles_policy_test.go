@@ -85,6 +85,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !present || slices.Contains(want, have[0])
 			case "StringNotEquals": // true when the key is missing
 				ok = !present || !slices.Contains(want, have[0])
+			case "StringLike":
+				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "ArnNotLike": // true when the key is missing
 				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "Null":
@@ -114,14 +116,20 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 	} else if !slices.ContainsFunc(actions(s), act) {
 		return false
 	}
-	if s["Resource"] == nil {
-		t.Fatalf("a statement without Resource: %v", s)
+	if (s["Resource"] == nil) == (s["NotResource"] == nil) {
+		t.Fatalf("a statement without one of Resource and NotResource: %v", s)
 	}
-	return slices.ContainsFunc(list(s["Resource"]), func(p string) bool { return glob(p, r.resource) }) && conditions(t, s, r)
+	on := func(field string) bool {
+		return slices.ContainsFunc(list(s[field]), func(p string) bool { return glob(p, r.resource) })
+	}
+	if s["NotResource"] != nil {
+		return !on("NotResource") && conditions(t, s, r)
+	}
+	return on("Resource") && conditions(t, s, r)
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary string }
+type fill struct{ project, env, path, boundary, read, stack string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -130,7 +138,8 @@ func byDefault(t *testing.T, project, env string) fill {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fill{project, env, p, project + "-" + env + "-rdk-boundary"}
+	own := project + "-" + env + "-rdk-"
+	return fill{project, env, p, own + "boundary", own + "read", own + "bootstrap"}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -145,7 +154,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	text := strings.NewReplacer(
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
-		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary,
+		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${AWS::StackName}", f.stack,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
 	).Replace(string(b))
@@ -157,14 +166,29 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	}
 }
 
-// applyStatements is every statement of the apply role's inline policies.
+// applyStatements is every statement of the apply role.
 func applyStatements(t *testing.T, f fill) []map[string]any {
 	t.Helper()
 	return roleStatements(t, rolesDoc(t), "ApplyRole", f)
 }
 
-// roleStatements is every statement of one deploy role's inline policies.
+// roleStatements is every statement of one deploy role: of its inline policies, and of
+// the policy that both have.
 func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
+	t.Helper()
+	return append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
+}
+
+// readStatements is every statement of the policy that both deploy roles have.
+func readStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
+	t.Helper()
+	var doc struct{ Statement []map[string]any }
+	filled(t, template, "Resources.ReadPolicy.Properties.PolicyDocument", f, &doc)
+	return doc.Statement
+}
+
+// inlineStatements is every statement of one deploy role's inline policies.
+func inlineStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
 	var policies []struct {
 		PolicyDocument struct{ Statement []map[string]any }
@@ -266,7 +290,7 @@ func verdict(t *testing.T, statements []map[string]any, r request) (allow, deny 
 // changeRole is every action that changes a role, but for its tags and boundary.
 const changeRole = "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole"
 
-// applyCases is what the apply role's inline policies must allow and refuse, and
+// applyCases is what the apply role's policies must allow and refuse, and
 // guardCases what a Deny must refuse, or (allowed) must not: rdk's own things are
 // not refused only for want of an Allow, which another policy could give.
 func applyCases() (applyCases, guardCases []policyCase) {
@@ -308,6 +332,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole", ownRole + "acme-dev-api", merge(own, bounded)},
 		{"change a role's description tag", true, "iam:TagRole", ownRole + "acme-dev-api", merge(own, purpose)},
 		{"give a role to a function", true, "iam:PassRole", ownRole + "acme-dev-api", toLambda},
+		{"look for its state, which may not be there yet", true, "s3:ListBucket", stateARN, none},
 		{"read and write its state, and lock it", true, "s3:GetObject s3:PutObject", stateARN + "/acme/dev/terraform.tfstate", none},
 		{"lock and unlock its state", true, "s3:GetObject s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock", none},
 		// Its tags do not count, and only the description changed: the provider
@@ -441,7 +466,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"a stack, by verbs that are rare", false, "cloudformation:SetAlias cloudformation:RemoveAlias cloudformation:RecordHandlerProgress", stackARN + "state/1", none},
 		{"reading its own roles", true, "iam:GetRole iam:ListRolePolicies iam:GenerateServiceLastAccessedDetails iam:SimulatePrincipalPolicy", roleARN + "acme-dev-rdk-apply", none},
 		{"reading the boundary policy", true, "iam:GetPolicy iam:GetPolicyVersion", boundary, none},
-		{"taking a message from a queue, even its own", false, "sqs:ReceiveMessage", "*", own},
+		{"the policy of what it may read", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-read", own},
+		{"taking that from either role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", own},
 		{"reading a queue", true, "sqs:GetQueueAttributes sqs:GetQueueUrl sqs:ListQueues sqs:ListQueueTags", "*", own},
 		{"becoming the plan role", false, "sts:AssumeRole", roleARN + "acme-dev-rdk-plan", none},
 		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:GetOpenIDConnectProvider", oidcARN, none},
@@ -465,7 +491,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:PutBucketAbac s3:TagResource", stateARN, own},
 		{"its state's old versions", false, "s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
 		// Terraform lists the bucket to find its workspaces, and the bootstrap
-		// check reads its tags, both by ReadOnlyAccess.
+		// check reads its tags.
 		{"reading the state bucket", true, "s3:ListBucket s3:GetBucketTagging", stateARN, none},
 		{"using the state", true, "s3:GetObject s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock", none},
 	}
@@ -501,9 +527,11 @@ func TestApplyRolePolicies(t *testing.T) {
 // one added that no case needs.
 func TestEveryActionIsTested(t *testing.T) {
 	t.Parallel()
-	statements := applyStatements(t, byDefault(t, "acme", "dev"))
+	f := byDefault(t, "acme", "dev")
+	inline := inlineStatements(t, rolesDoc(t), "ApplyRole", f)
+	statements := append(slices.Clone(inline), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
-	everyActionMatters(t, statements, func() bool {
+	everyActionMatters(t, inline, func() bool {
 		for _, c := range cases {
 			for _, r := range c.requests() {
 				if allow, deny := verdict(t, statements, r); (allow && !deny) != c.allowed {
@@ -551,9 +579,9 @@ func everyActionMatters(t *testing.T, statements []map[string]any, broken func()
 	}
 }
 
-// ReadOnlyAccess allows sqs:Receive*, which hides a message from its consumer.
-// Neither deploy role may do it on any queue, whatever else allows it: that
-// policy, a raw module's sqs:*, or a queue's own policy. A denial wins over all
+// Receiving a message hides it from its consumer. Neither deploy role may do it on
+// any queue, whatever else allows it: a raw module's sqs:*, a queue's own policy, or
+// a policy that is attached to the role later. A denial wins over all
 // of them. Reading a queue's settings, which Terraform does, is not refused. Nor
 // is anything refused to the functions' roles here: their boundary has no
 // denial of it, so a kind that lets a function read a queue can allow it.
@@ -624,7 +652,7 @@ const roleActions = "AttachRolePolicy CreateRole CreateServiceLinkedRole DeleteR
 	"UpdateRoleDescription"
 
 // The wildcards for roles are short for these actions, and no others.
-// GetRolePolicy comes with them, but ReadOnlyAccess allows it on every role.
+// GetRolePolicy comes with them, but ReadPolicy allows it on the same roles.
 func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
 	t.Parallel()
 	want := append(strings.Fields(strings.ReplaceAll(changeRole, "iam:", "")), "CreateRole", "GetRolePolicy")
@@ -714,32 +742,37 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128)}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("s", 128)}
+}
+
+// size is the length of statements as IAM counts it, without whitespace. The bucket's
+// and the partition's longest names are longer than the ones that filled uses.
+func size(t *testing.T, statements []map[string]any) int {
+	t.Helper()
+	b, err := json.Marshal(statements)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
+	return len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:"))
 }
 
 // IAM counts a role's inline policies together, without whitespace, and takes
 // no more than 10,240 characters.
 func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Parallel()
-	total := 0
-	for _, s := range applyStatements(t, longest()) {
-		b, err := json.Marshal(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The bucket's and the partition's longest names are longer than the
-		// ones filled in above.
-		text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-		total += len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")) + 1
-	}
-	// About 4,630 today, and about 3,600 with usual names. This is far below the
-	// limit so that growth is noticed: a kind should cost an action and an ARN in
-	// ChangeOwn, about 110 characters at the longest. If it did, raise this.
+	total := size(t, inlineStatements(t, rolesDoc(t), "ApplyRole", longest()))
+	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), size(t, readStatements(t, rolesDoc(t), longest())))
+	// This is far below the limit so that growth is noticed: a kind should cost an
+	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
+	// raise this.
 	if total > 4900 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes, close to the 51,200 CloudFormation takes inline", n)
+	} else {
+		t.Logf("roles.yaml is %d bytes", n)
 	}
 }
 
@@ -749,15 +782,15 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 3, "82a44fb4a1ff512e4c8f7b812191159a37620c2a5259cfc12f9b58f3706beb74"
+	const version, hash = 4, "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
 	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != hash {
 		t.Errorf("the roles template's hash is %s, want %s", got, hash)
 	}
-	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "3" {
-		t.Errorf("the RolesVersion output is %v, want 3", got)
+	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "4" {
+		t.Errorf("the RolesVersion output is %v, want 4", got)
 	}
 }
 
@@ -967,17 +1000,20 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 // rdk's own roles and policy are not in the path.
 func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") {
-		t.Error("roles.yaml builds the default policy's path or boundary name")
+	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") {
+		t.Error("roles.yaml builds the default policy's path or a policy's name")
 	}
 	doc := rolesDoc(t)
-	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary"} {
+	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy"} {
 		if p, ok := at(t, doc, "Resources."+res+".Properties").(map[string]any)["Path"]; ok {
 			t.Errorf("%s has the path %v; without one it cannot be inside any RolePath", res, p)
 		}
 	}
 	if got := at(t, doc, "Resources.Boundary.Properties.ManagedPolicyName"); got != "BoundaryPolicyName" {
 		t.Errorf("the boundary's name is %v, want the parameter", got)
+	}
+	if got := at(t, doc, "Resources.ReadPolicy.Properties.ManagedPolicyName"); got != "ReadPolicyName" {
+		t.Errorf("the read policy's name is %v, want the parameter", got)
 	}
 }
 
@@ -995,12 +1031,16 @@ func TestThePathPatternMatchesTheCheck(t *testing.T) {
 
 // CloudFormation replaces a managed policy to change its description, and cannot
 // replace one that has a name: an edit here would fail every update of every
-// stack that is deployed. If this must change, so must the boundary's name.
-func TestTheBoundarysDescriptionNeverChanges(t *testing.T) {
+// stack that is deployed. If one must change, so must that policy's name.
+func TestThePoliciesDescriptionsNeverChange(t *testing.T) {
 	t.Parallel()
-	const deployed = "The most that any role rdk deploys in this environment may do."
-	if got := at(t, rolesDoc(t), "Resources.Boundary.Properties.Description"); got != deployed {
-		t.Errorf("the boundary's Description is %q; it can never be anything but %q", got, deployed)
+	for resource, deployed := range map[string]string{
+		"Boundary":   "The most that any role rdk deploys in this environment may do.",
+		"ReadPolicy": "What the plan and apply roles of this environment may read, and what they never may.",
+	} {
+		if got := at(t, rolesDoc(t), "Resources."+resource+".Properties.Description"); got != deployed {
+			t.Errorf("%s's Description is %q; it can never be anything but %q", resource, got, deployed)
+		}
 	}
 }
 

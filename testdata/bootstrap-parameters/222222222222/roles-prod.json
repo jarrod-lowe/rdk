@@ -20,6 +20,10 @@
     "ParameterValue": "acme"
   },
   {
+    "ParameterKey": "ReadPolicyName",
+    "ParameterValue": "acme-prod-rdk-read"
+  },
+  {
     "ParameterKey": "RepositoryId",
     "ParameterValue": "1508062318"
   },

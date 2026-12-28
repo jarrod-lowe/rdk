@@ -22,6 +22,7 @@ const (
 	InputPlanRole  = "plan_role_name"
 	InputApplyRole = "apply_role_name"
 	InputBoundary  = "role_boundary_name"
+	InputRead      = "read_policy_name"
 	InputStack     = "stack_name"
 	// InputRolePath is the policy's answer to RolePath, not a Need.
 	InputRolePath = "role_path"
@@ -37,8 +38,8 @@ const (
 )
 
 // Needs lists the names rdk itself needs in env: the plan role, the apply role,
-// the permissions boundary of every role the modules create, and the roles
-// stack. It is a provider beside the kinds rather than a kind: it
+// the permissions boundary of every role the modules create, the policy of what
+// the two roles may read, and the roles stack. It is a provider beside the kinds rather than a kind: it
 // has no definition, schema or module, and a kind registry entry would let a
 // definition of it be written. Roles are Flat names of at most 64 characters
 // (IAM's limit); a managed policy's name and a stack's may be 128. The roles live in IAM's account-wide
@@ -62,6 +63,8 @@ func Needs(env naming.Environment) ([]naming.Need, error) {
 		{Input: InputPlanRole, Label: "plan role", Namespace: role, Qualifier: "plan", Shape: roleShape},
 		{Input: InputApplyRole, Label: "apply role", Namespace: role, Qualifier: "apply", Shape: roleShape},
 		{Input: InputBoundary, Label: "permissions boundary", Namespace: policy, Qualifier: "boundary",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
+		{Input: InputRead, Label: "read policy", Namespace: policy, Qualifier: "read",
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
 		{Input: InputStack, Label: "bootstrap stack", Namespace: stack, Qualifier: "bootstrap",
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},

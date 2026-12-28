@@ -70,7 +70,8 @@ func TestWhatADeploymentMayDoToMappings(t *testing.T) {
 			{"tag and delete another project's", false, "lambda:TagResource lambda:DeleteEventSourceMapping", esm, merge(other, to(theirs))},
 			{"take an untagged one", false, "lambda:TagResource", esm, send},
 			{"change another project's function", false, "lambda:UpdateFunctionCode lambda:InvokeFunction", theirs, other},
-			{"change our own function still", true, "lambda:UpdateFunctionCode lambda:InvokeFunction", ours, own},
+			{"change our own function still", true, "lambda:UpdateFunctionCode", ours, own},
+			{"call our own function", false, "lambda:InvokeFunction", ours, own}, // its answer is data (DD-34)
 		} {
 			for _, r := range c.requests() {
 				if allow, deny := verdict(t, statements, r); (allow && !deny) != c.allowed {

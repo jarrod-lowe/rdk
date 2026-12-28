@@ -148,18 +148,21 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - plan role: `demo-dev-rdk-plan`
   - apply role: `demo-dev-rdk-apply`
   - permissions boundary: `demo-dev-rdk-boundary`
+  - read policy: `demo-dev-rdk-read`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
 - prod-eu
   - plan role: `demo-prod-eu-rdk-plan`
   - apply role: `demo-prod-eu-rdk-apply`
   - permissions boundary: `demo-prod-eu-rdk-boundary`
+  - read policy: `demo-prod-eu-rdk-read`
   - bootstrap stack: `demo-prod-eu-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod-eu/`
 - prod-us
   - plan role: `demo-prod-us-rdk-plan`
   - apply role: `demo-prod-us-rdk-apply`
   - permissions boundary: `demo-prod-us-rdk-boundary`
+  - read policy: `demo-prod-us-rdk-read`
   - bootstrap stack: `demo-prod-us-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod-us/`
 

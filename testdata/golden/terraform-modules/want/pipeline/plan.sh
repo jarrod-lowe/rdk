@@ -27,12 +27,11 @@ tf="$repo_root/rdk-managed/terraform"
 deployment_vars="$tmp/rdk-deployment-$name.tfvars.json"
 write_deployment_vars "$name" "$deployment_vars"
 
-# The plan role also has ReadOnlyAccess (s3:List* and s3:Get*, not conditioned
-# on a prefix), so a HeadObject on a missing key would likely answer 404. The
-# listing is used because it gives an exact-key answer (the state exists only
-# if the exact key is listed; a near miss such as the lock file or a backup is
-# not the state), and because it fails clearly on a missing bucket. Any error
-# fails the job.
+# The plan role may list the state bucket only under the project's own prefixes,
+# so a HeadObject on a missing key would likely answer 403. The listing gives an
+# exact-key answer (the state exists only if the exact key is listed; a near miss
+# such as the lock file or a backup is not the state), and it fails clearly on a
+# missing bucket. Any error fails the job.
 first_plan=false
 err=$(mktemp)
 if ! listing=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "$key" --max-keys 1 \
@@ -58,7 +57,8 @@ if [ "$first_plan" = true ]; then
 else
   # The bucket and region are the deployment's own, from its JSON: each is one
   # argument, never joined into a string that is split or evaluated.
-  run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
+  # TF_WORKSPACE: as in apply.sh, or init asks for a state the role may not read.
+  TF_WORKSPACE=$name run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
     "-backend-config=backend.s3.tfbackend" \
     "-backend-config=bucket=$bucket" \
     "-backend-config=region=$region"

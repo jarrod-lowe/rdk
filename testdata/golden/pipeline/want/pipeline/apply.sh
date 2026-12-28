@@ -23,7 +23,9 @@ write_deployment_vars "$name" "$deployment_vars"
 # joined into a string that is split or evaluated.
 # -lockfile=readonly: the provider must match the hashes in the generated
 # .terraform.lock.hcl. A mismatch fails the job; it never updates the file.
-run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
+# TF_WORKSPACE: init reads the state of its workspace. Without this that is
+# "default", whose state is outside every project, and the roles may not read it.
+TF_WORKSPACE=$name run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
   "-backend-config=backend.s3.tfbackend" \
   "-backend-config=bucket=$bucket" \
   "-backend-config=region=$region"

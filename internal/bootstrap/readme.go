@@ -289,7 +289,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  repository.\n\n")
 	w("One roles stack for each environment:\n\n")
 	for _, e := range acct.envs {
-		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary)
+		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy)
 	}
 
 	w("\n## What the roles can do\n\n")

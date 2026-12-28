@@ -42,7 +42,7 @@ func sample() Spec {
 	}}
 }
 
-const testRolesVersion = 3
+const testRolesVersion = 4
 
 const testRolesHash = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
 

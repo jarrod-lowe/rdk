@@ -180,12 +180,14 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - plan role: ` + "`demo-dev-rdk-plan`" + `
   - apply role: ` + "`demo-dev-rdk-apply`" + `
   - permissions boundary: ` + "`limits-dev`" + `
+  - read policy: ` + "`reads-dev`" + `
   - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/dev/`" + `
 - stage
   - plan role: ` + "`demo-stage-rdk-plan`" + `
   - apply role: ` + "`demo-stage-rdk-apply`" + `
   - permissions boundary: ` + "`limits-stage`" + `
+  - read policy: ` + "`reads-stage`" + `
   - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/stage/`" + `
 

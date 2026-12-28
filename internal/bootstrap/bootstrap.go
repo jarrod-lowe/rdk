@@ -45,8 +45,9 @@ func hashOf(b []byte) string {
 // boundary, which this Terraform gives every role it creates, and its apply role
 // could create a role with any permissions. Refusing both roles the messages in
 // queues (DD-24) did not raise it: the older roles deploy the same Terraform, and
-// a project already deployed keeps deploying, with a warning.
-const RolesVersion = 3
+// a project already deployed keeps deploying, with a warning. Version 3's roles
+// could read what is stored in the whole account (DD-34).
+const RolesVersion = 4
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -75,6 +76,8 @@ type Environment struct {
 	// RolePath is the IAM path of every role the modules create here, and
 	// Boundary the managed policy that limits each of them (DD-22).
 	RolePath, Boundary string
+	// ReadPolicy is the managed policy of what both roles may read, and never may (DD-34).
+	ReadPolicy string
 }
 
 // FillNames sets e's names from the naming table, where the naming run put them
@@ -83,7 +86,7 @@ func (e *Environment) FillNames(names naming.Table) error {
 	for _, f := range []struct {
 		input string
 		dst   *string
-	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}} {
+	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}} {
 		name, ok := names.Get(e.Name, Resource, f.input)
 		if !ok {
 			return fmt.Errorf("no %s name for rdk in environment %q", f.input, e.Name)
@@ -224,6 +227,9 @@ func check(spec Spec) (profile, error) {
 		if e.Boundary == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no permissions boundary name", e.Name)
 		}
+		if e.ReadPolicy == "" {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no read policy name", e.Name)
+		}
 	}
 	return prof, nil
 }
@@ -252,6 +258,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"Environment", e.Name},
 		{"PlanRoleName", e.PlanRole},
 		{"Project", spec.Project},
+		{"ReadPolicyName", e.ReadPolicy},
 		{"RepositoryId", spec.RepositoryID},
 		{"RepositoryName", name},
 		{"RepositoryOwner", owner},

@@ -225,6 +225,7 @@ Roles stack `acme-dev-rdk-bootstrap`
 | `Environment` | `dev` |
 | `PlanRoleName` | `acme-dev-rdk-plan` |
 | `Project` | `acme` |
+| `ReadPolicyName` | `acme-dev-rdk-read` |
 | `RepositoryId` | from `environments.dev.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.dev.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.dev.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -246,6 +247,7 @@ Roles stack `acme-stage-rdk-bootstrap`
 | `Environment` | `stage` |
 | `PlanRoleName` | `acme-stage-rdk-plan` |
 | `Project` | `acme` |
+| `ReadPolicyName` | `acme-stage-rdk-read` |
 | `RepositoryId` | from `environments.stage.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.stage.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.stage.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -384,11 +386,13 @@ One roles stack for each environment:
   - plan role: `acme-dev-rdk-plan`
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary (a managed policy): `acme-dev-rdk-boundary`
+  - what both roles may read (a managed policy): `acme-dev-rdk-read`
 - `stage` (stage)
   - stack: `acme-stage-rdk-bootstrap`
   - plan role: `acme-stage-rdk-plan`
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary (a managed policy): `acme-stage-rdk-boundary`
+  - what both roles may read (a managed policy): `acme-stage-rdk-read`
 
 ## What the roles can do
 

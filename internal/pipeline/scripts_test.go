@@ -60,6 +60,7 @@ esac
 const fakeTerraform = `#!/bin/sh
 chdir=${1#-chdir=}
 shift
+[ -z "${TF_WORKSPACE:-}" ] || echo "(TF_WORKSPACE=$TF_WORKSPACE for $1)" >> "$CALLS"
 echo "terraform $*" >> "$CALLS"
 # One argument per line, so a test can tell separate arguments from one
 # argument that holds a space; and the files named by -var-file, as they were
@@ -440,8 +441,9 @@ func TestPlanWithExistingStateUsesTheBackend(t *testing.T) {
 	log := s.log()
 	mustContain(t, "calls", log, "init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-222222222222-us-east-1-an -backend-config=region=us-east-1",
 		"--bucket rdk-terraform-state-222222222222-us-east-1-an --prefix acme/prod/terraform.tfstate --max-keys 1 --region us-east-1",
-		"-lock=false")
-	mustNotContain(t, "calls", log, "(init saw the backend override)")
+		"-lock=false", "(TF_WORKSPACE=prod for init)")
+	// Set for another command, it would stop "workspace select".
+	mustNotContain(t, "calls", log, "(init saw the backend override)", " for workspace)", " for plan)")
 	if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "terraform", "backend_override.tf.json")); err == nil {
 		t.Error("an override was written although the state exists")
 	}
@@ -770,6 +772,7 @@ func TestApplyScript(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(s.log()), "\n")
 	want := []string{
+		"(TF_WORKSPACE=stage for init)",
 		"terraform init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
 		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",
@@ -1097,7 +1100,7 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 func stackDoc(status, repositoryID, hash string, params map[string]string) string {
 	p := map[string]string{
 		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
-		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary",
+		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
 	for k, v := range params {
@@ -1257,7 +1260,7 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 	const old = "the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 has roles version "
 	version := func(v string) func(string) string {
 		return func(doc string) string {
-			return strings.Replace(doc, `"OutputValue":"3"`, `"OutputValue":"`+v+`"`, 1)
+			return strings.Replace(doc, `"OutputValue":"4"`, `"OutputValue":"`+v+`"`, 1)
 		}
 	}
 	missing := func(doc string) string { return strings.Replace(doc, `"RolesVersion"`, `"Other"`, 1) }
@@ -1268,22 +1271,22 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 		code      int
 		want, not []string
 	}{
-		{name: "older, plan", job: "plan", change: version("2"), hash: "deadbeef",
-			want: []string{"::warning::" + old + "2, and this repository needs 3: the apply will fail until an administrator updates the bootstrap stacks (see " + readme + ")"},
+		{name: "older, plan", job: "plan", change: version("3"), hash: "deadbeef",
+			want: []string{"::warning::" + old + "3, and this repository needs 4: the apply will fail until an administrator updates the bootstrap stacks (see " + readme + ")"},
 			not:  []string{"::error::", "different roles template"}},
-		{name: "older, apply", job: "apply", change: version("2"), hash: "deadbeef", code: 1,
-			want: []string{"::error::" + old + "2, and this repository needs 3: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
+		{name: "older, apply", job: "apply", change: version("3"), hash: "deadbeef", code: 1,
+			want: []string{"::error::" + old + "3, and this repository needs 4: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
 		{name: "missing is 1, plan", job: "plan", change: missing, hash: "deadbeef", want: []string{"::warning::" + old + "1, and"}, not: []string{"::error::"}},
 		{name: "missing is 1, apply", job: "apply", change: missing, hash: "deadbeef", code: 1, want: []string{"::error::" + old + "1, and"}},
-		{name: "same version, other template, plan", job: "plan", change: version("3"), hash: "deadbeef",
+		{name: "same version, other template, plan", job: "plan", change: version("4"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
-		{name: "same version, other template, apply", job: "apply", change: version("3"), hash: "deadbeef",
+		{name: "same version, other template, apply", job: "apply", change: version("4"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
-		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 3; nothing to do"}, not: []string{"::error::", "::warning::"}},
+		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 4; nothing to do"}, not: []string{"::error::", "::warning::"}},
 		{name: "newer, apply", job: "apply", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer"}, not: []string{"::error::", "::warning::"}},
 		{name: "malformed", job: "plan", change: version("x"), hash: testRolesHash, code: 1, want: []string{"::error::the roles stack acme-dev-rdk-bootstrap has the malformed roles version x: see " + readme}},
 		{name: "a leading zero", job: "apply", change: version("08"), hash: testRolesHash, code: 1, want: []string{"malformed roles version 08"}},
-		{name: "an unknown job", job: "destroy", change: version("3"), hash: testRolesHash, code: 1, want: []string{"::error::check-bootstrap.sh: the job must be plan or apply"}},
+		{name: "an unknown job", job: "destroy", change: version("4"), hash: testRolesHash, code: 1, want: []string{"::error::check-bootstrap.sh: the job must be plan or apply"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := checkBootstrap(t, nil)
@@ -1298,13 +1301,13 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 		})
 	}
 	// A number bash cannot compare must not read as "new enough". (Some releases
-	// of jq print 3.0 as 3, which is as good.)
-	for _, v := range []string{"3.0", "3e0", "99999999999999999999", "1e1000"} {
+	// of jq print 4.0 as 4, which is as good.)
+	for _, v := range []string{"4.0", "4e0", "99999999999999999999", "1e1000"} {
 		t.Run("needs "+v, func(t *testing.T) {
 			s := checkBootstrap(t, nil)
-			s.setStack(version("2")(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil)))
+			s.setStack(version("3")(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil)))
 			rel := "rdk-managed/pipeline/environments.json"
-			s.write(rel, strings.ReplaceAll(s.file(filepath.Join(s.repo, rel)), `"roles_version": 3`, `"roles_version": `+v))
+			s.write(rel, strings.ReplaceAll(s.file(filepath.Join(s.repo, rel)), `"roles_version": 4`, `"roles_version": `+v))
 			if code, out := s.run("check-bootstrap.sh", "dev", "apply"); code == 0 || !strings.Contains(out, "::error::") {
 				t.Errorf("exit %d, and older roles were accepted:\n%s", code, out)
 			}

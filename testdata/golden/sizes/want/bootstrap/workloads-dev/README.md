@@ -220,6 +220,7 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `Environment` | `dev` |
 | `PlanRoleName` | `demo-dev-rdk-plan` |
 | `Project` | `demo` |
+| `ReadPolicyName` | `demo-dev-rdk-read` |
 | `RepositoryId` | from `environments.dev.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.dev.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.dev.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -346,6 +347,7 @@ One roles stack for each environment:
   - plan role: `demo-dev-rdk-plan`
   - apply role: `demo-dev-rdk-apply`
   - permissions boundary (a managed policy): `demo-dev-rdk-boundary`
+  - what both roles may read (a managed policy): `demo-dev-rdk-read`
 
 ## What the roles can do
 

@@ -1,0 +1,198 @@
+package bootstrap
+
+import (
+	"maps"
+	"slices"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/naming"
+)
+
+// These tests hold both deploy roles to R2: neither reads what is stored in the
+// account, whatever else would allow it, and both read what a deployment needs (DD-34).
+
+var (
+	ownTags = keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
+	// otherTags are a project's whose names begin acme-dev- too.
+	otherTags = keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
+	viaLambda = keys{"kms:ViaService": {"lambda.us-east-1.amazonaws.com"}}
+)
+
+const acct = ":us-east-1:111111111111:"
+
+// readRefused is what neither role may do, though something allows everything. A
+// resource policy that lets in the whole account is no different: a denial wins.
+func readRefused() []policyCase {
+	const (
+		object   = "s3:GetObject s3:GetObjectVersion s3:GetObjectAttributes s3:GetObjectTagging s3:GetObjectTorrent"
+		rows     = "dynamodb:BatchGetItem dynamodb:GetItem dynamodb:PartiQLSelect dynamodb:Query dynamodb:Scan dynamodb:ReadDataForReplication dynamodb:SearchVectors"
+		events   = "logs:FilterLogEvents logs:GetLogEvents logs:GetLogObject logs:GetLogRecord logs:GetQueryResults logs:StartLiveTail logs:StartQuery logs:Unmask"
+		vectors  = "s3vectors:GetVectors s3vectors:ListVectors s3vectors:QueryVectors"
+		oneParam = "ssm:GetParameter ssm:GetParameterHistory ssm:GetParameters ssm:GetParametersByPath"
+		users    = "cognito-idp:AdminGetUser cognito-idp:AdminGetDevice cognito-idp:AdminListDevices cognito-idp:AdminListGroupsForUser cognito-idp:AdminListUserAuthEvents cognito-idp:ListUserPoolClientSecrets cognito-idp:ListUserSessions cognito-idp:ListUsers cognito-idp:ListUsersInGroup"
+	)
+	return []policyCase{
+		{"an object of its own", false, object, bucketARN + "acme-dev-photos/a/b", ownTags},
+		{"another project's object", false, object, bucketARN + "payroll/a", nil},
+		{"another environment's state", false, object, stateARN + "/acme/prod/terraform.tfstate", nil},
+		{"another project's state", false, object, stateARN + "/other/dev/terraform.tfstate", nil},
+		{"a state whose project's name begins the same", false, object, stateARN + "/acme/dev-x/terraform.tfstate", nil},
+		{"the state outside every project", false, object, stateARN + "/terraform.tfstate", nil},
+		{"a key beside its state", false, object, stateARN + "/acme/dev/terraform.tfstate.backup", nil},
+		{"objects by other ways", false, "s3:GetDataAccess s3express:CreateSession s3tables:GetTableData", "*", ownTags},
+		{"rows", false, rows, "arn:aws:dynamodb" + acct + "table/acme-dev-x", ownTags},
+		{"another project's rows", false, rows, "arn:aws:dynamodb" + acct + "table/payroll", nil},
+		{"changes to rows", false, "dynamodb:GetRecords", "arn:aws:dynamodb" + acct + "table/acme-dev-x/stream/1", ownTags},
+		{"records", false, "kinesis:GetRecords kinesis:SubscribeToShard", "arn:aws:kinesis" + acct + "stream/acme-dev-x", ownTags},
+		{"archived mail", false, "ses:GetArchiveMessage ses:GetArchiveMessageContent ses:GetArchiveSearchResults", "arn:aws:ses" + acct + "mailmanager-archive/a", ownTags},
+		{"messages", false, "sqs:ReceiveMessage", "arn:aws:sqs" + acct + "acme-dev-jobs", ownTags},
+		{"its own log events", false, events, logARN + "/acme/dev/api:log-stream:x", ownTags},
+		{"another project's log events", false, events, logARN + "/aws/lambda/payroll", nil},
+		{"vectors", false, vectors, "arn:aws:s3vectors" + acct + "bucket/acme-dev-x/index/i", ownTags},
+		{"secrets", false, "secretsmanager:GetSecretValue secretsmanager:BatchGetSecretValue", "arn:aws:secretsmanager" + acct + "secret:acme-dev-x", ownTags},
+		{"its own parameters", false, oneParam, "arn:aws:ssm" + acct + "parameter/acme/dev/x", ownTags},
+		{"another project's parameters", false, oneParam, "arn:aws:ssm" + acct + "parameter/payroll/x", nil},
+		{"users", false, users, "arn:aws:cognito-idp" + acct + "userpool/us-east-1_x", ownTags},
+		{"the organisation's users", false, "identitystore:DescribeUser identitystore:ListUsers", "arn:aws:identitystore:::user/x", nil},
+		{"a function's answer", false, "lambda:InvokeFunction lambda:InvokeFunctionUrl lambda:InvokeAsync", fnARN + "acme-dev-api", ownTags},
+		{"another role, though it trusts this one", false, "sts:AssumeRole", ownRole + "acme-dev-api", ownTags},
+		{"another account's role", false, "sts:AssumeRole", "arn:aws:iam::222222222222:role/x", nil},
+		{"what it decrypts itself", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", nil},
+		{"what another service decrypts for it", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"ssm.us-east-1.amazonaws.com"}}},
+		{"what Lambda decrypts for it elsewhere", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"lambda.eu-west-1.amazonaws.com"}}},
+	}
+}
+
+// readCalls is what the policy must allow by itself, and what it must not. The calls
+// that it must are the ones the provider makes for rdk's kinds (6.75.0), from its source
+// and from CloudTrail; and the pipeline's own.
+func readCalls() []policyCase {
+	const (
+		role  = "iam:GetRole iam:GetRolePolicy iam:ListRolePolicies iam:ListAttachedRolePolicies iam:ListInstanceProfilesForRole"
+		fn    = "lambda:GetFunction lambda:GetFunctionCodeSigningConfig lambda:GetFunctionConfiguration lambda:GetPolicy lambda:ListVersionsByFunction lambda:ListTags"
+		group = "logs:ListTagsForResource logs:DescribeSubscriptionFilters"
+		// HeadBucket is s3:ListBucket.
+		bucket = "s3:ListBucket s3:GetBucketPolicy s3:GetBucketAcl s3:GetBucketCORS s3:GetBucketWebsite s3:GetBucketVersioning s3:GetBucketRequestPayment " +
+			"s3:GetBucketLogging s3:GetBucketTagging s3:GetBucketPublicAccessBlock s3:GetBucketAbac s3:GetBucketObjectLockConfiguration " +
+			"s3:GetAccelerateConfiguration s3:GetEncryptionConfiguration s3:GetLifecycleConfiguration s3:GetReplicationConfiguration s3:ListTagsForResource"
+	)
+	var out []policyCase
+	for _, own := range []struct{ name, actions, arn, other string }{
+		{"role", role, ownRole + "acme-dev-api", ownRole + "payroll"},
+		{"function", fn, fnARN + "acme-dev-api", fnARN + "payroll"},
+		{"log group", group, logARN + "/acme/dev/api", logARN + "/aws/lambda/payroll"},
+		{"bucket", bucket, bucketARN + "acme-dev-photos-111111111111-us-east-1-an", bucketARN + "payroll"},
+	} {
+		out = append(out,
+			policyCase{"its " + own.name, true, own.actions, own.arn, ownTags},
+			policyCase{"a " + own.name + " whose tags do not count yet, or that is gone", true, own.actions, own.arn, nil},
+			policyCase{"another project's " + own.name + " whose name fits", false, own.actions, own.arn, otherTags},
+			policyCase{"another environment's " + own.name + " whose name fits", false, own.actions, own.arn, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+			policyCase{"a " + own.name + " with another name", false, own.actions, own.other, nil},
+			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
+	}
+	return append(out,
+		policyCase{"a role outside the path", false, role, roleARN + "acme-dev-api", ownTags},
+		policyCase{"looking for log groups", true, "logs:DescribeLogGroups", logARN + "x", nil},
+		policyCase{"checking a policy", true, "access-analyzer:ValidatePolicy", "*", nil},
+		policyCase{"its own stack", true, "cloudformation:DescribeStacks", stackARN + "acme-dev-rdk-bootstrap/6f0d", nil},
+		policyCase{"its own stack, by its name", true, "cloudformation:DescribeStacks", stackARN + "acme-dev-rdk-bootstrap/*", nil},
+		policyCase{"another stack", false, "cloudformation:DescribeStacks cloudformation:GetTemplate", stackARN + "acme-dev-rdk-bootstrap-2/6f0d", nil},
+		policyCase{"the state bucket's profile", true, "s3:GetBucketTagging", stateARN, nil},
+		policyCase{"the tracing layer", true, "lambda:GetLayerVersion", "arn:aws:lambda:ap-southeast-2:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4", nil},
+		policyCase{"another layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + acct + "layer:payroll:1", nil},
+		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes dynamodb:DescribeTable ssm:DescribeParameters", "*", ownTags})
+}
+
+// The two roles, each with a policy that allows everything, as a mistake or a
+// resource's own policy could.
+func TestNeitherDeployRoleReadsData(t *testing.T) {
+	t.Parallel()
+	f := byDefault(t, "acme", "dev")
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		statements := append(roleStatements(t, rolesDoc(t), role, f), map[string]any{"Effect": "Allow", "Action": []any{"*"}, "Resource": "*"})
+		for _, c := range readRefused() {
+			for _, r := range c.requests() {
+				if _, deny := verdict(t, statements, r); !deny {
+					t.Errorf("%s: %s: %s on %s is not denied", role, c.name, r.action, r.resource)
+				}
+			}
+		}
+		// What must not be denied, as a deployment does it.
+		for _, c := range append(readCalls(),
+			policyCase{"a function's settings, which Lambda decrypts", true, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", viaLambda},
+			policyCase{"its state", true, "s3:GetObject", stateARN + "/acme/dev/terraform.tfstate", nil},
+			policyCase{"its state's lock", true, "s3:GetObject", stateARN + "/acme/dev/terraform.tfstate.tflock", nil},
+		) {
+			for _, r := range c.requests() {
+				if _, deny := verdict(t, statements, r); c.allowed && deny {
+					t.Errorf("%s: %s: %s on %s is denied", role, c.name, r.action, r.resource)
+				}
+			}
+		}
+	}
+}
+
+// What both roles can read, by what the template gives them and nothing else.
+func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
+	t.Parallel()
+	f := byDefault(t, "acme", "dev")
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		statements := roleStatements(t, rolesDoc(t), role, f)
+		prefix := func(p string) keys { return keys{"s3:prefix": {p}} }
+		for _, c := range append(readCalls(),
+			policyCase{"its state", true, "s3:GetObject", stateARN + "/acme/dev/terraform.tfstate", nil},
+			policyCase{"its workspaces", true, "s3:ListBucket", stateARN, prefix("acme/")},
+			policyCase{"whether its state is there", true, "s3:ListBucket", stateARN, prefix("acme/dev/terraform.tfstate")},
+			// Only what is merged can list the others' names (see State in roles.yaml).
+			policyCase{"other projects' states", role == "ApplyRole", "s3:ListBucket", stateARN, prefix("")},
+			policyCase{"a state that may not be there", role == "ApplyRole", "s3:ListBucket", stateARN, nil},
+		) {
+			for _, r := range c.requests() {
+				if role == "ApplyRole" && !c.allowed && slices.Equal(r.key("aws:ResourceTag/rdk:environment"), []string{"dev"}) {
+					continue // ChangeOwn's, which has cases of its own
+				}
+				if allow, deny := verdict(t, statements, r); (allow && !deny) != c.allowed {
+					t.Errorf("%s: %s: %s on %s: allowed %v, want %v", role, c.name, r.action, r.resource, !c.allowed, c.allowed)
+				}
+			}
+		}
+	}
+}
+
+// Each action is there for a case, so that none is lost by accident.
+func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
+	t.Parallel()
+	statements := readStatements(t, rolesDoc(t), byDefault(t, "acme", "dev"))
+	refused, calls := readRefused(), readCalls()
+	everyActionMatters(t, statements, func() bool {
+		return slices.ContainsFunc(refused, func(c policyCase) bool {
+			return slices.ContainsFunc(c.requests(), func(r request) bool { _, deny := verdict(t, statements, r); return !deny })
+		}) || slices.ContainsFunc(calls, func(c policyCase) bool {
+			return slices.ContainsFunc(c.requests(), func(r request) bool {
+				allow, deny := verdict(t, statements, r)
+				return (allow && !deny) != c.allowed
+			})
+		})
+	})
+}
+
+// The path is the naming policy's here too, and so is the policy's own name.
+func TestTheReadPolicyFollowsTheNames(t *testing.T) {
+	t.Parallel()
+	f := byDefault(t, "acme", "dev")
+	f.path, f.read = "/teams/blue/", "reads-of-dev"
+	statements := applyStatements(t, f)
+	for arn, want := range map[string]bool{roleARN + "teams/blue/acme-dev-api": true, ownRole + "acme-dev-api": false} {
+		if allow, _ := verdict(t, statements, request{action: "iam:GetRole", resource: arn}); allow != want {
+			t.Errorf("reading %s: allowed %v, want %v", arn, allow, want)
+		}
+	}
+	change := request{action: "iam:CreatePolicyVersion", resource: policyARN + "reads-of-dev", keys: maps.Clone(ownTags)}
+	if _, deny := verdict(t, statements, change); !deny {
+		t.Error("a new version of the read policy is not denied")
+	}
+	if got := NamePrefix("acme", "dev", naming.Path); got != "/acme/dev/" {
+		t.Errorf("log groups are under %s, and the policy reads /acme/dev/", got)
+	}
+}

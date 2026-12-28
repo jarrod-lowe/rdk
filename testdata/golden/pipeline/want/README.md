@@ -146,18 +146,21 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - plan role: `acme-dev-rdk-plan`
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary: `acme-dev-rdk-boundary`
+  - read policy: `acme-dev-rdk-read`
   - bootstrap stack: `acme-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/dev/`
 - prod
   - plan role: `acme-prod-rdk-plan`
   - apply role: `acme-prod-rdk-apply`
   - permissions boundary: `acme-prod-rdk-boundary`
+  - read policy: `acme-prod-rdk-read`
   - bootstrap stack: `acme-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/prod/`
 - stage
   - plan role: `acme-stage-rdk-plan`
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary: `acme-stage-rdk-boundary`
+  - read policy: `acme-stage-rdk-read`
   - bootstrap stack: `acme-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/stage/`
 

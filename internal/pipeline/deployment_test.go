@@ -47,7 +47,7 @@ func sampleDeployment() depDoc {
 			StateBucket:  "rdk-terraform-state-" + account + "-" + region + "-an",
 			StackParameters: map[string]string{
 				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
-				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary",
+				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read",
 				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",
 				"StateBucket": "rdk-terraform-state-" + account + "-" + region + "-an",
 			},
@@ -769,12 +769,12 @@ func TestMalformedRoleDefinitionsAreRefused(t *testing.T) {
 	for name, tc := range map[string]struct{ from, to string }{
 		"no plan role":          {`"plan_role": "acme-dev-rdk-plan"`, `"was": ""`},
 		"an apply role number":  {`"apply_role": "acme-dev-rdk-apply"`, `"apply_role": 1`},
-		"no version":            {`"roles_version": 3`, `"was": 3`},
-		"a version as a string": {`"roles_version": 3`, `"roles_version": "3"`},
-		"a fractional version":  {`"roles_version": 3`, `"roles_version": 3.5`},
-		"version zero":          {`"roles_version": 3`, `"roles_version": 0`},
-		"a huge version":        {`"roles_version": 3`, `"roles_version": 99999999999999999999`},
-		"a larger one still":    {`"roles_version": 3`, `"roles_version": 1e1000`},
+		"no version":            {`"roles_version": 4`, `"was": 4`},
+		"a version as a string": {`"roles_version": 4`, `"roles_version": "4"`},
+		"a fractional version":  {`"roles_version": 4`, `"roles_version": 4.5`},
+		"version zero":          {`"roles_version": 4`, `"roles_version": 0`},
+		"a huge version":        {`"roles_version": 4`, `"roles_version": 99999999999999999999`},
+		"a larger one still":    {`"roles_version": 4`, `"roles_version": 1e1000`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSandbox(t, sample())

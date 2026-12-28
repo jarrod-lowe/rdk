@@ -225,6 +225,7 @@ Roles stack `demo-prod-eu-rdk-bootstrap`
 | `Environment` | `prod-eu` |
 | `PlanRoleName` | `demo-prod-eu-rdk-plan` |
 | `Project` | `demo` |
+| `ReadPolicyName` | `demo-prod-eu-rdk-read` |
 | `RepositoryId` | from `environments.prod-eu.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.prod-eu.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.prod-eu.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -246,6 +247,7 @@ Roles stack `demo-prod-us-rdk-bootstrap`
 | `Environment` | `prod-us` |
 | `PlanRoleName` | `demo-prod-us-rdk-plan` |
 | `Project` | `demo` |
+| `ReadPolicyName` | `demo-prod-us-rdk-read` |
 | `RepositoryId` | from `environments.prod-us.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.prod-us.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.prod-us.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -384,11 +386,13 @@ One roles stack for each environment:
   - plan role: `demo-prod-eu-rdk-plan`
   - apply role: `demo-prod-eu-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-eu-rdk-boundary`
+  - what both roles may read (a managed policy): `demo-prod-eu-rdk-read`
 - `prod-us` (prod)
   - stack: `demo-prod-us-rdk-bootstrap`
   - plan role: `demo-prod-us-rdk-plan`
   - apply role: `demo-prod-us-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-us-rdk-boundary`
+  - what both roles may read (a managed policy): `demo-prod-us-rdk-read`
 
 ## What the roles can do
 

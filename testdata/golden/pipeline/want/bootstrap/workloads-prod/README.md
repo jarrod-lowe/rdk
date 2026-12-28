@@ -220,6 +220,7 @@ Roles stack `acme-prod-rdk-bootstrap`
 | `Environment` | `prod` |
 | `PlanRoleName` | `acme-prod-rdk-plan` |
 | `Project` | `acme` |
+| `ReadPolicyName` | `acme-prod-rdk-read` |
 | `RepositoryId` | from `environments.prod.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.prod.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.prod.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -346,6 +347,7 @@ One roles stack for each environment:
   - plan role: `acme-prod-rdk-plan`
   - apply role: `acme-prod-rdk-apply`
   - permissions boundary (a managed policy): `acme-prod-rdk-boundary`
+  - what both roles may read (a managed policy): `acme-prod-rdk-read`
 
 ## What the roles can do
 
