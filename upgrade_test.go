@@ -32,7 +32,7 @@ const previousRdk = "v0.3.5"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
 // why: it uses something new, or a definition had to be edited. The release notes
-// must say the second. It is better to put something new in a case of its own, as a
+// (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{}
 

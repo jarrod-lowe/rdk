@@ -1,0 +1,1 @@
+- **`github.sh --yes`** shows both lists of what it will change, and does not ask. `--allow-protection` and `--allow-security` are still for one each. Run `github.sh` again after each upgrade, as a new version can add settings.

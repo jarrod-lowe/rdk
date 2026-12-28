@@ -1,0 +1,1 @@
+- **The steps to remove a project are complete**, in the README of each account's bootstrap: they wait until each stack is gone, look for other projects in the account, and say what stays on GitHub.

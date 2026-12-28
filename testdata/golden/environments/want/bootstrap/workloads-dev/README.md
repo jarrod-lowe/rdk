@@ -121,12 +121,12 @@ roles stacks that use its bucket.
 
    ```sh
    jq -r '.repository_id' "$deployment"
-   region=$(jq -r '.environments["dev"].region' "$deployment")
+   region=$(jq -r '.environments["dev"].region' "${deployment:?}")
    aws cloudformation describe-stacks --region "$region" \
      --stack-name demo-dev-rdk-bootstrap \
      --query "Stacks[0].Parameters[?ParameterKey=='RepositoryId'].ParameterValue" \
      --output text
-   region=$(jq -r '.environments["stage"].region' "$deployment")
+   region=$(jq -r '.environments["stage"].region' "${deployment:?}")
    aws cloudformation describe-stacks --region "$region" \
      --stack-name demo-stage-rdk-bootstrap \
      --query "Stacks[0].Parameters[?ParameterKey=='RepositoryId'].ParameterValue" \
@@ -300,7 +300,7 @@ aws cloudformation update-termination-protection \
 ### CLI: environment `dev`
 
 ```sh
-region=$(jq -r '.environments["dev"].region' "$deployment")
+region=$(jq -r '.environments["dev"].region' "${deployment:?}")
 jq --arg e dev ".environments[\$e].stack_parameters | $tofile" "$deployment" >"$params/roles-dev.json"
 aws cloudformation deploy \
   --region "$region" --stack-name demo-dev-rdk-bootstrap \
@@ -312,7 +312,7 @@ aws cloudformation deploy \
 ### CLI: environment `stage`
 
 ```sh
-region=$(jq -r '.environments["stage"].region' "$deployment")
+region=$(jq -r '.environments["stage"].region' "${deployment:?}")
 jq --arg e stage ".environments[\$e].stack_parameters | $tofile" "$deployment" >"$params/roles-stage.json"
 aws cloudformation deploy \
   --region "$region" --stack-name demo-stage-rdk-bootstrap \
@@ -499,19 +499,33 @@ protection on. Do not delete either while any repository still deploys here.
 
 There is no command for this. An administrator does it, in this order. Finish step 3
 for every environment before you go on. Use administrator credentials for this account,
-and run this first, in a clone of the repository, and again in each new terminal:
+and run this first, in a clone of the repository. Run it again in each new terminal, and
+after you change credentials:
 
 ```sh
 deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 account=$(jq -r --arg a workloads-dev '.accounts[$a]' "$deployment")
 prefix=$(jq -r '.state_prefix' "$deployment")
 export AWS_PAGER=""
+repository=$(jq -r '.repository' "$deployment")
+if [ "$(aws sts get-caller-identity --query Account --output text)" != "${account:-none}" ]; then
+  echo "STOP: these credentials are not for the account $account"
+  unset deployment account prefix repository
+fi
 ```
 
-A command that says that a parameter is `not set` did nothing: run the lines above.
+If it says `STOP`, correct the credentials, and run it again. A command that says that a
+parameter is `not set` did nothing: run these lines first.
 
-1. **Stop the pipeline**, or the next merge deploys again: in the repository's
-   **Actions** tab, choose the workflow `rdk`, then **Disable workflow** in its menu.
+1. **Stop the pipeline**, or the next merge deploys again, and the weekly run, which can
+   open issues:
+
+   ```sh
+   gh workflow disable rdk.yml --repo "${repository:?}"
+   gh workflow disable rdk-security.yml --repo "${repository:?}"
+   ```
+
+   From now on, nothing can be merged to `main` while the ruleset `rdk: main` is on.
 2. **Empty the buckets**, in each environment, after you copied what you want to keep.
    Their names are in `rdk-managed/README.md`, under "Physical names". Do the same
    for a bucket that a module of your own made. S3 deletes no bucket that holds something:
@@ -524,7 +538,8 @@ A command that says that a parameter is `not set` did nothing: run the lines abo
    console instead.
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
-   options in place of `terraform apply`. In a fresh clone, build the Lambdas
+   options in place of `terraform apply`. It shows what it will delete, and asks for
+   `yes`. In a fresh clone, build the Lambdas
    first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform
    reads their zips to plan the destroy, and fails without them. If it says that a
    bucket is not empty, something was written after step 2: empty it again, and run
@@ -532,63 +547,118 @@ A command that says that a parameter is `not set` did nothing: run the lines abo
 4. **Delete the roles stacks**, which affects no other project:
 
    ```sh
-   region=$(jq -r '.environments["dev"].region' "$deployment")
-   aws cloudformation delete-stack --region "${region:?}" --stack-name demo-dev-rdk-bootstrap
-   region=$(jq -r '.environments["stage"].region' "$deployment")
-   aws cloudformation delete-stack --region "${region:?}" --stack-name demo-stage-rdk-bootstrap
+   region=$(jq -r '.environments["dev"].region' "${deployment:?}")
+   aws cloudformation delete-stack --region "${region:?}" --stack-name demo-dev-rdk-bootstrap &&
+     aws cloudformation wait stack-delete-complete --region "${region:?}" --stack-name demo-dev-rdk-bootstrap
+   region=$(jq -r '.environments["stage"].region' "${deployment:?}")
+   aws cloudformation delete-stack --region "${region:?}" --stack-name demo-stage-rdk-bootstrap &&
+     aws cloudformation wait stack-delete-complete --region "${region:?}" --stack-name demo-stage-rdk-bootstrap
    ```
 
-5. **Delete the state** of these environments. Delete nothing else under `demo/`: another
-   repository can have its state there. Old versions go after 90 days.
+   This waits until each is gone, and then says nothing, as for a stack that was not there. If it
+   says `failed`, look why:
 
    ```sh
-   region=$(jq -r '.environments["dev"].region' "$deployment")
+   region=<the region>
+   aws cloudformation describe-stack-events --region "${region:?}" --stack-name "<the stack>" --output text \
+     --query "StackEvents[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId, ResourceStatusReason]"
+   ```
+
+   Correct that, and delete the stack again. If roles still use the permissions boundary, see
+   "If a roles stack was deleted too early" below.
+5. **Delete the state** of these environments. Delete nothing else under `demo/`: another
+   repository can have its state there. Old versions go after 90 days, and delete markers stay.
+
+   ```sh
+   region=$(jq -r '.environments["dev"].region' "${deployment:?}")
    aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/demo/dev/"
-   region=$(jq -r '.environments["stage"].region' "$deployment")
+   region=$(jq -r '.environments["stage"].region' "${deployment:?}")
    aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/demo/stage/"
    ```
 
 The rest is shared. Do it only if **no other project uses this account**, in any
-repository. Another project has a roles stack, even if it deployed nothing yet. This
-shows each region, and under it the roles stacks there:
+repository. Another project has two roles for each environment that trust GitHub, even if
+it deployed nothing yet. IAM is the same in every region, so this looks in all of them, also
+in those that your organization blocks:
 
 ```sh
-region=$(jq -r '.environments["dev"].region' "$deployment")
-for r in $(aws ec2 describe-regions --region "${region:?}" --query 'Regions[].RegionName' --output text); do
+aws iam list-roles --output json | jq -r --arg a "${account:?}" '"\(.Roles | length) roles in the account \($a). These trust GitHub:",
+  (.Roles[] | select(.AssumeRolePolicyDocument | tostring | contains("::\($a):oidc-provider/token.actions.githubusercontent.com"))
+    | "\(.RoleName): \(.Description // "")")'
+```
+
+It has to say how many roles there are: an error is not an answer. If one is described as an
+`rdk plan role` or `rdk apply role`, a project still uses the account, and it says which:
+stop here. Any other role needs only the provider, so then leave out step 3 at the end.
+
+Next, look for the state of other projects, in each region of this account's environments:
+
+```sh
+for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name == $a) | .region] | unique[]' "${deployment:?}"); do
   echo "$r"
-  aws cloudformation list-stacks --region "$r" --output text --query \
-    "StackSummaries[?ends_with(StackName, '-rdk-bootstrap') && StackStatus!='DELETE_COMPLETE'].[StackName]"
+  aws s3 ls --recursive --region "$r" "s3://${prefix:?}-${account:?}-$r-an/"
 done
 ```
 
-Go on only if it shows the regions, and no stack under any of them. `AccessDenied` with
-`an explicit deny in a service control policy` means that your organization blocks the
-region: nobody can set up rdk there now, but someone could have before. Ask whoever runs the
-organization, unless you know that it was always blocked. Any other error is not an answer:
-correct it, and look again.
+It has to show the regions and nothing else. A file is another project's state: stop here. Old
+versions and delete markers, which this project leaves too, are not shown.
 
-A state bucket that shows something after step 5 has another project's state too. Then,
-in each region of this account's environments:
+Then look whether rdk made the account's GitHub OIDC provider. Only the account stacks can say
+that, so nobody can tell once they are gone:
+
+```sh
+for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name == $a) | .region] | unique[]' "${deployment:?}"); do
+  echo "$r"
+  aws cloudformation describe-stacks --region "$r" --stack-name "${prefix:?}" --output text \
+    --query "Stacks[0].Outputs[?OutputKey=='OIDCProviderArn'].OutputValue"
+done
+```
+
+If it shows an ARN after a region, that stack made the provider: note the ARN for step 3. If it
+shows only the regions, the provider was there before, and stays. An error is not an answer.
+
+Then, in each of these regions:
 
 1. **Delete the account stack**, named by `state_prefix`. It is protected, so first:
 
    ```sh
    region=<the region>
    aws cloudformation update-termination-protection --region "${region:?}" \
-     --stack-name "${prefix:?}" --no-enable-termination-protection
-   aws cloudformation delete-stack --region "${region:?}" --stack-name "${prefix:?}"
+     --stack-name "${prefix:?}" --no-enable-termination-protection &&
+     aws cloudformation delete-stack --region "${region:?}" --stack-name "${prefix:?}" &&
+     aws cloudformation wait stack-delete-complete --region "${region:?}" --stack-name "${prefix:?}"
    ```
 
+   If it says `failed`, look why as in step 4 above.
 2. **Delete the state bucket**, `<prefix>-<account>-<region>-an`, which the stack leaves
-   behind. In the S3 console choose **Empty**, which deletes old versions too, and then
-   **Delete**.
-3. **Delete the GitHub OIDC provider**, which the stack leaves behind too, after the last
-   region. There is one for the whole account, and roles that rdk did not make may use it:
-   in the IAM console, under **Identity providers**, it is
-   `token.actions.githubusercontent.com`.
+   behind. This counts what is in it for each project and environment, old versions too:
 
-If you keep the repository without rdk, an administrator also removes the ruleset
-`rdk: main` in its settings on GitHub, or nothing can be merged once the workflow is gone.
+   ```sh
+   region=<the region>
+   aws s3api list-object-versions --region "${region:?}" --bucket "${prefix:?}-${account:?}-${region:?}-an" --output json |
+     jq -r '(.Versions, .DeleteMarkers)[]?.Key' | cut -d/ -f1,2 | sort | uniq -c
+   ```
+
+   It shows a line such as `12 my-project/dev` for each. An error is not an answer; if it shows
+   nothing, and no error, the bucket is empty. If all of it is what you removed, choose **Empty** in
+   the S3 console, which deletes old versions too, and then **Delete**. If not, ask whose it is first.
+3. **Delete the GitHub OIDC provider**, which its stack leaves behind too, after the last region.
+   Do it only if you have its ARN from above, and no role trusts GitHub any more:
+
+   ```sh
+   aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "<the ARN>"
+   ```
+
+If you keep the repository without rdk, this is still there on GitHub, for an administrator to
+remove when all accounts are done:
+
+- **the ruleset `rdk: main`**, in the settings under **Rules**. Its check never reports again, so
+  nothing can be merged until you delete or disable it;
+- **rdk's files**: delete `rdk/`, `rdk-managed/` and the workflows `rdk.yml` and
+  `rdk-security.yml` in a pull request. Delete `.github/dependabot.yml` too, if it is there and
+  you do not want Dependabot's monthly pull requests;
+- **the environments**, in the settings under **Environments**, unless a workflow of yours uses them;
+- **the security features**, which do no harm.
 
 ### If a roles stack was deleted too early
 

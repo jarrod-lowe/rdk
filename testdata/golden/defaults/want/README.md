@@ -585,6 +585,7 @@ Set `deployment` to the path of your deployment's JSON and `env` to one of:
 deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 env=<environment>
 
+cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
 jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
@@ -592,4 +593,10 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
 terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+```
+
+When it is done, go back to where you were:
+
+```sh
+cd -
 ```

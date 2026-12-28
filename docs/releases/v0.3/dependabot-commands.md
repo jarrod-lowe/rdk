@@ -1,0 +1,1 @@
+- **The commands for a pull request of Dependabot's work in every clone**, also in one that fetches only `main`, or has an old copy of the branch.

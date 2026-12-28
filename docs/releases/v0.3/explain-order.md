@@ -1,0 +1,1 @@
+- **`rdk explain` shows the environments by type**, `dev`, `stage` and then `prod`, and then by name.
