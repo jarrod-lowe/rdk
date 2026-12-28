@@ -240,8 +240,8 @@ blocks, an apply, and an apply waits up to ten minutes for the lock.
 Pull requests from forks, and runs that Dependabot starts, get no AWS credentials, so
 their plans are skipped with a notice. A run of Dependabot's then fails, whatever it
 changes: new versions in `go.mod` alone deploy the Lambdas again, and nobody has seen a
-plan. Push a commit to its branch (an empty one is fine: `git commit --allow-empty`), which
-makes the run yours. Read the plan, then merge.
+plan. Push a commit to its branch, which can be empty, and the run is yours: the error of the
+`check` job has the commands. Read the plan, then merge.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the

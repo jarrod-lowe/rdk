@@ -1,6 +1,9 @@
 package pipeline
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,10 +52,10 @@ func TestARunThatDependabotStartedNeverPasses(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	mustContain(t, "output", out, "there is no plan", "can be empty",
-		"git fetch origin && git switch dependabot/go_modules/go-1234 && git commit --allow-empty -m 'Run the plan' && git push")
+		"git fetch origin dependabot/go_modules/go-1234 && git switch --detach FETCH_HEAD && git commit --allow-empty -m 'Run the plan' && git push origin HEAD:dependabot/go_modules/go-1234. ")
 
 	s.set("GITHUB_HEAD_REF=x;reboot")
-	if _, out := s.run("dependabot.sh"); !strings.Contains(out, `git switch x\;reboot &&`) {
+	if _, out := s.run("dependabot.sh"); !strings.Contains(out, `git fetch origin x\;reboot &&`) {
 		t.Errorf("a name that a shell would run:\n%s", out)
 	}
 
@@ -62,5 +65,61 @@ func TestARunThatDependabotStartedNeverPasses(t *testing.T) {
 		if code, out := s.run("dependabot.sh"); code != 0 || out != "" {
 			t.Errorf("%v: exit %d:\n%s", env, code, out)
 		}
+	}
+}
+
+// The commands in the message, as somebody would copy them, in the clones that people have.
+func TestTheCommandsForDependabotsBranch(t *testing.T) {
+	t.Parallel()
+	const branch = "dependabot/go_modules/go-1234"
+	for name, tt := range map[string]struct {
+		clone []string // options
+		local string   // what the clone does with the branch before Dependabot replaces it
+	}{
+		"only main is fetched":           {clone: []string{"--single-branch"}},
+		"a normal clone":                 {},
+		"an old local branch":            {local: "git switch -q " + branch + " && git switch -q main"},
+		"an old local branch, in use":    {local: "git switch -q " + branch},
+		"a commit that was never pushed": {local: "git switch -q " + branch + " && git commit -q --allow-empty -m mine && git switch -q main"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSandbox(t, sample())
+			s.set("GITHUB_EVENT_NAME=pull_request", "GITHUB_ACTOR="+dependabot, "GITHUB_HEAD_REF="+branch)
+			_, out := s.run("dependabot.sh")
+			_, rest, _ := strings.Cut(out, "which can be empty: ")
+			commands, _, found := strings.Cut(rest, ". The run is then yours")
+			if !found {
+				t.Fatalf("no commands in:\n%s", out)
+			}
+
+			remote, dir := filepath.Join(t.TempDir(), "remote.git"), filepath.Join(t.TempDir(), "clone")
+			sh := func(in, script string) string {
+				t.Helper()
+				cmd := exec.Command("bash", "-ec", script)
+				cmd.Dir = in
+				cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+					"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s: %v\n%s", script, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			author := t.TempDir()
+			sh(author, "git init -q -b main && git commit -q --allow-empty -m main && git init -q --bare -b main "+remote+
+				" && git remote add origin "+remote+" && git switch -q -c "+branch+" && git commit -q --allow-empty -m 'raise it' && git push -q origin main "+branch)
+			sh(author, "git clone -q "+strings.Join(tt.clone, " ")+" file://"+remote+" "+dir)
+			if tt.local != "" {
+				sh(dir, tt.local)
+			}
+			// As Dependabot does when main moves, or a newer version comes out.
+			sh(author, "git commit -q --amend --allow-empty -m 'raise it further' && git push -q --force origin "+branch)
+
+			sh(dir, commands)
+			if got, want := sh(remote, "git log --format=%s "+branch), "Run the plan\nraise it further\nmain"; got != want {
+				t.Errorf("the branch has these commits:\n%s\nwant:\n%s", got, want)
+			}
+		})
 	}
 }
