@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -392,6 +393,19 @@ func TestReleaseNotes(t *testing.T) {
 	}
 }
 
+// GitHub refuses a text that is too long, which must not wait until `publish`.
+func TestReleaseNotesTooLong(t *testing.T) {
+	t.Parallel()
+	s := newReleaseSandbox(t)
+	s.note("v0.2/long.md", strings.Repeat("- A line.\n", 10000))
+	sha := s.pushed()
+	for _, step := range []string{"check", "publish"} {
+		if ok, out, log := s.run(step, sha); ok || log != "" || !strings.Contains(out, "too long for a release on GitHub") {
+			t.Errorf("%s: passed: %v, called %q", step, ok, log)
+		}
+	}
+}
+
 // Without the whole history, a file has no order, and may look new.
 func TestReleaseNeedsTheHistory(t *testing.T) {
 	t.Parallel()
@@ -608,13 +622,60 @@ func TestReleaseSeries(t *testing.T) {
 	}
 }
 
-// A file with no text, or in a directory that is not of a series, has no place in a
-// release. A change needs no file.
-func TestReleaseNoteFiles(t *testing.T) {
-	entries, err := os.ReadDir("docs/releases")
-	if err != nil {
-		t.Fatal(err)
+// oldNotes are the notes from before each change had a file, as they were published. No
+// release shows them again, so what is added to them would be lost.
+var oldNotes = map[string]string{
+	"0-until-v0.1.0.md": "1fdd21cd71a2969a2c7bf033d532189e6867669d8e060aecc2c3e094c4a1f94b",
+	"0-until-v0.2.4.md": "7b4fe7f008e8f7cc6f33675fab42dab81fb7fdf880741de4d1fc3b4b4757037f",
+	"0-until-v0.3.7.md": "bf3dcfd4fd91af68f841b650c609b81a91a4434e46ef51a54d7b068e9f3ba21a",
+}
+
+// noteProblem says what is wrong with a file of notes, or nothing. A mistake here would
+// show only in the release, or keep the note out of it.
+func noteProblem(name, text string) string {
+	if strings.HasPrefix(name, "0-until-") {
+		if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) != oldNotes[name] {
+			return "has the notes of old releases, and is not to change: add a file for the new one"
+		}
+		return ""
 	}
+	switch {
+	case !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.md$`).MatchString(name):
+		return "is to have a name of small letters, digits and -, which ends in .md"
+	case strings.HasPrefix(name, "upgrade") && !strings.HasPrefix(name, "upgrade-"):
+		return "is to start with upgrade- if it says what to do in an upgrade"
+	case strings.TrimSpace(text) == "":
+		return "has no text"
+	case strings.Count(text, "<!--") != strings.Count(text, "-->"), strings.Count(text, "```")%2 != 0:
+		return "has a comment or a block of code that does not end, and would hide the notes after it"
+	}
+	return ""
+}
+
+func TestNoteProblem(t *testing.T) {
+	for name, tt := range map[string]struct{ file, text, want string }{
+		"right":                {"a-2.md", "- **A** `b`.\n\n  ```sh\n  c\n  ```\n", ""},
+		"an upgrade":           {"upgrade-a.md", "- A.\n", ""},
+		"a capital":            {"Upgrade-a.md", "- A.\n", "small letters"},
+		"a quote":              {`a"b.md`, "- A.\n", "small letters"},
+		"not Markdown":         {"a.txt", "- A.\n", "small letters"},
+		"no - after upgrade":   {"upgrade.a.md", "- A.\n", "upgrade-"},
+		"empty":                {"a.md", " \n", "no text"},
+		"an open comment":      {"a.md", "- A. <!-- b\n", "does not end"},
+		"an open block":        {"a.md", "```sh\na\n", "does not end"},
+		"a line for later":     {"0-until-v0.3.7.md", "- A.\n", "not to change"},
+		"another of that name": {"0-until-v0.3.9.md", "- A.\n", "not to change"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := noteProblem(tt.file, tt.text); (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+				t.Errorf("%q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A change needs no file, but a file that is there has to come into a release.
+func TestReleaseNoteFiles(t *testing.T) {
 	b, err := os.ReadFile("docs/releases/SERIES")
 	if err != nil {
 		t.Fatal(err)
@@ -623,23 +684,33 @@ func TestReleaseNoteFiles(t *testing.T) {
 	if _, err := fmt.Sscanf(string(b), "%d.%d", &major, &minor); err != nil {
 		t.Fatal(err)
 	}
+	entries, err := os.ReadDir("docs/releases")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, d := range entries {
+		p := filepath.Join("docs/releases", d.Name())
 		if !d.IsDir() {
+			if d.Name() != "README.md" && d.Name() != "SERIES" {
+				t.Errorf("%s would be in no release: put notes in the directory of the series", p)
+			}
 			continue
 		}
-		dir := filepath.Join("docs/releases", d.Name())
 		var x, y int
 		if _, err := fmt.Sscanf(d.Name(), "v%d.%d", &x, &y); err != nil || d.Name() != fmt.Sprintf("v%d.%d", x, y) || x > major || x == major && y > minor {
-			t.Errorf("%s is not of the series v%d.%d, or of one before it", dir, major, minor)
+			t.Errorf("%s is not of the series v%d.%d, or of one before it", p, major, minor)
 		}
-		files, err := os.ReadDir(dir)
+		files, err := os.ReadDir(p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, f := range files {
-			p := filepath.Join(dir, f.Name())
-			if b, err := os.ReadFile(p); err != nil || filepath.Ext(p) != ".md" || strings.TrimSpace(string(b)) == "" {
-				t.Errorf("%s is not a file .md with some text (%v)", p, err)
+			b, err := os.ReadFile(filepath.Join(p, f.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if problem := noteProblem(f.Name(), string(b)); problem != "" {
+				t.Errorf("%s %s", filepath.Join(p, f.Name()), problem)
 			}
 		}
 	}

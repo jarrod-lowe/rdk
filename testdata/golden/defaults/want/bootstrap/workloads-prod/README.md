@@ -462,16 +462,22 @@ deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<own
 account=$(jq -r --arg a workloads-prod '.accounts[$a]' "$deployment")
 prefix=$(jq -r '.state_prefix' "$deployment")
 export AWS_PAGER=""
+repository=$(jq -r '.repository' "$deployment")
+if [ "$(aws sts get-caller-identity --query Account --output text)" != "${account:-none}" ]; then
+  echo "STOP: these credentials are not for the account $account"
+  unset deployment account prefix repository
+fi
 ```
 
-A command that says that a parameter is `not set` did nothing: run the lines above.
+If it says `STOP`, correct the credentials, and run it again. A command that says that a
+parameter is `not set` did nothing: run these lines first.
 
 1. **Stop the pipeline**, or the next merge deploys again, and the weekly run, which can
    open issues:
 
    ```sh
-   gh workflow disable rdk.yml
-   gh workflow disable rdk-security.yml
+   gh workflow disable rdk.yml --repo "${repository:?}"
+   gh workflow disable rdk-security.yml --repo "${repository:?}"
    ```
 
    From now on, nothing can be merged to `main` while the ruleset `rdk: main` is on.
@@ -500,7 +506,8 @@ A command that says that a parameter is `not set` did nothing: run the lines abo
      aws cloudformation wait stack-delete-complete --region "${region:?}" --stack-name demo-prod-rdk-bootstrap
    ```
 
-   This waits until each is gone, and then says nothing. If it says `failed`, look why:
+   This waits until each is gone, and then says nothing, as for a stack that was not there. If it
+   says `failed`, look why:
 
    ```sh
    region=<the region>
@@ -524,14 +531,14 @@ it deployed nothing yet. IAM is the same in every region, so this looks in all o
 in those that your organization blocks:
 
 ```sh
-aws iam list-roles --output json | jq -r '"\(.Roles | length) roles in the account. These trust GitHub:",
-  (.Roles[] | select(.AssumeRolePolicyDocument | tostring | contains("oidc-provider/token.actions.githubusercontent.com"))
+aws iam list-roles --output json | jq -r --arg a "${account:?}" '"\(.Roles | length) roles in the account \($a). These trust GitHub:",
+  (.Roles[] | select(.AssumeRolePolicyDocument | tostring | contains("::\($a):oidc-provider/token.actions.githubusercontent.com"))
     | "\(.RoleName): \(.Description // "")")'
 ```
 
 It has to say how many roles there are: an error is not an answer. If one is described as an
 `rdk plan role` or `rdk apply role`, a project still uses the account, and it says which:
-stop here. Any other role needs only the provider, so then leave out step 3 below.
+stop here. Any other role needs only the provider, so then leave out step 3 at the end.
 
 Next, look for the state of other projects, in each region of this account's environments:
 
@@ -543,16 +550,31 @@ done
 ```
 
 It has to show the regions and nothing else. A file is another project's state: stop here. Old
-versions and delete markers, which this project leaves too, are not shown. Then, in each of
-these regions:
+versions and delete markers, which this project leaves too, are not shown.
+
+Then look whether rdk made the account's GitHub OIDC provider. Only the account stacks can say
+that, so nobody can tell once they are gone:
+
+```sh
+for r in $(jq -r --arg a workloads-prod '[.environments[] | select(.account_name == $a) | .region] | unique[]' "$deployment"); do
+  echo "$r"
+  aws cloudformation describe-stacks --region "$r" --stack-name "${prefix:?}" --output text \
+    --query "Stacks[0].Outputs[?OutputKey=='OIDCProviderArn'].OutputValue"
+done
+```
+
+If it shows an ARN after a region, that stack made the provider: note the ARN for step 3. If it
+shows only the regions, the provider was there before, and stays. An error is not an answer.
+
+Then, in each of these regions:
 
 1. **Delete the account stack**, named by `state_prefix`. It is protected, so first:
 
    ```sh
    region=<the region>
    aws cloudformation update-termination-protection --region "${region:?}" \
-     --stack-name "${prefix:?}" --no-enable-termination-protection
-   aws cloudformation delete-stack --region "${region:?}" --stack-name "${prefix:?}" &&
+     --stack-name "${prefix:?}" --no-enable-termination-protection &&
+     aws cloudformation delete-stack --region "${region:?}" --stack-name "${prefix:?}" &&
      aws cloudformation wait stack-delete-complete --region "${region:?}" --stack-name "${prefix:?}"
    ```
 
@@ -566,15 +588,14 @@ these regions:
      jq -r '(.Versions, .DeleteMarkers)[]?.Key' | cut -d/ -f1,2 | sort | uniq -c
    ```
 
-   If it shows only what you removed, choose **Empty** in the S3 console, which deletes old
-   versions too, and then **Delete**. If not, ask whose it is first.
-3. **Delete the GitHub OIDC provider**, which the stack leaves behind too, after the last
-   region. There is one for the whole account. Do it only if no role trusts GitHub, as above:
+   It shows a line such as `12 my-project/dev` for each. An error is not an answer; if it shows
+   nothing, and no error, the bucket is empty. If all of it is what you removed, choose **Empty** in
+   the S3 console, which deletes old versions too, and then **Delete**. If not, ask whose it is first.
+3. **Delete the GitHub OIDC provider**, which its stack leaves behind too, after the last region.
+   Do it only if you have its ARN from above, and no role trusts GitHub any more:
 
    ```sh
-   provider=$(aws iam list-open-id-connect-providers --output text \
-     --query "OpenIDConnectProviderList[?ends_with(Arn, '/token.actions.githubusercontent.com')].Arn")
-   aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "${provider:?}"
+   aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "<the ARN>"
    ```
 
 If you keep the repository without rdk, this is still there on GitHub, for an administrator to

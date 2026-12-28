@@ -27,7 +27,8 @@ Raise the series, in a pull request, when:
 ## The notes
 
 Each change that users should know of has a small file of its own, so that pull requests do
-not conflict. Add it in the pull request of the change, as `v<series>/<short-name>.md`:
+not conflict. Add it in the pull request of the change, as `v<series>/<short-name>.md`,
+in small letters, digits and `-`:
 
 - **Name it `upgrade-<short-name>.md`** if a person has to do something when upgrading: a
   bootstrap, an edit or a command. The text says what.

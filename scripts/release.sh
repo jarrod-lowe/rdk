@@ -135,6 +135,8 @@ choose_notes() {
   fi
   [ -z "$any" ] || notes+=$newline
   notes+="[What changed since $last](https://$module/compare/$last...$version). If you upgrade from an earlier version, read the notes of [each release](https://$module/releases) after that one."
+  # GitHub takes 125000 characters, with its own list.
+  [ "${#notes}" -le 100000 ] || die "the notes have ${#notes} characters, which is too long for a release on GitHub: shorten the new files in docs/releases"
 }
 
 # warn puts a warning on the run's page and in the summary. It stops nothing.

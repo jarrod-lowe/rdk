@@ -827,8 +827,9 @@ case "$*" in
 END
   ;;
 "s3api list-object-versions"*) echo '{"Versions": [{"Key": "acme/dev/terraform.tfstate"}, {"Key": "acme/dev/terraform.tfstate"}], "DeleteMarkers": [{"Key": "other/dev/terraform.tfstate"}]}' ;;
-"iam list-open-id-connect-providers"*) echo "$PROVIDER" ;;
-"cloudformation delete-stack"*) [ -z "$REFUSES" ] || exit 1 ;;
+"sts get-caller-identity"*) echo "$CALLER" ;;
+"cloudformation describe-stacks --region eu-west-2"*) echo arn-of-the-provider ;;
+"cloudformation delete-stack"* | "cloudformation update-termination-protection"*) [ -z "$REFUSES" ] || exit 1 ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(fake), 0o755); err != nil {
@@ -842,7 +843,7 @@ esac
 	// As in a terminal, where a command that stops does not stop the ones after it.
 	run := func(script string) string {
 		_ = os.Remove(calls)
-		script = strings.NewReplacer("<bucket>", "b", "<the region>", "eu-west-1", "<the stack>", "s", "<host>/<owner>/<repo>", "github.com/a/b",
+		script = strings.NewReplacer("<bucket>", "b", "<the region>", "eu-west-1", "<the stack>", "s", "<the ARN>", "arn-of-the-provider", "<host>/<owner>/<repo>", "github.com/a/b",
 			"$(git rev-parse --show-toplevel)", dir).Replace(script)
 		cmd := exec.Command("bash", "--norc", "--noprofile", "-i")
 		cmd.Stdin = strings.NewReader(script + "\nexit\n")
@@ -861,28 +862,43 @@ esac
 	if len(blocks) < 6 {
 		t.Fatalf("%d blocks of commands", len(blocks))
 	}
-	for _, b := range blocks[1:] {
-		if strings.Contains(b[1], "<bucket>") {
-			continue // it uses no variable
-		}
-		for _, call := range strings.Split(strings.TrimSpace(run(b[1])), "\n") {
-			// These need no variable: they only look, or are for the clone's own repository.
-			if call != "" && !strings.Contains(call, " iam list-") && !strings.Contains(call, "gh workflow disable ") && !strings.Contains(call, "describe-stack-events") {
-				t.Errorf("without its variables\n%s\ncalls\n%s", b[1], call)
+	doesNothing := func(when, before string) {
+		t.Helper()
+		for _, b := range blocks[1:] {
+			if strings.Contains(b[1], "<bucket>") || strings.Contains(b[1], "<the ARN>") {
+				continue // it has a name that only the right account has
+			}
+			for _, call := range strings.Split(strings.TrimSpace(run(before+b[1])), "\n") {
+				// These only look.
+				if call != "" && !strings.Contains(call, " iam list-roles") && !strings.Contains(call, " sts get-caller-identity") && !strings.Contains(call, "describe-stack-events") {
+					t.Errorf("%s\n%s\ncalls\n%s", when, b[1], call)
+				}
+			}
+			if strings.Contains(printed, "roles in the account") {
+				t.Errorf("%s it says which roles there are:\n%s", when, printed)
 			}
 		}
 	}
+	doesNothing("without its variables", "")
 
 	path := filepath.Join(dir, "rdk-managed/deployments/github.com/a")
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	data := `{"accounts": {"workloads-dev": "111111111111"}, "state_prefix": "state", "environments": {"dev": {"account_name": "workloads-dev", "region": "eu-west-1"}, "stage": {"account_name": "workloads-dev", "region": "eu-west-2"}, "prod": {"account_name": "workloads-prod", "region": "us-east-1"}}}`
+	data := `{"repository": "a/b", "accounts": {"workloads-dev": "111111111111"}, "state_prefix": "state", "environments": {"dev": {"account_name": "workloads-dev", "region": "eu-west-1"}, "stage": {"account_name": "workloads-dev", "region": "eu-west-2"}, "prod": {"account_name": "workloads-prod", "region": "us-east-1"}}}`
 	if err := os.WriteFile(filepath.Join(path, "b.json"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const provider = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
-	env = []string{"PROVIDER=" + provider}
+	// Other credentials, or none.
+	for _, caller := range []string{"222222222222", ""} {
+		env = []string{"CALLER=" + caller}
+		doesNothing("with the caller "+caller, blocks[0][1])
+		if !strings.Contains(printed, "STOP: these credentials are not for the account 111111111111") {
+			t.Errorf("it does not say that the account is wrong:\n%s", printed)
+		}
+	}
+
+	env = []string{"CALLER=111111111111"}
 	var got, out string
 	for _, b := range blocks[1:] {
 		got += run(blocks[0][1] + b[1])
@@ -897,7 +913,7 @@ esac
 		"cloudformation delete-stack --region eu-west-1 --stack-name state\n" + waits + " --region eu-west-1 --stack-name state\n",
 		"s3 ls --recursive --region eu-west-1 s3://state-111111111111-eu-west-1-an/\npager= s3 ls --recursive --region eu-west-2 s3://state-111111111111-eu-west-2-an/\n",
 		"s3api list-object-versions --region eu-west-1 --bucket state-111111111111-eu-west-1-an --output json\n",
-		"iam delete-open-id-connect-provider --open-id-connect-provider-arn " + provider + "\n",
+		"iam delete-open-id-connect-provider --open-id-connect-provider-arn arn-of-the-provider\n",
 	} {
 		if !strings.Contains(got, "pager= "+want) {
 			t.Errorf("no call without a pager of %q in\n%s", want, got)
@@ -906,26 +922,33 @@ esac
 	if strings.Contains(got, "pager=unset") {
 		t.Errorf("a command can wait in a pager:\n%s", got)
 	}
-	if !strings.Contains(got, "gh workflow disable rdk.yml\ngh workflow disable rdk-security.yml\n") {
+	if !strings.Contains(got, "gh workflow disable rdk.yml --repo a/b\ngh workflow disable rdk-security.yml --repo a/b\n") {
 		t.Errorf("a workflow is still on:\n%s", got)
 	}
 	// The roles of other projects, and whose files there are, old versions too.
 	for _, want := range []string{
-		"3 roles in the account. These trust GitHub:\nother-dev-rdk-plan: rdk plan role for a/other (dev)\nours: \n",
+		"3 roles in the account 111111111111. These trust GitHub:\nother-dev-rdk-plan: rdk plan role for a/other (dev)\nours: \n",
 		"2 acme/dev\n", "1 other/dev\n",
+		// Only an account stack can say whether rdk made the provider.
+		"\neu-west-1\neu-west-2\narn-of-the-provider\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it does not show %q:\n%s", want, out)
 		}
 	}
 
-	// A deletion that AWS refuses would make the wait last an hour. No provider, no deletion.
-	env = []string{"REFUSES=yes"}
+	if look, del := strings.Index(removal, "OIDCProviderArn"), strings.Index(removal, "update-termination-protection"); look < 0 || look > del {
+		t.Error("the account stack is deleted before it says whether it made the provider")
+	}
+
+	// A deletion that AWS refuses would make the wait last an hour. AWS deletes a stack
+	// that is not there without an error, but does not change its protection.
+	env = []string{"CALLER=111111111111", "REFUSES=yes"}
 	got = ""
 	for _, b := range blocks[1:] {
 		got += run(blocks[0][1] + b[1])
 	}
-	for _, not := range []string{"cloudformation wait", "delete-open-id-connect-provider"} {
+	for _, not := range []string{"cloudformation wait", "delete-stack --region eu-west-1 --stack-name state"} {
 		if strings.Contains(got, not) {
 			t.Errorf("it still calls %q:\n%s", not, got)
 		}
