@@ -331,5 +331,4 @@ a pull request's run may read the protection rules of an environment. If it cann
     the repository. `--log-opts`, `--legacy-print`, `--verbose` and `dir` are gone. `git --revision HEAD --include=merges` finds
     the same as now. `--validate=false --analyze=false` has to be there, as `BETTERLEAKS_VALIDATE` sends secrets out, and `-v`
     now does too.
-  - Until then, `scripts/update-versions.sh` offers it each week, and raises it if it is run with no names. It does not offer a
-    newer version 1.
+  - Until then, `scripts/update-versions.sh` holds it at version 1 (`stays_at`), and offers newer ones of that.
