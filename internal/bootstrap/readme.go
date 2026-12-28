@@ -22,7 +22,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	// jq reads one environment's value in the shell snippets: "dev" quoted as a
 	// jq string, which an environment name always is safe as.
 	envRegion := func(e Environment) string {
-		return fmt.Sprintf("region=$(jq -r '.environments[%q].region' \"$deployment\")", e.Name)
+		return fmt.Sprintf("region=$(jq -r '.environments[%q].region' \"${deployment:?}\")", e.Name)
 	}
 
 	// setVariables is what the commands of a section need in a new terminal. An AWS command
@@ -402,7 +402,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("\n## Removing this repository\n\n")
 	w("There is no command for this. An administrator does it, in this order. Finish step 3\n")
 	w("for every environment before you go on. Use administrator credentials for this account,\n")
-	w("and run this first, in a clone of the repository, and again in each new terminal:\n\n")
+	w("and run this first, in a clone of the repository. Run it again in each new terminal, and\n")
+	w("after you change credentials:\n\n")
 	setVariables(`repository=$(jq -r '.repository' "$deployment")`,
 		`if [ "$(aws sts get-caller-identity --query Account --output text)" != "${account:-none}" ]; then`,
 		`  echo "STOP: these credentials are not for the account $account"`,
@@ -428,7 +429,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("   console instead.\n")
 	w("3. **Destroy each environment**: set it up as under \"Deploying by hand\" in\n")
 	w("   `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`\n")
-	w("   options in place of `terraform apply`. In a fresh clone, build the Lambdas\n")
+	w("   options in place of `terraform apply`. It shows what it will delete, and asks for\n")
+	w("   `yes`. In a fresh clone, build the Lambdas\n")
 	w("   first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform\n")
 	w("   reads their zips to plan the destroy, and fails without them. If it says that a\n")
 	w("   bucket is not empty, something was written after step 2: empty it again, and run\n")
@@ -479,7 +481,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("Next, look for the state of other projects, in each region of this account's environments:\n")
 	w("\n")
 	w("```sh\n")
-	w("for r in $(jq -r --arg a %s '[.environments[] | select(.account_name == $a) | .region] | unique[]' \"$deployment\"); do\n", acct.name)
+	w("for r in $(jq -r --arg a %s '[.environments[] | select(.account_name == $a) | .region] | unique[]' \"${deployment:?}\"); do\n", acct.name)
 	w("  echo \"$r\"\n")
 	w("  aws s3 ls --recursive --region \"$r\" \"s3://${prefix:?}-${account:?}-$r-an/\"\n")
 	w("done\n")
@@ -492,7 +494,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("that, so nobody can tell once they are gone:\n")
 	w("\n")
 	w("```sh\n")
-	w("for r in $(jq -r --arg a %s '[.environments[] | select(.account_name == $a) | .region] | unique[]' \"$deployment\"); do\n", acct.name)
+	w("for r in $(jq -r --arg a %s '[.environments[] | select(.account_name == $a) | .region] | unique[]' \"${deployment:?}\"); do\n", acct.name)
 	w("  echo \"$r\"\n")
 	w("  aws cloudformation describe-stacks --region \"$r\" --stack-name \"${prefix:?}\" --output text \\\n")
 	w("    --query \"Stacks[0].Outputs[?OutputKey=='OIDCProviderArn'].OutputValue\"\n")

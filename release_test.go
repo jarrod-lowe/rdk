@@ -622,8 +622,8 @@ func TestReleaseSeries(t *testing.T) {
 	}
 }
 
-// oldNotes are the notes from before each change had a file, as they were published. No
-// release shows them again, so what is added to them would be lost.
+// oldNotes are the notes from before each change had a file. That of v0.3.7 is as it
+// was published. No release shows them again, so what is added to them would be lost.
 var oldNotes = map[string]string{
 	"0-until-v0.1.0.md": "1fdd21cd71a2969a2c7bf033d532189e6867669d8e060aecc2c3e094c4a1f94b",
 	"0-until-v0.2.4.md": "7b4fe7f008e8f7cc6f33675fab42dab81fb7fdf880741de4d1fc3b4b4757037f",

@@ -794,12 +794,12 @@ func TestReadmeRemovesOnlyThisReadmesState(t *testing.T) {
 	}
 	want := []string{
 		// The roles stacks.
-		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
-		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
+		`region=$(jq -r '.environments["dev"].region' "${deployment:?}")`,
+		`region=$(jq -r '.environments["stage"].region' "${deployment:?}")`,
 		// The state.
-		`region=$(jq -r '.environments["dev"].region' "$deployment")`,
+		`region=$(jq -r '.environments["dev"].region' "${deployment:?}")`,
 		`aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/acme/dev/"`,
-		`region=$(jq -r '.environments["stage"].region' "$deployment")`,
+		`region=$(jq -r '.environments["stage"].region' "${deployment:?}")`,
 		`aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/acme/stage/"`,
 		// The search for the state of other projects.
 		`aws s3 ls --recursive --region "$r" "s3://${prefix:?}-${account:?}-$r-an/"`,
@@ -839,7 +839,7 @@ esac
 		t.Fatal(err)
 	}
 	var env []string
-	var printed string
+	var printed, failed string
 	// As in a terminal, where a command that stops does not stop the ones after it.
 	run := func(script string) string {
 		_ = os.Remove(calls)
@@ -852,7 +852,7 @@ esac
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		_ = cmd.Run()
-		printed = stdout.String()
+		printed, failed = stdout.String(), stderr.String()
 		b, err := os.ReadFile(calls)
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatalf("%v\n%s", err, stderr.String())
@@ -876,6 +876,10 @@ esac
 			}
 			if strings.Contains(printed, "roles in the account") {
 				t.Errorf("%s it says which roles there are:\n%s", when, printed)
+			}
+			// Only the message that the text explains.
+			if strings.Contains(failed, "jq: error") {
+				t.Errorf("%s\n%s\nsays\n%s", when, b[1], failed)
 			}
 		}
 	}

@@ -344,7 +344,7 @@ if the other was bootstrapped after it.
 
    ```sh
    jq -r '.repository_id' "$deployment"
-   region=$(jq -r '.environments["dev"].region' "$deployment")
+   region=$(jq -r '.environments["dev"].region' "${deployment:?}")
    aws cloudformation describe-stacks --region "$region" \
      --stack-name demo-dev-rdk-bootstrap \
      --query "Stacks[0].Parameters[?ParameterKey=='RepositoryId'].ParameterValue" \
@@ -497,7 +497,7 @@ aws cloudformation update-termination-protection \
 ### CLI: environment `dev`
 
 ```sh
-region=$(jq -r '.environments["dev"].region' "$deployment")
+region=$(jq -r '.environments["dev"].region' "${deployment:?}")
 jq --arg e dev ".environments[\$e].stack_parameters | $tofile" "$deployment" >"$params/roles-dev.json"
 aws cloudformation deploy \
   --region "$region" --stack-name demo-dev-rdk-bootstrap \
@@ -679,7 +679,8 @@ protection on. Do not delete either while any repository still deploys here.
 
 There is no command for this. An administrator does it, in this order. Finish step 3
 for every environment before you go on. Use administrator credentials for this account,
-and run this first, in a clone of the repository, and again in each new terminal:
+and run this first, in a clone of the repository. Run it again in each new terminal, and
+after you change credentials:
 
 ```sh
 deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
@@ -717,7 +718,8 @@ parameter is `not set` did nothing: run these lines first.
    console instead.
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
-   options in place of `terraform apply`. In a fresh clone, build the Lambdas
+   options in place of `terraform apply`. It shows what it will delete, and asks for
+   `yes`. In a fresh clone, build the Lambdas
    first (`go run ./rdk-managed/build`), although nothing is deployed: Terraform
    reads their zips to plan the destroy, and fails without them. If it says that a
    bucket is not empty, something was written after step 2: empty it again, and run
@@ -725,7 +727,7 @@ parameter is `not set` did nothing: run these lines first.
 4. **Delete the roles stacks**, which affects no other project:
 
    ```sh
-   region=$(jq -r '.environments["dev"].region' "$deployment")
+   region=$(jq -r '.environments["dev"].region' "${deployment:?}")
    aws cloudformation delete-stack --region "${region:?}" --stack-name demo-dev-rdk-bootstrap &&
      aws cloudformation wait stack-delete-complete --region "${region:?}" --stack-name demo-dev-rdk-bootstrap
    ```
@@ -745,7 +747,7 @@ parameter is `not set` did nothing: run these lines first.
    repository can have its state there. Old versions go after 90 days, and delete markers stay.
 
    ```sh
-   region=$(jq -r '.environments["dev"].region' "$deployment")
+   region=$(jq -r '.environments["dev"].region' "${deployment:?}")
    aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/demo/dev/"
    ```
 
@@ -767,7 +769,7 @@ stop here. Any other role needs only the provider, so then leave out step 3 at t
 Next, look for the state of other projects, in each region of this account's environments:
 
 ```sh
-for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name == $a) | .region] | unique[]' "$deployment"); do
+for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name == $a) | .region] | unique[]' "${deployment:?}"); do
   echo "$r"
   aws s3 ls --recursive --region "$r" "s3://${prefix:?}-${account:?}-$r-an/"
 done
@@ -780,7 +782,7 @@ Then look whether rdk made the account's GitHub OIDC provider. Only the account 
 that, so nobody can tell once they are gone:
 
 ```sh
-for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name == $a) | .region] | unique[]' "$deployment"); do
+for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name == $a) | .region] | unique[]' "${deployment:?}"); do
   echo "$r"
   aws cloudformation describe-stacks --region "$r" --stack-name "${prefix:?}" --output text \
     --query "Stacks[0].Outputs[?OutputKey=='OIDCProviderArn'].OutputValue"
