@@ -253,12 +253,10 @@ Plans are advisory: they run with `-lock=false`, so a plan never waits for, or
 blocks, an apply, and an apply waits up to ten minutes for the lock.
 
 Pull requests from forks, and runs that Dependabot starts, get no AWS credentials, so
-their plans are skipped with a notice. A run of Dependabot's then passes only if the pull
-request changes nothing but `go.mod` and `go.sum` files, and none of those in
-`rdk-managed/`, `rdk/`, `terraform/`, `hooks/` or `.github/`. Anything else could change
-what is deployed with nobody having seen a plan. Push a commit to its branch (an empty
-one is fine: `git commit --allow-empty`), which makes the run yours. Read the plan, then
-merge.
+their plans are skipped with a notice. A run of Dependabot's then fails, whatever it
+changes: new versions in `go.mod` alone deploy the Lambdas again, and nobody has seen a
+plan. Push a commit to its branch (an empty one is fine: `git commit --allow-empty`), which
+makes the run yours. Read the plan, then merge.
 
 A production environment's reviewers are set in GitHub, not in the workflow, so
 the apply fails before taking any credentials if GitHub's environment lacks the
@@ -292,7 +290,8 @@ request, and merge that: the deployment carries on from there.
 The pipeline checks the code on every pull request, and again on `main`, where
 nothing is deployed until all of them pass. Which ones run depends on the kinds of
 your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json`.
-Here they are:
+Those of Go also run whenever git tracks a `go.mod` outside `rdk-managed/`, and
+`terraform` whenever there is a `terraform/` directory. The list is:
 
 - `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
 - `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
@@ -318,6 +317,31 @@ GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used o
 has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
 you can delete at any time. A tool of yours, of another version, is not used, so that the
 results are the same everywhere.
+
+### The weekly run
+
+`.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and
+when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has three
+jobs:
+
+- `go-vuln` is the check of that name. Vulnerabilities become known with no change to the
+  code. With no Go code it passes.
+- `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,
+  which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow
+  of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash
+  that no version of the action has.
+- `rdk-release` keeps an issue open while there is a newer release of rdk, with the commands
+  to upgrade, and closes it when you have upgraded. If you close it yourself, the next run
+  opens another. If issues are switched off, or GitHub does not answer, it says so and
+  passes. With a version of rdk that is not a release, it compares nothing.
+
+Two things about it are GitHub's:
+
+- **Only one person is told of a failure**: whoever last changed the schedule in the file,
+  which is often who committed what `rdk apply` wrote. Others have to look in the
+  **Actions** tab. Dependabot's alerts, below, and the issue reach more people.
+- **In a public repository it stops** after 60 days without activity. The **Actions** tab
+  says so, and has a button to switch it on again.
 
 ## GitHub environments
 
@@ -369,8 +393,7 @@ your own in a ruleset of your own: it leaves those alone.
 `rdk-checks` is the last job of a pull request's run. It passes when the setup, check
 and build jobs and the code checks passed, and the plans of all environments did, so
 adding or removing an environment changes no rule. A pull request from a fork
-has no plan, and can be merged without one. So can one of Dependabot's that changes
-only `go.mod` and `go.sum` files (see Pipeline).
+has no plan, and can be merged without one. One of Dependabot's cannot (see Pipeline).
 
 GitHub shows "Waiting for status to be reported" on a pull request whose run
 never started, and it cannot be merged. If:
@@ -417,11 +440,15 @@ first, unless you pay GitHub for more: the script names those that are not avail
 does not count them as a failure. In a new repository CodeQL may start only when there is
 code on `main`. Run it again if you make the repository public.
 
-`rdk apply` also creates `.github/dependabot.yml`, once, if the project has Go code, and
-then it is yours. Dependabot raises the versions in your `go.mod` with it, each week. It
-does not touch the versions in rdk's files: a new release of rdk raises those. If it does
-open a pull request that changes `rdk-managed/`, or one of rdk's files in
-`.github/workflows/` (`rdk.yml` and `rdk-security.yml`), close it.
+`rdk apply` also creates `.github/dependabot.yml`, once, if a definition brings Go code, and
+then it is yours. With it, Dependabot raises the versions in your `go.mod` each month, in one
+pull request. It opens one at once for a known vulnerability, whatever the file says.
+
+The versions in rdk's files change only when you upgrade rdk: those of the actions,
+Terraform, the AWS provider and the tools. There is no setting for them. If Dependabot opens
+a pull request that changes `rdk-managed/`, or one of rdk's files in `.github/workflows/`
+(`rdk.yml` and `rdk-security.yml`), close it. `rdk-security.yml` opens an issue when there is
+a new release of rdk (see "The weekly run").
 
 If the plan does not allow one thing, `github.sh` does the others. It ends with a
 summary, and its exit code is 0 only if every environment is set up, `main` is

@@ -322,3 +322,11 @@ a pull request's run may read the protection rules of an environment. If it cann
 
 - **Two runs of `code-checks.sh` at the same time on one computer**, as in two projects, can collide if the provider is not in
   the cache yet. Terraform's cache is not safe for two inits that fill it at once. `terraform.sh` could take a lock.
+
+## The weekly checks and Dependabot: what is left
+
+- **The error of `vulnerable-actions` names no action.** The log above it does, but the annotation that GitHub shows does
+  not. It also speaks of version comments in projects, where they are not checked.
+- **The commands for Dependabot's branch fail in a clone that fetches only `main`**, because `git switch` does not find the
+  branch there. `git fetch origin <branch>:<branch>` would work in both.
+- **`vulnerable-actions` says nothing of an action in a job with `if: false`**, as zizmor leaves out jobs that never run.

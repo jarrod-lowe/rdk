@@ -19,8 +19,8 @@ import (
 // It is an exact version, like pipeline.TerraformVersion, and the generated
 // lock file holds its hashes (awsProviderHashes), which must be raised with it.
 // 6.75.0 (3 December 2026) is the last release before HashiCorp's CI compromise
-// (HCSEC-2026-64, from 5 December); raise it deliberately, with the rdk release
-// that does.
+// (HCSEC-2026-64, from 5 December); so
+// scripts/update-versions.sh raises it only when somebody names it.
 const (
 	awsProviderSource  = "hashicorp/aws"
 	awsProviderVersion = "6.75.0"

@@ -2,8 +2,9 @@
 # code-checks.sh [--root <directory>] [<check>...]: runs the standard code checks. The
 # pipeline and people's laptops both use it, so it keeps to bash 3.2, which macOS has.
 #
-#   With no name: all the checks of this repository (checks.json), at the same time. At
-#   the end it prints the output of those that failed, and one line for each.
+#   With no name: all the checks of this repository (checks.json, and those for what git
+#   tracks), at the same time. At the end it prints the output of those that failed, and
+#   one line for each.
 #   With one name: that check, with its output as it comes.
 #   With more: those, as if they were all.
 #
@@ -59,14 +60,11 @@ if [ $# -eq 0 ]; then
   if [ ! -e "$checks_json" ] && [ "$here" != "$repo_root/rdk-managed/pipeline" ]; then
     stop "name the checks to run: $repo_root is not the repository that this script was generated into"
   fi
-  need jq
-  # Not one filter that prints nothing for a file it does not understand: that would
-  # look like a repository with no checks.
-  list=$(jq -er 'if (.checks | type) == "array" and all(.checks[]; type == "string") then .checks | join("\n") else error("checks is not a list of names") end' "$checks_json") ||
-    stop "cannot read the list of checks in rdk-managed/pipeline/checks.json: run rdk apply and commit the result"
+  need git jq
+  read_checks
   while IFS= read -r name; do
     [ -z "$name" ] || set -- "$@" "$name"
-  done <<<"$list"
+  done <<<"$checks"
   if [ $# -eq 0 ]; then
     echo "this repository has no checks"
     exit 0

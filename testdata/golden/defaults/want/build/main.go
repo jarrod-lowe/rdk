@@ -31,6 +31,10 @@ import (
 // rdk's repofs writes; a test in rdk asserts the two stay identical.
 const scratchGitignore = "*\n"
 
+// pin is a module the generated Lambda code imports, directly or not, and the
+// lowest version of it the build accepts.
+type pin struct{ Path, Version string }
+
 // Runner runs the go tool in dir (the process's own directory if empty) with
 // the given arguments (not including "go") and returns what it wrote to
 // stdout. A failure's error carries go's stderr text, kept apart from stdout

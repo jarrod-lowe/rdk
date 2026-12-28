@@ -10,7 +10,10 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
+
+func init() { testkit.OwnModule() }
 
 func memRepo(t *testing.T) *repofs.Mem {
 	t.Helper()

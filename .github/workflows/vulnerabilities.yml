@@ -25,3 +25,17 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: internal/pipeline/static/scripts/code-checks.sh --root . go-vuln
+
+  # The actions of rdk's own workflows, and of those that projects get.
+  vulnerable-actions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >-
+          internal/pipeline/static/scripts/vulnerable-actions.sh --versions
+          .github internal/pipeline/static/workflow.yml internal/pipeline/static/security.yml internal/pipeline/static/actions
+        env:
+          GH_TOKEN: ${{ github.token }}

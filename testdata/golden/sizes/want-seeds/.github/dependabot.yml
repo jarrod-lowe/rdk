@@ -8,18 +8,21 @@ updates:
   - package-ecosystem: gomod
     directories:
       - "**/*"
+    # Each pull request needs a commit from a person, for a plan, and deploys the functions
+    # again. A correction of a known vulnerability does not wait for the month, or for the
+    # days below: it comes at once, in a pull request of its own.
     schedule:
-      interval: weekly
-    # A bad release is usually found out in its first days. A correction of a known
-    # vulnerability does not wait.
+      interval: monthly
+    # A bad release is usually found out in its first days.
     cooldown:
       default-days: 7
     groups:
-      # One pull request for all of these. A major version gets its own.
-      go-minor-and-patch:
-        update-types:
-          - minor
-          - patch
+      # One pull request for everything. In Go, a new major version from v2 on is another
+      # module, with another import path, so Dependabot does not raise to it: that is an edit
+      # of the code.
+      go:
+        patterns:
+          - "*"
 
 # There is no entry for github-actions or terraform on purpose. The workflows rdk.yml and
 # rdk-security.yml and all of rdk-managed are rdk's: a release of rdk raises the versions

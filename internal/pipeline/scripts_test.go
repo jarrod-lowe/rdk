@@ -134,6 +134,7 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 	}
 	s := &sandbox{t: t, repo: t.TempDir(), bin: t.TempDir(), tmp: t.TempDir()}
 	s.calls = filepath.Join(t.TempDir(), "calls")
+	gitIn(t, s.repo, "init", "-q", "-b", "main")
 	render(t, spec).writeTo(t, s.repo)
 	if err := os.MkdirAll(filepath.Join(s.repo, "rdk-managed", "terraform"), 0o755); err != nil {
 		t.Fatal(err)
@@ -957,7 +958,7 @@ func driftSandbox(t *testing.T, version string) *sandbox {
 	}
 	s := newSandbox(t, sample())
 	s.write("rdk-managed/manifest.json", `{"rdk_version": "`+version+`", "outside_files": {}}`)
-	gitIn(t, s.repo, "init", "-q")
+	gitIn(t, s.repo, "init", "-q", "-b", "main")
 	gitIn(t, s.repo, "add", "-A")
 	gitIn(t, s.repo, "commit", "-q", "-m", "x")
 	return s
