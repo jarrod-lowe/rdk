@@ -397,7 +397,8 @@ note when it runs and left
 alone, and they also allow deployments, so "only from ` + "`main`" + `" holds only
 while there are none.
 It does not set a wait timer, and one set by hand is kept
-(it changes nothing else). It is safe to run again.
+(it changes nothing else). It is safe to run again, and does all this without a question,
+with or without ` + "`--yes`" + `.
 
 An administrator of the repository runs it, with the GitHub CLI (` + "`gh`" + `)
 signed in as themselves, from a clone of the repository: before the first pull request

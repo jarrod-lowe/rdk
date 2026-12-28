@@ -82,7 +82,8 @@ is empty, make one, with a `README.md` for example, and push it.
    `rdk-managed/bootstrap/github.sh`, once. It needs GitHub's CLI, `gh`, logged in, and
    `jq`. It makes GitHub's environments, with who approves production. It also protects
    `main`, so that it changes only by pull requests whose checks passed, and switches on
-   GitHub's security features. For these two it shows what it will change, and asks.
+   GitHub's security features. For these two it shows what it will change, and asks; with
+   `--yes` it goes on without asking.
 8. Merge. The pipeline deploys to `dev` and `stage` environments, and then to production,
    [when someone approves](#approve-production).
 
@@ -285,7 +286,7 @@ that: the deployment carries on from there.
    deployments from `main` may stop, as `main` still asks for the old roles. If you merge
    first, the deployment stops before it changes anything, until the bootstrap.
 6. Merge.
-7. When any deployment has finished, an administrator of the repository runs
+7. After the deployment, if there is one, an administrator of the repository runs
    `rdk-managed/bootstrap/github.sh` again, from the new `main`: a new version can add
    settings.
 

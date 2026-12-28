@@ -303,6 +303,15 @@ func TestProtectPutsItsRulesetRight(t *testing.T) {
 		"bypass":    {`.bypass_actors = [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]`, "", []string{"can bypass this ruleset, and that is kept"}},
 		"approvals, and switched off": {`(.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2 | .enforcement = "disabled"`,
 			`"required_approving_review_count":2`, nil},
+		"a setting of the check's rule": {`(.rules[] | select(.type == "required_status_checks") | .parameters) += {do_not_enforce_on_create: true, later: false} | .enforcement = "disabled"`,
+			`"parameters":{"do_not_enforce_on_create":true,"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"rdk-checks","integration_id":15368}],"later":false}`, nil},
+		"a setting of the check": {`(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[0].later) = "x" | .enforcement = "disabled"`,
+			`[{"context":"rdk-checks","integration_id":15368,"later":"x"}]`, nil},
+		"settings of another rule, and of the conditions": {`(.rules[] | select(.type == "deletion") | .parameters.later) = 1 | .conditions.later = {a: 1} | .enforcement = "disabled"`,
+			`"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"later":{"a":1}},"rules":[{"type":"deletion","parameters":{"later":1}}`, nil},
+		// Not kept, so it is shown.
+		"what the script does not know": {`.later = false | .rules += [{type: "code_scanning", parameters: {tools: ["x"]}}] | .enforcement = "disabled"`,
+			mainRules, []string{`-  "later": false`, `-        "tools": [`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProtected(t)
@@ -331,15 +340,34 @@ func TestProtectPutsItsRulesetRight(t *testing.T) {
 	}
 }
 
-// sameButMergeMethods: an update sends back the merge methods that GitHub gave.
+// sameButMergeMethods: an update sends back the merge methods, and what else GitHub gave.
 func sameButMergeMethods(t *testing.T, got, want string) bool {
 	t.Helper()
 	got = strings.Replace(got, `"allowed_merge_methods":["merge","squash"],`, "", 1)
+	got = strings.Replace(got, `"do_not_enforce_on_create":false,`, "", 1)
 	var g, w any
 	if json.Unmarshal([]byte(got), &g) != nil || json.Unmarshal([]byte(want), &w) != nil {
 		return false
 	}
 	return cmp.Equal(g, w)
+}
+
+// Nobody can approve a change that is not shown.
+func TestProtectChangesNothingThatItCannotShow(t *testing.T) {
+	t.Parallel()
+	p := newProtected(t)
+	if code, out, _ := p.run("", allow); code != 0 {
+		t.Fatal(out)
+	}
+	p.edit("100", `.enforcement = "disabled"`)
+	if err := testfile.Write(filepath.Join(p.dir, "bin", "diff"), []byte("#!/bin/sh\necho 'diff: no memory' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, calls := p.run("", allow)
+	if code != 1 || len(calls) > 0 {
+		t.Errorf("exit %d, and it wrote %q", code, calls)
+	}
+	wants(t, out, "diff: no memory", `cannot show what would change in the ruleset "rdk: main", so nothing was changed`)
 }
 
 // GitHub may answer with defaults, in another order, and without what is off or empty.

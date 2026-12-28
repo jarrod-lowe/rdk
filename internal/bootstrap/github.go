@@ -68,6 +68,7 @@ const githubHead = `#!/usr/bin/env bash
 # Then it runs protect.sh, which protects main: it shows what it will change, and asks.
 # Last, it runs security.sh, which does the same for GitHub's security features. With
 # --yes, both show it and do not ask. --allow-protection and --allow-security are for one each.
+# The environments are always set up without a question, with or without --yes.
 # An environment that the plan of the repository does not allow does not stop the rest.
 #
 # It ends with a summary. The exit code is 0 only if every environment is set up,
