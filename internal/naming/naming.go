@@ -181,10 +181,15 @@ type Namer interface {
 	// question of its own, not a Name, because a path holds roles instead of
 	// naming one, and because the deployment's permissions are built on it: the
 	// apply role may create roles nowhere else. So CheckRolePath and
-	// RolePathsOverlap say what an answer must be, and the caller checks it.
+	// PathsOverlap say what an answer must be, and the caller checks it.
 	// The answer may depend on the project and on the environment's name and
 	// type alone; rdk passes no account or region, which are the deployment's.
 	RolePath(project string, env Environment) (string, error)
+	// ParameterPath decides the path in SSM's Parameter Store that is this
+	// environment's own. Like RolePath it is no Name, and permissions are built on
+	// it: the deploy roles may be let read plain parameters nowhere else. So
+	// CheckParameterPath and PathsOverlap say what an answer must be.
+	ParameterPath(project string, env Environment) (string, error)
 	// Clashes is called once, after every request, and reports every pair of
 	// equal names in one namespace, in a fixed order.
 	Clashes() []Clash

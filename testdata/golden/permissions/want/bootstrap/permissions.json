@@ -81,7 +81,8 @@
   "added": [
     "ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.",
     "KeepPermissions: The apply role may read this policy and never change it.",
-    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda."
+    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
+    "ReadServices: Both roles, and so any branch, may read the settings of everything in apigateway, events, sns, sqs. What has another project's or environment's tags is refused, where the service shows them to IAM."
   ],
   "policy": {
     "Version": "2012-10-17",
@@ -169,6 +170,36 @@
           "iam:List*"
         ],
         "Resource": "arn:${partition}:iam::${account}:policy/${stack}-Permissions-*"
+      }
+    ]
+  },
+  "reads": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadServices",
+        "Effect": "Allow",
+        "Action": [
+          "apigateway:Describe*",
+          "apigateway:Get*",
+          "apigateway:List*",
+          "events:Describe*",
+          "events:Get*",
+          "events:List*",
+          "sns:Describe*",
+          "sns:Get*",
+          "sns:List*",
+          "sqs:Describe*",
+          "sqs:Get*",
+          "sqs:List*"
+        ],
+        "Resource": "*",
+        "Condition": {
+          "StringEqualsIfExists": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
       }
     ]
   }

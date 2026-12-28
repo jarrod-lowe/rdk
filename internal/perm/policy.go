@@ -230,9 +230,11 @@ type Out struct {
 	Actions   []string
 	NotAction []string // instead of Actions
 	Resources []string
-	Condition []Operator
-	Grant     *Grant // whose it is; nil for rdk's own
-	Why       string // what rdk's own statement is for, in one line
+	// NotResources is instead of Resources.
+	NotResources []string
+	Condition    []Operator
+	Grant        *Grant // whose it is; nil for rdk's own
+	Why          string // what rdk's own statement is for, in one line
 }
 
 // PolicyName is the policy's name in the stack. CloudFormation makes its name in

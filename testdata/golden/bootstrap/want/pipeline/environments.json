@@ -7,12 +7,13 @@
       "account_name": "workloads-dev",
       "state_key": "acme/dev/terraform.tfstate",
       "stack": "acme-dev-rdk-bootstrap",
-      "roles_template_sha256": "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104",
+      "roles_template_sha256": "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8",
       "roles_version": 4,
       "plan_role": "acme-dev-rdk-plan",
       "apply_role": "acme-dev-rdk-apply",
       "role_path": "/rdk/acme/dev/",
-      "role_boundary": "acme-dev-rdk-boundary"
+      "role_boundary": "acme-dev-rdk-boundary",
+      "parameter_path": "/acme/dev/"
     },
     {
       "name": "prod",
@@ -20,12 +21,13 @@
       "account_name": "workloads-prod",
       "state_key": "acme/prod/terraform.tfstate",
       "stack": "acme-prod-rdk-bootstrap",
-      "roles_template_sha256": "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104",
+      "roles_template_sha256": "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8",
       "roles_version": 4,
       "plan_role": "acme-prod-rdk-plan",
       "apply_role": "acme-prod-rdk-apply",
       "role_path": "/rdk/acme/prod/",
-      "role_boundary": "acme-prod-rdk-boundary"
+      "role_boundary": "acme-prod-rdk-boundary",
+      "parameter_path": "/acme/prod/"
     },
     {
       "name": "stage",
@@ -33,12 +35,13 @@
       "account_name": "workloads-dev",
       "state_key": "acme/stage/terraform.tfstate",
       "stack": "acme-stage-rdk-bootstrap",
-      "roles_template_sha256": "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104",
+      "roles_template_sha256": "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8",
       "roles_version": 4,
       "plan_role": "acme-stage-rdk-plan",
       "apply_role": "acme-stage-rdk-apply",
       "role_path": "/rdk/acme/stage/",
-      "role_boundary": "acme-stage-rdk-boundary"
+      "role_boundary": "acme-stage-rdk-boundary",
+      "parameter_path": "/acme/stage/"
     }
   ],
   "all": [

@@ -47,7 +47,7 @@ func sampleDeployment() depDoc {
 			StateBucket:  "rdk-terraform-state-" + account + "-" + region + "-an",
 			StackParameters: map[string]string{
 				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
-				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read",
+				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read", "ParameterPath": "/acme/" + name + "/",
 				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",
 				"StateBucket": "rdk-terraform-state-" + account + "-" + region + "-an",
 			},
@@ -130,7 +130,7 @@ func TestEnvironmentsJSONHoldsNoDeploymentData(t *testing.T) {
 				t.Errorf("environment %v has %q", e["name"], k)
 			}
 		}
-		for _, k := range []string{"name", "type", "account_name", "stack", "state_key", "roles_template_sha256", "roles_version", "plan_role", "apply_role", "role_path", "role_boundary"} {
+		for _, k := range []string{"name", "type", "account_name", "stack", "state_key", "roles_template_sha256", "roles_version", "plan_role", "apply_role", "role_path", "role_boundary", "parameter_path"} {
 			if _, ok := e[k]; !ok {
 				t.Errorf("environment %v lacks %q", e["name"], k)
 			}
@@ -715,6 +715,7 @@ func TestEnvironmentPinsTheRoleNames(t *testing.T) {
 		"another partition":                    {func(e *depEnv) { e.PlanRoleARN = "arn:aws-cn:iam::111111111111:role/acme-dev-rdk-plan" }, "plan_role_arn"},
 		"a plan role name parameter":           {func(e *depEnv) { e.StackParameters["PlanRoleName"] = "OrganizationAccountAccessRole" }, "PlanRoleName"},
 		"another role path":                    {func(e *depEnv) { e.StackParameters["RolePath"] = "/" }, "RolePath"},
+		"another path of parameters":           {func(e *depEnv) { e.StackParameters["ParameterPath"] = "/payroll/" }, "ParameterPath"},
 		"another boundary":                     {func(e *depEnv) { e.StackParameters["BoundaryPolicyName"] = "AdministratorAccess" }, "BoundaryPolicyName"},
 		"an apply role name parameter":         {func(e *depEnv) { e.StackParameters["ApplyRoleName"] = "AdministratorAccess" }, "ApplyRoleName"},
 	} {

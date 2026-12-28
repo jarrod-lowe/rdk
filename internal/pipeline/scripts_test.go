@@ -1100,7 +1100,7 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 func stackDoc(status, repositoryID, hash string, params map[string]string) string {
 	p := map[string]string{
 		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
-		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read",
+		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "ParameterPath": "/acme/dev/",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
 	for k, v := range params {
@@ -1228,9 +1228,11 @@ func TestBootstrapCheckReportsEveryProblemItCanFindWarnings(t *testing.T) {
 func TestBootstrapCheckRolePath(t *testing.T) {
 	t.Parallel()
 	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
-	for param, c := range map[string]struct{ was, want string }{
-		"RolePath":           {"/old/dev/", "/rdk/acme/dev/"},
-		"BoundaryPolicyName": {"old-boundary", "acme-dev-rdk-boundary"},
+	const role = "an apply that creates or changes an IAM role will fail until"
+	for param, c := range map[string]struct{ was, want, plan string }{
+		"RolePath":           {"/old/dev/", "/rdk/acme/dev/", role},
+		"BoundaryPolicyName": {"old-boundary", "acme-dev-rdk-boundary", role},
+		"ParameterPath":      {"/old/dev/", "/acme/dev/", "a module's parameters may be refused, and an apply will stop, until"},
 	} {
 		for _, was := range []string{c.was, ""} { // "": the stack has no such parameter
 			s := checkBootstrap(t, nil)
@@ -1245,7 +1247,7 @@ func TestBootstrapCheckRolePath(t *testing.T) {
 			if code != 0 {
 				t.Errorf("%s %q: a plan failed (%d):\n%s", param, was, code, out)
 			}
-			mustContain(t, "plan", out, "::warning::"+msg+"an apply that creates or changes an IAM role will fail until")
+			mustContain(t, "plan", out, "::warning::"+msg+c.plan)
 			mustNotContain(t, "plan", out, "::error::")
 		}
 	}

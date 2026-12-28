@@ -78,6 +78,9 @@ type Environment struct {
 	RolePath, Boundary string
 	// ReadPolicy is the managed policy of what both roles may read, and never may (DD-34).
 	ReadPolicy string
+	// ParameterPath is the path of SSM parameters that is the environment's own. A
+	// definition may open what is under it to both roles.
+	ParameterPath string
 }
 
 // FillNames sets e's names from the naming table, where the naming run put them
@@ -86,7 +89,7 @@ func (e *Environment) FillNames(names naming.Table) error {
 	for _, f := range []struct {
 		input string
 		dst   *string
-	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}} {
+	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputParameterPath, &e.ParameterPath}} {
 		name, ok := names.Get(e.Name, Resource, f.input)
 		if !ok {
 			return fmt.Errorf("no %s name for rdk in environment %q", f.input, e.Name)
@@ -221,6 +224,9 @@ func check(spec Spec) (profile, error) {
 		if err := naming.CheckRolePath(e.RolePath); err != nil {
 			return profile{}, fmt.Errorf("bootstrap: environment %q: %w", e.Name, err)
 		}
+		if err := naming.CheckParameterPath(e.ParameterPath); err != nil {
+			return profile{}, fmt.Errorf("bootstrap: environment %q: the parameters' path: %w", e.Name, err)
+		}
 		if len(spec.Permissions.Grants) > 0 && len(e.Stack) > perm.MaxStackName {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has a stack name of %d characters, and with permissions it may have %d: CloudFormation would cut the policy's name, which the apply role is kept from changing by", e.Name, len(e.Stack), perm.MaxStackName)
 		}
@@ -256,6 +262,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"ApplyRoleName", e.ApplyRole},
 		{"BoundaryPolicyName", e.Boundary},
 		{"Environment", e.Name},
+		{"ParameterPath", e.ParameterPath},
 		{"PlanRoleName", e.PlanRole},
 		{"Project", spec.Project},
 		{"ReadPolicyName", e.ReadPolicy},

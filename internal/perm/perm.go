@@ -169,6 +169,9 @@ func (c *checker) statement(field string, n Node) (s Statement, ok bool) {
 	} else {
 		c.missing(field, "Resource", `for example Resource: "arn:aws:sqs:*:*:${prefix}-*"`)
 	}
+	if !c.rules.access {
+		c.ownParameters(field+".Resource", s)
+	}
 	if v, given := got["Condition"]; given {
 		s.Condition = c.condition(field+".Condition", v, untagged)
 	}

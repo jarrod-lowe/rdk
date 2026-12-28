@@ -12,6 +12,10 @@
     "ParameterValue": "dev"
   },
   {
+    "ParameterKey": "ParameterPath",
+    "ParameterValue": "/acme/dev/"
+  },
+  {
     "ParameterKey": "PlanRoleName",
     "ParameterValue": "acme-dev-rdk-plan"
   },

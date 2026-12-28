@@ -18,7 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath` or `BoundaryPolicyName`;
+or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or
+`ParameterPath`;
 a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
@@ -223,6 +224,7 @@ Roles stack `demo-prod-eu-rdk-bootstrap`
 | `ApplyRoleName` | `demo-prod-eu-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-eu-rdk-boundary` |
 | `Environment` | `prod-eu` |
+| `ParameterPath` | `/demo/prod-eu/` |
 | `PlanRoleName` | `demo-prod-eu-rdk-plan` |
 | `Project` | `demo` |
 | `ReadPolicyName` | `demo-prod-eu-rdk-read` |
@@ -245,6 +247,7 @@ Roles stack `demo-prod-us-rdk-bootstrap`
 | `ApplyRoleName` | `demo-prod-us-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-us-rdk-boundary` |
 | `Environment` | `prod-us` |
+| `ParameterPath` | `/demo/prod-us/` |
 | `PlanRoleName` | `demo-prod-us-rdk-plan` |
 | `Project` | `demo` |
 | `ReadPolicyName` | `demo-prod-us-rdk-read` |
@@ -340,7 +343,7 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **The path and the boundary.** `RolePath` and `BoundaryPolicyName` come from
+- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from
   rdk's naming policy, and Terraform uses the same ones: an apply with others
   stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
@@ -387,12 +390,14 @@ One roles stack for each environment:
   - apply role: `demo-prod-eu-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-eu-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-eu-rdk-read`
+  - path of its own SSM parameters: `/demo/prod-eu/`
 - `prod-us` (prod)
   - stack: `demo-prod-us-rdk-bootstrap`
   - plan role: `demo-prod-us-rdk-plan`
   - apply role: `demo-prod-us-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-us-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-us-rdk-read`
+  - path of its own SSM parameters: `/demo/prod-us/`
 
 ## What the roles can do
 

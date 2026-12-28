@@ -38,7 +38,7 @@ func TestCheckRolePath(t *testing.T) {
 	}
 }
 
-func TestRolePathsOverlap(t *testing.T) {
+func TestPathsOverlap(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		want bool
@@ -46,7 +46,7 @@ func TestRolePathsOverlap(t *testing.T) {
 		{"/a/b/", "/a/b/", true}, {"/a/", "/a/b/", true}, {"/a/b/", "/a/", true},
 		{"/a/b/", "/a/bc/", false}, {"/a/b/", "/a/c/", false},
 	} {
-		if got := RolePathsOverlap(c.a, c.b); got != c.want {
+		if got := PathsOverlap(c.a, c.b); got != c.want {
 			t.Errorf("%s and %s: %v, want %v", c.a, c.b, got, c.want)
 		}
 	}
@@ -69,7 +69,7 @@ func TestDefaultRolePathsNeverOverlap(t *testing.T) {
 				t.Error(err)
 			}
 			for q, who := range seen {
-				if RolePathsOverlap(p, q) {
+				if PathsOverlap(p, q) {
 					t.Errorf("%s/%s and %s: %s and %s overlap", project, env, who, p, q)
 				}
 			}
@@ -78,6 +78,49 @@ func TestDefaultRolePathsNeverOverlap(t *testing.T) {
 	}
 	for _, bad := range [][2]string{{"", "dev"}, {"acme", ""}, {"a/b", "dev"}, {"acme", "*"}} {
 		if p, err := n.RolePath(bad[0], Environment{Name: bad[1]}); err == nil {
+			t.Errorf("%v gives %q", bad, p)
+		}
+	}
+}
+
+func TestCheckParameterPath(t *testing.T) {
+	longest := "/" + strings.Repeat("a", MaxParameterPathLength-2) + "/"
+	for _, p := range []string{"/acme/dev/", "/a/", "/Teams/x.y_z-w/", longest, "/x/aws/", "/awsome/"} {
+		if err := CheckParameterPath(p); err != nil {
+			t.Errorf("%q refused: %v", p, err)
+		}
+	}
+	for p, why := range map[string]string{
+		"":                       "empty",
+		"/":                      "every parameter",
+		"acme/dev/":              "begin and end",
+		"/acme/dev":              "begin and end",
+		"//":                     "empty segment",
+		"/acme//dev/":            "empty segment",
+		"/acme/*/":               "only letters",
+		"/acme/de?/":             "only letters",
+		"/${aws:username}/":      "only letters",
+		"/a b/":                  "only letters",
+		"/a+b/":                  "only letters",
+		"/a\n/":                  "only letters",
+		"/aws/x/":                "AWS keeps",
+		"/AWS/x/":                "AWS keeps",
+		"/ssm/":                  "AWS keeps",
+		"/" + longest[1:] + "a/": "over the limit",
+	} {
+		if err := CheckParameterPath(p); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%q: %v, want %q", p, err, why)
+		}
+	}
+}
+
+func TestDefaultParameterPath(t *testing.T) {
+	n := Default{}.NewNamer()
+	if p, err := n.ParameterPath("acme", Environment{Name: "dev", Type: "x"}); err != nil || p != "/acme/dev/" {
+		t.Errorf("%q, %v", p, err)
+	}
+	for _, bad := range [][2]string{{"", "dev"}, {"acme", ""}, {"a/b", "dev"}, {"acme", "*"}, {"aws", "dev"}, {"ssm", "dev"}} {
+		if p, err := n.ParameterPath(bad[0], Environment{Name: bad[1]}); err == nil {
 			t.Errorf("%v gives %q", bad, p)
 		}
 	}

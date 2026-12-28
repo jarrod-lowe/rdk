@@ -56,7 +56,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("since the pipeline does not upgrade them: review this directory and deploy it\n")
 	w("again. An apply job also fails, before Terraform runs, when the roles are\n")
 	w("older than this repository needs (the stack's `RolesVersion` output is lower,\n")
-	w("or missing), or were deployed for another `RolePath` or `BoundaryPolicyName`;\n")
+	w("or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or\n")
+	w("`ParameterPath`;\n")
 	w("a plan warns that it will.\n\n")
 	w("`bootstrap.sh` is one way to do that, not the only one. Deploy the stacks\n")
 	w("whichever way suits you, so long as you end up with the same stacks:\n\n")
@@ -251,7 +252,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("- **The roles.** Named as the tables say, and tagged `rdk:project` with the\n")
 	w("  project name (`%s`) and `rdk:environment` with the environment's name: the\n", spec.Project)
 	w("  bucket's policy uses the tags to keep each environment to its own state.\n")
-	w("- **The path and the boundary.** `RolePath` and `BoundaryPolicyName` come from\n")
+	w("- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from\n")
 	w("  rdk's naming policy, and Terraform uses the same ones: an apply with others\n")
 	w("  stops before Terraform.\n")
 	w("- **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline\n")
@@ -289,7 +290,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  repository.\n\n")
 	w("One roles stack for each environment:\n\n")
 	for _, e := range acct.envs {
-		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy)
+		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n  - path of its own SSM parameters: `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy, e.ParameterPath)
 	}
 
 	w("\n## What the roles can do\n\n")

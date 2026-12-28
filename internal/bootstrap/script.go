@@ -44,7 +44,7 @@ func script(spec Spec, acct account) string {
 
 // roleNames is the JSON object the script holds a deployment's role parameters to:
 // {"<environment>":{"plan":"<name>","apply":"<name>","path":"<path>","boundary":"<name>",
-// "read":"<name>"}}, in the environments' order. Marshalling cannot fail, since it holds only strings.
+// "read":"<name>","parameters":"<path>"}}, in the environments' order. Marshalling cannot fail, since it holds only strings.
 func roleNames(acct account) string {
 	parts := make([]string, 0, len(acct.envs))
 	for _, e := range acct.envs {
@@ -55,7 +55,9 @@ func roleNames(acct account) string {
 			Path     string `json:"path"`
 			Boundary string `json:"boundary"`
 			Read     string `json:"read"`
-		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary, e.ReadPolicy})
+			// Parameters is a path, as Path is.
+			Parameters string `json:"parameters"`
+		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary, e.ReadPolicy, e.ParameterPath})
 		parts = append(parts, string(env)+":"+string(names))
 	}
 	return "{" + strings.Join(parts, ",") + "}"
@@ -198,7 +200,7 @@ read -r -d '' VALIDATE <<'JQ' || true
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["ApplyRoleName", "BoundaryPolicyName", "Environment", "PlanRoleName", "Project", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
+| ["ApplyRoleName", "BoundaryPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -220,6 +222,7 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($roles[$e].path) as $path
       | ($roles[$e].boundary) as $boundary
       | ($roles[$e].read) as $read
+      | ($roles[$e].parameters) as $parameters
       | (select(($x | type) != "object") | "has no environment " + $e),
         (select($x.account_name != $a) | "has the environment " + $e + " in another account name"),
         (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
@@ -237,6 +240,7 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.RolePath != $path) | "has RolePath for the environment " + $e + " that is not " + $path),
         (select($x.stack_parameters.BoundaryPolicyName != $boundary) | "has BoundaryPolicyName for the environment " + $e + " that is not " + $boundary),
         (select($x.stack_parameters.ReadPolicyName != $read) | "has ReadPolicyName for the environment " + $e + " that is not " + $read),
+        (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
         (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
           | (select($x.plan_role_arn != ($arn + $plan)) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $plan),
             (select($x.apply_role_arn != ($arn + $apply)) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $apply))),
@@ -968,8 +972,9 @@ approve_permissions() {
     fi
     same=yes
   fi
-  values=$(jq -ce --arg e "$2" --arg r "$1" --arg n "$ACCOUNT" --arg p "$PROJECT" --arg s "$3" -n '
+  values=$(jq -ce --arg e "$2" --arg r "$1" --arg n "$ACCOUNT" --arg p "$PROJECT" --arg s "$3" --argjson roles "$ROLE_NAMES" -n '
     {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $n, region: $r, stack: $s,
+     parameter_path: $roles[$e].parameters,
      partition: ($r | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)}') ||
     die "cannot fill in the permissions"
   terminal_width

@@ -18,7 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath` or `BoundaryPolicyName`;
+or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or
+`ParameterPath`;
 a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
@@ -223,6 +224,7 @@ Roles stack `acme-dev-rdk-bootstrap`
 | `ApplyRoleName` | `acme-dev-rdk-apply` |
 | `BoundaryPolicyName` | `acme-dev-rdk-boundary` |
 | `Environment` | `dev` |
+| `ParameterPath` | `/acme/dev/` |
 | `PlanRoleName` | `acme-dev-rdk-plan` |
 | `Project` | `acme` |
 | `ReadPolicyName` | `acme-dev-rdk-read` |
@@ -245,6 +247,7 @@ Roles stack `acme-stage-rdk-bootstrap`
 | `ApplyRoleName` | `acme-stage-rdk-apply` |
 | `BoundaryPolicyName` | `acme-stage-rdk-boundary` |
 | `Environment` | `stage` |
+| `ParameterPath` | `/acme/stage/` |
 | `PlanRoleName` | `acme-stage-rdk-plan` |
 | `Project` | `acme` |
 | `ReadPolicyName` | `acme-stage-rdk-read` |
@@ -340,7 +343,7 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`acme`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **The path and the boundary.** `RolePath` and `BoundaryPolicyName` come from
+- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from
   rdk's naming policy, and Terraform uses the same ones: an apply with others
   stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
@@ -387,12 +390,14 @@ One roles stack for each environment:
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary (a managed policy): `acme-dev-rdk-boundary`
   - what both roles may read (a managed policy): `acme-dev-rdk-read`
+  - path of its own SSM parameters: `/acme/dev/`
 - `stage` (stage)
   - stack: `acme-stage-rdk-bootstrap`
   - plan role: `acme-stage-rdk-plan`
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary (a managed policy): `acme-stage-rdk-boundary`
   - what both roles may read (a managed policy): `acme-stage-rdk-read`
+  - path of its own SSM parameters: `/acme/stage/`
 
 ## What the roles can do
 

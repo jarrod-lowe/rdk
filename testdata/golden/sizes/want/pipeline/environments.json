@@ -7,12 +7,13 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104",
+      "roles_template_sha256": "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8",
       "roles_version": 4,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
       "role_path": "/rdk/demo/dev/",
-      "role_boundary": "demo-dev-rdk-boundary"
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/"
     },
     {
       "name": "prod-eu",
@@ -20,12 +21,13 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod-eu/terraform.tfstate",
       "stack": "demo-prod-eu-rdk-bootstrap",
-      "roles_template_sha256": "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104",
+      "roles_template_sha256": "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8",
       "roles_version": 4,
       "plan_role": "demo-prod-eu-rdk-plan",
       "apply_role": "demo-prod-eu-rdk-apply",
       "role_path": "/rdk/demo/prod-eu/",
-      "role_boundary": "demo-prod-eu-rdk-boundary"
+      "role_boundary": "demo-prod-eu-rdk-boundary",
+      "parameter_path": "/demo/prod-eu/"
     },
     {
       "name": "prod-us",
@@ -33,12 +35,13 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod-us/terraform.tfstate",
       "stack": "demo-prod-us-rdk-bootstrap",
-      "roles_template_sha256": "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104",
+      "roles_template_sha256": "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8",
       "roles_version": 4,
       "plan_role": "demo-prod-us-rdk-plan",
       "apply_role": "demo-prod-us-rdk-apply",
       "role_path": "/rdk/demo/prod-us/",
-      "role_boundary": "demo-prod-us-rdk-boundary"
+      "role_boundary": "demo-prod-us-rdk-boundary",
+      "parameter_path": "/demo/prod-us/"
     }
   ],
   "all": [

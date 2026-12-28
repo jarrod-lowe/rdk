@@ -26,6 +26,8 @@ const (
 	InputStack     = "stack_name"
 	// InputRolePath is the policy's answer to RolePath, not a Need.
 	InputRolePath = "role_path"
+	// InputParameterPath is its answer to ParameterPath.
+	InputParameterPath = "parameter_path"
 )
 
 // The tags that say which project and environment a resource belongs to. The

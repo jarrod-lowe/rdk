@@ -1,0 +1,84 @@
+{
+  "grants": [
+    {
+      "id": "Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a",
+      "was": "Ssm0fc7525741b634ee60c619502d6c13975c2eba4b54c52defb94553b4994c6e9c",
+      "label": "Ssm86799158",
+      "group": "REACHES, OR MAY REACH, PAST THIS PROJECT",
+      "lines": [
+        "ssm:AddTagsToResource, ssm:DeleteParameter, ssm:GetParameter, ssm:PutParameter, ssm:RemoveTagsFromResource   (NOT tried by rdk)",
+        "on arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*",
+        "may reach past this project: rdk has not tried whether the tags hold this",
+        "for settings"
+      ]
+    }
+  ],
+  "about": {
+    "REACHES, OR MAY REACH, PAST THIS PROJECT": "Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project: anyone who can merge here may be able to use it on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
+  },
+  "added": [
+    "KeepPermissions: The apply role may read this policy and never change it.",
+    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
+    "ReadServices: Both roles, and so any branch, may read the settings of everything in ssm. What has another project's or environment's tags is refused, where the service shows them to IAM.",
+    "NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. No other parameter can be read, and no encrypted one."
+  ],
+  "policy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "Ssm86799158",
+        "Effect": "Allow",
+        "Action": [
+          "ssm:AddTagsToResource",
+          "ssm:DeleteParameter",
+          "ssm:GetParameter",
+          "ssm:PutParameter",
+          "ssm:RemoveTagsFromResource"
+        ],
+        "Resource": "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      },
+      {
+        "Sid": "KeepPermissions",
+        "Effect": "Deny",
+        "NotAction": [
+          "iam:Get*",
+          "iam:List*"
+        ],
+        "Resource": "arn:${partition}:iam::${account}:policy/${stack}-Permissions-*"
+      }
+    ]
+  },
+  "reads": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadServices",
+        "Effect": "Allow",
+        "Action": [
+          "ssm:Describe*",
+          "ssm:Get*",
+          "ssm:List*"
+        ],
+        "Resource": "*",
+        "Condition": {
+          "StringEqualsIfExists": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      },
+      {
+        "Sid": "NeverReadParameters",
+        "Effect": "Deny",
+        "Action": "ssm:GetParameter",
+        "NotResource": "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"
+      }
+    ]
+  }
+}

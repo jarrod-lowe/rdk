@@ -23,6 +23,10 @@ func (teamNamer) RolePath(project string, env naming.Environment) (string, error
 	return "/Teams/blue/" + env.Type + "." + env.Name + "/" + project + "/", nil
 }
 
+func (teamNamer) ParameterPath(project string, env naming.Environment) (string, error) {
+	return "/Teams/values/" + env.Name + "/" + project + "/", nil
+}
+
 func (n teamNamer) Name(req naming.NameRequest) (string, error) {
 	if req.Data.Resource == bootstrap.Resource && req.Data.Qualifier == "boundary" {
 		return "limits-of-" + req.Data.Environment.Name, nil
@@ -46,13 +50,13 @@ func TestThePolicysRolePathReachesEverything(t *testing.T) {
 	}
 	const dev, prod = "/Teams/blue/dev.dev/demo/", "/Teams/blue/prod.prod/demo/"
 	for file, want := range map[string][]string{
-		"rdk-managed/terraform/environments/dev.tfvars.json":    {`"path": "` + dev + `"`, `"boundary": "limits-of-dev"`},
+		"rdk-managed/terraform/environments/dev.tfvars.json":    {`"path": "` + dev + `"`, `"parameter_path": "/Teams/values/dev/demo/"`, `"boundary": "limits-of-dev"`},
 		"rdk-managed/terraform/environments/prod.tfvars.json":   {`"path": "` + prod + `"`, `"boundary": "limits-of-prod"`},
-		"rdk-managed/deployments/github.com/acme-org/demo.json": {`"RolePath": "` + dev + `"`, `"RolePath": "` + prod + `"`, `"BoundaryPolicyName": "limits-of-dev"`, `"ReadPolicyName": "reads-of-dev"`},
-		"rdk-managed/pipeline/environments.json":                {`"role_path": "` + dev + `"`, `"role_path": "` + prod + `"`, `"role_boundary": "limits-of-prod"`},
-		"rdk-managed/bootstrap/workloads-dev/bootstrap.sh":      {`"path":"` + dev + `"`, `"boundary":"limits-of-dev"`, `"read":"reads-of-dev"`},
-		"rdk-managed/bootstrap/workloads-dev/README.md":         {"`" + dev + "`", "`limits-of-dev`", "`reads-of-dev`"},
-		"rdk-managed/README.md":                                 {"`" + dev + "`", "`" + prod + "`"},
+		"rdk-managed/deployments/github.com/acme-org/demo.json": {`"RolePath": "` + dev + `"`, `"RolePath": "` + prod + `"`, `"BoundaryPolicyName": "limits-of-dev"`, `"ReadPolicyName": "reads-of-dev"`, `"ParameterPath": "/Teams/values/dev/demo/"`},
+		"rdk-managed/pipeline/environments.json":                {`"role_path": "` + dev + `"`, `"role_path": "` + prod + `"`, `"role_boundary": "limits-of-prod"`, `"parameter_path": "/Teams/values/prod/demo/"`},
+		"rdk-managed/bootstrap/workloads-dev/bootstrap.sh":      {`"path":"` + dev + `"`, `"boundary":"limits-of-dev"`, `"read":"reads-of-dev"`, `"parameters":"/Teams/values/dev/demo/"`},
+		"rdk-managed/bootstrap/workloads-dev/README.md":         {"`" + dev + "`", "`limits-of-dev`", "`reads-of-dev`", "`/Teams/values/dev/demo/`"},
+		"rdk-managed/README.md":                                 {"`" + dev + "`", "`" + prod + "`", "`/Teams/values/dev/demo/`"},
 	} {
 		b, ok := m.Files()[file]
 		if !ok {
@@ -129,5 +133,48 @@ func TestTheRolePathCannotDependOnTheDeployment(t *testing.T) {
 	}})
 	if len(ds) != 0 {
 		t.Errorf("diagnostics = %+v", ds)
+	}
+}
+
+// The denial of reading parameters is built on this path, so it is checked as the
+// roles' is.
+func TestABadParameterPathIsRefused(t *testing.T) {
+	defs := defsOf(t, map[string]string{
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"), "rdk/prod.yaml": envYAML("prod", "prod", "workloads-prod"),
+	})
+	path := func(f func(project, env string) string) func(string, naming.Environment) (string, error) {
+		return func(p string, e naming.Environment) (string, error) {
+			if e.Account != "" || e.Region != "" || e.Type == "" {
+				t.Errorf("the policy was given %+v", e)
+			}
+			return f(p, e.Name), nil
+		}
+	}
+	for name, c := range map[string]struct {
+		path func(string, naming.Environment) (string, error)
+		code string
+		want string
+	}{
+		"malformed":                    {path(func(p, e string) string { return p + "/" + e }), diag.CodeInternal, "begin and end"},
+		"every parameter":              {path(func(p, e string) string { return "/" }), diag.CodeInternal, "every parameter in the account"},
+		"a wildcard":                   {path(func(p, e string) string { return "/" + p + "/" + e + "*/" }), diag.CodeInternal, "only letters"},
+		"AWS's":                        {path(func(p, e string) string { return "/aws/" + p + "/" + e + "/" }), diag.CodeInternal, "AWS keeps"},
+		"one for two environments":     {path(func(p, e string) string { return "/x/" + p + "/" }), diag.CodeInternal, "one holds the other"},
+		"one environment's in another": {path(func(p, e string) string { return "/x/" + p + "/" + strings.TrimPrefix(e+"/", "dev/") }), diag.CodeInternal, "one holds the other"},
+		"the same for every project":   {path(func(p, e string) string { return "/x/" + e + "/" }), diag.CodeInternal, "another project overlap"},
+		"none":                         {func(string, naming.Environment) (string, error) { return "", errors.New("no way") }, diag.CodeNameNotPossible, "no way"},
+	} {
+		_, ds := NameTable(defs, fakePolicy{name: constName("x"), parameters: c.path})
+		if len(ds) == 0 || !slices.ContainsFunc(ds, func(d diag.Diagnostic) bool { return strings.Contains(d.Summary, c.want) }) {
+			t.Errorf("%s: no diagnostic says %q: %+v", name, c.want, ds)
+		}
+		for _, d := range ds {
+			if d.Code != c.code || d.File != "config.yaml" || !strings.Contains(d.Summary, "SSM parameters") {
+				t.Errorf("%s: %+v", name, d)
+			}
+		}
+	}
+	if _, ds := NameTable(defs, fakePolicy{name: constName("x"), parameters: path(func(p, e string) string { return "/" + e + "/" + p + "/" })}); len(ds) > 0 {
+		t.Errorf("a good one is refused: %+v", ds)
 	}
 }

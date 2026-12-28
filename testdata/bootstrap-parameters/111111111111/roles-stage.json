@@ -12,6 +12,10 @@
     "ParameterValue": "stage"
   },
   {
+    "ParameterKey": "ParameterPath",
+    "ParameterValue": "/acme/stage/"
+  },
+  {
     "ParameterKey": "PlanRoleName",
     "ParameterValue": "acme-stage-rdk-plan"
   },

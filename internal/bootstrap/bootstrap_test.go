@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io/fs"
 	"maps"
 	"os"
@@ -31,9 +32,9 @@ func sample() Spec {
 		StatePrefix: "rdk-terraform-state",
 		Profile:     "standard",
 		Environments: []Environment{
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap", RolePath: "/rdk/acme/stage/", Boundary: "acme-stage-rdk-boundary", ReadPolicy: "acme-stage-rdk-read"},
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "dev", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary", ReadPolicy: "acme-dev-rdk-read"},
-			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "prod", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap", RolePath: "/rdk/acme/prod/", Boundary: "acme-prod-rdk-boundary", ReadPolicy: "acme-prod-rdk-read"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap", RolePath: "/rdk/acme/stage/", Boundary: "acme-stage-rdk-boundary", ReadPolicy: "acme-stage-rdk-read", ParameterPath: "/acme/stage/"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "dev", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary", ReadPolicy: "acme-dev-rdk-read", ParameterPath: "/acme/dev/"},
+			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "prod", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap", RolePath: "/rdk/acme/prod/", Boundary: "acme-prod-rdk-boundary", ReadPolicy: "acme-prod-rdk-read", ParameterPath: "/acme/prod/"},
 		},
 	}
 }
@@ -175,6 +176,8 @@ func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 		"every role":      func(s *Spec) { s.Environments[0].RolePath = "/" },
 		"no boundary":     func(s *Spec) { s.Environments[0].Boundary = "" },
 		"no read policy":  func(s *Spec) { s.Environments[0].ReadPolicy = "" },
+		"no parameters":   func(s *Spec) { s.Environments[0].ParameterPath = "" },
+		"all parameters":  func(s *Spec) { s.Environments[0].ParameterPath = "/" },
 		"no stack name":   func(s *Spec) { s.Environments[0].Stack = "" },
 		"no project":      func(s *Spec) { s.Project = "" },
 		"no account name": func(s *Spec) { s.Environments[0].AccountName = "" },
@@ -540,7 +543,7 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 		"Environment": "prod", "Project": "acme",
 		"StateBucket":  "rdk-terraform-state-222222222222-us-east-1-an",
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
-		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read",
+		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read", "ParameterPath": "/acme/prod/",
 	}
 	if len(roles) != len(want) {
 		t.Errorf("roles parameters = %v", roles)
@@ -765,6 +768,27 @@ func TestCfnLint(t *testing.T) {
 		out, err := exec.Command(lint, filepath.Join(dir, tmpl), "--include-checks", "I").CombinedOutput()
 		if err != nil {
 			t.Errorf("cfn-lint %s: %v\n%s", tmpl, err, out)
+		}
+	}
+	// The read policy leaves out the check of its actions' names. So they are checked
+	// here, but for the ones that cfn-lint is known to lack.
+	const ignored = "            - W3037\n"
+	text := string(rolesTemplate)
+	if strings.Count(text, ignored) != 1 {
+		t.Fatal("the read policy's exception is not there once")
+	}
+	bare := filepath.Join(t.TempDir(), "roles.yaml")
+	if err := os.WriteFile(bare, []byte(strings.Replace(text, ignored, "            - W0000\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command(lint, bare, "--format", "json").Output()
+	var findings []struct{ Message string }
+	if err := json.Unmarshal(out, &findings); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	for _, f := range findings {
+		if !strings.HasPrefix(f.Message, "'getlogobject' is not one of") {
+			t.Errorf("cfn-lint: %.200s", f.Message)
 		}
 	}
 }

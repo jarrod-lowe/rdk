@@ -70,7 +70,8 @@
   },
   "added": [
     "KeepPermissions: The apply role may read this policy and never change it.",
-    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda."
+    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
+    "ReadServices: Both roles, and so any branch, may read the settings of everything in sqs. What has another project's or environment's tags is refused, where the service shows them to IAM."
   ],
   "policy": {
     "Version": "2012-10-17",
@@ -124,6 +125,27 @@
         "Resource": "*",
         "Condition": {
           "StringEquals": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      }
+    ]
+  },
+  "reads": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadServices",
+        "Effect": "Allow",
+        "Action": [
+          "sqs:Describe*",
+          "sqs:Get*",
+          "sqs:List*"
+        ],
+        "Resource": "*",
+        "Condition": {
+          "StringEqualsIfExists": {
             "aws:ResourceTag/rdk:project": "${project}",
             "aws:ResourceTag/rdk:environment": "${environment}"
           }

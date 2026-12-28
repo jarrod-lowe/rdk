@@ -149,6 +149,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `acme-dev-rdk-read`
   - bootstrap stack: `acme-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/dev/`
+  - path of its SSM parameters: `/acme/dev/`
 - prod
   - plan role: `acme-prod-rdk-plan`
   - apply role: `acme-prod-rdk-apply`
@@ -156,6 +157,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `acme-prod-rdk-read`
   - bootstrap stack: `acme-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/prod/`
+  - path of its SSM parameters: `/acme/prod/`
 - stage
   - plan role: `acme-stage-rdk-plan`
   - apply role: `acme-stage-rdk-apply`
@@ -163,6 +165,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `acme-stage-rdk-read`
   - bootstrap stack: `acme-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/stage/`
+  - path of its SSM parameters: `/acme/stage/`
 
 ## Bootstrap
 

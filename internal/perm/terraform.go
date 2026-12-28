@@ -76,6 +76,8 @@ func hclText(s, module, project string) string {
 			b.WriteString("${var.deployment.region}")
 		case token == phPartition:
 			b.WriteString("${data.aws_partition.current.partition}")
+		case token == phParameterPath:
+			b.WriteString("${var.roles.parameter_path}")
 		default:
 			b.WriteString("$" + hclEscapes.Replace(token))
 		}

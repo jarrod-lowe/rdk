@@ -354,3 +354,24 @@ func TestApprovalShowsHostileText(t *testing.T) {
 		t.Errorf("the template has %v", got)
 	}
 }
+
+// The person who approves a path of parameters sees it as it is in the environment, and
+// is asked again only when it changes.
+func TestTheApprovalOfAPathOfParameters(t *testing.T) {
+	t.Parallel()
+	policy := policyOf(t, parameterGrant)
+	r := runWith(t, options{permissions: policy, args: []string{"--allow-new"}})
+	flat := strings.Join(strings.Fields(strings.ReplaceAll(r.stdout, foldMark, "")), " ")
+	for _, want := range []string{
+		"on arn:aws:ssm:ap-southeast-2:111111111111:parameter/acme/dev/settings/*",
+		"ReadServices: Both roles, and so any branch, may read the settings of everything in ssm.",
+		"Any branch can read the plain (not encrypted) parameters in /acme/dev/settings/*.",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("no %q in:\n%s", want, r.stdout)
+		}
+	}
+	if r.code != 0 || strings.Contains(r.stdout, "${") {
+		t.Errorf("exit %d:\n%s", r.code, r.stdout+r.stderr)
+	}
+}

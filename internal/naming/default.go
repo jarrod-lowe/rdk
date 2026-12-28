@@ -95,6 +95,18 @@ func (n *defaultNamer) RolePath(project string, env Environment) (string, error)
 	return "/rdk/" + project + "/" + env.Name + "/", nil
 }
 
+// ParameterPath is /<project>/<env>/, the same as the default log groups have.
+func (n *defaultNamer) ParameterPath(project string, env Environment) (string, error) {
+	if err := checkPart("project", project); err != nil {
+		return "", err
+	}
+	if err := checkPart("environment name", env.Name); err != nil {
+		return "", err
+	}
+	p := "/" + project + "/" + env.Name + "/"
+	return p, CheckParameterPath(p) // a project may not be called aws or ssm
+}
+
 // checkPart rejects a part that is empty or outside the Flat grammar, naming
 // it. Checking parts, not just the joined name, stops a "/" in one part from
 // passing as a path separator.

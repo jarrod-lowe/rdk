@@ -11,6 +11,9 @@
 #   add a provider block, which would lose them.
 # - Give every IAM role path = var.rdk.role_path and
 #   permissions_boundary = var.rdk.permissions_boundary_arn.
+# - Name every SSM parameter var.rdk.parameter_path and what follows, as in
+#   "${var.rdk.parameter_path}settings/limit". Terraform can read back only plain
+#   ones, in a path that a statement with ssm:GetParameter names.
 # - It may create functions, log groups, buckets and roles for functions. Ask for
 #   other services under permissions in rdk/nightly.yaml.
 # - A role made here may itself use only logs, traces and buckets. Ask for more, for

@@ -339,13 +339,25 @@ never_allowed() {
 # for any other error. rdk's own modules need only what the roles always allow.
 # left_advice has what to do for a module that the Terraform no longer calls.
 refusal_advice() {
-  local action definition
+  local action definition lower
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
   definition=$(definition_of "$2")
   [ -n "$definition" ] && ! is_gone "$2" && [ -d "$repo_root/terraform/$definition" ] || return 0
-  if [ "$terraform_command" = plan ]; then
-    printf ' -- The plan role may not do %s, and permissions in a definition are for the apply role only: this cannot be allowed yet.' "$action"
+  lower=$(printf '%s' "$action" | tr '[:upper:]' '[:lower:]')
+  if [ "$lower" = ssm:getparameter ]; then
+    # shellcheck disable=SC2016 # the ${...} are rdk's names, in a definition
+    printf ' -- Terraform reads the value of a parameter back, in a plan too, and rdk refuses both deploy roles that for all but the paths that permissions name. Give it a name that begins with var.rdk.parameter_path, and add this to permissions in the definition %s: {Effect: Allow, Action: "ssm:GetParameter", Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}<the rest of its name>"}. Then have the roles deployed again with bootstrap.sh. Any branch can then read the plain values there. An encrypted one (SecureString) can never be read.' "$definition"
+  elif [ "$lower" = kms:decrypt ]; then
+    printf ' -- rdk denies both deploy roles decrypting anything but the settings of a function, whatever permissions say, so Terraform here cannot have or read an encrypted parameter (SecureString), or anything else that is encrypted with a key of its own. Make it in another way, and let the function read it.'
+  elif [ "$terraform_command" = plan ]; then
+    if [[ $1 == *"explicit deny"* ]]; then
+      printf ' -- rdk denies both deploy roles %s, whatever permissions say, as any branch could use it to read what is stored in the account. Take what needs it out of the module.' "$action"
+    elif never_allowed "$action"; then
+      printf ' -- rdk never gives the deploy roles %s for a definition, so do not add it to permissions: rdk apply would refuse it. The roles read only this project'"'"'s own. If this is a data source, such as one for a policy of AWS'"'"'s, write its ARN out in place of it.' "$action"
+    else
+      printf ' -- The plan role may not do %s here. Both deploy roles may read the settings of each service that permissions name. So if the module needs it, add what it needs of the service to permissions in the definition %s, for example %s. Then have the roles deployed again with bootstrap.sh, from this branch. If the service is there already, this may have the tags of another project or environment, or, in iam, lambda, logs and s3, be nothing that a statement names.' "$action" "$definition" "$(example_statement "$action" "$1")"
+    fi
   elif [[ $1 == *"explicit deny"* ]]; then
     case $1 in
       *"to perform: "[Ll]ambda:[CcUu]*[Ee]vent[Ss]ource[Mm]apping*) printf ' -- An event source mapping may call only a function of this environment: one that rdk makes, by a ref to its function_arn, or one of the module'"'"'s own with a name that begins with var.rdk.name. One that calls another function already can be deleted, and not changed.' ;;
@@ -539,7 +551,7 @@ require_definition() {
   bad=$(jq -r --arg e "$1" '
     [.environments[] | select(.name == $e)][0] as $x
     | if [$x | .. | strings | select(test("[\u0000-\u001f\u007f]"))] | length > 0 then "control"
-      elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256, $x.plan_role, $x.apply_role, $x.role_path, $x.role_boundary] | all(type == "string")) | not then "type"
+      elif ([$x.type, $x.account_name, $x.state_key, $x.stack, $x.roles_template_sha256, $x.plan_role, $x.apply_role, $x.role_path, $x.role_boundary, $x.parameter_path] | all(type == "string")) | not then "type"
       elif ($x.roles_version | type == "number" and (tostring | test("^[1-9][0-9]{0,8}\\z"))) | not then "type"
       else "" end' "$environments_json")
   case $bad in
@@ -575,20 +587,21 @@ deployment_shape_bad() {
 # nothing when all are: plan_role and apply_role in environments.json, which the
 # naming policy chose, as the roles stack's parameters and as ARNs in the
 # environment's own account and partition (the generator's RoleARN); and
-# role_path and role_boundary, as the stack's parameters, which are the limits of
-# what the apply role may create. The
+# role_path, role_boundary and parameter_path, as the stack's parameters, which are
+# the limits of what the apply role may create and both may read. The
 # deployment is data from a pull request, and these roles are what the jobs
 # assume. The shape of every value was checked first, by require_definition and
 # deployment_shape_bad. A deployment whose
 # stack_parameters lack one of them is left to check-bootstrap.sh, which compares
 # them with the deployed stack's exactly.
 deployment_roles_bad() {
-  local plan apply path boundary
+  local plan apply path boundary parameters
   plan=$(env_get "$1" plan_role) || return 1
   apply=$(env_get "$1" apply_role) || return 1
   path=$(env_get "$1" role_path) || return 1
   boundary=$(env_get "$1" role_boundary) || return 1
-  jq -r --arg e "$1" --arg plan "$plan" --arg apply "$apply" --arg path "$path" --arg boundary "$boundary" '
+  parameters=$(env_get "$1" parameter_path) || return 1
+  jq -r --arg e "$1" --arg plan "$plan" --arg apply "$apply" --arg path "$path" --arg boundary "$boundary" --arg parameters "$parameters" '
     .environments[$e] as $x
     | ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) as $part
     | ("arn:" + $part + ":iam::" + $x.account + ":role/") as $arn
@@ -596,6 +609,7 @@ deployment_roles_bad() {
       elif ($x.stack_parameters | type == "object" and has("ApplyRoleName")) and $x.stack_parameters.ApplyRoleName != $apply then "ApplyRoleName"
       elif ($x.stack_parameters | type == "object" and has("RolePath")) and $x.stack_parameters.RolePath != $path then "RolePath"
       elif ($x.stack_parameters | type == "object" and has("BoundaryPolicyName")) and $x.stack_parameters.BoundaryPolicyName != $boundary then "BoundaryPolicyName"
+      elif ($x.stack_parameters | type == "object" and has("ParameterPath")) and $x.stack_parameters.ParameterPath != $parameters then "ParameterPath"
       elif $x.plan_role_arn != ($arn + $plan) then "plan_role_arn"
       elif $x.apply_role_arn != ($arn + $apply) then "apply_role_arn"
       else "" end' "$deployment_json"

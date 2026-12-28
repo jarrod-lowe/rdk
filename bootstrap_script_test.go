@@ -20,7 +20,7 @@ import (
 // the deployment's JSON, which internal/deployment generates) must be, byte for
 // byte, what the parameter files that used to be generated held for the same
 // definitions and deployment: testdata/bootstrap-parameters has those files.
-// (RolePath and BoundaryPolicyName, DD-22, and ReadPolicyName, DD-34, were added to them
+// (RolePath and BoundaryPolicyName, DD-22, and ReadPolicyName and ParameterPath, DD-34, were added to them
 // by hand since.)
 // This is the one test that joins the real generator to the real script.
 func TestBootstrapScriptDeploysWithTheParametersItAlwaysDid(t *testing.T) {

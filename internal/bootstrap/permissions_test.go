@@ -96,6 +96,14 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	if _, there := was["Outputs"].(map[string]any)["BaseSha256"]; there {
 		t.Error("a template without permissions changed")
 	}
+	// What both roles read has the statements that the permissions add, after its own.
+	reads := at(t, now, "Resources.ReadPolicy.Properties.PolicyDocument").(map[string]any)
+	plain := at(t, was, "Resources.ReadPolicy.Properties.PolicyDocument.Statement").([]any)
+	if list := reads["Statement"].([]any); len(list) != len(plain)+1 || list[len(plain)].(map[string]any)["Sid"] != "ReadServices" {
+		t.Errorf("the read policy has %d statements, and %d without permissions", len(list), len(plain))
+	} else {
+		reads["Statement"] = list[:len(plain)]
+	}
 	delete(out, "BaseSha256")
 	delete(out, "Permissions1")
 	out["TemplateSha256"] = was["Outputs"].(map[string]any)["TemplateSha256"]
@@ -123,7 +131,7 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 func TestTheTemplatesPolicyIsTheDocument(t *testing.T) {
 	t.Parallel()
 	policy := policyOf(t, queueGrant, scheduleGrant, apiGrant, openGrant, topicGrant,
-		"  - Effect: Allow\n    Action: [\"ssm:*\"]\n    Resource: \"arn:${partition}:ssm:*:*:parameter/${project}/${environment}/*\"\n    Condition: { StringEquals: { \"aws:RequestTag/a\": [\"${aws:PrincipalTag/x}\", \"it's \\\"q\\\" # ${prefix}\"] } }\n")
+		"  - Effect: Allow\n    Action: [\"ssm:*\"]\n    Resource: \"arn:${partition}:ssm:${region}:${account}:parameter${parameter_path}*\"\n    Condition: { StringEquals: { \"aws:RequestTag/a\": [\"${aws:PrincipalTag/x}\", \"it's \\\"q\\\" # ${prefix}\"] } }\n")
 	text, err := RolesTemplate(policy)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +140,7 @@ func TestTheTemplatesPolicyIsTheDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filled := strings.NewReplacer("${Project}", "acme", "${Environment}", "dev", "${AWS::AccountId}", "111111111111", "${AWS::Region}", "us-east-1", "${AWS::Partition}", "aws", "${AWS::StackName}", "acme-dev-rdk-bootstrap", "${!", "${").Replace(string(b))
+	filled := strings.NewReplacer("${Project}", "acme", "${Environment}", "dev", "${AWS::AccountId}", "111111111111", "${AWS::Region}", "us-east-1", "${AWS::Partition}", "aws", "${AWS::StackName}", "acme-dev-rdk-bootstrap", "${ParameterPath}", "/acme/dev/", "${!", "${").Replace(string(b))
 	want, err := perm.Document(policy.Statements(), inDev.Fill)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +156,7 @@ func TestTheTemplatesPolicyIsTheDocument(t *testing.T) {
 	}
 }
 
-var inDev = perm.Values{Project: "acme", Environment: "dev", Account: "111111111111", Region: "us-east-1", Partition: "aws", Stack: "acme-dev-rdk-bootstrap"}
+var inDev = perm.Values{Project: "acme", Environment: "dev", Account: "111111111111", Region: "us-east-1", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/"}
 
 // What the apply role may do with permissions, by the same model as its own
 // policies: the statements reach only this project's things, and what rdk adds
@@ -161,7 +169,7 @@ func TestWhatPermissionsAllow(t *testing.T) {
 	none := keys{}
 	taggedStage := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:RequestTag/rdk:project": {"acme"}}
 	const sqs, rule, api = "arn:aws:sqs:us-east-1:111111111111:", "arn:aws:events:us-east-1:111111111111:rule/", "arn:aws:apigateway:us-east-1::"
-	const wideSSM = "  - {Effect: Allow, Action: \"ssm:*\", Resource: \"*\"}\n"
+	const wideSSM = "  - {Effect: Allow, Action: \"ssm:P*\", Resource: \"*\"}\n"
 	for _, c := range []struct {
 		statements string
 		cases      []policyCase
@@ -222,7 +230,7 @@ func TestWhatPermissionsAllow(t *testing.T) {
 func TestTheApprovalsText(t *testing.T) {
 	t.Parallel()
 	doc, err := permissionsJSON(policyOf(t, queueGrant, apiGrant, openGrant, topicGrant, "  - {Effect: Allow, Action: \"kms:*\", Resource: \"*\"}\n",
-		"  - {Effect: Allow, Action: [\"ssm:*\"], Resource: \"arn:aws:ssm:*:*:parameter/${prefix}-*\"}\n",
+		"  - {Effect: Allow, Action: [\"ssm:Put*\"], Resource: \"arn:aws:ssm:*:*:parameter/${prefix}-*\"}\n",
 		"  - {Effect: Allow, Action: \"ecs:RunTask\", Resource: \"arn:aws:ecs:${region}:${account}:task-definition/${prefix}-*\"}\n",
 		"  - {Effect: Allow, Action: \"cloudwatch:PutMetricAlarm\", Resource: \"arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*\", without_tags: New ones have no tags}\n"))
 	if err != nil {
@@ -299,7 +307,7 @@ func TestCfnLintWithPermissions(t *testing.T) {
 	if err != nil {
 		t.Skip("cfn-lint is not installed")
 	}
-	text, err := RolesTemplate(policyOf(t, queueGrant, scheduleGrant, apiGrant, topicGrant))
+	text, err := RolesTemplate(policyOf(t, queueGrant, scheduleGrant, apiGrant, topicGrant, parameterGrant, layerGrant))
 	if err != nil {
 		t.Fatal(err)
 	}

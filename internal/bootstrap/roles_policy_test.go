@@ -129,7 +129,7 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, stack string }
+type fill struct{ project, env, path, boundary, read, stack, parameters string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -139,7 +139,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "bootstrap"}
+	return fill{project, env, p, own + "boundary", own + "read", own + "bootstrap", "/" + project + "/" + env + "/"}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -154,7 +154,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	text := strings.NewReplacer(
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
-		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${AWS::StackName}", f.stack,
+		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
 	).Replace(string(b))
@@ -742,7 +742,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("s", 128)}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("s", 128), "/" + strings.Repeat("a", naming.MaxParameterPathLength-2) + "/"}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -782,7 +782,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 4, "c8b33cce390b476340d51938f5ee385e41e8582896abf7062ced53df865c8104"
+	const version, hash = 4, "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1021,6 +1021,12 @@ func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 // for its characters, and none that rdk accepts is refused by CloudFormation.
 func TestThePathPatternMatchesTheCheck(t *testing.T) {
 	t.Parallel()
+	own := regexp.MustCompile(at(t, rolesDoc(t), "Parameters.ParameterPath.AllowedPattern").(string))
+	for _, p := range []string{"/", "", "/a", "a/", "/a/", "/a//b/", "/acme/dev/", "/a*/", "/a?/", "/${x}/", "/a b/", "/A1._-/b/", "/a+/", "/a/\n"} {
+		if got, want := own.MatchString(p), naming.CheckParameterPath(p) == nil; got != want {
+			t.Errorf("parameters in %q: the template accepts it: %v, rdk: %v", p, got, want)
+		}
+	}
 	re := regexp.MustCompile(at(t, rolesDoc(t), "Parameters.RolePath.AllowedPattern").(string))
 	for _, p := range []string{"/", "", "/a", "a/", "/a/", "/a//b/", "/rdk/acme/dev/", "/a*/", "/a?/", "/${x}/", "/a b/", "/A1+=,.@_-/b/", "/a/\n"} {
 		if got, want := re.MatchString(p), naming.CheckRolePath(p) == nil; got != want {

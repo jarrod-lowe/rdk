@@ -36,7 +36,7 @@ func permitted(t *testing.T, have []string, ago time.Duration) *sandbox {
 	s.write("rdk-managed/bootstrap/permissions.json", `{"grants": [
   {"id": "`+idB+`", "label": "Snsbbbbbbbb", "group": "g", "lines": ["sns:Subscribe   (NOT tried by rdk)", "on x"]},
   {"id": "`+idA+`", "label": "Sqsaaaaaaaa", "group": "g", "lines": ["sqs:*   (tried by rdk)", "on x"]}],
-  "added": [], "policy": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sqs:${region}:${account}:${prefix}-${aws:userid}"}]}}`)
+  "added": [], "policy": {"Version": "2012-10-17", "Statement": [{"Resource": "arn:${partition}:sqs:${region}:${account}:${prefix}-${aws:userid}${parameter_path}"}]}}`)
 	s.setStack(permittedStack(t, have, time.Now().Add(-ago).UTC().Format("2006-01-02T15:04:05.000000+00:00")))
 	if err := testfile.Write(filepath.Join(s.bin, "sleep"), []byte("#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestBootstrapCheckPermissions(t *testing.T) {
 			}
 			mustNotContain(t, "aws calls", s.log(), "check-no-new-access", "check-access-not-granted", "check-no-public-access")
 			if c.job == "plan" {
-				mustContain(t, "aws calls", s.log(), `"arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-${aws:userid}"`)
+				mustContain(t, "aws calls", s.log(), `"arn:aws:sqs:ap-southeast-2:111111111111:acme-dev-${aws:userid}/acme/dev/"`)
 			}
 		})
 	}
@@ -331,19 +331,25 @@ func TestBootstrapCheckValidatesThePolicy(t *testing.T) {
 func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 	t.Parallel()
 	const refused = "Error: creating SQS Queue (x): api error AccessDenied: User: u is not authorized to perform: sqs:createqueue on resource: arn:aws:sqs:r:1:x because no identity-based policy allows the sqs:createqueue action\n\n  with module.%s.aws_sqs_queue.this,\n"
+	const openPath = `Give it a name that begins with var.rdk.parameter_path, and add this to permissions in the definition jobs: {Effect: Allow, Action: "ssm:GetParameter", Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}<the rest of its name>"}. Then have the roles deployed again with bootstrap.sh`
 	const stage = "Error: creating API Gateway v2 Stage: api error AccessDeniedException: User: u is not authorized to perform: apigateway:POST on resource: arn:aws:apigateway:r::/apis/abc/stages with an explicit deny in an identity-based policy\n\n  with module.jobs.aws_apigatewayv2_stage.this,\n"
 	for name, c := range map[string]struct {
 		text, command string
 		want, not     string
 	}{
-		"a raw module":    {strings.Replace(refused, "%s", "jobs", 1), "apply", "The deploy role may not do sqs:createqueue here. If the module needs it, add it to permissions in the definition jobs", " as docs/"},
-		"one of rdk's":    {strings.Replace(refused, "%s", "photos", 1), "apply", "(module.photos.aws_sqs_queue.this, of the definition \"photos\")\n", "permissions in the definition"},
-		"in a plan":       {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue", "add it"},
-		"a closed stage":  {stage, "apply", `beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}`, "docs/"},
-		"in the details":  {"Error: creating EventBridge Rule (x)\n\n  with module.jobs.aws_cloudwatch_event_rule.this,\n  on main.tf line 1:\n\noperation error EventBridge: PutRule, https response error StatusCode: 400,\nRequestID: 1a-2b, AccessDeniedException: User: u is not authorized to perform:\nevents:PutRule on resource: arn:aws:events:r:1:rule/x because no\nidentity-based policy allows the events:PutRule action\n", "apply", "The deploy role may not do events:PutRule here. If the module needs it, add it to permissions in the definition jobs", ""},
-		"passing a role":  {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:PassRole"), "apply", "do not add it to permissions: rdk apply would refuse it. If this is one of the project's own roles, functions or buckets, see that it has the project's names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions", "for example"},
-		"what rdk denies": {strings.Replace(stage, "/stages", "/x", 1), "apply", "rdk denies the deploy role apigateway:POST", "add it"},
-		"another error":   {"Error: no such thing\n\n  with module.jobs.x.y,\n", "apply", "no such thing (module.jobs.x.y, of the definition \"jobs\")\n", " -- "},
+		"a raw module":                 {strings.Replace(refused, "%s", "jobs", 1), "apply", "The deploy role may not do sqs:createqueue here. If the module needs it, add it to permissions in the definition jobs", " as docs/"},
+		"one of rdk's":                 {strings.Replace(refused, "%s", "photos", 1), "apply", "(module.photos.aws_sqs_queue.this, of the definition \"photos\")\n", "permissions in the definition"},
+		"in a plan":                    {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue here. Both deploy roles may read the settings of each service that permissions name. So if the module needs it, add what it needs of the service to permissions in the definition jobs, for example {Effect: Allow, Action: \"sqs:createqueue\"", "cannot be allowed"},
+		"contents, in a plan":          {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "s3:GetObject"), "plan", "rdk denies both deploy roles s3:GetObject, whatever permissions say", "add it"},
+		"a policy of AWS's, in a plan": {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:GetPolicy"), "plan", "rdk never gives the deploy roles iam:GetPolicy for a definition, so do not add it to permissions: rdk apply would refuse it", "for example {"},
+		"a parameter, in a plan":       {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "ssm:GetParameter"), "plan", openPath, "whatever permissions say"},
+		"a parameter":                  {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "ssm:GetParameter"), "apply", openPath, "whatever permissions say"},
+		"an encrypted one":             {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "kms:Decrypt"), "apply", "cannot have or read an encrypted parameter (SecureString)", "add it"},
+		"a closed stage":               {stage, "apply", `beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}`, "docs/"},
+		"in the details":               {"Error: creating EventBridge Rule (x)\n\n  with module.jobs.aws_cloudwatch_event_rule.this,\n  on main.tf line 1:\n\noperation error EventBridge: PutRule, https response error StatusCode: 400,\nRequestID: 1a-2b, AccessDeniedException: User: u is not authorized to perform:\nevents:PutRule on resource: arn:aws:events:r:1:rule/x because no\nidentity-based policy allows the events:PutRule action\n", "apply", "The deploy role may not do events:PutRule here. If the module needs it, add it to permissions in the definition jobs", ""},
+		"passing a role":               {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:PassRole"), "apply", "do not add it to permissions: rdk apply would refuse it. If this is one of the project's own roles, functions or buckets, see that it has the project's names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions", "for example"},
+		"what rdk denies":              {strings.Replace(stage, "/stages", "/x", 1), "apply", "rdk denies the deploy role apigateway:POST", "add it"},
+		"another error":                {"Error: no such thing\n\n  with module.jobs.x.y,\n", "apply", "no such thing (module.jobs.x.y, of the definition \"jobs\")\n", " -- "},
 	} {
 		s := newSandbox(t, sample())
 		s.write("terraform/jobs/main.tf", "")

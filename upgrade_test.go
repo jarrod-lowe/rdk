@@ -34,7 +34,9 @@ const previousRdk = "v0.3.5"
 // why: it uses something new, or a definition had to be edited. The release notes
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
-var notReadByThePreviousRdk = map[string]string{}
+var notReadByThePreviousRdk = map[string]string{
+	"parameters": "it uses ${parameter_path}, which is new",
+}
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
 // rdk, and applies this one over it. An upgrade must work, leave what a new project
