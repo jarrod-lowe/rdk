@@ -9,7 +9,8 @@ what each repo uses".
 
 R2: nothing in the pipeline, on a branch or on `main`, can read what is stored in the account: files, rows, messages,
 logs, vectors, parameters, secrets or users. That includes other projects' data. The exceptions are the project's own
-Terraform state and, later, published addresses (R12).
+Terraform state and, later, published addresses (R12). A definition can open one more: the project's own SSM
+parameters ([below](#the-projects-own-parameters)).
 
 **Done when** both roles are refused each of those, in an account that holds another project's data, and still deploy.
 jmail needs it before rdk is set up in the account that holds stored email.
@@ -29,7 +30,8 @@ jmail needs it before rdk is set up in the account that holds stored email.
 1. `ReadOnlyAccess` goes from both roles. In its place is a short **allow list**: the settings of the environment's own
    things, by name.
 2. Both roles get the same **denial** of reading contents, whatever else allows it.
-3. A project with custom Terraform (`kind: terraform`) can read the settings of the services that its `permissions` name.
+3. A project with custom Terraform (`kind: terraform`) can read the settings of the services that its `permissions` name, and
+   the plain parameters under a path of its own that they name.
 4. `RolesVersion` becomes 4 and the series 0.4, so every account is bootstrapped again.
 
 ## Why both an allow list and a denial
@@ -145,7 +147,10 @@ In `guard-rdk` of both roles. It takes the place of `sqs:ReceiveMessage` in `Nev
     # Parameters and secrets
     - secretsmanager:BatchGetSecretValue
     - secretsmanager:GetSecretValue
-    - ssm:GetParameter*
+    - ssm:GetParameter        # goes to a statement of its own when a path is opened
+    - ssm:GetParameterHistory
+    - ssm:GetParameters
+    - ssm:GetParametersByPath
     # Users, and the secrets of an app that logs them in
     - cognito-idp:AdminGet*
     - cognito-idp:AdminList*
@@ -178,8 +183,8 @@ In `guard-rdk` of both roles. It takes the place of `sqs:ReceiveMessage` in `Nev
   `sts:AssumeRoleWithWebIdentity`, which this does not touch.
 - **`lambda:Invoke*` is refused** because a function can return what it reads. R5 (tests after a deploy) has to add calls that are
   declared. A `post-apply` hook that calls a function would stop working.
-- **`ssm:GetParameter*` is refused on everything,** not on some paths. AWS does not apply a denial of single parameters to
-  `GetParametersByPath`. R12 can turn this into `NotResource` with one reserved path, for `ssm:GetParameter` alone.
+- **Parameters are refused everywhere, unless a definition opens a path** of the project's own. Only `ssm:GetParameter` can be
+  opened. AWS does not apply a denial of single parameters to `GetParametersByPath`, so that stays refused.
 - **It is the same text in both roles.** A test compares them.
 
 ### Custom Terraform
@@ -200,9 +205,47 @@ queue could not be planned.
 
 **What custom modules lose:**
 
-- `aws_ssm_parameter`, as the provider always reads the value back. The parameter would be made, and the apply would then fail.
+- An encrypted `aws_ssm_parameter` (`SecureString`). A plain one needs its path opened, as below.
 - `aws_s3_object`, `aws_lambda_invocation`, and any data source that returns contents.
 - Data sources for IAM policies, such as AWS's own, as `permissions` may not ask for `iam`. The ARN can be written out.
+
+#### The project's own parameters
+
+The provider always reads a parameter's value back, in a plan too. So `aws_ssm_parameter` needs `ssm:GetParameter` for both roles, and
+an `Allow` cannot undo a denial. rdk writes each project's `roles.yaml`, so it can leave a declared path out of the denial:
+
+```yaml
+permissions:
+  - Effect: Allow
+    Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter, ssm:AddTagsToResource]
+    Resource: "arn:aws:ssm:${region}:${account}:parameter/${project}/${environment}/settings/*"
+```
+
+`ssm:GetParameter` then leaves `NeverReadData`, in both roles, for a statement of its own:
+
+```yaml
+- Sid: NeverReadParameters
+  Effect: Deny
+  Action: ssm:GetParameter
+  NotResource:
+    - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/settings/*
+```
+
+- **Only a path of the environment's own.** In a statement whose actions include `ssm:GetParameter`, by a wildcard too, every
+  resource must begin with `parameter/${project}/${environment}/` or `parameter/${prefix}/`, with `${region}` and `${account}`
+  before it. `rdk apply` refuses anything else, **with `without_tags` and a reason too.** Otherwise one definition could open another
+  project's login tokens. `${prefix}-*` is not enough, as `acme-dev-*` fits a project named `acme-dev`.
+- **Only plain values.** An encrypted one is refused still, by `NeverDecrypt`. So a secret put under the path by hand stays closed, if it
+  is a `SecureString`.
+- **An administrator approves it.** The bootstrap says that any branch can read the plain parameters under the path.
+- **It opens little that was closed.** Terraform keeps the value of an ordinary `aws_ssm_parameter` in the state, which a branch can
+  read. What is new is a plain parameter under the path that Terraform did not make.
+- **A project that declares none** has every parameter refused, as jmail has.
+- `access` is not affected: it is for functions, which the denial does not hold.
+
+It is for SSM only. The same could be done for files, for `aws_s3_object`, if something needs it. R12 may use the same way.
+
+#### What stays open, and what was not chosen
 
 **What it does not refuse:** contents that the denial does not list, in a service that a module names. `athena`, `states` (the
 history of an execution) and `cognito-idp:DescribeUserPoolClient` (a client's secret) are examples. Only an approved
@@ -218,7 +261,7 @@ statement opens them. R9 has to deal with the last one.
 
 | Where | Change |
 | --- | --- |
-| `lib.sh`, `refusal_advice`, for a plan | It says that this cannot be allowed. It should say to name the service in `permissions`, and for an explicit denial that rdk never allows it |
+| `lib.sh`, `refusal_advice`, for a plan | It says that this cannot be allowed. It should say to name the service in `permissions`, and for an explicit denial that rdk never allows it. For `ssm:GetParameter`, it should say how to open a path, and that an encrypted value cannot be read |
 | `hooks.go`, and the seeded hooks | What each role may do: no `ReadOnlyAccess`, and no calls to functions |
 | `readme.go`, the bootstrap README | "What the roles can do" and "What the limits do not cover" |
 | `docs/errors.md` | Whatever mentions the plan role's reads |
@@ -274,6 +317,8 @@ The boundary (DD-22) holds the functions and roles among these to the project's 
 - The denial is the same in both roles, and neither has a managed policy of AWS's.
 - A decryption for Lambda is not refused, and a direct one is.
 - With `permissions`, both roles read the services that are named and no others.
+- With a path opened, both roles may read a parameter under it, and are refused one beside it, another environment's, and the
+  other three calls that read parameters. `rdk apply` refuses each wider form, with a reason too.
 - The sizes, the golden projects, and the messages. The model of IAM may need `NotResource`.
 
 **The calls to allow** were read in the source of provider 6.75.0, and most were then seen in the Sandbox's CloudTrail. CloudTrail's
@@ -299,13 +344,14 @@ The data is made up, and belongs to a second project.
 4. *A control:* an administrator can read each of them. Otherwise a refusal may only mean that nothing is there.
 5. *It still deploys:* create, a plan with no changes, change, and destroy, with a function connected to a bucket.
 6. *An upgrade* from 0.3: the apply stops until the bootstrap, and works after it.
-7. *Custom Terraform:* a queue and an event source mapping plan and apply. `aws_ssm_parameter` fails with the right advice.
+7. *Custom Terraform:* a queue and an event source mapping plan and apply. A plain `aws_ssm_parameter` under an opened
+   path does too. One outside it, and an encrypted one, fail with the right advice.
 
 The check in the account that holds stored email is jmail's own, in its step 1.1.
 
 ## What it touches
 
-One pull request: `internal/bootstrap` (`roles.yaml`, `permissions.go`, `readme.go`, `bootstrap.go`), `internal/pipeline` (`hooks.go`,
+One pull request: `internal/bootstrap` (`roles.yaml`, `permissions.go`, `readme.go`, `bootstrap.go`), `internal/perm`, `internal/pipeline` (`hooks.go`,
 `lib.sh`), their tests, the golden projects, `SERIES` and the notes. In the documents: a new design decision, which amends DD-21, DD-23 and DD-24;
 the raw Terraform spec's "Reading: the plan role"; and the backlog.
 
@@ -317,8 +363,8 @@ easier to build this after it merges.
 Each has a recommendation, which the design above follows.
 
 1. **An allow list with a denial,** and not a denial alone, though it costs custom modules more.
-2. **Custom modules lose `aws_ssm_parameter`** until something needs it. The alternative, to allow the project's own path, opens the
-   project's own parameters to any branch.
+2. **Custom modules can open a path of the project's own in SSM,** for plain parameters, through `permissions`. *Decided by the owner*
+   (2026-12-29), in place of refusing every parameter.
 3. **Hooks cannot call functions** until R5 lets a project declare it.
 4. **`RolesVersion` 4,** which stops applies until a bootstrap, and not only a warning.
 5. **What merged code can do is left to review.** Of the ways round, only assuming a role is closed.
