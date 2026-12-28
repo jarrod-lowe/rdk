@@ -4,6 +4,7 @@
 package explain
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -85,14 +86,17 @@ func find(defs []parse.Definition, dir, name string) (parse.Definition, kind.Kin
 		"there are none yet: add a definition in "+dir+"/")
 }
 
-// columns is the environments to explain. While there are none, it is all the types.
+// columns is the environments to explain, by type, as in settings.Types, and then by name. While there are none, it is all the types.
 func columns(defs []parse.Definition, dir, only string) (envs []naming.Environment, byType bool, err error) {
 	for _, d := range defs {
 		if d.Kind == "environment" {
 			envs = append(envs, environment.FromAttrs(d.Attrs))
 		}
 	}
-	slices.SortFunc(envs, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(envs, func(a, b naming.Environment) int {
+		byType := cmp.Compare(slices.Index(settings.Types, a.Type), slices.Index(settings.Types, b.Type))
+		return cmp.Or(byType, strings.Compare(a.Name, b.Name))
+	})
 	if only != "" {
 		var known []string
 		for _, e := range envs {

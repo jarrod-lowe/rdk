@@ -191,6 +191,9 @@ func TestApplyWarnsWhenGoModLacksTheRuntimesDependencies(t *testing.T) {
 	if !strings.Contains(got.Hint, "go get github.com/aws/aws-lambda-go@v") || !strings.Contains(got.Hint, "go mod tidy") {
 		t.Errorf("hint = %q", got.Hint)
 	}
+	if !strings.Contains(got.Summary, "`go run ./rdk-managed/build`, and so the pipeline, will refuse to build the Lambdas until you run the commands below") {
+		t.Errorf("summary = %q", got.Summary)
+	}
 }
 
 func TestApplyDoesNotWarnWhenGoModHasTheRuntimesDependencies(t *testing.T) {

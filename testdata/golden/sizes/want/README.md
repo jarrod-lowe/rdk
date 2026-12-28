@@ -442,8 +442,8 @@ Then `github.sh` runs `protect.sh`, which protects `main` with a ruleset called
 `rdk: main`: it changes only by a pull request, the check `rdk-checks` has to
 pass, and nobody can force-push or delete it, administrators included. No approval
 is asked for, as GitHub lets nobody approve their own pull request. It shows what it
-will change, and asks; without a terminal, `--allow-protection` says that a person
-has approved it. To run it again is safe. It keeps how many approvals the ruleset
+will change, and asks. With `github.sh --yes`, or `--allow-protection` for this alone, it
+shows that and does not ask. To run it again is safe. It keeps how many approvals the ruleset
 asks for, its other settings for pull requests, and who can bypass it. Put rules of
 your own in a ruleset of your own: it leaves those alone.
 
@@ -491,8 +491,8 @@ Last, `github.sh` runs `security.sh`, which switches on GitHub's own security fe
   workflow of your own, that is left alone;
 - **private vulnerability reporting**: people can tell you of a vulnerability in private.
 
-It shows what it will change, and asks; without a terminal, `--allow-security` says that a
-person has approved it. It never switches one off. A private repository has only the
+It shows what it will change, and asks. With `github.sh --yes`, or `--allow-security` for this
+alone, it shows that and does not ask. It never switches one off. A private repository has only the
 first, unless you pay GitHub for more: the script names those that are not available, and
 does not count them as a failure. In a new repository CodeQL may start only when there is
 code on `main`. Run it again if you make the repository public.

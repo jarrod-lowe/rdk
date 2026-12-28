@@ -262,23 +262,32 @@ that: the deployment carries on from there.
 ## Upgrade
 
 1. Read the notes of each release that you pass.
-2. On a new branch, install the new version, apply it, and read the difference:
+2. On a new branch, install the new version, and apply it:
 
    ```sh
    go install github.com/jarrod-lowe/rdk@latest
    rdk apply
+   ```
+
+   It says which version you come from. If it warns of something, such as a `go get` to run,
+   do that now.
+3. Read the difference. With `git add -A`, git shows new files too:
+
+   ```sh
    git add -A
    git diff --cached
    ```
 
-   `rdk apply` says which version you come from. With `git add -A`, git shows new files too.
-3. Commit it, and open a pull request. Read the plan as well: a new version can change
+4. Commit it, and open a pull request. Read the plan as well: a new version can change
    resources that are deployed.
-4. If the pipeline warns that the roles in AWS are behind, an administrator runs
+5. If the pipeline warns that the roles in AWS are behind, an administrator runs
    `bootstrap.sh` **from this branch, shortly before you merge**. From then until the merge,
    deployments from `main` may stop, as `main` still asks for the old roles. If you merge
    first, the deployment stops before it changes anything, until the bootstrap.
-5. Merge.
+6. Merge.
+7. When any deployment has finished, an administrator of the repository runs
+   `rdk-managed/bootstrap/github.sh` again, from the new `main`: a new version can add
+   settings.
 
 If `main` is protected, a pull request that was opened before an upgrade may wait for the
 check `rdk-checks` for ever. Update its branch from `main`.

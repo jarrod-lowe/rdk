@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection]
+# protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection | --yes]
 #
 # Protects main on GitHub with a ruleset called "rdk: main": it changes only by pull
 # request, CHECK has to pass first, and nobody can force-push or delete it. No approval is
 # asked for, as GitHub lets nobody approve their own pull request. With --release-tags, a
 # second ruleset, "rdk: release tags", lets nobody move or delete a tag v*.
 #
-# It shows what it will change, and asks. --allow-protection says that a person has read
-# that and approved it. It is safe to run again: it finds its rulesets by their names and
+# It shows what it will change, and asks. With --allow-protection, or --yes, it shows it and
+# does not ask. It is safe to run again: it finds its rulesets by their names and
 # puts them right. In them, it keeps the settings of the pull request rule (how many
 # approvals, for example) and the list of who can bypass the rules, so change those as you
 # like. Rules of your own belong in a ruleset of your own. It never changes another
@@ -34,18 +34,18 @@ command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 export GH_HOST=github.com
 
-usage="usage: protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection]"
+usage="usage: protect.sh OWNER/REPO WORKFLOW CHECK [--release-tags] [--allow-protection | --yes]"
 [ "$#" -ge 3 ] || die "$usage"
 REPOSITORY=$1
 WORKFLOW=$2
 CHECK=$3
 shift 3
 TAGS=no
-ALLOWED=no
+ALLOWED=
 for arg in "$@"; do
   case $arg in
     --release-tags) TAGS=yes ;;
-    --allow-protection) ALLOWED=yes ;;
+    --allow-protection | --yes) ALLOWED=$arg ;;
     *) die "$usage" ;;
   esac
 done
@@ -293,11 +293,11 @@ fi
 check_note
 log "$WAY_OUT"
 
-if [ "$ALLOWED" = yes ]; then
-  log "Allowed by --allow-protection."
+if [ -n "$ALLOWED" ]; then
+  log "Allowed by $ALLOWED."
 else
   question="Make these changes on GitHub?"
-  [ -t 0 ] || die "$question There is no terminal to ask on: run this in one, or give --allow-protection when a person has read the list and approved it. Nothing was changed in the rules"
+  [ -t 0 ] || die "$question There is no terminal to ask on: run this in one, or give --yes (or --allow-protection, for this alone) when a person has read the list and approved it. Nothing was changed in the rules"
   printf '%s Type yes: ' "$question"
   answer=
   read -r answer || true

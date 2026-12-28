@@ -51,10 +51,10 @@ func TestExplainOnlyReads(t *testing.T) {
 	if err != nil || errOut != "" {
 		t.Fatalf("%v\n%s", err, errOut)
 	}
-	want := `                    dev    prod   stage
-memory_mb           384    512    384    size "large" in rdk/sizes.yaml
+	want := `                    dev    stage  prod
+memory_mb           384    384    512    size "large" in rdk/sizes.yaml
 timeout_seconds     20     20     20     a default in rdk/house.yaml
-log_retention_days  7      365    7      a default in rdk/house.yaml
+log_retention_days  7      7      365    a default in rdk/house.yaml
 `
 	if out != want {
 		t.Errorf("got\n%s\nwant\n%s", out, want)

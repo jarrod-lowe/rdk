@@ -209,11 +209,12 @@ func TestSetupRepo(t *testing.T) {
 		says  string
 	}{
 		"all":                        {[]string{allow, allowSecurity}, nil, 0, append(rules[:2:2], features...), "immutable releases: on"},
+		"yes to both":                {[]string{"--yes"}, nil, 0, append(rules[:2:2], features...), "immutable releases: on"},
 		"only the rules are allowed": {[]string{allow}, nil, 1, rules, "not done, for the reasons above: the security features"},
 		"only the features are":      {[]string{allowSecurity}, nil, 1, features, "not done, for the reasons above: protecting main"},
 		"none is":                    {nil, nil, 1, nil, "not done, for the reasons above: protecting main, the security features"},
 		"the rules cannot be read":   {[]string{allow, allowSecurity}, map[string]string{"list.error": "gh: no (HTTP 500)"}, 1, features, "not done, for the reasons above: protecting main"},
-		"another argument":           {[]string{"--yes"}, nil, 1, nil, "usage: setup-repo.sh"},
+		"another argument":           {[]string{"--all"}, nil, 1, nil, "usage: setup-repo.sh"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newSecured(t)
@@ -258,7 +259,7 @@ func TestProtectAsks(t *testing.T) {
 		"yes":         {"yes\n", 0, 1, "main is protected"},
 		"no":          {"no\n", 1, 0, "the rules were not changed"},
 		"just enter":  {"\n", 1, 0, "the rules were not changed"},
-		"no terminal": {"", 1, 0, "There is no terminal to ask on"},
+		"no terminal": {"", 1, 0, "There is no terminal to ask on: run this in one, or give --yes (or --allow-protection, for this alone)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out, calls := newProtected(t).run(tt.answer)
@@ -267,6 +268,19 @@ func TestProtectAsks(t *testing.T) {
 			}
 			wants(t, out, tt.want)
 		})
+	}
+}
+
+// Without a question, it still shows what it will change, and says why it did not ask.
+func TestProtectShowsTheListWithoutAsking(t *testing.T) {
+	t.Parallel()
+	for _, arg := range []string{"--yes", allow} {
+		code, out, calls := newProtected(t).run("", arg)
+		if code != 0 || len(calls) != 1 || strings.Contains(out, "Type yes") {
+			t.Errorf("%s: exit %d, %q:\n%s", arg, code, calls, out)
+		}
+		list, _, _ := strings.Cut(out, "Allowed by "+arg+".")
+		wants(t, list, `+ the ruleset "rdk: main"`, `the check "rdk-checks" of GitHub Actions has to pass`)
 	}
 }
 
