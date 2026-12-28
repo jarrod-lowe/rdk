@@ -580,6 +580,9 @@ One roles stack for each environment:
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
   encrypted parameters, other parameters than those listed below, and users.
+  Terraform cannot have an encrypted one (`SecureString`) either. If a module makes one,
+  AWS keeps it, and every plan and deployment then stops as it reads it back, also when
+  it is taken out of the module. Take it out, and then delete the parameter by hand.
   Nor can they decrypt anything themselves, call a function or an API's method, or
   become another role. This environment's state is the only file they can read.
   (The apply role may also look for a state at the top of the state bucket, where

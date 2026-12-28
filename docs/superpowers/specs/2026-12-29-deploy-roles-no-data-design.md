@@ -1,7 +1,7 @@
 # Deploy roles that cannot read data
 
-**Status:** decided and built (2026-12-29, DD-34), all of it. The policies were tested against rdk's model of IAM, and
-nothing here was tried in AWS except where it says so: [the live test](#live-in-the-sandbox) is still to do.
+**Status:** decided and built (2026-12-29, DD-34), all of it. The policies are tested against rdk's model of IAM, and
+most of it was tried in AWS: [the live test](#live-in-the-sandbox) says what was, and what not.
 [What building it changed](#what-building-it-changed) is in the text below too.
 It meets R2 of [what jmail needs from rdk](https://github.com/jarrod-lowe/jmail-core/blob/main/docs/design/RDK-REQUIREMENTS.md).
 It builds on DD-21, DD-22 and DD-24, and does the reading half of the backlog's "Narrow the GitHub deploy roles to
@@ -71,6 +71,7 @@ One statement for the environment's own things, and three short ones for what is
     - s3:Get*
     - s3:List*
   Resource:
+    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*  # one that is not there
     - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
     - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
     - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
@@ -112,6 +113,13 @@ One statement for the environment's own things, and three short ones for what is
   - *a bucket* shows its tags only once its access control by tag is on.
 
   Then the name alone decides. When the tags are there and are another project's, the read is refused.
+- **A role is named with its path and without.** For a role that does not exist, IAM checks the ARN without its path, as it does not know it.
+  With only the path, a role that was deleted by hand gave "access denied" to every plan. Without it, IAM answers "not found".
+  - *For reads only.* Terraform reads first, drops a role that is gone, and makes a new one, for which IAM has the path from the request. So
+    the apply role's statements stay as they are.
+  - *Nothing else of rdk's has a path in IAM.* The names of log groups and parameters hold their slashes themselves. In a custom module, an
+    instance profile with a path has the same fault: give it none, or name both ARNs in the statement.
+  - *It opens little:* a role with no path whose name fits, and that shows no other project's or environment's tags.
 - **`logs:DescribeLogGroups` cannot be held to a name.** So the names of all log groups stay visible.
 - **`s3:ListBucket` is needed,** as it is what allows `HeadBucket`, which the provider calls. IAM cannot tell that from a
   listing, so the names of files in the project's own buckets stay visible. Other buckets' are not.
@@ -289,7 +297,9 @@ calls that are known to return contents. The rest of the statement is for the ap
 
 **What custom modules lose:**
 
-- An encrypted `aws_ssm_parameter` (`SecureString`). A plain one needs its path opened, as below.
+- An encrypted `aws_ssm_parameter` (`SecureString`). A plain one needs its path opened, as below. If a module makes an encrypted one,
+  AWS has it before the read-back is refused, and every plan reads it back from then on, also when it is out of the module. Only deleting
+  the parameter by hand helps. The advice, the README and the comment in a new module say so.
 - `aws_s3_object`, `aws_lambda_invocation`, `aws_dynamodb_table_item`, `aws_cognito_user`, `aws_athena_database` (it reads the result of a query),
   and any data source that returns contents or a login: ECR's and CodeArtifact's tokens, and Redshift's credentials.
 - Data sources for IAM policies, such as AWS's own, as `permissions` may not ask for `iam`. The ARN can be written out.
@@ -430,10 +440,10 @@ Measured in the code, with the longest names:
 
 | | Before | With this | Limit |
 | --- | --- | --- | --- |
-| The shared policy | none | 3,447 characters | 6,144 |
+| The shared policy | none | 3,519 characters | 6,144 |
 | Apply role, inline | about 4,630 | 5,060, for the shared policy's ARN in `KeepRdk`, the listing of the state bucket and the state that `init` asks for | 10,240, and a test stops at 5,100 |
 | Plan role, inline | about 500 | 470, as its `guard-rdk` goes | 10,240 |
-| `roles.yaml` | 21.6 KB | 30.7 KB, and 36.6 KB in the golden project with the most `permissions` | 51,200 bytes, and a test stops at 45,000 |
+| `roles.yaml` | 21.6 KB | 31.1 KB, and 37.0 KB in the golden project with the most `permissions` | 51,200 bytes, and a test stops at 45,000 |
 
 Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds to the shared policy, at the longest: 258
 characters for a queue, 687 for a queue, an API and a layer, and 775 for a path of parameters and a schedule. `rdk apply` refuses what does not
@@ -457,7 +467,9 @@ The code showed the first text of this design wrong, or silent, in these places.
 11. `kms:Decrypt` through every service but Lambda was refused, so a table could not have a key of its own.
 12. `Get*`, `List*` and `Describe*` are not all that the provider reads with. `BatchGet*` was added, and single actions.
 13. An older plan fails with the new roles, so open pull requests have to be updated. An older apply works.
-14. cfn-lint's list of actions lacks `logs:GetLogObject`, and it does not take a `Describe*` that a service has none of. Its check
+14. IAM leaves the path out of the ARN of a role that is not there. *Found by the live test.*
+15. An encrypted parameter that a module made stops every later plan. *Found by the live test.*
+16. cfn-lint's list of actions lacks `logs:GetLogObject`, and it does not take a `Describe*` that a service has none of. Its check
    of actions (W3037) is off for this policy, and rdk's test of the template checks the others.
 
 ## What it does not stop
@@ -524,6 +536,20 @@ The data is made up, and belongs to a second project.
 6. *An upgrade* from 0.3: the apply stops until the bootstrap, and works after it.
 7. *Custom Terraform:* a queue and an event source mapping plan, apply and are destroyed. A plain `aws_ssm_parameter` under an opened
    path does too. One outside it, and an encrypted one, fail with the right advice.
+
+**What it showed,** in December 2026, with two environments of a project and the made-up data in one account:
+
+- *Reading.* All 30 reads of the made-up data were refused to all four roles, and allowed to an administrator. Direct decryption and
+  decryption through SSM were refused, and Lambda's was allowed.
+- *Deploying.* Both environments deployed with `apply.sh` and `plan.sh`. Another project's function whose name fits was refused by its tags.
+  A function, a bucket, a log group and a table that were not there were answered "not found". The shared policy could not be
+  detached, changed or deleted.
+- *Custom Terraform,* in one of the environments: a queue, an event source mapping, a parameter in an opened path, a state machine, and a
+  table with a key of its own.
+- *Two faults, both corrected above.* A role that was deleted by hand stopped every plan and apply with "access denied" on `iam:GetRole`; with
+  the ARN without the path allowed as well, IAM answered `NoSuchEntity`. And a `SecureString` in a custom module left the project stuck, until
+  the parameter was deleted by hand; the advice did not say so.
+- *Not tested:* Kinesis, and a decryption by a role through DynamoDB, of which only the grant was seen.
 
 The check in the account that holds stored email is jmail's own, in its step 1.1.
 

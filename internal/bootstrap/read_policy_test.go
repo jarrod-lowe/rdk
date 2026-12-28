@@ -90,14 +90,17 @@ func readCalls() []policyCase {
 	} {
 		out = append(out,
 			policyCase{"its " + own.name, true, own.actions, own.arn, ownTags},
-			policyCase{"a " + own.name + " whose tags do not count yet, or that is gone", true, own.actions, own.arn, nil},
+			policyCase{"a " + own.name + " whose tags do not count yet", true, own.actions, own.arn, nil},
+			policyCase{"a " + own.name + " that is gone", true, own.actions, gone(own.arn), nil},
+			policyCase{"a " + own.name + " with another name, that is gone", false, own.actions, gone(own.other), nil},
 			policyCase{"another project's " + own.name + " whose name fits", false, own.actions, own.arn, otherTags},
 			policyCase{"another environment's " + own.name + " whose name fits", false, own.actions, own.arn, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 			policyCase{"a " + own.name + " with another name", false, own.actions, own.other, nil},
 			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
 	}
 	return append(out,
-		policyCase{"a role outside the path", false, role, roleARN + "acme-dev-api", ownTags},
+		policyCase{"a role in another path", false, role, roleARN + "teams/acme-dev-api", nil},
+		policyCase{"another project's role with no path, whose name fits", false, role, roleARN + "acme-dev-api", otherTags},
 		policyCase{"looking for log groups", true, "logs:DescribeLogGroups", logARN + "x", nil},
 		policyCase{"checking a policy", true, "access-analyzer:ValidatePolicy", "*", nil},
 		policyCase{"its own stack", true, "cloudformation:DescribeStacks", stackARN + "acme-dev-rdk-bootstrap/6f0d", nil},
@@ -192,7 +195,7 @@ func TestTheReadPolicyFollowsTheNames(t *testing.T) {
 	f := byDefault(t, "acme", "dev")
 	f.path, f.read = "/teams/blue/", "reads-of-dev"
 	statements := applyStatements(t, f)
-	for arn, want := range map[string]bool{roleARN + "teams/blue/acme-dev-api": true, ownRole + "acme-dev-api": false} {
+	for arn, want := range map[string]bool{roleARN + "teams/blue/acme-dev-api": true, ownRole + "acme-dev-api": false, gone(ownRole + "acme-dev-api"): true} {
 		if allow, _ := verdict(t, statements, request{action: "iam:GetRole", resource: arn}); allow != want {
 			t.Errorf("reading %s: allowed %v, want %v", arn, allow, want)
 		}

@@ -222,6 +222,9 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 - **Adding and removing in one pull request** cannot be deployed; it takes two. `bootstrap.sh` could keep the old
   statements while it adds the new ones. It would have to write a template that no commit has, with the denials that the old
   statements needed (stages, mappings), and the checks would have to know that state.
+- **An encrypted parameter in a module is found too late.** AWS makes an `aws_ssm_parameter` of type `SecureString`, and then every plan
+  stops until someone deletes it by hand (DD-34). `rdk apply` could look for that type in a module's files, and refuse it. A
+  type that comes from a variable or an expression would still get through.
 - **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
   refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
 - **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.

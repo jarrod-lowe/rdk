@@ -13,7 +13,8 @@
 #   permissions_boundary = var.rdk.permissions_boundary_arn.
 # - Name every SSM parameter var.rdk.parameter_path and what follows, as in
 #   "${var.rdk.parameter_path}settings/limit". Terraform can read back only plain
-#   ones, in a path that a statement with ssm:GetParameter names.
+#   ones, in a path that a statement with ssm:GetParameter names. Never make a
+#   SecureString: every later plan stops, until someone deletes it by hand.
 # - It may create functions, log groups, buckets and roles for functions. Ask for
 #   other services under permissions in rdk/settings.yaml.
 # - A role made here may itself use only logs, traces and buckets. Ask for more, for

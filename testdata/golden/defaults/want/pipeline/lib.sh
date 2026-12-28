@@ -389,14 +389,18 @@ refusal_advice() {
   local action definition lower how
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
+  lower=$(printf '%s' "$action" | tr '[:upper:]' '[:lower:]')
+  # Whatever the address: a parameter that was taken out of its module has none, and is
+  # read back all the same. No module of rdk's own needs this.
+  if [ "$lower" = kms:decrypt ] && [[ $1 == *"explicit deny"* ]]; then
+    printf ' -- rdk denies both deploy roles decrypting by themselves, and through Parameter Store and Secrets Manager, whatever permissions say, so Terraform here cannot have or read an encrypted parameter (SecureString), a secret'"'"'s value, or what a key of its own encrypted. Make it in another way, and let the function read it. If a module made a SecureString, AWS has it already, and every plan and deployment reads it back and stops, also when no module has it any more. Take it out of the module, and have an administrator delete the parameter by hand (aws ssm delete-parameter). Then run this again.'
+    return 0
+  fi
   definition=$(definition_of "$2")
   [ -n "$definition" ] && ! is_gone "$2" && [ -d "$repo_root/terraform/$definition" ] || return 0
-  lower=$(printf '%s' "$action" | tr '[:upper:]' '[:lower:]')
   if [ "$lower" = ssm:getparameter ]; then
     # shellcheck disable=SC2016 # the ${...} are rdk's names, in a definition
     printf ' -- Terraform reads the value of a parameter back, in a plan too, and rdk refuses both deploy roles that for all but the paths that permissions name. Give it a name that begins with var.rdk.parameter_path, and add this to permissions in the definition %s: {Effect: Allow, Action: "ssm:GetParameter", Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}<the rest of its name>"}. Then have the roles deployed again with bootstrap.sh. Any branch can then read the plain values there. An encrypted one (SecureString) can never be read.' "$definition"
-  elif [ "$lower" = kms:decrypt ] && [[ $1 == *"explicit deny"* ]]; then
-    printf ' -- rdk denies both deploy roles decrypting by themselves, and through Parameter Store and Secrets Manager, whatever permissions say, so Terraform here cannot have or read an encrypted parameter (SecureString), a secret'"'"'s value, or what a key of its own encrypted. Make it in another way, and let the function read it.'
   elif [ "$terraform_command" = plan ]; then
     if [[ $1 == *"explicit deny"* ]]; then
       printf ' -- rdk denies both deploy roles %s, whatever permissions say, as any branch could use it to read what is stored in the account. Take what needs it out of the module.' "$action"

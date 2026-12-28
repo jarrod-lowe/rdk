@@ -334,6 +334,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  included: files, table rows, messages, log events, vectors, secrets,\n")
 	if spec.Permissions.OpensParameters() {
 		w("  encrypted parameters, other parameters than those listed below, and users.\n")
+		w("  Terraform cannot have an encrypted one (`SecureString`) either. If a module makes one,\n")
+		w("  AWS keeps it, and every plan and deployment then stops as it reads it back, also when\n")
+		w("  it is taken out of the module. Take it out, and then delete the parameter by hand.\n")
 	} else {
 		w("  parameters and users.\n")
 	}

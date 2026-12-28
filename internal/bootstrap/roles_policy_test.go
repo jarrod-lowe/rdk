@@ -31,6 +31,18 @@ type request struct {
 	keys             map[string][]string
 }
 
+// gone is the ARN with which IAM checks a call about a role that does not exist: it does
+// not know the path, so there is none (seen in AWS, December 2026). The same goes for what
+// else has a path in IAM, such as an instance profile. The names of log groups and
+// parameters only look as if they had one. There are no tags either.
+func gone(arn string) string {
+	p := strings.SplitN(arn, ":", 6)
+	if sort, rest, ok := strings.Cut(p[5], "/"); ok && p[2] == "iam" {
+		p[5] = sort + "/" + rest[strings.LastIndex(rest, "/")+1:]
+	}
+	return strings.Join(p, ":")
+}
+
 // glob matches IAM's wildcards; path.Match will not do, as its * stops at "/".
 func glob(pattern, s string) bool {
 	re, ok := globs.Load(pattern)
@@ -379,6 +391,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"tag a role with another name inside the path", false, "iam:TagRole iam:UntagRole", ownRole + "payroll-prod-api", merge(own, purpose)},
 		{"change a role with another name inside the path", false, changeRole, ownRole + "payroll-prod-api", merge(own, bounded)},
 		{"pass a role with another name inside the path", false, "iam:PassRole", ownRole + "payroll-prod-api", toLambda},
+		// Terraform changes no role that is gone: it reads first, drops it, and makes a new
+		// one, for which IAM has the path from the request. So only the reads are allowed.
+		{"change a role that is not there, or one with no path", false, "iam:CreateRole iam:TagRole iam:PassRole " + changeRole, gone(ownRole + "acme-dev-api"), bounded},
 		{"change a role with no boundary", false, changeRole, ownRole + "acme-dev-api", own},
 		{"change a role with another boundary", false, changeRole, ownRole + "acme-dev-api", merge(own, wrong)},
 		{"change a role outside the path", false, changeRole + " iam:TagRole", roleARN + "acme-dev-api", merge(own, send, bounded)},
@@ -791,7 +806,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 4, "e96bc7170cb01e0ca811256ca79d511109b038d50178efec98ce63ae188a6840"
+	const version, hash = 4, "1006d1bb445306acfe3558aff259a2517000b0189fba79bb665149a762bc6b1c"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

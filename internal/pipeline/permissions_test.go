@@ -332,6 +332,8 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 	t.Parallel()
 	const refused = "Error: creating SQS Queue (x): api error AccessDenied: User: u is not authorized to perform: sqs:createqueue on resource: arn:aws:sqs:r:1:x because no identity-based policy allows the sqs:createqueue action\n\n  with module.%s.aws_sqs_queue.this,\n"
 	const openPath = `Give it a name that begins with var.rdk.parameter_path, and add this to permissions in the definition jobs: {Effect: Allow, Action: "ssm:GetParameter", Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}<the rest of its name>"}. Then have the roles deployed again with bootstrap.sh`
+	const secure = "Error: reading SSM Parameter (/acme/dev/x): operation error SSM: GetParameter, https response error StatusCode: 400, api error AccessDeniedException: User: u is not authorized to perform: kms:Decrypt on resource: arn:aws:kms:r:1:key/k with an explicit deny in an identity-based policy\n"
+	const stuck = "every plan and deployment reads it back and stops, also when no module has it any more. Take it out of the module, and have an administrator delete the parameter by hand (aws ssm delete-parameter)"
 	const stage = "Error: creating API Gateway v2 Stage: api error AccessDeniedException: User: u is not authorized to perform: apigateway:POST on resource: arn:aws:apigateway:r::/apis/abc/stages with an explicit deny in an identity-based policy\n\n  with module.jobs.aws_apigatewayv2_stage.this,\n"
 	for name, c := range map[string]struct {
 		text, command string
@@ -349,6 +351,12 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 		"a parameter, in a plan":       {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "ssm:GetParameter"), "plan", openPath, "whatever permissions say"},
 		"a parameter":                  {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "ssm:GetParameter"), "apply", openPath, "whatever permissions say"},
 		"an encrypted one":             {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "kms:Decrypt"), "apply", "cannot have or read an encrypted parameter (SecureString)", "add it"},
+		// The provider reads it back once it is made, and AWS has made it: also after it is
+		// taken out of the module, when Terraform gives no address, or out of the project.
+		"an encrypted one, in a plan":  {secure + "\n  with module.jobs.aws_ssm_parameter.this,\n", "plan", stuck, "in the definition jobs"},
+		"one that no module has":       {secure, "plan", stuck, "permissions in"},
+		"the same, in an apply":        {secure, "apply", stuck, "permissions in"},
+		"one of a module that is gone": {secure + "\n  with module.nightly.aws_ssm_parameter.this,\n", "plan", stuck, "permissions in"},
 		"a closed stage":               {stage, "apply", `beside the one for the API: {Effect: Allow, Action: "apigateway:POST", Resource: "arn:aws:apigateway:*::/apis/*/stages", without_tags: "<why the module makes its own stage>"}`, "docs/"},
 		"in the details":               {"Error: creating EventBridge Rule (x)\n\n  with module.jobs.aws_cloudwatch_event_rule.this,\n  on main.tf line 1:\n\noperation error EventBridge: PutRule, https response error StatusCode: 400,\nRequestID: 1a-2b, AccessDeniedException: User: u is not authorized to perform:\nevents:PutRule on resource: arn:aws:events:r:1:rule/x because no\nidentity-based policy allows the events:PutRule action\n", "apply", "The deploy role may not do events:PutRule here. If the module needs it, add it to permissions in the definition jobs", ""},
 		"passing a role":               {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:PassRole"), "apply", "do not add it to permissions: rdk apply would refuse it. If this is one of the project's own roles, functions or buckets, see that it has the project's names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions", "for example"},

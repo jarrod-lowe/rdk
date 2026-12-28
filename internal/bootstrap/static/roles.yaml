@@ -99,6 +99,9 @@ Resources:
           # count after a second or two, a bucket's once its access control by tag is
           # on, and what was deleted has none, which must be answered with "not found"
           # and not "access denied". Then the name alone decides.
+          # IAM leaves the path out when it checks a call about a role that is not there,
+          # so the roles are named without it too. Else one that was deleted by hand
+          # would stop every plan. For reads only: Terraform changes no missing role.
           # HeadBucket needs s3:ListBucket, so the names of the project's own files show.
           - Sid: ReadOwnSettings
             Effect: Allow
@@ -112,6 +115,7 @@ Resources:
               - s3:Get*
               - s3:List*
             Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*

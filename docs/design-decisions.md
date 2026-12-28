@@ -1988,7 +1988,8 @@ not stop a bucket's own policy that lets in the whole account, nor the apply rol
 
 **Decision — the list is by tag where AWS shows it, and by name.** The roles read the settings of this environment's own
 functions, log groups, buckets and roles. "If exists", as a new or deleted thing has no tags to show: then the name
-decides, and Terraform gets "not found" and not "access denied". A new kind adds its reads and its names.
+decides, and Terraform gets "not found" and not "access denied". For a role that is gone IAM leaves out the path, so roles are
+named without it too, for reads. A new kind adds its reads and its names.
 
 **Decision — the project's own data is refused too,** as a branch would read it. This environment's state is the one file that is
 not. Both roles are also refused calling a function, assuming a role, and decrypting directly or through Parameter Store or
@@ -2020,7 +2021,8 @@ in rdk of the read calls of every service. A key on a statement for the plan rol
 
 **Residual risk / still open.**
 
-- **Not yet tried in AWS.** The policies are tested against rdk's model of IAM, and the start of Terraform against a made-up S3.
+- The policies were tried in AWS as well as against rdk's model of IAM. The spec says what was not, such as Kinesis.
+- An encrypted parameter that a custom module makes stops every later plan, until someone deletes it by hand.
 - The denial is a list, so a service that a definition names can return contents that rdk does not know of. And some calls that
   Terraform needs return a secret: `cognito-idp:DescribeUserPoolClient`, an API's keys (`apigateway:GET`), a VPN's shared key.
 - An approved statement that changes a table's rows also returns the old ones, if the caller asks (`ReturnValues`).
