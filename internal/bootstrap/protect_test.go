@@ -309,6 +309,10 @@ func TestProtectPutsItsRulesetRight(t *testing.T) {
 			`[{"context":"rdk-checks","integration_id":15368,"later":"x"}]`, nil},
 		"settings of another rule, and of the conditions": {`(.rules[] | select(.type == "deletion") | .parameters.later) = 1 | .conditions.later = {a: 1} | .enforcement = "disabled"`,
 			`"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"later":{"a":1}},"rules":[{"type":"deletion","parameters":{"later":1}}`, nil},
+		"no conditions":         {`del(.conditions)`, mainRules, []string{`+        "refs/heads/main"`}},
+		"conditions are null":   {`.conditions = null`, mainRules, []string{`+        "refs/heads/main"`}},
+		"conditions are empty":  {`.conditions = {}`, mainRules, []string{`+        "refs/heads/main"`}},
+		"the condition is null": {`.conditions = {ref_name: null}`, mainRules, []string{`+        "refs/heads/main"`}},
 		// Not kept, so it is shown.
 		"what the script does not know": {`.later = false | .rules += [{type: "code_scanning", parameters: {tools: ["x"]}}] | .enforcement = "disabled"`,
 			mainRules, []string{`-  "later": false`, `-        "tools": [`}},

@@ -161,7 +161,7 @@ order | shape($want[0] | order) | tidy'
 # keep, is in the list of what goes.
 SHOW=$SHOW'
 order | del(.id, .node_id, .source, .source_type, .created_at, .updated_at, ._links, .current_user_can_bypass)
-| .conditions.ref_name |= map_values((. // []) | if type == "array" then sort else . end)'
+| .conditions.ref_name |= ((. // {}) | map_values((. // []) | if type == "array" then sort else . end))'
 
 # prepare FILE: with what a ruleset has to be in FILE.want, finds the one of that name, and
 # says what will change. It sets CHANGES to yes if anything will.
