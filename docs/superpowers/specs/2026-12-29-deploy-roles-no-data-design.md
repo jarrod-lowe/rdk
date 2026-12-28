@@ -1,0 +1,324 @@
+# Deploy roles that cannot read data
+
+**Status:** proposed (2026-12-29). Nothing is built, and nothing here was tried in AWS except where it says so.
+It meets R2 of [what jmail needs from rdk](https://github.com/jarrod-lowe/jmail-core/blob/main/docs/design/RDK-REQUIREMENTS.md).
+It builds on DD-21, DD-22 and DD-24, and does the reading half of the backlog's "Narrow the GitHub deploy roles to
+what each repo uses".
+
+## What is needed
+
+R2: nothing in the pipeline, on a branch or on `main`, can read what is stored in the account: files, rows, messages,
+logs, vectors, parameters, secrets or users. That includes other projects' data. The exceptions are the project's own
+Terraform state and, later, published addresses (R12).
+
+**Done when** both roles are refused each of those, in an account that holds another project's data, and still deploy.
+jmail needs it before rdk is set up in the account that holds stored email.
+
+## Problem
+
+- **Both roles have AWS's `ReadOnlyAccess`, on the whole account.** It reads S3 objects, table rows, log events, vectors,
+  every kind of SSM parameter and Cognito's users. Only `sqs:ReceiveMessage` is refused (DD-24). It does not allow
+  `secretsmanager:GetSecretValue`.
+- **Any branch can use the plan role,** by opening a pull request.
+- **Every project's state is in reach of both roles,** and state holds whatever Terraform knows.
+- **The apply role has a second way.** `ChangeOwn` gives it `s3:*`, `logs:*` and `lambda:*` on the project's own things, so
+  it could read their contents without `ReadOnlyAccess`.
+
+## In short
+
+1. `ReadOnlyAccess` goes from both roles. In its place is a short **allow list**: the settings of the environment's own
+   things, by name.
+2. Both roles get the same **denial** of reading contents, whatever else allows it.
+3. A project with custom Terraform (`kind: terraform`) can read the settings of the services that its `permissions` name.
+4. `RolesVersion` becomes 4 and the series 0.4, so every account is bootstrapped again.
+
+## Why both an allow list and a denial
+
+| | Stops what AWS adds later | Stops a resource's own policy | Stops the apply role's `s3:*` |
+| --- | --- | --- | --- |
+| Denial on top of `ReadOnlyAccess` | No | Yes, for what it lists | Yes |
+| Allow list alone | Yes | **No** | **No** |
+| Both | Yes | Yes, for what it lists | Yes |
+
+- **A denial alone fails open.** `ReadOnlyAccess` changed 21 times in the last year. Among what appeared were
+  `dynamodb:SearchVectors` and `s3vectors:QueryVectors`. Each would be open until rdk listed it.
+- **An allow list alone is not enough.** Inside one account, a bucket's policy can let a role in although the role's own
+  policy says nothing. One with `Principal: "*"` lets in everyone in the account. Only a denial stops that.
+- **`SecurityAudit` and `ViewOnlyAccess` were considered.** `SecurityAudit` still lists vectors and users, and seems to lack
+  `lambda:GetFunction`. `ViewOnlyAccess` lacks `iam:GetRole` and most settings of a bucket. AWS changes both too.
+
+## Design
+
+### What both roles may read
+
+One statement by name, and one for the calls that have to be wider. They replace `ReadOnlyAccess` in both roles.
+
+```yaml
+- Sid: ReadOwnSettings
+  Effect: Allow
+  Action:
+    - iam:Get*
+    - iam:List*
+    - lambda:Get*
+    - lambda:List*
+    - logs:Describe*
+    - logs:List*
+    - s3:Get*
+    - s3:List*
+  Resource:
+    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+    - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+    - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+    - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+- Sid: ReadToDeploy
+  Effect: Allow
+  Action:
+    - access-analyzer:ValidatePolicy
+    - logs:DescribeLogGroups
+  Resource: "*"
+- Sid: ReadBootstrap
+  Effect: Allow
+  Action:
+    - cloudformation:DescribeStacks
+    - s3:GetBucketTagging
+  Resource:
+    - !Ref AWS::StackId
+    - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+```
+
+- **Wildcards for actions, and names for resources.** A list of single actions would break a deploy when the provider
+  starts to make another call. The names are what limit this, and the denial below takes the contents out.
+- **No condition on tags.** The provider reads a new resource before its tags count, and a bucket's do not count until its
+  access control by tag is on.
+- **`logs:DescribeLogGroups` cannot be held to a name.** So the names of all log groups stay visible.
+- **`s3:ListBucket` is needed,** as it is what allows `HeadBucket`, which the provider calls. IAM cannot tell that from a
+  listing, so the names of files in the project's own buckets stay visible. Other buckets' are not.
+- **`cloudformation:DescribeStacks` is for the roles' own stack,** which is the one that `check-bootstrap.sh` reads.
+- The statements for the state stay as they are in both roles.
+
+### What both roles are denied
+
+In `guard-rdk` of both roles. It takes the place of `sqs:ReceiveMessage` in `Never`.
+
+```yaml
+# Files. The project's own state is the only exception.
+- Sid: NeverReadFiles
+  Effect: Deny
+  Action: s3:GetObject*
+  NotResource:
+    - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
+    - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+- Sid: NeverReadData
+  Effect: Deny
+  Action:
+    # Other ways to files
+    - s3:GetDataAccess
+    - s3express:CreateSession
+    - s3tables:GetTableData
+    # Rows
+    - dynamodb:BatchGetItem
+    - dynamodb:GetItem
+    - dynamodb:GetRecords
+    - dynamodb:PartiQLSelect
+    - dynamodb:Query
+    - dynamodb:ReadDataForReplication
+    - dynamodb:Scan
+    - dynamodb:SearchVectors
+    # Messages
+    - kinesis:GetRecords
+    - kinesis:SubscribeToShard
+    - ses:GetArchive*
+    - sqs:ReceiveMessage
+    # Logs
+    - logs:FilterLogEvents
+    - logs:GetLogEvents
+    - logs:GetLogObject
+    - logs:GetLogRecord
+    - logs:GetQueryResults
+    - logs:StartLiveTail
+    - logs:StartQuery
+    - logs:Unmask
+    # Vectors
+    - s3vectors:GetVectors
+    - s3vectors:ListVectors
+    - s3vectors:QueryVectors
+    # Parameters and secrets
+    - secretsmanager:BatchGetSecretValue
+    - secretsmanager:GetSecretValue
+    - ssm:GetParameter*
+    # Users, and the secrets of an app that logs them in
+    - cognito-idp:AdminGet*
+    - cognito-idp:AdminList*
+    - cognito-idp:ListUserPoolClientSecrets
+    - cognito-idp:ListUserSessions
+    - cognito-idp:ListUsers*
+    - identitystore:DescribeUser
+    - identitystore:ListUsers
+    # Someone else's access: a function's answer, or another role
+    - lambda:Invoke*
+    - sts:AssumeRole
+  Resource: "*"
+# Lambda decrypts a function's settings as the caller, so not that.
+- Sid: NeverDecrypt
+  Effect: Deny
+  Action: kms:Decrypt
+  Resource: "*"
+  Condition:
+    StringNotEquals:
+      kms:ViaService: !Sub lambda.${AWS::Region}.amazonaws.com
+```
+
+- **The project's own data is refused too.** Terraform never reads it: rdk's modules have no `aws_s3_object` and no
+  `force_destroy`.
+- **`kms:Decrypt` must not be refused outright.** Past deploys in the Sandbox show it in both roles, each time made by
+  Lambda, for a function that was being read or changed. A key that is absent counts as not equal, so a direct call is
+  refused.
+- **`sts:AssumeRole` closes a way round.** The apply role may create a role, and a role whose trust names the apply role can
+  be assumed with no permission of the caller's. The workflow's own login is another action,
+  `sts:AssumeRoleWithWebIdentity`, which this does not touch.
+- **`lambda:Invoke*` is refused** because a function can return what it reads. R5 (tests after a deploy) has to add calls that are
+  declared. A `post-apply` hook that calls a function would stop working.
+- **`ssm:GetParameter*` is refused on everything,** not on some paths. AWS does not apply a denial of single parameters to
+  `GetParametersByPath`. R12 can turn this into `NotResource` with one reserved path, for `ssm:GetParameter` alone.
+- **It is the same text in both roles.** A test compares them.
+
+### Custom Terraform
+
+Today `permissions` go to the apply role only, and `ReadOnlyAccess` does the reading for both. Without it, a module that makes a
+queue could not be planned.
+
+**The rule:** for each service that a statement in `permissions` names, both roles may do `Get*`, `List*` and `Describe*`.
+
+- **On every resource of the service,** as many `Describe` calls cannot be held to one. This shows settings of other projects'
+  things in that service. The denial still keeps the contents out.
+- **Except for `iam`, `lambda`, `logs` and `s3`,** where the reads are held to the statement's own `Resource`. The base covers the
+  environment's own things already, and the settings of other projects' functions should stay closed.
+- **The administrator sees it.** `permissions.json`, `bootstrap.sh` and the README list the services that both roles may read.
+- **No new field.** A module that only reads another service, such as a data source for a VPC, declares a statement with that
+  read, such as `ec2:DescribeVpcs`.
+- A project without `permissions` gets none of this. jmail is one.
+
+**What custom modules lose:**
+
+- `aws_ssm_parameter`, as the provider always reads the value back. The parameter would be made, and the apply would then fail.
+- `aws_s3_object`, `aws_lambda_invocation`, and any data source that returns contents.
+- Data sources for IAM policies, such as AWS's own, as `permissions` may not ask for `iam`. The ARN can be written out.
+
+**What it does not refuse:** contents that the denial does not list, in a service that a module names. `athena`, `states` (the
+history of an execution) and `cognito-idp:DescribeUserPoolClient` (a client's secret) are examples. Only an approved
+statement opens them. R9 has to deal with the last one.
+
+**Not chosen:**
+
+- *Read actions derived from a list for each service.* rdk would have to know every service, which custom Terraform exists to avoid.
+- *A key on a statement for the plan role.* The raw Terraform spec suggested it. It is more to write, and to forget.
+- *`ReadOnlyAccess` for projects with `permissions`.* One custom module would open the whole account again.
+
+### Messages
+
+| Where | Change |
+| --- | --- |
+| `lib.sh`, `refusal_advice`, for a plan | It says that this cannot be allowed. It should say to name the service in `permissions`, and for an explicit denial that rdk never allows it |
+| `hooks.go`, and the seeded hooks | What each role may do: no `ReadOnlyAccess`, and no calls to functions |
+| `readme.go`, the bootstrap README | "What the roles can do" and "What the limits do not cover" |
+| `docs/errors.md` | Whatever mentions the plan role's reads |
+
+### Versions
+
+- **`RolesVersion` becomes 4.** Its rule is to raise it when older roles must no longer be used. DD-24 did not, as taking
+  messages was a smaller risk.
+- **An apply stops until the bootstrap. A plan only warns.** So in an account that is deployed already, a branch keeps the old
+  access until an administrator runs the bootstrap. In a new account nothing old exists, which is jmail's case.
+- **The series becomes 0.4,** with notes, as an upgrade needs a bootstrap. No code helps a project to migrate
+  (`docs/releases/README.md`).
+
+### Sizes
+
+| | Now | Limit |
+| --- | --- | --- |
+| Apply role, inline, longest names | about 4,630 characters | 10,240, and a test stops at 4,900 |
+| Plan role, inline | about 500 | 10,240 |
+| `roles.yaml` | 21.6 KB | 51,200 bytes, and a test stops at 45,000 |
+
+This adds about 2,600 characters to each role, with the longest names, so the apply role would have about 7,250. The apply role's test limit has to rise, once, to fit it.
+The reads for custom Terraform go in a managed policy for both roles, not in the inline ones.
+
+## What it does not stop
+
+**Merged code can still get at its own project's data.** Review is what guards this, as it does today:
+
+- a new function, whose role may read the project's buckets, and which logs or sends what it reads;
+- a bucket policy, or a role's trust, that names another account or GitHub;
+- a log subscription that sends logs elsewhere.
+
+The boundary (DD-22) holds the functions and roles among these to the project's own buckets.
+
+**Still visible to a branch:**
+
+- the names of all log groups, and of the files in the project's own buckets;
+- the settings of the project's own functions, environment variables included, and their code;
+- the project's own state;
+- settings of things whose name fits by chance: `acme-dev-*` also matches a project named `acme-dev`. Its contents are refused.
+
+**What it takes away from later plans:** the backlog's "IAM unit tests" counted on the policy simulator, which
+`ReadOnlyAccess` allows. That work would have to add it.
+
+## Testing
+
+### In rdk's suite
+
+- Both roles are refused each action of the denial, on the project's own things and on another's, also where a resource policy
+  allows it.
+- The own state can be read, and another environment's and project's cannot.
+- Each call that the provider makes for rdk's kinds is allowed, by both roles, from the list below.
+- The denial is the same in both roles, and neither has a managed policy of AWS's.
+- A decryption for Lambda is not refused, and a direct one is.
+- With `permissions`, both roles read the services that are named and no others.
+- The sizes, the golden projects, and the messages. The model of IAM may need `NotResource`.
+
+**The calls to allow** were read in the source of provider 6.75.0, and most were then seen in the Sandbox's CloudTrail. CloudTrail's
+event history does not show reads of objects, or `HeadBucket`. The lookups were capped, so a rare call may be missing.
+
+- *S3:* `ListBucket`; `GetBucket*` for the policy, ACL, CORS, website, versioning, request payment, logging, tags, public access
+  block, access control by tag and object lock; `GetAccelerateConfiguration`, `GetEncryptionConfiguration`,
+  `GetLifecycleConfiguration`, `GetReplicationConfiguration`; `ListTagsForResource`.
+- *Lambda:* `GetFunction`, `GetFunctionCodeSigningConfig`, `ListVersionsByFunction`, `GetPolicy`.
+- *Logs:* `DescribeLogGroups`, `ListTagsForResource`.
+- *IAM:* `GetRole`, `GetRolePolicy`, `ListRolePolicies`, `ListAttachedRolePolicies`.
+
+### Live, in the Sandbox
+
+This comes before the pull request leaves draft. It costs money, so it needs a price and the owner's approval first.
+The data is made up, and belongs to a second project.
+
+1. *Another project's data:* an object, a table row, a queue message, a log event, a vector, a plain and an encrypted parameter, a
+   secret, and a user in a pool. One bucket and one secret have a policy that lets in the whole account.
+2. *From a branch,* with the plan role: each is refused. So are the state of the other project, and the project's own object and
+   log event.
+3. *From `main`,* with the apply role: the same, and a call to a function, and assuming a role made to trust it.
+4. *A control:* an administrator can read each of them. Otherwise a refusal may only mean that nothing is there.
+5. *It still deploys:* create, a plan with no changes, change, and destroy, with a function connected to a bucket.
+6. *An upgrade* from 0.3: the apply stops until the bootstrap, and works after it.
+7. *Custom Terraform:* a queue and an event source mapping plan and apply. `aws_ssm_parameter` fails with the right advice.
+
+The check in the account that holds stored email is jmail's own, in its step 1.1.
+
+## What it touches
+
+One pull request: `internal/bootstrap` (`roles.yaml`, `permissions.go`, `readme.go`, `bootstrap.go`), `internal/pipeline` (`hooks.go`,
+`lib.sh`), their tests, the golden projects, `SERIES` and the notes. In the documents: a new design decision, which amends DD-21, DD-23 and DD-24;
+the raw Terraform spec's "Reading: the plan role"; and the backlog.
+
+[Pull request 49](https://github.com/jarrod-lowe/rdk/pull/49) changes `readme.go`, the golden READMEs and how release notes are kept, so it is
+easier to build this after it merges.
+
+## For the owner to decide
+
+Each has a recommendation, which the design above follows.
+
+1. **An allow list with a denial,** and not a denial alone, though it costs custom modules more.
+2. **Custom modules lose `aws_ssm_parameter`** until something needs it. The alternative, to allow the project's own path, opens the
+   project's own parameters to any branch.
+3. **Hooks cannot call functions** until R5 lets a project declare it.
+4. **`RolesVersion` 4,** which stops applies until a bootstrap, and not only a warning.
+5. **What merged code can do is left to review.** Of the ways round, only assuming a role is closed.
