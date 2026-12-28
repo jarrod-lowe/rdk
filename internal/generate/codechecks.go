@@ -91,7 +91,7 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 	b.WriteString("- `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,\n")
 	b.WriteString("  which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow\n")
 	b.WriteString("  of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash\n")
-	b.WriteString("  that no version of the action has.\n")
+	b.WriteString("  that no version of the action has, and does not look in a job with `if: false`.\n")
 	b.WriteString("- `rdk-release` keeps an issue open while there is a newer release of rdk, with the commands\n")
 	b.WriteString("  to upgrade, and closes it when you have upgraded. If you close it yourself, the next run\n")
 	b.WriteString("  opens another. If issues are switched off, or GitHub does not answer, it says so and\n")
