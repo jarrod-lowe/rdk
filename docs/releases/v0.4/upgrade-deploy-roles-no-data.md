@@ -4,4 +4,4 @@
 
   With custom Terraform (`kind: terraform`), both roles can also read the settings of the services that `permissions` name. If a module only reads a service, such as with a data source for a VPC, add a statement for that. A module can no longer have an encrypted `aws_ssm_parameter`, an `aws_s3_object`, an `aws_lambda_invocation`, or a data source for an IAM policy of AWS's. A plain `aws_ssm_parameter` needs a name that begins with the new `var.rdk.parameter_path`, and a statement with `ssm:GetParameter` on `parameter${parameter_path}…`: any branch can then read what is there. `rdk apply` refuses `ssm:GetParameter`, and so `ssm:*`, on anything wider.
 
-  A project cannot be called `aws` or `ssm`.
+  A project cannot be called `aws` or `ssm`, which AWS keeps for itself in Parameter Store: `rdk apply` refuses the name (`reserved-name`).

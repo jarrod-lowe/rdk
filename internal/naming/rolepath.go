@@ -75,10 +75,18 @@ func CheckParameterPath(p string) error {
 	if err != nil {
 		return err
 	}
-	if s := strings.ToLower(first); s == "aws" || s == "ssm" {
-		return fmt.Errorf("path %q: AWS keeps /%s/ for itself", p, s)
+	if KeptBySSM(first) {
+		return fmt.Errorf("path %q: AWS keeps /%s/ for itself", p, strings.ToLower(first))
 	}
 	return nil
+}
+
+// KeptBySSM says whether AWS keeps the names under /<first>/ in Parameter Store for
+// itself. A project's name comes first in the default policy's path, so the config
+// refuses such a name, whichever policy is used: a project should not be stuck with it.
+func KeptBySSM(first string) bool {
+	s := strings.ToLower(first)
+	return s == "aws" || s == "ssm"
 }
 
 // MaxParameterPathLength is rdk's limit. SSM takes a name of about 1,000 characters,

@@ -312,7 +312,8 @@ answer goes to:
 **rdk does not trust the answer,** as the denial is built on it. It checks what it checks of a role's path:
 
 - it begins and ends with `/`, has no empty segment, and holds only what SSM takes in a name, so no `*`, `?` or `$`;
-- it is not `/`, and is not under `/aws/` or `/ssm/`, which AWS keeps. So a project cannot be called `aws` or `ssm`;
+- it is not `/`, and is not under `/aws/` or `/ssm/`, which AWS keeps. So a project cannot be called `aws` or `ssm`: `rdk apply` refuses the name
+  itself, with `reserved-name`, and `rdk init` does not suggest it;
 - it has 128 characters at most;
 - no environment's path is equal to another's, or the start of it, and nor is a made-up second project's.
 
