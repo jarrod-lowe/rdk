@@ -218,7 +218,7 @@ an `Allow` cannot undo a denial. rdk writes each project's `roles.yaml`, so it c
 permissions:
   - Effect: Allow
     Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter, ssm:AddTagsToResource]
-    Resource: "arn:aws:ssm:${region}:${account}:parameter/${project}/${environment}/settings/*"
+    Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"
 ```
 
 `ssm:GetParameter` then leaves `NeverReadData`, in both roles, for a statement of its own:
@@ -228,13 +228,14 @@ permissions:
   Effect: Deny
   Action: ssm:GetParameter
   NotResource:
-    - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/settings/*
+    - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPath}settings/*
 ```
 
+- **The naming policy decides which path is the environment's own,** as it decides the path of roles (DD-22). Nothing else builds
+  it. *Decided by the owner* (2026-12-29); the next section has how.
 - **Only a path of the environment's own.** In a statement whose actions include `ssm:GetParameter`, by a wildcard too, every
-  resource must begin with `parameter/${project}/${environment}/` or `parameter/${prefix}/`, with `${region}` and `${account}`
-  before it. `rdk apply` refuses anything else, **with `without_tags` and a reason too.** Otherwise one definition could open another
-  project's login tokens. `${prefix}-*` is not enough, as `acme-dev-*` fits a project named `acme-dev`.
+  resource must be `parameter${parameter_path}` and what follows it, with `${region}` and `${account}` before it. `rdk apply` refuses
+  anything else, **with `without_tags` and a reason too.** Otherwise one definition could open another project's login tokens.
 - **Only plain values.** An encrypted one is refused still, by `NeverDecrypt`. So a secret put under the path by hand stays closed, if it
   is a `SecureString`.
 - **An administrator approves it.** The bootstrap says that any branch can read the plain parameters under the path.
@@ -244,6 +245,37 @@ permissions:
 - `access` is not affected: it is for functions, which the denial does not hold.
 
 It is for SSM only. The same could be done for files, for `aws_s3_object`, if something needs it. R12 may use the same way.
+
+#### Where the path comes from
+
+`naming.Namer` gains a method beside `RolePath`:
+
+```go
+ParameterPath(project string, env Environment) (string, error)
+```
+
+The default policy gives `/<project>/<env>/`, as for log groups. Like `RolePath`, it is told only the environment's name and type. The
+answer goes to:
+
+| Where | How |
+| --- | --- |
+| the roles stack | a parameter, `ParameterPath`, in every project, so that the template stays the same for each environment |
+| `permissions` | a seventh placeholder, `${parameter_path}` |
+| a custom module | `var.rdk.parameter_path`, to name its parameters with |
+| the pipeline, `bootstrap.sh` and the READMEs | as the path of roles |
+
+**rdk does not trust the answer,** as the denial is built on it. It checks what it checks of a role's path:
+
+- it begins and ends with `/`, has no empty segment, and holds only what SSM takes in a name, so no `*`, `?` or `$`;
+- it is not `/`, and is not under `/aws/` or `/ssm/`, which AWS keeps;
+- no environment's path is equal to another's, or the start of it, and nor is a made-up second project's.
+
+As for roles, that is a probe: rdk cannot see the other projects in the account. **An apply stops before Terraform when the deployed stack has
+another path,** as it does for the path of roles.
+
+The other names in this design (`${Project}-${Environment}-*` and the log groups' path) are written for the default policy, as the
+roles stack is today. `rdk apply` refuses a policy whose names do not begin with them. The backlog's "Resource name prefixes from the
+naming policy" is what would change both, and is not part of this.
 
 #### What stays open, and what was not chosen
 
@@ -319,6 +351,7 @@ The boundary (DD-22) holds the functions and roles among these to the project's 
 - With `permissions`, both roles read the services that are named and no others.
 - With a path opened, both roles may read a parameter under it, and are refused one beside it, another environment's, and the
   other three calls that read parameters. `rdk apply` refuses each wider form, with a reason too.
+- With a naming policy that gives another parameter path, the default one appears nowhere in the result. Each bad path is refused.
 - The sizes, the golden projects, and the messages. The model of IAM may need `NotResource`.
 
 **The calls to allow** were read in the source of provider 6.75.0, and most were then seen in the Sandbox's CloudTrail. CloudTrail's
@@ -351,7 +384,8 @@ The check in the account that holds stored email is jmail's own, in its step 1.1
 
 ## What it touches
 
-One pull request: `internal/bootstrap` (`roles.yaml`, `permissions.go`, `readme.go`, `bootstrap.go`), `internal/perm`, `internal/pipeline` (`hooks.go`,
+One pull request: `internal/bootstrap` (`roles.yaml`, `permissions.go`, `readme.go`, `bootstrap.go`), `internal/perm`, `internal/naming`, `internal/apply`,
+`internal/pipeline` (`hooks.go`,
 `lib.sh`), their tests, the golden projects, `SERIES` and the notes. In the documents: a new design decision, which amends DD-21, DD-23 and DD-24;
 the raw Terraform spec's "Reading: the plan role"; and the backlog.
 
@@ -364,7 +398,7 @@ Each has a recommendation, which the design above follows.
 
 1. **An allow list with a denial,** and not a denial alone, though it costs custom modules more.
 2. **Custom modules can open a path of the project's own in SSM,** for plain parameters, through `permissions`. *Decided by the owner*
-   (2026-12-29), in place of refusing every parameter.
+   (2026-12-29), in place of refusing every parameter. The naming policy decides where the project's own paths begin.
 3. **Hooks cannot call functions** until R5 lets a project declare it.
 4. **`RolesVersion` 4,** which stops applies until a bootstrap, and not only a warning.
 5. **What merged code can do is left to review.** Of the ways round, only assuming a role is closed.
