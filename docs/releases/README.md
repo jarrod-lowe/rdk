@@ -35,7 +35,8 @@ not conflict. Add it in the pull request of the change, as `v<series>/<short-nam
   changes what is deployed. Put each paragraph on one line, as GitHub keeps the line breaks.
 - Do not name the version: it is not known yet, and the release says it.
 - You can correct a file. Once it is released, that changes no release, and it is not to be
-  renamed or deleted.
+  renamed or deleted. (A file `0-until-…` has the notes of the releases until that one, and is in
+  no later release.)
 
 A change that users do not notice needs no file.
 
@@ -44,9 +45,6 @@ named `upgrade-`, and then all others. Each group is in the order in which `main
 files, the oldest first**, and by name within one pull request. A link to the changes and GitHub's
 list of the merged pull requests follow. Without a file there is only that, and the workflow warns.
 A practice run shows the text just as it will be published, but for the version.
-
-`v0.1.0.md`, `v0.2.md` and `v0.3.md` are from before, and `v0.3.md` is for v0.3.7 and earlier.
-Do not add to them.
 
 **Until the first real project exists**, outside rdk's own tests, write no code that helps a
 project to migrate, no one-time warnings and no long upgrade notes. The upgrade test stays.

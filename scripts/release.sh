@@ -106,8 +106,8 @@ check() {
 # choose_notes sets `notes`, the text that comes before GitHub's list of the merged pull
 # requests. It has each file of docs/releases/v*/ that was added since the last release:
 # those named upgrade-*.md first, and each group in the order in which main got the files.
-# A published file that was edited or renamed since is not new. `any` is empty if there
-# are no such files.
+# A published file that was edited or renamed since is not new, and nor is 0-until-*.md,
+# with all notes from before each change had a file. `any` is empty if there are no files.
 choose_notes() {
   local files=':(glob)docs/releases/v*/*.md' added order file text upgrade='' other='' newline=$'\n'
   [ "$(git rev-parse --is-shallow-repository)" = false ] ||
@@ -122,6 +122,7 @@ choose_notes() {
     text=$(git show "$commit:$file") || die "cannot read $file"
     [[ $text == *[![:space:]]* ]] || continue
     case ${file##*/} in
+      0-until-*) ;;
       upgrade-*) upgrade+=$text$newline ;;
       *) other+=$text$newline ;;
     esac

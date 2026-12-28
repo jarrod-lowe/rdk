@@ -335,10 +335,16 @@ func TestReleaseNotes(t *testing.T) {
 		"the series is raised before a file is released": {func(s *releaseSandbox) {
 			s.note("v0.3/later.md", "- Later.\n")
 		}, "v0.1.0", "- What is new.\n- Later.\n\n"},
-		"not the notes of a whole series": {func(s *releaseSandbox) {
-			s.write("docs/releases/v0.2.md", "Old.\n")
+		// However much it changes, and wherever it was: this is not left to git's guess.
+		"the notes of before there was a file for each change": {func(s *releaseSandbox) {
+			s.note("v0.2.md", "Old.\n")
+			released(s)
+			s.git("mv", "docs/releases/v0.2.md", "docs/releases/v0.2/0-until-v0.2.6.md")
+			s.commit()
+			s.note("v0.2/0-until-v0.2.6.md", "Another text,\nof more lines.\n")
+			s.note("v0.2/b.md", "- B.\n")
 			s.note("README.md", "How to release.\n")
-		}, "v0.1.0", "- What is new.\n\n"},
+		}, "v0.2.6", "- B.\n\n"},
 		// The branch z is the older one by its commits, and is merged last. The file names
 		// are not in the order either.
 		"the order of the merges": {func(s *releaseSandbox) {
