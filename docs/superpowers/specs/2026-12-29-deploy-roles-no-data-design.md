@@ -1,6 +1,6 @@
 # Deploy roles that cannot read data
 
-**Status:** proposed (2026-12-29). Nothing is built, and nothing here was tried in AWS except where it says so.
+**Status:** decided (2026-12-29), and not built. Nothing here was tried in AWS except where it says so.
 It meets R2 of [what jmail needs from rdk](https://github.com/jarrod-lowe/jmail-core/blob/main/docs/design/RDK-REQUIREMENTS.md).
 It builds on DD-21, DD-22 and DD-24, and does the reading half of the backlog's "Narrow the GitHub deploy roles to
 what each repo uses".
@@ -28,8 +28,9 @@ jmail needs it before rdk is set up in the account that holds stored email.
 ## In short
 
 1. `ReadOnlyAccess` goes from both roles. In its place is a short **allow list**: the settings of the environment's own
-   things, by name.
-2. Both roles get the same **denial** of reading contents, whatever else allows it.
+   things, by tag where AWS shows the tags, and by name.
+2. Both roles get the same **denial** of reading contents, whatever else allows it. The two are one managed policy, which both
+   roles have.
 3. A project with custom Terraform (`kind: terraform`) can read the settings of the services that its `permissions` name, and
    the plain parameters under a path of its own that they name.
 4. `RolesVersion` becomes 4 and the series 0.4, so every account is bootstrapped again.
@@ -53,7 +54,7 @@ jmail needs it before rdk is set up in the account that holds stored email.
 
 ### What both roles may read
 
-One statement by name, and one for the calls that have to be wider. They replace `ReadOnlyAccess` in both roles.
+One statement for the environment's own things, and two short ones for what is not its own. They replace `ReadOnlyAccess`.
 
 ```yaml
 - Sid: ReadOwnSettings
@@ -72,6 +73,10 @@ One statement by name, and one for the calls that have to be wider. They replace
     - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
     - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
     - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+  Condition:
+    StringEqualsIfExists:
+      aws:ResourceTag/rdk:project: !Sub ${Project}
+      aws:ResourceTag/rdk:environment: !Sub ${Environment}
 - Sid: ReadToDeploy
   Effect: Allow
   Action:
@@ -90,8 +95,17 @@ One statement by name, and one for the calls that have to be wider. They replace
 
 - **Wildcards for actions, and names for resources.** A list of single actions would break a deploy when the provider
   starts to make another call. The names are what limit this, and the denial below takes the contents out.
-- **No condition on tags.** The provider reads a new resource before its tags count, and a bucket's do not count until its
-  access control by tag is on.
+- **Tags wherever AWS shows them, and one statement for every kind.** *Decided by the owner* (2026-12-29): rely on tags where that is
+  possible, so that statements can be put together and the policies stay small. A new kind adds two actions and a name here.
+- **"If exists", and names beside the tags, because a thing may have no tags to show.** With `StringEquals` alone:
+  - *a new thing* would be refused for a moment. In the Sandbox, calls on a new log group were refused for a second or two, until its tags
+    counted. The provider tries a change again, and is not known to do so for a read;
+  - *a deleted thing* would give "access denied" in place of "not found". The provider asks after a delete, and when something was
+    deleted by hand, and needs to hear "not found". Past deploys got that answer for functions, tables, mappings and
+    permissions;
+  - *a bucket* shows its tags only once its access control by tag is on.
+
+  Then the name alone decides. When the tags are there and are another project's, the read is refused.
 - **`logs:DescribeLogGroups` cannot be held to a name.** So the names of all log groups stay visible.
 - **`s3:ListBucket` is needed,** as it is what allows `HeadBucket`, which the provider calls. IAM cannot tell that from a
   listing, so the names of files in the project's own buckets stay visible. Other buckets' are not.
@@ -100,7 +114,7 @@ One statement by name, and one for the calls that have to be wider. They replace
 
 ### What both roles are denied
 
-In `guard-rdk` of both roles. It takes the place of `sqs:ReceiveMessage` in `Never`.
+It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both roles, so the plan role's `guard-rdk` goes.
 
 ```yaml
 # Files. The project's own state is the only exception.
@@ -185,7 +199,16 @@ In `guard-rdk` of both roles. It takes the place of `sqs:ReceiveMessage` in `Nev
   declared. A `post-apply` hook that calls a function would stop working.
 - **Parameters are refused everywhere, unless a definition opens a path** of the project's own. Only `ssm:GetParameter` can be
   opened. AWS does not apply a denial of single parameters to `GetParametersByPath`, so that stays refused.
-- **It is the same text in both roles.** A test compares them.
+
+### One policy for both roles
+
+What both may read and what both are denied is the same, so it is written once: a customer managed policy in the roles stack, attached to
+both roles.
+
+- **It has its own limit,** of 6,144 characters, and takes nothing from the 10,240 of a role's inline policies. The apply role needs those
+  for the kinds to come.
+- **The apply role cannot change it or detach it.** Its ARN joins the boundary's in `KeepRdk`, which protects both roles already.
+- **The naming policy names it,** as it names the boundary.
 
 ### Custom Terraform
 
@@ -194,10 +217,12 @@ queue could not be planned.
 
 **The rule:** for each service that a statement in `permissions` names, both roles may do `Get*`, `List*` and `Describe*`.
 
-- **On every resource of the service,** as many `Describe` calls cannot be held to one. This shows settings of other projects'
-  things in that service. The denial still keeps the contents out.
-- **Except for `iam`, `lambda`, `logs` and `s3`,** where the reads are held to the statement's own `Resource`. The base covers the
-  environment's own things already, and the settings of other projects' functions should stay closed.
+- **They are one statement for all the services together,** in the policy that both roles have, with the same tag condition as above and
+  `Resource: "*"`. It has no names, as many of these things have a generated id, and many `Describe` calls take no resource at all.
+- **So another rdk project's tagged things are refused** wherever the service shows IAM their tags. What has no tags, or is in a call that
+  shows none, can be read: its settings, and not the contents that the denial lists.
+- **`iam`, `lambda`, `logs` and `s3` are held to the statement's own `Resource`** as well, in one more statement for the four. The base
+  covers the environment's own things already, and settings of functions outside rdk, which have no tags, should stay closed.
 - **The administrator sees it.** `permissions.json`, `bootstrap.sh` and the README list the services that both roles may read.
 - **No new field.** A module that only reads another service, such as a data source for a VPC, declares a statement with that
   read, such as `ec2:DescribeVpcs`.
@@ -309,14 +334,18 @@ statement opens them. R9 has to deal with the last one.
 
 ### Sizes
 
-| | Now | Limit |
-| --- | --- | --- |
-| Apply role, inline, longest names | about 4,630 characters | 10,240, and a test stops at 4,900 |
-| Plan role, inline | about 500 | 10,240 |
-| `roles.yaml` | 21.6 KB | 51,200 bytes, and a test stops at 45,000 |
+Measured from the text above, with the longest names:
 
-This adds about 2,600 characters to each role, with the longest names, so the apply role would have about 7,250. The apply role's test limit has to rise, once, to fit it.
-The reads for custom Terraform go in a managed policy for both roles, not in the inline ones.
+| | Now | With this | Limit |
+| --- | --- | --- | --- |
+| The shared policy | none | about 2,900 characters | 6,144 |
+| Apply role, inline | about 4,630 | about 4,800, for the shared policy's ARN in `KeepRdk` | 10,240, and a test stops at 4,900 |
+| Plan role, inline | about 500 | less, as its `guard-rdk` goes | 10,240 |
+| `roles.yaml` | 21.6 KB | a few KB more | 51,200 bytes, and a test stops at 45,000 |
+
+Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds some 60
+characters to the shared policy for each service it names, and the length of each path that it opens. `rdk apply` has to refuse what does not
+fit, as it does for the boundary.
 
 ## What it does not stop
 
@@ -333,7 +362,8 @@ The boundary (DD-22) holds the functions and roles among these to the project's 
 - the names of all log groups, and of the files in the project's own buckets;
 - the settings of the project's own functions, environment variables included, and their code;
 - the project's own state;
-- settings of things whose name fits by chance: `acme-dev-*` also matches a project named `acme-dev`. Its contents are refused.
+- settings of things whose name fits by chance and that show no tags. `acme-dev-*` also matches a project named `acme-dev`, whose tagged things
+  are refused.
 
 **What it takes away from later plans:** the backlog's "IAM unit tests" counted on the policy simulator, which
 `ReadOnlyAccess` allows. That work would have to add it.
@@ -346,7 +376,8 @@ The boundary (DD-22) holds the functions and roles among these to the project's 
   allows it.
 - The own state can be read, and another environment's and project's cannot.
 - Each call that the provider makes for rdk's kinds is allowed, by both roles, from the list below.
-- The denial is the same in both roles, and neither has a managed policy of AWS's.
+- Both roles have the shared policy, and none of AWS's. The apply role cannot change it, or detach it.
+- A read is refused for another project's tags, and allowed by name for a thing that has no tags or is not there.
 - A decryption for Lambda is not refused, and a direct one is.
 - With `permissions`, both roles read the services that are named and no others.
 - With a path opened, both roles may read a parameter under it, and are refused one beside it, another environment's, and the
@@ -375,9 +406,10 @@ The data is made up, and belongs to a second project.
    log event.
 3. *From `main`,* with the apply role: the same, and a call to a function, and assuming a role made to trust it.
 4. *A control:* an administrator can read each of them. Otherwise a refusal may only mean that nothing is there.
-5. *It still deploys:* create, a plan with no changes, change, and destroy, with a function connected to a bucket.
+5. *It still deploys:* create, a plan with no changes, change, and destroy, with a function connected to a bucket. A function that is
+   deleted by hand is made again, and does not give "access denied". Another project's function whose name fits is refused by its tags.
 6. *An upgrade* from 0.3: the apply stops until the bootstrap, and works after it.
-7. *Custom Terraform:* a queue and an event source mapping plan and apply. A plain `aws_ssm_parameter` under an opened
+7. *Custom Terraform:* a queue and an event source mapping plan, apply and are destroyed. A plain `aws_ssm_parameter` under an opened
    path does too. One outside it, and an encrypted one, fail with the right advice.
 
 The check in the account that holds stored email is jmail's own, in its step 1.1.
@@ -392,13 +424,14 @@ the raw Terraform spec's "Reading: the plan role"; and the backlog.
 [Pull request 49](https://github.com/jarrod-lowe/rdk/pull/49) changes `readme.go`, the golden READMEs and how release notes are kept, so it is
 easier to build this after it merges.
 
-## For the owner to decide
+## Decisions
 
-Each has a recommendation, which the design above follows.
+All made by the owner, on 29 December 2026:
 
 1. **An allow list with a denial,** and not a denial alone, though it costs custom modules more.
-2. **Custom modules can open a path of the project's own in SSM,** for plain parameters, through `permissions`. *Decided by the owner*
-   (2026-12-29), in place of refusing every parameter. The naming policy decides where the project's own paths begin.
+2. **Custom modules can open a path of the project's own in SSM,** for plain parameters, through `permissions`. That is in
+   place of refusing every parameter. The naming policy decides where the project's own paths begin.
 3. **Hooks cannot call functions** until R5 lets a project declare it.
 4. **`RolesVersion` 4,** which stops applies until a bootstrap, and not only a warning.
 5. **What merged code can do is left to review.** Of the ways round, only assuming a role is closed.
+6. **Tags where possible,** in few statements, to keep the policies small.
