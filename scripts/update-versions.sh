@@ -65,6 +65,11 @@ trap 'exit 143' TERM
 
 needs_a_name=" terraform aws-provider "
 
+# stays_at prints the major version that a tool is held at, if it is. docs/backlog.md says why.
+stays_at() { # <name>
+  case $1 in betterleaks) echo 1 ;; esac
+}
+
 all="$(awk '!/^#/ && !seen[$1]++ { printf "%s ", $1 }' "$tools_txt")aws-provider govulncheck cfn-lint"
 for name in $names; do
   case " $all " in *" $name "*) ;; *) die "there is no $name here. There are: $all" ;; esac
@@ -141,6 +146,7 @@ current() { # <name>
 # versions writes the published versions to $work/versions: those of three numbers, so
 # none that comes before a release.
 versions() { # <name>
+  local major latest
   case $1 in
     cfn-lint)
       fetch https://pypi.org/pypi/cfn-lint/json "$work/pypi"
@@ -153,6 +159,13 @@ versions() { # <name>
   esac || die "could not ask for the versions of $1"
   sed -nE 's#^(.*refs/tags/)?v?([0-9]+\.[0-9]+\.[0-9]+)$#\2#p' "$work/tags" >"$work/versions"
   [ -s "$work/versions" ] || die "nobody gave a version of $1"
+  major=$(stays_at "$1")
+  [ -n "$major" ] || return 0
+  latest=$(LC_ALL=C sort -Vr "$work/versions" | awk 'NR == 1')
+  [ "${latest%%.*}" = "$major" ] || say "$1 stays at version $major, and there is $latest: see docs/backlog.md"
+  awk -F . -v major="$major" '$1 == major' "$work/versions" >"$work/held"
+  [ -s "$work/held" ] || die "nobody gave a version $major of $1"
+  cat "$work/held" >"$work/versions"
 }
 
 # published sets seconds to when a version came out, and to nothing if there is a tag, and

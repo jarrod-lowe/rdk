@@ -4,7 +4,8 @@
 # and fails if one has a known vulnerability. Dependabot's alerts do not see an action that
 # is pinned by a hash. zizmor does: it asks the action's repository which tag is at that
 # commit, and looks that version up. For a hash that no tag is at, it can look nothing up,
-# and says nothing.
+# and says nothing. It also says nothing of an action in a job with "if: false", as it
+# leaves out jobs that never run.
 #
 # --versions also fails if the version in the comment after a hash is not at that hash. The
 # hash then has another version than people think, or the tag was moved.
@@ -41,14 +42,43 @@ case $status in
   *) stop "zizmor could not look, so nothing is known about the actions: see above" ;;
 esac
 # shellcheck disable=SC2016 # jq's own variables
-lines=$(jq -r --argjson audits "$audits" '
-  .[] | select((.ignored | not) and (.ident as $i | $audits | index($i)))
-  | (.locations | map(select(.symbolic.kind == "Primary")) | .[0] // error("a finding has no place")) as $at
-  | "\($at.symbolic.key.Local.verbatim_path // "?"):\($at.concrete.location.start_point.row + 1): \($at.concrete.feature | gsub("\\s+"; " ")): " +
-    (if .ident == "known-vulnerable-actions" then "https://github.com/advisories/\($at.symbolic.annotation)" else "\(.desc): \($at.symbolic.annotation)" end)
+found=$(jq -c --argjson audits "$audits" '
+  map(select((.ignored | not) and (.ident as $i | $audits | index($i)))
+    | (.locations | map(select(.symbolic.kind == "Primary")) | .[0] // error("a finding has no place")) as $at
+    | {
+        vulnerable: (.ident == "known-vulnerable-actions"),
+        # The place of a wrong version is its comment, so the name is in another one.
+        action: ([.locations[].concrete.feature | capture("^(uses:\\s*)?[\"\u0027]?(?<name>[^\\s\"\u0027@]+)@").name] | .[0] // "an action"),
+        file: ($at.symbolic.key.Local.verbatim_path // "?"),
+        line: ($at.concrete.location.start_point.row + 1),
+        text: ($at.concrete.feature | gsub("\\s+"; " ")),
+        why: (if .ident == "known-vulnerable-actions" then "https://github.com/advisories/\($at.symbolic.annotation)" else "\(.desc): \($at.symbolic.annotation)" end)
+      })
 ' <<<"$found") || stop "zizmor gave an answer that this cannot read, so nothing is known about the actions"
-if [ -n "$lines" ]; then
-  printf '%s\n' "$lines"
-  stop "these actions have known vulnerabilities, or not the version that the comment says: see above. In a file of yours, raise the version. In rdk-managed, and in rdk.yml and rdk-security.yml, a new release of rdk does that: upgrade rdk, and if there is no newer release, report it to rdk"
+
+# named prints the actions with a vulnerability (true), or with the wrong version (false),
+# and their files, and nothing if there are none. GitHub shows it away from the log, so it
+# stays short: a few of each, and how many more there are.
+named() {
+  # shellcheck disable=SC2016 # jq's own variables
+  jq -r --argjson vulnerable "$1" '
+    def few($n; $what): if length > $n then .[:$n] + ["\(length - $n) more \($what)"] else . end | join(", ");
+    map(select(.vulnerable == $vulnerable)) | group_by(.action)
+    | map("\(.[0].action) (\(map(.file) | unique | few(3; "files")))") | few(5; "actions")
+  ' <<<"$found"
+}
+
+if [ "$found" != '[]' ]; then
+  jq -r '.[] | "\(.file):\(.line): \(.text): \(.why)"' <<<"$found"
+  vulnerable=$(named true)
+  mismatched=$(named false)
+  message=
+  if [ -n "$vulnerable" ]; then
+    message="these actions have known vulnerabilities: $vulnerable. In a file of yours, raise the version. In rdk-managed, and in rdk.yml and rdk-security.yml, a new release of rdk does that: upgrade rdk, and if there is no newer release, report it to rdk"
+  fi
+  if [ -n "$mismatched" ]; then
+    message+="${message:+. Also, }these actions do not have the version that the comment says: $mismatched. Correct the hash or the comment"
+  fi
+  stop "$message. The log has the lines"
 fi
 echo "no action here has a known vulnerability"
