@@ -1655,10 +1655,11 @@ take messages.
 - **The series is raised in a pull request when an upgrade needs a bootstrap or an edit**, and for v1.0. It must also be
   raised if the workflow's file is ever renamed or replaced, as the runs then count from 1 again. The workflow refuses a
   version that is not higher than every tag, and says so.
-- **The notes are a file for each series, `docs/releases/v<series>.md`**, reviewed in a pull request. *Amended:* there was
-  to be no such file, and then one for each version, which is now not known when the notes are written. The first release
-  of a series has all of it, and later ones link to it. GitHub's list of merged pull requests follows in every
-  release. If the file is missing, that is a warning and stops nothing.
+- **The notes are a small file for each change, in `docs/releases/v<series>/`**, reviewed in its pull request.
+  *Amended:* there was one file for each series, and every pull request conflicted on it. A release has the files added
+  since the last tag, those named `upgrade-` first, and then in the order in which `main` got them. git says which, so
+  nothing is moved or pushed at a release. GitHub's list of merged pull requests follows. No new file is a warning, and
+  stops nothing.
 - **A workflow that is started by hand publishes a release** (`.github/workflows/release.yml`; *amended:* there was to be
   none). It checks that the version is new, runs CI's tests on the commit, and publishes the tag and the release in one
   call, so that neither is there without the other. It then installs the version from Go's proxy and upgrades projects of
