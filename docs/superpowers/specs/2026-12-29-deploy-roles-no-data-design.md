@@ -329,7 +329,8 @@ statement opens them. R9 has to deal with the last one.
   messages was a smaller risk.
 - **An apply stops until the bootstrap. A plan only warns.** So in an account that is deployed already, a branch keeps the old
   access until an administrator runs the bootstrap. In a new account nothing old exists, which is jmail's case.
-- **The series becomes 0.4,** with notes, as an upgrade needs a bootstrap. No code helps a project to migrate
+- **The series becomes 0.4,** as an upgrade needs a bootstrap. The note is `docs/releases/v0.4/upgrade-deploy-roles-no-data.md`, named
+  `upgrade-` as an administrator has to act. No code helps a project to migrate
   (`docs/releases/README.md`).
 
 ### Sizes
@@ -418,11 +419,8 @@ The check in the account that holds stored email is jmail's own, in its step 1.1
 
 One pull request: `internal/bootstrap` (`roles.yaml`, `permissions.go`, `readme.go`, `bootstrap.go`), `internal/perm`, `internal/naming`, `internal/apply`,
 `internal/pipeline` (`hooks.go`,
-`lib.sh`), their tests, the golden projects, `SERIES` and the notes. In the documents: a new design decision, which amends DD-21, DD-23 and DD-24;
+`lib.sh`), their tests, the golden projects, `SERIES` and the release note. In the documents: a new design decision, which amends DD-21, DD-23 and DD-24;
 the raw Terraform spec's "Reading: the plan role"; and the backlog.
-
-[Pull request 49](https://github.com/jarrod-lowe/rdk/pull/49) changes `readme.go`, the golden READMEs and how release notes are kept, so it is
-easier to build this after it merges.
 
 ## Decisions
 
