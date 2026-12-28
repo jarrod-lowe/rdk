@@ -13,3 +13,5 @@
 - Do not mark a pull request ready, or suggest merging it, before then.
 - If Codex does not review a draft by itself, ask it with an `@codex review`
   comment.
+- **Release notes:** a change that users of rdk should know about gets a new file of
+  its own. `docs/releases/README.md` says where.
