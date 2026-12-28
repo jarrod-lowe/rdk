@@ -28,7 +28,7 @@ import (
 // Raise it to the last release, and then empty notReadByThePreviousRdk and
 // acceptedChanges, when the series in docs/releases/SERIES is raised, or when one of
 // those two names something that is released: until then, no upgrade of it is tested.
-const previousRdk = "v0.3.5"
+const previousRdk = "v0.3.9"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
 // why: it uses something new, or a definition had to be edited. The release notes
