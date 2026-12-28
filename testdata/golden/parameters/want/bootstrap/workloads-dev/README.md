@@ -92,9 +92,11 @@ roles stacks that use its bucket.
 
 Definitions of `kind: terraform` ask for the permissions below, beyond what every
 repository's apply role has. They are the policy `Permissions` in `roles.yaml`.
-**Each also lets both roles read,** and any branch can use the plan role: the settings of every
-service that a statement names, and the plain parameters in a path that it opens. That is in
-`ReadPolicy`, and at the end of the list below.
+**Each also lets both roles read,** and any branch can use the plan role: every `BatchGet`,
+`Describe`, `Get` and `List` call of each service that a statement names, and the plain parameters
+in a path that it opens. Mostly those calls return settings. **It includes whatever else they
+return,** such as a key or a password in a setting, unless rdk denies it. rdk denies the calls
+that it knows to return what is stored. Both are in `ReadPolicy`, and at the end of the list below.
 **Deploying the roles stack is what allows them**, so read them first. They are
 the same in every environment, with that environment's values for the `${...}` names.
 "Tried by rdk" means that the limit was tested in AWS for that service. A line that begins with
@@ -118,8 +120,12 @@ RDK ADDS
   KeepPermissions: The apply role may read this policy and never change it.
   PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS
         | service and not only to Lambda.
-  ReadServices: Both roles, and so any branch, may read the settings of everything in ssm. What has
-        | another project's or environment's tags is refused, where the service shows them to IAM.
+  ReadServices: Both roles, and so any branch, may read in ssm what a parameter needs, and the
+        | settings that a statement writes out a call for. That is settings, and whatever else those
+        | calls return that rdk does not deny. What has another project's or environment's tags is
+        | refused, where the service shows them to IAM.
+  NeverReadContents: Neither role may make the calls of ssm that rdk knows to return what is stored,
+        | or a way in, whatever the statements say.
   NeverReadParameters: Any branch can read the plain (not encrypted) parameters in
         | ${parameter_path}settings/*. No other parameter can be read, and no encrypted one.
 ```
@@ -171,9 +177,9 @@ What the policy of both roles gets:
       "Sid": "ReadServices",
       "Effect": "Allow",
       "Action": [
-        "ssm:Describe*",
-        "ssm:Get*",
-        "ssm:List*"
+        "ssm:DescribeParameters",
+        "ssm:GetParameter",
+        "ssm:ListTagsForResource"
       ],
       "Resource": "*",
       "Condition": {
@@ -182,6 +188,17 @@ What the policy of both roles gets:
           "aws:ResourceTag/rdk:environment": "${environment}"
         }
       }
+    },
+    {
+      "Sid": "NeverReadContents",
+      "Effect": "Deny",
+      "Action": [
+        "ssm:GetAccessToken",
+        "ssm:GetAutomationExecution",
+        "ssm:GetCommandInvocation",
+        "ssm:ListCommandInvocations"
+      ],
+      "Resource": "*"
     },
     {
       "Sid": "NeverReadParameters",
@@ -556,13 +573,17 @@ One roles stack for each environment:
 - Both roles can read the settings of this environment's own functions, log
   groups, buckets and roles, and the names of every log group in the account.
   What shows another project's or environment's tags is refused.
-  They can also read the settings of the services that the definitions ask for,
-  listed under "What this repository's own Terraform may do".
+  They can also make every BatchGet, Describe, Get and List call of the services
+  that the definitions ask for, listed under "What this repository's own Terraform
+  may do". That is settings, and whatever else those calls return, unless rdk
+  denies it. (Of ssm, only a few.)
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
   encrypted parameters, other parameters than those listed below, and users.
-  Nor can they decrypt anything but a function's settings, call a function, or
+  Nor can they decrypt anything themselves, call a function or an API's method, or
   become another role. This environment's state is the only file they can read.
+  (The apply role may also look for a state at the top of the state bucket, where
+  Terraform asks first and rdk keeps nothing. Put nothing there.)
   This is a denial, so nothing else that allows it helps. The roles of Lambda
   functions are not affected.
 - A role that the apply role creates can do no more than the boundary allows,
@@ -588,8 +609,11 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - The denial of reading data holds the two roles, and not what they deploy. Merged
   code can add a function that reads this project's data, or a policy that gives
   it to someone else. Review is what guards that.
-- The denial is a list. A service that can return its contents and is not in it,
-  such as Athena or Step Functions, is open only if a definition asks for it.
+- The denial is a list. A call that returns contents and is not in it is open only if
+  a definition asks for its service. Some are left out because Terraform needs them,
+  and return a secret with the settings: the secret of a Cognito client, or an API key.
+- If a definition is allowed to change a table's rows, the apply role can have the
+  old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
   and without the boundary, can be passed to any AWS service. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a

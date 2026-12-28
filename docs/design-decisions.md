@@ -1608,8 +1608,8 @@ and what is not.
 **Residual risk / still open.**
 
 - The declarations are the author's claims; see DD-5.
-- Since DD-34, `permissions` also let both deploy roles, and so any branch, read the settings of the services that they
-  name. They can open a path of the project's own SSM parameters, and nothing else that is stored.
+- Since DD-34, `permissions` also let both deploy roles, and so any branch, make the reading calls of the services that they
+  name, but for the ones known to return contents. They can open a path of the project's own SSM parameters, and nothing else that is stored.
 - A module can create something in one environment only, which breaks DD-9 where rdk cannot
   see it. If the thing calls a function, the deployment stops: a connection's source must be
   an ARN that names an account, or the service could call the function for anyone.
@@ -1991,12 +1991,20 @@ functions, log groups, buckets and roles. "If exists", as a new or deleted thing
 decides, and Terraform gets "not found" and not "access denied". A new kind adds its reads and its names.
 
 **Decision — the project's own data is refused too,** as a branch would read it. This environment's state is the one file that is
-not. Both roles are also refused calling a function, assuming a role, and decrypting anything but for Lambda, as each is a way
-round. So a hook cannot call a function until a project can declare it.
+not. Both roles are also refused calling a function, assuming a role, and decrypting directly or through Parameter Store or
+Secrets Manager, as each is a way round. Another service may decrypt for them, or a table could not have a key of its own. So a hook cannot call a function until a project can declare it.
 
-**Decision — a definition's `permissions` let both roles read the settings of each service that they name.** Otherwise a plan
-of a module's own resources would fail. `iam`, `lambda`, `logs` and `s3` are held to what the statement names. An administrator
-sees it before approving.
+**Decision — a definition's `permissions` let both roles make the `BatchGet*`, `Describe*`, `Get*` and `List*` calls of each service
+that they name.** Otherwise a plan of a module's own resources would fail. `iam`, `lambda`, `logs` and `s3` are held to what the
+statement names. Those calls return settings, and some return more. So both roles are denied the ones that rdk knows to return
+contents or credentials in that service, and the approval says that the rest are open. Of `ssm` they get only what a parameter
+needs. Another read, such as `states:ValidateStateMachineDefinition`, goes to both when a statement writes it out in full
+and rdk knows that it only reads.
+
+**Decision — every such call is judged in a list.** `internal/bootstrap/testdata/read_actions.txt` has each reading action of the services
+that every repository's roles read by a wildcard, and those of any service that return contents. A test fails for one that is
+missing, by the list of actions that cfn-lint has. What is in the denial for all is what could be reached without
+`permissions`; the rest is denied with the service, which keeps the policy small.
 
 **Decision — a definition can open a path of its own SSM parameters,** for plain values, as the AWS provider always reads a
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
@@ -2013,8 +2021,10 @@ in rdk of the read calls of every service. A key on a statement for the plan rol
 **Residual risk / still open.**
 
 - **Not yet tried in AWS.** The policies are tested against rdk's model of IAM, and the start of Terraform against a made-up S3.
-- The denial is a list, so a service that a definition names can return contents that rdk does not know of, as Athena and
-  Step Functions do.
+- The denial is a list, so a service that a definition names can return contents that rdk does not know of. And some calls that
+  Terraform needs return a secret: `cognito-idp:DescribeUserPoolClient`, an API's keys (`apigateway:GET`), a VPN's shared key.
+- An approved statement that changes a table's rows also returns the old ones, if the caller asks (`ReturnValues`).
+- The apply role may read the key `terraform.tfstate` at the top of the state bucket, which `terraform init` asks for. Nobody has it.
 - What merged code deploys can still read the project's data. Review guards that.
 - A branch still sees the names of all log groups and of the project's own files, the settings and code of its functions, and its
   state. Code on `main` can list the names of all states in the state bucket.

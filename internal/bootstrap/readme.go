@@ -325,8 +325,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  groups, buckets and roles, and the names of every log group in the account.\n")
 	w("  What shows another project's or environment's tags is refused.\n")
 	if len(spec.Permissions.Grants) > 0 {
-		w("  They can also read the settings of the services that the definitions ask for,\n")
-		w("  listed under \"What this repository's own Terraform may do\".\n")
+		w("  They can also make every BatchGet, Describe, Get and List call of the services\n")
+		w("  that the definitions ask for, listed under \"What this repository's own Terraform\n")
+		w("  may do\". That is settings, and whatever else those calls return, unless rdk\n")
+		w("  denies it. (Of ssm, only a few.)\n")
 	}
 	w("- Neither role can read what is stored in the account, this project's own data\n")
 	w("  included: files, table rows, messages, log events, vectors, secrets,\n")
@@ -335,8 +337,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	} else {
 		w("  parameters and users.\n")
 	}
-	w("  Nor can they decrypt anything but a function's settings, call a function, or\n")
+	w("  Nor can they decrypt anything themselves, call a function or an API's method, or\n")
 	w("  become another role. This environment's state is the only file they can read.\n")
+	w("  (The apply role may also look for a state at the top of the state bucket, where\n")
+	w("  Terraform asks first and rdk keeps nothing. Put nothing there.)\n")
 	w("  This is a denial, so nothing else that allows it helps. The roles of Lambda\n")
 	w("  functions are not affected.\n")
 	w("- A role that the apply role creates can do no more than the boundary allows,\n")
@@ -361,8 +365,11 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("- The denial of reading data holds the two roles, and not what they deploy. Merged\n")
 	w("  code can add a function that reads this project's data, or a policy that gives\n")
 	w("  it to someone else. Review is what guards that.\n")
-	w("- The denial is a list. A service that can return its contents and is not in it,\n")
-	w("  such as Athena or Step Functions, is open only if a definition asks for it.\n")
+	w("- The denial is a list. A call that returns contents and is not in it is open only if\n")
+	w("  a definition asks for its service. Some are left out because Terraform needs them,\n")
+	w("  and return a secret with the settings: the secret of a Cognito client, or an API key.\n")
+	w("- If a definition is allowed to change a table's rows, the apply role can have the\n")
+	w("  old ones returned by the change.\n")
 	w("- A role that someone else puts in the environment's path, with a name that fits\n")
 	if len(spec.Permissions.Grants) == 0 {
 		w("  and without the boundary, can be passed to a Lambda function. Put nothing else there.\n")

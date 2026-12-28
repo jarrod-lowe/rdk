@@ -57,7 +57,8 @@ if [ "$first_plan" = true ]; then
 else
   # The bucket and region are the deployment's own, from its JSON: each is one
   # argument, never joined into a string that is split or evaluated.
-  # TF_WORKSPACE: as in apply.sh, or init asks for a state the role may not read.
+  # TF_WORKSPACE: or init asks for the state of the workspace "default", at the top of
+  # the bucket, which the plan role may not read. This one exists, as was seen above.
   TF_WORKSPACE=$name run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
     "-backend-config=backend.s3.tfbackend" \
     "-backend-config=bucket=$bucket" \

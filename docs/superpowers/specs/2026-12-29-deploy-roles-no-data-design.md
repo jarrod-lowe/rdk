@@ -122,8 +122,11 @@ One statement for the environment's own things, and three short ones for what is
   `ReadOnlyAccess`. Terraform lists the workspaces, and S3 answers "not found" for a state that is not there yet only to a role
   that may list. It has no condition of a prefix, as S3 may not count one there. So code on `main` can list the names of all
   states in the bucket. The plan role's stay as they are, with the prefix.
-- **`terraform init` runs with `TF_WORKSPACE`.** Without it, `init` asks for the state of the workspace `default`, at the top of the
-  bucket. That is nobody's, and is refused now, so every deploy would have failed.
+- **`terraform init` asks for the state of the workspace `default`, at the top of the bucket.** rdk keeps nothing there.
+  - *The apply role may read that one key* (`NoState`), so that S3 can answer "not found". Naming the workspace with `TF_WORKSPACE` instead
+    does not do: `init` stops with "currently selected workspace does not exist" when the bucket has another environment's state and not yet
+    this one's, which is the first apply of every second environment. The bucket's own policy stops the role from writing the key.
+  - *The plan role may not.* `plan.sh` uses the bucket only once this environment's state is there, so it can name the workspace.
 
 ### What both roles are denied
 
@@ -137,15 +140,21 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
   NotResource:
     - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
     - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+    - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate  # nobody's; only the apply role is allowed it
 - Sid: NeverReadData
   Effect: Deny
   Action:
     # Other ways to files
+    - glacier:GetJobOutput
     - s3:GetDataAccess
+    - s3:GetIncompleteUpload
+    - s3-object-lambda:GetObject*
+    - s3-outposts:GetObject*
     - s3express:CreateSession
     - s3tables:GetTableData
-    # Rows
+    # Rows and documents
     - dynamodb:BatchGetItem
+    - dynamodb:ConditionCheckItem
     - dynamodb:GetItem
     - dynamodb:GetRecords
     - dynamodb:PartiQLSelect
@@ -153,8 +162,10 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
     - dynamodb:ReadDataForReplication
     - dynamodb:Scan
     - dynamodb:SearchVectors
+    - es:ESHttp*
     # Messages
     - kinesis:GetRecords
+    - kinesis:Receive*
     - kinesis:SubscribeToShard
     - ses:GetArchive*
     - sqs:ReceiveMessage
@@ -163,7 +174,9 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
     - logs:GetLogEvents
     - logs:GetLogObject
     - logs:GetLogRecord
+    - logs:GetLookupTable
     - logs:GetQueryResults
+    - logs:ListAnomalies
     - logs:StartLiveTail
     - logs:StartQuery
     - logs:Unmask
@@ -185,25 +198,44 @@ It takes the place of `sqs:ReceiveMessage` in the `Never` statement of both role
     - cognito-idp:ListUsers*  # and ListUserSessions, as IAM ignores case
     - identitystore:DescribeUser
     - identitystore:ListUsers
-    # Someone else's access: a function's answer, or another role
+    # Someone else's access: a function's answer, or another role. A durable execution
+    # keeps what went into a function and came out
+    - execute-api:Invoke
+    - lambda:CheckpointDurableExecution
+    - lambda:GetDurableExecution*
     - lambda:Invoke*
     - sts:AssumeRole
   Resource: "*"
-# Lambda decrypts a function's settings as the caller, so not that.
+# A direct call, and the two services that hand back what they decrypt.
 - Sid: NeverDecrypt
   Effect: Deny
   Action: kms:Decrypt
   Resource: "*"
   Condition:
-    StringNotEquals:
-      kms:ViaService: !Sub lambda.${AWS::Region}.amazonaws.com
+    "Null":
+      kms:ViaService: "true"
+- Sid: NeverDecryptSecrets
+  Effect: Deny
+  Action: kms:Decrypt
+  Resource: "*"
+  Condition:
+    StringLike:
+      kms:ViaService: [secretsmanager.*, ssm.*]
 ```
 
 - **The project's own data is refused too.** Terraform never reads it: rdk's modules have no `aws_s3_object` and no
   `force_destroy`.
 - **`kms:Decrypt` must not be refused outright.** Past deploys in the Sandbox show it in both roles, each time made by
-  Lambda, for a function that was being read or changed. A key that is absent counts as not equal, so a direct call is
-  refused.
+  Lambda, for a function that was being read or changed. A custom module that makes a table with a KMS key of its own needs it through
+  DynamoDB too. So only two ways are refused: a direct call, and a call through Parameter Store or Secrets Manager. What other services
+  hold is refused at the service.
+- **This denial is only what could be reached without `permissions`:** what the roles' own wildcards match, the apply role's `s3:*`,
+  `lambda:*` and `logs:*`, and things whose own policy can let a role in. The rest comes with the service that a definition names
+  ([below](#what-is-denied-in-a-service-that-is-named)).
+- **Every action was judged,** in `internal/bootstrap/testdata/read_actions.txt`: all that read in `iam`, `lambda`, `logs` and `s3`, and
+  those of any service that return contents or credentials. The tests hold the policy to that list, and not to a copy of the denial.
+  A new version of cfn-lint knows the actions that AWS has added, and the tests fail for one that is not judged.
+- **An API's method (`execute-api:Invoke`) answers as a function does.** A hook can still call an API that asks for no IAM signature.
 - **`sts:AssumeRole` closes a way round.** The apply role may create a role, and a role whose trust names the apply role can
   be assumed with no permission of the caller's. The workflow's own login is another action,
   `sts:AssumeRoleWithWebIdentity`, which this does not touch.
@@ -228,7 +260,8 @@ both roles.
 Today `permissions` go to the apply role only, and `ReadOnlyAccess` does the reading for both. Without it, a module that makes a
 queue could not be planned.
 
-**The rule:** for each service that a statement in `permissions` names, both roles may do `Get*`, `List*` and `Describe*`.
+**The rule:** for each service that a statement in `permissions` names, both roles may do `BatchGet*`, `Describe*`, `Get*` and `List*`, but for the
+calls that are known to return contents. The rest of the statement is for the apply role only.
 
 - **They are one statement for all the services together,** in the policy that both roles have, with the same tag condition as above and
   `Resource: "*"`. It has no names, as many of these things have a generated id, and many `Describe` calls take no resource at all.
@@ -237,7 +270,15 @@ queue could not be planned.
 - **`iam`, `lambda`, `logs` and `s3` are held to the statement's own `Resource`** as well, in one more statement for the four. The base
   covers the environment's own things already, and settings of functions outside rdk, which have no tags, should stay closed.
   Each has only the ARNs of its own service. One that is asked for with `Resource: "*"` goes with the other services.
-- **The administrator sees it.** `permissions.json`, `bootstrap.sh` and the README list the services that both roles may read.
+- **`ssm` gets only three calls:** `GetParameter` (for an opened path), `DescribeParameters` and `ListTagsForResource`. Its other reads return the
+  output of commands (`GetCommandInvocation`) and credentials (`GetAccessToken`). A read of what else a module can make in it, such as
+  `ssm:GetDocument`, goes to both roles when a statement writes it out in full.
+- **So do some reads with other verbs,** such as `states:ValidateStateMachineDefinition`, which the provider calls in the first plan. AWS's access
+  level is not in rdk, and actions such as `Search*` and `Query*` can return contents. So they are a short list
+  (`otherReads` in `internal/perm/known.go`), all of which AWS calls reading. The advice for a plan that is refused knows it: it says
+  whether any statement for the service is enough, whether the action must be written out, or that no permission helps.
+- **The administrator sees it.** `permissions.json`, `bootstrap.sh` and the README list the services that both roles may read, and say that this
+  is settings and whatever else those calls return that rdk does not deny.
 - **AWS's `ValidatePolicy` is not asked about these reads,** as it is about `permissions`. rdk writes them, and a service may have no
   `Describe*`. An error from it would stop the bootstrap for something that no definition can correct.
 - **The ids of the statements do not change,** so an upgrade does not ask for the same `permissions` again. The roles can read less than
@@ -249,8 +290,24 @@ queue could not be planned.
 **What custom modules lose:**
 
 - An encrypted `aws_ssm_parameter` (`SecureString`). A plain one needs its path opened, as below.
-- `aws_s3_object`, `aws_lambda_invocation`, and any data source that returns contents.
+- `aws_s3_object`, `aws_lambda_invocation`, `aws_dynamodb_table_item`, `aws_cognito_user`, `aws_athena_database` (it reads the result of a query),
+  and any data source that returns contents or a login: ECR's and CodeArtifact's tokens, and Redshift's credentials.
 - Data sources for IAM policies, such as AWS's own, as `permissions` may not ask for `iam`. The ARN can be written out.
+
+#### What is denied in a service that is named
+
+`NeverReadContents` is one more statement in the shared policy, for both roles, with the calls of the named services that return
+what is stored or a way in. A service that no definition names costs nothing. Some of them, from `contents` in `internal/perm/known.go`:
+
+| Sort | Denied |
+| --- | --- |
+| Credentials | tokens of `ecr`, `ecr-public`, `codeartifact`, `codeconnections`, `cognito-identity`, `bedrock-agentcore`; `redshift`, `redshift-serverless`, `lakeformation`, `lightsail` and EMR logins; `ec2:GetPasswordData`; `ssm:GetAccessToken`; `acm:ExportCertificate` |
+| Results | `athena:GetQueryResult*`, `redshift-data:GetStatementResult*`, `glue` statements and entity records, `cloudtrail` queries and events |
+| What went through | `states` executions, `xray` traces, `ssm` command output, `ec2:GetConsole*`, `rds:Download*`, `wafv2:GetSampledRequests` |
+| Records of people | `ses` contacts, `sns` endpoints, `connect`, `profile`, `chime`, `transcribe`, `textract`, `medical-imaging` |
+| Files and messages | `codecommit`, `ebs`, `kinesisvideo`, `workdocs`, `workmailmessageflow`, `iot` shadows, `sagemaker` features, `bedrock` memory |
+
+A pipeline can therefore not push an image to ECR, or a package to CodeArtifact, with these roles.
 
 #### The project's own parameters
 
@@ -326,9 +383,21 @@ naming policy" is what would change both, and is not part of this.
 
 #### What stays open, and what was not chosen
 
-**What it does not refuse:** contents that the denial does not list, in a service that a module names. `athena`, `states` (the
-history of an execution) and `cognito-idp:DescribeUserPoolClient` (a client's secret) are examples. Only an approved
-statement opens them. R9 has to deal with the last one.
+**What it does not refuse,** and why. Only an approved statement opens any of these, but for the ones marked *always*:
+
+- **Secrets that come with settings the provider must read:** `cognito-idp:DescribeUserPoolClient` and `DescribeIdentityProvider` (a client's
+  secret; R9 has to deal with it), `apigateway:GET` (values of API keys: `Get*` matches it, as IAM ignores case), `appsync:ListApiKeys`,
+  `geo:DescribeKey`, `glue:GetConnection`, `ec2:DescribeVpnConnections` (the shared key), user data in `ec2`, the environment in `codebuild`,
+  hosted `appconfig` versions, and `cloudfront-keyvaluestore`. Denying them would stop Terraform from managing the thing.
+- **`cassandra:Select`,** which is how the settings of a keyspace are read, and also its rows.
+- **Code:** `lambda:GetFunction` (*always*, for the project's own), images in ECR.
+- **Names, times and queries' text:** names of files and log groups, `lambda:ListDurableExecutions*` and `logs:DescribeQueries` (*always*, for the
+  project's own); `states:ListExecutions`, `athena:GetQueryExecution`, addresses in `sns:ListSubscriptions*`.
+- **Numbers and findings:** CloudWatch metrics, and what GuardDuty, Security Hub, Inspector and Macie found.
+- **Changes that return what was there.** `dynamodb:PutItem`, `UpdateItem` and `DeleteItem` return the old row if the caller asks, and so do PartiQL
+  writes and `rds-data:ExecuteStatement`. That takes an approved statement that writes rows, and is for the apply role only.
+- **What rdk does not know.** The sweep was of AWS's whole list, about 24,000 actions, by their names and descriptions. Rare services, and
+  ones that AWS adds, can have a call that returns contents under a name that does not say so.
 
 **Not chosen:**
 
@@ -361,13 +430,13 @@ Measured in the code, with the longest names:
 
 | | Before | With this | Limit |
 | --- | --- | --- | --- |
-| The shared policy | none | 2,931 characters | 6,144 |
-| Apply role, inline | about 4,630 | 4,886, for the shared policy's ARN in `KeepRdk` and the listing of the state bucket | 10,240, and a test stops at 4,900 |
+| The shared policy | none | 3,447 characters | 6,144 |
+| Apply role, inline | about 4,630 | 5,060, for the shared policy's ARN in `KeepRdk`, the listing of the state bucket and the state that `init` asks for | 10,240, and a test stops at 5,100 |
 | Plan role, inline | about 500 | 470, as its `guard-rdk` goes | 10,240 |
-| `roles.yaml` | 21.6 KB | 29.1 KB, and 34.3 KB in the golden project with the most `permissions` | 51,200 bytes, and a test stops at 45,000 |
+| `roles.yaml` | 21.6 KB | 30.7 KB, and 36.6 KB in the golden project with the most `permissions` | 51,200 bytes, and a test stops at 45,000 |
 
-Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds to the shared policy, at the longest: 230
-characters for a queue, 617 for a queue, an API and a layer, and 549 for a path of parameters and a schedule. `rdk apply` refuses what does not
+Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds to the shared policy, at the longest: 258
+characters for a queue, 687 for a queue, an API and a layer, and 775 for a path of parameters and a schedule. `rdk apply` refuses what does not
 fit, as it does for the boundary.
 
 ### What building it changed
@@ -382,7 +451,13 @@ The code showed the first text of this design wrong, or silent, in these places.
 6. IAM variables in an opened path, and projects called `aws` and `ssm`, are refused.
 7. A module's `lambda:*` no longer lets the apply role call the module's functions.
 8. `check-bootstrap.sh` only warns if the shared policy has another name than the naming policy now gives: the roles have it all the same.
-9. cfn-lint's list of actions lacks `logs:GetLogObject`, and it does not take a `Describe*` that a service has none of. Its check
+9. The first apply of a second environment failed, as its workspace was not there yet for `TF_WORKSPACE` to name.
+10. `Get*` and `List*` reached more than settings: durable executions, samples of log events, and in `ssm` the output of commands. All
+    of AWS's reading actions were then judged, and the denial of a named service was added.
+11. `kms:Decrypt` through every service but Lambda was refused, so a table could not have a key of its own.
+12. `Get*`, `List*` and `Describe*` are not all that the provider reads with. `BatchGet*` was added, and single actions.
+13. An older plan fails with the new roles, so open pull requests have to be updated. An older apply works.
+14. cfn-lint's list of actions lacks `logs:GetLogObject`, and it does not take a `Describe*` that a service has none of. Its check
    of actions (W3037) is off for this policy, and rdk's test of the template checks the others.
 
 ## What it does not stop

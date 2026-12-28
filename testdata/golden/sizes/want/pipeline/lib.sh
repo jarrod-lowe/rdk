@@ -334,12 +334,59 @@ never_allowed() {
   esac
 }
 
+# plan_reads says whether a plan can do an action when permissions ask for it: "service" if
+# any statement for its service is enough, "named" if it must be written out in full, and
+# nothing if no statement helps. A test compares it with rdk's own rules.
+plan_reads() {
+  local lower named
+  lower=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  named="
+    acm:searchcertificates appsync:evaluatecode appsync:evaluatemappingtemplate
+    bedrock:validateflowdefinition budgets:viewbudget
+    cloudfront:verifydnsconfiguration datapipeline:validatepipelinedefinition
+    ds:checkalias ds:verifytrust ec2:searchlocalgatewayroutes
+    ec2:searchtransitgatewaymulticastgroups ec2:searchtransitgatewayroutes
+    ecr:batchchecklayeravailability ecr:validatepullthroughcacherule
+    elasticbeanstalk:checkdnsavailability
+    elasticbeanstalk:validateconfigurationsettings elastictranscoder:readpipeline
+    elastictranscoder:readpreset es:comparedomainconfiguration events:testeventpattern
+    gamelift:resolvealias gamelift:validatematchmakingruleset
+    glue:checkschemaversionvalidity glue:queryschemaversionmetadata glue:searchtables
+    iot:validatesecurityprofilebehaviors lakeformation:searchdatabasesbylftags
+    lakeformation:searchtablesbylftags lightsail:isvpcpeered logs:testmetricfilter
+    logs:testtransformer observabilityadmin:validatetelemetrypipelineconfiguration
+    osis:validatepipeline resource-groups:searchresources
+    route53domains:checkdomainavailability route53domains:checkdomaintransferability
+    sagemaker:batchdescribemodelpackage schemas:searchschemas sdb:domainmetadata
+    servicecatalog:searchproducts servicecatalog:searchproductsasadmin
+    servicecatalog:searchprovisionedproducts servicediscovery:discoverinstances
+    ssm:describeactivations ssm:describeassociation ssm:describedocument
+    ssm:describedocumentpermission ssm:describemaintenancewindows
+    ssm:describemaintenancewindowtargets ssm:describemaintenancewindowtasks
+    ssm:describeparameters ssm:describepatchbaselines ssm:describepatchgroups
+    ssm:getdefaultpatchbaseline ssm:getdocument ssm:getmaintenancewindow
+    ssm:getmaintenancewindowtask ssm:getpatchbaseline
+    ssm:getpatchbaselineforpatchgroup ssm:getresourcepolicies ssm:getservicesetting
+    ssm:listassociations ssm:listdocuments ssm:listresourcedatasync
+    ssm:listtagsforresource states:validatestatemachinedefinition wafv2:checkcapacity
+    wafv2:validatenetworksecuritymanagerruleconfiguration
+    wafv2:validatenetworksecuritymanagerwebaclconfiguration
+  "
+  case " $(printf '%s' "$named" | tr -s '[:space:]' ' ') " in
+    *" $lower "*) echo named && return 0 ;;
+  esac
+  case $lower in
+    ssm:*) ;;
+    *:batchget* | *:describe* | *:get* | *:list*) echo service ;;
+  esac
+}
+
 # refusal_advice <error> <address> says what to do when AWS refuses a role
 # something for a module of the repository's own (terraform/<name>/), and nothing
 # for any other error. rdk's own modules need only what the roles always allow.
 # left_advice has what to do for a module that the Terraform no longer calls.
 refusal_advice() {
-  local action definition lower
+  local action definition lower how
   [[ $1 =~ not\ authorized\ to\ perform:\ ([A-Za-z0-9-]+:[A-Za-z0-9*]+) ]] || return 0
   action=${BASH_REMATCH[1]}
   definition=$(definition_of "$2")
@@ -348,15 +395,18 @@ refusal_advice() {
   if [ "$lower" = ssm:getparameter ]; then
     # shellcheck disable=SC2016 # the ${...} are rdk's names, in a definition
     printf ' -- Terraform reads the value of a parameter back, in a plan too, and rdk refuses both deploy roles that for all but the paths that permissions name. Give it a name that begins with var.rdk.parameter_path, and add this to permissions in the definition %s: {Effect: Allow, Action: "ssm:GetParameter", Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}<the rest of its name>"}. Then have the roles deployed again with bootstrap.sh. Any branch can then read the plain values there. An encrypted one (SecureString) can never be read.' "$definition"
-  elif [ "$lower" = kms:decrypt ]; then
-    printf ' -- rdk denies both deploy roles decrypting anything but the settings of a function, whatever permissions say, so Terraform here cannot have or read an encrypted parameter (SecureString), or anything else that is encrypted with a key of its own. Make it in another way, and let the function read it.'
+  elif [ "$lower" = kms:decrypt ] && [[ $1 == *"explicit deny"* ]]; then
+    printf ' -- rdk denies both deploy roles decrypting by themselves, and through Parameter Store and Secrets Manager, whatever permissions say, so Terraform here cannot have or read an encrypted parameter (SecureString), a secret'"'"'s value, or what a key of its own encrypted. Make it in another way, and let the function read it.'
   elif [ "$terraform_command" = plan ]; then
     if [[ $1 == *"explicit deny"* ]]; then
       printf ' -- rdk denies both deploy roles %s, whatever permissions say, as any branch could use it to read what is stored in the account. Take what needs it out of the module.' "$action"
     elif never_allowed "$action"; then
       printf ' -- rdk never gives the deploy roles %s for a definition, so do not add it to permissions: rdk apply would refuse it. The roles read only this project'"'"'s own. If this is a data source, such as one for a policy of AWS'"'"'s, write its ARN out in place of it.' "$action"
+    elif how=$(plan_reads "$action") && [ -z "$how" ]; then
+      printf ' -- The plan role may not do %s here, and no permissions change that: they are for the deploy role. A plan gets only the calls that begin with BatchGet, Describe, Get or List, of each service that permissions name, and a few more that read; of ssm, only those for the settings of what a module can make. Take what needs it in a plan, such as a data source, out of the module.' "$action"
     else
-      printf ' -- The plan role may not do %s here. Both deploy roles may read the settings of each service that permissions name. So if the module needs it, add what it needs of the service to permissions in the definition %s, for example %s. Then have the roles deployed again with bootstrap.sh, from this branch. If the service is there already, this may have the tags of another project or environment, or, in iam, lambda, logs and s3, be nothing that a statement names.' "$action" "$definition" "$(example_statement "$action" "$1")"
+      [ "$how" = service ] && how='any statement for the service is enough' || how='it must be written out in full, as here'
+      printf ' -- The plan role may not do %s here. Both deploy roles get the reads of each service that permissions name. So if the module needs it, add it to permissions in the definition %s, for example %s: %s. Then have the roles deployed again with bootstrap.sh, from this branch. If the service is there already, this may have the tags of another project or environment, or, in iam, lambda, logs and s3, be nothing that a statement names.' "$action" "$definition" "$(example_statement "$action" "$1")" "$how"
     fi
   elif [[ $1 == *"explicit deny"* ]]; then
     case $1 in

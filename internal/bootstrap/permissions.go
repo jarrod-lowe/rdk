@@ -94,7 +94,7 @@ func BoundarySize(access perm.Access) (int, error) {
 
 // ReadOwn is the length of the statements that every repository's read policy has, as
 // IAM counts it, in the environment with the longest names. A test counts them.
-const ReadOwn = 2931
+const ReadOwn = 3447
 
 // ReadSize is the length of the read policy with what the permissions add to it.
 func ReadSize(policy perm.Policy) (int, error) {
@@ -564,9 +564,11 @@ func permissionsReadme(doc permissionsDoc) (string, error) {
 	if doc.Policy != nil {
 		b.WriteString("Definitions of `kind: terraform` ask for the permissions below, beyond what every\n" +
 			"repository's apply role has. They are the policy `" + perm.PolicyName + "` in `roles.yaml`.\n" +
-			"**Each also lets both roles read,** and any branch can use the plan role: the settings of every\n" +
-			"service that a statement names, and the plain parameters in a path that it opens. That is in\n" +
-			"`ReadPolicy`, and at the end of the list below.\n")
+			"**Each also lets both roles read,** and any branch can use the plan role: every `BatchGet`,\n" +
+			"`Describe`, `Get` and `List` call of each service that a statement names, and the plain parameters\n" +
+			"in a path that it opens. Mostly those calls return settings. **It includes whatever else they\n" +
+			"return,** such as a key or a password in a setting, unless rdk denies it. rdk denies the calls\n" +
+			"that it knows to return what is stored. Both are in `ReadPolicy`, and at the end of the list below.\n")
 	}
 	if doc.Boundary != nil {
 		b.WriteString("Definitions of `kind: terraform` declare the access under \"" + groups[accessGroup] + "\".\n" +

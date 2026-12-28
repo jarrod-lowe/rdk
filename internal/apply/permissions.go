@@ -112,7 +112,7 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 			File:    file,
 			Field:   perm.Field,
 			Summary: fmt.Sprintf("with what the definitions' permissions let both deploy roles read, the policy of that is %d characters, and IAM takes %d; rdk's own part is %d, and each definition alone adds, largest first: %s", read, perm.MaxSize, bootstrap.ReadOwn, list),
-			Hint:    "each service that a statement names takes some 60 characters, and so do the resources of iam, lambda, logs and s3, and of a statement with ssm:GetParameter, the length of each: name one path with a wildcard in place of several",
+			Hint:    "each service that a statement names takes some 60 to 80 characters, and up to 400 where rdk denies calls that return contents; and each resource of iam, lambda, logs and s3, and of a statement with ssm:GetParameter, takes its length: name one path with a wildcard in place of several",
 		})
 	}
 	if boundary > perm.MaxSize {

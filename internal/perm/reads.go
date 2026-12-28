@@ -9,9 +9,10 @@ import (
 )
 
 // What `permissions` add to the policy that both deploy roles have (DD-34). The plan
-// role must read what the apply role makes, and any branch can use the plan role. So the
-// reads are of settings, by service, and the denial of contents that both roles have
-// stays. A definition can take one thing out of that: its own plain parameters.
+// role must read what the apply role makes, and any branch can use the plan role. So both
+// get the reads of each service by their verbs, whatever those return, and a denial of the
+// ones that rdk knows to return contents (known.go), beside the one that all have. A
+// definition can take one thing out of that: its own plain parameters.
 
 // readParameter is the only call with which the AWS provider reads a parameter.
 const readParameter = "ssm:GetParameter"
@@ -54,10 +55,11 @@ func (c *checker) ownParameters(field string, s Statement) {
 var heldToNames = lowerSet("iam", "lambda", "logs", "s3")
 
 // Reads is what the policy of both deploy roles gets, after what every repository has:
-// the settings of each service that a statement names, and a denial in place of rdk's
-// own for parameters, if a path is opened (OpensParameters).
+// the reads of each service that a statement names, the denial of what returns contents
+// there, and one in place of rdk's own for parameters, if a path is opened
+// (OpensParameters).
 func (p Policy) Reads() []Out {
-	var wide, narrow, named, paths []string
+	var wide, narrow, named, paths, single []string
 	for _, g := range p.Grants {
 		s := g.Statement
 		if s.opensParameters() {
@@ -65,6 +67,7 @@ func (p Policy) Reads() []Out {
 		}
 		for _, a := range s.Actions {
 			svc := service(a)
+			single = append(single, a)
 			switch {
 			case !heldToNames[svc] || slices.Contains(s.Resources, "*"):
 				wide = append(wide, svc)
@@ -83,12 +86,23 @@ func (p Policy) Reads() []Out {
 	named = slices.DeleteFunc(sortedSet(named), func(r string) bool { return !slices.Contains(narrow, splitARN(r)[2]) })
 	var out []Out
 	if len(wide) > 0 {
-		out = append(out, Out{Sid: "ReadServices", Actions: reading(wide), Resources: []string{"*"}, Condition: ifTagged(),
-			Why: "Both roles, and so any branch, may read the settings of everything in " + strings.Join(wide, ", ") + ". What has another project's or environment's tags is refused, where the service shows them to IAM."})
+		out = append(out, Out{Sid: "ReadServices", Actions: reading(wide, single), Resources: []string{"*"}, Condition: ifTagged(),
+			Why: "Both roles, and so any branch, may " + inWords(wide) + ". That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM."})
 	}
 	if len(named) > 0 {
-		out = append(out, Out{Sid: "ReadNamed", Actions: reading(narrow), Resources: named, Condition: ifTagged(),
-			Why: "Both roles, and so any branch, may read the settings in " + strings.Join(narrow, ", ") + " of what the statements name."})
+		out = append(out, Out{Sid: "ReadNamed", Actions: reading(narrow, single), Resources: named, Condition: ifTagged(),
+			Why: "Both roles, and so any branch, may make every " + readCalls + " call in " + strings.Join(narrow, ", ") + " on what the statements name. That is settings, and whatever else those calls return that rdk does not deny."})
+	}
+	var denied, of []string
+	for _, svc := range slices.Concat(wide, narrow) {
+		if c := Contents(svc); len(c) > 0 {
+			denied, of = append(denied, c...), append(of, svc)
+		}
+	}
+	if len(denied) > 0 {
+		slices.Sort(denied)
+		out = append(out, Out{Sid: "NeverReadContents", Deny: true, Actions: denied, Resources: []string{"*"},
+			Why: "Neither role may make the calls of " + strings.Join(sortedSet(of), ", ") + " that rdk knows to return what is stored, or a way in, whatever the statements say."})
 	}
 	if paths = sortedSet(paths); len(paths) > 0 {
 		var short []string
@@ -107,11 +121,38 @@ func (p Policy) OpensParameters() bool {
 	return slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Statement.opensParameters() })
 }
 
-func reading(services []string) []string {
+// readCalls is what both roles get of a service, in words.
+const readCalls = "BatchGet, Describe, Get and List"
+
+// inWords is what reading gives of everything in the services.
+func inWords(services []string) string {
+	var out []string
+	if rest := slices.DeleteFunc(slices.Clone(services), func(svc string) bool { return svc == "ssm" }); len(rest) > 0 {
+		out = append(out, "make every "+readCalls+" call, on everything, in "+strings.Join(rest, ", "))
+	}
+	if slices.Contains(services, "ssm") {
+		out = append(out, "read in ssm what a parameter needs, and the settings that a statement writes out a call for")
+	}
+	return strings.Join(out, "; and ")
+}
+
+// reading is what both roles may do in the services: what reads by its verb, and of the
+// actions that statements write out in full, those that are known to read too.
+func reading(services, single []string) []string {
 	var out []string
 	for _, svc := range services {
-		out = append(out, svc+":Describe*", svc+":Get*", svc+":List*")
+		if svc == "ssm" {
+			out = append(out, ssmReads...)
+			continue
+		}
+		out = append(out, svc+":BatchGet*", svc+":Describe*", svc+":Get*", svc+":List*")
 	}
+	for _, a := range slices.Concat(otherReads, ssmSettings) {
+		if slices.Contains(services, service(a)) && slices.ContainsFunc(single, func(s string) bool { return strings.EqualFold(s, a) }) {
+			out = append(out, a)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

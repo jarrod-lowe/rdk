@@ -144,22 +144,32 @@ Resources:
             Effect: Allow
             Action: lambda:GetLayerVersion
             Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
-          # Files. This environment's own state is the only exception.
+          # Files. The exceptions are this environment's own state, and a key that is
+          # nobody's, which only the apply role is allowed (see NoState).
           - Sid: NeverReadFiles
             Effect: Deny
             Action: s3:GetObject*
             NotResource:
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
+          # What the wildcards above, the apply role's own, or a resource's own policy
+          # would let through. What returns contents in another service is denied when
+          # a definition names the service (internal/perm/known.go).
           - Sid: NeverReadData
             Effect: Deny
             Action:
               # Other ways to files
+              - glacier:GetJobOutput
               - s3:GetDataAccess
+              - s3:GetIncompleteUpload
+              - s3-object-lambda:GetObject*
+              - s3-outposts:GetObject*
               - s3express:CreateSession
               - s3tables:GetTableData
-              # Rows
+              # Rows and documents
               - dynamodb:BatchGetItem
+              - dynamodb:ConditionCheckItem
               - dynamodb:GetItem
               - dynamodb:GetRecords
               - dynamodb:PartiQLSelect
@@ -167,8 +177,10 @@ Resources:
               - dynamodb:ReadDataForReplication
               - dynamodb:Scan
               - dynamodb:SearchVectors
+              - es:ESHttp*
               # Messages. Receiving one also hides it from its consumer (DD-24).
               - kinesis:GetRecords
+              - kinesis:Receive*
               - kinesis:SubscribeToShard
               - ses:GetArchive*
               - sqs:ReceiveMessage
@@ -177,7 +189,9 @@ Resources:
               - logs:GetLogEvents
               - logs:GetLogObject
               - logs:GetLogRecord
+              - logs:GetLookupTable
               - logs:GetQueryResults
+              - logs:ListAnomalies
               - logs:StartLiveTail
               - logs:StartQuery
               - logs:Unmask
@@ -201,19 +215,33 @@ Resources:
               - identitystore:ListUsers
               # Someone else's access: a function's answer, or another role. A role
               # that the apply role makes could trust it, and then needs no Allow here.
+              # A durable execution keeps what went into a function and came out.
+              - execute-api:Invoke
+              - lambda:CheckpointDurableExecution
+              - lambda:GetDurableExecution*
               - lambda:Invoke*
               - sts:AssumeRole
             Resource: "*"
-          # Lambda decrypts a function's settings as whoever reads or changes them, so
-          # not that. A call that was not made for the caller by a service has no
-          # kms:ViaService, which counts as not equal.
+          # A service decrypts as whoever calls it: Lambda a function's settings, or
+          # DynamoDB for a table with a key of its own. So only a direct call, which has
+          # no kms:ViaService, and the two services whose whole answer is what they
+          # decrypt. What others hold is denied above.
           - Sid: NeverDecrypt
             Effect: Deny
             Action: kms:Decrypt
             Resource: "*"
             Condition:
-              StringNotEquals:
-                kms:ViaService: !Sub lambda.${AWS::Region}.amazonaws.com
+              "Null":
+                kms:ViaService: "true"
+          - Sid: NeverDecryptSecrets
+            Effect: Deny
+            Action: kms:Decrypt
+            Resource: "*"
+            Condition:
+              StringLike:
+                kms:ViaService:
+                  - secretsmanager.*
+                  - ssm.*
 
   # Assumed by pull-request workflows. It can read this environment's settings (as
   # terraform plan needs) and its state file, by ReadPolicy and the statements here.
@@ -401,6 +429,12 @@ Resources:
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              # terraform init asks for the state of the workspace "default", which no
+              # project has, and must hear that it is not there (see apply.sh).
+              - Sid: NoState
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
               - Sid: Unlock
                 Effect: Allow
                 Action: s3:DeleteObject
@@ -587,4 +621,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8"
+    Value: "e96bc7170cb01e0ca811256ca79d511109b038d50178efec98ce63ae188a6840"

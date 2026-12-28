@@ -19,7 +19,8 @@
   "added": [
     "KeepPermissions: The apply role may read this policy and never change it.",
     "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
-    "ReadServices: Both roles, and so any branch, may read the settings of everything in ssm. What has another project's or environment's tags is refused, where the service shows them to IAM.",
+    "ReadServices: Both roles, and so any branch, may read in ssm what a parameter needs, and the settings that a statement writes out a call for. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.",
+    "NeverReadContents: Neither role may make the calls of ssm that rdk knows to return what is stored, or a way in, whatever the statements say.",
     "NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. No other parameter can be read, and no encrypted one."
   ],
   "policy": {
@@ -61,9 +62,9 @@
         "Sid": "ReadServices",
         "Effect": "Allow",
         "Action": [
-          "ssm:Describe*",
-          "ssm:Get*",
-          "ssm:List*"
+          "ssm:DescribeParameters",
+          "ssm:GetParameter",
+          "ssm:ListTagsForResource"
         ],
         "Resource": "*",
         "Condition": {
@@ -72,6 +73,17 @@
             "aws:ResourceTag/rdk:environment": "${environment}"
           }
         }
+      },
+      {
+        "Sid": "NeverReadContents",
+        "Effect": "Deny",
+        "Action": [
+          "ssm:GetAccessToken",
+          "ssm:GetAutomationExecution",
+          "ssm:GetCommandInvocation",
+          "ssm:ListCommandInvocations"
+        ],
+        "Resource": "*"
       },
       {
         "Sid": "NeverReadParameters",

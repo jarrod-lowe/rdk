@@ -12,6 +12,7 @@ import (
 
 const (
 	parameterGrant = "  - Effect: Allow\n    Action: [\"ssm:GetParameter\", \"ssm:PutParameter\"]\n    Resource: \"arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*\"\n"
+	machineGrant   = "  - Effect: Allow\n    Action: [\"states:CreateStateMachine\", \"states:ValidateStateMachineDefinition\", \"ssm:GetDocument\", \"codebuild:CreateProject\"]\n    Resource: \"*\"\n    without_tags: a reason that is long enough\n"
 	layerGrant     = "  - Effect: Allow\n    Action: \"lambda:PublishLayerVersion\"\n    Resource: \"arn:aws:lambda:${region}:${account}:layer:${prefix}-*\"\n"
 )
 
@@ -56,6 +57,15 @@ func TestWhatPermissionsLetBothRolesRead(t *testing.T) {
 			{"the other ways to read it", false, "ssm:GetParameters ssm:GetParametersByPath ssm:GetParameterHistory", param + "/acme/dev/settings/a", ownTags},
 			{"an encrypted one's key", false, "kms:Decrypt", "arn:aws:kms" + account + "key/k", bySSM},
 			{"what there is", true, "ssm:DescribeParameters", "*", nil},
+			{"what a command said, and a way in", false, "ssm:GetCommandInvocation ssm:ListCommandInvocations ssm:GetAccessToken", "*", ownTags},
+			{"what no statement writes out", false, "ssm:GetDocument ssm:DescribeSessions ssm:ListCommands", "*", nil},
+		}},
+		{"reads that a statement writes out", []string{machineGrant}, []policyCase{
+			{"in a plan, which checks a machine", true, "states:ValidateStateMachineDefinition", "*", nil},
+			{"a machine", true, "states:DescribeStateMachine states:ListTagsForResource", "arn:aws:states" + account + "stateMachine:acme-dev-x", ownTags},
+			{"what went through it", false, "states:DescribeExecution states:GetExecutionHistory", "arn:aws:states" + account + "execution:acme-dev-x:1", ownTags},
+			{"a document", true, "ssm:GetDocument", "arn:aws:ssm" + account + "document/acme-dev-x", ownTags},
+			{"many at once", true, "codebuild:BatchGetProjects", "arn:aws:codebuild" + account + "project/acme-dev-x", ownTags},
 		}},
 	} {
 		text, err := RolesTemplate(policyOf(t, c.statements...))
@@ -132,8 +142,9 @@ func TestTheApprovalSaysWhatBothRolesRead(t *testing.T) {
 	added := strings.Join(doc.Added, "\n")
 	readme := strings.ReplaceAll(file(t, files, "workloads-dev/README.md"), "\n"+foldMark, " ")
 	for _, want := range []string{
-		"ReadServices: Both roles, and so any branch, may read the settings of everything in sqs, ssm. What has another project's or environment's tags is refused, where the service shows them to IAM.",
-		"ReadNamed: Both roles, and so any branch, may read the settings in lambda of what the statements name.",
+		"ReadServices: Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in sqs; and read in ssm what a parameter needs, and the settings that a statement writes out a call for. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.",
+		"ReadNamed: Both roles, and so any branch, may make every BatchGet, Describe, Get and List call in lambda on what the statements name. That is settings, and whatever else those calls return that rdk does not deny.",
+		"NeverReadContents: Neither role may make the calls of ssm that rdk knows to return what is stored, or a way in, whatever the statements say.",
 		"NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. No other parameter can be read, and no encrypted one.",
 	} {
 		if !strings.Contains(added, want) {

@@ -144,22 +144,32 @@ Resources:
             Effect: Allow
             Action: lambda:GetLayerVersion
             Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
-          # Files. This environment's own state is the only exception.
+          # Files. The exceptions are this environment's own state, and a key that is
+          # nobody's, which only the apply role is allowed (see NoState).
           - Sid: NeverReadFiles
             Effect: Deny
             Action: s3:GetObject*
             NotResource:
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
+          # What the wildcards above, the apply role's own, or a resource's own policy
+          # would let through. What returns contents in another service is denied when
+          # a definition names the service (internal/perm/known.go).
           - Sid: NeverReadData
             Effect: Deny
             Action:
               # Other ways to files
+              - glacier:GetJobOutput
               - s3:GetDataAccess
+              - s3:GetIncompleteUpload
+              - s3-object-lambda:GetObject*
+              - s3-outposts:GetObject*
               - s3express:CreateSession
               - s3tables:GetTableData
-              # Rows
+              # Rows and documents
               - dynamodb:BatchGetItem
+              - dynamodb:ConditionCheckItem
               - dynamodb:GetItem
               - dynamodb:GetRecords
               - dynamodb:PartiQLSelect
@@ -167,8 +177,10 @@ Resources:
               - dynamodb:ReadDataForReplication
               - dynamodb:Scan
               - dynamodb:SearchVectors
+              - es:ESHttp*
               # Messages. Receiving one also hides it from its consumer (DD-24).
               - kinesis:GetRecords
+              - kinesis:Receive*
               - kinesis:SubscribeToShard
               - ses:GetArchive*
               - sqs:ReceiveMessage
@@ -177,7 +189,9 @@ Resources:
               - logs:GetLogEvents
               - logs:GetLogObject
               - logs:GetLogRecord
+              - logs:GetLookupTable
               - logs:GetQueryResults
+              - logs:ListAnomalies
               - logs:StartLiveTail
               - logs:StartQuery
               - logs:Unmask
@@ -201,24 +215,39 @@ Resources:
               - identitystore:ListUsers
               # Someone else's access: a function's answer, or another role. A role
               # that the apply role makes could trust it, and then needs no Allow here.
+              # A durable execution keeps what went into a function and came out.
+              - execute-api:Invoke
+              - lambda:CheckpointDurableExecution
+              - lambda:GetDurableExecution*
               - lambda:Invoke*
               - sts:AssumeRole
             Resource: "*"
-          # Lambda decrypts a function's settings as whoever reads or changes them, so
-          # not that. A call that was not made for the caller by a service has no
-          # kms:ViaService, which counts as not equal.
+          # A service decrypts as whoever calls it: Lambda a function's settings, or
+          # DynamoDB for a table with a key of its own. So only a direct call, which has
+          # no kms:ViaService, and the two services whose whole answer is what they
+          # decrypt. What others hold is denied above.
           - Sid: NeverDecrypt
             Effect: Deny
             Action: kms:Decrypt
             Resource: "*"
             Condition:
-              StringNotEquals:
-                kms:ViaService: !Sub lambda.${AWS::Region}.amazonaws.com
+              "Null":
+                kms:ViaService: "true"
+          - Sid: NeverDecryptSecrets
+            Effect: Deny
+            Action: kms:Decrypt
+            Resource: "*"
+            Condition:
+              StringLike:
+                kms:ViaService:
+                  - secretsmanager.*
+                  - ssm.*
           # What this repository's definitions add, by their permissions. Both roles have it.
-          # Both roles, and so any branch, may read the settings of everything in sqs. What has another project's or environment's tags is refused, where the service shows them to IAM.
+          # Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in sqs. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.
           - Sid: "ReadServices"
             Effect: "Allow"
             Action:
+              - "sqs:BatchGet*"
               - "sqs:Describe*"
               - "sqs:Get*"
               - "sqs:List*"
@@ -411,6 +440,12 @@ Resources:
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              # terraform init asks for the state of the workspace "default", which no
+              # project has, and must hear that it is not there (see apply.sh).
+              - Sid: NoState
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
               - Sid: Unlock
                 Effect: Allow
                 Action: s3:DeleteObject
@@ -648,14 +683,14 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "c7d968a6cd2533ed813ce07d584b54b96262831a14c8eb69c930358634abce64"
-  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 9407b9c59d348e2607272228016af87a2fe3bf9bd135ccfaa9f1c773e9f5ef4d
+    Value: "66dc5e19d2f983547a74cc5e032f97e55882f36980d74b96a605ab8ff2bf01e7"
+  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8"
+    Value: "e96bc7170cb01e0ca811256ca79d511109b038d50178efec98ce63ae188a6840"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

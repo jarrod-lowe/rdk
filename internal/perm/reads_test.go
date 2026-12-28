@@ -70,9 +70,11 @@ func TestWhatBothRolesMayReadBesides(t *testing.T) {
 	const group = "Effect: Allow\nAction: \"logs:PutRetentionPolicy\"\nResource: \"arn:aws:logs:${region}:${account}:log-group:/aws/${prefix}\""
 	const path = "Effect: Allow\nAction: [\"ssm:GetParameter\", \"ssm:PutParameter\"]\nResource: \"" + parameters + "settings/*\""
 	const path2 = "Effect: Allow\nAction: \"ssm:*\"\nResource: [\"" + parameters + "a\", \"" + parameters + "settings/*\"]"
-	const events = `"events:Describe*","events:Get*","events:List*"`
-	const sqs = `"sqs:Describe*","sqs:Get*","sqs:List*"`
-	const ssm = `"ssm:Describe*","ssm:Get*","ssm:List*"`
+	const events = `"events:BatchGet*","events:Describe*","events:Get*","events:List*"`
+	const sqs = `"sqs:BatchGet*","sqs:Describe*","sqs:Get*","sqs:List*"`
+	const ssm = `"ssm:DescribeParameters","ssm:GetParameter","ssm:ListTagsForResource"`
+	const never = `{"Sid":"NeverReadContents","Effect":"Deny","Action":[%s],"Resource":"*"}`
+	const machine = "Effect: Allow\nAction: [\"states:Create*\", \"states:validatestatemachinedefinition\", \"ssm:GetDocument\", \"ssm:DescribeSessions\"]\nResource: \"*\"\nwithout_tags: a reason that is long enough"
 	for name, c := range map[string]struct {
 		items []string
 		want  []string
@@ -81,17 +83,24 @@ func TestWhatBothRolesMayReadBesides(t *testing.T) {
 		"more": {[]string{queue, schedule, region}, []string{`{"Sid":"ReadServices","Effect":"Allow","Action":[` + events + `,` + sqs + `],"Resource":"*",` + tags + `}`}},
 		"held to names": {[]string{fn, profile}, []string{
 			`{"Sid":"ReadServices","Effect":"Allow","Action":[` + sqs + `],"Resource":"*",` + tags + `}`,
-			`{"Sid":"ReadNamed","Effect":"Allow","Action":["iam:Describe*","iam:Get*","iam:List*","lambda:Describe*","lambda:Get*","lambda:List*"],"Resource":["arn:aws:iam::111122223333:instance-profile/acme-dev-*","arn:aws:lambda:ap-southeast-2:111122223333:layer:acme-dev-*"],` + tags + `}`,
+			`{"Sid":"ReadNamed","Effect":"Allow","Action":["iam:BatchGet*","iam:Describe*","iam:Get*","iam:List*","lambda:BatchGet*","lambda:Describe*","lambda:Get*","lambda:List*"],"Resource":["arn:aws:iam::111122223333:instance-profile/acme-dev-*","arn:aws:lambda:ap-southeast-2:111122223333:layer:acme-dev-*"],` + tags + `}`,
 		}},
 		"held to a name, and to none": {[]string{group, delivery}, []string{
-			`{"Sid":"ReadServices","Effect":"Allow","Action":["logs:Describe*","logs:Get*","logs:List*"],"Resource":"*",` + tags + `}`,
+			`{"Sid":"ReadServices","Effect":"Allow","Action":["logs:BatchGet*","logs:Describe*","logs:Get*","logs:List*"],"Resource":"*",` + tags + `}`,
+		}},
+		// Of what is written out, only what is known to read; and what returns contents is denied.
+		"single ones": {[]string{machine}, []string{
+			`{"Sid":"ReadServices","Effect":"Allow","Action":["ssm:DescribeParameters","ssm:GetDocument","ssm:GetParameter","ssm:ListTagsForResource","states:BatchGet*","states:Describe*","states:Get*","states:List*","states:ValidateStateMachineDefinition"],"Resource":"*",` + tags + `}`,
+			strings.Replace(never, "%s", `"ssm:GetAccessToken","ssm:GetAutomationExecution","ssm:GetCommandInvocation","ssm:ListCommandInvocations","states:DescribeExecution","states:GetActivityTask","states:GetExecutionHistory","states:RevealSecrets"`, 1),
 		}},
 		"a path": {[]string{path}, []string{
 			`{"Sid":"ReadServices","Effect":"Allow","Action":[` + ssm + `],"Resource":"*",` + tags + `}`,
+			strings.Replace(never, "%s", `"ssm:GetAccessToken","ssm:GetAutomationExecution","ssm:GetCommandInvocation","ssm:ListCommandInvocations"`, 1),
 			`{"Sid":"NeverReadParameters","Effect":"Deny","Action":"ssm:GetParameter","NotResource":"arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/settings/*"}`,
 		}},
 		"two paths": {[]string{path, path2}, []string{
 			`{"Sid":"ReadServices","Effect":"Allow","Action":[` + ssm + `],"Resource":"*",` + tags + `}`,
+			strings.Replace(never, "%s", `"ssm:GetAccessToken","ssm:GetAutomationExecution","ssm:GetCommandInvocation","ssm:ListCommandInvocations"`, 1),
 			`{"Sid":"NeverReadParameters","Effect":"Deny","Action":"ssm:GetParameter","NotResource":["arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/a","arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/settings/*"]}`,
 		}},
 	} {

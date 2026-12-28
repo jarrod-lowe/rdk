@@ -772,7 +772,6 @@ func TestApplyScript(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(s.log()), "\n")
 	want := []string{
-		"(TF_WORKSPACE=stage for init)",
 		"terraform init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
 		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",

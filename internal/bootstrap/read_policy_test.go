@@ -25,8 +25,8 @@ const acct = ":us-east-1:111111111111:"
 func readRefused() []policyCase {
 	const (
 		object   = "s3:GetObject s3:GetObjectVersion s3:GetObjectAttributes s3:GetObjectTagging s3:GetObjectTorrent"
-		rows     = "dynamodb:BatchGetItem dynamodb:GetItem dynamodb:PartiQLSelect dynamodb:Query dynamodb:Scan dynamodb:ReadDataForReplication dynamodb:SearchVectors"
-		events   = "logs:FilterLogEvents logs:GetLogEvents logs:GetLogObject logs:GetLogRecord logs:GetQueryResults logs:StartLiveTail logs:StartQuery logs:Unmask"
+		rows     = "dynamodb:BatchGetItem dynamodb:GetItem dynamodb:PartiQLSelect dynamodb:Query dynamodb:Scan dynamodb:ReadDataForReplication dynamodb:SearchVectors dynamodb:ConditionCheckItem"
+		events   = "logs:FilterLogEvents logs:GetLogEvents logs:GetLogObject logs:GetLogRecord logs:GetQueryResults logs:StartLiveTail logs:StartQuery logs:Unmask logs:GetLookupTable logs:ListAnomalies"
 		vectors  = "s3vectors:GetVectors s3vectors:ListVectors s3vectors:QueryVectors"
 		oneParam = "ssm:GetParameter ssm:GetParameterHistory ssm:GetParameters ssm:GetParametersByPath"
 		users    = "cognito-idp:AdminGetUser cognito-idp:AdminGetDevice cognito-idp:AdminListDevices cognito-idp:AdminListGroupsForUser cognito-idp:AdminListUserAuthEvents cognito-idp:ListUserPoolClientSecrets cognito-idp:ListUserSessions cognito-idp:ListUsers cognito-idp:ListUsersInGroup"
@@ -37,13 +37,14 @@ func readRefused() []policyCase {
 		{"another environment's state", false, object, stateARN + "/acme/prod/terraform.tfstate", nil},
 		{"another project's state", false, object, stateARN + "/other/dev/terraform.tfstate", nil},
 		{"a state whose project's name begins the same", false, object, stateARN + "/acme/dev-x/terraform.tfstate", nil},
-		{"the state outside every project", false, object, stateARN + "/terraform.tfstate", nil},
+		// The apply role may look for one there, which init does.
+		{"beside the state outside every project", false, object, stateARN + "/terraform.tfstate.backup", nil},
 		{"a key beside its state", false, object, stateARN + "/acme/dev/terraform.tfstate.backup", nil},
-		{"objects by other ways", false, "s3:GetDataAccess s3express:CreateSession s3tables:GetTableData", "*", ownTags},
+		{"objects by other ways", false, "s3:GetDataAccess s3:GetIncompleteUpload s3express:CreateSession s3tables:GetTableData s3-object-lambda:GetObject s3-outposts:GetObject glacier:GetJobOutput", "*", ownTags},
 		{"rows", false, rows, "arn:aws:dynamodb" + acct + "table/acme-dev-x", ownTags},
 		{"another project's rows", false, rows, "arn:aws:dynamodb" + acct + "table/payroll", nil},
 		{"changes to rows", false, "dynamodb:GetRecords", "arn:aws:dynamodb" + acct + "table/acme-dev-x/stream/1", ownTags},
-		{"records", false, "kinesis:GetRecords kinesis:SubscribeToShard", "arn:aws:kinesis" + acct + "stream/acme-dev-x", ownTags},
+		{"records", false, "kinesis:GetRecords kinesis:SubscribeToShard kinesis:ReceiveQueueRecords kinesis:ReceiveDeadLetterQueueRecords", "arn:aws:kinesis" + acct + "stream/acme-dev-x", ownTags},
 		{"archived mail", false, "ses:GetArchiveMessage ses:GetArchiveMessageContent ses:GetArchiveSearchResults", "arn:aws:ses" + acct + "mailmanager-archive/a", ownTags},
 		{"messages", false, "sqs:ReceiveMessage", "arn:aws:sqs" + acct + "acme-dev-jobs", ownTags},
 		{"its own log events", false, events, logARN + "/acme/dev/api:log-stream:x", ownTags},
@@ -55,11 +56,15 @@ func readRefused() []policyCase {
 		{"users", false, users, "arn:aws:cognito-idp" + acct + "userpool/us-east-1_x", ownTags},
 		{"the organisation's users", false, "identitystore:DescribeUser identitystore:ListUsers", "arn:aws:identitystore:::user/x", nil},
 		{"a function's answer", false, "lambda:InvokeFunction lambda:InvokeFunctionUrl lambda:InvokeAsync", fnARN + "acme-dev-api", ownTags},
+		{"what a function keeps between its steps", false, "lambda:GetDurableExecution lambda:GetDurableExecutionHistory lambda:GetDurableExecutionState lambda:GetDurableExecutionJob lambda:CheckpointDurableExecution", fnARN + "acme-dev-api:$LATEST/durable-execution/a/b", ownTags},
+		{"documents", false, "es:ESHttpGet es:ESHttpPost", "arn:aws:es" + acct + "domain/acme-dev-x/_search", ownTags},
+		{"an API's answer", false, "execute-api:Invoke", "arn:aws:execute-api" + acct + "abc/live/GET/x", nil},
 		{"another role, though it trusts this one", false, "sts:AssumeRole", ownRole + "acme-dev-api", ownTags},
 		{"another account's role", false, "sts:AssumeRole", "arn:aws:iam::222222222222:role/x", nil},
 		{"what it decrypts itself", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", nil},
-		{"what another service decrypts for it", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"ssm.us-east-1.amazonaws.com"}}},
-		{"what Lambda decrypts for it elsewhere", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"lambda.eu-west-1.amazonaws.com"}}},
+		{"an encrypted parameter", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"ssm.us-east-1.amazonaws.com"}}},
+		{"one elsewhere", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"ssm.eu-west-1.amazonaws.com"}}},
+		{"a secret", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"secretsmanager.us-east-1.amazonaws.com"}}},
 	}
 }
 
@@ -121,6 +126,7 @@ func TestNeitherDeployRoleReadsData(t *testing.T) {
 		// What must not be denied, as a deployment does it.
 		for _, c := range append(readCalls(),
 			policyCase{"a function's settings, which Lambda decrypts", true, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", viaLambda},
+			policyCase{"what a service decrypts to make a thing with a key of its own", true, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}}},
 			policyCase{"its state", true, "s3:GetObject", stateARN + "/acme/dev/terraform.tfstate", nil},
 			policyCase{"its state's lock", true, "s3:GetObject", stateARN + "/acme/dev/terraform.tfstate.tflock", nil},
 		) {
@@ -142,6 +148,9 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 		prefix := func(p string) keys { return keys{"s3:prefix": {p}} }
 		for _, c := range append(readCalls(),
 			policyCase{"its state", true, "s3:GetObject", stateARN + "/acme/dev/terraform.tfstate", nil},
+			// init asks for it, and it is nobody's. A plan starts another way (plan.sh).
+			policyCase{"the state outside every project", role == "ApplyRole", "s3:GetObject", stateARN + "/terraform.tfstate", nil},
+			policyCase{"writing it", false, "s3:PutObject", stateARN + "/terraform.tfstate", nil},
 			policyCase{"its workspaces", true, "s3:ListBucket", stateARN, prefix("acme/")},
 			policyCase{"whether its state is there", true, "s3:ListBucket", stateARN, prefix("acme/dev/terraform.tfstate")},
 			// Only what is merged can list the others' names (see State in roles.yaml).

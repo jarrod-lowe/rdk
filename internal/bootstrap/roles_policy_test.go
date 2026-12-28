@@ -176,7 +176,13 @@ func applyStatements(t *testing.T, f fill) []map[string]any {
 // the policy that both have.
 func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
-	return append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
+	out := append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
+	if resources := template["Resources"].(map[string]any); role == "ApplyRole" && resources[perm.PolicyName] != nil {
+		var doc struct{ Statement []map[string]any }
+		filled(t, template, "Resources."+perm.PolicyName+".Properties.PolicyDocument", f, &doc)
+		out = append(out, doc.Statement...)
+	}
+	return out
 }
 
 // readStatements is every statement of the policy that both deploy roles have.
@@ -334,6 +340,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"give a role to a function", true, "iam:PassRole", ownRole + "acme-dev-api", toLambda},
 		{"look for its state, which may not be there yet", true, "s3:ListBucket", stateARN, none},
 		{"read and write its state, and lock it", true, "s3:GetObject s3:PutObject", stateARN + "/acme/dev/terraform.tfstate", none},
+		{"look for the state of no project, as init does", true, "s3:GetObject", stateARN + "/terraform.tfstate", none},
 		{"lock and unlock its state", true, "s3:GetObject s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock", none},
 		// Its tags do not count, and only the description changed: the provider
 		// sends that tag alone, and before it turns the bucket's ABAC on again.
@@ -442,6 +449,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"use a key beside its state", false, "s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.backup", none},
 		{"use a key beside its state, by the same path", false, "s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/other", none},
 		{"use a key beside its lock", false, "s3:PutObject s3:DeleteObject", stateARN + "/acme/dev/terraform.tfstate.tflock2", none},
+		{"write the state of no project, which it may look for", false, "s3:PutObject s3:DeleteObject", stateARN + "/terraform.tfstate", none},
 		{"write another environment's state", false, "s3:PutObject", stateARN + "/acme/prod/terraform.tfstate", none},
 
 		// Everything rdk has no kind for.
@@ -682,6 +690,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	exceptions := map[string]string{
 		"PassOwnRoles": "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
 		"State":        "exact keys in the state bucket, which carries no project's tags",
+		"NoState":      "exact key in the state bucket",
 		"Unlock":       "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
@@ -765,8 +774,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), size(t, readStatements(t, rolesDoc(t), longest())))
 	// This is far below the limit so that growth is noticed: a kind should cost an
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
-	// raise this.
-	if total > 4900 {
+	// raise this. (It was raised for the state that init asks for, NoState.)
+	if total > 5100 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -782,7 +791,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 4, "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8"
+	const version, hash = 4, "e96bc7170cb01e0ca811256ca79d511109b038d50178efec98ce63ae188a6840"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

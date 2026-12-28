@@ -364,7 +364,7 @@ func TestTheApprovalOfAPathOfParameters(t *testing.T) {
 	flat := strings.Join(strings.Fields(strings.ReplaceAll(r.stdout, foldMark, "")), " ")
 	for _, want := range []string{
 		"on arn:aws:ssm:ap-southeast-2:111111111111:parameter/acme/dev/settings/*",
-		"ReadServices: Both roles, and so any branch, may read the settings of everything in ssm.",
+		"ReadServices: Both roles, and so any branch, may read in ssm what a parameter needs, and the settings that a statement writes out a call for. That is settings, and whatever else those calls return that rdk does not deny.",
 		"Any branch can read the plain (not encrypted) parameters in /acme/dev/settings/*.",
 	} {
 		if !strings.Contains(flat, want) {

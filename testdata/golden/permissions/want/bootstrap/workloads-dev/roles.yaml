@@ -144,22 +144,32 @@ Resources:
             Effect: Allow
             Action: lambda:GetLayerVersion
             Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
-          # Files. This environment's own state is the only exception.
+          # Files. The exceptions are this environment's own state, and a key that is
+          # nobody's, which only the apply role is allowed (see NoState).
           - Sid: NeverReadFiles
             Effect: Deny
             Action: s3:GetObject*
             NotResource:
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
               - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
+          # What the wildcards above, the apply role's own, or a resource's own policy
+          # would let through. What returns contents in another service is denied when
+          # a definition names the service (internal/perm/known.go).
           - Sid: NeverReadData
             Effect: Deny
             Action:
               # Other ways to files
+              - glacier:GetJobOutput
               - s3:GetDataAccess
+              - s3:GetIncompleteUpload
+              - s3-object-lambda:GetObject*
+              - s3-outposts:GetObject*
               - s3express:CreateSession
               - s3tables:GetTableData
-              # Rows
+              # Rows and documents
               - dynamodb:BatchGetItem
+              - dynamodb:ConditionCheckItem
               - dynamodb:GetItem
               - dynamodb:GetRecords
               - dynamodb:PartiQLSelect
@@ -167,8 +177,10 @@ Resources:
               - dynamodb:ReadDataForReplication
               - dynamodb:Scan
               - dynamodb:SearchVectors
+              - es:ESHttp*
               # Messages. Receiving one also hides it from its consumer (DD-24).
               - kinesis:GetRecords
+              - kinesis:Receive*
               - kinesis:SubscribeToShard
               - ses:GetArchive*
               - sqs:ReceiveMessage
@@ -177,7 +189,9 @@ Resources:
               - logs:GetLogEvents
               - logs:GetLogObject
               - logs:GetLogRecord
+              - logs:GetLookupTable
               - logs:GetQueryResults
+              - logs:ListAnomalies
               - logs:StartLiveTail
               - logs:StartQuery
               - logs:Unmask
@@ -201,33 +215,51 @@ Resources:
               - identitystore:ListUsers
               # Someone else's access: a function's answer, or another role. A role
               # that the apply role makes could trust it, and then needs no Allow here.
+              # A durable execution keeps what went into a function and came out.
+              - execute-api:Invoke
+              - lambda:CheckpointDurableExecution
+              - lambda:GetDurableExecution*
               - lambda:Invoke*
               - sts:AssumeRole
             Resource: "*"
-          # Lambda decrypts a function's settings as whoever reads or changes them, so
-          # not that. A call that was not made for the caller by a service has no
-          # kms:ViaService, which counts as not equal.
+          # A service decrypts as whoever calls it: Lambda a function's settings, or
+          # DynamoDB for a table with a key of its own. So only a direct call, which has
+          # no kms:ViaService, and the two services whose whole answer is what they
+          # decrypt. What others hold is denied above.
           - Sid: NeverDecrypt
             Effect: Deny
             Action: kms:Decrypt
             Resource: "*"
             Condition:
-              StringNotEquals:
-                kms:ViaService: !Sub lambda.${AWS::Region}.amazonaws.com
+              "Null":
+                kms:ViaService: "true"
+          - Sid: NeverDecryptSecrets
+            Effect: Deny
+            Action: kms:Decrypt
+            Resource: "*"
+            Condition:
+              StringLike:
+                kms:ViaService:
+                  - secretsmanager.*
+                  - ssm.*
           # What this repository's definitions add, by their permissions. Both roles have it.
-          # Both roles, and so any branch, may read the settings of everything in apigateway, events, sns, sqs. What has another project's or environment's tags is refused, where the service shows them to IAM.
+          # Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in apigateway, events, sns, sqs. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.
           - Sid: "ReadServices"
             Effect: "Allow"
             Action:
+              - "apigateway:BatchGet*"
               - "apigateway:Describe*"
               - "apigateway:Get*"
               - "apigateway:List*"
+              - "events:BatchGet*"
               - "events:Describe*"
               - "events:Get*"
               - "events:List*"
+              - "sns:BatchGet*"
               - "sns:Describe*"
               - "sns:Get*"
               - "sns:List*"
+              - "sqs:BatchGet*"
               - "sqs:Describe*"
               - "sqs:Get*"
               - "sqs:List*"
@@ -236,6 +268,14 @@ Resources:
               "StringEqualsIfExists":
                 "aws:ResourceTag/rdk:project": !Sub "${Project}"
                 "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
+          # Neither role may make the calls of sns that rdk knows to return what is stored, or a way in, whatever the statements say.
+          - Sid: "NeverReadContents"
+            Effect: "Deny"
+            Action:
+              - "sns:GetEndpointAttributes"
+              - "sns:ListEndpoints*"
+              - "sns:ListPhoneNumbersOptedOut"
+            Resource: "*"
 
   # Assumed by pull-request workflows. It can read this environment's settings (as
   # terraform plan needs) and its state file, by ReadPolicy and the statements here.
@@ -420,6 +460,12 @@ Resources:
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              # terraform init asks for the state of the workspace "default", which no
+              # project has, and must hear that it is not there (see apply.sh).
+              - Sid: NoState
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
               - Sid: Unlock
                 Effect: Allow
                 Action: s3:DeleteObject
@@ -685,13 +731,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "de9cd31194468126831aadb9c539773e163b16f023344fb23052b5ce73c25acd"
-  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 96ff185d661d1a4bee79963c79f1c7407b3876fe8377e5c35c864887162c4f6d
+    Value: "4a252b0df7d7607f658cadcd4eea0541f15eff2156f5ed3cfff3a017a8cc8f16"
+  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "5244443984c8c3aed177eab3cbb3d5ade4512a97ccd355efdc96319ffea43af8"
+    Value: "e96bc7170cb01e0ca811256ca79d511109b038d50178efec98ce63ae188a6840"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

@@ -337,9 +337,13 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 		text, command string
 		want, not     string
 	}{
-		"a raw module":                 {strings.Replace(refused, "%s", "jobs", 1), "apply", "The deploy role may not do sqs:createqueue here. If the module needs it, add it to permissions in the definition jobs", " as docs/"},
-		"one of rdk's":                 {strings.Replace(refused, "%s", "photos", 1), "apply", "(module.photos.aws_sqs_queue.this, of the definition \"photos\")\n", "permissions in the definition"},
-		"in a plan":                    {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue here. Both deploy roles may read the settings of each service that permissions name. So if the module needs it, add what it needs of the service to permissions in the definition jobs, for example {Effect: Allow, Action: \"sqs:createqueue\"", "cannot be allowed"},
+		"a raw module":            {strings.Replace(refused, "%s", "jobs", 1), "apply", "The deploy role may not do sqs:createqueue here. If the module needs it, add it to permissions in the definition jobs", " as docs/"},
+		"one of rdk's":            {strings.Replace(refused, "%s", "photos", 1), "apply", "(module.photos.aws_sqs_queue.this, of the definition \"photos\")\n", "permissions in the definition"},
+		"in a plan":               {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "codebuild:BatchGetProjects"), "plan", "The plan role may not do codebuild:BatchGetProjects here. Both deploy roles get the reads of each service that permissions name. So if the module needs it, add it to permissions in the definition jobs, for example {Effect: Allow, Action: \"codebuild:BatchGetProjects\", Resource: \"<ARN>\"}: any statement for the service is enough", "in full"},
+		"another read, in a plan": {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "states:ValidateStateMachineDefinition"), "plan", "for example {Effect: Allow, Action: \"states:ValidateStateMachineDefinition\", Resource: \"<ARN>\"}: it must be written out in full", "is enough"},
+		// Adding it would change the deploy role only, and the plan would fail again.
+		"no read, in a plan":           {strings.Replace(refused, "%s", "jobs", 1), "plan", "The plan role may not do sqs:createqueue here, and no permissions change that", "for example {"},
+		"a key of its own":             {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "kms:Decrypt"), "apply", "The deploy role may not do kms:Decrypt here. If the module needs it, add it to permissions", "rdk denies"},
 		"contents, in a plan":          {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "s3:GetObject"), "plan", "rdk denies both deploy roles s3:GetObject, whatever permissions say", "add it"},
 		"a policy of AWS's, in a plan": {strings.ReplaceAll(strings.Replace(refused, "%s", "jobs", 1), "sqs:createqueue", "iam:GetPolicy"), "plan", "rdk never gives the deploy roles iam:GetPolicy for a definition, so do not add it to permissions: rdk apply would refuse it", "for example {"},
 		"a parameter, in a plan":       {strings.ReplaceAll(strings.Replace(stage, "/stages", "/x", 1), "apigateway:POST", "ssm:GetParameter"), "plan", openPath, "whatever permissions say"},
@@ -615,6 +619,33 @@ func TestTheExampleStatement(t *testing.T) {
 func refusals(n perm.Node) []perm.Problem {
 	_, problems := perm.Parse(n)
 	return slices.DeleteFunc(problems, func(p perm.Problem) bool { return diag.IsWarning(p.Code) })
+}
+
+// The advice for a plan is right only if it knows what a statement gives both roles.
+func TestTheAdviceKnowsWhatAPlanGets(t *testing.T) {
+	t.Parallel()
+	// ssm:GetParameter has advice of its own.
+	single := slices.DeleteFunc(perm.OtherReads(), func(a string) bool { return a == "ssm:GetParameter" })
+	for _, action := range append(single, "ssm:GetCommandInvocation", "ssm:ListCommands", "sqs:GetQueueUrl", "aoss:BatchGetCollection", "ec2:DescribeVpcs", "events:ListRules", "sqs:CreateQueue", "appsync:StartSchemaCreation", "states:TestState") {
+		want := ""
+		policy := perm.Policy{Grants: []perm.Grant{{Statement: perm.Statement{Actions: []string{action}, Resources: []string{"*"}}}}}
+		for _, r := range policy.Reads() {
+			for _, a := range r.Actions {
+				if r.Deny {
+					continue
+				}
+				if pre, wild := strings.CutSuffix(a, "*"); wild && strings.HasPrefix(action, pre) {
+					want = "service"
+				} else if a == action {
+					want = "named"
+				}
+			}
+		}
+		out, err := exec.Command("bash", "-c", `. "$1" && plan_reads "$2"`, "-", filepath.Join("static", "scripts", "lib.sh"), action).CombinedOutput()
+		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+			t.Errorf("%s: %q (%v), want %q", action, got, err, want)
+		}
+	}
 }
 
 // rdk refuses some actions in any definition, so no advice may say to add them, and every

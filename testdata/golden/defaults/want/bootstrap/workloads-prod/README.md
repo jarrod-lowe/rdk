@@ -380,8 +380,10 @@ One roles stack for each environment:
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
   parameters and users.
-  Nor can they decrypt anything but a function's settings, call a function, or
+  Nor can they decrypt anything themselves, call a function or an API's method, or
   become another role. This environment's state is the only file they can read.
+  (The apply role may also look for a state at the top of the state bucket, where
+  Terraform asks first and rdk keeps nothing. Put nothing there.)
   This is a denial, so nothing else that allows it helps. The roles of Lambda
   functions are not affected.
 - A role that the apply role creates can do no more than the boundary allows,
@@ -407,8 +409,11 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - The denial of reading data holds the two roles, and not what they deploy. Merged
   code can add a function that reads this project's data, or a policy that gives
   it to someone else. Review is what guards that.
-- The denial is a list. A service that can return its contents and is not in it,
-  such as Athena or Step Functions, is open only if a definition asks for it.
+- The denial is a list. A call that returns contents and is not in it is open only if
+  a definition asks for its service. Some are left out because Terraform needs them,
+  and return a secret with the settings: the secret of a Cognito client, or an API key.
+- If a definition is allowed to change a table's rows, the apply role can have the
+  old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
   and without the boundary, can be passed to a Lambda function. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a

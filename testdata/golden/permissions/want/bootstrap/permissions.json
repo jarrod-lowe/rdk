@@ -82,7 +82,8 @@
     "ApiTags: An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.",
     "KeepPermissions: The apply role may read this policy and never change it.",
     "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
-    "ReadServices: Both roles, and so any branch, may read the settings of everything in apigateway, events, sns, sqs. What has another project's or environment's tags is refused, where the service shows them to IAM."
+    "ReadServices: Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in apigateway, events, sns, sqs. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.",
+    "NeverReadContents: Neither role may make the calls of sns that rdk knows to return what is stored, or a way in, whatever the statements say."
   ],
   "policy": {
     "Version": "2012-10-17",
@@ -180,15 +181,19 @@
         "Sid": "ReadServices",
         "Effect": "Allow",
         "Action": [
+          "apigateway:BatchGet*",
           "apigateway:Describe*",
           "apigateway:Get*",
           "apigateway:List*",
+          "events:BatchGet*",
           "events:Describe*",
           "events:Get*",
           "events:List*",
+          "sns:BatchGet*",
           "sns:Describe*",
           "sns:Get*",
           "sns:List*",
+          "sqs:BatchGet*",
           "sqs:Describe*",
           "sqs:Get*",
           "sqs:List*"
@@ -200,6 +205,16 @@
             "aws:ResourceTag/rdk:environment": "${environment}"
           }
         }
+      },
+      {
+        "Sid": "NeverReadContents",
+        "Effect": "Deny",
+        "Action": [
+          "sns:GetEndpointAttributes",
+          "sns:ListEndpoints*",
+          "sns:ListPhoneNumbersOptedOut"
+        ],
+        "Resource": "*"
       }
     ]
   }

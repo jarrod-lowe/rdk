@@ -99,7 +99,7 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	// What both roles read has the statements that the permissions add, after its own.
 	reads := at(t, now, "Resources.ReadPolicy.Properties.PolicyDocument").(map[string]any)
 	plain := at(t, was, "Resources.ReadPolicy.Properties.PolicyDocument.Statement").([]any)
-	if list := reads["Statement"].([]any); len(list) != len(plain)+1 || list[len(plain)].(map[string]any)["Sid"] != "ReadServices" {
+	if list := reads["Statement"].([]any); len(list) != len(plain)+2 || list[len(plain)].(map[string]any)["Sid"] != "ReadServices" || list[len(plain)+1].(map[string]any)["Sid"] != "NeverReadContents" {
 		t.Errorf("the read policy has %d statements, and %d without permissions", len(list), len(plain))
 	} else {
 		reads["Statement"] = list[:len(plain)]
