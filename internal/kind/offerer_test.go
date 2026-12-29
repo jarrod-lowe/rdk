@@ -95,6 +95,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 	for name, want := range map[string]struct{ offerer, consumer bool }{
 		"config":         {false, false},
 		"ai-model":       {true, false},
+		"deploy-tests":   {false, true},
 		"dynamodb-table": {true, false},
 		"http-api":       {true, false},
 		"s3-bucket":      {true, false},

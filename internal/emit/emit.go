@@ -24,6 +24,15 @@ type Context struct {
 	// GoRequires is what the generated code of the whole project needs, sorted by path. The
 	// files that all definitions share have to be the same for each.
 	GoRequires []GoRequire
+	// Connected is what the definition connects to, one for each entry, in the graph's order.
+	Connected []Connected
+}
+
+// Connected is the other end of a connection, as the resolver checked it.
+type Connected struct {
+	Target, Kind string
+	// Attrs are the target's, with what its document says, and Settings the connection's.
+	Attrs, Settings map[string]any
 }
 
 // Emitter receives the files a definition generates. Every method refuses to

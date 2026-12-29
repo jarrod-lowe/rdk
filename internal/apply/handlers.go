@@ -15,12 +15,13 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// checkHandlers compares the user's Go files for each function with what this apply
-// generates. rdk never changes or deletes them (DD-3), so it says what no longer fits: the
+// checkHandlers compares the user's Go files for each function, and for each definition of
+// tests of a deployment, with what this apply generates. rdk never changes or deletes them (DD-3), so it says what no longer fits: the
 // compiler does too, but not why, or what to do. Only the names in the files count, and a
 // file that cannot be read as Go is left to the compiler.
 //
@@ -31,11 +32,16 @@ func checkHandlers(store repofs.Store, set *repofs.FileSet, defs []parse.Definit
 	var generated map[string]goPackage
 	var out []diag.Diagnostic
 	for _, d := range defs {
-		if d.Kind != "lambda" {
+		top, tests := HandlersDir, false
+		switch d.Kind {
+		case "lambda":
+		case deploytests.Name:
+			top, tests = deploytests.Dir, true
+		default:
 			continue
 		}
-		dir := pathpkg.Join(HandlersDir, d.Name)
-		files, warning := goFiles(store, dir)
+		dir := pathpkg.Join(top, d.Name)
+		files, warning := goFiles(store, dir, tests)
 		if warning != nil {
 			out = append(out, *warning)
 		}
@@ -51,16 +57,22 @@ func checkHandlers(store repofs.Store, set *repofs.FileSet, defs []parse.Definit
 			caller = &c[0]
 		}
 		for _, name := range slices.Sorted(maps.Keys(files)) {
-			if d := outdated(dir, name, files[name], generated, module, caller); d != nil {
-				out = append(out, *d)
+			var old *diag.Diagnostic
+			if tests {
+				old = outdatedTests(dir, name, files[name], generated, module)
+			} else {
+				old = outdated(dir, name, files[name], generated, module, caller)
+			}
+			if old != nil {
+				out = append(out, *old)
 			}
 		}
 	}
 	return out
 }
 
-// goFiles reads the Go files of one directory, without tests, by name.
-func goFiles(store repofs.Store, dir string) (map[string]*ast.File, *diag.Diagnostic) {
+// goFiles reads the Go files of one directory by name, without tests unless those are asked for.
+func goFiles(store repofs.Store, dir string, tests bool) (map[string]*ast.File, *diag.Diagnostic) {
 	entries, err := store.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -72,7 +84,7 @@ func goFiles(store repofs.Store, dir string) (map[string]*ast.File, *diag.Diagno
 	}
 	files := map[string]*ast.File{}
 	for _, e := range entries {
-		if e.IsDir || !strings.HasSuffix(e.Name, ".go") || strings.HasSuffix(e.Name, "_test.go") || strings.HasPrefix(e.Name, ".") || strings.HasPrefix(e.Name, "_") {
+		if e.IsDir || !strings.HasSuffix(e.Name, ".go") || !tests && strings.HasSuffix(e.Name, "_test.go") || strings.HasPrefix(e.Name, ".") || strings.HasPrefix(e.Name, "_") {
 			continue
 		}
 		if raw, err := store.ReadFile(pathpkg.Join(dir, e.Name)); err == nil {
@@ -203,13 +215,9 @@ func interfaceCalls(f *ast.File) map[string]bool {
 	return out
 }
 
-// outdated says what in one file of the user's no longer fits what rdk generates, or returns
-// nil.
-func outdated(dir, name string, f *ast.File, generated map[string]goPackage, module string, caller *generate.Caller) *diag.Diagnostic {
-	warn := func(summary, hint string) *diag.Diagnostic {
-		return &diag.Diagnostic{Code: diag.CodeHandlerOutdated, File: pathpkg.Join(dir, name), Summary: summary, Hint: hint}
-	}
-	const yours = " rdk does not change or delete it, as it is yours."
+// unfit finds what a file of the user's uses of rdk's that is not generated any more: a package,
+// by its path in the managed directory, or names in the packages that are, sorted.
+func unfit(f *ast.File, generated map[string]goPackage, module string) (gone string, missing []string) {
 	imported := map[string]string{} // by the name in this file
 	for _, i := range f.Imports {
 		full, _ := strconv.Unquote(i.Path.Value)
@@ -219,12 +227,7 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		}
 		p, ok := generated[pkg]
 		if !ok {
-			hint := "remove what uses it." + yours + " The function does not compile until then"
-			if caller == nil && (strings.HasPrefix(pkg, "api/") || pkg == "httpapi") {
-				hint = "no http-api calls this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
-					yours + " The function does not compile until then"
-			}
-			return warn("it imports "+ManagedDir+"/"+pkg+", which rdk does not generate any more", hint)
+			return pkg, nil
 		}
 		local := p.name
 		if i.Name != nil {
@@ -232,18 +235,51 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		}
 		imported[local] = pkg
 	}
-	missing := map[string]bool{}
+	names := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if s, ok := n.(*ast.SelectorExpr); ok {
 			// Obj is nil for the name of a package, and set for a variable of the same name.
 			if x, ok := s.X.(*ast.Ident); ok && x.Obj == nil && imported[x.Name] != "" && !generated[imported[x.Name]].declared[s.Sel.Name] {
-				missing[x.Name+"."+s.Sel.Name] = true
+				names[x.Name+"."+s.Sel.Name] = true
 			}
 		}
 		return true
 	})
+	return "", slices.Sorted(maps.Keys(names))
+}
+
+// outdatedTests is outdated for a file of tests of a deployment.
+func outdatedTests(dir, name string, f *ast.File, generated map[string]goPackage, module string) *diag.Diagnostic {
+	gone, missing := unfit(f, generated, module)
+	if gone != "" {
+		missing = []string{ManagedDir + "/" + gone}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return &diag.Diagnostic{Code: diag.CodeDeployTestOutdated, File: pathpkg.Join(dir, name),
+		Summary: "it uses " + strings.Join(missing, ", ") + ", which rdk does not generate any more: the definition does not name the call now, or the call has another operationId",
+		Hint:    "delete the file, or move its tests to the file of the call's new name. rdk does not change or delete it, as it is yours. The tests do not compile until then"}
+}
+
+// outdated says what in one file of the user's no longer fits what rdk generates, or returns
+// nil.
+func outdated(dir, name string, f *ast.File, generated map[string]goPackage, module string, caller *generate.Caller) *diag.Diagnostic {
+	warn := func(summary, hint string) *diag.Diagnostic {
+		return &diag.Diagnostic{Code: diag.CodeHandlerOutdated, File: pathpkg.Join(dir, name), Summary: summary, Hint: hint}
+	}
+	const yours = " rdk does not change or delete it, as it is yours."
+	gone, missing := unfit(f, generated, module)
+	if gone != "" {
+		hint := "remove what uses it." + yours + " The function does not compile until then"
+		if caller == nil && (strings.HasPrefix(gone, "api/") || gone == "httpapi") {
+			hint = "no http-api calls this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
+				yours + " The function does not compile until then"
+		}
+		return warn("it imports "+ManagedDir+"/"+gone+", which rdk does not generate any more", hint)
+	}
 	if len(missing) > 0 {
-		return warn("it uses "+strings.Join(slices.Sorted(maps.Keys(missing)), ", ")+", which the generated code does not have: what that came from has another name now, or is gone",
+		return warn("it uses "+strings.Join(missing, ", ")+", which the generated code does not have: what that came from has another name now, or is gone",
 			"if a call has a new operationId, move the code to the call's new file here, and delete this one; if a call is gone, delete its method; if a schema changed, use the new type."+yours+" The function does not compile until then")
 	}
 	if caller == nil {

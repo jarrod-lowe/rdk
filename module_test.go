@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
@@ -702,4 +703,76 @@ var httpAPITests = map[string]string{
 func TestHTTPAPIModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, httpapi.New().ModuleFS(), httpAPITests)
+}
+
+// deployTestsModuleTests look at the documents before the provider makes JSON of them, which
+// the mock does not do.
+var deployTestsModuleTests = map[string]string{
+	"role.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/rdk/demo/dev/demo-dev-smoke" }
+  }
+}
+
+variables {
+  role_name          = "demo-dev-smoke"
+  role_path          = "/rdk/demo/dev/"
+  role_boundary_name = "demo-dev-boundary"
+  environment        = "dev"
+  repository         = { owner = "octo-org", owner_id = "111", name = "app", id = "222" }
+  policy_statements = [
+    { effect = "Allow", actions = ["execute-api:Invoke"], resources = ["arn:x/GET/a/*"] },
+    { effect = "Deny", actions = ["execute-api:Invoke"], resources = ["arn:x/GET/a/b"] },
+  ]
+  values = { RDK_API_CORE_URL = "https://x" }
+}
+
+run "role" {
+  assert {
+    condition     = aws_iam_role.this.name == "demo-dev-smoke" && aws_iam_role.this.path == "/rdk/demo/dev/" && aws_iam_role.this.permissions_boundary == "arn:aws-cn:iam::123456789012:policy/demo-dev-boundary"
+    error_message = "the role is not where the apply role may make one"
+  }
+  assert {
+    condition     = length(data.aws_iam_policy_document.assume_role.statement) == 1 && data.aws_iam_policy_document.assume_role.statement[0].actions == toset(["sts:AssumeRoleWithWebIdentity"])
+    error_message = "there is another way in"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.assume_role.statement[0].principals).identifiers == toset(["arn:aws-cn:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"])
+    error_message = "the role trusts something else than GitHub"
+  }
+  assert {
+    condition = { for c in data.aws_iam_policy_document.assume_role.statement[0].condition : c.variable => "${c.test} ${join(",", c.values)}" } == {
+      "token.actions.githubusercontent.com:aud"           = "StringEquals sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub"           = "StringEquals repo:octo-org@111/app@222:environment:rdk-tests-dev"
+      "token.actions.githubusercontent.com:ref"           = "StringEquals refs/heads/main"
+      "token.actions.githubusercontent.com:repository_id" = "StringEquals 222"
+    }
+    error_message = "the role trusts other jobs"
+  }
+  assert {
+    condition     = [for s in data.aws_iam_policy_document.connections.statement : "${s.effect} ${join(",", s.actions)} ${join(",", s.resources)}"] == ["Allow execute-api:Invoke arn:x/GET/a/*", "Deny execute-api:Invoke arn:x/GET/a/b"]
+    error_message = "the policy is not the connections'"
+  }
+  assert {
+    condition     = output.tests == { role_arn = "arn:aws-cn:iam::123456789012:role/rdk/demo/dev/demo-dev-smoke", values = tomap({ RDK_API_CORE_URL = "https://x" }) }
+    error_message = "the pipeline does not get what it needs"
+  }
+}
+`,
+}
+
+// TestDeployTestsModule applies the module with a mocked provider.
+func TestDeployTestsModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, deploytests.New().ModuleFS(), deployTestsModuleTests)
 }

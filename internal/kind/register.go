@@ -3,6 +3,7 @@ package kind
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
@@ -25,6 +26,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	s3bucket.New(),
 	dynamodbtable.New(),
 	rawterraform.New(),
+	deploytests.New(),
 )...)
 
 // withPolicies adds the kinds of policy that the others accept. Each is about the kind
