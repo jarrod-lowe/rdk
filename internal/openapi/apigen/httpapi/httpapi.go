@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -196,6 +197,7 @@ func (d *Dispatcher) problem(ctx context.Context, p Problem) (response events.AP
 type Reply struct {
 	Status  int
 	Range   int      // the first digit that Status has to have, if the document leaves the rest open; 0 for any
+	Others  []int    // the statuses, and the first digits of ranges, that have a reply of their own in the document
 	Schema  string   // the name of the reply's schema, with a field for each header and Body
 	Headers []Header // of the document
 	// ContentType is "" if there is no body. The body is Bytes if Body is nil.
@@ -204,7 +206,7 @@ type Reply struct {
 	Bytes       []byte
 }
 
-// Header is a header of a Reply. A nil pointer in Value is a header that is not there.
+// Header is a header of a Reply. If Value is nil, of any type, the header is not there.
 type Header struct {
 	Name  string
 	Field string // of the reply's struct in Go, and of its schema
@@ -213,7 +215,8 @@ type Header struct {
 
 func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (events.APIGatewayV2HTTPResponse, error) {
 	out := events.APIGatewayV2HTTPResponse{StatusCode: reply.Status, Headers: map[string]string{}}
-	if reply.Status < 200 || reply.Status > 599 || reply.Range != 0 && reply.Status/100 != reply.Range {
+	if reply.Status < 200 || reply.Status > 599 || reply.Range != 0 && reply.Status/100 != reply.Range ||
+		slices.Contains(reply.Others, reply.Status) || slices.Contains(reply.Others, reply.Status/100) {
 		return out, fmt.Errorf("the reply has the status %d, which the API's document does not allow there", reply.Status)
 	}
 	schema := d.schemas[reply.Schema]
@@ -223,7 +226,7 @@ func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (ev
 	fields, places := map[string]any{}, map[string]FieldDetail{"Body": {In: "body"}}
 	for _, h := range reply.Headers {
 		places[h.Field] = FieldDetail{In: "header", Name: h.Name}
-		if v := reflect.ValueOf(h.Value); v.Kind() != reflect.Pointer || !v.IsNil() {
+		if !isNil(h.Value) {
 			fields[h.Field] = h.Value
 		}
 	}
@@ -265,6 +268,19 @@ func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (ev
 	}
 	out.Body = string(raw)
 	return out, nil
+}
+
+// isNil reports whether a value is a nil of any type. Not only pointers have one: the type
+// of an optional header with the format byte is []byte.
+func isNil(value any) bool {
+	switch v := reflect.ValueOf(value); v.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // headerText is a text, number or boolean as a header has it.

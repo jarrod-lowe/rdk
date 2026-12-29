@@ -113,10 +113,17 @@ func (d *Dispatcher) read(route Route, in *Input) error {
 			return err
 		}
 	}
+	round(schema, values)
 	if err := schema.Validate(values); err != nil {
 		return &refusedError{"Some values are not what the API's document says.", explain(schema, err, places)}
 	}
-	in.values = fit(schema, values)
+	fitted, few := fitAndCount(schema, values)
+	if few {
+		if err := schema.Validate(fitted); err != nil {
+			return &refusedError{"Some values are not what the API's document says.", explain(schema, err, places)}
+		}
+	}
+	in.values = fitted
 	return nil
 }
 
