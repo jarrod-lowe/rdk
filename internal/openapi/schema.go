@@ -289,7 +289,13 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 	if merges {
 		s.Type, s.Nullable = TypeObject, nullable
 		merged := &merge{r: r, required: map[string]*node{}}
-		if !merged.add(n) || !merged.finish(s) {
+		if !merged.add(n) {
+			return nil
+		}
+		if !merged.typed {
+			return refuse(n, "no part of the allOf has a type, so it lets every other type through", "add type: object")
+		}
+		if !merged.finish(s) {
 			return nil
 		}
 		return s
@@ -434,6 +440,7 @@ type merge struct {
 	names      map[string]bool
 	required   map[string]*node
 	order      []string // of required
+	typed      bool     // one of the parts says type: object
 	parts      []*node
 	inside     []*node
 }
@@ -469,6 +476,7 @@ func (m *merge) add(n *node) bool {
 		case notes[item.key], item.key == "allOf", item.key == "$defs", strings.HasPrefix(item.key, "x-"):
 		case len(m.inside) == 1 && (item.key == "nullable" || item.key == "default"): // composed has read them
 		case item.key == "type" && item.is(stringNode) && item.text == "object":
+			m.typed = true
 		case item.key == "properties":
 			ok = m.addProperties(item) && ok
 		case item.key == "required" && item.is(listNode):
