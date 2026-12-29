@@ -1,0 +1,140 @@
+package s3bucket
+
+import (
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+const (
+	versionsField  = "versions"
+	retentionField = "retention"
+	storageField   = "storage"
+	foldersField   = "folders"
+
+	removeAfter    = "remove_after_days"
+	removeVersions = "remove_old_versions_after_days"
+	class          = "class"
+
+	// never is the word for files that are kept.
+	never = "never"
+
+	intelligentTiering = "intelligent-tiering"
+	glacierInstant     = "glacier-instant"
+
+	// rdk's own values. They are also the defaults in the module's variables.tf, which has
+	// them for a bucket that no policy says anything of. A test compares the two.
+	defaultVersions       = true
+	defaultRemoveAfter    = never
+	defaultRemoveVersions = 30
+	defaultClass          = intelligentTiering
+)
+
+var oneDay, maxDays = 1, math.MaxInt32 // S3's own limits
+
+// retention is what an entry under `retention` in a policy can set.
+var retention = []schema.Field{
+	{Name: removeAfter, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveAfter,
+		Description: "How many days after it was written a file is removed, or never. In a bucket with versions it is then an old version, and really gone when that is removed too.",
+		Example:     "90"},
+	{Name: removeVersions, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveVersions,
+		Description: "How many days after it was replaced or deleted an old version is removed, or never.",
+		Example:     "30"},
+}
+
+// storage is what an entry under `storage` in a policy can set.
+var storage = []schema.Field{
+	{Name: class, Type: schema.StringType, Choices: []string{intelligentTiering, glacierInstant}, RdkDefault: defaultClass,
+		Description: "Where files of 128 KB or more go from the first day: intelligent-tiering, or glacier-instant, which S3 cannot move them back from.",
+		Example:     glacierInstant},
+}
+
+// A folder is the start of objects' names, without its last slash. It is fixed text, in a
+// lifecycle rule and in an IAM policy, so it has nothing that is a pattern or a variable
+// there. Nor has it what S3 advises against in a name, or a part that is empty, . or ..,
+// which some programs change on the way.
+const (
+	folderChar = `[ !&'()+,.0-9:;=@A-Z_a-z-]`
+	folderPart = `(\.{0,2}[ !&'()+,0-9:;=@A-Z_a-z-]` + folderChar + `*|\.{3}` + folderChar + `*)`
+
+	folderPattern = `^` + folderPart + `(/` + folderPart + `)*$`
+	folderHint    = "a folder such as mail or mail/sent: letters, digits, spaces and common punctuation, with no slash at the start or the end, no wildcard, and no part that is empty, . or .."
+
+	// maxFolder leaves room for the words before it in a rule's name, which has 255.
+	maxFolder = 200
+)
+
+// validate is the kind's schema.Kind.Validate hook.
+func validate(attrs map[string]any) *schema.FieldError {
+	folders, _ := attrs[foldersField].(map[string]any)
+	for _, folder := range slices.Sorted(maps.Keys(folders)) {
+		if len(folder) > maxFolder {
+			field := foldersField + "." + folder
+			return &schema.FieldError{Code: diag.CodeStringTooLong, Field: field,
+				Summary: fmt.Sprintf("the folder in %q is %d characters long; the limit is %d", field, len(folder), maxFolder),
+				Hint:    "shorten it"}
+		}
+	}
+	return nil
+}
+
+// CheckSettings refuses a folder that keeps files longer than what it is in, which is the
+// bucket or another folder. S3 applies the rules of both and the shorter time holds, so
+// the longer one would do nothing.
+func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
+	folders, _ := attrs[foldersField].(map[string]any)
+	names := slices.Sorted(maps.Keys(folders))
+	var out []schema.FieldError
+	for _, folder := range names {
+		entry, _ := folders[folder].(map[string]any)
+		field := strings.Join([]string{foldersField, folder, retentionField}, ".")
+		for _, s := range []struct{ setting, what string }{{removeAfter, "files"}, {removeVersions, "old versions"}} {
+			// One error for each setting: the next environment would repeat it.
+			for _, v := range in {
+				own, ok := v.Get(foldersField, folder, s.setting)
+				if !ok {
+					continue // as in the rest of the bucket
+				}
+				than, days := "the bucket", v.Values[schema.SettingName(retentionField, s.setting)]
+				for _, outer := range names {
+					if d, ok := v.Get(foldersField, outer, s.setting); ok && strings.HasPrefix(folder, outer+"/") && longer(days, d) {
+						than, days = fmt.Sprintf("the folder %s", outer), d
+					}
+				}
+				if longer(own, days) {
+					out = append(out, schema.FieldError{Code: diag.CodeFolderKeepsLonger, Field: field,
+						Summary: fmt.Sprintf("%q is %q, which keeps %s %s %s, and %s keeps them %s", field, entry[retentionField], s.what, period(own), v.Where, than, period(days)),
+						Hint:    fmt.Sprintf("S3 removes them at the shorter time, whatever the folder says. Choose a retention with a shorter %s, or without one, which is then as in the rest of the bucket", s.setting)})
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// longer reports whether a keeps a file for longer than b. Each is a number of days, or
+// never, or nil for one that is not known.
+func longer(a, b any) bool {
+	x, y := days(a), days(b)
+	return x > y && b != nil
+}
+
+func days(v any) int {
+	if n, ok := v.(int); ok {
+		return n
+	}
+	return math.MaxInt
+}
+
+func period(v any) string {
+	if n, ok := v.(int); ok {
+		return fmt.Sprintf("for %d days", n)
+	}
+	return "for ever"
+}

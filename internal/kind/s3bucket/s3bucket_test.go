@@ -1,13 +1,16 @@
 package s3bucket
 
 import (
+	"fmt"
 	"io/fs"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -48,6 +51,80 @@ func TestModuleCallIsIdentityAndCopies(t *testing.T) {
 	inputs["description"] = "mutated"
 	if attrs["description"] != "Static assets" {
 		t.Error("ModuleCall aliased the caller's attrs map")
+	}
+}
+
+// What a policy's entries say comes from internal/settings, and not from their names. The
+// module has what nobody says, so a project that says nothing new has nothing new.
+func TestModuleCallLeavesOutTheNamesOfEntries(t *testing.T) {
+	inputs, err := New().ModuleCall(map[string]any{"name": "a", "versions": false, "retention": "keep", "storage": "archive",
+		"folders": map[string]any{"a": map[string]any{"retention": "week"}}})
+	if want := map[string]any{"account_local": true, "versions": false}; err != nil || !reflect.DeepEqual(inputs, want) {
+		t.Errorf("%v, %v", inputs, err)
+	}
+}
+
+// rdk's own values are in the module and in the schema, which rdk explain and the README
+// go by. They must be the same.
+func TestTheModuleHasRdksOwnValues(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	for _, name := range []string{"retention", "storage"} {
+		f, _ := New().Schema().Field(name)
+		_, block, _ := strings.Cut(text, `variable "`+name+`" {`)
+		block, _, _ = strings.Cut(block, "\n}")
+		if n := strings.Count(block, "optional("); n != len(f.Entry) {
+			t.Errorf("%s: the module takes %d settings, and an entry has %d", name, n, len(f.Entry))
+		}
+		for _, e := range f.Entry {
+			if !regexp.MustCompile(e.Name + ` *= optional\(string, "` + fmt.Sprint(e.RdkDefault) + `"\)`).MatchString(block) {
+				t.Errorf("%s: %s is not %v in the module", name, e.Name, e.RdkDefault)
+			}
+		}
+	}
+	f, _ := New().Schema().Field("versions")
+	_, block, _ := strings.Cut(text, `variable "versions" {`)
+	if block, _, _ = strings.Cut(block, "\n}"); !regexp.MustCompile(`default +=\s` + fmt.Sprint(f.OwnDefault)).MatchString(block) {
+		t.Errorf("versions is not %v in the module", f.OwnDefault)
+	}
+}
+
+// Every choice in the schema has a storage class in the module.
+func TestTheModuleHasEveryStorageClass(t *testing.T) {
+	b, _ := fs.ReadFile(New().ModuleFS(), "main.tf")
+	f, _ := New().Schema().Field("storage")
+	for _, c := range f.Entry[0].Choices {
+		if !regexp.MustCompile(`(?m)^    ` + c + ` += "`).Match(b) {
+			t.Errorf("no %s", c)
+		}
+	}
+}
+
+// A folder is text in a lifecycle rule and in an IAM policy, where * and $ are not.
+func TestAFolderIsPlainText(t *testing.T) {
+	folders, _ := New().Schema().Field("folders")
+	pattern := regexp.MustCompile(folders.KeyPattern)
+	for _, ok := range []string{"mail", "a", "a.b", ".hidden", "mail/raw", "mail/raw/2026", "...", "a..b", "..a", "Sent Mail", "it's (new)", "a@b.example", "x=1/y=2"} {
+		if !pattern.MatchString(ok) {
+			t.Errorf("%q is refused", ok)
+		}
+	}
+	for _, bad := range []string{"", "/", "/mail", "mail/", "a//b", ".", "..", "a/..", "../a", "a/./b", "mail*", "ma?l", "$mail", "${aws:username}", "a\\b", "a\nb", "a\n", "mēra", "a%b", "a{b}", "a#b", "a\"b"} {
+		if pattern.MatchString(bad) {
+			t.Errorf("%q is taken", bad)
+		}
+	}
+	long := func(n int) map[string]any {
+		return map[string]any{"folders": map[string]any{strings.Repeat("a", n): map[string]any{}}}
+	}
+	if fe := validate(long(200)); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if fe := validate(long(201)); fe == nil || fe.Code != diag.CodeStringTooLong {
+		t.Errorf("%+v", fe)
 	}
 }
 

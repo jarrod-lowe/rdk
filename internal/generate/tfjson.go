@@ -227,14 +227,26 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 
 // withSettings puts what policies give to d in place of its kind's own values. One that
 // is the same in every environment is written as it is; one that differs is a
-// reference to the settings variable. base is not modified.
+// reference to the settings variable. One that is inside others, such as a bucket's
+// retention, is put there. base is not modified.
 func withSettings(d parse.Definition, base map[string]any, given []settings.Setting) map[string]any {
 	out := maps.Clone(base)
 	for _, s := range given {
-		out[s.Name] = s.Same
-		if s.Same == nil {
-			out[s.Name] = fmt.Sprintf("${var.settings[%q][%q]}", d.Name, s.Name)
+		value := s.Same
+		if value == nil {
+			value = fmt.Sprintf("${var.settings[%q][%q]}", d.Name, s.Name)
 		}
+		in, last := out, len(s.Path)-1
+		for _, name := range s.Path[:last] {
+			// A kind gives the module nothing where a policy can, so what is there is ours.
+			inner, ok := in[name].(map[string]any)
+			if !ok {
+				inner = map[string]any{}
+				in[name] = inner
+			}
+			in = inner
+		}
+		in[s.Path[last]] = value
 	}
 	return out
 }

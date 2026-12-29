@@ -85,3 +85,38 @@ func TestADefaultWithNoValueIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// bucket has fields that name an entry of a policy, and no sizes.
+var bucket = schema.Kind{Name: "bucket", Fields: []schema.Field{
+	{Name: "retention", Type: schema.IdentifierType, Description: "d", Example: "keep", Entry: []schema.Field{
+		{Name: "files", Type: schema.IntType, Words: []string{"never"}, RdkDefault: "never", Description: "d", Example: "90"},
+		{Name: "versions", Type: schema.IntType, RdkDefault: 30, Description: "d", Example: "30"},
+	}},
+	{Name: "other", Type: schema.BoolType, Description: "d", Example: "true"},
+}}
+
+func TestAPolicyHasABlockForEachFieldThatNamesAnEntry(t *testing.T) {
+	s := New("policy/bucket", bucket).Schema()
+	block, ok := s.Field("retention")
+	if !ok || block.Type != schema.MapType || len(block.Item.Fields) != 2 {
+		t.Fatalf("%+v", block)
+	}
+	files := block.Item.Fields[0]
+	if files.Required || files.Type != schema.MapType || files.Item.Type != schema.IntType || files.Item.RdkDefault != nil || len(files.Item.Words) != 1 {
+		t.Errorf("a setting of an entry is %+v", files)
+	}
+	defaults, ok := s.Field("defaults")
+	if !ok || len(defaults.Fields) != 1 || defaults.Fields[0].Name != "retention" || defaults.Fields[0].Item.Type != schema.IdentifierType || defaults.Fields[0].Item.Entry != nil {
+		t.Errorf("defaults is %+v", defaults)
+	}
+	if _, ok := s.Field("sizes"); ok {
+		t.Error("it has sizes, and nothing has a size")
+	}
+	if fe := s.Validate(map[string]any{}); fe == nil || fe.Summary != "the policy has no retention and no defaults, so it says nothing" {
+		t.Errorf("%+v", fe)
+	}
+	empty := map[string]any{"retention": map[string]any{"keep": map[string]any{}}}
+	if fe := s.Validate(empty); fe == nil || fe.Code != diag.CodeMissingField || fe.Field != "retention.keep" || fe.Summary != `"retention.keep" says nothing` {
+		t.Errorf("%+v", fe)
+	}
+}

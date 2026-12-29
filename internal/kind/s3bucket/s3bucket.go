@@ -34,11 +34,15 @@ func New() Kind {
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return "s3-bucket" }
 
+// Policies lists the kinds of policy that a bucket accepts.
+func (Kind) Policies() []string { return []string{"policy/s3-bucket"} }
+
 // Schema returns the s3-bucket kind's field metadata.
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        "s3-bucket",
-		Description: "An S3 bucket with safe defaults (public access blocked).",
+		Description: "An S3 bucket with safe defaults: no public access, no plain HTTP, old versions kept for a while, and cheaper storage for larger files.",
+		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
@@ -55,6 +59,28 @@ func (Kind) Schema() schema.Kind {
 					"bucket is deleted and a new one created. If the bucket holds any objects, old versions " +
 					"included, S3 refuses to delete it and the apply fails; objects are never moved or deleted.",
 				Example: "false"},
+			{Name: versionsField, Type: schema.BoolType, OwnDefault: defaultVersions,
+				Description: "Whether the bucket keeps the old version of a file that is replaced or deleted. Default true. " +
+					"Set to false on a bucket that had versions, it only pauses them, as S3 has no way back: those already kept are still removed on time.",
+				Example: "false"},
+			{Name: retentionField, Type: schema.IdentifierType, Entry: retention,
+				Description: "How long files are kept, by a name that a policy of yours defines. The default is a policy's. Without one, files are never removed, and old versions are after 30 days.",
+				Example:     "keep"},
+			{Name: storageField, Type: schema.IdentifierType, Entry: storage,
+				Description: "Where files are stored, by a name that a policy of yours defines. The default is a policy's, or Intelligent-Tiering. It is for the whole bucket.",
+				Example:     "archive"},
+			{Name: foldersField, Type: schema.MapType,
+				Description: "Folders whose files are removed sooner than the rest of the bucket's. Each is the start of the files' names, without the last slash: mail is for mail/ and not for mailbox/.",
+				Example:     "{ purges: { retention: ninety-days } }",
+				KeyPattern:  folderPattern, KeyPatternHint: folderHint,
+				Item: &schema.Field{Type: schema.ObjectType,
+					Description: "What is different in one folder.",
+					Example:     "{ retention: ninety-days }",
+					Fields: []schema.Field{
+						{Name: retentionField, Type: schema.IdentifierType, Required: true, Entry: retention,
+							Description: "How long the folder's files are kept, by a name that a policy of yours defines. What that leaves out is as in the rest of the bucket.",
+							Example:     "ninety-days"},
+					}}},
 		},
 	}
 }
@@ -81,15 +107,17 @@ func accountLocal(attrs map[string]any) (bool, error) {
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity
-// today (every attr is a module input) except name, which the root module
-// fills from the naming policy's answer (kind.Named), and account_local, which
-// is always given so that it agrees with NameNeeds. It is the home for
-// future structured transforms (e.g. S3 lifecycle rules). It returns a fresh
-// map so callers never alias the definition's attrs.
+// except name, which the root module fills from the naming policy's answer
+// (kind.Named), account_local, which is always given so that it agrees with
+// NameNeeds, and the names of a policy's entries: internal/settings gives the module
+// what those say. The module has rdk's own values for what nobody says. It returns a
+// fresh map so callers never alias the definition's attrs.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
-		if k != "name" {
+		switch k {
+		case "name", retentionField, storageField, foldersField:
+		default:
 			inputs[k] = v
 		}
 	}

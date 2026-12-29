@@ -5,8 +5,9 @@
 // definition leaves out (DD-30).
 //
 // Like config they have a schema and no module. A policy is made from the schema of the
-// kind that it is about: from the settings that a size may set (schema.Field.Sized), and
-// those that can have a default (schema.Field.RdkDefault). What each comes to for a
+// kind that it is about: from the settings that a size may set (schema.Field.Sized), those
+// that can have a default (schema.Field.RdkDefault), and the fields that name an entry of
+// a policy (schema.Field.Entry). What each comes to for a
 // definition is decided in internal/settings.
 package policy
 
@@ -46,7 +47,18 @@ func New(name string, about schema.Kind) Kind {
 			Item: &schema.Field{Type: schema.ObjectType, Fields: sized,
 				Description: "What one size means.", Example: example}})
 	}
-	if defaults, example := byType(about.Fields, false, func(f schema.Field) bool { return f.RdkDefault != nil }); len(defaults) > 0 {
+	for _, f := range about.Fields {
+		if len(f.Entry) == 0 {
+			continue
+		}
+		settings, example := byType(f.Entry, false, func(schema.Field) bool { return true })
+		k.blocks = append(k.blocks, schema.Field{Name: f.Name, Type: schema.MapType,
+			Description: "What a " + about.Name + " can ask for as its " + f.Name + ", by the names that you choose.",
+			Example:     "{ my-" + f.Name + ": " + example + " }",
+			Item: &schema.Field{Type: schema.ObjectType, Fields: settings,
+				Description: "What one name means. rdk's own value holds for what it leaves out.", Example: example}})
+	}
+	if defaults, example := byType(about.Fields, false, func(f schema.Field) bool { return f.RdkDefault != nil || len(f.Entry) > 0 }); len(defaults) > 0 {
 		k.blocks = append(k.blocks, schema.Field{Name: "defaults", Type: schema.ObjectType, Fields: defaults,
 			Description: "What each " + about.Name + " gets for a setting that its definition leaves out. A type of environment with no value gets rdk's own default.",
 			Example:     example})
@@ -65,7 +77,7 @@ func byType(settings []schema.Field, required bool, wanted func(schema.Field) bo
 		}
 		// The kind's own rules for the setting hold for each value.
 		item := f
-		item.Required, item.Sized, item.RdkDefault = false, false, nil
+		item.Required, item.Sized, item.RdkDefault, item.Entry = false, false, nil, nil
 		example := "{ " + Default + ": " + f.Example + " }"
 		out = append(out, schema.Field{Name: f.Name, Type: schema.MapType, Required: required, Item: &item,
 			Description: "The value for each type of environment (dev, stage or prod), and " + Default + " for each type that is not listed.",
@@ -108,14 +120,30 @@ func (k Kind) validate(attrs map[string]any) *schema.FieldError {
 		}
 	}
 	var names []string
+	says := false
 	for _, b := range k.blocks {
-		if entries, _ := attrs[b.Name].(map[string]any); len(entries) > 0 {
-			return nil
-		}
+		entries, _ := attrs[b.Name].(map[string]any)
+		says = says || len(entries) > 0
 		names = append(names, b.Name)
+		if b.Type != schema.MapType || slices.ContainsFunc(b.Item.Fields, func(f schema.Field) bool { return f.Required }) {
+			continue // parse has refused an entry without what it needs
+		}
+		for _, name := range slices.Sorted(maps.Keys(entries)) {
+			if entry, _ := entries[name].(map[string]any); len(entry) == 0 {
+				field := b.Name + "." + name
+				return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
+					Summary: fmt.Sprintf("%q says nothing", field),
+					Hint:    "add a setting, for example " + b.Item.Example}
+			}
+		}
 	}
+	if says {
+		return nil
+	}
+	last := len(names) - 1
+	none := strings.Join(names[:last], ", no ") + " and no " + names[last]
 	return &schema.FieldError{Code: diag.CodeMissingField, Field: names[0],
-		Summary: "the policy has no " + strings.Join(names, " and no ") + ", so it says nothing",
+		Summary: "the policy has no " + none + ", so it says nothing",
 		Hint:    "add one, for example " + names[0] + ": " + k.blocks[0].Example}
 }
 

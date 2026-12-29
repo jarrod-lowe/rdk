@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
@@ -23,7 +24,7 @@ func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 		t.Fatalf("found %d outputs, want 3", len(blocks))
 	}
 	for _, m := range blocks {
-		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this\]$`).MatchString(m[2]) {
+		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this, aws_s3_bucket_policy\.this, aws_s3_bucket_versioning\.this\]$`).MatchString(m[2]) {
 			t.Errorf("output %s does not wait for the settings", m[1])
 		}
 	}
@@ -88,10 +89,11 @@ resource "aws_iam_role_policy" "consumer" {
 }
 `
 
-// Waiting changes the order of work and no resource: a project that is already
-// deployed has nothing to do after an upgrade, not even in the policy that a
-// connection makes from the bucket's ARN. The plan does not ask AWS anything.
-func TestABucketThatIsDeployedHasNothingToChange(t *testing.T) {
+// A bucket that an earlier rdk deployed gets versions, rules for what is removed, and a
+// bucket policy, and nothing else happens to it: it is not changed or replaced, and nor is
+// what uses it, not even the policy that a connection makes from the bucket's ARN. The
+// plan does not ask AWS anything.
+func TestABucketThatIsDeployedOnlyGetsMore(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	if err := os.CopyFS(filepath.Join(dir, "bucket"), s3bucket.New().ModuleFS()); err != nil {
@@ -108,6 +110,16 @@ func TestABucketThatIsDeployedHasNothingToChange(t *testing.T) {
 		"terraform.tfstate": regexp.MustCompile("PROVIDER").ReplaceAllString(deployedBucket, provider),
 	})
 	initTerraform(t, tf, dir)
-	// -detailed-exitcode: any change is a failure.
-	runTerraform(t, tf, dir, "plan", "-refresh=false", "-input=false", "-no-color", "-detailed-exitcode")
+	out, err := terraformOutput(terraformCommand(tf, dir, "plan", "-refresh=false", "-input=false", "-no-color"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Plan: 3 to add, 0 to change, 0 to destroy.") {
+		t.Errorf("more than three additions:\n%s", out)
+	}
+	for _, r := range []string{"aws_s3_bucket_versioning.this[0]", "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this"} {
+		if !strings.Contains(out, "# module.photos."+r+" will be created") {
+			t.Errorf("no %s:\n%s", r, out)
+		}
+	}
 }

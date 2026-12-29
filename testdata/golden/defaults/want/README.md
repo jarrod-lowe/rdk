@@ -195,8 +195,9 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 
 ## Settings from policies
 
-A policy in `rdk/` says what a size means in each type of environment, and what
-holds where a definition says nothing. A value in a definition comes before a default.
+A policy in `rdk/` says what a size, or another name that a definition asks for,
+means in each type of environment, and what holds where a definition says nothing. A
+value in a definition comes before a default.
 
 - `auditor`: `memory_mb` is 128 in `dev` (rdk's default), 256 in `prod` (a default, from `rdk/house.yaml`), 128 in `stage` (rdk's default)
 - `auditor`: `timeout_seconds` is 60 in every environment (from `rdk/auditor.yaml`)

@@ -2,6 +2,7 @@ package explain
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -98,6 +99,74 @@ there are no environments yet, so the columns are the types of environment`},
 	}
 }
 
+const (
+	bucket = "kind: s3-bucket\nname: api\ndescription: d\n"
+	files  = "kind: policy/s3-bucket\nname: files\ndescription: d\n" +
+		"retention:\n  keep: { remove_old_versions_after_days: { default: 7, prod: 30 } }\n  ninety-days: { remove_after_days: { default: 90 } }\n"
+)
+
+// A bucket's settings are in entries of a policy, which it or a default names.
+func TestABucket(t *testing.T) {
+	for name, tt := range map[string]struct {
+		env   string
+		files map[string]string
+		want  string
+	}{
+		"no policy": {"", map[string]string{"api.yaml": bucket + "versions: false\n", "dev.yaml": dev}, `
+                                          dev
+versions                                  false                from rdk/api.yaml
+retention.remove_after_days               never                rdk's own default
+retention.remove_old_versions_after_days  30                   rdk's own default
+storage.class                             intelligent-tiering  rdk's own default`},
+		"its own, and a folder's": {"", map[string]string{"api.yaml": bucket + "retention: keep\nfolders:\n  purges: { retention: ninety-days }\n", "files.yaml": files, "dev.yaml": dev, "prod.yaml": prod}, `
+                                               dev                  prod-eu
+versions                                       true                 true                 rdk's own default
+retention.remove_after_days                    never                never                rdk's own default
+retention.remove_old_versions_after_days       7                    30                   retention "keep" in rdk/files.yaml
+storage.class                                  intelligent-tiering  intelligent-tiering  rdk's own default
+folders.purges.remove_after_days               90                   90                   retention "ninety-days" in rdk/files.yaml
+folders.purges.remove_old_versions_after_days  7                    30                   retention "keep" in rdk/files.yaml`},
+		"by defaults": {"prod-eu", map[string]string{"api.yaml": bucket, "files.yaml": files + "defaults: { retention: { prod: keep } }\n", "prod.yaml": prod,
+			"more.yaml": "kind: policy/s3-bucket\nname: more\ndescription: d\nstorage: { archive: { class: { default: glacier-instant } } }\n",
+			"zz.yaml":   "kind: policy/s3-bucket\nname: zz\ndescription: d\ndefaults: { storage: { default: archive } }\n"}, `
+versions                                  true             rdk's own default
+retention.remove_after_days               never            rdk's own default
+retention.remove_old_versions_after_days  30               retention "keep" in rdk/files.yaml, under prod, by a default
+storage.class                             glacier-instant  storage "archive" in rdk/more.yaml, under default, by a default in rdk/zz.yaml`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _, err := resource(t, "api", tt.env, tt.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(strings.TrimPrefix(tt.want, "\n"), got.Text.Summary); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
+// A script gets which entry a value is from, and which default chose it.
+func TestABucketsRecords(t *testing.T) {
+	got, _, err := resource(t, "api", "prod-eu", map[string]string{"api.yaml": bucket + "retention: ninety-days\n", "prod.yaml": prod, "files.yaml": files + "defaults: { retention: { default: keep } }\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `retention.remove_after_days is 90 in prod-eu: retention "ninety-days" in rdk/files.yaml, under default, in place of never (rdk's own default)`; got.Records[1].Summary != want {
+		t.Errorf("got  %s\nwant %s", got.Records[1].Summary, want)
+	}
+	last := got.Records[2]
+	if want := `retention.remove_old_versions_after_days is 30 in prod-eu: rdk's own default, in place of 30 (retention "keep" in rdk/files.yaml, under prod, by a default)`; last.Summary != want {
+		t.Errorf("got  %s\nwant %s", last.Summary, want)
+	}
+	attrs := fmt.Sprint(last.Attrs)
+	for _, want := range []string{"retention:keep", "default_in:rdk/files.yaml", "key:prod"} {
+		if !strings.Contains(attrs, want) {
+			t.Errorf("no %s in %s", want, attrs)
+		}
+	}
+}
+
 // A script gets all that the table says, and what each value is in place of.
 func TestRecords(t *testing.T) {
 	files := map[string]string{"api.yaml": function + "log_retention_days: 14\n", "house.yaml": house, "dev.yaml": dev, "prod.yaml": prod}
@@ -130,8 +199,8 @@ func TestRecordsAreInTheOrderOfTheTable(t *testing.T) {
 }
 
 func TestAKindThatNoPolicyIsAbout(t *testing.T) {
-	got, _, err := resource(t, "photos", "", map[string]string{"photos.yaml": "kind: s3-bucket\nname: photos\ndescription: d\n", "dev.yaml": dev})
-	if want := "no policy can give a value to a resource of this kind: each setting is as rdk/photos.yaml says, or is rdk's own default"; err != nil || got.Text.Summary != want || len(got.Records) != 1 || got.Records[0].Summary != want {
+	got, _, err := resource(t, "queue", "", map[string]string{"queue.yaml": "kind: terraform\nname: queue\ndescription: d\n", "dev.yaml": dev})
+	if want := "no policy can give a value to a resource of this kind: each setting is as rdk/queue.yaml says, or is rdk's own default"; err != nil || got.Text.Summary != want || len(got.Records) != 1 || got.Records[0].Summary != want {
 		t.Errorf("%v, %+v", err, got)
 	}
 }

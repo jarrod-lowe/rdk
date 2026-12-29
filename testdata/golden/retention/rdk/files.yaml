@@ -1,0 +1,14 @@
+kind: policy/s3-bucket
+name: files
+description: How long files are kept, and where
+retention:
+  keep:
+    remove_after_days: { default: never }
+    remove_old_versions_after_days: { default: 7, prod: 30 }
+  # Nothing for old versions, which are then as in the rest of the bucket.
+  ninety-days: { remove_after_days: { default: 90 } }
+  short: { remove_after_days: { default: 3 } }
+storage:
+  archive: { class: { default: glacier-instant } }
+defaults:
+  retention: { default: keep }

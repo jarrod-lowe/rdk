@@ -115,6 +115,10 @@ const (
 	CodeSizeDuplicate               = "size-duplicate"
 	CodeDefaultDuplicate            = "default-duplicate"
 	CodePolicyTypeUnknown           = "policy-type-unknown"
+	CodePolicyEntryUnknown          = "policy-entry-unknown"
+	CodePolicyEntryIncomplete       = "policy-entry-incomplete"
+	CodePolicyEntryDuplicate        = "policy-entry-duplicate"
+	CodeFolderKeepsLonger           = "folder-keeps-longer"
 	CodeResourceUnknown             = "resource-unknown"
 	CodeEnvironmentUnknown          = "environment-unknown"
 	CodeExplained                   = "explained"
@@ -192,7 +196,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,

@@ -1,0 +1,69 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "exports": {
+      "account_local": true,
+      "description": "Files that are made again when they are needed",
+      "name": "${replace(replace(var.names[\"exports\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retention": {
+        "remove_after_days": 3
+      },
+      "source": "./modules/s3-bucket",
+      "versions": false
+    },
+    "mail": {
+      "account_local": true,
+      "description": "Raw email",
+      "folders": {
+        "purges": {
+          "remove_after_days": 90
+        },
+        "purges/now": {
+          "remove_after_days": 3
+        }
+      },
+      "name": "${replace(replace(var.names[\"mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retention": {
+        "remove_after_days": "never",
+        "remove_old_versions_after_days": "${var.settings[\"mail\"][\"retention.remove_old_versions_after_days\"]}"
+      },
+      "source": "./modules/s3-bucket",
+      "storage": {
+        "class": "glacier-instant"
+      }
+    },
+    "photos": {
+      "account_local": true,
+      "description": "Original images",
+      "name": "${replace(replace(var.names[\"photos\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retention": {
+        "remove_after_days": "never",
+        "remove_old_versions_after_days": "${var.settings[\"photos\"][\"retention.remove_old_versions_after_days\"]}"
+      },
+      "source": "./modules/s3-bucket"
+    }
+  }
+}

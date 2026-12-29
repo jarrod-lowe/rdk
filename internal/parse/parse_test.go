@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -561,6 +562,33 @@ func TestIntFieldParsesToInt(t *testing.T) {
 		if !ok || v != 256 {
 			t.Errorf("%q: attr = %#v, want int 256", body, d.Attrs["memory_mb"])
 		}
+	}
+}
+
+// A number can have words beside it, such as never. They stay text.
+func TestIntFieldTakesItsWords(t *testing.T) {
+	days := schema.Field{Name: "days", Type: schema.IntType, Description: "d", Example: "7", Min: intp(1), Max: intp(99), Words: []string{"never"}}
+	byType := schema.Field{Name: "by_type", Type: schema.MapType, Description: "d", Example: "e", Item: &days}
+	attrs, err := validateFake(t, []schema.Field{days, byType, fakeFields[0]}, "days: never\nby_type: { dev: 7, prod: never }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"dev": 7, "prod": "never"}; attrs["days"] != "never" || !reflect.DeepEqual(attrs["by_type"], want) {
+		t.Errorf("%v", attrs)
+	}
+	for body, want := range map[string]string{
+		"days: Never\n": `field "days" must be a whole number or never, got string "Never"`,
+		"days: 0\n":     `field "days" is 0, outside the allowed range 1 to 99 or never`,
+		"days: \"7\"\n": `field "days" must be a whole number or never, got string "7"`,
+	} {
+		_, err := validateFake(t, []schema.Field{days, fakeFields[0]}, body)
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Summary != want {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+	if _, err := parseFake(t, "memory_mb: never\n"); err == nil {
+		t.Error("a number without words takes one")
 	}
 }
 
