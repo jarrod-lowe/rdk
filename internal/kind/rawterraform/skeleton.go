@@ -52,9 +52,9 @@ func (k Kind) mainFile(file string, attrs map[string]any, effects []offer.Render
 #   "${var.rdk.parameter_path}settings/limit". Terraform can read back only plain
 #   ones, in a path that a statement with ssm:GetParameter names. Never make a
 #   SecureString: every later plan stops, until someone deletes it by hand.
-# - It may create functions, log groups, buckets and roles for functions. Ask for
+# - It may create functions, log groups, buckets, tables and roles for functions. Ask for
 #   other services under permissions in %[2]s.
-# - A role made here may itself use only logs, traces and buckets. Ask for more, for
+# - A role made here may itself use only logs, traces, buckets and tables. Ask for more, for
 #   it and for functions that use this module, under access in the same file.
 #
 # Only the AWS provider can be used, at the version rdk pins. The bootstrap README
