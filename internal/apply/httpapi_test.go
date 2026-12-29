@@ -37,6 +37,108 @@ limits:
 `
 }
 
+const (
+	poolYAML = `kind: user-pool
+name: people
+description: Everyone
+scopes: { api: Read your notes, spare: Not used }
+clients:
+  web: { description: The web app, return_to: ["https://app.example.com/callback"], log_out_to: ["https://app.example.com/"], scopes: [api] }
+`
+	loginScheme = "x-rdk-auth: token, x-rdk-user-pool: people"
+)
+
+// loginText is apiText with a call that takes a login token, in line 10, for the function me.
+var loginText = strings.Replace(apiText, "x-rdk-auth: iam }", "x-rdk-auth: iam }, login: { type: http, scheme: bearer, "+loginScheme+" }", 1) +
+	`    put: { operationId: me, x-rdk-function: me, security: [{ login: [api] }], responses: { "200": { description: d } } }
+`
+
+// loginFiles is an API with calls for logins beside calls for roles, with changes.
+func loginFiles(more map[string]string) map[string]string {
+	files := apiFiles(map[string]string{"rdk/people.yaml": poolYAML, "rdk/me.yaml": behindAnAPI("me"), "api/openapi.yaml": loginText})
+	for name, text := range more {
+		files[name] = text
+	}
+	return files
+}
+
+func TestAnAPIWithLoginTokens(t *testing.T) {
+	limited := strings.Replace(limitedMail("token.sub"), "name: mail", "name: me", 1)
+	m := repoOf(t, loginFiles(map[string]string{"rdk/photos.yaml": photosYAML, "rdk/me.yaml": limited, "rdk/mail.yaml": limitedMail("caller.role")}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	in := moduleInputs(t, m.ReadFile, "core")
+	if got := fmt.Sprint(in["routes"]); !strings.Contains(got, `PUT /threads:map[authorization:JWT function:me pool:people scope:${module.people.scopes["api"]}]`) {
+		t.Error(got)
+	}
+	if got := fmt.Sprint(in["pools"]); got != "map[people:map[client_ids:${module.people.client_ids} issuer:${module.people.issuer}]]" {
+		t.Error(got)
+	}
+	// The function's own check has the scope as a token has it, with the project's name.
+	code := ""
+	for name, b := range m.Files() {
+		if strings.HasPrefix(name, "rdk-managed/api/me/") && strings.HasSuffix(name, ".go") {
+			code += string(b)
+		}
+	}
+	if !strings.Contains(code, `"demo/api"`) || !strings.Contains(code, "httpapi.Token") {
+		t.Errorf("the function does not check the scope:\n%s", code)
+	}
+}
+
+func everyMistake(err error) (out []diag.Error) {
+	_, _ = diag.MapDiagnostics(err, func(e diag.Error) diag.Error {
+		out = append(out, e)
+		return e
+	})
+	return out
+}
+
+func TestMistakesWithLoginTokens(t *testing.T) {
+	doc := func(old, new string) map[string]string {
+		return map[string]string{"api/openapi.yaml": strings.Replace(loginText, old, new, 1)}
+	}
+	for name, tt := range map[string]struct {
+		files       map[string]string
+		code, file  string
+		line        int
+		field, hint string
+	}{
+		"no scope":           {doc("login: [api]", "login: []"), diag.CodeAPICallToken, "api/openapi.yaml", 10, "", ""},
+		"two scopes":         {doc("login: [api]", "login: [api, spare]"), diag.CodeAPICallToken, "api/openapi.yaml", 10, "", ""},
+		"no such pool":       {doc("pool: people", "pool: poeple"), diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "components.securitySchemes.login.x-rdk-user-pool", `"people"`},
+		"no pool at all":     {map[string]string{"rdk/people.yaml": photosYAML}, diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "", "kind: user-pool"},
+		"another kind":       {doc("pool: people", "pool: mail"), diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "", "people"},
+		"no such scope":      {doc("login: [api]", "login: [admin]"), diag.CodePoolScopeUnknown, "api/openapi.yaml", 10, "", "api, spare"},
+		"a token's scope":    {doc("login: [api]", "login: [demo/api]"), diag.CodePoolScopeUnknown, "api/openapi.yaml", 10, "", "without the project's"},
+		"nobody's scope":     {doc("login: [api]", "login: [spare]"), diag.CodeAPIScopeNoClient, "api/openapi.yaml", 10, "", "rdk/people.yaml"},
+		"both callers":       {doc("x-rdk-function: me, ", ""), diag.CodeFunctionCallersMixed, "api/openapi.yaml", 10, "", ""},
+		"a role's limit":     {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/me.yaml": strings.Replace(limitedMail("caller.role"), "name: mail", "name: me", 1)}, diag.CodeLimitInputMismatch, "me.yaml", 0, "limits.own.values.user.from", "token.sub"},
+		"a role's own limit": {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
+		"a connection":       {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - calls: [me]\n"}, diag.CodeConnectionCallToken, "reader.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
+	} {
+		_, err := Run(repoOf(t, loginFiles(tt.files)), "v")
+		all := everyMistake(err)
+		if len(all) != 1 {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		d := all[0]
+		if d.Code != tt.code || !strings.HasSuffix(d.File, tt.file) || tt.line > 0 && d.At != tt.line || tt.field != "" && d.Field != tt.field || d.Hint == "" || !strings.Contains(d.Hint, tt.hint) {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	// Two pools in one API: both are there, so only the document's rule is broken.
+	two := strings.Replace(loginText, loginScheme+" }", loginScheme+" }, staff: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: staff }", 1) +
+		`    patch: { operationId: staffMe, x-rdk-function: me, security: [{ staff: [api] }], responses: { "200": { description: d } } }
+`
+	_, err := Run(repoOf(t, loginFiles(map[string]string{"api/openapi.yaml": two, "rdk/staff.yaml": strings.Replace(poolYAML, "name: people", "name: staff", 1)})), "v")
+	if all := everyMistake(err); len(all) != 1 || all[0].Code != diag.CodeAPICallToken || all[0].Hint == "" {
+		t.Errorf("two pools: %v", err)
+	}
+}
+
 func apiFiles(more map[string]string) map[string]string {
 	files := map[string]string{"go.mod": goModText, "rdk/core.yaml": apiYAML, "rdk/mail.yaml": behindAnAPI("mail"), "api/openapi.yaml": apiText}
 	for name, text := range more {

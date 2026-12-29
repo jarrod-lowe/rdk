@@ -53,6 +53,7 @@ func TestAMistakeInTheDocument(t *testing.T) {
 	body := func(s string) string {
 		return "      requestBody: { content: { application/json: { schema: " + s + " } } }\n"
 	}
+	logins := documentText("list GET /a", "one POST /b login")
 	seen := map[string]bool{}
 	for name, tt := range map[string]struct {
 		text, code string
@@ -70,6 +71,8 @@ func TestAMistakeInTheDocument(t *testing.T) {
 		"a path":          {strings.Replace(good, "/b:", "/b/:", 1), diag.CodeAPIPath, 11},
 		"an operation":    {strings.Replace(good, "operationId: one", "operationId: list", 1), diag.CodeAPIOperation, 13},
 		"unsupported":     {good + body("{ not: { type: string } }"), diag.CodeAPIUnsupported, 15},
+		"no scope":        {strings.Replace(logins, "login: [api]", "login: []", 1), diag.CodeAPICallToken, 16},
+		"two callers":     {strings.Replace(logins, "x-rdk-function: me", "x-rdk-function: fn", 1), diag.CodeFunctionCallersMixed, 12},
 		"a name":          {strings.Replace(good, "operationId: one", "operationId: List", 1), diag.CodeAPIName, 13},
 	} {
 		attrs, ds := New().WithDocument(map[string]any{documentField: file}, []byte(tt.text))
@@ -151,6 +154,28 @@ func TestModuleCall(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
+	// The pool's module says who its tokens are from, for which apps, and what a scope is there.
+	logins := read(t, documentText("list GET /a", "one GET /b login", "two GET /c login"))
+	got, err = New().ModuleCall(logins)
+	login := map[string]any{"function": "me", "authorization": "JWT", "pool": "people", "scope": `${module.people.scopes["api"]}`}
+	want = map[string]any{"description": "d",
+		"functions": map[string]any{"fn": "${module.fn.function_arn}", "me": "${module.me.function_arn}"},
+		"routes":    map[string]any{"GET /a": route("fn"), "GET /b": login, "GET /c": login},
+		"pools":     map[string]any{"people": map[string]any{"issuer": "${module.people.issuer}", "client_ids": "${module.people.client_ids}"}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	for name, a := range map[string]openapi.Auth{
+		"no pool": {Check: openapi.AuthToken, Scope: "api"}, "no scope": {Check: openapi.AuthToken, Pool: "people"},
+		"a role with a scope": {Check: openapi.AuthIAM, Scope: "api"}, "a role with a pool": {Check: openapi.AuthIAM, Pool: "people"},
+	} {
+		d := *logins[document].(*openapi.Document)
+		d.Calls = slices.Clone(d.Calls)
+		d.Calls[1].Auth = a
+		if in, err := New().ModuleCall(map[string]any{document: &d}); err == nil {
+			t.Errorf("%s: %v", name, in)
+		}
+	}
 	// What did not come from a document that was read makes nothing.
 	doc := attrs[document].(*openapi.Document)
 	unknown := *doc
@@ -172,6 +197,32 @@ func TestTheFunctionsOfADocument(t *testing.T) {
 	}
 	if got := New().CallsFunctions(map[string]any{}); got != nil {
 		t.Error(got)
+	}
+	from := map[string]string{}
+	for _, u := range New().CallsFunctions(read(t, documentText("list GET /a", "one GET /b login"))) {
+		from[u.Function] = strings.Join(u.LimitsFrom, " ")
+	}
+	if want := map[string]string{"fn": "caller", "me": "token"}; !reflect.DeepEqual(from, want) {
+		t.Errorf("limits can be from %v, want %v", from, want)
+	}
+}
+
+// Calls can share what is at the top of the document, and each such token is there once.
+func TestTheTokensOfADocument(t *testing.T) {
+	text := documentText("list GET /a", "one GET /b login")
+	got := New().TokensOf(read(t, text))
+	if len(got) != 1 || got[0].Pool != "people" || got[0].Scope != "api" || got[0].File != file || got[0].PoolLine != 5 || got[0].ScopeLine != 16 || got[0].PoolField == "" || got[0].ScopeField == "" {
+		t.Errorf("%+v", got)
+	}
+	shared := strings.NewReplacer("security: [{ aws: [] }]", "security: [{ login: [api] }]", "      security: [{ login: [api] }]\n", "", "x-rdk-function: me", "x-rdk-function: fn").Replace(text)
+	if got := New().TokensOf(read(t, shared)); len(got) != 1 {
+		t.Errorf("%+v", got)
+	}
+	if got := New().TokensOf(read(t, documentText("list GET /a"))); got != nil {
+		t.Errorf("%+v", got)
+	}
+	if got := New().TokensOf(map[string]any{}); got != nil {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -228,6 +279,24 @@ func TestAConnection(t *testing.T) {
 	}
 	if _, err := New().Effects("core", attrs, set("nothing"), nil, nil); err == nil {
 		t.Error("a connection to no call has effects")
+	}
+
+	// A function has no login token, so it is offered the other calls, if there are any.
+	logins := read(t, documentText("list GET /a", "one GET /b login"))
+	if fe := New().CheckConnection("core", logins, set("list")); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if fe := New().CheckConnection("core", logins, set("list", "one")); fe == nil || fe.Code != diag.CodeConnectionCallToken || fe.Field != "calls[1]" || !strings.Contains(fe.Hint, "make are list;") {
+		t.Errorf("%+v", fe)
+	}
+	if fe := New().CheckConnection("core", logins, set("oen")); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || strings.Contains(fe.Hint, "one") {
+		t.Errorf("%+v", fe)
+	}
+	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one")); fe == nil || !strings.Contains(fe.Hint, "a function can make none") {
+		t.Errorf("%+v", fe)
+	}
+	if _, err := New().Effects("core", logins, set("one"), nil, nil); err == nil {
+		t.Error("a connection to a call with a login token has effects")
 	}
 
 	var many, ids []string
@@ -305,6 +374,10 @@ func TestThePolicyOfAConnection(t *testing.T) {
 func TestTheReadmesPart(t *testing.T) {
 	facts := New().CatalogueItem(read(t, documentText("list GET /a")))
 	if want := []schema.Fact{{Name: "OpenAPI document", Value: file, Code: true}, {Name: "Call", Value: "list, GET /a, to fn", Code: true}}; !reflect.DeepEqual(facts, want) {
+		t.Errorf("%+v", facts)
+	}
+	facts = New().CatalogueItem(read(t, documentText("one GET /b login")))
+	if want := "one, GET /b, to me, for a login to people with the scope api"; len(facts) != 2 || facts[1].Value != want {
 		t.Errorf("%+v", facts)
 	}
 }

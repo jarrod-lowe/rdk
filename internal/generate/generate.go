@@ -214,6 +214,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	for _, d := range defs {
 		ctx.Limited[d.Name] = len(d.Limits) > 0
 	}
+	ctx.TokenScopes = tokenScopes(defs)
 	callers := Callers(defs)
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
@@ -268,6 +269,20 @@ func generateCalls(defs []parse.Definition, callers map[string][]Caller, ctx Con
 		}
 	}
 	return nil
+}
+
+func tokenScopes(defs []parse.Definition) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if i, ok := k.(kind.TokenIssuer); ok {
+			out[d.Name] = map[string]string{}
+			for _, s := range i.TokenScopes(d.Attrs, projectOf(defs)) {
+				out[d.Name][s.Name] = s.InToken
+			}
+		}
+	}
+	return out
 }
 
 // Caller is a definition that calls a function, and how.

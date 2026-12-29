@@ -83,6 +83,7 @@ const (
 	CodeConnectionBadKey            = "connection-bad-key"
 	CodeConnectionCallUnknown       = "connection-call-unknown"
 	CodeConnectionCallsOverlap      = "connection-calls-overlap"
+	CodeConnectionCallToken         = "connection-call-token"
 	CodeLimitsNotAccepted           = "limits-not-accepted"
 	CodeBadLimits                   = "bad-limits"
 	CodeLimitSourceUnknown          = "limit-source-unknown"
@@ -215,8 +216,11 @@ const (
 	CodeAPIName               = "api-document-name"
 	CodeAPICallFunction       = "api-call-function"
 	CodeAPICallOpen           = "api-call-open"
+	CodeAPICallToken          = "api-call-token"
 	CodeAPIOperation          = "api-call-operation"
 	CodeAPIPath               = "api-call-path"
+	CodeAPIUserPoolUnknown    = "api-user-pool-unknown"
+	CodeAPIScopeNoClient      = "api-scope-no-client"
 	CodeAPIFunctionUnknown    = "api-function-unknown"
 	CodeAPIFunctionShared     = "api-function-shared"
 	CodeAPIFunctionTypes      = "api-function-types"
@@ -274,9 +278,9 @@ var all = []string{
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
 	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
 	CodeAccessEmpty,
-	CodeConnectionCallUnknown, CodeConnectionCallsOverlap,
+	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
-	CodeAPICallFunction, CodeAPICallOpen, CodeAPIOperation, CodeAPIPath,
+	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,

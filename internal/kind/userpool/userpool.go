@@ -226,16 +226,13 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		if !ok {
 			return nil, fmt.Errorf("user-pool: the client %q is no mapping", name)
 		}
-		asks, given := client[scopesField].([]string)
-		if !given {
-			asks = slices.Collect(maps.Keys(scopes))
-		}
+		asks := scopesOf(client, scopes)
 		for _, field := range []string{returnField, logoutField} {
 			if _, byType := client[field].(schema.ByType); byType {
 				return nil, fmt.Errorf("user-pool: the client %q has %s by type of environment, and rdk has not chosen", name, field)
 			}
 		}
-		clients[name] = map[string]any{returnField: client[returnField], logoutField: client[logoutField], scopesField: slices.Sorted(slices.Values(asks))}
+		clients[name] = map[string]any{returnField: client[returnField], logoutField: client[logoutField], scopesField: asks}
 	}
 	inputs := map[string]any{"description": attrs["description"], scopesField: maps.Clone(scopes), clientsField: clients}
 	for _, name := range []string{loginDaysField, protectionField} {
@@ -244,6 +241,31 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		}
 	}
 	return inputs, nil
+}
+
+// scopesOf is the scopes that a client can ask for, sorted: its own, or all of the pool's.
+func scopesOf(client, scopes map[string]any) []string {
+	if asks, given := client[scopesField].([]string); given {
+		return slices.Sorted(slices.Values(asks))
+	}
+	return slices.Sorted(maps.Keys(scopes))
+}
+
+// TokenScopes is the pool's scopes. InToken is what the module's output scopes has.
+func (Kind) TokenScopes(attrs map[string]any, project string) []schema.TokenScope {
+	scopes, _ := attrs[scopesField].(map[string]any)
+	clients, _ := attrs[clientsField].(map[string]any)
+	var out []schema.TokenScope
+	for _, name := range slices.Sorted(maps.Keys(scopes)) {
+		s := schema.TokenScope{Name: name, InToken: project + "/" + name}
+		for _, app := range slices.Sorted(maps.Keys(clients)) {
+			if client, _ := clients[app].(map[string]any); slices.Contains(scopesOf(client, scopes), name) {
+				s.Clients = append(s.Clients, app)
+			}
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // UsesProject marks the module as one that has the project's name in what it makes: the

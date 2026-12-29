@@ -22,6 +22,9 @@ type Context struct {
 	Callers []schema.Caller
 	// Limited has the names of the project's functions that have limits.
 	Limited map[string]bool
+	// TokenScopes is every scope that a login token of the project can have, as the token has
+	// it, by the definition that issues it and the scope's name there.
+	TokenScopes map[string]map[string]string
 	// GoRequires is what the generated code of the whole project needs, sorted by path. The
 	// files that all definitions share have to be the same for each.
 	GoRequires []GoRequire
