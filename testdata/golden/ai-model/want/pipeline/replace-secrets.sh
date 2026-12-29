@@ -79,7 +79,7 @@ every() {
   local list=$1 id=$2 name=$3 next='' page
   shift 3
   while :; do
-    page=$(cognito "$@" --max-results 60 ${next:+--next-token "$next"} --query "{items: $list[].{id: $id, name: $name}, next: NextToken}") || return 1
+    page=$(cognito "$@" --max-results 60 ${next:+--next-token "$next"} --query "{items: ${list}[].{id: $id, name: $name}, next: NextToken}") || return 1
     jq -er '(.items // [])[] | "\(.id) \(.name)"' <<<"$page" || [ $? -eq 4 ] || return 1
     next=$(jq -r '.next // empty' <<<"$page") || return 1
     [ -n "$next" ] || return 0
