@@ -187,14 +187,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-reader`
   - execution role: `demo-dev-reader`
   - log group: `/demo/dev/reader`
+  - alarm for errors: `demo-dev-reader-errors`
 - prod
   - function: `demo-prod-reader`
   - execution role: `demo-prod-reader`
   - log group: `/demo/prod/reader`
+  - alarm for errors: `demo-prod-reader-errors`
 - stage
   - function: `demo-stage-reader`
   - execution role: `demo-stage-reader`
   - log group: `/demo/stage/reader`
+  - alarm for errors: `demo-stage-reader-errors`
 
 ### sessions
 

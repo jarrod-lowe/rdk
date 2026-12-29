@@ -221,6 +221,33 @@ type ProjectUser interface {
 	UsesProject()
 }
 
+// The module inputs that an Alarmer has. The spine fills both.
+const (
+	// InputAlarmTopic is where the alarms send: the ARN of the environment's SNS topic, from the
+	// deployment file.
+	InputAlarmTopic = "alarm_topic"
+	// InputAlarm is an object. Its send says whether the alarms send at all, and comes from
+	// policy/alarms. The rest of it is the kind's own, from its alarm_policy.
+	InputAlarm = "alarm"
+	// AlarmSend is that member.
+	AlarmSend = "send"
+)
+
+// Alarmer is an optional capability of a Resource: its module makes CloudWatch alarms (DD-47).
+// Every alarm sends to InputAlarmTopic, when it goes off and when it is over, and only if
+// AlarmSend says so. A test over the registry checks each module.
+type Alarmer interface {
+	Resource
+	// MakesAlarms is false for a definition that has none, such as a queue with no function.
+	MakesAlarms(attrs map[string]any) bool
+}
+
+// AlarmsOf reports whether a definition of kind k with these attributes has alarms.
+func AlarmsOf(k Kind, attrs map[string]any) bool {
+	a, ok := k.(Alarmer)
+	return ok && a.MakesAlarms(attrs)
+}
+
 // UntaggedCreator is an optional capability of a Resource: its module creates something
 // that must have no tags. The provider puts the project's tags on everything, so the module
 // also gets one that does not, as aws.untagged. AWS judges a change to an untagged thing by

@@ -158,14 +158,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-importer`
   - execution role: `demo-dev-importer`
   - log group: `/demo/dev/importer`
+  - alarm for errors: `demo-dev-importer-errors`
 - prod
   - function: `demo-prod-importer`
   - execution role: `demo-prod-importer`
   - log group: `/demo/prod/importer`
+  - alarm for errors: `demo-prod-importer-errors`
 - stage
   - function: `demo-stage-importer`
   - execution role: `demo-stage-importer`
   - log group: `/demo/stage/importer`
+  - alarm for errors: `demo-stage-importer-errors`
 
 ### mail
 

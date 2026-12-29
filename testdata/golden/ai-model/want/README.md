@@ -125,6 +125,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-ask`
   - execution role: `demo-dev-ask`
   - log group: `/demo/dev/ask`
+  - alarm for errors: `demo-dev-ask-errors`
 
 ### haiku
 
@@ -160,6 +161,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-search`
   - execution role: `demo-dev-search`
   - log group: `/demo/dev/search`
+  - alarm for errors: `demo-dev-search-errors`
 
 ### summarise
 
@@ -167,6 +169,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-summarise`
   - execution role: `demo-dev-summarise`
   - log group: `/demo/dev/summarise`
+  - alarm for errors: `demo-dev-summarise-errors`
 
 ## Bootstrap
 

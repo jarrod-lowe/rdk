@@ -126,9 +126,13 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - queue: `demo-dev-archive`
   - set-aside queue (only made once there is a function): `demo-dev-archive-set-aside`
+  - alarm for set-aside messages (only made once there is a function): `demo-dev-archive-set-aside`
+  - alarm for messages that wait (only made once there is a function): `demo-dev-archive-waiting`
 - prod
   - queue: `demo-prod-archive`
   - set-aside queue (only made once there is a function): `demo-prod-archive-set-aside`
+  - alarm for set-aside messages (only made once there is a function): `demo-prod-archive-set-aside`
+  - alarm for messages that wait (only made once there is a function): `demo-prod-archive-waiting`
 
 ### core-table
 
@@ -151,18 +155,26 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - queue: `demo-dev-index-mail`
   - set-aside queue: `demo-dev-index-mail-set-aside`
+  - alarm for set-aside messages: `demo-dev-index-mail-set-aside`
+  - alarm for messages that wait: `demo-dev-index-mail-waiting`
 - prod
   - queue: `demo-prod-index-mail`
   - set-aside queue: `demo-prod-index-mail-set-aside`
+  - alarm for set-aside messages: `demo-prod-index-mail-set-aside`
+  - alarm for messages that wait: `demo-prod-index-mail-waiting`
 
 ### outbox
 
 - dev
   - queue: `demo-dev-outbox`
   - set-aside queue: `demo-dev-outbox-set-aside`
+  - alarm for set-aside messages: `demo-dev-outbox-set-aside`
+  - alarm for messages that wait: `demo-dev-outbox-waiting`
 - prod
   - queue: `demo-prod-outbox`
   - set-aside queue: `demo-prod-outbox-set-aside`
+  - alarm for set-aside messages: `demo-prod-outbox-set-aside`
+  - alarm for messages that wait: `demo-prod-outbox-waiting`
 
 ### rdk
 
@@ -193,19 +205,25 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-sender`
   - execution role: `demo-dev-sender`
   - log group: `/demo/dev/sender`
+  - alarm for errors: `demo-dev-sender-errors`
 - prod
   - function: `demo-prod-sender`
   - execution role: `demo-prod-sender`
   - log group: `/demo/prod/sender`
+  - alarm for errors: `demo-prod-sender-errors`
 
 ### summarise
 
 - dev
   - queue: `demo-dev-summarise`
   - set-aside queue: `demo-dev-summarise-set-aside`
+  - alarm for set-aside messages: `demo-dev-summarise-set-aside`
+  - alarm for messages that wait: `demo-dev-summarise-waiting`
 - prod
   - queue: `demo-prod-summarise`
   - set-aside queue: `demo-prod-summarise-set-aside`
+  - alarm for set-aside messages: `demo-prod-summarise-set-aside`
+  - alarm for messages that wait: `demo-prod-summarise-waiting`
 
 ### worker
 
@@ -213,10 +231,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-worker`
   - execution role: `demo-dev-worker`
   - log group: `/demo/dev/worker`
+  - alarm for errors: `demo-dev-worker-errors`
 - prod
   - function: `demo-prod-worker`
   - execution role: `demo-prod-worker`
   - log group: `/demo/prod/worker`
+  - alarm for errors: `demo-prod-worker-errors`
 
 ## Settings from policies
 

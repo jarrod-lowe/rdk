@@ -132,12 +132,15 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - API: `demo-dev-core`
   - log group: `/demo/dev/core`
+  - alarm for errors: `demo-dev-core-errors`
 - prod
   - API: `demo-prod-core`
   - log group: `/demo/prod/core`
+  - alarm for errors: `demo-prod-core-errors`
 - stage
   - API: `demo-stage-core`
   - log group: `/demo/stage/core`
+  - alarm for errors: `demo-stage-core-errors`
 
 ### entry-points
 
@@ -157,14 +160,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-labels`
   - execution role: `demo-dev-labels`
   - log group: `/demo/dev/labels`
+  - alarm for errors: `demo-dev-labels-errors`
 - prod
   - function: `demo-prod-labels`
   - execution role: `demo-prod-labels`
   - log group: `/demo/prod/labels`
+  - alarm for errors: `demo-prod-labels-errors`
 - stage
   - function: `demo-stage-labels`
   - execution role: `demo-stage-labels`
   - log group: `/demo/stage/labels`
+  - alarm for errors: `demo-stage-labels-errors`
 
 ### mail
 
@@ -172,14 +178,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-mail`
   - execution role: `demo-dev-mail`
   - log group: `/demo/dev/mail`
+  - alarm for errors: `demo-dev-mail-errors`
 - prod
   - function: `demo-prod-mail`
   - execution role: `demo-prod-mail`
   - log group: `/demo/prod/mail`
+  - alarm for errors: `demo-prod-mail-errors`
 - stage
   - function: `demo-stage-mail`
   - execution role: `demo-stage-mail`
   - log group: `/demo/stage/mail`
+  - alarm for errors: `demo-stage-mail-errors`
 
 ### nightly
 
@@ -187,14 +196,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-nightly`
   - execution role: `demo-dev-nightly`
   - log group: `/demo/dev/nightly`
+  - alarm for errors: `demo-dev-nightly-errors`
 - prod
   - function: `demo-prod-nightly`
   - execution role: `demo-prod-nightly`
   - log group: `/demo/prod/nightly`
+  - alarm for errors: `demo-prod-nightly-errors`
 - stage
   - function: `demo-stage-nightly`
   - execution role: `demo-stage-nightly`
   - log group: `/demo/stage/nightly`
+  - alarm for errors: `demo-stage-nightly-errors`
 
 ### rdk
 

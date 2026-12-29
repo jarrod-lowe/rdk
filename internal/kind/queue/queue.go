@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -33,6 +34,8 @@ const (
 	defaultMaxConcurrent   = 5
 	defaultMessagesPerCall = 1
 	defaultProtection      = true
+	defaultSetAside        = 1
+	defaultOldestMinutes   = 15
 
 	// maxWaitSeconds is 11 hours. SQS hides a message for 12 hours at most, counted from when
 	// the function got it, and the function may have run for a while by then.
@@ -105,6 +108,9 @@ func (Kind) Schema() schema.Kind {
 			{Name: perCallField, Type: schema.IntType, Min: intp(1), Max: intp(10), Needs: functionField, RdkDefault: defaultMessagesPerCall,
 				Description: fmt.Sprintf("How many messages AWS may give the function in one call. The function's timeout is for all of them together, and if it crashes, all of them are tried again. The default is a policy's, or %d.", defaultMessagesPerCall),
 				Example:     "1"},
+			alarm.PolicyField("the queue", fmt.Sprintf("%d set-aside message, and for one that has waited %d minutes", defaultSetAside, defaultOldestMinutes), functionField,
+				alarm.Count("set_aside", defaultSetAside, "set-aside messages"),
+				alarm.Minutes("oldest_minutes", defaultOldestMinutes, "a message that is not handled")),
 			{Name: sendersField, Type: schema.ListType, NotEmpty: true, MaxItems: 20,
 				Description: "What outside this project may send to the queue: rules of EventBridge, and IAM roles, in the same account and Region. A function of this project needs a connection instead.",
 				Example:     "[{ rule: mail-arrived }]",
@@ -195,27 +201,42 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 }
 
 // NameInputs lists the inputs NameNeeds fills.
-func (Kind) NameInputs() []string { return []string{"name", "set_aside_name"} }
+func (Kind) NameInputs() []string {
+	return []string{"name", "set_aside_alarm_name", "set_aside_name", "waiting_alarm_name"}
+}
+
+// MakesAlarms reports whether there is a function: what a queue without one holds may wait.
+func (Kind) MakesAlarms(attrs map[string]any) bool { return functionOf(attrs) != "" }
 
 // maxQueueName is SQS's limit:
 // https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-queues.html
 const maxQueueName = 80
 
-// NameNeeds is the queue's name, and that of the queue for the messages that are set aside.
-// The second is asked for without a function too, so that one can be added without a surprise.
+// NameNeeds is the queue's name, that of the queue for the messages that are set aside, and those
+// of the alarms. All but the first are asked for without a function too, so that one can be added
+// without a surprise.
 func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
 	ns, err := naming.AWS("sqs-queue", env.Account, env.Region)
 	if err != nil {
 		return nil, err
 	}
 	shape := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: maxQueueName}
-	aside := "set-aside queue"
+	later := ""
 	if functionOf(attrs) == "" {
-		aside += " (only made once there is a function)"
+		later = " (only made once there is a function)"
+	}
+	asideAlarm, err := alarm.Need(env, "set_aside_alarm_name", "alarm for set-aside messages"+later, "set-aside")
+	if err != nil {
+		return nil, err
+	}
+	waitingAlarm, err := alarm.Need(env, "waiting_alarm_name", "alarm for messages that wait"+later, "waiting")
+	if err != nil {
+		return nil, err
 	}
 	return []naming.Need{
 		{Input: "name", Label: "queue", Namespace: ns, Shape: shape},
-		{Input: "set_aside_name", Label: aside, Namespace: ns, Shape: shape, Qualifier: "set-aside"},
+		{Input: "set_aside_name", Label: "set-aside queue" + later, Namespace: ns, Shape: shape, Qualifier: "set-aside"},
+		asideAlarm, waitingAlarm,
 	}, nil
 }
 

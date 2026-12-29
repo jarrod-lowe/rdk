@@ -151,6 +151,7 @@ Another project makes these, under the names that this project's naming policy g
   - function: `demo-dev-reader`
   - execution role: `demo-dev-reader`
   - log group: `/demo/dev/reader`
+  - alarm for errors: `demo-dev-reader-errors`
 
 ## Bootstrap
 

@@ -133,14 +133,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-labeller`
   - execution role: `demo-dev-labeller`
   - log group: `/demo/dev/labeller`
+  - alarm for errors: `demo-dev-labeller-errors`
 - prod-eu
   - function: `demo-prod-eu-labeller`
   - execution role: `demo-prod-eu-labeller`
   - log group: `/demo/prod-eu/labeller`
+  - alarm for errors: `demo-prod-eu-labeller-errors`
 - prod-us
   - function: `demo-prod-us-labeller`
   - execution role: `demo-prod-us-labeller`
   - log group: `/demo/prod-us/labeller`
+  - alarm for errors: `demo-prod-us-labeller-errors`
 
 ### rdk
 
@@ -181,14 +184,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-reporter`
   - execution role: `demo-dev-reporter`
   - log group: `/demo/dev/reporter`
+  - alarm for errors: `demo-dev-reporter-errors`
 - prod-eu
   - function: `demo-prod-eu-reporter`
   - execution role: `demo-prod-eu-reporter`
   - log group: `/demo/prod-eu/reporter`
+  - alarm for errors: `demo-prod-eu-reporter-errors`
 - prod-us
   - function: `demo-prod-us-reporter`
   - execution role: `demo-prod-us-reporter`
   - log group: `/demo/prod-us/reporter`
+  - alarm for errors: `demo-prod-us-reporter-errors`
 
 ### sweeper
 
@@ -196,14 +202,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-sweeper`
   - execution role: `demo-dev-sweeper`
   - log group: `/demo/dev/sweeper`
+  - alarm for errors: `demo-dev-sweeper-errors`
 - prod-eu
   - function: `demo-prod-eu-sweeper`
   - execution role: `demo-prod-eu-sweeper`
   - log group: `/demo/prod-eu/sweeper`
+  - alarm for errors: `demo-prod-eu-sweeper-errors`
 - prod-us
   - function: `demo-prod-us-sweeper`
   - execution role: `demo-prod-us-sweeper`
   - log group: `/demo/prod-us/sweeper`
+  - alarm for errors: `demo-prod-us-sweeper-errors`
 
 ### thumbnailer
 
@@ -211,14 +220,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-thumbnailer`
   - execution role: `demo-dev-thumbnailer`
   - log group: `/demo/dev/thumbnailer`
+  - alarm for errors: `demo-dev-thumbnailer-errors`
 - prod-eu
   - function: `demo-prod-eu-thumbnailer`
   - execution role: `demo-prod-eu-thumbnailer`
   - log group: `/demo/prod-eu/thumbnailer`
+  - alarm for errors: `demo-prod-eu-thumbnailer-errors`
 - prod-us
   - function: `demo-prod-us-thumbnailer`
   - execution role: `demo-prod-us-thumbnailer`
   - log group: `/demo/prod-us/thumbnailer`
+  - alarm for errors: `demo-prod-us-thumbnailer-errors`
 
 ## Settings from policies
 

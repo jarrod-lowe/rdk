@@ -131,10 +131,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-api`
   - execution role: `demo-dev-api`
   - log group: `/demo/dev/api`
+  - alarm for errors: `demo-dev-api-errors`
 - prod-eu
   - function: `demo-prod-eu-api`
   - execution role: `demo-prod-eu-api`
   - log group: `/demo/prod-eu/api`
+  - alarm for errors: `demo-prod-eu-api-errors`
 
 ### photos
 
@@ -172,10 +174,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-thumbnailer`
   - execution role: `demo-dev-thumbnailer`
   - log group: `/demo/dev/thumbnailer`
+  - alarm for errors: `demo-dev-thumbnailer-errors`
 - prod-eu
   - function: `demo-prod-eu-thumbnailer`
   - execution role: `demo-prod-eu-thumbnailer`
   - log group: `/demo/prod-eu/thumbnailer`
+  - alarm for errors: `demo-prod-eu-thumbnailer-errors`
 
 ## Variables that differ between environments
 

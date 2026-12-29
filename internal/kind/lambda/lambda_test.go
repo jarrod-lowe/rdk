@@ -34,6 +34,7 @@ func TestSchemaFields(t *testing.T) {
 		"memory_mb":          {schema.IntType, false, ip(128), ip(10240)},
 		"timeout_seconds":    {schema.IntType, false, ip(1), ip(900)},
 		"log_retention_days": {schema.IntType, false, nil, nil},
+		"alarm_policy":       {schema.IdentifierType, false, nil, nil},
 		"variables":          {schema.MapType, false, nil, nil},
 	}
 	if len(s.Fields) != len(cases) {

@@ -168,10 +168,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-worker`
   - execution role: `demo-dev-worker`
   - log group: `/demo/dev/worker`
+  - alarm for errors: `demo-dev-worker-errors`
 - stage
   - function: `demo-stage-worker`
   - execution role: `demo-stage-worker`
   - log group: `/demo/stage/worker`
+  - alarm for errors: `demo-stage-worker-errors`
 
 ## Bootstrap
 

@@ -3,6 +3,7 @@ package explain
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -51,35 +52,47 @@ func TestTable(t *testing.T) {
                     dev   prod
 memory_mb           384   512   size "large" in rdk/sizes.yaml
 timeout_seconds     10    10    rdk's own default
-log_retention_days  7     365   a default in rdk/sizes.yaml`},
+log_retention_days  7     365   a default in rdk/sizes.yaml
+alarm.errors        1     1     rdk's own default
+alarm.send          true  true  rdk's own default`},
 		"one environment": {"prod", map[string]string{"api.yaml": function + "size_policy: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
 memory_mb           512   size "large" in rdk/sizes.yaml, under prod
 timeout_seconds     10    rdk's own default
-log_retention_days  365   a default in rdk/sizes.yaml, under prod`},
+log_retention_days  365   a default in rdk/sizes.yaml, under prod
+alarm.errors        1     rdk's own default
+alarm.send          true  rdk's own default`},
 		"no policy, and a value of its own": {"", map[string]string{"api.yaml": function + "timeout_seconds: 60\n", "dev.yaml": dev}, `
                     dev
-memory_mb           128  rdk's own default
-timeout_seconds     60   from rdk/api.yaml
-log_retention_days  30   rdk's own default`},
+memory_mb           128   rdk's own default
+timeout_seconds     60    from rdk/api.yaml
+log_retention_days  30    rdk's own default
+alarm.errors        1     rdk's own default
+alarm.send          true  rdk's own default`},
 		"other sources, and a longer name": {"", map[string]string{"api.yaml": function, "a.yaml": strings.Replace(strings.Replace(house, "{ default: 7, prod: 365 }", "{ prod: 365 }", 1), "house", "a", 1),
 			"dev.yaml": dev, "test.yaml": strings.Replace(dev, "name: dev", "name: test", 1), "prod.yaml": prod}, `
                     dev      test     prod-eu
 memory_mb           128      128      128      rdk's own default
 timeout_seconds     10       10       10       rdk's own default
 log_retention_days  30       30       365      dev, test: rdk's own default
-                                               prod-eu: a default in rdk/a.yaml`},
+                                               prod-eu: a default in rdk/a.yaml
+alarm.errors        1        1        1        rdk's own default
+alarm.send          true     true     true     rdk's own default`},
 		"environments by type, and then by name": {"", map[string]string{"api.yaml": function,
 			"a.yaml": strings.Replace(prod, "prod-eu", "a-live", 1), "b.yaml": prod, "c.yaml": strings.ReplaceAll(dev, "dev", "stage"),
 			"d.yaml": strings.Replace(dev, "name: dev", "name: z", 1), "e.yaml": strings.Replace(dev, "name: dev", "name: test", 1)}, `
                     test     z        stage    a-live   prod-eu
 memory_mb           128      128      128      128      128      rdk's own default
 timeout_seconds     10       10       10       10       10       rdk's own default
-log_retention_days  30       30       30       30       30       rdk's own default`},
+log_retention_days  30       30       30       30       30       rdk's own default
+alarm.errors        1        1        1        1        1        rdk's own default
+alarm.send          true     true     true     true     true     rdk's own default`},
 		"no environments": {"", map[string]string{"api.yaml": function, "house.yaml": house}, `
                     dev    stage  prod
 memory_mb           128    128    128    rdk's own default
 timeout_seconds     10     10     10     rdk's own default
 log_retention_days  7      7      365    a default in rdk/house.yaml
+alarm.errors        1      1      1      rdk's own default
+alarm.send          true   true   true   rdk's own default
 
 there are no environments yet, so the columns are the types of environment`},
 		// rdk's own default never takes the place of a size (DD-29).
@@ -89,6 +102,8 @@ there are no environments yet, so the columns are the types of environment`},
 memory_mb           256    none   none   size "large" in rdk/sizes.yaml
 timeout_seconds     10     10     10     rdk's own default
 log_retention_days  30     30     30     rdk's own default
+alarm.errors        1      1      1      rdk's own default
+alarm.send          true   true   true   rdk's own default
 
 memory_mb has no value for stage and prod: rdk apply will refuse such an environment
 there are no environments yet, so the columns are the types of environment`},
@@ -98,6 +113,8 @@ there are no environments yet, so the columns are the types of environment`},
 memory_mb             128      128      rdk's own default
 timeout_seconds       10       10       rdk's own default
 log_retention_days    30       30       rdk's own default
+alarm.errors          1        1        rdk's own default
+alarm.send            true     true     rdk's own default
 variables.EMPTY       ""       "none"   from rdk/api.yaml
 variables.GREETING    Kia ora  Kia ora  from rdk/api.yaml
 variables.LOG_BODIES  false    false    from rdk/api.yaml
@@ -106,12 +123,16 @@ variables.PAGE_SIZE   50       200      from rdk/api.yaml`},
 memory_mb            128   rdk's own default
 timeout_seconds      10    rdk's own default
 log_retention_days   30    rdk's own default
+alarm.errors         1     rdk's own default
+alarm.send           true  rdk's own default
 variables.PAGE_SIZE  200   from rdk/api.yaml`},
 		"no environments, and a variable without some types": {"", map[string]string{"api.yaml": function + "variables: { PAGE_SIZE: { prod: 200 } }\n"}, `
                      dev    stage  prod
 memory_mb            128    128    128    rdk's own default
 timeout_seconds      10     10     10     rdk's own default
 log_retention_days   30     30     30     rdk's own default
+alarm.errors         1      1      1      rdk's own default
+alarm.send           true   true   true   rdk's own default
 variables.PAGE_SIZE  none   none   200    from rdk/api.yaml
 
 variables.PAGE_SIZE has no value for dev and stage: rdk apply will refuse such an environment
@@ -200,7 +221,7 @@ func TestABucketsRecords(t *testing.T) {
 // A script gets all that the table says, and what each value is in place of.
 func TestRecords(t *testing.T) {
 	files := map[string]string{"api.yaml": function + "log_retention_days: 14\n", "house.yaml": house, "dev.yaml": dev, "prod.yaml": prod}
-	for env, want := range map[string]int{"": 6, "prod-eu": 3} {
+	for env, want := range map[string]int{"": 10, "prod-eu": 5} {
 		got, _, err := resource(t, "api", env, files)
 		if err != nil {
 			t.Fatal(err)
@@ -208,7 +229,7 @@ func TestRecords(t *testing.T) {
 		if len(got.Records) != want {
 			t.Fatalf("%d records for %q, want %d", len(got.Records), env, want)
 		}
-		last := got.Records[len(got.Records)-1]
+		last := got.Records[want*3/5-1] // the alarm's two settings are after it
 		if want := "log_retention_days is 14 in prod-eu: from rdk/api.yaml, in place of 365 (a default in rdk/house.yaml, under prod) and 30 (rdk's own default)"; last.Summary != want {
 			t.Errorf("got  %s\nwant %s", last.Summary, want)
 		}
@@ -389,13 +410,15 @@ func TestAnAPI(t *testing.T) {
 requests_per_second  10       80       a default in rdk/apis.yaml
 burst                40       40       from rdk/core.yaml
 log_retention_days   30       30       rdk's own default
+alarm.errors         1        1        rdk's own default
+alarm.send           true     true     rdk's own default
 
 ` + (httpapi.Kind{}).ExplainNote()
 	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
 		t.Error(diff)
 	}
 	last := got.Records[len(got.Records)-1]
-	if len(got.Records) != 7 || !strings.Contains(last.Summary, "`permissions`") {
+	if len(got.Records) != 11 || !strings.Contains(last.Summary, "`permissions`") {
 		t.Errorf("%d records, the last with %q", len(got.Records), last.Summary)
 	}
 }
@@ -425,23 +448,42 @@ clients.web.log_out_to  https://a.example.com/                      https://a.ex
 }
 
 // Its waits are a list. The default policy is rdk's own, and another replaces the list whole.
+// What policy/alarms says is for every alarm of the project.
 func TestAQueue(t *testing.T) {
 	queue := "kind: queue\nname: jobs\ndescription: d\nfunction: worker\nmessage: { type: Job }\nsenders: [{ rule: { default: test-rule, prod: live } }]\n"
 	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod, "jobs.yaml": queue, "worker.yaml": "kind: lambda\nname: worker\ndescription: d\n"}
-	for first, policy := range map[string]string{
-		`retry.waits_seconds  [60, 300, 900, 3600]  [60, 300, 900, 3600]  rdk's own default`:        "",
-		`retry.waits_seconds  [5]        []         retry "quick" in rdk/queues.yaml, by a default`: "kind: policy/queue\nname: queues\ndescription: d\nretries:\n  quick:\n    waits_seconds: { default: [5], prod: [] }\ndefaults:\n  retry: { default: quick }\n",
+	for want, policies := range map[string]map[string]string{`
+                      dev                   prod-eu
+retry.waits_seconds   [60, 300, 900, 3600]  [60, 300, 900, 3600]  rdk's own default
+max_concurrent        5                     5                     rdk's own default
+messages_per_call     1                     1                     rdk's own default
+alarm.set_aside       1                     1                     rdk's own default
+alarm.oldest_minutes  15                    15                    rdk's own default
+deletion_protection   true                  true                  rdk's own default
+alarm.send            true                  true                  rdk's own default
+senders[0].rule       test-rule             live                  from rdk/jobs.yaml`: {}, `
+                      dev        prod-eu
+retry.waits_seconds   [5]        []         retry "quick" in rdk/queues.yaml, by a default
+max_concurrent        5          5          rdk's own default
+messages_per_call     1          1          rdk's own default
+alarm.set_aside       1          1          rdk's own default
+alarm.oldest_minutes  60         30         alarm "relaxed" in rdk/queues.yaml, by a default
+deletion_protection   true       true       rdk's own default
+alarm.send            false      true       dev: a default in rdk/quiet.yaml
+                                            prod-eu: rdk's own default
+senders[0].rule       test-rule  live       from rdk/jobs.yaml`: {
+		"queues.yaml": "kind: policy/queue\nname: queues\ndescription: d\nretries:\n  quick:\n    waits_seconds: { default: [5], prod: [] }\n" +
+			"alarms:\n  relaxed: { oldest_minutes: { default: 60, prod: 30 } }\ndefaults:\n  retry: { default: quick }\n  alarm: { default: relaxed }\n",
+		"quiet.yaml": "kind: policy/alarms\nname: quiet\ndescription: d\nsend: { dev: false }\n"},
 	} {
-		delete(files, "queues.yaml")
-		if policy != "" {
-			files["queues.yaml"] = policy
-		}
-		got, _, err := resource(t, "jobs", "", files)
+		all := maps.Clone(files)
+		maps.Copy(all, policies)
+		got, _, err := resource(t, "jobs", "", all)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if lines := strings.Split(got.Text.Summary, "\n"); len(lines) != 6 || lines[1] != first || !strings.HasPrefix(lines[5], "senders[0].rule ") {
-			t.Errorf("want the first setting %s\n%s", first, got.Text.Summary)
+		if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {
+			t.Error(diff)
 		}
 	}
 }

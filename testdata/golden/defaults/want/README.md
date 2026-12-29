@@ -133,14 +133,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-auditor`
   - execution role: `demo-dev-auditor`
   - log group: `/demo/dev/auditor`
+  - alarm for errors: `demo-dev-auditor-errors`
 - prod
   - function: `demo-prod-auditor`
   - execution role: `demo-prod-auditor`
   - log group: `/demo/prod/auditor`
+  - alarm for errors: `demo-prod-auditor-errors`
 - stage
   - function: `demo-stage-auditor`
   - execution role: `demo-stage-auditor`
   - log group: `/demo/stage/auditor`
+  - alarm for errors: `demo-stage-auditor-errors`
 
 ### labeller
 
@@ -148,14 +151,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-labeller`
   - execution role: `demo-dev-labeller`
   - log group: `/demo/dev/labeller`
+  - alarm for errors: `demo-dev-labeller-errors`
 - prod
   - function: `demo-prod-labeller`
   - execution role: `demo-prod-labeller`
   - log group: `/demo/prod/labeller`
+  - alarm for errors: `demo-prod-labeller-errors`
 - stage
   - function: `demo-stage-labeller`
   - execution role: `demo-stage-labeller`
   - log group: `/demo/stage/labeller`
+  - alarm for errors: `demo-stage-labeller-errors`
 
 ### rdk
 
@@ -196,14 +202,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-thumbnailer`
   - execution role: `demo-dev-thumbnailer`
   - log group: `/demo/dev/thumbnailer`
+  - alarm for errors: `demo-dev-thumbnailer-errors`
 - prod
   - function: `demo-prod-thumbnailer`
   - execution role: `demo-prod-thumbnailer`
   - log group: `/demo/prod/thumbnailer`
+  - alarm for errors: `demo-prod-thumbnailer-errors`
 - stage
   - function: `demo-stage-thumbnailer`
   - execution role: `demo-stage-thumbnailer`
   - log group: `/demo/stage/thumbnailer`
+  - alarm for errors: `demo-stage-thumbnailer-errors`
 
 ## Settings from policies
 
