@@ -38,6 +38,8 @@ type Node struct {
 	Uses       []Use
 	UsedBy     []UsedBy
 	Limits     []offer.Limit // what one caller may do through Out, sorted by name
+	// ForLimits is what Limits need of the role themselves, which no connection gives.
+	ForLimits []offer.Rendered
 }
 
 // Link is one resolved connection, as seen from the consumer.
@@ -124,13 +126,13 @@ func (g Graph) Node(name string) (Node, bool) {
 }
 
 // Rendered is every rendered effect of the node's outgoing connections, in
-// target order: what its kind's ConnectionInputs receives.
+// target order, and then what its limits need: what its kind's ConnectionInputs receives.
 func (n Node) Rendered() []offer.Rendered {
 	var out []offer.Rendered
 	for _, l := range n.Out {
 		out = append(out, l.Rendered...)
 	}
-	return out
+	return append(out, n.ForLimits...)
 }
 
 // renderRef is the one place that knows how a reference to a target's output
@@ -236,12 +238,12 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
-		limits, problems := resolveLimits(c, links, byName, lookup, pn)
+		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)
 		ds = append(ds, problems...)
 		if len(links) == 0 {
 			continue
 		}
-		node(c).Out, node(c).Limits = links, limits
+		node(c).Out, node(c).Limits, node(c).ForLimits = links, limits, needed
 		for _, l := range links {
 			t := node(byName[l.Target])
 			t.In = append(t.In, Incoming{Consumer: c.Name, ConsumerKind: c.Kind, Settings: maps.Clone(l.Settings)})

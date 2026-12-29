@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,13 @@ func TestApplyWithLimits(t *testing.T) {
 	// The variable is one that the function gets.
 	if root := read("rdk-managed/terraform/main.tf.json"); !strings.Contains(root, `"PHOTOS_BUCKET_ARN"`) {
 		t.Errorf("the function does not get the variable of the policy:\n%s", root)
+	}
+	// Only a role that needs it may ask STS, and there for nothing else.
+	for name, want := range map[string]int{"files": 1, "plain": 0} {
+		policies := fmt.Sprint(moduleInputs(t, m.ReadFile, name)["policy_statements"])
+		if n := strings.Count(policies, "map[actions:[sts:GetScopedCredentials] effect:Allow resources:[*]]"); n != want || strings.Count(policies, "sts:") != want {
+			t.Errorf("%s may do %s", name, policies)
+		}
 	}
 	if strings.Contains(read("rdk-managed/lambda/plain/main.go"), "limits") {
 		t.Error("a function without limits has some")

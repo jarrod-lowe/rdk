@@ -109,6 +109,15 @@
           "resources": [
             "${module.uploads.arn}/log/*"
           ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
         }
       ],
       "role_boundary_name": "${var.roles.boundary}",

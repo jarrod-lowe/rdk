@@ -264,6 +264,10 @@ type Limiter interface {
 	// CheckLimits checks a definition's limits, as far as they do not depend on the targets,
 	// which the resolver has checked. Its results are as CheckReceived's.
 	CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.FieldError
+	// LimitPolicies is what the role of a definition with limits has to be allowed, besides
+	// what its connections give. No other role gets it. The permissions boundary has to
+	// allow it too, which a test checks.
+	LimitPolicies() []offer.IdentityPolicy
 	// LimitGoRequires is the modules that the code of a definition with limits needs, besides
 	// GoRequires. A project without limits is not asked for them.
 	LimitGoRequires() []emit.GoRequire

@@ -23,28 +23,28 @@ import (
 //
 // A limit with an error, or on a connection with one, has no Policy, and there is no graph then. The kind still gets it,
 // so that all errors are reported at once.
-func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) ([]offer.Limit, []diag.Diagnostic) {
+//
+// needed is what the definition's role needs besides, to have limits at all.
+func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) (limits []offer.Limit, needed []offer.Rendered, ds []diag.Diagnostic) {
 	if len(c.Limits) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ck, _ := lookup(c.Kind)
 	limiter, ok := ck.(kind.Limiter)
 	if !ok {
-		return nil, []diag.Diagnostic{limitBug(c, "limits", "kind %q has limits but cannot have them; parse should have rejected this", c.Kind)}
+		return nil, nil, []diag.Diagnostic{limitBug(c, "limits", "kind %q has limits but cannot have them; parse should have rejected this", c.Kind)}
 	}
-	var out []offer.Limit
-	var ds []diag.Diagnostic
 	unnamed := false
 	for _, given := range c.Limits {
 		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn,
 			field: "limits." + given.Name}
 		limit := r.resolve(given)
-		out, ds = append(out, limit), append(ds, r.ds...)
+		limits, ds = append(limits, limit), append(ds, r.ds...)
 		for _, e := range limit.Allow {
 			unnamed = unnamed || pn.unnamed(e.Target)
 		}
 	}
-	for _, fe := range limiter.CheckLimits(c.Attrs, out) {
+	for _, fe := range limiter.CheckLimits(c.Attrs, limits) {
 		if unnamed && fe.Code == diag.CodeLimitPolicyUnchecked {
 			continue // the error for the name is enough
 		}
@@ -54,7 +54,19 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 		}
 		ds = append(ds, diag.Diagnostic{Code: fe.Code, File: c.File, Field: fe.Field, Summary: fe.Summary, Hint: fe.Hint})
 	}
-	return out, ds
+	for _, p := range limiter.LimitPolicies() {
+		// With no target, there is no output to refer to.
+		r, err := offer.PolicyWith(p).Render(func(output, _ string) string {
+			ds = append(ds, limitBug(c, "limits", "what the limits of kind %q need refers to the output %q", c.Kind, output))
+			return ""
+		})
+		if err != nil {
+			ds = append(ds, limitBug(c, "limits", "what the limits of kind %q need: %v", c.Kind, err))
+			continue
+		}
+		needed = append(needed, r)
+	}
+	return limits, needed, ds
 }
 
 func limitBug(c parse.Definition, field, format string, args ...any) diag.Diagnostic {

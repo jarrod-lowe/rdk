@@ -24,7 +24,10 @@ type fakeLimiter struct {
 
 func (fakeLimiter) Generate(map[string]any, emit.Context, emit.Emitter) error { return nil }
 func (fakeLimiter) GoRequires() []emit.GoRequire                              { return nil }
-func (fakeLimiter) LimitGoRequires() []emit.GoRequire                         { return nil }
+func (fakeLimiter) LimitPolicies() []offer.IdentityPolicy {
+	return []offer.IdentityPolicy{{Effect: "Allow", Actions: []string{"x:Narrow"}, Resources: []offer.Value{offer.Literal("*")}}}
+}
+func (fakeLimiter) LimitGoRequires() []emit.GoRequire { return nil }
 func (fakeLimiter) DeliveredKey(target, key string) string {
 	return strings.ToUpper(strings.ReplaceAll(target, "-", "_") + "_" + key)
 }
@@ -136,6 +139,10 @@ func TestALimitIsMadeOfTheTargetsEffects(t *testing.T) {
 	entries := []offer.LimitEntry{}
 	for _, f := range []string{"users/${user}/", "shared/", "more/${user}/"} {
 		entries = append(entries, offer.LimitEntry{Target: "photos", Settings: map[string]any{"profile": "read", "folder": f}})
+	}
+	all := n.Rendered()
+	if p, ok := all[len(all)-1].Policy(); !ok || !slices.Equal(p.Actions, []string{"x:Narrow"}) || len(n.ForLimits) != 1 {
+		t.Errorf("the role does not get what limits need: %+v", all)
 	}
 	if l.Name != "own" || l.Description != "the caller's" || !reflect.DeepEqual(l.Values, user("user")) || !reflect.DeepEqual(l.Allow, entries) {
 		t.Errorf("limit = %+v", l)

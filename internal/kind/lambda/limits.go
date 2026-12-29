@@ -54,6 +54,12 @@ func (Kind) LimitGoRequires() []emit.GoRequire {
 	return out
 }
 
+// LimitPolicies lets the function ask STS for limited credentials. The call names no resource,
+// and can only narrow what the role may do already.
+func (Kind) LimitPolicies() []offer.IdentityPolicy {
+	return []offer.IdentityPolicy{{Effect: "Allow", Actions: []string{"sts:GetScopedCredentials"}, Resources: []offer.Value{offer.Literal("*")}}}
+}
+
 // goName is what the generated code calls a limit: OwnFiles for own-files.
 func goName(limit string) string {
 	var b strings.Builder
