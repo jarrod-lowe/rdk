@@ -25,10 +25,21 @@ func TestPublishableIsEmptyWithNoValues(t *testing.T) {
 	}{
 		"nothing": {Publishable{}, true},
 		"chosen":  {Publishable{Chosen: true}, false},
-		"values":  {Publishable{Values: map[string]string{"url": "invoke_url"}}, false},
+		"values":  {Publishable{Values: []PublishableValue{{Name: "url", Output: "invoke_url"}}}, false},
 	} {
 		if c.p.Empty() != c.want {
 			t.Errorf("%s: Empty() = %v", name, !c.want)
+		}
+	}
+}
+
+func TestAPublishableValueCanBeAnEntry(t *testing.T) {
+	for want, v := range map[string]PublishableValue{
+		"issuer":               {Name: "issuer", Output: "issuer"},
+		`client_ids["My_App"]`: {Name: "my-app-client-id", Output: "client_ids", Key: "My_App"},
+	} {
+		if got, suffix, ok := v.Ref().Ref(); !ok || got != want || suffix != "" {
+			t.Errorf("%+v refers to %q", v, got)
 		}
 	}
 }

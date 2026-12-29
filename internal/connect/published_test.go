@@ -13,33 +13,24 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// fakeLogin has a value for each app that its definition lists, and the names of its values are
-// not those of its outputs.
-type fakeLogin struct{ broken map[string]string }
+// fakeLogin has a value for each app that its definition lists. The names of its values are not
+// those of its outputs, and the apps' are entries of one output, under the names that the author wrote.
+type fakeLogin struct{ broken []offer.PublishableValue }
 
 func (fakeLogin) Name() string                                      { return "login" }
 func (fakeLogin) Schema() schema.Kind                               { return schema.Kind{Name: "login"} }
 func (fakeLogin) ModuleCall(map[string]any) (map[string]any, error) { return nil, nil }
-func (fakeLogin) apps(attrs map[string]any) []string                { a, _ := attrs["apps"].([]string); return a }
-func (f fakeLogin) Outputs(attrs map[string]any) []string {
-	out := []string{"issuer_url"}
-	for _, a := range f.apps(attrs) {
-		out = append(out, "client_id_of_"+a)
-	}
-	slices.Sort(out)
-	return out
+func (fakeLogin) Outputs(map[string]any) []string {
+	return []string{"client_ids", "issuer", "login_url"}
 }
 func (f fakeLogin) Publishable(attrs map[string]any) offer.Publishable {
-	if f.broken != nil {
+	apps, _ := attrs["apps"].([]string)
+	if f.broken != nil || len(apps) == 0 {
 		return offer.Publishable{Values: f.broken}
 	}
-	apps := f.apps(attrs)
-	if len(apps) == 0 {
-		return offer.Publishable{}
-	}
-	values := map[string]string{"issuer": "issuer_url"}
+	values := []offer.PublishableValue{{Name: "login-url", Output: "login_url"}, {Name: "issuer", Output: "issuer"}}
 	for _, a := range apps {
-		values[a+"-client-id"] = "client_id_of_" + a
+		values = append(values, offer.PublishableValue{Name: strings.ReplaceAll(strings.ToLower(a), "_", "-") + "-client-id", Output: "client_ids", Key: a})
 	}
 	return offer.Publishable{Values: values}
 }
@@ -79,7 +70,7 @@ var (
 	mail   = parse.Definition{Kind: "terraform", Name: "mail", File: "mail.yaml", Attrs: map[string]any{"name": "mail", "outputs": map[string]any{
 		"endpoint_url": map[string]any{"description": "d"}, "function_arn": map[string]any{"description": "d"}}}}
 	bucket = parse.Definition{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: map[string]any{"name": "photos"}}
-	login  = parse.Definition{Kind: "login", Name: "users", File: "users.yaml", Attrs: map[string]any{"name": "users", "apps": []string{"web", "phone"}}}
+	login  = parse.Definition{Kind: "login", Name: "users", File: "users.yaml", Attrs: map[string]any{"name": "users", "apps": []string{"web", "My_Phone"}}}
 )
 
 func TestPublishedAddressesAreResolved(t *testing.T) {
@@ -91,9 +82,10 @@ func TestPublishedAddressesAreResolved(t *testing.T) {
 	}
 	n, _ := g.Node("entry")
 	want := []PublishedValue{
-		{"login", "issuer", "users", "login", "${module.users.issuer_url}"},
-		{"login", "phone-client-id", "users", "login", "${module.users.client_id_of_phone}"},
-		{"login", "web-client-id", "users", "login", "${module.users.client_id_of_web}"},
+		{"login", "issuer", "users", "login", "${module.users.issuer}"},
+		{"login", "login-url", "users", "login", "${module.users.login_url}"},
+		{"login", "my-phone-client-id", "users", "login", `${module.users.client_ids["My_Phone"]}`},
+		{"login", "web-client-id", "users", "login", `${module.users.client_ids["web"]}`},
 		{"mail", "arn", "mail", "terraform", "${module.mail.function_arn}"},
 		{"mail", "url", "mail", "terraform", "${module.mail.endpoint_url}"},
 	}
@@ -111,8 +103,13 @@ func TestWhatCannotBePublishedIsRefused(t *testing.T) {
 	bare.Attrs = map[string]any{"name": "mail"}
 	alone := login
 	alone.Attrs = map[string]any{"name": "users"}
+	apps := func(names ...string) parse.Definition {
+		l := login
+		l.Attrs = map[string]any{"name": "users", "apps": names}
+		return l
+	}
 	for name, c := range map[string]struct {
-		broken    map[string]string
+		broken    []offer.PublishableValue
 		mail      parse.Definition
 		login     parse.Definition
 		addresses map[string]any
@@ -129,9 +126,12 @@ func TestWhatCannotBePublishedIsRefused(t *testing.T) {
 		"a module, no values":       {addresses: map[string]any{"a": address("mail")}, code: diag.CodeAddressValues, field: "addresses.a", says: []string{"it has endpoint_url, function_arn"}},
 		"a module, no outputs":      {mail: bare, addresses: map[string]any{"a": address("mail")}, code: diag.CodeAddressValues, field: "addresses.a", says: []string{"add one under outputs in mail.yaml"}},
 		"an undeclared output":      {addresses: map[string]any{"a": address("mail", "url=endpoint")}, code: diag.CodeReferenceOutputUnknown, field: "addresses.a.values.url", says: []string{`"endpoint" of "mail"`, "endpoint_url, function_arn"}},
-		"values it cannot have":     {addresses: map[string]any{"a": address("users", "url=issuer_url")}, code: diag.CodeAddressValues, field: "addresses.a.values", says: []string{"always publishes issuer, phone-client-id, web-client-id", "remove values"}},
-		"a kind without the output": {broken: map[string]string{"issuer": "nope"}, addresses: map[string]any{"a": address("users")}, code: diag.CodeInternal, field: "addresses.a", says: []string{`"nope"`}},
-		"a kind with a bad name":    {broken: map[string]string{"Issuer": "issuer_url"}, addresses: map[string]any{"a": address("users")}, code: diag.CodeInternal, field: "addresses.a", says: []string{`"Issuer"`}},
+		"values it cannot have":     {addresses: map[string]any{"a": address("users", "url=issuer")}, code: diag.CodeAddressValues, field: "addresses.a.values", says: []string{"always publishes issuer, login-url, my-phone-client-id, web-client-id", "remove values"}},
+		"a kind without the output": {broken: []offer.PublishableValue{{Name: "issuer", Output: "nope"}}, addresses: map[string]any{"a": address("users")}, code: diag.CodeInternal, field: "addresses.a", says: []string{`"nope"`}},
+		"an app whose name gives no value's": {login: apps("web__app"), addresses: map[string]any{"a": address("users")}, code: diag.CodeAddressValueName, field: "addresses.a",
+			says: []string{`"users" (kind "login") as "web--app-client-id"`, "only lowercase letters and digits", "in users.yaml"}},
+		"apps whose names come out the same": {login: apps("Web_App", "x", "web-app"), addresses: map[string]any{"a": address("users")}, code: diag.CodeAddressValueName, field: "addresses.a",
+			says: []string{`as "web-app-client-id"`, "another of its values", "in users.yaml"}},
 		"one address twice": {addresses: map[string]any{"a": address("users")}, more: []parse.Definition{publisher("other", map[string]any{"a": address("mail", "url=endpoint_url")})},
 			code: diag.CodeAddressDuplicate, field: "addresses.a", says: []string{"published in entry.yaml already"}},
 		"one variable twice": {addresses: map[string]any{"a-b": address("mail", "c=endpoint_url")}, more: []parse.Definition{publisher("other", map[string]any{"a": address("mail", "b-c=endpoint_url")})},

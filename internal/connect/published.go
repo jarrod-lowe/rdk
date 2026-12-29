@@ -87,7 +87,11 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 			outputs := tk.(kind.AddressSource).Outputs(t.Attrs)
 			values := from.Values
 			if from.Chosen {
-				if values = pub.Values; len(values) == 0 {
+				values = nil
+				for _, value := range slices.Sorted(maps.Keys(pub.Values)) {
+					values = append(values, offer.PublishableValue{Name: value, Output: pub.Values[value]})
+				}
+				if len(values) == 0 {
 					hint := fmt.Sprintf("give each value a name and one of the outputs of %q, such as values: { url: <output> }", t.Name)
 					if len(outputs) > 0 {
 						hint += "; it has " + strings.Join(outputs, ", ")
@@ -97,20 +101,39 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 					bad(diag.CodeAddressValues, field, fmt.Sprintf("%q does not say what to publish: rdk cannot tell which outputs of the kind %q are addresses", field, t.Kind), hint)
 					continue
 				}
-			} else if pub.Values != nil {
-				bad(diag.CodeAddressValues, field+".values", fmt.Sprintf("%q cannot be chosen: a target of the kind %q always publishes %s", field+".values", t.Kind, strings.Join(slices.Sorted(maps.Keys(values)), ", ")),
-					"remove values")
-				continue
+			} else {
+				values = slices.SortedStableFunc(slices.Values(values), func(a, b offer.PublishableValue) int { return strings.Compare(a.Name, b.Name) })
+				if pub.Values != nil {
+					var fixed []string
+					for _, v := range values {
+						fixed = append(fixed, v.Name)
+					}
+					bad(diag.CodeAddressValues, field+".values", fmt.Sprintf("%q cannot be chosen: a target of the kind %q always publishes %s", field+".values", t.Kind, strings.Join(fixed, ", ")),
+						"remove values")
+					continue
+				}
 			}
-			for _, value := range slices.Sorted(maps.Keys(values)) {
-				output := values[value]
-				if !slices.Contains(outputs, output) || !naming.IsFlat(value) {
+			for i, v := range values {
+				value := v.Name
+				if !slices.Contains(outputs, v.Output) {
 					if !from.Chosen {
-						bad(diag.CodeInternal, field, fmt.Sprintf("kind %q publishes the output %q as %q, and it has no such output, or the name is not one that a value can have", t.Kind, output, value), "this is an rdk bug: report it")
+						bad(diag.CodeInternal, field, fmt.Sprintf("kind %q publishes the output %q as %q, and it has no such output", t.Kind, v.Output, value), "this is an rdk bug: report it")
 						continue
 					}
-					_, hint := publishes(t, output, lookup)
-					bad(diag.CodeReferenceOutputUnknown, field+".values."+value, fmt.Sprintf("%q names the output %q of %q (kind %q), which has no such output", field+".values."+value, output, t.Name, t.Kind), hint)
+					_, hint := publishes(t, v.Output, lookup)
+					bad(diag.CodeReferenceOutputUnknown, field+".values."+value, fmt.Sprintf("%q names the output %q of %q (kind %q), which has no such output", field+".values."+value, v.Output, t.Name, t.Kind), hint)
+					continue
+				}
+				// A kind can make names from what the author wrote in the target's definition.
+				why := ""
+				if !naming.IsFlat(value) {
+					why = "and a value's name can have only lowercase letters and digits, in words joined by single dashes"
+				} else if i > 0 && values[i-1].Name == value {
+					why = "and so would another of its values"
+				}
+				if why != "" {
+					bad(diag.CodeAddressValueName, field, fmt.Sprintf("%q would publish a value of %q (kind %q) as %q, %s", field, t.Name, t.Kind, value, why),
+						"rename what that name is made from, in "+t.File)
 					continue
 				}
 				key, which := offer.AddressKey(pub.Address, value), fmt.Sprintf("%q of the address %q", value, pub.Address)
@@ -120,7 +143,7 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 					continue
 				}
 				keys[key] = which
-				out[name] = append(out[name], PublishedValue{Address: pub.Address, Value: value, Target: t.Name, TargetKind: t.Kind, Rendered: renderRef(t.Name, output, "")})
+				out[name] = append(out[name], PublishedValue{Address: pub.Address, Value: value, Target: t.Name, TargetKind: t.Kind, Rendered: v.Ref().Render(func(output, suffix string) string { return renderRef(t.Name, output, suffix) })})
 			}
 		}
 	}

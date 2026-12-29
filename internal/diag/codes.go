@@ -180,6 +180,7 @@ const (
 
 	CodeAddressTargetUnsupported = "address-target-unsupported"
 	CodeAddressValues            = "address-values"
+	CodeAddressValueName         = "address-value-name"
 	CodeAddressDuplicate         = "address-duplicate"
 	CodeAddressVariableClash     = "address-variable-clash"
 	CodeExternalOwnProject       = "external-own-project"
@@ -242,7 +243,7 @@ var all = []string{
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
-	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
+	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
 	CodeAccessEmpty,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut,
 }

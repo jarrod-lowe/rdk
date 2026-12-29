@@ -5,14 +5,31 @@ import (
 	"strings"
 )
 
-// Publishable is what a definition has for other projects (DD-43): each value's name, in
-// naming.IsFlat's form, and the output of the definition's module that holds it. The names are
-// a contract with the projects that read them, so they need not be the outputs' own.
+// Publishable is what a definition has for other projects (DD-43).
 type Publishable struct {
-	Values map[string]string
+	Values []PublishableValue
 	// Chosen says that rdk does not know which outputs are addresses, as in a module of the
 	// user's. The definition that publishes then names each value itself, and Values is empty.
 	Chosen bool
+}
+
+// PublishableValue is one value, and the output of the definition's module that holds it.
+type PublishableValue struct {
+	// Name is a contract with the projects that read it, so it need not be the output's own. A
+	// kind that makes it from text of the author's puts that in naming.IsFlat's form. The
+	// resolver refuses one that is still not, and two that come out the same.
+	Name   string
+	Output string
+	// Key is the entry of Output that is meant, if that is a map.
+	Key string
+}
+
+// Ref refers to the output, or to the entry of it.
+func (v PublishableValue) Ref() Value {
+	if v.Key != "" {
+		return RefToEntry(v.Output, v.Key)
+	}
+	return RefTo(v.Output, "")
 }
 
 // Empty says that there is nothing to publish.

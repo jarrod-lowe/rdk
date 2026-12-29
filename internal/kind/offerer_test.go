@@ -271,9 +271,9 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		if p.Chosen && len(p.Values) > 0 {
 			t.Errorf("%s has values, and lets the definition choose them", k.Name())
 		}
-		for value, output := range p.Values {
-			if !naming.IsFlat(value) || !slices.Contains(s.Outputs(attrs), output) {
-				t.Errorf("%s publishes %q as %q", k.Name(), output, value)
+		for _, v := range p.Values {
+			if !naming.IsFlat(v.Name) || !slices.Contains(s.Outputs(attrs), v.Output) {
+				t.Errorf("%s publishes %+v", k.Name(), v)
 			}
 		}
 	}
