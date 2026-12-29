@@ -239,15 +239,30 @@ func Statements(profile string, rows []string) ([]offer.IdentityPolicy, error) {
 		return nil, fmt.Errorf("dynamodb-table: unknown profile %q (parse should have rejected it)", profile)
 	}
 	if len(rows) > 0 {
-		keys := slices.Sorted(slices.Values(rows))
-		s.Condition = []perm.Operator{
-			{Name: "ForAllValues:StringLike", Keys: []perm.Key{{Name: leadingKeys, Values: keys}}},
-			// ForAllValues also holds for a call that has no such key at all:
-			// https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-single-vs-multi-valued-context-keys.html
-			{Name: "Null", Keys: []perm.Key{{Name: leadingKeys, Values: []string{"false"}}}},
-		}
+		s.Condition = heldTo(slices.Sorted(slices.Values(rows))...)
 	}
 	return []offer.IdentityPolicy{s}, nil
+}
+
+// heldTo is the condition that every row of a call has one of the partition keys.
+func heldTo(rows ...string) []perm.Operator {
+	return []perm.Operator{
+		{Name: "ForAllValues:StringLike", Keys: []perm.Key{{Name: leadingKeys, Values: rows}}},
+		// ForAllValues also holds for a call that has no such key at all:
+		// https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-single-vs-multi-valued-context-keys.html
+		{Name: "Null", Keys: []perm.Key{{Name: leadingKeys, Values: []string{"false"}}}},
+	}
+}
+
+// RowTable says how a function with limits finds the ids of a caller (kind.RowKeeper).
+func (Kind) RowTable(attrs map[string]any, partition string) offer.RowTable {
+	t := offer.RowTable{Name: "name", Needs: []offer.IdentityPolicy{{
+		Effect: "Allow", Actions: []string{"dynamodb:Query"}, Resources: []offer.Value{offer.RefTo("arn", "")}, Condition: heldTo(partition),
+	}}}
+	t.PartitionKey, _ = attrs[partitionKeyField].(string)
+	t.SortKey, _ = attrs[sortKeyField].(string)
+	t.Expiry, _ = attrs[expiryField].(string)
+	return t
 }
 
 // Effects turns one connection into an IAM policy for the consumer's principal and, if the

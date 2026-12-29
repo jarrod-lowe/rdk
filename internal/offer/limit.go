@@ -1,5 +1,7 @@
 package offer
 
+import "slices"
+
 // Limit is one of a function's `limits` (DD-37), resolved: what one caller may do through
 // the function's connections. It is in this package as the resolver makes it, and the kind,
 // which the resolver imports, takes it.
@@ -23,6 +25,38 @@ type LimitValue struct {
 	Source LimitSource
 	// Detail is the claim of a token, or the field of the input.
 	Detail string
+	// Rows is where the ids are, if the value is one of the caller's ids (FromRows), and else nil.
+	Rows *LimitRows
+}
+
+// LimitRows is where the ids of a caller are: in the sort keys of some rows of a table, all
+// with one partition key.
+type LimitRows struct {
+	In string // the definition of the table
+	// Partition is the partition key, with ${token.sub} and the like for the values that it
+	// has. Those are in Values, each once, sorted, with such a name.
+	Partition string
+	Values    []LimitValue
+	// Sort is how the sort key starts. The id is the rest.
+	Sort string
+	// Table is what the table's kind says of it, and Variable is the environment variable with its
+	// name. The resolver fills them in.
+	Table    RowTable
+	Variable string
+}
+
+// RowTable is what a function needs to query a table whose rows hold ids.
+type RowTable struct {
+	PartitionKey, SortKey, Expiry string // the names of the attributes
+	// Name is the output that has the table's name in AWS.
+	Name string
+	// Needs is what the query has to be allowed.
+	Needs []IdentityPolicy
+}
+
+// HasRows says whether any of the values is one of the caller's ids in a table.
+func HasRows(values []LimitValue) bool {
+	return slices.ContainsFunc(values, func(v LimitValue) bool { return v.Source == FromRows })
 }
 
 // LimitSource is where a value of the caller comes from.
@@ -35,10 +69,17 @@ const (
 	FromCaller LimitSource = "caller"
 	// FromInput is a field of the function's input.
 	FromInput LimitSource = "input"
+	// FromRows is one of the ids in the caller's own rows of a table.
+	FromRows LimitSource = "rows"
 )
 
 // From is the source as a definition has it.
-func (v LimitValue) From() string { return string(v.Source) + "." + v.Detail }
+func (v LimitValue) From() string {
+	if v.Source == FromRows {
+		return string(v.Source)
+	}
+	return string(v.Source) + "." + v.Detail
+}
 
 // LimitEntry is one entry of a limit's `allow`: the settings of a target's offer, with the
 // defaults filled in.

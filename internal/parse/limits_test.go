@@ -19,7 +19,7 @@ func (fakeLimiter) Name() string                                                
 func (fakeLimiter) Generate(map[string]any, emit.Context, emit.Emitter) error     { return nil }
 func (fakeLimiter) GoRequires() []emit.GoRequire                                  { return nil }
 func (fakeLimiter) LimitPolicies() []offer.IdentityPolicy                         { return nil }
-func (fakeLimiter) LimitGoRequires() []emit.GoRequire                             { return nil }
+func (fakeLimiter) LimitGoRequires(bool) []emit.GoRequire                         { return nil }
 func (fakeLimiter) CheckLimits(map[string]any, []offer.Limit) []schema.FieldError { return nil }
 
 var _ kind.Limiter = fakeLimiter{}

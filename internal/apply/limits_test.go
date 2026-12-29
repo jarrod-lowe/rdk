@@ -121,7 +121,7 @@ func checkAsksFor(t *testing.T, res Result, want bool) {
 	if !strings.Contains(text, "aws-lambda-go@") {
 		t.Fatalf("no warning for go.mod: %+v", res.Warnings)
 	}
-	for _, r := range (lambda.Kind{}).LimitGoRequires() {
+	for _, r := range (lambda.Kind{}).LimitGoRequires(false) {
 		if strings.Contains(text, r.Path+"@"+r.Version) != want {
 			t.Errorf("asks for %s: %v, want %v", r.Path, !want, want)
 		}

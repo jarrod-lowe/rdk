@@ -25,6 +25,11 @@ type Limit struct {
 	Line              int                // of its name in the file; 0 when unknown
 }
 
+// HasRowLimits says whether a limit of the definition has a value from the rows of a table.
+func (d Definition) HasRowLimits() bool {
+	return slices.ContainsFunc(d.Limits, func(l Limit) bool { return offer.HasRows(l.Values) })
+}
+
 // The rules for names of values, claims and fields. A name has to be good for a placeholder
 // (package lambdalimits has the same rule), and none may be able to end one.
 var (
@@ -128,8 +133,29 @@ func parseLimitValues(file, field string, raw any, bad func(field, format string
 		if !ok {
 			return nil, bad(at, "must say where the value comes from, as in { from: token.sub }, got %s", showValue(m[name]))
 		}
-		if from, ok := entry["from"].(map[string]any); ok && from["rows"] != nil {
-			return nil, notSupportedYet(file, at+".from", `"from: rows", for ids in the caller's rows of a table,`)
+		if entry["from"] == string(offer.FromRows) {
+			if offer.HasRows(out) {
+				return nil, bad(at, "is a second value from rows, and a limit can have one: the function's code names one id")
+			}
+			rows, err := limitRows(file, at, name, entry, bad)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, offer.LimitValue{Name: name, Source: offer.FromRows, Rows: rows})
+			continue
+		}
+		entry = maps.Clone(entry)
+		for _, f := range rowFields {
+			if entry["from"] == nil {
+				delete(entry, f.Name) // the error is that there is no from
+			}
+			if _, there := entry[f.Name]; there {
+				return nil, diag.New(diag.Diagnostic{
+					Code: diag.CodeUnknownField, File: file, Field: at + "." + f.Name,
+					Summary: fmt.Sprintf("field %q is only for a value with `from: rows`", at+"."+f.Name),
+					Hint:    "remove it, or write from: rows, for the ids in the caller's own rows of a table",
+				})
+			}
 		}
 		attrs, err := checkFields(file, at, fmt.Sprintf("field %q", at), []schema.Field{
 			{Name: "from", Type: schema.StringType, Required: true, Description: "where the value comes from", Example: "token.sub"},
@@ -147,12 +173,56 @@ func parseLimitValues(file, field string, raw any, bad func(field, format string
 	return out, nil
 }
 
-// limitSource reads a value's `from`.
+// rowFields are the fields of a value beside `from: rows`. The longest keys are DynamoDB's.
+var rowFields = []schema.Field{
+	{Name: "in", Type: schema.IdentifierType, Required: true, Description: "the table that has the rows", Example: "main"},
+	{Name: "partition", Type: schema.StringType, Required: true, InLimit: true, MaxLen: 2048,
+		Description: "the partition key of the caller's own rows", Example: "LOGIN#${token.sub}"},
+	{Name: "sort", Type: schema.StringType, Required: true, InLimit: true, MaxLen: 1024,
+		Description: "the sort key of such a row, which ends with the value", Example: "ACCT#${account}"},
+}
+
+// limitRows reads the rest of a value with `from: rows`. The kind checks what is beside the
+// placeholders, and the resolver the table.
+func limitRows(file, at, name string, entry map[string]any, bad func(field, format string, args ...any) error) (*offer.LimitRows, error) {
+	entry = maps.Clone(entry)
+	delete(entry, "from")
+	attrs, err := checkWithPlaceholders(file, at, fmt.Sprintf("field %q", at), rowFields, entry)
+	if err != nil {
+		return nil, err
+	}
+	rows := &offer.LimitRows{}
+	rows.In, _ = attrs["in"].(string)
+	rows.Partition, _ = attrs["partition"].(string)
+	sort, _ := attrs["sort"].(string)
+
+	start, ends := strings.CutSuffix(sort, "${"+name+"}")
+	if !ends || start == "" || Placeholder.MatchString(start) {
+		return nil, bad(at+".sort", "must be how the sort key starts, and then ${%s} and nothing else, as in ACCT#${%s}", name, name)
+	}
+	rows.Sort = start
+
+	for _, m := range Placeholder.FindAllStringSubmatch(rows.Partition, -1) {
+		if slices.ContainsFunc(rows.Values, func(v offer.LimitValue) bool { return v.Name == m[1] }) {
+			continue
+		}
+		v, err := limitSource(file, at+".partition", m[1])
+		if err != nil {
+			return nil, err
+		}
+		v.Name = m[1]
+		rows.Values = append(rows.Values, v)
+	}
+	if len(rows.Values) == 0 {
+		return nil, bad(at+".partition", "has no value of the caller, so the rows would be the same for all: put one in, such as ${token.sub}")
+	}
+	slices.SortFunc(rows.Values, func(a, b offer.LimitValue) int { return strings.Compare(a.Name, b.Name) })
+	return rows, nil
+}
+
+// limitSource reads a value's `from`, or a placeholder of a partition key.
 func limitSource(file, field, from string) (offer.LimitValue, error) {
 	source, detail, _ := strings.Cut(from, ".")
-	if source == "rows" {
-		return offer.LimitValue{}, notSupportedYet(file, field, `"from: rows", for ids in the caller's rows of a table,`)
-	}
 	fail := func(why, hint string) (offer.LimitValue, error) {
 		return offer.LimitValue{}, diag.New(diag.Diagnostic{
 			Code: diag.CodeLimitSourceUnknown, File: file, Field: field,
@@ -173,9 +243,12 @@ func limitSource(file, field, from string) (offer.LimitValue, error) {
 		if !inputFieldPattern.MatchString(detail) {
 			return fail("it names no field at the top level of the input", "write input. and one name, as it is in the JSON")
 		}
+	case offer.FromRows:
+		return fail("rows takes no second part, and is only for a value itself",
+			"write { from: rows, in: <table>, partition: \"LOGIN#${token.sub}\", sort: \"ACCT#${<the value's name>}\" }")
 	default:
-		return fail("there is no such source"+didYouMean(source, []string{"token", "caller", "input"}),
-			"write token.<claim>, caller.role or input.<field>; a path, a query, a header and a body are what the caller types, so none can say who it is")
+		return fail("there is no such source"+didYouMean(source, []string{"token", "caller", "input", "rows"}),
+			"write token.<claim>, caller.role or input.<field>, or rows for an id in the caller's rows of a table; a path, a query, a header and a body are what the caller types, so none can say who it is")
 	}
 	return v, nil
 }

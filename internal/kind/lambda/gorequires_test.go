@@ -41,10 +41,10 @@ func ownVersions(t *testing.T) map[string]string {
 func TestTheVersionsForProjectsAreThoseOfRdksGoMod(t *testing.T) {
 	own := ownVersions(t)
 	requires := Kind{}.GoRequires()
-	if len(requires) == 0 || len(Kind{}.LimitGoRequires()) == 0 {
+	if len(requires) == 0 || len(Kind{}.LimitGoRequires(true)) == 0 {
 		t.Fatal("no requirements")
 	}
-	for _, r := range append(Kind{}.LimitGoRequires(), requires...) {
+	for _, r := range append(Kind{}.LimitGoRequires(true), requires...) {
 		if r.Version == "" || r.Version != own[r.Path] {
 			t.Errorf("%s is asked for at %q, and rdk's go.mod requires %q", r.Path, r.Version, own[r.Path])
 		}
@@ -79,7 +79,7 @@ func TestTheVersionsForProjectsAreThoseOfRdksGoMod(t *testing.T) {
 func TestEveryGeneratedImportIsPinned(t *testing.T) {
 	usual := Kind{}.GoRequires()
 	checkPinned(t, usual, eventsImport, "lambdaruntime/*.go")
-	limits := append(Kind{}.LimitGoRequires(), usual...)
+	limits := append(Kind{}.LimitGoRequires(true), usual...)
 	checkPinned(t, limits, "github.com/aws/aws-sdk-go-v2/aws", "lambdalimits/*.go", "lambdalimits/launch/*.go")
 }
 

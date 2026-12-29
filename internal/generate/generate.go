@@ -209,6 +209,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 	}
 	ctx.AnyLimits = slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(d.Limits) > 0 })
+	ctx.AnyRows = slices.ContainsFunc(defs, parse.Definition.HasRowLimits)
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {

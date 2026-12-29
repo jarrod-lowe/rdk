@@ -107,7 +107,7 @@ func TestLimitsChangeNothingForOtherFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	const versions = "build/versions.go"
-	for _, r := range New().LimitGoRequires() {
+	for _, r := range New().LimitGoRequires(false) {
 		if strings.Contains(plain.shared[versions], strconv.Quote(r.Path)) {
 			t.Errorf("a project without limits is asked for %s", r.Path)
 		}

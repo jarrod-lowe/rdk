@@ -17,6 +17,8 @@ type Context struct {
 	// AnyLimits says that some definition of the project has limits: the files that all
 	// definitions share have to be the same for each.
 	AnyLimits bool
+	// AnyRows says the same of limits with a value from the rows of a table.
+	AnyRows bool
 }
 
 // Emitter receives the files a definition generates. Every method refuses to

@@ -779,7 +779,7 @@ func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, 
 			requires = gr.GoRequires()
 		}
 		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
-			requires = append(requires, l.LimitGoRequires()...)
+			requires = append(requires, l.LimitGoRequires(d.HasRowLimits())...)
 		}
 		for _, r := range requires {
 			if !seen[r.Path] {

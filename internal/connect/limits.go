@@ -150,6 +150,12 @@ func (r *limitResolver) bug(field, format string, args ...any) {
 func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	r.variables = map[string]offer.Length{}
 	out := offer.Limit{Name: given.Name, Description: given.Description, Values: given.Values, Through: r.through.targets, Variables: r.variables}
+	out.Values = slices.Clone(given.Values)
+	for i, v := range out.Values {
+		if v.Source == offer.FromRows {
+			out.Values[i].Rows = r.rows(r.field+".values."+v.Name, *v.Rows)
+		}
+	}
 	var statements []json.RawMessage
 	whole := true
 	for _, cn := range given.Allow {
@@ -215,18 +221,80 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	return out
 }
 
-// entry checks one entry of allow. It returns its settings, and what they allow.
-func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.LimitValue) (map[string]any, []offer.IdentityPolicy, bool) {
-	at := r.field + ".allow." + cn.Target
+// rows checks where a caller's ids are: in a table that the function may query for them, by its
+// connections. It returns that with what the table's kind says.
+func (r *limitResolver) rows(field string, rows offer.LimitRows) *offer.LimitRows {
+	if hint, ok := r.connected(rows.In, "add the connection: the function reads the rows itself"); !ok {
+		r.fail(diag.CodeLimitNotConnected, field+".in", fmt.Sprintf("%q is %q, which %q does not connect to", field+".in", rows.In, r.c.Name), hint)
+		return &rows
+	}
+	t := r.byName[rows.In]
+	tk, _ := r.lookup(t.Kind)
+	keeper, ok := tk.(kind.RowKeeper)
+	if !ok {
+		r.fail(diag.CodeLimitRowsNoTable, field+".in", fmt.Sprintf("%q is %q, whose kind is %q and has no rows", field+".in", rows.In, t.Kind), "name a dynamodb-table that the function connects to")
+		return &rows
+	}
+	var given []offer.IdentityPolicy
+	linked := false
+	for _, l := range r.links {
+		if l.Target == rows.In {
+			linked = true
+			given = append(given, statementsOf(l.Effects)...)
+		}
+	}
+	if !linked {
+		return &rows // the connection has an error, which is reported
+	}
+	rows.Table = keeper.RowTable(t.Attrs, rows.Partition)
+	if rows.Variable, _, ok = r.delivered(rows.In, rows.Table.Name); !ok {
+		r.bug(field, "the connection to %q does not deliver the output %q", rows.In, rows.Table.Name)
+	}
+	if err := excess(rows.Table.Needs, given); err != nil {
+		hint := fmt.Sprintf("connect to %q without rows; the profile read-only is enough", rows.In)
+		if start, _, _ := strings.Cut(rows.Partition, "${"); start != "" {
+			hint = fmt.Sprintf("give the function a connection to %q with rows: [%q]; the profile read-only is enough", rows.In, start+"*")
+		}
+		r.fail(diag.CodeLimitRowsNotReadable, field+".partition", fmt.Sprintf("the function cannot read the rows that %q names: %v", field+".partition", err), hint)
+	}
+	return &rows
+}
+
+// connected says whether the definition connects to the target, and if not, what to do.
+func (r *limitResolver) connected(target, hint string) (string, bool) {
 	var connected []string
 	for _, o := range r.c.Connections {
 		connected = append(connected, o.Target)
 	}
-	if !slices.Contains(connected, cn.Target) {
-		hint := "add the connection: a limit narrows what a connection gives, and gives nothing itself"
-		if best, near := parse.Nearest(cn.Target, connected); near {
-			hint = fmt.Sprintf("did you mean %q?", best)
+	if best, near := parse.Nearest(target, connected); near {
+		hint = fmt.Sprintf("did you mean %q?", best)
+	}
+	return hint, slices.Contains(connected, target)
+}
+
+// delivered is the variable in which a connection delivers an output of its target.
+func (r *limitResolver) delivered(target, output string) (string, offer.Length, bool) {
+	for _, l := range r.links {
+		if l.Target != target {
+			continue
 		}
+		for _, e := range l.Effects {
+			kv, ok := e.Pair()
+			if !ok {
+				continue
+			}
+			if o, s, isRef := kv.Value.Ref(); isRef && o == output && s == "" {
+				return r.limiter.DeliveredKey(target, kv.Key), kv.ValueLength, true
+			}
+		}
+	}
+	return "", offer.Length{}, false
+}
+
+// entry checks one entry of allow. It returns its settings, and what they allow.
+func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.LimitValue) (map[string]any, []offer.IdentityPolicy, bool) {
+	at := r.field + ".allow." + cn.Target
+	if hint, ok := r.connected(cn.Target, "add the connection: a limit narrows what a connection gives, and gives nothing itself"); !ok {
 		r.fail(diag.CodeLimitNotConnected, at, fmt.Sprintf("%q allows something on %q, which %q does not connect to", at, cn.Target, r.c.Name), hint)
 		return nil, nil, false
 	}
@@ -333,21 +401,9 @@ func (r *limitResolver) statement(target string, p offer.IdentityPolicy) (json.R
 	var bad error
 	text := func(v offer.Value) string {
 		return v.Render(func(output, suffix string) string {
-			for _, l := range r.links {
-				if l.Target != target {
-					continue
-				}
-				for _, e := range l.Effects {
-					kv, ok := e.Pair()
-					if !ok {
-						continue
-					}
-					if o, s, isRef := kv.Value.Ref(); isRef && o == output && s == "" {
-						key := r.limiter.DeliveredKey(target, kv.Key)
-						r.variables[key] = kv.ValueLength
-						return "${env:" + key + "}" + suffix
-					}
-				}
+			if key, length, ok := r.delivered(target, output); ok {
+				r.variables[key] = length
+				return "${env:" + key + "}" + suffix
 			}
 			bad = fmt.Errorf("it refers to the output %q, which the connection does not deliver", output)
 			return ""
