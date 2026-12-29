@@ -29,6 +29,30 @@ var mapFields = []schema.Field{
 		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
 	{Name: "typed", Type: schema.MapType, ByType: true, Description: "plain values, or by type", Example: "{ size: { default: 5 } }",
 		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
+	{Name: "lists", Type: schema.MapType, Description: "names by name", Example: "{ api: [url] }",
+		Item: &schema.Field{Type: schema.ListType, Unique: true, NotEmpty: true, Description: "l", Example: "[url]",
+			Item: &schema.Field{Type: schema.StringType, Pattern: `^[a-z]+$`, PatternHint: "letters", Description: "i", Example: "url"}}},
+}
+
+func TestMapFieldParsesLists(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "lists: { login: [issuer], api: [url, arn] }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"api": []string{"url", "arn"}, "login": []string{"issuer"}}; !reflect.DeepEqual(attrs["lists"], want) {
+		t.Errorf("lists = %#v, want %#v", attrs["lists"], want)
+	}
+	for doc, want := range map[string][2]string{
+		"lists: { api: url }":        {diag.CodeFieldNotList, "lists.api"},
+		"lists: { api: [] }":         {diag.CodeEmptyField, "lists.api"},
+		"lists: { api: [url, url] }": {diag.CodeListDuplicate, "lists.api[1]"},
+		"lists: { api: [url, U] }":   {diag.CodeFieldBadFormat, "lists.api[1]"},
+	} {
+		_, err := validateFake(t, mapFields, doc+"\n")
+		if d := diagOf(t, err); d.Code != want[0] || d.Field != want[1] {
+			t.Errorf("%s: %+v, want %v", doc, d, want)
+		}
+	}
 }
 
 func TestMapFieldParsesStringsAndObjects(t *testing.T) {
