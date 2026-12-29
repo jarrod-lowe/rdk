@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, deployTests(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, namesOf[kind.DeployTester](defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -115,7 +115,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, len(deployTests(defs)) > 0)); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, len(namesOf[kind.DeployTester](defs)) > 0)); err != nil {
 		return nil, err
 	}
 	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
@@ -162,7 +162,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), deployTests(defs)
+	pipe.Checks, pipe.OpenAPI, pipe.DeployTests, pipe.Fetched = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs), namesOf[kind.Fetcher](defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}
@@ -342,12 +342,12 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 	return slices.Compact(out)
 }
 
-// deployTests is the names of the definitions that the pipeline runs after a deployment, sorted.
-func deployTests(defs []parse.Definition) []string {
+// namesOf is the names of the definitions whose kinds can do something, sorted.
+func namesOf[Can any](defs []parse.Definition) []string {
 	var out []string
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
-		if _, ok := k.(kind.DeployTester); ok {
+		if _, ok := k.(Can); ok {
 			out = append(out, d.Name)
 		}
 	}

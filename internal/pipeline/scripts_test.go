@@ -120,6 +120,7 @@ install)
 #!/bin/sh
 echo "rdk $*" >> "$CALLS"
 if [ -n "$FAKE_RDK_CHANGES" ]; then echo changed > rdk-managed/generated.txt; fi
+case "$*" in *fetch*) printf '%s' "$FAKE_FETCH_SAYS"; exit "${FAKE_FETCH_STATUS:-0}" ;; esac
 EOF
   chmod +x "$FAKE_GOPATH/bin/rdk" ;;
 esac
@@ -1024,6 +1025,66 @@ func TestDriftCheck(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, out)
 		}
 	})
+}
+
+// Whether another project's API is still as this one uses it is looked at for a pull request, and
+// only if a definition wants it. What rdk says of it has a stranger's text in it.
+func TestCheckOfWhatWasFetched(t *testing.T) {
+	t.Parallel()
+	const (
+		check   = "rdk --log-format=jsonl fetch --check"
+		warning = `{"level":"WARN","msg":"a.json was not compared\n::error::100%","code":"fetch-unchecked","file":"core.yaml","hint":"look"}` + "\n"
+		failure = `{"level":"ERROR","msg":"the call \"getA\" is not there any more","code":"fetch-changed","file":"core.yaml","hint":"run rdk fetch core"}` + "\n"
+	)
+	for name, c := range map[string]struct {
+		event, version, says, status string
+		fetched                      []string
+		ran                          bool
+		want                         []string
+	}{
+		"a pull request": {event: "pull_request", fetched: []string{"core"}, ran: true, says: `{"level":"INFO","msg":"of 1 copy, 1 the same"}`, want: []string{"rdk: of 1 copy, 1 the same\n"}},
+		"a warning passes": {event: "pull_request", fetched: []string{"core"}, ran: true, says: warning,
+			want: []string{"::warning::core.yaml: a.json was not compared ::error::100%25 (look)\n"}},
+		"a named call": {event: "pull_request", fetched: []string{"core"}, ran: true, says: warning + failure, status: "1",
+			want: []string{"::warning::core.yaml: a.json", "::error::core.yaml: the call \"getA\" is not there any more (run rdk fetch core)\n"}},
+		"rdk breaks":             {event: "pull_request", fetched: []string{"core"}, ran: true, says: "::panic", status: "2", want: []string{"rdk: ::panic\n"}},
+		"nothing wanted":         {event: "pull_request"},
+		"a push to main":         {event: "push", fetched: []string{"core"}},
+		"a development build":    {event: "pull_request", fetched: []string{"core"}, version: "dev"},
+		"on somebody's computer": {fetched: []string{"core"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.version == "" {
+				c.version = "v1.2.3"
+			}
+			if c.status == "" {
+				c.status = "0"
+			}
+			spec := sample()
+			spec.Fetched = c.fetched
+			s := newSandbox(t, spec)
+			s.write("rdk-managed/manifest.json", `{"rdk_version": "`+c.version+`", "outside_files": {}}`)
+			gitIn(t, s.repo, "init", "-q", "-b", "main")
+			gitIn(t, s.repo, "add", "-A")
+			gitIn(t, s.repo, "commit", "-q", "-m", "x")
+			s.set("GITHUB_EVENT_NAME=" + c.event)
+			s.set("FAKE_FETCH_SAYS=" + c.says)
+			s.set("FAKE_FETCH_STATUS=" + c.status)
+			code, out := s.run("check.sh")
+			if fmt.Sprint(code) != c.status {
+				t.Errorf("exit %d\n%s", code, out)
+			}
+			if strings.Contains(s.log(), check) != c.ran {
+				t.Errorf("calls: %s", s.log())
+			}
+			mustContain(t, "output", out, c.want...)
+			for line := range strings.Lines(out) {
+				if c.status == "0" && strings.HasPrefix(line, "::error::") || strings.HasPrefix(line, "::panic") {
+					t.Errorf("a stranger's text is a command: %s", out)
+				}
+			}
+		})
+	}
 }
 
 // A module of the user's that was never committed is not in the generated files, so
