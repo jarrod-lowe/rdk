@@ -21,7 +21,7 @@ resource "aws_ssm_parameter" "this" {
     precondition {
       # A value that only the deployment finds out is checked then.
       condition     = try(length(each.value.value) >= 1 && length(each.value.value) <= 512, false)
-      error_message = "The address ${each.key} has to be 1 to 512 characters. Look at the output of the module that it is from."
+      error_message = "The address ${each.key} has to be 1 to 512 characters. The definition ${each.value.definition} publishes it: look at the output of the module that it is from."
     }
   }
 }

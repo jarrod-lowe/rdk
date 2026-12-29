@@ -99,7 +99,7 @@ type AddressSource interface {
 // naming policy's answers and what the resolver found.
 const (
 	// InputPublished is an AddressPublisher's: a map from offer.AddressInput to an object with
-	// the name of the parameter and the value for it.
+	// the name of the parameter, the value for it, and the definition that publishes it.
 	InputPublished = "parameters"
 	// InputReadPath is an AddressReader's: the path of all that the other project publishes in
 	// this environment.
@@ -109,7 +109,8 @@ const (
 )
 
 // AddressPublisher is an optional capability of a Resource: its definitions publish addresses
-// for other projects. The resolver checks each, and the spine gives the module InputPublished.
+// for other projects. The resolver checks each. The spine calls the module once for all the
+// definitions together, with InputPublished only, so that an address can move between them.
 type AddressPublisher interface {
 	Resource
 	Publications(attrs map[string]any) []offer.Publication // sorted by address

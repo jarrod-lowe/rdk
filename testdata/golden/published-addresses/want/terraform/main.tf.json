@@ -24,19 +24,6 @@
     }
   },
   "module": {
-    "entry-points": {
-      "parameters": {
-        "raw-email/arn": {
-          "name": "${var.names[\"entry-points\"][\"raw-email/arn\"]}",
-          "value": "${module.raw-email.function_arn}"
-        },
-        "raw-email/url": {
-          "name": "${var.names[\"entry-points\"][\"raw-email/url\"]}",
-          "value": "${module.raw-email.endpoint_url}"
-        }
-      },
-      "source": "./modules/published-addresses"
-    },
     "raw-email": {
       "rdk": {
         "environment": "${var.environment.name}",
@@ -48,6 +35,21 @@
         "role_path": "${var.roles.path}"
       },
       "source": "../../terraform/raw-email"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "raw-email/arn": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"raw-email/arn\"]}",
+          "value": "${module.raw-email.function_arn}"
+        },
+        "raw-email/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"raw-email/url\"]}",
+          "value": "${module.raw-email.endpoint_url}"
+        }
+      },
+      "source": "./modules/published-addresses"
     }
   },
   "data": {

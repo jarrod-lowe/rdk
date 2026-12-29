@@ -2446,7 +2446,9 @@ goes wrong when something is replaced. To read the other's Terraform state inste
   or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
   hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
 - **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
-  address can move to another file. No two definitions publish the same one, and no two read the same project.
+  address can move to another file. For that, one module call, `rdk_published_addresses`, has what every definition publishes, by
+  address and value. It is the only kind without a call for each definition: a move would then be a delete and a create of one parameter, in no order,
+  which fails or loses it. Each entry has its definition's name too, for errors and the plan's summary only. No two definitions publish the same one, and no two read the same project.
 - **Two kinds and not one**, as they share no field but the name and description.
 - **The naming policy decides where they are.** The default is `/published/<env>/<project>/<address>/<value>`. The environment comes
   first, in a path that holds nothing else, because whoever may look in a path sees all that is below it. The policy gives three

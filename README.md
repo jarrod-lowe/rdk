@@ -933,7 +933,7 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   is how the ARN of each of its calls starts. A pool publishes `issuer`, `login-url`, and `<client>-client-id` for each
   of its clients, such as `web-client-id`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
-  `published-addresses` is called does not matter to others, so an address can move to another file.
+  `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
 
 Both projects ask rdk's naming policy where the addresses are, so **both need the same policy**. If they differ, the
 address looks as if it is not published, and the warning shows the name that the reader looked for. rdk's
