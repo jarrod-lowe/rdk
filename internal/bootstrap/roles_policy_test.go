@@ -99,6 +99,10 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !present || !slices.Contains(want, have[0])
 			case "StringLike":
 				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
+			case "ForAllValues:StringLike": // true when the key is missing
+				ok = !slices.ContainsFunc(have, func(h string) bool {
+					return !slices.ContainsFunc(want, func(w string) bool { return glob(w, h) })
+				})
 			case "ArnNotLike": // true when the key is missing
 				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "Null":
@@ -236,6 +240,7 @@ const (
 	stackARN  = "arn:aws:cloudformation:us-east-1:111111111111:stack/"
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
+	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
 )
 
 // ownRole is where acme's dev execution roles are, and boundary the policy that
@@ -259,7 +264,7 @@ type policyCase struct {
 // requests is the case's calls. "*" stands for a resource of the action's own
 // service, in own names.
 func (c policyCase) requests() []request {
-	resourceFor := map[string]string{"lambda": fnARN + "acme-dev-api", "logs": logARN + "/acme/dev/api", "s3": bucketARN + "acme-dev-photos", "iam": ownRole + "acme-dev-api"}
+	resourceFor := map[string]string{"lambda": fnARN + "acme-dev-api", "logs": logARN + "/acme/dev/api", "s3": bucketARN + "acme-dev-photos", "dynamodb": tableARN + "acme-dev-main", "iam": ownRole + "acme-dev-api"}
 	var out []request
 	for _, a := range strings.Fields(c.actions) {
 		r := request{action: a, resource: c.on, keys: c.keys}
@@ -276,10 +281,11 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. The live test
-// showed it for these three. For the tagging that AWS checks along with them, a
+// showed it for the first three, and nobody has seen it for a table yet: DynamoDB's list
+// of actions has aws:ResourceTag for CreateTable, and the live test has to show it. For the tagging that AWS checks along with them, a
 // case gives both (made); tagging what exists already has only the resource's own.
 func atCreation(r request) request {
-	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole"}, r.action) {
+	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "dynamodb:CreateTable"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -304,6 +310,9 @@ func verdict(t *testing.T, statements []map[string]any, r request) (allow, deny 
 	}
 	return allow, deny
 }
+
+// tableChanges is what the apply role may do to a table that is there, but for its tags.
+const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
 
 // changeRole is every action that changes a role, but for its tags and boundary.
 const changeRole = "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole"
@@ -346,6 +355,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"create a bucket", true, "s3:CreateBucket s3:TagResource", bucketARN + "acme-dev-photos-111111111111-us-east-1-an", send},
 		{"set up a bucket whose tags do not count yet", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket", bucketARN + "acme-dev-photos", none},
 		{"the same once they do", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket s3:PutBucketVersioning", bucketARN + "acme-dev-photos", own},
+		{"create a table", true, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-dev-main", made},
+		{"change a table", true, "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable", tableARN + "acme-dev-main", own},
+		{"change a table's description tag", true, "dynamodb:TagResource", tableARN + "acme-dev-main", merge(own, purpose)},
 		{"create a role", true, "iam:CreateRole iam:TagRole", ownRole + "acme-dev-api", merge(made, bounded)},
 		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole", ownRole + "acme-dev-api", merge(own, bounded)},
 		{"change a role's description tag", true, "iam:TagRole", ownRole + "acme-dev-api", merge(own, purpose)},
@@ -370,11 +382,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"create with one tag", false, "lambda:CreateFunction", fnARN + "acme-dev-api", keys{"aws:RequestTag/rdk:project": {"acme"}}},
 		// ChangeOwn asks for the tags on the resource, and these have none there but
 		// what the request gives them.
-		{"create with only the project tag", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}})},
-		{"create with only the environment tag", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}})},
-		{"create with only another tag", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, purpose)},
-		{"create for another project", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, tags("RequestTag", "other", "dev"))},
-		{"create for another environment, whatever is created", false, "lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, tags("RequestTag", "acme", "prod"))},
+		{"create with only the project tag", false, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}})},
+		{"create with only the environment tag", false, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}})},
+		{"create with only another tag", false, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, purpose)},
+		{"create for another project", false, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, tags("RequestTag", "other", "dev"))},
+		{"create for another environment, whatever is created", false, "dynamodb:CreateTable lambda:CreateFunction logs:CreateLogGroup iam:CreateRole s3:CreateBucket", "*", merge(bounded, tags("RequestTag", "acme", "prod"))},
 		{"create for another environment", false, "lambda:CreateFunction lambda:TagResource", fnARN + "acme-dev-api", tags("RequestTag", "acme", "prod")},
 		{"create under another name", false, "lambda:CreateFunction", fnARN + "acme-prod-api", send},
 
@@ -426,25 +438,25 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"take an untagged function", false, "lambda:TagResource", fnARN + "acme-dev-api", send},
 		{"take an untagged log group", false, "logs:TagResource logs:TagLogGroup", logARN + "/acme/dev/api", send},
 		{"take an untagged role", false, "iam:TagRole", ownRole + "acme-dev-api", merge(send, bounded)},
-		{"take one that has only one of the tags", false, "lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", merge(send, keys{"aws:ResourceTag/rdk:project": {"acme"}})},
-		{"take one that has only the other tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", merge(send, keys{"aws:ResourceTag/rdk:environment": {"dev"}})},
-		{"take one with other tags", false, "lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", merge(send, keys{"aws:ResourceTag/Purpose": {"payroll"}})},
-		{"tag an untagged one with something else", false, "lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", purpose},
+		{"take one that has only one of the tags", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", merge(send, keys{"aws:ResourceTag/rdk:project": {"acme"}})},
+		{"take one that has only the other tag", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", merge(send, keys{"aws:ResourceTag/rdk:environment": {"dev"}})},
+		{"take one with other tags", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", merge(send, keys{"aws:ResourceTag/Purpose": {"payroll"}})},
+		{"tag an untagged one with something else", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup iam:TagRole", "*", purpose},
 		{"change an untagged function", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:InvokeFunction", fnARN + "acme-dev-api", none},
 		{"change an untagged log group", false, "logs:DeleteLogGroup logs:PutRetentionPolicy", logARN + "/acme/dev/api", none},
 		{"change an untagged role", false, changeRole, ownRole + "acme-dev-api", bounded},
 		{"write to a bucket whose tags do not count", false, "s3:PutBucketPolicy s3:PutObject", bucketARN + "acme-dev-photos", none},
 
 		// Its own tags are what everything rests on.
-		{"change the project tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "other", "dev"))},
+		{"change the project tag", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "other", "dev"))},
 		// IAM ignores the case of the tag's key in a condition.
-		{"change the project tag, spelt otherwise", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, keys{"aws:RequestTag/RDK:Project": {"other"}, "aws:TagKeys": {"RDK:Project"}})},
-		{"change the environment tag, spelt otherwise", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, keys{"aws:RequestTag/RDK:Environment": {"prod"}, "aws:TagKeys": {"RDK:Environment"}})},
+		{"change the project tag, spelt otherwise", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, keys{"aws:RequestTag/RDK:Project": {"other"}, "aws:TagKeys": {"RDK:Project"}})},
+		{"change the environment tag, spelt otherwise", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, keys{"aws:RequestTag/RDK:Environment": {"prod"}, "aws:TagKeys": {"RDK:Environment"}})},
 		{"give a bucket whose tags do not count a wrong project tag", false, "s3:TagResource", bucketARN + "acme-dev-photos", tags("RequestTag", "other", "dev")},
-		{"change the environment tag", false, "lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "acme", "prod"))},
+		{"change the environment tag", false, "dynamodb:TagResource lambda:TagResource logs:TagResource logs:TagLogGroup s3:TagResource iam:TagRole", "*", merge(own, tags("RequestTag", "acme", "prod"))},
 		{"give a bucket whose tags do not count a wrong environment tag", false, "s3:TagResource", bucketARN + "acme-dev-photos", tags("RequestTag", "acme", "prod")},
-		{"remove a tag", false, "lambda:UntagResource logs:UntagResource logs:UntagLogGroup s3:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"RDK:Project"}})},
-		{"remove some other tag", true, "lambda:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"remove a tag", false, "dynamodb:UntagResource lambda:UntagResource logs:UntagResource logs:UntagLogGroup s3:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"RDK:Project"}})},
+		{"remove some other tag", true, "dynamodb:UntagResource lambda:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"replace a bucket's tags where they cannot be checked", false, "s3:PutBucketTagging", bucketARN + "acme-dev-photos", own},
 
 		// Passing roles.
@@ -467,8 +479,22 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"write the state of no project, which it may look for", false, "s3:PutObject s3:DeleteObject", stateARN + "/terraform.tfstate", none},
 		{"write another environment's state", false, "s3:PutObject", stateARN + "/acme/prod/terraform.tfstate", none},
 
+		// Tables: the settings and never the rows, by any way.
+		{"write rows, which can return the old ones", false, "dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:BatchWriteItem dynamodb:PartiQLInsert dynamodb:PartiQLUpdate dynamodb:PartiQLDelete dynamodb:BulkPutItems", "*", merge(own, send)},
+		{"read rows", false, "dynamodb:GetItem dynamodb:BatchGetItem dynamodb:Query dynamodb:Scan dynamodb:ConditionCheckItem dynamodb:PartiQLSelect dynamodb:GetRecords", "*", merge(own, send)},
+		{"copy rows to where it can read them", false, "dynamodb:ExportTableToPointInTime dynamodb:CreateBackup dynamodb:RestoreTableFromBackup dynamodb:RestoreTableToPointInTime dynamodb:EnableKinesisStreamingDestination dynamodb:CreateTableReplica dynamodb:CreateGlobalTable dynamodb:AssociateTableReplica dynamodb:ImportTable dynamodb:StartBulkOperation", "*", merge(own, send)},
+		{"share a table with another account", false, "dynamodb:PutResourcePolicy dynamodb:DeleteResourcePolicy", "*", merge(own, send)},
+		{"turn off control by tags", false, "dynamodb:UpdateAbacStatus", "*", merge(own, send)},
+		{"create a table untagged", false, "dynamodb:CreateTable", tableARN + "acme-dev-main", none},
+		{"create a table with another name", false, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-prod-main", made},
+		{"change an untagged table", false, tableChanges, tableARN + "acme-dev-main", none},
+		{"take an untagged table", false, "dynamodb:TagResource", tableARN + "acme-dev-main", send},
+		{"change a table by its tags alone", false, tableChanges, tableARN + "payroll", own},
+		{"change another project's table whose name overlaps", false, tableChanges, tableARN + "acme-dev-x-main", other},
+		{"change another environment's table", false, tableChanges, tableARN + "acme-prod-main", sibling},
+
 		// Everything rdk has no kind for.
-		{"use another service", false, "ssm:PutParameter dynamodb:CreateTable ec2:RunInstances", "*", merge(own, send)},
+		{"use another service", false, "ssm:PutParameter kinesis:CreateStream ec2:RunInstances", "*", merge(own, send)},
 		{"change a role that is not its own at all", false, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateRole iam:DeleteRole", roleARN + "admin", merge(own, bounded)},
 		{"make other identities", false, "iam:CreateUser iam:CreatePolicy iam:CreateInstanceProfile iam:CreateServiceLinkedRole iam:CreateAccessKey iam:PutUserPolicy iam:CreateGroup iam:CreateOpenIDConnectProvider", "*", merge(own, send, bounded)},
 		{"change what is not one resource of its own", false, "lambda:CreateEventSourceMapping lambda:PublishLayerVersion logs:PutResourcePolicy", "arn:aws:any:us-east-1:111111111111:thing/x", merge(own, send)},
@@ -496,8 +522,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:GetOpenIDConnectProvider", oidcARN, none},
 		{"another OIDC provider", false, "iam:CreateOpenIDConnectProvider iam:DeleteOpenIDConnectProvider", "arn:aws:iam::111111111111:oidc-provider/example.com", none},
 
-		// The tags, for a service that rdk has no kind for yet, if it shows them to
-		// IAM as DynamoDB does. Creating names the
+		// The tags, for any service that shows them to IAM as DynamoDB does, whatever
+		// else allows the call. Creating names the
 		// same keys as removing does, but gives them values.
 		{"a wrong project tag anywhere", false, "dynamodb:CreateTable dynamodb:TagResource", "*", merge(own, tags("RequestTag", "other", "dev"))},
 		{"a wrong environment tag anywhere", false, "dynamodb:CreateTable dynamodb:TagResource", "*", merge(own, tags("RequestTag", "acme", "prod"))},
@@ -647,7 +673,7 @@ func TestDefaultPolicyNamesMatchTheApplyRole(t *testing.T) {
 		style          naming.Style
 	}{
 		{"lambda:CreateFunction", fnARN, naming.Flat}, {"s3:CreateBucket", bucketARN, naming.Flat},
-		{"iam:CreateRole", strings.TrimSuffix(roleARN, "/") + byDefault(t, "acme", "dev").path, naming.Flat}, {"logs:CreateLogGroup", logARN, naming.Path},
+		{"dynamodb:CreateTable", tableARN, naming.Flat}, {"iam:CreateRole", strings.TrimSuffix(roleARN, "/") + byDefault(t, "acme", "dev").path, naming.Flat}, {"logs:CreateLogGroup", logARN, naming.Path},
 	} {
 		name, err := naming.Default{}.NewNamer().Name(naming.NameRequest{
 			Data:  naming.NameData{Project: "acme", Environment: env, Resource: "api"},
@@ -789,8 +815,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), size(t, readStatements(t, rolesDoc(t), longest())))
 	// This is far below the limit so that growth is noticed: a kind should cost an
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
-	// raise this. (It was raised for the state that init asks for, NoState.)
-	if total > 5100 {
+	// raise this. It was raised for the state that init asks for, NoState, and from 5,100
+	// for tables (DD-40), which cost six actions and not one: dynamodb:* would let the role
+	// read rows by writing them, and copy or share a table.
+	if total > 5400 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -806,15 +834,15 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 5, "ce2e090c6e5aeece56af6fca48d661bc986b60b1a81d1316ace5becabdcd07db"
+	const version, hash = 6, "723a4c8609ae3e05ca7e71a31c00d1268baf6379e7ed31db3898d2f7c7a6d53d"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
 	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != hash {
 		t.Errorf("the roles template's hash is %s, want %s", got, hash)
 	}
-	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "5" {
-		t.Errorf("the RolesVersion output is %v, want 5", got)
+	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != fmt.Sprint(version) {
+		t.Errorf("the RolesVersion output is %v, want %d", got, version)
 	}
 }
 
@@ -827,6 +855,7 @@ func boundaryCases() []policyCase {
 	sibling := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}
 	none := keys{}
 	const objects = "s3:GetObject s3:PutObject s3:DeleteObject s3:AbortMultipartUpload"
+	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
@@ -834,6 +863,17 @@ func boundaryCases() []policyCase {
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
+		{"use the rows of its tables", true, rows, tableARN + "acme-dev-main", own},
+
+		{"scan a table, or use PartiQL, which can", false, "dynamodb:Scan dynamodb:PartiQLSelect dynamodb:PartiQLInsert dynamodb:PartiQLUpdate dynamodb:PartiQLDelete", tableARN + "acme-dev-main", own},
+		{"read a table's stream", false, "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream", tableARN + "acme-dev-main/stream/2026", own},
+		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
+		{"use a table with no tags", false, rows, tableARN + "acme-dev-main", none},
+		{"use a table with one of the tags", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"use a table with the other tag", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"use another project's table whose name overlaps", false, rows, tableARN + "acme-dev-x-main", other},
+		{"use another environment's table", false, rows, tableARN + "acme-prod-main", sibling},
+		{"use a table with another name, by its tags alone", false, rows, tableARN + "payroll", own},
 
 		// Without this, a destroyed function's late logs cannot make its group again.
 		{"create a log group", false, "logs:CreateLogGroup", logARN + "/acme/dev/api", none},
@@ -851,7 +891,7 @@ func boundaryCases() []policyCase {
 		{"change identities", false, "iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:PassRole iam:DeleteRolePermissionsBoundary iam:CreatePolicyVersion iam:CreateUser iam:CreateAccessKey", "*", own},
 		{"become another role", false, "sts:AssumeRole sts:TagSession sts:SetSourceIdentity", roleARN + "admin", none},
 		{"change or call functions", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:InvokeFunction", "*", own},
-		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue dynamodb:GetItem kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
+		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue kinesis:GetRecords kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
 	}
 }
 
@@ -909,7 +949,9 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos"}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main"}
+	// A table's tags count from the start, and a new bucket's do not yet.
+	tags := map[string]keys{"dynamodb-table": {"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}}
 	granted := 0
 	for _, k := range kind.All() {
 		o, ok := k.(kind.Offerer)
@@ -933,7 +975,7 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 				for _, action := range p.Actions {
 					for _, res := range p.Resources {
 						granted++
-						r := request{action: action, resource: res.Render(func(_, suffix string) string { return arn + suffix })}
+						r := request{action: action, resource: res.Render(func(_, suffix string) string { return arn + suffix }), keys: tags[k.Name()]}
 						if allow, deny := verdict(t, statements, r); !allow || deny {
 							t.Errorf("%s %v grants %s on %s, which the boundary refuses", k.Name(), settings, r.action, r.resource)
 						}
@@ -985,6 +1027,8 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 		switch {
 		case f.Type == schema.BoolType:
 			values = []any{true, false}
+		case f.Type == schema.ListType:
+			values = []any{[]string(nil), []string{f.Item.Example}}
 		case len(values) == 0:
 			values = []any{f.Example}
 		}

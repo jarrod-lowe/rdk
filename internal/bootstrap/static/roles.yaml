@@ -106,6 +106,8 @@ Resources:
           - Sid: ReadOwnSettings
             Effect: Allow
             Action:
+              - dynamodb:Describe*
+              - dynamodb:List*
               - iam:Get*
               - iam:List*
               - lambda:Get*
@@ -115,6 +117,7 @@ Resources:
               - s3:Get*
               - s3:List*
             Resource:
+              - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
@@ -329,7 +332,7 @@ Resources:
             Version: "2012-10-17"
             Statement:
               # Create what will carry both tags, and change what does. When a function,
-              # a log group or a role is created, AWS counts the tags in the request as
+              # a log group, a table or a role is created, AWS counts the tags in the request as
               # the new resource's own. So asking for both on the resource lets a new one
               # be made with them and not without, and stops an untagged one that
               # something else made from being tagged, and so taken over.
@@ -340,15 +343,26 @@ Resources:
               #
               # The roles are here for their tags alone: IAM has no boundary condition
               # for these two actions. ChangeOwnRoles has the rest.
+              #
+              # Of DynamoDB's actions, only what Terraform calls. A write of a row can
+              # return the old one, and an export, a restore or a table's own policy are
+              # ways around ReadPolicy too (DD-40).
               - Sid: ChangeOwn
                 Effect: Allow
                 Action:
+                  - dynamodb:CreateTable
+                  - dynamodb:DeleteTable
+                  - dynamodb:TagResource
+                  - dynamodb:UntagResource
+                  - dynamodb:UpdateTable
+                  - dynamodb:UpdateTimeToLive
                   - lambda:*
                   - logs:*
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
                 Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   # The buckets and their objects: * matches a slash too.
@@ -604,6 +618,25 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of
+          # whose statements can scan. A table's tags count from the start, so this asks
+          # for them, and another project's table whose name overlaps is refused.
+          - Sid: UseOwnTables
+            Effect: Allow
+            Action:
+              - dynamodb:BatchGetItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:ConditionCheckItem
+              - dynamodb:DeleteItem
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:Query
+              - dynamodb:UpdateItem
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # Its name is the deployment's choice, so it could fit the pattern above.
           # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState
@@ -619,7 +652,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "5"
+    Value: "6"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
