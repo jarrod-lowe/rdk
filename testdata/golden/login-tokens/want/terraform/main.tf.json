@@ -49,7 +49,8 @@
       "pools": {
         "people": {
           "client_ids": "${module.people.client_ids}",
-          "issuer": "${module.people.issuer}"
+          "issuer": "${module.people.issuer}",
+          "test_client_ids": "${module.people.test_client_ids}"
         }
       },
       "providers": {

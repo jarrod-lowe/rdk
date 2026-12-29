@@ -1,0 +1,26 @@
+openapi: 3.1.0
+info: { title: Notes, version: "1" }
+x-rdk-function: notes
+security: [{ login: [api] }]
+paths:
+  /v1/startup:
+    get:
+      operationId: startup
+      summary: What the app needs when it starts
+      responses: { "200": { description: Done } }
+  /v1/notes:
+    post:
+      operationId: addNote
+      summary: Add one of your own
+      responses: { "204": { description: Done } }
+  /v1/notes/count:
+    get:
+      operationId: countNotes
+      x-rdk-function: reports
+      security: [{ aws: [] }]
+      summary: How many notes there are
+      responses: { "200": { description: The number } }
+components:
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }

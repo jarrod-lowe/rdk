@@ -28,31 +28,7 @@ func TestDeployTestsEndToEnd(t *testing.T) {
 			t.Skipf("%s is not installed", tool)
 		}
 	}
-	work := t.TempDir()
-	caseDir := filepath.Join("testdata", "golden", "deploy-tests")
-	if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	copyDefinitions(t, caseDir, work)
-	writeFiles(t, work, map[string]string{"go.mod": string(mustRead(t, filepath.Join(caseDir, "go.mod")))})
-	store, err := repofs.New(work)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := apply.Run(store, "golden"); err != nil {
-		t.Fatal(err)
-	}
-	defs, _, err := parse.Dir(store, apply.DefsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	get := []string{"get"}
-	for _, r := range generate.GoRequires(defs) {
-		get = append(get, r.Path+"@"+r.Version)
-	}
-	mustGo(t, work, nil, get...)
-	mustGo(t, work, nil, "mod", "tidy")
-	mustGo(t, work, nil, "vet", "./...")
+	work := projectThatBuilds(t, "deploy-tests")
 	if out := mustGo(t, work, nil, "test", "-v", "./deploy-tests/..."); strings.Count(out, "--- SKIP") != 6 || strings.Contains(out, "--- PASS") {
 		t.Errorf("with nothing deployed, some test ran:\n%s", out)
 	}
@@ -88,6 +64,73 @@ func TestDeployTestsEndToEnd(t *testing.T) {
 	open.Store(true)
 	out, err = run()
 	if want := "found something wrong in dev: TestCoreGetStartupRefusesUnsigned, TestCoreGetThreadRefusesUnsigned, TestCoreModifyThreadsRefusesUnsigned."; err == nil || !strings.Contains(out, want) {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// projectThatBuilds is a golden case's project, with its Go modules.
+func projectThatBuilds(t *testing.T, name string) string {
+	t.Helper()
+	work := t.TempDir()
+	caseDir := filepath.Join("testdata", "golden", name)
+	if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyDefinitions(t, caseDir, work)
+	writeFiles(t, work, map[string]string{"go.mod": string(mustRead(t, filepath.Join(caseDir, "go.mod")))})
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatal(err)
+	}
+	defs, _, err := parse.Dir(store, apply.DefsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := []string{"get"}
+	for _, r := range generate.GoRequires(defs) {
+		get = append(get, r.Path+"@"+r.Version)
+	}
+	mustGo(t, work, nil, get...)
+	mustGo(t, work, nil, "mod", "tidy")
+	mustGo(t, work, nil, "vet", "./...")
+	return work
+}
+
+// Where the user pool has no test logins, the tests that log in are skipped, and the others
+// still see that an API lets nobody in without a login.
+func TestDeployTestsWhereTestLoginsAreOff(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"bash", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	work := projectThatBuilds(t, "test-login")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, answer := http.StatusUnauthorized, "Unauthorized"
+		if strings.HasSuffix(r.URL.Path, "/count") { // the one call for roles
+			if status, answer = http.StatusForbidden, "Forbidden"; strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
+				status, answer = http.StatusNotImplemented, "not implemented"
+			}
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"message":"`+answer+`"}`)
+	}))
+	defer server.Close()
+	outputs, err := json.Marshal(map[string]any{"smoke": map[string]any{
+		"role_arn": "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-smoke",
+		"values":   map[string]string{"RDK_API_CORE_URL": server.URL, "RDK_API_PEOPLE_TEST_LOGIN_TESTER": "off"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, work, map[string]string{"outputs.json": string(outputs)})
+	cmd := exec.Command("bash", filepath.Join(work, "rdk-managed", "pipeline", "deploy-tests.sh"), "dev", "--outputs", filepath.Join(work, "outputs.json"))
+	cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=", "GOFLAGS=-mod=mod", "AWS_REGION=ap-southeast-2", "AWS_ACCESS_KEY_ID=ASIAFAKE", "AWS_SECRET_ACCESS_KEY=fake", "AWS_SESSION_TOKEN=fake")
+	out, err := cmd.CombinedOutput()
+	if want := "the tests smoke passed in dev: TestCoreAddNoteRefusesNoLogin, TestCoreCountNotesAnswers, TestCoreCountNotesRefusesUnsigned, TestCoreStartupRefusesNoLogin. Skipped: TestCoreAddNoteAnswers, TestCoreStartupAnswers"; err != nil || !strings.Contains(string(out), want) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }

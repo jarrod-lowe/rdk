@@ -1,0 +1,15 @@
+kind: user-pool
+name: people
+description: Everyone who can use the notes, by invitation
+scopes:
+  api: Read and change your own notes
+  admin: Read the accounts, and close one
+clients:
+  web:
+    description: The web app
+    return_to: [https://notes.example.com/callback]
+    log_out_to: [https://notes.example.com/]
+test_logins:
+  tester:
+    description: The tests after a deployment
+    scopes: [api]

@@ -1,0 +1,4 @@
+kind: http-api
+name: core
+description: The notes
+openapi: api/openapi.yaml

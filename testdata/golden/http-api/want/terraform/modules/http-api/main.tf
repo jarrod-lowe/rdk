@@ -51,7 +51,8 @@ resource "aws_apigatewayv2_integration" "this" {
 }
 
 # What checks a login token: its signature, that this user pool issued it to one of these
-# clients, and that it has not expired. Each route asks for its scope.
+# clients, and that it has not expired. Each route asks for its scope. The logins for tests
+# are clients too: the pool has none where they are off.
 resource "aws_apigatewayv2_authorizer" "this" {
   for_each = var.pools
 
@@ -62,7 +63,7 @@ resource "aws_apigatewayv2_authorizer" "this" {
 
   jwt_configuration {
     issuer   = each.value.issuer
-    audience = values(each.value.client_ids)
+    audience = concat(values(each.value.client_ids), values(each.value.test_client_ids))
   }
 
   # AWS refuses to delete one that a route still uses. So when no call takes a login token any
@@ -71,7 +72,7 @@ resource "aws_apigatewayv2_authorizer" "this" {
     create_before_destroy = true
 
     precondition {
-      condition     = startswith(each.value.issuer, "https://") && length(each.value.client_ids) > 0 && alltrue([for id in values(each.value.client_ids) : try(length(id) > 0, false)])
+      condition     = startswith(each.value.issuer, "https://") && length(each.value.client_ids) > 0 && alltrue([for id in concat(values(each.value.client_ids), values(each.value.test_client_ids)) : try(length(id) > 0, false)])
       error_message = "A check of login tokens needs the pool that issues them and the clients that they are for. This is a fault in rdk, so please report it."
     }
   }

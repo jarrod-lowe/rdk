@@ -225,7 +225,6 @@ Resources:
               - ssm:GetParameters
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
-              - cognito-idp:ListUserPoolClientSecrets
               - cognito-idp:ListUsers*
               - identitystore:DescribeUser
               - identitystore:ListUsers
@@ -368,6 +367,7 @@ Resources:
           - Sid: ChangeOwnPools
             Effect: Allow
             Action:
+              - cognito-idp:AddUserPoolClientSecret
               - cognito-idp:CreateManagedLoginBranding
               - cognito-idp:CreateResourceServer
               - cognito-idp:CreateUserPoolClient
@@ -376,7 +376,9 @@ Resources:
               - cognito-idp:DeleteResourceServer
               - cognito-idp:DeleteUserPool
               - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:DeleteUserPoolClientSecret
               - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:ListUserPoolClientSecrets
               - cognito-idp:SetUserPoolClientSessionConfiguration
               - cognito-idp:SetUserPoolMfaConfig
               - cognito-idp:SetUserPoolSessionConfiguration
@@ -797,6 +799,17 @@ Resources:
             Effect: Allow
             Action: execute-api:Invoke
             Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+          - Sid: LogInTests
+            Effect: Allow
+            Action:
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: NeverTheState
             Effect: Deny
             Action:
@@ -807,7 +820,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "12"
+    Value: "15"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -819,13 +832,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "8ef00e2929506ef16765e15a5abb87447d4ba2e2d1d02cc6494011d19eb9d5f4"
+    Value: "9e00c5c15ee92b6ef58e16dcb8f5fa707606707ab469c14083c37961446d2a08"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "856521fee1c8816142af50d9f88a37ebf3bd86dcdf5247a8c2309a278916259e"
+    Value: "36ae7f6fdbe9e2c771d0da87b72e1705f9a2fa0c4bfd31d15f5f805b0d2400bb"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a
