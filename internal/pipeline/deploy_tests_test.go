@@ -181,6 +181,8 @@ func TestDeployTestsNeedWhatWasDeployed(t *testing.T) {
 		"two lines":          strings.Replace(addresses("smoke"), "smoke.example.com", `x\nPATH=y`, 1),
 		"another account":    strings.Replace(addresses("smoke"), account, "999999999999", 1),
 		"not JSON":           "Warning: no outputs",
+		"nothing":            "",
+		"an empty line":      "\n",
 		"not from terraform": "[]",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -191,6 +193,9 @@ func TestDeployTestsNeedWhatWasDeployed(t *testing.T) {
 			}
 			mustContain(t, "output", out, "::error::")
 			mustNotContain(t, "calls", s.log(), "go test", "assume-role")
+			if strings.TrimSpace(outputs) == "" {
+				mustContain(t, "output", out, "what Terraform gave for the tests of dev is not JSON")
+			}
 		})
 	}
 	t.Run("no directory", func(t *testing.T) {

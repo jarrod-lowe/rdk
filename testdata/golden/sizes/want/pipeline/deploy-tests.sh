@@ -109,6 +109,9 @@ state_outputs() {
 }
 [ -n "$outputs" ] || state_outputs
 
+# jq takes an empty file for no input at all, and would find nothing wrong with it.
+[ "$(jq -s length "$outputs" 2>/dev/null)" = 1 ] || stop "what Terraform gave for the tests of $name is not JSON, or not what rdk writes"
+
 # What the addresses are for: each definition has a role of this account's, and variables that
 # all have rdk's own start and a value of one line.
 checked=$(jq -r --arg account "$account" --arg names "$definitions" '
