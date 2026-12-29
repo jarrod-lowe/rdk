@@ -1,0 +1,260 @@
+// Package openapi reads a user's OpenAPI document into a small model of rdk's own: the
+// calls that an AWS HTTP API has to route, who may make each, and the schemas that their
+// values have to fit. Package apigen makes Go code from it.
+//
+// It refuses what it cannot keep. A document is a promise to the API's clients and, in
+// security, to its owner, so a part that rdk would have to skip is an error, never a
+// silence. It reads no file and no network: the caller gives it the document's bytes.
+package openapi
+
+import (
+	"errors"
+	"slices"
+	"strings"
+)
+
+// Document is an OpenAPI document that rdk can serve.
+type Document struct {
+	File    string
+	Version string // of OpenAPI, such as 3.1.0
+	Calls   []Call // by path, then by method
+	// Schemas are those of components/schemas that a call uses, by name. A Schema's Ref
+	// leads here, so that schemas can contain each other.
+	Schemas map[string]*Schema
+}
+
+// Functions are the names of the functions that the calls go to, sorted.
+func (d *Document) Functions() []string {
+	var out []string
+	for _, c := range d.Calls {
+		out = append(out, c.Function)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// AnyMethod is the method of a call that takes every method.
+const AnyMethod = "ANY"
+
+// Call is one operation: one route of the API.
+type Call struct {
+	Method      string // such as GET, or AnyMethod
+	Path        string // such as /labels/{id}
+	OperationID string
+	GoName      string // OperationID as an exported name in Go; no other call has it
+	Function    string // the function that answers it
+	Auth        Auth
+	Description string
+
+	// CatchAll is true if the path ends with a variable such as {path+}, which takes any
+	// number of segments. Such a call has no parameters, body or replies here: its code
+	// gets the request as it came.
+	CatchAll bool
+
+	Parameters []Parameter // path, then query, then header; in the document's order
+	Body       *Body       // nil if the call takes none
+	Replies    []Reply     // in the order of Status
+
+	At Place
+}
+
+// RouteKey is the name of the call's route in API Gateway, such as GET /labels/{id}.
+func (c Call) RouteKey() string { return c.Method + " " + c.Path }
+
+// Auth is the check of the caller that a call asks for. It is a struct as a check of
+// tokens, when there is one, also has scopes.
+type Auth struct {
+	Check AuthCheck
+}
+
+// AuthCheck names a way to check the caller. The empty one is none, which no call has.
+type AuthCheck string
+
+// AuthIAM is AWS's own check of a request that is signed with a role's credentials.
+const AuthIAM AuthCheck = "iam"
+
+var authChecks = []string{string(AuthIAM)}
+
+// Place is where something is in the document.
+type Place struct {
+	Line  int
+	Field string
+}
+
+// In is the part of a request that a parameter is in.
+type In string
+
+const (
+	InPath   In = "path"
+	InQuery  In = "query"
+	InHeader In = "header"
+)
+
+// Parameter is a value in the path, the query or a header.
+type Parameter struct {
+	Name        string
+	In          In
+	Required    bool
+	Description string
+	// Schema is of a text, a number, a boolean, or a list of them.
+	Schema *Schema
+	// Separate is true for a list in the query whose values each have their own name=,
+	// and false for one that has them in one value, with commas.
+	Separate bool
+	At       Place
+}
+
+// Body is what a request or a reply carries.
+type Body struct {
+	ContentType string
+	// Schema is what a JSON body has to fit. It is nil for any other content type, whose
+	// bytes are taken as they are.
+	Schema      *Schema
+	Required    bool // of a request
+	Description string
+	At          Place
+}
+
+// Reply is one kind of answer to a call.
+type Reply struct {
+	// Status is as the document has it: a code such as 200, a range such as 4XX, or default.
+	Status      string
+	Description string
+	Headers     []Header // in the document's order
+	Body        *Body    // nil if there is none
+	At          Place
+}
+
+// Header is a header of a reply.
+type Header struct {
+	Name        string
+	Required    bool
+	Description string
+	Schema      *Schema
+	At          Place
+}
+
+// maxCalls is how many routes AWS lets an HTTP API have, unless one asks for more.
+const maxCalls = 300
+
+// Parse reads a document. File is its name, for the errors, and says by .json whether it
+// is JSON. The error is always Problems, with everything that is wrong, and there is no
+// Document then.
+func Parse(raw []byte, file string) (*Document, error) {
+	root, err := readNodes(raw, file)
+	if err != nil {
+		p := Problem{Rule: RuleSyntax, File: file, Summary: err.Error()}
+		var s *syntaxError
+		if errors.As(err, &s) {
+			p.Line, p.Hint = s.line, s.hint
+		}
+		return nil, Problems{p}
+	}
+	r := &reader{file: file, root: root, schemas: map[string]*Schema{}, budget: maxSchemas}
+	doc := r.read()
+	if len(r.found) > 0 {
+		return nil, r.problems()
+	}
+	return doc, nil
+}
+
+type reader struct {
+	file string
+	root *node
+	v31  bool
+
+	found      []finding
+	structural []*node // where the specification's own schema found something
+
+	schemas map[string]*Schema
+	ids     map[string]*node // of the operationIds, by their names in Go
+	inside  []*node          // the inline $refs that are being followed
+	budget  int              // of schemas still to read
+	spent   bool             // the budget was used up, and that has been reported
+}
+
+type finding struct {
+	Problem
+	at *node
+	// shape is true for a value of the wrong type. The specification's schema mostly says
+	// the same of it, and once is enough.
+	shape bool
+}
+
+func (r *reader) report(n *node, rule Rule, summary, hint string) {
+	r.add(n, rule, summary, hint, false)
+}
+
+func (r *reader) reportShape(n *node, summary string) {
+	r.add(n, RuleStructure, summary, "see the OpenAPI Specification for what can be here", true)
+}
+
+func (r *reader) add(n *node, rule Rule, summary, hint string, shape bool) {
+	p := Problem{Rule: rule, File: r.file, Field: n.path(), Summary: summary, Hint: hint}
+	if n != nil {
+		p.Line = n.line
+	}
+	r.found = append(r.found, finding{p, n, shape})
+}
+
+func (r *reader) problems() Problems {
+	var out Problems
+	for _, f := range r.found {
+		if f.shape && slices.ContainsFunc(r.structural, func(n *node) bool { return f.at.within(n) || n.within(f.at) }) {
+			continue
+		}
+		out = append(out, f.Problem)
+	}
+	return out.Sorted()
+}
+
+func (r *reader) read() *Document {
+	if !r.root.is(mapNode) {
+		r.report(r.root, RuleStructure, "the file is not an OpenAPI document", "it starts with openapi: 3.1.0")
+		return nil
+	}
+	version := r.root.get("openapi")
+	switch {
+	case version == nil:
+		hint := "add openapi: 3.1.0"
+		if r.root.get("swagger") != nil {
+			hint = "this is Swagger 2.0: convert it to OpenAPI 3.1"
+		}
+		r.report(r.root, RuleStructure, "there is no openapi field, which says the version of OpenAPI", hint)
+		return nil
+	case version.is(stringNode) && strings.HasPrefix(version.text, "3.0."):
+	case version.is(stringNode) && strings.HasPrefix(version.text, "3.1."):
+		r.v31 = true
+	default:
+		r.report(version, RuleStructure, "rdk reads OpenAPI 3.0 and 3.1, and this document is of another version", "write openapi: 3.1.0 or 3.0.3, with all three numbers")
+		return nil
+	}
+	r.structure()
+	r.walk(r.root, objectFields)
+	doc := &Document{File: r.file, Version: version.text, Schemas: r.schemas, Calls: r.calls()}
+	r.checkRefCycles()
+	return doc
+}
+
+// place is n for the model.
+func place(n *node) Place { return Place{Line: n.line, Field: n.path()} }
+
+// text is the text of a field, or "".
+func (n *node) textOf(key string) string {
+	if v := n.get(key); v.is(stringNode) {
+		return v.text
+	}
+	return ""
+}
+
+// flag is a boolean field, which is otherwise if it is not there.
+func (r *reader) flag(n *node, key string, otherwise bool) bool {
+	v := n.get(key)
+	if v == nil {
+		return otherwise
+	}
+	if v.kind != boolNode {
+		r.reportShape(v, "this has to be true or false")
+	}
+	return v.truth
+}
