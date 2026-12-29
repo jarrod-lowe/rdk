@@ -292,6 +292,9 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 
 const callsSetting = "calls"
 
+// ValueURL is the offer's name for the API's address.
+const ValueURL = "url"
+
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
@@ -314,6 +317,21 @@ func (Kind) Edge(_, _ map[string]any) offer.Edge {
 func asked(settings map[string]any) []string {
 	calls, _ := settings[callsSetting].([]string)
 	return calls
+}
+
+// NamedCalls is the calls that a connection with these settings may make, in the document's
+// order, and the document itself, for a kind that generates code for them.
+func NamedCalls(attrs, settings map[string]any) ([]openapi.Call, *openapi.Document, error) {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return nil, nil, err
+	}
+	named := asked(settings)
+	calls := slices.DeleteFunc(slices.Clone(doc.Calls), func(c openapi.Call) bool { return !slices.Contains(named, c.OperationID) })
+	if len(calls) != len(named) {
+		return nil, nil, fmt.Errorf("http-api: the document has %d of the calls %v", len(calls), named)
+	}
+	return calls, doc, nil
 }
 
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
@@ -387,7 +405,7 @@ func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, c
 		effects = append(effects, statement("Deny", may.deny))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
-		effects = append(effects, offer.Pair("url", offer.RefTo(outputURL, ""), offer.AtMost(maxURL)))
+		effects = append(effects, offer.Pair(ValueURL, offer.RefTo(outputURL, ""), offer.AtMost(maxURL)))
 	}
 	return effects, nil
 }

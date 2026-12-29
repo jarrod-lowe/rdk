@@ -817,7 +817,8 @@ func deploySection(envs []naming.Environment) string {
 	b.WriteString("env=<environment>\n\n")
 	b.WriteString("cd \"$(git rev-parse --show-toplevel)/rdk-managed/terraform\"\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
-	b.WriteString("jq -e --arg e \"$env\" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \"$deployment\" >\"$vars\"\n")
+	b.WriteString("jq -e --arg e \"$env\" '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, " +
+		"repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' \"$deployment\" >\"$vars\"\n")
 	b.WriteString("terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \\\n")
 	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")
 	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")
@@ -962,7 +963,9 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("- `hooks/post-build`: in the build job, after they are built.\n")
 	b.WriteString("- `hooks/pre-plan`: in each environment's plan job, before terraform plans.\n")
 	b.WriteString("- `hooks/pre-apply`: in each environment's apply job, before terraform applies.\n")
-	b.WriteString("- `hooks/post-apply`: in each environment's apply job, after a successful apply.\n\n")
+	b.WriteString("- `hooks/post-apply`: in each environment's apply job, after a successful apply. For tests\n")
+	b.WriteString("  of what was deployed, use the kind `deploy-tests`: this hook has the deploy role, which\n")
+	b.WriteString("  cannot call your APIs or functions.\n\n")
 	b.WriteString("The check and build hooks run once for all environments, so they have no environment\n")
 	b.WriteString("variables and no AWS credentials. The plan and apply hooks see\n")
 	b.WriteString("`RDK_ENVIRONMENT` (the name), `RDK_ENVIRONMENT_TYPE`, `RDK_ACCOUNT` (the\n")
@@ -980,6 +983,44 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("Hooks are trusted code that runs with the deploy role's credentials: anyone who\n")
 	b.WriteString("can change a hook can do whatever that role can do. Review changes to\n")
 	b.WriteString("`hooks/` like changes to the pipeline.\n")
+	return b.String()
+}
+
+// deployTestsSection says what the pipeline does with the tests of a deployment, and what to do
+// with their files. Empty when there are none, or no environment to run them in.
+func deployTestsSection(envs []naming.Environment, tests []string) string {
+	if len(envs) == 0 || len(tests) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Tests of a deployment\n\n")
+	b.WriteString("After the pipeline has deployed an environment, it runs these tests against it, with\n")
+	b.WriteString("`go test`. If they fail in development or stage, production is not deployed. In production\n")
+	b.WriteString("they undo nothing, and the run is marked as failed:\n\n")
+	for _, name := range tests {
+		b.WriteString("- `deploy-tests/" + name + "/`, of the definition `" + name + "`\n")
+	}
+	b.WriteString("\n")
+	b.WriteString("Their files are yours. `rdk apply` writes one for each call that the definition names,\n")
+	b.WriteString("`<api>_<call>_call_test.go`, and never changes it again:\n\n")
+	b.WriteString("- **Another call** gets a file of its own, unless you have tests with the same names already.\n")
+	b.WriteString("- **A call that you no longer name** leaves its file, which then does not compile. `rdk apply`\n")
+	b.WriteString("  says which one to delete.\n")
+	b.WriteString("- **For no tests of a call**, leave only the `package` line in its file. A file that is gone\n")
+	b.WriteString("  is written again.\n\n")
+	b.WriteString("The test of a call that can change something is skipped until you say what it sends. To keep\n")
+	b.WriteString("a test out of production, ask `deploytest.EnvironmentType(t)`. The rest of the time, such as in\n")
+	b.WriteString("the code checks, they are all skipped, as there is nothing to test.\n\n")
+	b.WriteString("The tests' role can make the calls that the definition names, and no others. Only a job of\n")
+	b.WriteString("this repository, on `main`, in the GitHub environment `rdk-tests-<environment>`, can use it.\n")
+	b.WriteString("GitHub makes that environment by itself. It needs no reviewers: with some, the tests wait for\n")
+	b.WriteString("them. The job fails if an address is missing, or if a definition has no tests, or, outside\n")
+	b.WriteString("production, if all of them were skipped. **Re-run failed jobs** on GitHub runs the tests\n")
+	b.WriteString("again without another deployment, and then goes on to production.\n\n")
+	b.WriteString("To run them yourself, against what is deployed now:\n\n")
+	b.WriteString("```sh\nrdk-managed/pipeline/deploy-tests.sh <environment>\n```\n\n")
+	b.WriteString("This needs Go, `jq` and the AWS CLI, and uses your own AWS login, which must be for the\n")
+	b.WriteString("environment's account, be able to read Terraform's state, and be allowed the calls.\n")
 	return b.String()
 }
 

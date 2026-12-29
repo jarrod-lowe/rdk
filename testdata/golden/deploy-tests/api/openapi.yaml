@@ -1,0 +1,26 @@
+openapi: 3.1.0
+info: { title: Core, version: "1" }
+x-rdk-function: mail
+security: [{ aws: [] }]
+paths:
+  /startup:
+    get:
+      operationId: getStartup
+      summary: What the app needs when it starts
+      responses: { "200": { description: Done } }
+  /threads/{id}:
+    get:
+      operationId: getThread
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: "18f" }]
+      responses: { "200": { description: The thread } }
+  /threads:modify:
+    post:
+      operationId: modifyThreads
+      responses: { "204": { description: Done } }
+  /threads/{id}/secret:
+    get:
+      operationId: getSecret
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Nobody asks for this in a test } }
+components:
+  securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } }

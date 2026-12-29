@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -48,7 +49,8 @@ type tfRoot struct {
 	Resource  map[string]any `json:"resource"`
 	// Module is left out without definitions, as Terraform refuses an empty block.
 	Module map[string]moduleCall `json:"module,omitempty"`
-	// Data and Output are only there for modules of the user's (kind.UserModule).
+	// Data is only there for modules of the user's (kind.UserModule), and Output for those and
+	// for tests of a deployment (kind.DeployTester).
 	Data   map[string]any `json:"data,omitempty"`
 	Output map[string]any `json:"output,omitempty"`
 }
@@ -165,7 +167,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 	modules := map[string]moduleCall{}
 	published := map[string]any{}
 	var data map[string]any
-	outputs := map[string]any{}
+	outputs, tested := map[string]any{}, map[string]string{}
 	inPolicies := outputsInPolicies(graph)
 	for _, d := range defs {
 		r, ok, err := module(d)
@@ -249,7 +251,14 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
 		}
 		_, call.Untagged = r.(kind.UntaggedCreator)
+		if _, tests := r.(kind.DeployTester); tests {
+			tested[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
+		}
 		modules[d.Name] = call
+	}
+	if len(tested) > 0 {
+		outputs[pipeline.DeployTestsOutput] = map[string]any{"value": tested,
+			"description": "For rdk's pipeline, which runs these tests after the deployment: for each definition, the role to use and the environment variables."}
 	}
 	return tfRoot{
 		Terraform: tfSettings{
@@ -403,8 +412,10 @@ func nameExpression(resource, input string) string {
 // The patterns are RE2, where $ matches only at the end of the text.
 //
 // The settings variable is there only when a setting, or a variable of a function,
-// differs between environments.
-func variablesDoc(given settings.Table) map[string]any {
+// differs between environments. The deployment's repository is there only for tests of a
+// deployment (kind.DeployTester), whose role trusts it. The file always has it, and
+// Terraform leaves out what the type does not have.
+func variablesDoc(given settings.Table, tested bool) map[string]any {
 	variables := map[string]any{
 		"environment": map[string]any{
 			"type":        "object({name=string,type=string})",
@@ -432,6 +443,15 @@ func variablesDoc(given settings.Table) map[string]any {
 			"type":        "map(map(string))",
 			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" and \"{region}\" in a name with the deployment's account number and region.",
 		},
+	}
+	if tested {
+		deployment, _ := variables["deployment"].(map[string]any)
+		deployment["type"] = "object({account=string,region=string,repository=object({owner=string,owner_id=string,name=string,id=string})})"
+		checks, _ := deployment["validation"].([]any)
+		deployment["validation"] = append(checks, map[string]any{
+			"condition":     `${can(regex("^[A-Za-z0-9-]+$", var.deployment.repository.owner)) && can(regex("^[A-Za-z0-9._-]+$", var.deployment.repository.name)) && can(regex("^[0-9]+$", var.deployment.repository.owner_id)) && can(regex("^[0-9]+$", var.deployment.repository.id))}`,
+			"error_message": "The deployment's repository must have an owner, a name and both of GitHub's ids: pass the variables file written from the deployment's JSON (see the README).",
+		})
 	}
 	if given.Varies() {
 		description := "What the project's policies give to this environment, where it differs between environments: definition, setting, then value."

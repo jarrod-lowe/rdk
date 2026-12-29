@@ -584,6 +584,8 @@ an empty file turns one off; one that exists but is not executable fails the
 job, since a silently skipped step is worse than a loud one. An existing file at
 the path is used as the hook; rdk seeds only missing ones.
 
+**Tests of what was deployed have a kind of their own** (DD-45), and not `post-apply`, which keeps its other uses.
+
 ## DD-11 — v1 = the "compelling minimum," delivered as a sequenced set of PRs
 
 **Decision.** Resolves the scope cluster (#1, #10, #11). v1 — the first point rdk
@@ -1507,6 +1509,9 @@ characters of its own: those of buckets, models, user pools and the deletion of 
 - **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer.
 - **`RolesVersion` stays at 11.** Roles from the older template can deploy the same Terraform, so an apply goes on. The pipeline warns
   until an administrator bootstraps again.
+- **Measured in AWS (2026-12-30):** a stack that was already deployed was updated while the apply role was asked every few
+  seconds what it may do, and it was never refused. CloudFormation attached `DeployPolicy` and shortened the role in the same
+  second. The role then changed, deleted and made again what the moved statements allow, and was refused other projects' things.
 
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
@@ -2561,6 +2566,56 @@ as two queues of one function have different messages. A check that stops the pl
 - **A module of the user's that may delete any queue of the project** can do so without the tag. The bootstrap's README says so.
 - **A role with broad rights to SQS can send** without being named, such as an administrator's.
 - **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
+
+---
+
+## DD-45 — Tests of what was deployed
+
+**Decision (the user's, 2026-12-29).** `kind: deploy-tests` is tests in Go that the pipeline runs against each environment after it has
+deployed it. Production waits for those of the environments before it. The design is
+`docs/superpowers/specs/2026-12-29-deploy-tests-design.md`.
+
+**Why.** Every check before a deployment looks at code. A wrong permission, route or setting shows only in AWS, and until now the first to
+see it was a user in production. The hook `post-apply` is no place for such tests: it has the deploy role, which may not
+call an API (DD-34).
+
+- **A definition names what the tests may call, by a connection** (DD-6), as a function does. So the role gets the same policy, denials
+  included, and the graph shows it. `rdk apply` refuses any other target than an `http-api`, and a definition without a
+  connection.
+- **The code is split as a function's is** (DD-3). What sends, signs and tries again is in `rdk-managed/deploytest/`, and one method for each
+  named call in `rdk-managed/deploy-tests/<name>/`. The tests are the user's, in `deploy-tests/<name>/`, one file for each call, so a call
+  that is added gets working tests even if the user has changed all others.
+- **The tests that rdk writes ask little:** a signed request gets an answer that is no failure, and an unsigned one is refused. A 501 passes, as
+  the call may not be written yet. For a call that can change something the first is written but skipped, as only the user knows
+  what is safe to send. rdk goes by the method: `GET` and `HEAD` change nothing.
+- **A test can ask for the environment's name and type** (the user's), so that one that writes can keep out of production.
+- **The role trusts one job:** this repository by its name and ids, on `main`, in the GitHub environment `rdk-tests-<environment>`. The
+  apply role trusts `<environment>`, so neither job can use the other's role. An environment's name has at most 8 characters, so none can be
+  `rdk-tests-` and something. The token says the environment and not the branch in its subject, and GitHub makes an environment that is not
+  there for any branch, so the role asks for the branch too.
+- **The repository comes from the deployment's JSON** (DD-19), in the variables file that has the account already, and from no definition.
+- **The deploy job passes on one output of Terraform's,** the roles and the addresses, as an artifact. So the tests' job reads no state. The
+  deploy job's own permissions are the same as before.
+- **The script gets the credentials itself,** as each definition has a role of its own and they share a job. AWS can take a while to know a new role or
+  policy, so both the role and a signed request that AWS itself refuses are tried again for up to two minutes. A
+  refusal by the user's code is an answer, and is not.
+- **Nothing tested is a failure:** a missing address, no tests, or every test skipped. Only in production may all be skipped.
+- **The output of the tests cannot give GitHub commands,** as an API's answer can be in it.
+- **`RolesVersion` stays as it is.** The apply role may already make such a role, and the boundary already lets one call the project's APIs.
+- **The live test passed on 2026-12-29**, and the design has what it showed. Not tested: that GitHub's token gets the role, and a whole run of
+  the pipeline.
+
+**Not chosen.** Tests in the hook `post-apply`, for the reason above. A Lambda function that tests from inside AWS, which is one more
+thing to deploy and shows less. A rollback when tests fail: Terraform has none, and to go back is a deployment of its own.
+
+**Residual risk / still open.**
+
+- **Production is tested after it has changed.** The tests say that something is wrong, and do not prevent it.
+- **The boundary lets the role call any HTTP API of the account and region** (DD-39). Its own policy names the API and the calls.
+- **The tests are the project's own code** and run with `go test`, so merged code can use the role for all that it may do.
+- **If the repository is renamed or moved,** the tests' roles change with the next deployment, like the rest, once bootstrap has changed the deploy
+  roles.
+- Tests that sign in as a person, calls to another repository's API, and types for the answers are left for later.
 
 ---
 

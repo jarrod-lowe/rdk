@@ -68,6 +68,9 @@ const (
 	CodeOrphanedHandler    = "orphaned-handler"
 	CodeHandlersUnreadable = "handlers-unreadable"
 	CodeHandlerOutdated    = "handler-outdated"
+	CodeBadDeployTestsName = "bad-deploy-tests-name"
+	CodeOrphanedDeployTest = "orphaned-deploy-tests"
+	CodeDeployTestOutdated = "deploy-tests-outdated"
 
 	CodeFieldNotInChoices           = "field-not-in-choices"
 	CodeNotSupportedYet             = "not-supported-yet"
@@ -78,6 +81,8 @@ const (
 	CodeConnectionSelf              = "connection-self"
 	CodeConnectionTargetUnknown     = "connection-target-unknown"
 	CodeConnectionTargetNoOffer     = "connection-target-no-offer"
+	CodeConnectionTargetRefused     = "connection-target-refused"
+	CodeConnectionMissing           = "connection-missing"
 	CodeConnectionCapabilityMissing = "connection-capability-missing"
 	CodeConnectionKeyCollision      = "connection-key-collision"
 	CodeConnectionBadKey            = "connection-bad-key"
@@ -248,6 +253,7 @@ var all = []string{
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable, CodeHandlerOutdated,
+	CodeBadDeployTestsName, CodeOrphanedDeployTest, CodeDeployTestOutdated, CodeConnectionTargetRefused, CodeConnectionMissing,
 	CodeFieldNotInChoices, CodeNotSupportedYet, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
@@ -286,7 +292,7 @@ var all = []string{
 // apply. It must match the Warnings section of docs/errors.md (a test checks).
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeIgnoredByGit: true, CodeMachineFile: true,
-	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true,
+	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true, CodeOrphanedDeployTest: true, CodeDeployTestOutdated: true,
 	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,

@@ -240,7 +240,7 @@ the same thing. Also:
 
 ## In-prod testing: tests that run all the time
 
-**Why.** The tests after a deploy, which are being built as DD-45, run once, when something changed. Much breaks when nothing
+**Why.** The tests after a deployment (DD-45) run once, when something changed. Much breaks when nothing
 was deployed: a login or a certificate expires, a quota fills, or a service that the project calls changes or goes down. With
 little traffic nobody notices until a person does.
 
@@ -492,3 +492,16 @@ type from a README, and a mistake deletes another project's state.
 
 **What it touches.** A generated script, such as `remove.sh`, that looks, asks and then deletes. It could do the other steps
 of the removal too.
+
+## Tests of what was deployed: what is left
+
+**Why.** `kind: deploy-tests` (DD-45) can call an `http-api` with a role. Some things that a project wants to test need more.
+
+**What it touches.**
+
+- **A login for tests.** A call that asks for a person's token needs a test user, and a place for its secret that only the tests
+  can read.
+- **Another repository's API**, once connections can cross repositories.
+- **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
+  package, which has more than a test should import.
+- **Other targets,** such as a function without an API, or a bucket.

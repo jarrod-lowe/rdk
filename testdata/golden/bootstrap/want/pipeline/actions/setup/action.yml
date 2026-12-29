@@ -11,6 +11,9 @@ outputs:
   production:
     description: The production environments, applied last.
     value: ${{ steps.matrices.outputs.production }}
+  deploy_tests:
+    description: The definitions of tests that run after each deployment, as a JSON array of names.
+    value: ${{ steps.matrices.outputs.deploy_tests }}
   checks:
     description: The code checks that suit this repository, as a JSON array of names.
     value: ${{ steps.matrices.outputs.checks }}
