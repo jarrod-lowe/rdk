@@ -119,26 +119,36 @@ func (d *Dispatcher) read(route Route, request events.APIGatewayV2HTTPRequest) (
 	return in, nil
 }
 
-// queryOf reads the query as it was sent. API Gateway also gives it as a map, but there
-// the values of a repeated name are joined with commas, which cannot be told from a comma
-// in a value. The map is only for a request that a test made, without the other.
-func queryOf(request events.APIGatewayV2HTTPRequest) (url.Values, error) {
+// queryOf reads the query as it was sent, by name. The values are still escaped, as a
+// comma that separates the values of a list differs from one in a value only by that. API
+// Gateway also gives the query as a map, but there the values of a repeated name are joined
+// with commas, and nothing is escaped. The map is only for a request that a test made,
+// without the other.
+func queryOf(request events.APIGatewayV2HTTPRequest) (map[string][]string, error) {
+	out := map[string][]string{}
 	if request.RawQueryString == "" {
-		out := url.Values{}
 		for name, value := range request.QueryStringParameters {
-			out[name] = []string{value}
+			out[name] = []string{strings.ReplaceAll(url.QueryEscape(value), "%2C", ",")}
 		}
 		return out, nil
 	}
-	query, err := url.ParseQuery(request.RawQueryString)
-	if err != nil {
+	// It also refuses a semicolon, which some take for an &.
+	if _, err := url.ParseQuery(request.RawQueryString); err != nil {
 		return nil, &refusedError{detail: "The query is not valid: escape its values, as in a URL."}
 	}
-	return query, nil
+	for part := range strings.SplitSeq(request.RawQueryString, "&") {
+		if part == "" {
+			continue
+		}
+		name, value, _ := strings.Cut(part, "=")
+		name, _ = url.QueryUnescape(name) // ParseQuery has done the same
+		out[name] = append(out[name], value)
+	}
+	return out, nil
 }
 
 // textsOf finds the values of a parameter, as text.
-func textsOf(p Parameter, list bool, query url.Values, request events.APIGatewayV2HTTPRequest) ([]string, bool) {
+func textsOf(p Parameter, list bool, query map[string][]string, request events.APIGatewayV2HTTPRequest) ([]string, bool) {
 	switch p.In {
 	case "path":
 		value, ok := request.PathParameters[p.Name]
@@ -149,7 +159,11 @@ func textsOf(p Parameter, list bool, query url.Values, request events.APIGateway
 		if list && ok && (joined || !p.Separate) {
 			texts = strings.Split(strings.Join(texts, ","), ",")
 		}
-		return texts, ok
+		out := make([]string, len(texts))
+		for i, text := range texts {
+			out[i], _ = url.QueryUnescape(text) // queryOf has refused what cannot be
+		}
+		return out, ok
 	default:
 		// API Gateway makes the names small, and a test may not.
 		for name, value := range request.Headers {

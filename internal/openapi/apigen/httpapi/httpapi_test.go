@@ -184,7 +184,7 @@ func TestAnUnknownRouteIsNotFound(t *testing.T) {
 
 func TestParameters(t *testing.T) {
 	const text, integer, number, boolean = `{"type":"string"}`, `{"type":"integer"}`, `{"type":"number"}`, `{"type":"boolean"}`
-	const list = `{"type":"array","items":{"type":"integer"}}`
+	const list, texts = `{"type":"array","items":{"type":"integer"}}`, `{"type":"array","items":{"type":"string"}}`
 	type want struct {
 		status int
 		values string // what the method got, or what was wrong
@@ -207,9 +207,18 @@ func TestParameters(t *testing.T) {
 		"a list":           {Parameter{In: "query", Separate: true}, list, query("p=1&p=2"), want{204, `{"P":[1,2]}`}},
 		"commas":           {Parameter{In: "query", Separate: true}, list, query("p=1,2"), want{400, "must be of the type integer"}},
 		"a list in one":    {Parameter{In: "query"}, list, query("p=1,2"), want{204, `{"P":[1,2]}`}},
+		// A comma in a value is escaped, and one between two values is not (RFC 6570).
+		"a comma in one of a list": {Parameter{In: "query"}, texts, query("p=a%2Cb,c"), want{204, `{"P":["a,b","c"]}`}},
+		"a list in one, twice":     {Parameter{In: "query"}, texts, query("p=a%2cb,c&p=d+e,%2525"), want{204, `{"P":["a,b","c","d e","%25"]}`}},
+		"commas in a list":         {Parameter{In: "query", Separate: true}, texts, query("p=a%2Cb&%70=c,d"), want{204, `{"P":["a,b","c,d"]}`}},
+		"no list, with commas":     {Parameter{In: "query"}, text, query("p=a%2Cb,c"), want{204, `{"P":"a,b,c"}`}},
+		"no list, from a test": {Parameter{In: "query"}, text, func(r *events.APIGatewayV2HTTPRequest) {
+			r.QueryStringParameters = map[string]string{"p": "a,b+c%2C"}
+		}, want{204, `{"P":"a,b+c%2C"}`}},
 		"joined by AWS": {Parameter{In: "query", Separate: true}, list, func(r *events.APIGatewayV2HTTPRequest) {
 			r.QueryStringParameters = map[string]string{"p": "1,2"}
 		}, want{204, `{"P":[1,2]}`}},
+		"a semicolon":    {Parameter{In: "query"}, text, query("p=1;q=2"), want{400, "The query is not valid"}},
 		"a broken query": {Parameter{In: "query"}, list, query("p=%zz-secret"), want{400, "The query is not valid"}},
 		"no UTF-8":       {Parameter{In: "query"}, text, query("p=%ff"), want{400, "must be text in UTF-8"}},
 		"no integer":     {Parameter{In: "query"}, integer, query("p=0x1"), want{400, "must be of the type integer"}},
