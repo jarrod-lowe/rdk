@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -611,7 +612,11 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 				}
 				values = append(values, text+" in "+codeSpan(e.Name))
 			}
-			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(v.Path[1]), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
+			name := v.Path[1]
+			if len(v.Path) > 2 {
+				name = v.Name // of an item of a list
+			}
+			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(name), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
 		}
 	}
 	return b.String()
@@ -627,7 +632,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 			values, sources = append(values, "not used in "+codeSpan(e.Name)), append(sources, v.Source.Unused)
 			continue
 		}
-		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
+		values = append(values, fmt.Sprintf("%s in %s", schema.ValueText(v.Value), codeSpan(e.Name)))
 		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
 		switch {
@@ -653,7 +658,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 		return strings.Join(values, ", ")
 	}
 	if s.Same != nil {
-		values = []string{fmt.Sprintf("%v in every environment", s.Same)}
+		values = []string{schema.ValueText(s.Same) + " in every environment"}
 	}
 	return strings.Join(values, ", ") + " (" + sources[0] + ")"
 }

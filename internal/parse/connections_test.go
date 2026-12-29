@@ -391,7 +391,13 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			bad("has a PatternHint but no Pattern")
 		}
 		if f.ByType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
-			bad("ByType applies only to a map of scalars, not %q", f.Type)
+			bad("ByType applies only to a map of scalars and the settings of a list's objects, not %q", f.Type)
+		}
+		if f.EntriesIn != "" && len(f.Entry) == 0 {
+			bad("has EntriesIn and no Entry")
+		}
+		if f.Needs != "" && (f.Required || f.Default != nil || !slices.ContainsFunc(fields, func(o schema.Field) bool { return o.Name == f.Needs })) {
+			bad("needs %q, so it can be neither Required nor have a Default, and that has to be another field", f.Needs)
 		}
 		if f.RejectNumber && f.Type != schema.StringType {
 			bad("RejectNumber applies only to StringType, not %q", f.Type)
@@ -405,15 +411,36 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			out = append(out, fieldProblems(owner+": field "+f.Name, f.Fields)...)
 		}
 		switch {
-		case f.Type == schema.ListType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType)):
-			bad("is a list whose Item is missing or not a string type")
+		case f.Type == schema.ListType && (f.Item == nil || !slices.Contains([]schema.FieldType{schema.StringType, schema.IdentifierType, schema.IntType, schema.ObjectType}, f.Item.Type)):
+			bad("is a list whose Item is missing or not a string, number or object type")
+		case f.Type == schema.ListType && f.Unique && f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType:
+			bad("is Unique, which is only for a list of strings")
+		case f.Type == schema.MapType && f.Item != nil && f.Item.Type == schema.ListType:
+			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
-			bad("is a map whose Item is missing or not a string, number, bool, scalar or object type")
+			bad("is a map whose Item is missing or not a string, number, bool, scalar, list or object type")
 		case f.Type != schema.ListType && f.Type != schema.MapType && f.Item != nil:
 			bad("has an Item but type %q is neither a list nor a map", f.Type)
 		case f.Type == schema.MapType:
 			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		case f.Type == schema.ListType:
+			if f.Item.Type == schema.ObjectType {
+				// settings.readVariables finds the items by such a field, and ModuleCall gets
+				// only what is one.
+				item := *f.Item
+				item.Fields = slices.Clone(item.Fields)
+				byType := 0
+				for i := range item.Fields {
+					if item.Fields[i].ByType && item.Fields[i].Type == schema.StringType {
+						item.Fields[i].ByType = false
+						byType++
+					}
+				}
+				if byType > 0 && byType < len(item.Fields) {
+					bad("is a list of objects with some settings that are ByType and others that are not")
+				}
+				f.Item = &item
+			}
 			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		}
 		if f.Default != nil {

@@ -112,6 +112,7 @@ const (
 	CodeNameClash                   = "name-clash"
 	CodeFieldNotObject              = "field-not-object"
 	CodeFieldNotList                = "field-not-list"
+	CodeFieldNeedsAnother           = "field-needs-another"
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeStatePrefixReserved         = "state-prefix-reserved"
 	CodeReservedName                = "reserved-name"
@@ -209,6 +210,12 @@ const (
 	CodeAPIFunctionShared     = "api-function-shared"
 	CodeAPIFunctionTypes      = "api-function-types"
 	CodeAPIFunctionTimeout    = "api-function-timeout"
+
+	CodeFunctionCallersMixed = "function-callers-mixed"
+	CodeQueueFunctionUnknown = "queue-function-unknown"
+	CodeQueueFunctionTypes   = "queue-function-types"
+	CodeQueueMethodClash     = "queue-method-clash"
+	CodeQueueSender          = "queue-sender"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -240,7 +247,7 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeModelSourceUnclear, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
-	CodeFieldNotObject, CodeFieldNotList,
+	CodeFieldNotObject, CodeFieldNotList, CodeFieldNeedsAnother,
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
@@ -259,6 +266,7 @@ var all = []string{
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPIOperation, CodeAPIPath,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
+	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut,
 }
 

@@ -708,14 +708,23 @@ func TestUnknownFieldTypeIsAnInternalError(t *testing.T) {
 	}
 }
 
-// Catches a kind that declares a type-ref field no author could satisfy, or an
-// impossible range, as soon as the kind is registered.
+// A type-ref field without Choices takes only a type of the author's own.
+func TestTypeRefWithoutChoices(t *testing.T) {
+	fields := []schema.Field{fakeFields[0], {Name: "t", Type: schema.TypeRefType, Description: "d", Example: "{ type: Job }"}}
+	attrs, err := validateFake(t, fields, "t: { type: Job }\n")
+	if err != nil || attrs["t"] != (schema.TypeRef{Type: "Job"}) {
+		t.Errorf("%v, %v", attrs, err)
+	}
+	_, err = validateFake(t, fields, "t: { aws: SQSEvent }\n")
+	if d := diagOf(t, err); d.Code != diag.CodeBadTypeRef || d.Field != "t" || strings.Contains(d.Hint, "aws") {
+		t.Errorf("%+v", d)
+	}
+}
+
+// Catches a kind that declares an impossible range, as soon as the kind is registered.
 func TestRegisteredKindFieldsAreUsable(t *testing.T) {
 	for _, k := range kind.All() {
 		for _, f := range k.Schema().Fields {
-			if f.Type == schema.TypeRefType && len(f.Choices) == 0 {
-				t.Errorf("%s.%s: type-ref field has no Choices", k.Name(), f.Name)
-			}
 			if f.Type == schema.IntType && f.Min != nil && f.Max != nil && *f.Min > *f.Max {
 				t.Errorf("%s.%s: Min %d > Max %d", k.Name(), f.Name, *f.Min, *f.Max)
 			}

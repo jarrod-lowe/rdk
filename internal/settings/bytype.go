@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -13,11 +14,12 @@ import (
 )
 
 // Variable is one item of a field that a definition may give by type of environment
-// (schema.Field.ByType), which today is only one of a function's variables (DD-38). No
+// (schema.Field.ByType): one of a function's variables (DD-38), or a setting of one item of
+// a list, such as a sender of a queue. No
 // policy has a say in it. Its values are text, as that is how they reach the module: 50
 // and "50" are the same.
 type Variable struct {
-	Setting // its Path is the field and the item's key: variables, and PAGE_SIZE
+	Setting // its Path is the field and the item's key: variables and PAGE_SIZE, or senders, 0 and rule
 	file    string
 	byType  schema.ByType
 }
@@ -32,8 +34,8 @@ func (v Variable) For(typ string) Value {
 	return out
 }
 
-// Variables is every one that a definition has, sorted by name in the order of the
-// kind's fields, whether or not it is given by type.
+// Variables is every one that a definition has, sorted by name, or as in a list, in the order
+// of the kind's fields, whether or not it is given by type.
 func (t Table) Variables(resource string) []Variable { return t.variables[resource] }
 
 // VariablesVary reports whether any of them differs between environments.
@@ -57,19 +59,28 @@ func readVariables(defs []parse.Definition, envs []naming.Environment) (map[stri
 			continue
 		}
 		for _, f := range k.Schema().Fields {
-			if !f.ByType {
-				continue
-			}
-			entries, _ := d.Attrs[f.Name].(map[string]any)
-			for _, key := range slices.Sorted(maps.Keys(entries)) {
-				path := []string{f.Name, key}
-				values, byType := entries[key].(schema.ByType)
+			read := func(value any, name string, path ...string) {
+				values, byType := value.(schema.ByType)
 				if byType {
-					ds = append(ds, checkVariable(d.File, schema.SettingName(path...), values, envs)...)
+					ds = append(ds, checkVariable(d.File, name, values, envs)...)
 				} else {
-					values = schema.ByType{schema.DefaultType: entries[key]}
+					values = schema.ByType{schema.DefaultType: value}
 				}
-				out[d.Name] = append(out[d.Name], newVariable(d.File, path, values, envs))
+				out[d.Name] = append(out[d.Name], newVariable(d.File, name, path, values, envs))
+			}
+			if f.ByType {
+				entries, _ := d.Attrs[f.Name].(map[string]any)
+				for _, key := range slices.Sorted(maps.Keys(entries)) {
+					read(entries[key], schema.SettingName(f.Name, key), f.Name, key)
+				}
+			}
+			list, _ := d.Attrs[f.Name].([]map[string]any)
+			for i, item := range list {
+				for _, setting := range f.Item.Fields {
+					if value, ok := item[setting.Name]; ok && setting.ByType {
+						read(value, fmt.Sprintf("%s[%d].%s", f.Name, i, setting.Name), f.Name, strconv.Itoa(i), setting.Name)
+					}
+				}
 			}
 		}
 	}
@@ -88,8 +99,8 @@ func checkVariable(file, field string, values schema.ByType, envs []naming.Envir
 
 // newVariable is one variable in every environment. With no environment yet, it is the
 // same everywhere if only one value is given.
-func newVariable(file string, path []string, byType schema.ByType, envs []naming.Environment) Variable {
-	out := Variable{Setting: Setting{Path: path, Name: schema.SettingName(path...), In: map[string]Value{}},
+func newVariable(file, name string, path []string, byType schema.ByType, envs []naming.Environment) Variable {
+	out := Variable{Setting: Setting{Path: path, Name: name, In: map[string]Value{}},
 		file: file, byType: byType}
 	var values []any
 	for _, e := range envs {
