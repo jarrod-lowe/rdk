@@ -153,7 +153,7 @@ AWS limits how long the policies may be. At the longest names that rdk allows:
 
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
-| The apply role's inline policies | 9,542 | 8,722 | 10,240 |
+| The apply role's inline policies | 9,626 | 8,806 | 10,240 |
 | What both deploy roles may read | 4,900 | 4,721 | 6,144 |
 | The boundary of functions | 2,803 | 2,417 | 6,144 |
 

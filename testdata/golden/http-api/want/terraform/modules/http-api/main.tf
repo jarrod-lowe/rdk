@@ -76,6 +76,40 @@ resource "aws_cloudwatch_log_group" "this" {
   retention_in_days = var.log_retention_days
 }
 
+# AWS lets its delivery service write here for any API of the account, by the first statement,
+# and puts that back if it is not there. So another project's API could be set to log here, with
+# lines of its choosing. The denial leaves this API's streams, which AWS names by the API's id
+# and the stage, and the one that AWS tries when a stage is set (all measured).
+resource "aws_cloudwatch_log_resource_policy" "this" {
+  resource_arn = aws_cloudwatch_log_group.this.arn
+  policy_document = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AWSLogDeliveryWrite1"
+        Effect    = "Allow"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource  = "${aws_cloudwatch_log_group.this.arn}:log-stream:*"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = split(":", aws_cloudwatch_log_group.this.arn)[4] }
+          ArnLike      = { "aws:SourceArn" = "${join(":", slice(split(":", aws_cloudwatch_log_group.this.arn), 0, 5))}:*" }
+        }
+      },
+      {
+        Sid       = "OnlyThisApi"
+        Effect    = "Deny"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        NotResource = [
+          "${aws_cloudwatch_log_group.this.arn}:log-stream:${aws_apigatewayv2_api.this.id}_*",
+          "${aws_cloudwatch_log_group.this.arn}:log-stream:log_stream_created_by_aws_to_validate_log_delivery_subscriptions",
+        ]
+      },
+    ]
+  })
+}
+
 # It has no tags, and so another provider. AWS judges what may be done to a stage that has
 # tags by those alone, and one without by its API's.
 resource "aws_apigatewayv2_stage" "this" {
@@ -108,5 +142,5 @@ resource "aws_apigatewayv2_stage" "this" {
   }
 
   # So the API answers nothing until every call is there and may reach its function.
-  depends_on = [aws_apigatewayv2_route.this, aws_lambda_permission.this]
+  depends_on = [aws_apigatewayv2_route.this, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]
 }

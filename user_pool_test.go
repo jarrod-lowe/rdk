@@ -485,8 +485,9 @@ func TestAUserPoolThroughItsChanges(t *testing.T) {
 	}
 }
 
-// A new name for a pool, or an environment, keeps the pool and replaces its login address. The
-// pipeline's check stops that in a real plan, until the pool has no protection.
+// A new name for a pool keeps the pool and replaces its login address. The pipeline's check
+// stops that in a real plan, until the pool has no protection. A renamed environment starts with
+// an empty state, so its plan has nothing to stop, unless somebody moves the state along.
 func TestANewNameForAUserPoolStopsInThePipeline(t *testing.T) {
 	t.Parallel()
 	fake := newFakePools()
@@ -537,7 +538,7 @@ func TestANewNameForAUserPoolStopsInThePipeline(t *testing.T) {
 	if actions, said, err := check(); err != nil || !strings.Contains(actions["aws_cloudcontrolapi_resource"], "no-op no-op no-op") {
 		t.Fatalf("%v: %v\n%s", actions, err, said)
 	}
-	for _, name := range []string{"demo-dev-folk", "demo-test-people"} { // the pool's, and the environment's
+	for _, name := range []string{"demo-dev-folk", "demo-test-people"} { // the pool has a new name, or the environment has and its state was moved
 		module["name"] = name
 		actions, said, err := check()
 		if err == nil || !strings.Contains(said, "a login address") || !strings.Contains(said, "demo-dev-people") || actions["aws_cognito_user_pool_domain"] != "delete+create " {

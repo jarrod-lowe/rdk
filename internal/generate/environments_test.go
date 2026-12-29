@@ -121,6 +121,25 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 	}
 }
 
+// Terraform refuses an empty "module" block, so a project with no definition of a resource
+// has none. The rest of the root stays: the workspace is checked all the same.
+func TestRootWithoutResourcesHasNoModuleBlock(t *testing.T) {
+	for _, envs := range [][]parse.Definition{nil, {envDef("dev", "dev")}} {
+		table := naming.Table{}
+		if len(envs) > 0 {
+			table = tableFor("dev")
+		}
+		defs := append([]parse.Definition{{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()}}, envs...)
+		root := parseJSON(t, buildFiles(t, defs, table)["rdk-managed/terraform/main.tf.json"])
+		if module, ok := root["module"]; ok {
+			t.Errorf("the root has a module block: %v", module)
+		}
+		if root["terraform"] == nil || root["resource"] == nil {
+			t.Errorf("the root = %v", root)
+		}
+	}
+}
+
 // Every module that creates roles, of any kind, takes the path and the boundary
 // that the naming policy chose for the environment; no other module does.
 func TestRolesGetThePolicysPathAndBoundary(t *testing.T) {

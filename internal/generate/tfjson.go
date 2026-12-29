@@ -44,9 +44,10 @@ const untagged = "untagged"
 // keyed by definition name. Field names are fixed by Terraform's JSON syntax,
 // so the struct tags are the schema, not decoration.
 type tfRoot struct {
-	Terraform tfSettings            `json:"terraform"`
-	Resource  map[string]any        `json:"resource"`
-	Module    map[string]moduleCall `json:"module"`
+	Terraform tfSettings     `json:"terraform"`
+	Resource  map[string]any `json:"resource"`
+	// Module is left out without definitions, as Terraform refuses an empty block.
+	Module map[string]moduleCall `json:"module,omitempty"`
 	// Data and Output are only there for modules of the user's (kind.UserModule).
 	Data   map[string]any `json:"data,omitempty"`
 	Output map[string]any `json:"output,omitempty"`

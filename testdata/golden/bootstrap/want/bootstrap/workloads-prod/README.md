@@ -373,7 +373,10 @@ One roles stack for each environment:
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
     them no name to hold them to either. The stage of an API is made without tags, as AWS
-    would judge one that has them by those alone, on whichever API it is;
+    would judge one that has them by those alone, on whichever API it is. A route is made
+    only with AWS's own check of who calls (`AWS_IAM`), so none is open by accident.
+    That does not hold for an API that is made together with a route (`target`, in
+    Terraform): AWS makes that route open, and lets the role make it;
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user;
@@ -381,8 +384,9 @@ One roles stack for each environment:
     other projects, only with those tags, and only in its own path of them, listed above;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
-  - read the account's settings for where AWS sends logs, which AWS asks for when a
-    stage gets a log. It cannot change them;
+  - make, change, delete and read the account's settings for where AWS sends logs, only
+    when API Gateway asks with this role's credentials. It does that when a stage that has
+    a log is made, changed or deleted, and the role may do that only to its own APIs;
   - create IAM roles, only with those tags, with a name like a function's, in
     the environment's IAM path and with its permissions boundary:
     - `prod`: path `/rdk/acme/prod/`, boundary `acme-prod-rdk-boundary`;

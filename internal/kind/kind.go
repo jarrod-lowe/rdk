@@ -366,6 +366,13 @@ type Consumer interface {
 	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
 }
 
+// Noter is an optional capability of a Module: something about each of its resources that no
+// setting shows, for the end of what rdk explain says.
+type Noter interface {
+	Module
+	ExplainNote() string
+}
+
 // Limiter is an optional capability of a Consumer that is also a GoRequirer: its definitions
 // may have `limits:`, which narrow what one caller may do through its connections (DD-37).
 // Generate gets them in its Context.

@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -387,9 +388,15 @@ func TestAnAPI(t *testing.T) {
 	want := `                     dev      prod-eu
 requests_per_second  10       80       a default in rdk/apis.yaml
 burst                40       40       from rdk/core.yaml
-log_retention_days   30       30       rdk's own default`
+log_retention_days   30       30       rdk's own default
+
+` + (httpapi.Kind{}).ExplainNote()
 	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
 		t.Error(diff)
+	}
+	last := got.Records[len(got.Records)-1]
+	if len(got.Records) != 7 || !strings.Contains(last.Summary, "`permissions`") {
+		t.Errorf("%d records, the last with %q", len(got.Records), last.Summary)
 	}
 }
 

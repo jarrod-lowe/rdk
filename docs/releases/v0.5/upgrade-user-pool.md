@@ -2,7 +2,7 @@
 
   A new kind of file, `kind: user-pool`, makes a pool and the apps that people log in to. People log in on Cognito's own pages, with their email address and a passkey, or a password and a code from an authenticator app. Only an administrator can add someone. The security settings are always the same, and no app has a secret. For each app you say where the pages may send people, with one list, or a list for each type of environment.
 
-  Each app has to log out of the login page as soon as it has its tokens. The README says why. A passkey belongs to the login address, which has the names of the project, the environment and the pool in it.
+  Each app has to log out of the login page as soon as it has its tokens. The README says why. A passkey belongs to the login address, which has the names of the project, the environment and the pool in it. So choose all three before people add passkeys. The pipeline stops a new name for a pool that has deletion protection, and `rdk apply` refuses a new name for the project. Nothing stops a new name for an environment: the new one starts empty, with a new pool, and the old one stays in AWS with nothing to manage it.
 
   The pipeline now stops a plan that deletes a user pool with deletion protection, or its login address, as a new name for the pool does. Nothing is changed then. This also covers an `aws_cognito_user_pool` in Terraform of your own. The plan of the pull request fails as well, and its comment still shows the changes. To delete a pool on purpose, deploy `deletion_protection: false` first.
 

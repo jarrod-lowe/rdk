@@ -735,6 +735,32 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
 - **A `/` inside a variable's value does not work here,** nor `%2F`.
 - Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
 
+### Open a route on purpose
+
+No definition of an API can open a call, and the deploy role is refused a route without AWS's check of the caller. For a route that is
+meant to be open, write a Terraform module of your own, and ask for it. This is `rdk/status-route.yaml`:
+
+```yaml
+kind: terraform
+name: status-route
+description: Lets anyone ask whether the app is up
+inputs:
+  url: { ref: core.url }
+permissions:
+  - Effect: Allow
+    Action: ["apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
+    Resource: ["arn:aws:apigateway:${region}::/apis/*/routes", "arn:aws:apigateway:${region}::/apis/*/routes/*"]
+```
+
+`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`. A route
+that checks a token (`JWT`), or with a function of yours (`CUSTOM`), needs the same.
+
+- **An administrator approves it,** by running `bootstrap.sh` again. Until then the deployment is refused.
+- **It opens more than one route.** AWS cannot hold it to the route that you mean, so with it the deploy role can open any route of any
+  API of this project, in every environment. Look for that in reviews.
+- **Without it, one way is left:** AWS lets the role make a new API together with an open route (`target` in `aws_apigatewayv2_api`).
+  No definition of rdk's does that, and only a module of yours can.
+
 ### Floods, and the log
 
 An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
@@ -895,7 +921,11 @@ clients:
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
 - **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
-  every passkey is useless. So the pipeline stops a new name while the pool has deletion protection.
+  every passkey is useless.
+  - **A new name for the pool** is stopped by the pipeline while the pool has deletion protection.
+  - **A new name for the project** is refused by `rdk apply`.
+  - **A new name for an environment is not stopped.** The new environment starts empty, with a new pool that has no
+    people in it. The old environment stays in AWS with its pool, and nothing manages it.
 
 Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
 All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.

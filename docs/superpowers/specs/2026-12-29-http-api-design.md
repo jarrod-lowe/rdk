@@ -1,7 +1,7 @@
 # The HTTP API kind
 
-**Status:** approved on 29 December 2026 (DD-39). Both of its parts are built, and have not run in AWS: the live test
-below comes next. It builds on policies (`2026-12-27-policies-design.md`) and on connections
+**Status:** approved on 29 December 2026 (DD-39). Both of its parts are built, and ran in AWS in the live test
+below. It builds on policies (`2026-12-27-policies-design.md`) and on connections
 (`2026-12-21-connections-offers-design.md`).
 
 A kind that reads an OpenAPI document and sends each call in it to a function. No call can be open to everybody.
@@ -32,7 +32,7 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 | --- | --- |
 | A call with no `security`, with `[]`, or with `{}` as a choice | Anyone could make it |
 | A security scheme that rdk does not know | rdk would have to guess |
-| A variable that is not a whole segment, such as `/labels/{id}:restore` | What AWS makes of it is not documented |
+| A variable that is not a whole segment, such as `/labels/{id}:restore` | AWS refuses it too |
 | A `*` as text in a path | It is a wildcard in an IAM policy |
 | A `$ref` out of the document, or to nothing | One file says it all |
 | A schema that cannot be checked | It would look like a rule that is kept |
@@ -49,7 +49,7 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 - **One integration for each function**, and one route for each call, with `AWS_IAM`.
 - **One permission on each function**, for this API alone. It is for every call of the API, as Lambda's limit on the size of a function's
   policy is soon reached with one for each.
-- **A log group**, with a name by the naming policy.
+- **A log group**, with a name by the naming policy, and a policy that takes this API's log and no other's.
 
 The stage has no tags, so rdk's Terraform has a second provider, `aws.untagged`. Only a kind that says so gets it. A module of the
 user's does not.
@@ -116,10 +116,23 @@ denial out.
 | --- | --- | --- |
 | Both | `apigateway:GET` | `/apis/*` with this project's and environment's tags, or with neither |
 | Apply | `apigateway:POST` | `/apis`, with both tags |
-| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request |
+| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request. A route only with `AWS_IAM` |
 | Apply | `apigateway:POST`, `PUT`, `DELETE` | `/tags/*`. AWS checks each change on the API as well |
 | Apply | `logs:CreateLogDelivery`, `UpdateLogDelivery`, `DeleteLogDelivery`, `GetLogDelivery`, `ListLogDeliveries` | The account, and only when API Gateway asks |
 | The boundary | `execute-api:Invoke` | `$default` stages of any API of the account and region |
+
+### Open routes
+
+The deploy role is refused a route with any check but `AWS_IAM`, by `ForAllValues:StringEquals` on `apigateway:Request/RouteAuthorizationType`.
+The key is not there in a request about anything else, and `ForAllValues` lets that through.
+
+| Tried in AWS | Result |
+| --- | --- |
+| A new route with `NONE`, or with nothing about who checks it | Refused |
+| Opening a route that is there | Refused |
+| A route with `AWS_IAM`, another change of a route, and all that the module makes | Allowed |
+| An API that is made together with an open route ("quick create") | **Allowed.** Only Terraform of the user's own can ask for it |
+| An open route of a user's module, before and after an administrator approves its `permissions` | Refused, then allowed. Any other route can be opened then too |
 
 ### For the log
 
@@ -128,11 +141,24 @@ ARN, tag or condition key of its own for them: our log group's ARN and our tags 
 calls them with the role's credentials, so `aws:CalledVia` holds them to it, and there the role may change only stages of its own API.
 The same condition with another service's name is refused.
 
-What is left: the policy that AWS puts on a log group that takes an API's log lets every API of the account write there. In the live test
-one project's role sent its API's log, with lines of its choosing, to the group of another project's API. The other's own lines went on
-arriving, then and after the first stage was changed back or deleted. A group that takes no API's log is refused.
+### Whose lines the log takes
 
-AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) has more, which were not needed:
+AWS puts a policy on a log group that takes an API's log, and it lets every API of the account write there. In the live test one project's
+role sent its API's log, with lines of its choosing, to the group of another project's API. The other's own lines went on arriving, so it
+can add, and stop nothing. Three forms of a policy were tried on the other's group:
+
+| The group's policy | The other project's stage | This API's own log |
+| --- | --- | --- |
+| AWS's own | Its lines arrive | Arrives |
+| AWS's, but only for streams named `<api-id>_*` | AWS refuses the change of the stage | Arrives. But when its stage is changed, AWS adds its own statement again, for every stream |
+| AWS's own, and a denial for all streams but `<api-id>_*` and the one by which AWS checks a new log | AWS takes the change, and no line arrives | Arrives, also after its stage is changed or made again. AWS leaves the policy |
+
+The module has the third. It needs the API's id, so the order is the API, the group, the policy, the stage. AWS does not document how it
+names the streams: see DD-39.
+
+### What else AWS lists
+
+AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) for the log has more, which were not needed:
 
 | Action | Why not |
 | --- | --- |
@@ -142,23 +168,26 @@ AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-a
 
 ## The live test
 
-In an account for tests, with a project name of its own and two environments:
+On 29 December 2026, in an account for tests, with a project of its own, `dev` and `prod`, and the roles from the project's own template.
 
-- **The deployment**: an API is made, changed and destroyed by the pipeline's roles. Which log permissions are asked for. Whether AWS judges
-  a stage without tags by its API's. A call moves to another function, and a function is taken out, each in one apply.
-- **The roles** are refused another project's API, a stage on it, and a stage with tags.
-- **An unsigned call** is refused. A function that may make one call gets it, and is refused another, a path below it, and the other
-  environment's API.
-- **The path that IAM compares**: `%2F` in a variable, another escaped character, such as `c%6Funt` for `count`, a slash at the end, and two
-  slashes. **If it is the path as sent, and AWS decodes it for the route, an escape could get round a denial**, and the denials need
-  another form.
-- **`/threads:modify`** as a path, and `/labels/{id}:restore`, which rdk refuses until AWS is seen to take it.
-- **A burst** over the limit gets 429, and whether the limit counts the API or each call.
-- **The log** has what the table says, and no path or query. What `caller` has for a person who signs in.
-- **A request that does not fit the document** gets a 400 in the project's own format, and the method does not run. A list in a query with
-  an escaped comma, `tags=a%2Cb&tags=c`, arrives as two values, `a,b` and `c`, which needs `rawQueryString` to be as it was sent.
-- **How long a cold function takes to start**, with the checks and without, and how long a later request takes.
-- **The check**: a document that is wrong, and one that breaks a rule of vacuum's, each stop the pipeline.
+| What was asked | What AWS showed |
+| --- | --- |
+| Do the pipeline's roles make, change and destroy an API? | Yes, and each plan after it is empty. A call moved to another function, and a function was taken out, each in one apply |
+| What does a user of the API see while a call moves? | For a second or two, a 404 or a 500, as the route and the functions do not change at one moment |
+| Which permissions does the log need? | Five, see [above](#for-the-log) |
+| Does AWS judge a stage without tags by its API's? | Yes. The roles were refused each change of `prod`'s API, of another project's, of one without tags, and of `prod`'s stage |
+| Is an unsigned call refused? | Yes, with a 403. A path that is no call is a 404 |
+| Can the deploy role open a route? | Not with the condition [above](#open-routes), but for an API that is made together with a route |
+| Is a function held to its calls? | Yes: refused another call that its path matches, a path below, another method, and the other environment's API |
+| Can another way to write a path get round a denial? | No, of 30 tried. AWS decodes the path and joins double slashes before it picks the route, `%2F` included, and IAM refused each that reached a call that was denied |
+| Does AWS take `/threads:modify`? | Yes. It refuses `/labels/{id}:restore`, as rdk does |
+| What does the throttle count? | The whole API. At 5 a second, about 60 of 200 requests in 10 seconds got through, to one call or over four. The rest got a 429 |
+| Is a wrong request refused as the document says? | Yes, with a 400 in the project's own format, and the method does not run. The value is in no log |
+| Does an escaped comma stay in its value? | Yes, `tags=a%2Cb&tags=c` is two values, also when AWS's signer for Go sends it |
+| How long does a function take to start? | Without the checks 0.41 seconds, with them 0.38, and 0.44 with sixty schemas in one body (medians of ten). A later request takes 9 to 18 ms |
+| Do `limits` hold for a function behind an API? | Yes, on a bucket's folder and on a table's rows |
+
+The log has what the table says, and no path or query. `caller` has the name of the session of who signs in.
 
 ## Left for later
 

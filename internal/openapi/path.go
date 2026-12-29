@@ -23,9 +23,7 @@ var (
 )
 
 // checkVariableSegment holds the rule that a variable is a whole segment, so that
-// /labels/{id}:restore is refused. What AWS makes of such a path is not documented, and a
-// route that takes other requests than it seems to is worse than none. If a live test
-// shows that it works, this is the one place to change.
+// /labels/{id}:restore is refused, as AWS refuses it (measured).
 func checkVariableSegment(s string) (summary, hint string) {
 	if !strings.ContainsAny(s, "{}") || variable.MatchString(s) {
 		return "", ""

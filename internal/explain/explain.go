@@ -70,7 +70,14 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 			Attrs:   []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}}
 		return Explanation{says, []diag.Diagnostic{says}}, warnings, nil
 	}
-	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: t.text()}, t.records()}, warnings, nil
+	text, records := t.text(), t.records()
+	k, _ := kind.Lookup(d.Kind)
+	if n, ok := k.(kind.Noter); ok {
+		text += "\n\n" + n.ExplainNote()
+		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: n.ExplainNote(),
+			Attrs: []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}})
+	}
+	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: text}, records}, warnings, nil
 }
 
 // find is the definition of a resource, or an error that lists all there are.
