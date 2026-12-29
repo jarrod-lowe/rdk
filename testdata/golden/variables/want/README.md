@@ -131,10 +131,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-api`
   - execution role: `demo-dev-api`
   - log group: `/demo/dev/api`
+  - alarm for errors: `demo-dev-api-errors`
 - prod-eu
   - function: `demo-prod-eu-api`
   - execution role: `demo-prod-eu-api`
   - log group: `/demo/prod-eu/api`
+  - alarm for errors: `demo-prod-eu-api-errors`
 
 ### photos
 
@@ -174,10 +176,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-thumbnailer`
   - execution role: `demo-dev-thumbnailer`
   - log group: `/demo/dev/thumbnailer`
+  - alarm for errors: `demo-dev-thumbnailer-errors`
 - prod-eu
   - function: `demo-prod-eu-thumbnailer`
   - execution role: `demo-prod-eu-thumbnailer`
   - log group: `/demo/prod-eu/thumbnailer`
+  - alarm for errors: `demo-prod-eu-thumbnailer-errors`
 
 ## Variables that differ between environments
 
@@ -185,6 +189,43 @@ A definition gives each of these a value for each type of environment. Any other
 in a definition is the same everywhere.
 
 - `api`: `PAGE_SIZE` is `50` in `dev`, `200` in `prod-eu` (from `rdk/api.yaml`)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
+file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `api`: `alarm.errors` is 1 in every environment (rdk's default)
+- `thumbnailer`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 

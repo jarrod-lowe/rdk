@@ -17,7 +17,7 @@ import (
 const sizesOverride = `{
   "terraform": {"backend": {"local": {}}},
   "provider": {"aws": {"access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "max_retries": 1,
-    "endpoints": {"lambda": "ENDPOINT", "sts": "ENDPOINT"}}}
+    "endpoints": {"cloudwatch": "ENDPOINT", "lambda": "ENDPOINT", "logs": "ENDPOINT", "sts": "ENDPOINT"}}}
 }`
 
 // How a function gets its memory can change with nothing to do in AWS: from a number to
@@ -79,7 +79,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 			api := &fakeFunctions{functions: map[string]map[string]any{}}
 			server := httptest.NewServer(api)
 			defer server.Close()
-			state := lambdaState(registry, deployedFunction{"thumbnailer", "demo-" + env + "-thumbnailer", "/rdk/demo/" + env + "/", "demo-" + env + "-rdk-boundary",
+			state := lambdaState(registry, deployedFunction{"thumbnailer", "demo-" + env + "-thumbnailer", "demo-" + env + "-thumbnailer", "/rdk/demo/" + env + "/", "demo-" + env + "-rdk-boundary",
 				"/demo/" + env + "/thumbnailer", map[string]any{"rdk:project": "demo", "rdk:environment": env}})
 
 			// What the function has: its memory and all its variables.

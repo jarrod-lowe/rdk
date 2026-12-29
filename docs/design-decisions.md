@@ -2189,7 +2189,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42) and the limits in `kind: alarms` (DD-47): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2563,20 +2563,43 @@ as two queues of one function have different messages. A check that stops the pl
 - **A role with broad rights to SQS can send** without being named, such as an administrator's.
 - **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
 
-## DD-47 — Where alarms go, and who may make them
+## DD-47 — Alarms, and where they go
 
-**Decision (the user's, 2026-12-30).** Alarms go to one SNS topic for each environment, `alarm_topic` in the deployment file. The default is
-`rdk-alarms`, which `bootstrap.sh` makes in each account and region where an environment uses it. This section is about the topic, the
-deploy roles and the pipeline's check.
+**Decision (the user's, 2026-12-30).** rdk makes alarms for every queue with a function, function and API by itself, and `kind: alarms` adds others. All go
+to one SNS topic for each environment: `alarm_topic` in the deployment file, or else `rdk-alarms`, which `bootstrap.sh` makes in each account and region where an
+environment uses it. The design is `docs/superpowers/specs/2026-12-29-alarm-design.md`.
 
-- **The topic has a stack of its own**, `rdk-alarms`, as every project in the account shares it. An account that sends its alarms elsewhere
+The alarms:
+
+- **Each alarm is in the module of what it is about**, so it comes and goes with that. A later kind adds its own in the same way
+  (`kind.Alarmer`). A module of the user's gets none.
+- **An alarm cannot be left out, but its limit can be raised**, by name, with `alarm_policy` (DD-29). `policy/alarms` can stop the messages by type of
+  environment, and the alarms stay.
+- **`rdk apply` refuses an `oldest_minutes` that an ordinary message would reach.** AWS counts a message's age until its third try, so the limit is held against
+  two waits and three runs. With the defaults, a queue's function can have a timeout of 179 seconds.
+- **A queue's alarms are over after five good minutes**, as looking at the set-aside queue hides its messages for a moment.
+- **With no numbers from AWS, nothing is wrong**, but for set-aside messages. SQS gives none for a queue that nothing touches, and the messages are still
+  there, so that alarm stays as it is.
+- **An error that the code returns behind an API or a queue does not count as the function's.** The API's alarm and the queue's report it, and a message that
+  works on a later try sends nothing.
+- **An alarm of the user's own counts lines of one function's log, or takes a number from them.** Its limits are in the definition, by type of environment, which
+  widens DD-38: such a limit means something for that alarm only.
+- **An alarm sends names and numbers only**, never a line of the log.
+
+The topic:
+
+- **It has a stack of its own**, `rdk-alarms`, as every project in the account shares it. An account that sends its alarms elsewhere
   has no such stack.
 - **CloudWatch may publish to it, for alarms of the same account only**, and nothing may without TLS.
-- **The topic stays when its stack is deleted**, and so do its subscribers. `bootstrap.sh` then imports it into a new stack.
+- **It stays when its stack is deleted**, and so do its subscribers. `bootstrap.sh` then imports it into a new stack.
 - **rdk never knows who gets the alarms.** An administrator subscribes by hand, so that no address is in a repository. The commands
   confirm with `--authenticate-on-unsubscribe true`, as otherwise anyone who is forwarded an alarm can end the subscription.
-- **The pipeline checks the topic.** If rdk's own is missing, an apply stops and a plan warns, as for other parts of the bootstrap. No
+- **The pipeline checks it.** If rdk's own is missing, an apply stops and a plan warns, as for other parts of the bootstrap. No
   confirmed subscriber is a warning. A topic of the user's own that the job cannot read is a notice, as its owner decides who reads it.
+- **Each module knows only the topic that it is given**, so an alarm can name another later.
+
+The deploy roles:
+
 - **The apply role may make, change, tag and delete the alarms** whose names begin with `<project>-<environment>-`. To change or delete one
   it also needs both tags, but see below. An alarm's actions may only be SNS topics, so no alarm can stop a server or run a function.
 - **Both roles may read** those alarms, their tags, and the attributes of `rdk-alarms`. This is not in the shared policy for reading:
@@ -2585,13 +2608,20 @@ deploy roles and the pipeline's check.
   10,240 characters, `DeployPolicy` at 3,431 of 6,144, and the plan role's at 1,572. The policy for reading and the boundary are as
   they were. `roles.yaml` is at 34,340 of 51,200 bytes, without a repository's own statements.
 
-**Not chosen.** The topic in the stack `rdk-account`, which every account has, also one whose alarms go elsewhere. A topic for each project, as
-someone would have to subscribe to each. The subscriber's address in the deployment file, or as a parameter of the stack. Reading alarms on `*`:
-if AWS needs it, the live test fails and says so, but nothing would show that it was never needed.
+**Not chosen.**
+
+- All alarms in `kind: alarms`: a project would have to know which it needs. An alarm for a queue that nothing handles, as its messages are meant to wait.
+- An email address in a definition or the deployment file, or as a parameter of the stack: many have a place of their own for alarms, and the address would be in the
+  repository.
+- The topic in the stack `rdk-account`, which every account has, also one whose alarms go elsewhere. A topic for each project, as someone would have to subscribe to each.
+- Reading alarms on `*`: if AWS needs it, the live test fails and says so, but nothing would show that it was never needed.
 
 **Residual risk / still open.**
 
-- **Not yet tested in AWS.** That includes what AWS checks when Terraform looks for an alarm that is gone, and the import of the topic.
+- **Not yet tested in AWS.** The design has the list. It includes what AWS checks when Terraform looks for an alarm that is gone, and the import of the topic.
+- **An alarm that stays on sends nothing new.**
+- **rdk cannot check that the code logs the line of an alarm.** A message that is spelled differently is an alarm that never goes off.
+- **AWS allows 100 metric filters for a log group**, which rdk does not count.
 - **An alarm with a fitting name and no tags can be changed.** AWS does not show the tags of an alarm that is being made, so the role may write
   one whose tags AWS does not show. It cannot delete it.
 - **An alarm can go to any SNS topic**, also in another account, if that topic lets it. Merged Terraform decides that, and the review guards it.

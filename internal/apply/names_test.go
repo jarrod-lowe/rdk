@@ -480,7 +480,7 @@ func TestRunSizeCheckStillRunsWhenNamingSucceeds(t *testing.T) {
 }
 
 // A resource's names are listed in the order its kind declared them (function,
-// execution role, log group), not alphabetically by module input.
+// execution role, log group, alarm), not alphabetically by module input.
 func TestNameTableKeepsTheKindsOrder(t *testing.T) {
 	defs := defsOf(t, map[string]string{
 		"rdk/thumbnailer.yaml": lambdaYAML, "rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"),
@@ -493,7 +493,7 @@ func TestNameTableKeepsTheKindsOrder(t *testing.T) {
 	for _, it := range tb.Names("dev", "thumbnailer") {
 		got = append(got, it.Label)
 	}
-	if want := []string{"function", "execution role", "log group"}; !slices.Equal(got, want) {
+	if want := []string{"function", "execution role", "log group", "alarm for errors"}; !slices.Equal(got, want) {
 		t.Errorf("labels = %v, want %v", got, want)
 	}
 }
@@ -821,7 +821,7 @@ func TestANameThePermissionsDoNotCoverIsRefused(t *testing.T) {
 		return "dev-demo-" + r.Data.Resource, nil
 	}}
 	_, ds := NameTable(defs, p)
-	for _, label := range []string{"function", "execution role", "log group", "bucket"} {
+	for _, label := range []string{"function", "execution role", "log group", "alarm for errors", "bucket"} {
 		want := `"demo-dev-"`
 		if label == "log group" {
 			want = `"/demo/dev/"`
@@ -836,8 +836,8 @@ func TestANameThePermissionsDoNotCoverIsRefused(t *testing.T) {
 			t.Errorf("%s: %d diagnostics, want %d: %+v", label, n, wanted, ds)
 		}
 	}
-	if len(ds) != 5 {
-		t.Errorf("%d diagnostics, want 5: %+v", len(ds), ds)
+	if len(ds) != 6 {
+		t.Errorf("%d diagnostics, want 6: %+v", len(ds), ds)
 	}
 }
 

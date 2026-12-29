@@ -27,8 +27,10 @@
     "archive": {
       "description": "Emails that another system fetches, one day",
       "name": "${replace(replace(var.names[\"archive\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"archive\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"archive\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "source": "./modules/queue"
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"archive\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "core-table": {
       "description": "Accounts and their mail",
@@ -39,6 +41,7 @@
       "source": "./modules/dynamodb-table"
     },
     "index-mail": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Emails that wait to be indexed",
       "function_arn": "${module.worker.function_arn}",
       "function_role_name": "${module.worker.role_name}",
@@ -60,10 +63,13 @@
           "role": "${var.settings[\"index-mail\"][\"senders[2].role\"]}"
         }
       },
+      "set_aside_alarm_name": "${replace(replace(var.names[\"index-mail\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"index-mail\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "source": "./modules/queue"
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"index-mail\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "outbox": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "deletion_protection": false,
       "description": "Emails that wait to be sent",
       "function_arn": "${module.sender.function_arn}",
@@ -79,8 +85,10 @@
           3600
         ]
       },
+      "set_aside_alarm_name": "${replace(replace(var.names[\"outbox\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"outbox\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "source": "./modules/queue"
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"outbox\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "rdk_published_addresses": {
       "parameters": {
@@ -98,6 +106,7 @@
       "source": "./modules/published-addresses"
     },
     "sender": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "callers": {
         "outbox": "${module.outbox.for_function}"
       },
@@ -106,6 +115,7 @@
       },
       "description": "Sends emails, and puts the later parts of a long list back",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"sender\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"sender\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"sender\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -128,6 +138,7 @@
       "zip_path": "${path.module}/../../.rdk/build/sender.zip"
     },
     "summarise": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Emails that wait for a summary",
       "function_arn": "${module.worker.function_arn}",
       "function_role_name": "${module.worker.role_name}",
@@ -143,10 +154,13 @@
           3600
         ]
       },
+      "set_aside_alarm_name": "${replace(replace(var.names[\"summarise\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"summarise\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "source": "./modules/queue"
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"summarise\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "worker": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "callers": {
         "index-mail": "${module.index-mail.for_function}",
         "summarise": "${module.summarise.for_function}"
@@ -158,6 +172,7 @@
       },
       "description": "Indexes and summarises emails",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"worker\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

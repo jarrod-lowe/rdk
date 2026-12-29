@@ -33,12 +33,14 @@
       "source": "./modules/dynamodb-table"
     },
     "mail": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "CORE_TABLE_TABLE_ARN": "${module.core-table.arn}",
         "CORE_TABLE_TABLE_NAME": "${module.core-table.name}"
       },
       "description": "Shows people the mail of their accounts",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"mail\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"mail\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

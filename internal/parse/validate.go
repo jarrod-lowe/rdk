@@ -208,6 +208,14 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				return nil, err
 			}
 		case schema.ScalarType:
+			if byType, ok := v.(map[string]any); ok && f.ByType {
+				values, err := checkByType(file, f, byType)
+				if err != nil {
+					return nil, err
+				}
+				attrs[orig] = values
+				continue
+			}
 			s, err := parseScalar(file, f, v)
 			if err != nil {
 				return nil, err

@@ -132,12 +132,15 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - API: `demo-dev-core`
   - log group: `/demo/dev/core`
+  - alarm for errors: `demo-dev-core-errors`
 - prod
   - API: `demo-prod-core`
   - log group: `/demo/prod/core`
+  - alarm for errors: `demo-prod-core-errors`
 - stage
   - API: `demo-stage-core`
   - log group: `/demo/stage/core`
+  - alarm for errors: `demo-stage-core-errors`
 
 ### entry-points
 
@@ -157,14 +160,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-labels`
   - execution role: `demo-dev-labels`
   - log group: `/demo/dev/labels`
+  - alarm for errors: `demo-dev-labels-errors`
 - prod
   - function: `demo-prod-labels`
   - execution role: `demo-prod-labels`
   - log group: `/demo/prod/labels`
+  - alarm for errors: `demo-prod-labels-errors`
 - stage
   - function: `demo-stage-labels`
   - execution role: `demo-stage-labels`
   - log group: `/demo/stage/labels`
+  - alarm for errors: `demo-stage-labels-errors`
 
 ### mail
 
@@ -172,14 +178,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-mail`
   - execution role: `demo-dev-mail`
   - log group: `/demo/dev/mail`
+  - alarm for errors: `demo-dev-mail-errors`
 - prod
   - function: `demo-prod-mail`
   - execution role: `demo-prod-mail`
   - log group: `/demo/prod/mail`
+  - alarm for errors: `demo-prod-mail-errors`
 - stage
   - function: `demo-stage-mail`
   - execution role: `demo-stage-mail`
   - log group: `/demo/stage/mail`
+  - alarm for errors: `demo-stage-mail-errors`
 
 ### nightly
 
@@ -187,14 +196,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-nightly`
   - execution role: `demo-dev-nightly`
   - log group: `/demo/dev/nightly`
+  - alarm for errors: `demo-dev-nightly-errors`
 - prod
   - function: `demo-prod-nightly`
   - execution role: `demo-prod-nightly`
   - log group: `/demo/prod/nightly`
+  - alarm for errors: `demo-prod-nightly-errors`
 - stage
   - function: `demo-stage-nightly`
   - execution role: `demo-stage-nightly`
   - log group: `/demo/stage/nightly`
+  - alarm for errors: `demo-stage-nightly-errors`
 
 ### rdk
 
@@ -240,6 +252,45 @@ value in a definition comes before a default.
 
 - `core`: `requests_per_second` is 20 in `dev`, 100 in `prod`, 20 in `stage` (a default, from `rdk/apis.yaml`)
 - `core`: `log_retention_days` is 7 in `dev`, 90 in `prod`, 7 in `stage` (a default, from `rdk/apis.yaml`)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
+file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `core`: `alarm.errors` is 1 in every environment (rdk's default)
+- `labels`: `alarm.errors` is 1 in every environment (rdk's default)
+- `mail`: `alarm.errors` is 1 in every environment (rdk's default)
+- `nightly`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 

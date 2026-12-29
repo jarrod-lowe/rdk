@@ -1,0 +1,79 @@
+package generate
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/settings"
+)
+
+// alarmsText is what the README says of alarms, whatever the project has. %[1]s is rdk's topic.
+const alarmsText = `
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (` + "`alarm.set_aside`" + ` is how many), and one
+  for a message that waits too long (` + "`alarm.oldest_minutes`" + `).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (` + "`alarm.errors`" + ` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (` + "`alarm.errors`" + ` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the ` + "`alarm_topic`" + ` of the environment in the deployment's JSON. If the deployment
+file names none, that is ` + "`%[1]s`" + `, which ` + "`bootstrap.sh`" + ` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+` + "```sh" + `
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+` + "```" + `
+
+AWS sends a link to that address. Do not follow it. Copy the text after ` + "`Token=`" + ` in it, up to the next
+` + "`&`" + `, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+` + "```sh" + `
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+` + "```" + `
+
+`
+
+// alarmsSection says which alarms there are, when they go off, and how to get what they send. It
+// is empty for a project that has none.
+func alarmsSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
+	if len(envs) == 0 {
+		return ""
+	}
+	defs = slices.Clone(defs)
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var limits, send string
+	for _, d := range defs {
+		if k, _ := kind.Lookup(d.Kind); !kind.AlarmsOf(k, d.Attrs) {
+			continue
+		}
+		for _, s := range given.All(d.Name) {
+			switch {
+			case s.Path[0] != kind.InputAlarm:
+			case s.Path[1] == kind.AlarmSend: // one answer for the whole project
+				send = fmt.Sprintf("Whether alarms send messages: %s.\n", policyText(s, envs))
+			default:
+				limits += fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs))
+			}
+		}
+	}
+	if send == "" {
+		return ""
+	}
+	out := fmt.Sprintf(alarmsText, naming.AlarmTopic) + send
+	if limits != "" {
+		out += "\nWhen each goes off:\n\n" + limits
+	}
+	return out
+}

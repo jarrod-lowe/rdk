@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -205,10 +206,17 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - function: ` + "`demo-dev-thumbnailer`" + `
   - execution role: ` + "`demo-dev-thumbnailer`" + `
   - log group: ` + "`/demo/dev/thumbnailer`" + `
+  - alarm for errors: ` + "`demo-dev-thumbnailer-errors`" + `
 - stage
   - function: ` + "`demo-stage-thumbnailer`" + `
   - execution role: ` + "`demo-stage-thumbnailer`" + `
   - log group: ` + "`/demo/stage/thumbnailer`" + `
+  - alarm for errors: ` + "`demo-stage-thumbnailer-errors`" + `
+` + fmt.Sprintf(alarmsText, "rdk-alarms") + `Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- ` + "`thumbnailer`: `alarm.errors`" + ` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 

@@ -421,7 +421,7 @@ what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **Delay (R24), pausing (R25), alarms (R15), and events from the table (R20).**
+- **Delay (R24), pausing (R25), and events from the table (R20).**
 - **A function that serves a queue and something else**, such as a schedule (R23).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
@@ -435,6 +435,18 @@ For a queue in custom Terraform, or a change to the kind:
 - **The provider** retries a mapping for ten minutes when the role may not read yet (read in its source, not measured).
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
+
+## Alarms: what is left
+
+Alarms (DD-47) are for queues, functions and APIs, and for what functions log. Not done:
+
+- **A second Region, for a CDN.** A kind for one will need alarms in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
+  its own Region. So an environment would need a second topic, in that Region. It can be a field beside `alarm_topic`, and each module knows only the topic that it is given.
+- **Different places** for urgent and other alarms. An alarm could name where it goes.
+- **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
+- **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
+- **A dashboard (R26).**
+- **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
 
 ## The check job's module check: what is left
 

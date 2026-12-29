@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -134,21 +135,36 @@ func TestTheWaitsEndInTime(t *testing.T) {
 }
 
 func TestNameNeeds(t *testing.T) {
-	for want, attrs := range map[string]map[string]any{
-		"set-aside queue": handled(nil),
-		"set-aside queue (only made once there is a function)": {"name": "a"},
+	for later, attrs := range map[string]map[string]any{
+		"":                                      handled(nil),
+		" (only made once there is a function)": {"name": "a"},
 	} {
 		got, err := New().NameNeeds(attrs, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
-		if err != nil || len(got) != 2 {
-			t.Fatalf("%+v, %v", got, err)
+		if err != nil {
+			t.Fatal(err)
 		}
-		for i, n := range got {
-			if n.Input != New().NameInputs()[i] || n.Namespace != "aws/sqs-queue/123456789012/ap-southeast-2" || n.Shape.Global || n.Shape.MaxLength != 80 || n.Shape.Valid() != nil {
-				t.Errorf("%+v", n)
-			}
+		queues := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 80}
+		alarms := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 255}
+		const queue, alarm = "aws/sqs-queue/123456789012/ap-southeast-2", "aws/cloudwatch-alarm/123456789012/ap-southeast-2"
+		want := []naming.Need{
+			{Input: "name", Label: "queue", Namespace: queue, Shape: queues},
+			{Input: "set_aside_name", Label: "set-aside queue" + later, Namespace: queue, Shape: queues, Qualifier: "set-aside"},
+			{Input: "set_aside_alarm_name", Label: "alarm for set-aside messages" + later, Namespace: alarm, Shape: alarms, Qualifier: "set-aside"},
+			{Input: "waiting_alarm_name", Label: "alarm for messages that wait" + later, Namespace: alarm, Shape: alarms, Qualifier: "waiting"},
 		}
-		if got[0].Label != "queue" || got[0].Qualifier != "" || got[1].Label != want || got[1].Qualifier != "set-aside" {
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%+v", got)
+		}
+		var inputs []string
+		for _, n := range got {
+			inputs = append(inputs, n.Input)
+		}
+		slices.Sort(inputs)
+		if !slices.Equal(inputs, New().NameInputs()) {
+			t.Errorf("%v and %v", inputs, New().NameInputs())
+		}
+		if New().MakesAlarms(attrs) != (later == "") {
+			t.Errorf("%v: the wrong answer to whether it has alarms", attrs)
 		}
 	}
 }

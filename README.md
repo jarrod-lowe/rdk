@@ -1012,6 +1012,106 @@ model's ID.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 
+## Know when something goes wrong
+
+rdk makes alarms for every function, API and queue by itself, in every environment. Each one goes to one SNS topic, and the text
+of each has names and numbers only.
+
+| What | Goes off when |
+| --- | --- |
+| A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
+| An API | It gives one answer in the 500s in 5 minutes |
+| A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+
+- **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
+  sends nothing new, until that queue is empty again. A new alarm also sends one that says OK, which can take longer for the one
+  about set-aside messages.
+- **An error that your code returns behind an API or a queue is no error of the function to AWS,** as rdk's code catches it. The API's alarm
+  is about that, or the queue's. A message that fails and works on a later try sends nothing, but a crash does.
+- **An alarm cannot be left out,** but its limit can be raised.
+
+### Get the alarms
+
+They go to `rdk-alarms`, a topic that `bootstrap.sh` makes. All rdk projects in the same account and Region share it, so subscribe
+once. `rdk-managed/bootstrap/<account name>/README.md` says how, under "Who gets the alarms": by email, or in another way. Use its commands and not
+the link in AWS's email, and nobody who is sent an alarm can end your subscription. Until someone subscribes, the pipeline warns.
+
+If you have a topic already, such as one for the people on call, name it in the deployment file, for each environment that
+is to use it: `alarm_topic: arn:aws:sns:ap-southeast-2:111111111111:on-call`.
+
+- It has to be in the environment's Region. It can be in another account.
+- Its own policy has to let CloudWatch in the environment's account publish to it.
+- If it is encrypted, it needs a key of your own that CloudWatch may use. AWS's default key for SNS does not work with alarms.
+
+### Change when they go off
+
+The limits are in a policy, under a name that you choose, as in `rdk/slow-queues.yaml`:
+
+```yaml
+kind: policy/queue
+name: slow-queues
+description: Work that is in no hurry
+alarms:
+  relaxed:
+    set_aside: { default: 1 }
+    oldest_minutes: { default: 60, prod: 30 }
+```
+
+A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda` or a `policy/http-api` the limit is `errors`, how many in 5
+minutes. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
+
+`oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
+default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
+`oldest_minutes`.
+
+To make the alarms of some environments silent, use `rdk/quiet.yaml`. They still show in AWS:
+
+```yaml
+kind: policy/alarms
+name: quiet
+description: Development sends no alarms
+send: { default: true, dev: false }
+```
+
+### Alarms of your own
+
+An alarm of your own watches what a function logs. `rdk/spending.yaml` has two:
+
+```yaml
+kind: alarms
+name: spending
+description: Says when the AI costs more than planned
+logs:
+  ai-month:
+    description: AI spending so far this month, in US$
+    function: indexer
+    message: monthly AI spending
+    field: cost_usd
+    highest_over: { default: 5, prod: 20 }
+    within: day
+  ai-refused:
+    description: The AI refused many requests
+    function: indexer
+    message: model refused
+    count_over: 50
+    within: hour
+```
+
+The first watches a line that the code logs as `slog.InfoContext(ctx, "monthly AI spending", "cost_usd", total)`. Each alarm has one
+of these:
+
+- **`count_over`**: more such lines than this.
+- **`total_over`**: the numbers in the `field` add up to more than this.
+- **`highest_over`**: the highest number in the `field` is more than this.
+
+`within` is `hour` or `day`: always the last 60 minutes or 24 hours, not a calendar day. AWS cannot look back a month. For that, let
+the code keep the total and log it, as above.
+
+`message` is the whole message of the line. **rdk cannot check that your code logs it.** So have the function log the line once, and look
+for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
+
+In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number.
+
 ## Let another project find an address
 
 Projects in one AWS account can tell each other where their entry points are. Nobody has to copy a URL, or an ARN

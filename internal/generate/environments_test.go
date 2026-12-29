@@ -64,6 +64,7 @@ func tableFor(envs ...string) naming.Table {
 		t.Set(e, "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-" + e + "-thumbnailer", Order: 0})
 		t.Set(e, "thumbnailer", naming.Item{Input: "role_name", Label: "execution role", Name: "demo-" + e + "-thumbnailer", Order: 1})
 		t.Set(e, "thumbnailer", naming.Item{Input: "log_group_name", Label: "log group", Name: "/demo/" + e + "/thumbnailer", Order: 2})
+		t.Set(e, "thumbnailer", naming.Item{Input: "errors_alarm_name", Label: "alarm for errors", Name: "demo-" + e + "-thumbnailer-errors", Order: 3})
 	}
 	return t
 }
@@ -444,6 +445,7 @@ func TestBuildRefusesAMissingName(t *testing.T) {
 	rdkNames(&table, "dev")
 	table.Set("dev", "photos", naming.Item{Input: "name", Label: "bucket", Name: "demo-dev-photos-{account}-{region}-an"})
 	table.Set("dev", "thumbnailer", naming.Item{Input: "name", Label: "function", Name: "demo-dev-thumbnailer"})
+	table.Set("dev", "thumbnailer", naming.Item{Input: "errors_alarm_name", Label: "alarm for errors", Name: "demo-dev-thumbnailer-errors"})
 	// role_name and log_group_name are missing; the first in input order is reported
 	_, err := Build(defs, nil, resolved(t, defs), table, Context{ModulePath: "example.com/m"})
 	if err == nil || !strings.Contains(err.Error(), "internal error") || !strings.Contains(err.Error(), `"log_group_name"`) ||

@@ -177,6 +177,7 @@ const (
 	CodeReferenceSelf            = "reference-self"
 	CodeReferenceResourceUnknown = "reference-resource-unknown"
 	CodeReferenceOutputUnknown   = "reference-output-unknown"
+	CodeReferenceKind            = "reference-kind"
 	CodeModuleDirUnusable        = "module-dir-unusable"
 	CodeModuleDirMissing         = "module-dir-missing"
 	CodeModuleOutputMissing      = "module-output-missing"
@@ -228,6 +229,9 @@ const (
 	CodeQueueFunctionTypes   = "queue-function-types"
 	CodeQueueMethodClash     = "queue-method-clash"
 	CodeQueueSender          = "queue-sender"
+
+	CodeAlarmTooSoon = "alarm-too-soon"
+	CodeAlarmLimit   = "alarm-limit"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -271,7 +275,7 @@ var all = []string{
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown, CodeDeploymentAlarmTopicRegion,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
-	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
+	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown, CodeReferenceKind,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
 	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
 	CodeAccessEmpty,
@@ -280,6 +284,7 @@ var all = []string{
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPIOperation, CodeAPIPath,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
+	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
 
