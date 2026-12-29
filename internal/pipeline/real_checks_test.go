@@ -1,13 +1,20 @@
 package pipeline
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/goccy/go-yaml"
 )
 
 // Each standard check, with the real tools: something bad fails, and something good
@@ -374,31 +381,227 @@ func TestRealToolInstalledTwiceAtOnce(t *testing.T) {
 	}
 }
 
-// rdk's own rules take what rdk adds to OpenAPI, and still find mistakes.
+// The check takes what rdk adds to OpenAPI, stops at a mistake, and shows how to accept one. What
+// each rule finds is in TestEveryOpenAPIRuleFindsItsMistake.
 func TestRealOpenAPI(t *testing.T) {
 	t.Parallel()
 	needTools(t, "vacuum")
 	good := openAPIDocument(t)
 	s := realRepo(t, nil)
 	const file = "api/openapi.yaml"
-	s.commit(map[string]string{file: good, "rdk-managed/pipeline/checks.json": `{"checks": ["openapi"], "openapi": ["api/openapi.yaml"]}`})
-	s.wants("openapi", true, "using rdk's settings", "1 OpenAPI documents are correct")
-	for rule, change := range map[string][2]string{
-		"required-fields-defined":         {"required: [ids]", "required: [idz]"},
-		"oas3-valid-schema-example":       {"example: a", "example: 3"},
-		"oas3-schema":                     {"operationId: getThread", "operationIdx: getThread"},
-		"oas3-operation-security-defined": {"security: [{ aws: [] }]", "security: [{ gcp: [] }]"},
-	} {
-		if !strings.Contains(good, change[0]) {
-			t.Fatalf("the document has no %q", change[0])
-		}
-		s.commit(map[string]string{file: strings.Replace(good, change[0], change[1], 1)})
-		s.wants("openapi", false, rule, "openapi.yaml:", "x-lint-ignore")
+	change := func(from, to string) map[string]string {
+		return map[string]string{file: replaceOnce(t, good, from, to)}
 	}
-	s.commit(map[string]string{file: strings.Replace(good, "required: [ids]", "x-lint-ignore: required-fields-defined\n      required: [idz]", 1)})
+	s.commit(map[string]string{file: good, "rdk-managed/pipeline/checks.json": `{"checks": ["openapi"], "openapi": ["api/openapi.yaml"]}`})
+	s.wants("openapi", true, "using rdk's settings", "\n1 OpenAPI documents are correct\n")
+
+	s.commit(change("required: [ids]", "required: [idz]"))
+	s.wants("openapi", false, "required-fields-defined", "openapi.yaml:", "x-lint-ignore")
+	s.commit(change("required: [ids]", "x-lint-ignore: required-fields-defined\n      required: [idz]"))
 	s.wants("openapi", true)
-	s.commit(map[string]string{file: strings.Replace(good, "required: [ids]", "required: [idz]", 1), ".vacuum.yaml": "extends: [[vacuum:oas, off]]\nrules: { oas3-schema: error }\n"})
+	// One of rdk's own rules, and one that looks at what a $ref leads to.
+	s.commit(change("size: { type: integer }\n        labels: { type: array, items: { type: string } }", "size: { type: integer }\n        labels: { type: array, x-lint-ignore: rdk-array-items }"))
+	s.wants("openapi", true)
+	s.commit(change("maxItems: 5, items", "x-lint-ignore: owasp-array-limit, items"))
+	s.wants("openapi", true)
+
+	// A warning passes, and is not lost when all the checks run and only the last line is shown.
+	s.commit(change("    Word: {", "    Lost: { type: string }\n    Lost2: { type: string }\n    Word: {"))
+	const says = "1 OpenAPI documents are correct, with 2 warnings: to see them, run code-checks.sh openapi"
+	s.wants("openapi", true, "oas3-unused-component", says)
+	if code, out := s.run("code-checks.sh"); code != 0 || !strings.Contains(out, "passed  openapi: "+says) {
+		t.Errorf("all the checks: exit %d:\n%s", code, out)
+	}
+
+	bad := change("required: [ids]", "required: [idz]")
+	bad[".vacuum.yaml"] = "extends: [[vacuum:oas, off]]\nrules: { oas3-schema: error }\n"
+	s.commit(bad)
 	s.wants("openapi", true, "own settings, .vacuum.yaml")
+}
+
+// openAPIMistake is one mistake: from, which is in the good document, becomes to.
+type openAPIMistake struct {
+	from, to string
+	v30      bool // in the document as OpenAPI 3.0 has it
+}
+
+// openAPIMistakes has a mistake for each rule in config/vacuum.yml, by the rule's name.
+var openAPIMistakes = map[string]openAPIMistake{
+	"allof-conflicts":                    {from: "    Word: {", to: "    Both: { allOf: [{ type: object, properties: { a: { type: string } } }, { type: object, properties: { a: { type: integer } } }] }\n    Word: {"},
+	"duplicated-entry-in-enum":           {from: "enum: [red, blue]", to: "enum: [red, red]"},
+	"info-license-spdx":                  {from: `version: "1" }`, to: `version: "1", license: { name: X, identifier: MIT, url: "https://example.com" } }`},
+	"no-eval-in-markdown":                {from: "summary: Make a thread", to: "summary: Make a thread\n      description: eval(1)"},
+	"no-request-body":                    {from: "operationId: listThreads", to: `operationId: listThreads` + "\n" + `      requestBody: { $ref: "#/components/requestBodies/Change" }`},
+	"no-script-tags-in-markdown":         {from: "summary: Make a thread", to: "summary: Make a thread\n      description: <script>x</script>"},
+	"nullable-enum-contains-null":        {from: "type: { type: string, enum", to: "type: { type: string, nullable: true, enum", v30: true},
+	"oas-missing-type":                   {from: "subject: { type: string }", to: "subject: { description: What it is about }"},
+	"oas-schema-check":                   {from: "minimum: 1, maximum: 5", to: "minimum: 5, maximum: 1"},
+	"oas3-document-relationships":        {from: "description: Done }", to: "description: Done, links: { next: { operationId: nobody } } }"},
+	"oas3-example-external-check":        {from: "description: How many,", to: `description: How many, examples: { a: { value: 1, externalValue: "https://example.com/a" } },`},
+	"oas3-operation-security-defined":    {from: "security: [{ aws: [] }]", to: "security: [{ gcp: [] }]"},
+	"oas3-parameter-description":         {from: "description: How many, ", to: ""},
+	"oas3-schema":                        {from: "operationId: getThread", to: "operationIdx: getThread"},
+	"oas3-server-variable-default":       {from: "paths:\n", to: `servers: [{ url: "https://{h}.example.com", variables: { h: { default: c, enum: [a, b] } } }]` + "\npaths:\n", v30: true},
+	"oas3-unused-component":              {from: "    Word: {", to: "    Lost: { type: string }\n    Word: {"},
+	"oas3-valid-schema-example":          {from: "example: a", to: "example: 3"},
+	"operation-description":              {from: "      summary: One thread\n", to: ""},
+	"operation-operationId":              {from: "      operationId: getThread\n", to: ""},
+	"operation-operationId-unique":       {from: "operationId: getThread", to: "operationId: makeThread"},
+	"operation-operationId-valid-in-url": {from: "operationId: getThread", to: "operationId: get thread"},
+	"operation-parameters":               {from: "{ name: score,", to: "{ name: size,"},
+	"operation-success-response":         {from: "        \"204\": { description: Done }\n", to: ""},
+	"operation-tag-defined":              {from: "tags: [threads]", to: "tags: [thread]"},
+	"owasp-array-limit":                  {from: "maxItems: 5, ", to: ""},
+	"owasp-string-limit":                 {from: ", maxLength: 20 }, example", to: " }, example"},
+	"path-declarations-must-exist":       {from: "  /v1/{path+}:", to: "  /v1/{}/x:"},
+	"path-item-refs":                     {from: "  /v1/{path+}:", to: `  /v1/other: { get: { $ref: "#/paths/~1v1~1threads/get" } }` + "\n  /v1/{path+}:"},
+	"path-keys-no-trailing-slash":        {from: "  /v1/threads:\n", to: "  /v1/threads/:\n"},
+	"path-not-include-query":             {from: "  /v1/threads:\n", to: "  /v1/threads?a=b:\n"},
+	"rdk-array-items":                    {from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array }"},
+	"rdk-error-reply":                    {from: "        4XX: { $ref: \"#/components/responses/Problem\" }\n", to: ""},
+	"rdk-reply-content":                  {from: `description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: The thread }"},
+	"rdk-request-integer-limit":          {from: ", minimum: 1, maximum: 9", to: ""},
+	"required-fields-defined":            {from: "required: [ids]", to: "required: [idz]"},
+	"typed-enum":                         {from: "enum: [red, blue]", to: "enum: [red, 3]"},
+}
+
+// moreOpenAPIMistakes are other ways to make some of them: each place where a request can have no
+// limit, and each form of a reply.
+var moreOpenAPIMistakes = []struct {
+	rule string
+	openAPIMistake
+}{
+	{"owasp-string-limit", openAPIMistake{from: ", maxLength: 10 }", to: " }"}},                                                                        // a path's own parameter
+	{"owasp-string-limit", openAPIMistake{from: "items: { type: string, maxLength: 20 }", to: "items: { type: string }"}},                              // in a list of a body
+	{"owasp-string-limit", openAPIMistake{from: "additionalProperties: { type: string, maxLength: 4 }", to: "additionalProperties: { type: string }"}}, // in a map of a body
+	{"owasp-string-limit", openAPIMistake{from: ", maxLength: 9 }", to: " }"}},                                                                         // one that may be null
+	{"owasp-array-limit", openAPIMistake{from: "maxItems: 3, ", to: ""}},
+	{"owasp-array-limit", openAPIMistake{from: "schema: { type: integer, enum: [1, 2] }", to: "schema: { type: array, items: { type: boolean } }"}}, // a parameter
+	{"rdk-request-integer-limit", openAPIMistake{from: "schema: { type: string, maxLength: 10 }", to: "schema: { type: integer }"}},                 // a path's own parameter
+	{"rdk-request-integer-limit", openAPIMistake{from: ", minimum: 1, maximum: 5", to: ""}},                                                         // in a body, may be null
+	{"rdk-request-integer-limit", openAPIMistake{from: ", maximum: 5", to: ""}},
+	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMaximum: 5"}},
+	{"rdk-request-integer-limit", openAPIMistake{from: "additionalProperties: { type: string, maxLength: 4 }", to: "additionalProperties: { type: integer }"}},
+	{"rdk-reply-content", openAPIMistake{from: `description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: Made }"}},
+	{"rdk-reply-content", openAPIMistake{from: `description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }`, to: "description: The threads }"}}, // by a $ref
+	{"oas-missing-type", openAPIMistake{from: `description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: The thread, content: { application/json: { schema: {} } } }"}},
+	{"rdk-array-items", openAPIMistake{from: `maxItems: 3, items: { $ref: "#/components/schemas/Word" }`, to: "maxItems: 3"}},
+	{"rdk-error-reply", openAPIMistake{from: "        \"204\": { description: Done }\n        \"404\": { description: There is no such thread }\n", to: "        \"204\": { description: Done }\n        5XX: { description: A fault }\n"}},
+	{"operation-description", openAPIMistake{from: "      description: What to change\n", to: ""}}, // a request's body
+}
+
+// goodOpenAPI are changes that the rules have nothing to say about.
+var goodOpenAPI = []openAPIMistake{
+	{},
+	{v30: true},
+	{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: 0, exclusiveMaximum: 6"},
+	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, prefixItems: [{ type: string }] }"},
+	{from: `"404": { description: There is no such thread }` + "\n  /v1/threads/{id}:", to: "default: { description: A fault }\n  /v1/threads/{id}:"},
+	{from: "schema: { type: string, maxLength: 20 }, example", to: "schema: { type: string, format: uuid, maxLength: 36 }, x-was"},
+}
+
+// A rule that finds nothing looks like one that found nothing wrong. So each rule in rdk's settings
+// has a document that breaks it here, and the real vacuum has to name that rule, with its severity.
+// It gets all the documents at once, as starting it takes longer than reading one.
+func TestEveryOpenAPIRuleFindsItsMistake(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("static/scripts/config/vacuum.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct{ Rules map[string]any }
+	if err := yaml.Unmarshal(b, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for rule := range openAPIMistakes {
+		if settings.Rules[rule] == nil {
+			t.Errorf("there is a mistake for the rule %s, and config/vacuum.yml has no such rule", rule)
+		}
+	}
+	good := openAPIDocument(t)
+	files := map[string]string{}
+	wants := map[string][2]string{} // by file, the mark of the severity and the rule
+	add := func(name string, m openAPIMistake, mark, rule string) {
+		document := good
+		if m.v30 {
+			document = asOpenAPI30(t, good)
+		}
+		if m.from != "" {
+			document = replaceOnce(t, document, m.from, m.to)
+		}
+		files["api/"+name+".yaml"] = document
+		wants["api/"+name+".yaml"] = [2]string{mark, rule}
+	}
+	marks := map[string]string{}
+	for rule, setting := range settings.Rules {
+		m, ok := openAPIMistakes[rule]
+		if !ok {
+			t.Errorf("no document breaks the rule %s: add one to openAPIMistakes, or leave out the rule if none can", rule)
+			continue
+		}
+		if own, ok := setting.(map[string]any); ok {
+			setting = own["severity"]
+		}
+		marks[rule] = map[any]string{"error": "✗", "warn": "▲"}[setting]
+		if marks[rule] == "" {
+			t.Errorf("the rule %s has the severity %v, which is neither error nor warn", rule, setting)
+		}
+		add("rule-"+rule, m, marks[rule], rule)
+	}
+	for i, m := range moreOpenAPIMistakes {
+		add(fmt.Sprintf("more-%02d", i), m.openAPIMistake, marks[m.rule], m.rule)
+	}
+	for i, m := range goodOpenAPI {
+		add(fmt.Sprintf("good-%02d", i), m, "", "")
+	}
+	needTools(t, "vacuum")
+	s := realRepo(t, nil)
+	list, err := json.Marshal(map[string]any{"checks": []string{"openapi"}, "openapi": slices.Sorted(maps.Keys(files))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["rdk-managed/pipeline/checks.json"] = string(list)
+	s.commit(files)
+	_, out := s.run("code-checks.sh", "openapi")
+	got := map[string][][2]string{}
+	for _, m := range regexp.MustCompile(`(?m)^(\S+\.yaml):\d+:\d+ +(\S+) .*\n.*\nrule: (\S+)`).FindAllStringSubmatch(out, -1) {
+		got[m[1]] = append(got[m[1]], [2]string{m[2], m[3]})
+	}
+	for file, want := range wants {
+		switch {
+		case want[1] == "" && len(got[file]) > 0:
+			t.Errorf("%s has no mistake, and vacuum found %v", file, got[file])
+		case want[1] != "" && !slices.Contains(got[file], want):
+			t.Errorf("%s: vacuum found %v, want %v", file, got[file], want)
+		}
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// asOpenAPI30 is the good document as OpenAPI 3.0 has it.
+func asOpenAPI30(t *testing.T, document string) string {
+	t.Helper()
+	for _, change := range [][2]string{
+		{"openapi: 3.1.0", "openapi: 3.0.3"},
+		{`type: [string, "null"]`, "type: string, nullable: true"},
+		{`type: [integer, "null"]`, "type: integer, nullable: true"},
+		{`type: [array, "null"]`, "type: array, nullable: true"},
+		{"{ const: mail }", "{ type: string, enum: [mail] }"},
+	} {
+		document = replaceOnce(t, document, change[0], change[1])
+	}
+	return document
+}
+
+// replaceOnce changes the first from, which has to be there.
+func replaceOnce(t *testing.T, document, from, to string) string {
+	t.Helper()
+	if !strings.Contains(document, from) {
+		t.Fatalf("the document has no %q", from)
+	}
+	return strings.Replace(document, from, to, 1)
 }
 
 func openAPIDocument(t *testing.T) string {

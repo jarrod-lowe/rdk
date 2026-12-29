@@ -58,6 +58,8 @@ type CoreGetThreadRequest struct {
 }
 
 // GetThread sends GET /threads/{id}.
+//
+// One thread
 func (c CoreClient) GetThread(request CoreGetThreadRequest) *deploytest.Reply {
 	return c.client.Send(deploytest.Request{
 		Call:   "getThread",
@@ -80,6 +82,8 @@ type CoreModifyThreadsRequest struct {
 }
 
 // ModifyThreads sends POST /threads:modify.
+//
+// Label threads
 func (c CoreClient) ModifyThreads(request CoreModifyThreadsRequest) *deploytest.Reply {
 	return c.client.Send(deploytest.Request{
 		Call:        "modifyThreads",
