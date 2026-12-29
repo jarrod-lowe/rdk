@@ -20,6 +20,8 @@ var mapFields = []schema.Field{
 		}}},
 	{Name: "memory", Type: schema.MapType, Description: "numbers", Example: "{ dev: 128 }",
 		Item: &schema.Field{Type: schema.IntType, Min: intp(128), Description: "m", Example: "128"}},
+	{Name: "plain", Type: schema.MapType, Description: "plain values", Example: "{ size: 5 }",
+		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
 }
 
 func TestMapFieldParsesStringsAndObjects(t *testing.T) {
@@ -50,6 +52,16 @@ func TestMapFieldParsesWholeNumbers(t *testing.T) {
 	}
 }
 
+func TestMapFieldParsesPlainValues(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "plain: { a: text, b: 5, c: false, d: \"5\", e: \"\", f: \"1.5\" }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"a": "text", "b": 5, "c": false, "d": "5", "e": "", "f": "1.5"}; !reflect.DeepEqual(attrs["plain"], want) {
+		t.Errorf("plain = %#v, want %#v", attrs["plain"], want)
+	}
+}
+
 func TestMapFieldAbsentStaysAbsent(t *testing.T) {
 	attrs, err := validateFake(t, mapFields, "")
 	if err != nil {
@@ -70,6 +82,11 @@ func TestMapFieldDiagnosticsUseDottedPaths(t *testing.T) {
 		{"accounts: { dev: [a] }\n", diag.CodeFieldNotString, "accounts.dev"},
 		{"memory: { dev: a }\n", diag.CodeFieldNotInt, "memory.dev"},
 		{"memory: { dev: 64 }\n", diag.CodeIntOutOfRange, "memory.dev"},
+		{"plain: { dev: 1.5 }\n", diag.CodeFieldNotScalar, "plain.dev"},
+		{"plain: { dev: null }\n", diag.CodeFieldNotScalar, "plain.dev"},
+		{"plain: { dev: [a] }\n", diag.CodeFieldNotScalar, "plain.dev"},
+		{"plain: { dev: \"${x}\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
+		{"plain: { dev: \"%{ if x }\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
 		{"envs: { dev: nope }\n", diag.CodeFieldNotObject, "envs.dev"},
 		{"envs: { dev: {} }\n", diag.CodeMissingField, "envs.dev.region"},
 		{"envs: { dev: { region: a, bogus: 1 } }\n", diag.CodeUnknownField, "envs.dev.bogus"},

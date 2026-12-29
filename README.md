@@ -198,6 +198,31 @@ allows that, logs and traces, and nothing more.
    go vet ./...
    ```
 
+### Settings of its own
+
+A function can have environment variables that you choose, under `variables`, as in
+`rdk/list-notes.yaml`:
+
+```yaml
+kind: lambda
+name: list-notes
+description: Lists the notes, a page at a time
+input: { type: Page }
+output: { type: Notes }
+variables:
+  PAGE_SIZE: 50
+  LOG_BODIES: false
+  GREETING: Kia ora
+```
+
+The code reads them by the same names, always as text: `os.Getenv("PAGE_SIZE")` is `"50"`.
+A value is a string, a whole number, or `true` or `false`, and is the same in every
+environment. Quote a number that has a fraction or starts with 0. A name that one of the
+function's connections also gives is an error.
+
+**Do not put secrets here.** The values are in your repository and in Terraform's state, and
+whoever can view the function in AWS sees them.
+
 ## Sizes and defaults
 
 A function can ask for its memory by the name of a size, such as `size: large`, and

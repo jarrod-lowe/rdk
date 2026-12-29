@@ -227,7 +227,6 @@ by name, and golden-tested. It answers "what shapes this Lambda's IAM?" until
   checks in user code, and belongs with a future identity resource.
 - Targets that rdk does not manage, and connections across environments.
 - Overriding the key names of key-value data.
-- Setting environment variables on a lambda definition, and removing or
-  overwriting a variable, including one a connection provides. When that
-  lands, an explicit override of a connection's key is a deliberate choice, not
-  a key collision, and the variables count towards the same quota.
+- Setting environment variables on a lambda definition. (Since done, with
+  `variables`. This note once said that such a variable would override a
+  connection's of the same name. DD-35 decided otherwise: it is an error.)

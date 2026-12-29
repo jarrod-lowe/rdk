@@ -85,7 +85,7 @@ func TestConnectionInputsRejectsAClashWithModuleCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"policy_statements", "connection_values"} {
+	for _, k := range []string{"policy_statements", "connection_values", "variables"} {
 		if _, ok := in[k]; ok {
 			t.Errorf("ModuleCall sets %q", k)
 		}
@@ -168,6 +168,7 @@ func TestCheckKey(t *testing.T) {
 func TestModuleCallInputsAreInTheStaticList(t *testing.T) {
 	in, err := New().ModuleCall(map[string]any{
 		"name": "x", "description": "d", "memory_mb": 256, "timeout_seconds": 5,
+		"log_retention_days": 7, "variables": map[string]any{"GREETING": "Kia ora"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -314,12 +315,6 @@ func TestUnknownMaximumWithMinimumOverTheQuotaIsStillAnError(t *testing.T) {
 func TestNoEffectsMeansNoFindings(t *testing.T) {
 	if fes := New().CheckReceived(map[string]any{"name": "fn"}, nil); fes != nil {
 		t.Errorf("%+v", fes)
-	}
-}
-
-func TestOwnEnvironmentIsEmptyForNow(t *testing.T) {
-	if got := ownEnvironment(map[string]any{"name": "fn"}); len(got) != 0 {
-		t.Errorf("ownEnvironment = %v, want none: the definition sets no variables yet", got)
 	}
 }
 

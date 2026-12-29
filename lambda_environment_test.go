@@ -115,6 +115,10 @@ const lambdaRoot = `
 variable "text" { default = "" }
 variable "description" { default = "d" }
 variable "known" { default = false }
+variable "own" {
+  type    = map(string)
+  default = {}
+}
 variable "names" {
   type    = list(string)
   default = []
@@ -143,6 +147,7 @@ module "function" {
   memory_mb          = 128
   timeout_seconds    = 3
   zip_path           = "function.zip"
+  variables          = var.own
   connection_values  = merge({ for n in var.names : n => terraform_data.source.output }, length(var.names) > 0 || var.known ? { KNOWN = "known" } : {})
 }
 `
@@ -226,6 +231,16 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 			{"the last is removed", []string{`-var=text=two`}, "update " + none},
 			{"the first, with another change", []string{`-var=text=three`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"three","KNOWN":"known"}`},
 		},
+		// What the definition itself sets is always known.
+		"own variables": {
+			{"only those", []string{`-var=own={"OWN":"1"}`}, `create {"OWN":"1"}`},
+			{"the first connection", []string{`-var=own={"OWN":"1"}`, `-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known","OWN":"1"}`},
+			{"an own one changes", []string{`-var=own={"OWN":"2"}`, `-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known","OWN":"2"}`},
+			{"the last connection is removed", []string{`-var=own={"OWN":"2"}`, `-var=text=one`}, `update {"OWN":"2"}`},
+			{"the first connection, with another change", []string{`-var=own={"OWN":"2"}`, `-var=text=two`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"two","KNOWN":"known","OWN":"2"}`},
+			{"none at all", []string{`-var=text=two`, `-var=description=e`}, "update " + none},
+			{"the first own one", []string{`-var=own={"OWN":"3"}`, `-var=text=two`, `-var=description=e`}, `update {"OWN":"3"}`},
+		},
 		"from the start": {
 			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
 		},
@@ -233,6 +248,10 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 		"upgrade, connected": {
 			{"old", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
 			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, ""},
+		},
+		"upgrade, connected, with the first own one": {
+			{"old", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`, `-var=own={"OWN":"1"}`}, `update {"A":"one","KNOWN":"known","OWN":"1"}`},
 		},
 		"upgrade, no connection": {
 			{"old", nil, "create null"},

@@ -36,6 +36,7 @@ const previousRdk = "v0.3.9"
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
 	"parameters": "it uses ${parameter_path}, which is new",
+	"variables":  "a function's `variables` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

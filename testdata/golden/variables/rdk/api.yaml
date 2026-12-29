@@ -1,0 +1,9 @@
+kind: lambda
+name: api
+description: Answers requests
+input: { type: Request }
+output: { type: Response }
+variables:
+  PAGE_SIZE: 50
+  LOG_BODIES: false
+  GREETING: Kia ora
