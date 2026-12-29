@@ -971,8 +971,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if total > 7900 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
-		t.Errorf("roles.yaml is %d bytes, close to the 51,200 CloudFormation takes inline", n)
+	// Without its comments it went from 42,662 bytes to 26,653. The rest of the 51,200 is for what the
+	// definitions add: their permissions, their access, and who asks for each.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 30000 {
+		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
 	}
@@ -984,7 +986,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 9, "f2a8d87b3258e1490427fc21811a20ad284e248d1940070b885fb783c84412c8"
+	const version, hash = 9, "1aed56fae9ac4b1445a830d72cb800b8b86d9febe98398049c675773406c8efa"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

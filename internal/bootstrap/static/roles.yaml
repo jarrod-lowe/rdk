@@ -1,3 +1,5 @@
+# The comments here are for whoever changes this file or checks what it allows. A
+# repository gets it without them (rolesTemplate), as CloudFormation limits its size.
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   rdk deployment roles for one environment of one repository: a plan role for
@@ -253,7 +255,8 @@ Resources:
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
               - cognito-idp:ListUserPoolClientSecrets
-              - cognito-idp:ListUsers* # and ListUserSessions, as IAM ignores case
+              # ListUserSessions too, as IAM ignores case
+              - cognito-idp:ListUsers*
               - identitystore:DescribeUser
               - identitystore:ListUsers
               # Someone else's access: a function's answer, or another role. A role
