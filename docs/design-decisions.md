@@ -2645,9 +2645,11 @@ function, as anyone could then make it run.
 
 ## DD-48 — Every API publishes its document, and calls to another project's API
 
-**Decision (the user's, 2026-12-30).** Every `http-api` answers `GET /openapi.json` with its own document, and anyone can read it. This is
-the first part of calls to an API of another project. The second is designed and not built: `kind: external-api`, `rdk fetch`, and the
-checks that a copy is the latest. The design is `docs/superpowers/specs/2026-12-30-external-apis-design.md`.
+**Decision (the user's, 2026-12-30).** Every `http-api` answers `GET /openapi.json` with its own document, and anyone can read it. A project
+calls an API of another project with `kind: external-api`, for which `rdk fetch` keeps a copy of that document. The design is
+`docs/superpowers/specs/2026-12-30-external-apis-design.md`.
+
+The document that every API publishes:
 
 - **Anyone can read it.** Whoever writes a client may have no access to AWS at all. So the route has no check, which is the one exception to
   DD-39's rule. Nothing in a definition can turn it on, off or into another.
@@ -2671,6 +2673,27 @@ checks that a copy is the latest. The design is `docs/superpowers/specs/2026-12-
   without it would look limited and not be. A value is one part of a path, with only characters that mean themselves in a policy and in
   an address.
 
+Calls to another project's API:
+
+- **`rdk fetch` is the one command that uses the network for a definition,** and `rdk apply` still never does (DD-1). A kind says through an
+  interface (`kind.Fetcher`) which files it wants, how one is checked and written, and what differs between two. So a later kind needs no new command.
+- **The copies are in `rdk-fetched/`,** as `rdk apply` makes `rdk-managed/` anew each time. Only `rdk fetch` writes or deletes there. It
+  writes all or nothing. The same content always gives the same bytes.
+- **The document is a stranger's text.** It is read by the reader that checks the project's own documents. Nothing in it names a file. What of it reaches
+  Go, Terraform or a message is quoted there, and the README has none of it.
+- **The API's owner decides with `security`.** Only a call that takes a signed request can be named, and by one scheme. Each other sort is refused with its own reason.
+- **With a document for each type of environment, a policy still fits all of them:** a call that is named has to be the same in each, and
+  every other call in any of them counts for the denials.
+- **An address that is not published fails the plan.** For `external-addresses` it is a warning (DD-43), as those services depend on each
+  other. A client does not work without its server. The checks are on the module's outputs, as it makes nothing.
+- **What is published has to be one HTTP API of this account and Region.** The ARN goes into policies, so a `*` in it would be leave for more. The URL's
+  id has to be the ARN's if the address is AWS's own. The id is never worked out from the URL.
+- **What counts as a change is decided in one place** (`internal/openapi/apidiff`), by content and not by an ETag or a version. The check of
+  a pull request runs it, and so do the tests after a deployment, for which rdk copies that very file into the project.
+- **Somebody else's server fails nothing.** If a document cannot be read, the check warns.
+- **The check has no login, and no permission that the job did not have.** It runs only for a pull request, so that a deployment of what is
+  merged does not wait for another project.
+
 **Not chosen.** A signed request for the document, which leaves out who has no access to AWS. A function for it, which would be one more thing to
 deploy in each project. The path in a setting, as others could not know where to look. A permission that each project asks for, as
 every API has the route.
@@ -2683,6 +2706,11 @@ every API has the route.
 - **Anyone who finds an API's address can see which calls it has**, though not make them.
 - **A flood of requests for the document can use up the function's concurrency** only as far as its throttle lets it, which AWS does not
   count exactly.
+- **Any project in the account can give itself a call** to an API that takes signed requests. Only that project's own pull request shows it.
+- **A call that the API adds after the copy was made** may fit a path that is allowed, and is not denied until the next `rdk fetch` and
+  deployment. The checks warn about it.
+- **A private repository's document is not checked in the pipeline.** The tests after a deployment compare the live one.
+- **A pull request can name any `https` address,** which the check then asks for. That job has no secrets, and runs the pull request's own code anyway.
 - A ready-made client, typed answers, calls with a login token, projects in other accounts, a list of allowed callers that the API's owner
   keeps, and different `where` values in one connection are left for later.
 

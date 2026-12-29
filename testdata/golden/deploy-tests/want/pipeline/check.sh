@@ -58,9 +58,9 @@ if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ "$fetched" != 0 ]; then
     | "\(.level // "INFO") \([(.file | strings | . + ":"), (.msg | strings), (.cause | strings), (.hint | strings | "(" + . + ")")] | join(" ") | gsub("[\\r\\n]+"; " "))"' <<<"$said")
   while read -r level text; do
     case $level in
-    ERROR) printf '::error::%s\n' "$(annotation_escape "$text")" ;;
-    WARN) warn "$text" ;;
-    *) printf 'rdk: %s\n' "$text" ;;
+      ERROR) printf '::error::%s\n' "$(annotation_escape "$text")" ;;
+      WARN) warn "$text" ;;
+      *) printf 'rdk: %s\n' "$text" ;;
     esac
   done <<<"$lines"
   exit "$status"
