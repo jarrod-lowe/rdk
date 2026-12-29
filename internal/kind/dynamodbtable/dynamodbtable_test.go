@@ -98,7 +98,7 @@ func rowsField(t *testing.T) schema.Field {
 
 func TestWhatARowCanBe(t *testing.T) {
 	f := rowsField(t)
-	if !f.Unique || !f.NotEmpty || f.InLimit || f.Default != nil || f.Item.MaxLen != 2048 {
+	if !f.Unique || !f.NotEmpty || !f.InLimit || f.Default != nil || f.Item.MaxLen != 2048 {
 		t.Errorf("%+v", f)
 	}
 	pattern := regexp.MustCompile(f.Item.Pattern)
@@ -154,6 +154,22 @@ func TestStatements(t *testing.T) {
 	}
 	if _, err := Statements("admin", nil); err == nil {
 		t.Error("want an error for a profile outside the choices (an rdk bug, not a user error)")
+	}
+}
+
+// The query for a caller's ids needs what a connection to those rows gives, and nothing else.
+func TestRowTable(t *testing.T) {
+	got := New().RowTable(map[string]any{"partition_key": "P", "sort_key": "S", "expiry": "e"}, "LOGIN#${token.sub}")
+	connection, err := Statements("read-only", []string{"LOGIN#${token.sub}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection[0].Actions = []string{"dynamodb:Query"}
+	if want := (offer.RowTable{PartitionKey: "P", SortKey: "S", Expiry: "e", Name: "name", Needs: connection, Writes: writes}); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+	if !slices.Contains(New().Outputs(nil), got.Name) {
+		t.Errorf("a table has no output %q", got.Name)
 	}
 }
 

@@ -1,0 +1,40 @@
+kind: lambda
+name: mail
+description: Shows people the mail of their accounts
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  core-table:
+    - { profile: read-write, rows: ["A#*", "USER#*"] }
+    - { profile: read-only, rows: ["LOGIN#*"] }
+limits:
+  one-account:
+    description: One of the caller's accounts
+    values:
+      account:
+        from: rows
+        in: core-table
+        partition: "LOGIN#${token.iss}#${token.sub}"
+        sort: "ACCT#${account}"
+    allow:
+      core-table:
+        - { profile: read-write, rows: ["A#${account}#*", "A#${account}"] }
+  own-notes:
+    description: The caller's own notes in one of their accounts
+    values:
+      account:
+        from: rows
+        in: core-table
+        partition: "LOGIN#${token.iss}#${token.sub}"
+        sort: "ACCT#${account}"
+      user: { from: token.sub }
+    allow:
+      core-table:
+        - { profile: read-write, rows: ["A#${account}#NOTES#${user}"] }
+  own-settings:
+    description: The caller's own settings
+    values:
+      user: { from: token.sub }
+    allow:
+      core-table:
+        - { profile: read-write, rows: ["USER#${user}"] }

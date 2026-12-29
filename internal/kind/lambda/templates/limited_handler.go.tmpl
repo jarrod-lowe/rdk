@@ -32,7 +32,14 @@ func (h *Handler) Handle(
 ) ({{.Out.Local}}, error) {
 {{- with index .Limits 0}}
 	// {{.GoName}}: {{.Comment}}
+{{- if .ByRow}}
+	// It needs the id that the caller wants. An id that is not the caller's gives
+	// limits.ErrRefused. caller.{{.RowsName $.Rows}}() lists those that are.
+	id := ""
+	cfg, err := caller.{{.GoName}}(ctx, id)
+{{- else}}
 	cfg, err := caller.{{.GoName}}(ctx)
+{{- end}}
 {{- end}}
 	if err != nil {
 		return {{.Out.Local}}{}, err

@@ -134,7 +134,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	}
 	requires := Kind{}.GoRequires()
 	if ctx.AnyLimits { // the build program is shared, so also for a function that has none
-		requires = append(requires, Kind{}.LimitGoRequires()...)
+		requires = append(requires, Kind{}.LimitGoRequires(ctx.AnyRows)...)
 	}
 	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
 		return err

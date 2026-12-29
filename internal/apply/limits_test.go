@@ -121,9 +121,36 @@ func checkAsksFor(t *testing.T, res Result, want bool) {
 	if !strings.Contains(text, "aws-lambda-go@") {
 		t.Fatalf("no warning for go.mod: %+v", res.Warnings)
 	}
-	for _, r := range (lambda.Kind{}).LimitGoRequires() {
+	for _, r := range (lambda.Kind{}).LimitGoRequires(false) {
 		if strings.Contains(text, r.Path+"@"+r.Version) != want {
 			t.Errorf("asks for %s: %v, want %v", r.Path, !want, want)
+		}
+	}
+}
+
+// Only a project with a value from rows is asked for the client of DynamoDB.
+func TestApplyWithIDsFromRows(t *testing.T) {
+	const dynamodb = "github.com/aws/aws-sdk-go-v2/service/dynamodb@v"
+	direct := strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  main: [{ rows: [\"A#*\", \"LOGIN#*\"] }]\n", 1)
+	rows := strings.Replace(direct, "{ from: token.sub }", "{ from: rows, in: main, partition: \"LOGIN#${token.sub}\", sort: \"ACCT#${user}\" }", 1)
+	for name, c := range map[string]struct {
+		yaml string
+		want bool
+	}{"rows": {rows, true}, "no rows": {direct, false}} {
+		m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML, "rdk/files.yaml": c.yaml, "rdk/main.yaml": "kind: dynamodb-table\nname: main\ndescription: d\n"})
+		res, err := applyLimits(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkAsksFor(t, res, true)
+		asks := slices.ContainsFunc(res.Warnings, func(d diag.Diagnostic) bool { return strings.Contains(d.Hint, dynamodb) })
+		_, missing := m.ReadFile("rdk-managed/lambdalimits/rows.go")
+		if asks != c.want || (missing == nil) != c.want {
+			t.Errorf("%s: asks for DynamoDB: %v, has rows.go: %v, want %v", name, asks, missing == nil, c.want)
+		}
+		readme, err := m.ReadFile("rdk-managed/README.md")
+		if says := strings.Contains(string(readme), "  - `${user}` is an id from the caller's own rows of main, which are read for each call: what follows `ACCT#` in the sort key, where the partition key is `LOGIN#${token.sub}`\n"); err != nil || says != c.want {
+			t.Errorf("%s: the README says %v: %v\n%s", name, says, err, readme)
 		}
 	}
 }
@@ -170,8 +197,8 @@ func TestLimitsThatAreNotResolvedStopTheApply(t *testing.T) {
 	}
 }
 
-// Nothing can narrow a table's rows for a caller yet (DD-40). Until something can, a limit
-// must not let any of them through, whatever else it lets through.
+// A limit that names no table must not let any of its rows through, whatever else it lets
+// through. One that does lets only the caller's through.
 func TestLimitsWithATable(t *testing.T) {
 	run := func(allow string) (*repofs.Mem, error) {
 		text := strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  haiku: [{}]\n  main: [{ rows: [\"A#*\"] }]\n", 1) + allow
@@ -200,12 +227,18 @@ func TestLimitsWithATable(t *testing.T) {
 		t.Error("the role itself has no access to the table, so this shows nothing")
 	}
 
-	for _, allow := range []string{"[{}]", "[{ rows: [\"A#1\"] }]", "[{ rows: [\"A#${user}\"] }]"} {
-		_, err := run("      main: " + allow + "\n")
-		wantCodes(t, err, diag.CodeLimitTargetCannotNarrow)
-		if !strings.Contains(err.Error(), `"main" cannot be in a limit`) {
-			t.Error(err)
-		}
+	if m, err = run("      main: [{ profile: read-only, rows: [\"A#${user}#*\"] }]\n"); err != nil {
+		t.Fatal(err)
+	}
+	if limits, err = m.ReadFile("rdk-managed/lambda/files/limits/limits.go"); err != nil {
+		t.Fatal(err)
+	}
+	if want := `"Resource":"${env:MAIN_TABLE_ARN}","Condition":{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":"A#${user}#*"},"Null":{"dynamodb:LeadingKeys":"false"}}}`; !strings.Contains(string(limits), want) {
+		t.Errorf("limits.go lacks %s:\n%s", want, limits)
+	}
+	readme, err := m.ReadFile("rdk-managed/README.md")
+	if want := "  - Allows, on main: `profile: read-only`, `rows: [\"A#${user}#*\"]`\n"; err != nil || !strings.Contains(string(readme), want) {
+		t.Errorf("the README lacks %s: %v\n%s", want, err, readme)
 	}
 }
 
