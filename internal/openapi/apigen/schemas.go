@@ -26,13 +26,12 @@ type object = map[string]any
 
 func ref(def string) object { return object{"$ref": "#/$defs/" + def} }
 
-// newSchemas has the limits of Go's types. JSON has no largest number, so a value could
-// pass its check and then not fit its type.
+// newSchemas has the limits of Go's integers. JSON has no largest number, so a value could
+// pass its check and then not fit its type. Package httpapi refuses what no float64 can hold.
 func newSchemas() schemas {
 	return schemas{
-		"int32":   object{"minimum": math.MinInt32, "maximum": math.MaxInt32},
-		"int64":   object{"minimum": math.MinInt64, "maximum": math.MaxInt64},
-		"float32": object{"minimum": -math.MaxFloat32, "maximum": math.MaxFloat32},
+		"int32": object{"minimum": math.MinInt32, "maximum": math.MaxInt32},
+		"int64": object{"minimum": math.MinInt64, "maximum": math.MaxInt64},
 	}
 }
 
@@ -106,10 +105,6 @@ func plainSchema(s *openapi.Schema) object {
 			limits = s.Format
 		}
 		maps.Copy(out, ref(limits))
-	case openapi.TypeNumber:
-		if s.Format == "float" {
-			maps.Copy(out, ref("float32"))
-		}
 	case openapi.TypeString:
 		switch s.Format {
 		case "", "password": // which only says how to show it

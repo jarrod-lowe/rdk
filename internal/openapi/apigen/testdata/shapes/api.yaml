@@ -31,6 +31,7 @@ components:
         short: {type: integer, format: int32}
         number: {type: number}
         float: {type: number, format: float}
+        floatLimits: {type: number, format: float, exclusiveMinimum: 0, maximum: 0.1}
         flag: {type: [boolean, 'null']}
         date: {type: string, format: date}
         time: {type: string, format: date-time}

@@ -103,10 +103,12 @@ func (m *maker) make(s object, depth int) (in, out any) {
 		whole, _ := new(big.Rat).SetString(in.(json.Number).String())
 		return in, json.Number(whole.Num().String())
 	case "number":
-		if s["$ref"] != nil {
-			return pick("0", "0.5", "-2.5e10", "0.1")
+		// Also for the format float: a float32 would make 0.1 more than a maximum of 0.1, and
+		// 1e-100 a zero that exclusiveMinimum refuses.
+		if s["exclusiveMinimum"] != nil {
+			return pick("0.1", "1e-100", "5e-324")
 		}
-		return pick("0", "0.1", "-1e300", "123456789.125", "5e-324", "1e2")
+		return pick("0", "0.1", "-1e300", "1e-100", "123456789.125", "5e-324", "1e2")
 	case "boolean":
 		return pick("true", "false")
 	case "array":

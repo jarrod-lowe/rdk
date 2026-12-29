@@ -251,7 +251,7 @@ func TestAwkwardDocumentsCompile(t *testing.T) {
 	goRun(t, newModule(t, files), "vet", "./...")
 	types := files["rdk-managed/api/mail/types.go"]
 	for _, want := range []string{
-		"TreeFlagsSeen ", "TreeFlagsPlus1 ", "TreeFlagsMinus1 ", "TreeFlags2fa ", "*float32 ", "httpapi.Optional[[]json.RawMessage]", "[][]*TreeListsItemItem ",
+		"TreeFlagsSeen ", "TreeFlagsPlus1 ", "TreeFlagsMinus1 ", "TreeFlags2fa ", "*float64 ", "httpapi.Optional[[]json.RawMessage]", "[][]*TreeListsItemItem ",
 		"type When = time.Time\n", "type Also = Bytes\n", "// //go:embed x\n",
 	} {
 		if !strings.Contains(types, want) {
