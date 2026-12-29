@@ -36,7 +36,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if err != nil {
 		return Explanation{}, warnings, err
 	}
-	d, k, err := find(defs, dir, name)
+	d, err := find(defs, dir, name)
 	if err != nil {
 		return Explanation{}, warnings, err
 	}
@@ -44,25 +44,22 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if t.columns, t.byType, err = columns(defs, dir, env); err != nil {
 		return Explanation{}, warnings, err
 	}
-	// With any size or default that rdk apply refuses, no value is certain.
+	// With anything in a policy that rdk apply refuses, no value is certain.
 	resolved, wrong := settings.Resolve(defs)
 	if err := connect.Error(wrong); err != nil {
 		return Explanation{}, warnings, err
 	}
-	for _, f := range k.Schema().Fields {
-		if f.RdkDefault == nil {
-			continue
-		}
-		r := row{setting: f.Name}
+	for _, s := range resolved.All(d.Name) {
+		r := row{setting: s.Name}
 		for _, e := range t.columns {
-			r.cells = append(r.cells, resolved.Why(d, f, e.Type))
+			r.cells = append(r.cells, resolved.Why(d, s, e.Type))
 		}
 		t.rows = append(t.rows, r)
 	}
-	for _, i := range resolved.Items(d.Name) { // a definition's own, which nothing is behind
-		r := row{setting: i.Name}
+	for _, v := range resolved.Variables(d.Name) { // a definition's own, which nothing is behind
+		r := row{setting: v.Name}
 		for _, e := range t.columns {
-			r.cells = append(r.cells, []settings.Value{i.For(e.Type)})
+			r.cells = append(r.cells, []settings.Value{v.For(e.Type)})
 		}
 		t.rows = append(t.rows, r)
 	}
@@ -76,21 +73,21 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 }
 
 // find is the definition of a resource, or an error that lists all there are.
-func find(defs []parse.Definition, dir, name string) (parse.Definition, kind.Kind, error) {
+func find(defs []parse.Definition, dir, name string) (parse.Definition, error) {
 	var known []string
 	summary := ""
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if _, ok := k.(kind.Module); ok {
 			if d.Name == name {
-				return d, k, nil
+				return d, nil
 			}
 			known = append(known, d.Name)
 		} else if d.Name == name {
 			summary = fmt.Sprintf("%q is not a resource: its kind is %s (%s/%s)", name, d.Kind, dir, d.File)
 		}
 	}
-	return parse.Definition{}, nil, unknown(diag.CodeResourceUnknown, "resource", name, summary, known,
+	return parse.Definition{}, unknown(diag.CodeResourceUnknown, "resource", name, summary, known,
 		"there are none yet: add a definition in "+dir+"/")
 }
 
@@ -252,8 +249,8 @@ func (t table) source(s settings.Source, key bool) string {
 	switch {
 	case s == settings.Source{}:
 		return "rdk's own default"
-	case s.Size != "":
-		out = fmt.Sprintf("size %q in %s/%s", s.Size, t.dir, s.File)
+	case s.Entry != "":
+		out = fmt.Sprintf("%s %q in %s/%s", s.Field, s.Entry, t.dir, s.File)
 	case s.Key != "":
 		out = fmt.Sprintf("a default in %s/%s", t.dir, s.File)
 	default:
@@ -261,6 +258,12 @@ func (t table) source(s settings.Source, key bool) string {
 	}
 	if key && s.Key != "" {
 		out += ", under " + s.Key
+	}
+	if s.Chosen != "" {
+		out += ", by a default"
+		if s.Chosen != s.File {
+			out += " in " + t.dir + "/" + s.Chosen
+		}
 	}
 	return out
 }
@@ -300,9 +303,11 @@ func (t table) records() []diag.Diagnostic {
 func (t table) attrs(v settings.Value) []diag.Attr {
 	var out []diag.Attr
 	switch value := v.Value.(type) {
-	case nil: // a size with none
+	case nil: // an entry with none
 	case int:
 		out = append(out, diag.Int("value", value))
+	case bool:
+		out = append(out, diag.Bool("value", value))
 	default:
 		out = append(out, diag.Str("value", fmt.Sprint(value)))
 	}
@@ -312,8 +317,11 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 	if v.Source.Key != "" {
 		out = append(out, diag.Str("key", v.Source.Key))
 	}
-	if v.Source.Size != "" {
-		out = append(out, diag.Str("size", v.Source.Size))
+	if v.Source.Entry != "" {
+		out = append(out, diag.Str(v.Source.Field, v.Source.Entry))
+	}
+	if v.Source.Chosen != "" {
+		out = append(out, diag.Str("default_in", t.dir+"/"+v.Source.Chosen))
 	}
 	return out
 }

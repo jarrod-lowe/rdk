@@ -11,7 +11,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/testkit/folders"
 )
 
 const limitedYAML = `kind: lambda
@@ -28,7 +27,7 @@ limits:
       user: { from: token.sub }
     allow:
       photos:
-        - folder: "users/${user}/"
+        - folder: "users/${user}"
 `
 
 func limitedRepo(t *testing.T, files map[string]string) *repofs.Mem {
@@ -40,13 +39,13 @@ func limitedRepo(t *testing.T, files map[string]string) *repofs.Mem {
 	return repoOf(t, all)
 }
 
-func applyFolders(m repofs.Store) (Result, error) {
-	return run(m, Options{Version: "v"}, folders.Resolve, naming.Default{}, defaultOutside())
+func applyLimits(m repofs.Store) (Result, error) {
+	return run(m, Options{Version: "v"}, connect.Resolve, naming.Default{}, defaultOutside())
 }
 
 func TestApplyWithLimits(t *testing.T) {
 	m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML, "rdk/plain.yaml": strings.ReplaceAll(lambdaYAML, "thumbnailer", "plain")})
-	res, err := applyFolders(m)
+	res, err := applyLimits(m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +82,7 @@ func TestApplyWithLimits(t *testing.T) {
 	}
 	readme := read("rdk-managed/README.md")
 	for _, want := range []string{
-		"- own-files: The caller's \\*own\\* folder\n  - Allows, on photos: `folder: users/${user}/`, `profile: read-write`\n" +
+		"- own-files: The caller's \\*own\\* folder\n  - Allows, on photos: `folder: users/${user}`, `profile: read-write`\n" +
 			"  - `${user}` is the claim `sub` of the login token, which the API has checked\n",
 	} {
 		if !strings.Contains(readme, want) {
@@ -122,7 +121,7 @@ func checkAsksFor(t *testing.T, res Result, want bool) {
 
 func TestAProjectWithoutLimitsIsNotAskedForTheirModules(t *testing.T) {
 	m := limitedRepo(t, map[string]string{"rdk/files.yaml": lambdaYAML})
-	res, err := applyFolders(m)
+	res, err := applyLimits(m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +135,7 @@ func TestAProjectWithoutLimitsIsNotAskedForTheirModules(t *testing.T) {
 
 // Without an environment no name has a length, and no-environments says so.
 func TestNoEnvironmentSaysNothingOfTheLengthOfAPolicy(t *testing.T) {
-	res, err := applyFolders(limitedRepo(t, nil))
+	res, err := applyLimits(limitedRepo(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,21 +146,6 @@ func TestNoEnvironmentSaysNothingOfTheLengthOfAPolicy(t *testing.T) {
 	}
 }
 
-// No real kind can be narrowed yet. This changes with the first that can.
-func TestARealBucketCannotBeInALimitYet(t *testing.T) {
-	_, err := run(limitedRepo(t, nil), Options{Version: "v"}, connect.Resolve, naming.Default{}, defaultOutside())
-	errs := diagnosticsOf(err)
-	if len(errs) != 1 || errs[0].Code != diag.CodeLimitTargetCannotNarrow || errs[0].File != "files.yaml" || !strings.Contains(errs[0].Summary, "s3-bucket") {
-		t.Errorf("%v", err)
-	}
-}
-
-func diagnosticsOf(err error) []diag.Diagnostic {
-	var out []diag.Diagnostic
-	_, _ = diag.MapDiagnostics(err, func(d diag.Error) diag.Error { out = append(out, d.Diagnostic); return d })
-	return out
-}
-
 // A function whose limits were lost on the way would be built without the launcher, and with
 // all of its role.
 func TestLimitsThatAreNotResolvedStopTheApply(t *testing.T) {
@@ -170,7 +154,7 @@ func TestLimitsThatAreNotResolvedStopTheApply(t *testing.T) {
 		for i := range defs {
 			defs[i].Limits = nil
 		}
-		return folders.Resolve(defs, names)
+		return connect.Resolve(defs, names)
 	}, naming.Default{}, defaultOutside())
 	if err == nil || !strings.Contains(err.Error(), "it has 1 limits, and 0 are resolved") {
 		t.Errorf("%v", err)

@@ -62,6 +62,9 @@ func (Kind) CodeChecks() []codecheck.Name {
 	return []codecheck.Name{codecheck.GoTest, codecheck.GoLint, codecheck.GoVuln}
 }
 
+// Policies lists the kinds of policy that a function accepts.
+func (Kind) Policies() []string { return []string{"policy/lambda"} }
+
 func intp(n int) *int { return &n }
 
 // Schema returns the lambda kind's field metadata.
@@ -164,6 +167,12 @@ func validate(attrs map[string]any) *schema.FieldError {
 // rdkEnvPrefix starts the names of rdk's own variables, such as RDK_ENVIRONMENT in the
 // module.
 const rdkEnvPrefix = "RDK_"
+
+// The variables that every function gets (DD-38). The module sets them by these names.
+const (
+	environmentVariable     = rdkEnvPrefix + "ENVIRONMENT"
+	environmentTypeVariable = rdkEnvPrefix + "ENVIRONMENT_TYPE"
+)
 
 // validateVariables refuses the names of `variables` that the function cannot have. Their
 // grammar is the field's KeyPattern. The case counts, as it does to Lambda: aws_region is
@@ -354,8 +363,8 @@ func placesOf(attrs map[string]any, envs []naming.Environment) []place {
 	var out []place
 	add := func(name, typ string, length offer.Length) {
 		out = append(out, place{name, typ, append(ownEnvironment(attrs, typ),
-			offer.RenderedPair{Key: rdkEnvPrefix + "ENVIRONMENT", Value: name, ValueLength: length, Source: rdkVariables},
-			offer.RenderedPair{Key: rdkEnvPrefix + "ENVIRONMENT_TYPE", Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables})})
+			offer.RenderedPair{Key: environmentVariable, Value: name, ValueLength: length, Source: rdkVariables},
+			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables})})
 	}
 	for _, e := range envs {
 		add(e.Name, e.Type, offer.Exactly(len(e.Name)))
@@ -582,9 +591,17 @@ func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[st
 			policies[r.Source()] = policy
 		}
 		if p, ok := r.Policy(); ok {
-			statements = append(statements, map[string]any{
-				"effect": p.Effect, "actions": p.Actions, "resources": p.Resources,
-			})
+			statement := map[string]any{"effect": p.Effect, "actions": p.Actions, "resources": p.Resources}
+			var conditions []map[string]any
+			for _, op := range p.Condition {
+				for _, k := range op.Keys {
+					conditions = append(conditions, map[string]any{"test": op.Name, "variable": k.Name, "values": k.Values})
+				}
+			}
+			if len(conditions) > 0 {
+				statement["conditions"] = conditions
+			}
+			statements = append(statements, statement)
 		}
 		if kv, ok := r.Pair(); ok {
 			values[kv.Key] = kv.Value
@@ -641,13 +658,19 @@ func (Kind) DeliveredKey(target, key string) string {
 // letters, digits and dashes, so a key is normally fine (dashes become
 // underscores); what remains is the names Lambda reserves, such as a target
 // called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME. TZ is refused as well: a
-// connection has no business changing the function's time zone.
+// connection has no business changing the function's time zone. So are the two variables
+// that rdk gives every function: the module would put rdk's in place of a connection's. The
+// output `type` of a target called rdk-environment has such a key. Others that start with
+// RDK_ are allowed, as a target may be called rdk-photos.
 func (Kind) CheckKey(key string) error {
 	if !envKeyPattern.MatchString(key) {
 		return fmt.Errorf("%q is not a valid Lambda environment variable name (grammar: a letter, then at least one letter, digit or underscore, ASCII only)", key)
 	}
 	if key == "TZ" {
 		return fmt.Errorf("%q is the function's time zone (reserved for the definition's own variables)", key)
+	}
+	if key == environmentVariable || key == environmentTypeVariable {
+		return fmt.Errorf("%q is reserved by rdk, which gives it to every function", key)
 	}
 	return reservedByLambda(key)
 }

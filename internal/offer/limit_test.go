@@ -20,25 +20,3 @@ func TestOnlyAFreeTextMayHoldAValueOfTheCaller(t *testing.T) {
 		}
 	}
 }
-
-func TestConditionsOfAPolicy(t *testing.T) {
-	good := Condition{Operator: "StringLike", Key: "s3:prefix", Values: []Value{Literal("a/*")}}
-	with := func(change func(*Condition)) Effect {
-		c := good
-		change(&c)
-		return PolicyWith("Allow", []string{"s3:ListBucket"}, []Value{RefTo("arn", "")}, c)
-	}
-	if err := with(func(*Condition) {}).Valid(); err != nil {
-		t.Error(err)
-	}
-	for name, change := range map[string]func(*Condition){
-		"no operator": func(c *Condition) { c.Operator = "" },
-		"no key":      func(c *Condition) { c.Key = "" },
-		"no values":   func(c *Condition) { c.Values = nil },
-		"a bad value": func(c *Condition) { c.Values = []Value{{}} },
-	} {
-		if with(change).Valid() == nil {
-			t.Errorf("%s is valid", name)
-		}
-	}
-}

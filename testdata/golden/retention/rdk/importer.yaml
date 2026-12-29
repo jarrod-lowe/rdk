@@ -1,0 +1,10 @@
+kind: lambda
+name: importer
+description: Adds each email once, and never changes one
+input: { type: ImportRequest }
+output: { type: ImportResult }
+connections:
+  mail:
+    - { profile: add-only, folder: raw }
+    - { profile: read-only, folder: purges/now }
+  photos: [{ profile: read-only }]

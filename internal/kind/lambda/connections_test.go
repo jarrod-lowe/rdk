@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -56,6 +57,27 @@ func TestConnectionInputsShape(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("inputs = %#v\nwant %#v", got, want)
+	}
+}
+
+// A condition reaches the module, and only a statement that has one says so: a project
+// without any is generated as before.
+func TestConnectionInputsHaveConditions(t *testing.T) {
+	got, err := New().ConnectionInputs(render(t,
+		offer.PolicyWith(offer.IdentityPolicy{Effect: "Allow", Actions: []string{"s3:PutObject"}, Resources: []offer.Value{offer.RefTo("arn", "/*")},
+			Condition: []perm.Operator{{Name: "Null", Keys: []perm.Key{{Name: "a", Values: []string{"false"}}, {Name: "b", Values: []string{"x", "y"}}}}}}),
+		offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"effect": "Allow", "actions": []string{"s3:PutObject"}, "resources": []string{"${module.t.arn}/*"}, "conditions": []map[string]any{
+			{"test": "Null", "variable": "a", "values": []string{"false"}}, {"test": "Null", "variable": "b", "values": []string{"x", "y"}}}},
+		{"effect": "Allow", "actions": []string{"s3:ListBucket"}, "resources": []string{"${module.t.arn}"}},
+	}
+	if !reflect.DeepEqual(got["policy_statements"], want) {
+		t.Errorf("%#v", got)
 	}
 }
 
@@ -134,7 +156,7 @@ func TestModuleDeclaresConnectionInputs(t *testing.T) {
 // (at least two characters), and some names are reserved
 // (https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html).
 func TestCheckKey(t *testing.T) {
-	for _, ok := range []string{"PHOTOS_BUCKET_NAME", "ab", "a1_", "Mixed_Case9"} {
+	for _, ok := range []string{"PHOTOS_BUCKET_NAME", "ab", "a1_", "Mixed_Case9", "RDK_PHOTOS_BUCKET_NAME", "RDK_ENVIRONMENT_BUCKET_NAME"} {
 		if err := New().CheckKey(ok); err != nil {
 			t.Errorf("CheckKey(%q) = %v, want nil", ok, err)
 		}
@@ -151,6 +173,9 @@ func TestCheckKey(t *testing.T) {
 		"AWS_LAMBDA_X":     "reserved",
 		"AWS_XRAY_FOO":     "reserved",
 		"TZ":               "reserved",
+		"RDK_ENVIRONMENT":  "reserved by rdk", // the module's would replace a connection's
+		// The output `type` of a target called rdk-environment.
+		New().DeliveredKey("rdk-environment", "type"): "reserved by rdk",
 		"_HANDLER":         "grammar", // also reserved, but fails the grammar first
 		"LAMBDA_TASK_ROOT": "reserved",
 	}

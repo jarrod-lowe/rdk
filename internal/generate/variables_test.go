@@ -6,12 +6,14 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
-// withVariables is namedDefs, with variables for its function.
-func withVariables(variables map[string]any, envs ...parse.Definition) []parse.Definition {
+// defsWithVariables is namedDefs, with variables for its function.
+func defsWithVariables(variables map[string]any, envs ...parse.Definition) []parse.Definition {
 	defs := namedDefs(envs...)
 	for _, d := range defs {
 		if d.Kind == "lambda" {
@@ -28,19 +30,22 @@ func TestVariablesByType(t *testing.T) {
 		"SAME": 50, "ALIKE": schema.ByType{"default": 7, "prod": "7"}, "EMPTY": "",
 		"PAGE_SIZE": schema.ByType{"default": 50, "prod": 200}, "LOG_BODIES": schema.ByType{"dev": true, "prod": ""},
 	}
-	files := buildFiles(t, withVariables(variables, envDef("dev", "dev"), envDef("live", "prod")), tableFor("dev", "live"))
+	files := buildFiles(t, defsWithVariables(variables, envDef("dev", "dev"), envDef("live", "prod")), tableFor("dev", "live"))
 	fn := parseJSON(t, files["rdk-managed/terraform/main.tf.json"])["module"].(map[string]any)["thumbnailer"].(map[string]any)
 	want := map[string]any{"SAME": "50", "ALIKE": "7", "EMPTY": "",
-		"PAGE_SIZE": `${var.settings["thumbnailer"]["variables"]["PAGE_SIZE"]}`, "LOG_BODIES": `${var.settings["thumbnailer"]["variables"]["LOG_BODIES"]}`}
+		"PAGE_SIZE": `${var.settings["thumbnailer"]["variables.PAGE_SIZE"]}`, "LOG_BODIES": `${var.settings["thumbnailer"]["variables.LOG_BODIES"]}`}
 	if diff := cmp.Diff(want, fn["variables"]); diff != "" {
 		t.Error(diff)
 	}
 	if fn["environment"] != "${var.environment}" {
 		t.Errorf("environment = %v", fn["environment"])
 	}
-	for env, want := range map[string]map[string]any{"dev": {"PAGE_SIZE": "50", "LOG_BODIES": "true"}, "live": {"PAGE_SIZE": "200", "LOG_BODIES": ""}} {
+	for env, want := range map[string]map[string]any{
+		"dev":  {"variables.PAGE_SIZE": "50", "variables.LOG_BODIES": "true"},
+		"live": {"variables.PAGE_SIZE": "200", "variables.LOG_BODIES": ""},
+	} {
 		got := parseJSON(t, files["rdk-managed/terraform/environments/"+env+".tfvars.json"])["settings"]
-		if diff := cmp.Diff(map[string]any{"thumbnailer": map[string]any{"variables": want}}, got); diff != "" {
+		if diff := cmp.Diff(map[string]any{"thumbnailer": want}, got); diff != "" {
 			t.Errorf("%s: %s", env, diff)
 		}
 	}
@@ -67,7 +72,7 @@ func TestVariablesThatDoNotDiffer(t *testing.T) {
 	for name, variables := range map[string]map[string]any{
 		"none": nil, "one value": {"PAGE_SIZE": 50}, "by type, the same": {"PAGE_SIZE": schema.ByType{"dev": 50, "default": "50"}},
 	} {
-		for p, text := range buildFiles(t, withVariables(variables, envDef("dev", "dev"), envDef("live", "prod")), tableFor("dev", "live")) {
+		for p, text := range buildFiles(t, defsWithVariables(variables, envDef("dev", "dev"), envDef("live", "prod")), tableFor("dev", "live")) {
 			if strings.HasSuffix(p, ".json") && strings.Contains(text, "settings") || strings.Contains(text, "## Variables that differ") {
 				t.Errorf("%s: %s has settings, or a list of what differs", name, p)
 			}
@@ -78,8 +83,39 @@ func TestVariablesThatDoNotDiffer(t *testing.T) {
 // A definition's attributes are used again after its module call.
 func TestAModuleCallDoesNotChangeTheDefinition(t *testing.T) {
 	variables := map[string]any{"PAGE_SIZE": schema.ByType{"default": 50, "prod": 200}, "SAME": 1}
-	buildFiles(t, withVariables(variables, envDef("dev", "dev"), envDef("live", "prod")), tableFor("dev", "live"))
+	buildFiles(t, defsWithVariables(variables, envDef("dev", "dev"), envDef("live", "prod")), tableFor("dev", "live"))
 	if diff := cmp.Diff(map[string]any{"PAGE_SIZE": schema.ByType{"default": 50, "prod": 200}, "SAME": 1}, variables); diff != "" {
 		t.Error(diff)
+	}
+}
+
+// No kind has a setting yet that a policy turns on or off. For one, off is written like
+// any other value: plain if it is the same everywhere, and by reference if not.
+func TestASettingThatIsOff(t *testing.T) {
+	envs := []naming.Environment{{Name: "dev", Type: "dev"}, {Name: "live", Type: "prod"}}
+	in := func(dev, live bool) map[string]settings.Value {
+		from := settings.Source{File: "house.yaml", Key: "default"}
+		return map[string]settings.Value{"dev": {Value: dev, Source: from}, "live": {Value: live, Source: from}}
+	}
+	for name, tt := range map[string]struct {
+		in     map[string]settings.Value
+		same   any
+		call   any
+		readme string
+	}{
+		"everywhere": {in(false, false), false, false, "false in every environment (a default, from `rdk/house.yaml`)"},
+		"in one":     {in(false, true), nil, `${var.settings["f"]["safety.protected"]}`, "false in `dev`, true in `live` (a default, from `rdk/house.yaml`)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := settings.Setting{Path: []string{"safety", "protected"}, Name: "safety.protected", In: tt.in, Same: tt.same}
+			got := withSettings(parse.Definition{Name: "f"}, map[string]any{"memory_mb": 128}, []settings.Setting{s})
+			want := map[string]any{"memory_mb": 128, "safety": map[string]any{"protected": tt.call}}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Error(diff)
+			}
+			if got := policyText(s, envs); got != tt.readme {
+				t.Errorf("the README says %q, want %q", got, tt.readme)
+			}
+		})
 	}
 }

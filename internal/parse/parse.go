@@ -274,7 +274,7 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 			Code:    diag.CodeUnknownKind,
 			File:    name,
 			Field:   "kind",
-			Summary: fmt.Sprintf("unknown kind %q%s", kindVal, didYouMean(kindVal, known)),
+			Summary: fmt.Sprintf("unknown kind %q%s", kindVal, suggestKind(kindVal, known)),
 			Hint:    "known kinds: " + strings.Join(known, ", "),
 		})
 	}

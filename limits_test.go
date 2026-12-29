@@ -35,7 +35,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/testkit/folders"
 )
 
 // limitedProject has two functions with limits: one for an API, and one with an input of its
@@ -54,7 +53,7 @@ limits:
   own-files:
     description: The caller's own folder
     values: { user: { from: token.sub } }
-    allow: { uploads: [{ folder: "users/${user}/" }] }
+    allow: { uploads: [{ folder: "users/${user}" }] }
 `,
 	"rdk/jobs.yaml": `kind: lambda
 name: jobs
@@ -66,11 +65,11 @@ limits:
   one-job:
     description: The job's own folder
     values: { id: { from: input.jobId } }
-    allow: { uploads: [{ profile: read-only, folder: "jobs/${id}/" }] }
+    allow: { uploads: [{ profile: read-only, folder: "jobs/${id}" }] }
   report:
     description: Where reports go
     values: { id: { from: input.jobId } }
-    allow: { uploads: [{ profile: write-only, folder: "reports/${id}/" }] }
+    allow: { uploads: [{ profile: write-only, folder: "reports/${id}" }] }
 `,
 }
 
@@ -129,7 +128,7 @@ func TestAFunctionWithLimitsEndToEnd(t *testing.T) {
 	for name, body := range limitedProject {
 		write(name, body)
 	}
-	generateFolders(t, work)
+	generateProject(t, work)
 
 	get := []string{"get"}
 	for _, r := range append((lambda.Kind{}).GoRequires(), (lambda.Kind{}).LimitGoRequires()...) {
@@ -206,9 +205,9 @@ func TestAFunctionWithLimitsEndToEnd(t *testing.T) {
 	}
 }
 
-// generateFolders does what rdk apply does, but that a bucket can be narrowed. There is no
-// environment, as the pipeline's files need more of rdk apply.
-func generateFolders(t *testing.T, work string) {
+// generateProject does what rdk apply does. There is no environment, as the pipeline's files
+// need more of rdk apply.
+func generateProject(t *testing.T, work string) {
 	t.Helper()
 	store, err := repofs.New(work)
 	if err != nil {
@@ -219,7 +218,7 @@ func generateFolders(t *testing.T, work string) {
 		t.Fatal(err)
 	}
 	names, ds := apply.NameTable(defs, naming.Default{})
-	graph, more := folders.Resolve(defs, connect.Names{Table: names})
+	graph, more := connect.Resolve(defs, connect.Names{Table: names})
 	if err := connect.Error(append(ds, more...)); err != nil {
 		t.Fatal(err)
 	}

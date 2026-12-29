@@ -77,8 +77,8 @@ type Grant struct {
 	Actions, Resources []string
 	// Effect is Allow or Deny.
 	Effect string
-	// Condition is IAM's, and Approved the id of the entry that an administrator
-	// approved, for what a module's `access` gives. Their text, and a resource's that
+	// Condition is IAM's. Approved is the id of the entry that an administrator
+	// approved, for what a module's `access` gives. There, their text, and a resource's that
 	// is not an output, has the placeholders of perm.
 	Condition []perm.Operator
 	Approved  string
@@ -537,7 +537,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
-			Hint:    "keep one; only a module's access profiles can be several",
+			Hint:    "keep one; a bucket can have several, and so can a module with access",
 		})
 	}
 	return offered{t, off, o}, diag.Diagnostic{}, false
@@ -657,7 +657,7 @@ func PermissionModule(consumer, target string) string {
 // grantOf is the permission in a rendered effect, if it is one.
 func grantOf(r offer.Rendered, consumer string, usersModule bool) (Grant, bool) {
 	if p, ok := r.Policy(); ok {
-		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, ByRdk: !usersModule}, true
+		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, Condition: p.Condition, ByRdk: !usersModule}, true
 	}
 	if p, ok := r.Permission(); ok {
 		return Grant{Holder: p.Service, Service: true, For: p.Source, ForAccount: p.SourceAccount, Actions: []string{p.Action},

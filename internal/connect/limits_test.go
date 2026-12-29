@@ -3,6 +3,7 @@ package connect
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -55,8 +57,7 @@ func (f folders) Effects(_ string, _, settings map[string]any, _ []string, _ []o
 	action := map[string]string{"read": "s3:GetObject", "write": "s3:PutObject"}[settings["profile"].(string)]
 	list := offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")})
 	if folder != "" {
-		list = offer.PolicyWith("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")},
-			offer.Condition{Operator: "StringLike", Key: "s3:prefix", Values: []offer.Value{offer.Literal(folder + "*")}})
+		list = when("s3:ListBucket", offer.RefTo("arn", ""), test("StringLike", "s3:prefix", folder+"*"))
 	}
 	out := []offer.Effect{
 		offer.Policy("Allow", []string{action}, []offer.Value{offer.RefTo("arn", "/"+folder+"*")}), list,
@@ -67,6 +68,14 @@ func (f folders) Effects(_ string, _, settings map[string]any, _ []string, _ []o
 		out = f.change(settings, out)
 	}
 	return out, nil
+}
+
+func test(operator, key string, values ...string) perm.Operator {
+	return perm.Operator{Name: operator, Keys: []perm.Key{{Name: key, Values: values}}}
+}
+
+func when(action string, resource offer.Value, conditions ...perm.Operator) offer.Effect {
+	return offer.PolicyWith(offer.IdentityPolicy{Effect: "Allow", Actions: []string{action}, Resources: []offer.Value{resource}, Condition: conditions})
 }
 
 func limitKinds() kinds {
@@ -219,16 +228,6 @@ func TestMoreThanTheConnection(t *testing.T) {
 func TestWhatATargetMakesOfALimit(t *testing.T) {
 	arn := []offer.Value{offer.RefTo("arn", "")}
 	isLimit := func(s map[string]any) bool { return s["folder"] != "" }
-	like := func(op, key string, values ...string) offer.Condition {
-		c := offer.Condition{Operator: op, Key: key}
-		for _, v := range values {
-			c.Values = append(c.Values, offer.Literal(v))
-		}
-		return c
-	}
-	statement := func(action string, resource offer.Value, conditions ...offer.Condition) offer.Effect {
-		return offer.PolicyWith("Allow", []string{action}, []offer.Value{resource}, conditions...)
-	}
 	tail := offer.RefTo("arn", "/${user}/*")
 	for name, c := range map[string]struct {
 		limit []offer.Effect
@@ -237,23 +236,23 @@ func TestWhatATargetMakesOfALimit(t *testing.T) {
 	}{
 		"nothing":                   {nil, nil, diag.CodeInternal},
 		"only a value":              {[]offer.Effect{offer.Pair("x", offer.RefTo("arn", ""), offer.AtMost(9))}, nil, diag.CodeInternal},
-		"assuming a role":           {[]offer.Effect{statement("sts:AssumeRole", tail)}, []offer.Effect{offer.Policy("Allow", []string{"sts:*"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeInternal},
-		"every action":              {[]offer.Effect{statement("*", tail)}, []offer.Effect{offer.Policy("Allow", []string{"*"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeInternal},
-		"an output of no variable":  {[]offer.Effect{statement("s3:GetObject", offer.RefTo("id", "/${user}/*"))}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.RefTo("id", "/*")})}, diag.CodeInternal},
-		"one condition twice":       {[]offer.Effect{statement("s3:ListBucket", arn[0], like("StringLike", "s3:prefix", "${user}/"), like("StringLike", "S3:Prefix", "b"))}, nil, diag.CodeInternal},
+		"assuming a role":           {[]offer.Effect{when("sts:AssumeRole", tail)}, []offer.Effect{offer.Policy("Allow", []string{"sts:*"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeInternal},
+		"every action":              {[]offer.Effect{when("*", tail)}, []offer.Effect{offer.Policy("Allow", []string{"*"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeInternal},
+		"an output of no variable":  {[]offer.Effect{when("s3:GetObject", offer.RefTo("id", "/${user}/*"))}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.RefTo("id", "/*")})}, diag.CodeInternal},
+		"one condition twice":       {[]offer.Effect{when("s3:ListBucket", arn[0], test("StringLike", "s3:prefix", "${user}/"), test("StringLike", "S3:Prefix", "b"))}, nil, diag.CodeInternal},
 		"an invalid effect":         {[]offer.Effect{offer.Policy("Allow", nil, arn)}, nil, diag.CodeInternal},
-		"a denial":                  {[]offer.Effect{statement("s3:GetObject", tail), offer.Policy("Deny", []string{"s3:PutObject"}, arn)}, nil, ""},
-		"a wildcard action":         {[]offer.Effect{statement("S3:getobject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:Get*"}, []offer.Value{offer.RefTo("arn", "/*")})}, ""},
-		"what is only denied":       {[]offer.Effect{statement("s3:PutObject", tail)}, []offer.Effect{offer.Policy("Deny", []string{"s3:PutObject"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeLimitExceedsConnection},
-		"another output":            {[]offer.Effect{statement("s3:GetObject", offer.RefTo("name", "/${user}/*"))}, nil, diag.CodeLimitExceedsConnection},
-		"a literal for an output":   {[]offer.Effect{statement("s3:GetObject", offer.Literal("/${user}/*"))}, nil, diag.CodeLimitExceedsConnection},
-		"any resource":              {[]offer.Effect{statement("s3:GetObject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.Literal("*")})}, ""},
-		"a lost condition":          {[]offer.Effect{statement("s3:GetObject", tail)}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
-		"another condition":         {[]offer.Effect{statement("s3:GetObject", tail, like("StringEquals", "k", "w"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
-		"no wildcard in Equals":     {[]offer.Effect{statement("s3:GetObject", tail, like("StringEquals", "k", "vw"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v*"))}, diag.CodeLimitExceedsConnection},
-		"the same condition":        {[]offer.Effect{statement("s3:GetObject", tail, like("StringEquals", "K", "v"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v", "w"))}, ""},
-		"a narrower condition":      {[]offer.Effect{statement("s3:GetObject", tail, like("StringLike", "k", "a/b*"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringLike", "k", "a/*"))}, ""},
-		"fewer things are excluded": {[]offer.Effect{statement("s3:GetObject", tail, like("StringNotLike", "k", "a"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringNotLike", "k", "a", "b"))}, diag.CodeLimitExceedsConnection},
+		"a denial":                  {[]offer.Effect{when("s3:GetObject", tail), offer.Policy("Deny", []string{"s3:PutObject"}, arn)}, nil, ""},
+		"a wildcard action":         {[]offer.Effect{when("S3:getobject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:Get*"}, []offer.Value{offer.RefTo("arn", "/*")})}, ""},
+		"what is only denied":       {[]offer.Effect{when("s3:PutObject", tail)}, []offer.Effect{offer.Policy("Deny", []string{"s3:PutObject"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeLimitExceedsConnection},
+		"another output":            {[]offer.Effect{when("s3:GetObject", offer.RefTo("name", "/${user}/*"))}, nil, diag.CodeLimitExceedsConnection},
+		"a literal for an output":   {[]offer.Effect{when("s3:GetObject", offer.Literal("/${user}/*"))}, nil, diag.CodeLimitExceedsConnection},
+		"any resource":              {[]offer.Effect{when("s3:GetObject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.Literal("*")})}, ""},
+		"a lost condition":          {[]offer.Effect{when("s3:GetObject", tail)}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
+		"another condition":         {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "k", "w"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
+		"no wildcard in Equals":     {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "k", "vw"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v*"))}, diag.CodeLimitExceedsConnection},
+		"the same condition":        {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "K", "v"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v", "w"))}, ""},
+		"a narrower condition":      {[]offer.Effect{when("s3:GetObject", tail, test("StringLike", "k", "a/b*"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringLike", "k", "a/*"))}, ""},
+		"fewer things are excluded": {[]offer.Effect{when("s3:GetObject", tail, test("StringNotLike", "k", "a"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringNotLike", "k", "a", "b"))}, diag.CodeLimitExceedsConnection},
 	} {
 		t.Run(name, func(t *testing.T) {
 			k := limitKinds()
@@ -262,26 +261,11 @@ func TestWhatATargetMakesOfALimit(t *testing.T) {
 					return c.limit
 				}
 				if c.wide != nil {
-					// A connection cannot have a condition yet, so it is compared by itself below.
-					return append(c.wide, usual[2:]...)
+					return append(slices.Clone(c.wide), usual[2:]...)
 				}
 				return usual
 			}}
-			var ds []diag.Diagnostic
-			if conditional := func() bool {
-				for _, e := range c.wide {
-					if p, ok := e.Policy(); ok && len(p.Conditions) > 0 {
-						return true
-					}
-				}
-				return false
-			}(); conditional {
-				if excess(statementsOf(c.limit), statementsOf(c.wide)) != nil {
-					ds = []diag.Diagnostic{{Code: diag.CodeLimitExceedsConnection}}
-				}
-			} else {
-				_, ds = resolve(limited(user("user"), folder("${user}/")), k.lookup)
-			}
+			_, ds := resolve(limited(user("user"), folder("${user}/")), k.lookup)
 			if c.code != "" {
 				only(t, ds, c.code)
 			} else if len(ds) > 0 {
@@ -336,17 +320,6 @@ func TestTheKindChecksTheLimits(t *testing.T) {
 	}
 	if _, ds = resolve(limited(user("user"), folder("${user}/")), k.lookup); len(ds) != 1 {
 		t.Errorf("%+v", ds)
-	}
-}
-
-// The modules cannot take a condition yet, so losing it would give a connection too much.
-func TestAConnectionWithAConditionIsRefused(t *testing.T) {
-	defs := limited(nil)
-	defs[0].Limits = nil
-	defs[0].Connections[0] = folder("a/")
-	_, ds := resolve(defs, limitKinds().lookup)
-	if d := only(t, ds, diag.CodeInternal); !strings.Contains(d.Summary, "condition") {
-		t.Errorf("%+v", d)
 	}
 }
 

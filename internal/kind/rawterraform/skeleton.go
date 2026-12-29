@@ -107,7 +107,7 @@ terraform {
 
 // grants reports whether the connection to target gives policy statements.
 func grants(target string, effects []offer.Rendered) bool {
-	return slices.ContainsFunc(effects, func(e offer.Rendered) bool {
+	return !conditional(target, effects) && slices.ContainsFunc(effects, func(e offer.Rendered) bool {
 		_, policy := e.Policy()
 		return policy && e.Source() == target
 	})
@@ -115,7 +115,7 @@ func grants(target string, effects []offer.Rendered) bool {
 
 // allows reports whether the connection to target gives a finished policy.
 func allows(target string, effects []offer.Rendered) bool {
-	return slices.ContainsFunc(effects, func(e offer.Rendered) bool {
+	return conditional(target, effects) || slices.ContainsFunc(effects, func(e offer.Rendered) bool {
 		_, access := e.Access()
 		return access && e.Source() == target
 	})

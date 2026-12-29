@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -314,5 +315,30 @@ func TestWithSourceMarksAPairAndLeavesAPolicyAlone(t *testing.T) {
 	pol, _ := Policy("Allow", []string{"a"}, []Value{Literal("r")}).Render(func(string, string) string { return "" })
 	if got, ok := pol.WithSource("x").Policy(); !ok || got.Effect != "Allow" {
 		t.Errorf("policy lost: %+v", got)
+	}
+}
+
+// A condition goes with its statement, and not one that is only half there: IAM would
+// take that as no condition, or refuse the policy when it is deployed.
+func TestAPolicyKeepsItsCondition(t *testing.T) {
+	with := func(c ...perm.Operator) Effect {
+		return PolicyWith(IdentityPolicy{Effect: "Allow", Actions: []string{"a"}, Resources: []Value{Literal("r")}, Condition: c})
+	}
+	good := perm.Operator{Name: "Null", Keys: []perm.Key{{Name: "k", Values: []string{"false"}}}}
+	r, err := with(good).Render(func(string, string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := r.Policy(); !reflect.DeepEqual(p.Condition, []perm.Operator{good}) {
+		t.Errorf("%+v", p)
+	}
+	for name, bad := range map[string]perm.Operator{
+		"no operator": {Keys: good.Keys},
+		"no key":      {Name: "Null"},
+		"no value":    {Name: "Null", Keys: []perm.Key{{Name: "k"}}},
+	} {
+		if with(bad).Valid() == nil {
+			t.Errorf("%s: want an error", name)
+		}
 	}
 }

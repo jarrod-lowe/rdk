@@ -176,7 +176,7 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 				access[r.Source()] = append(access[r.Source()], statements...)
 			}
 			if p, ok := r.Policy(); ok {
-				others = append(others, perm.Out{Actions: p.Actions, Resources: p.Resources})
+				others = append(others, perm.Out{Actions: p.Actions, Resources: p.Resources, Condition: p.Condition})
 			}
 		}
 		var parts []part

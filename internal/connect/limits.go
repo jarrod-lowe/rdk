@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -174,7 +175,7 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
-			"remove it: the credentials of a limit then reach nothing there; rdk cannot narrow this kind yet")
+			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket can be narrowed")
 		return nil, nil, false
 	}
 	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)
@@ -268,12 +269,9 @@ func (r *limitResolver) statement(target string, p offer.IdentityPolicy) (json.R
 			return ""
 		})
 	}
-	texts := func(values []offer.Value) any {
-		var out []string
-		for _, v := range values {
-			out = append(out, text(v))
-		}
-		return shortList(out)
+	var resources []string
+	for _, v := range p.Resources {
+		resources = append(resources, text(v))
 	}
 	for _, a := range p.Actions {
 		// A role that is assumed does not keep the limit.
@@ -285,22 +283,24 @@ func (r *limitResolver) statement(target string, p offer.IdentityPolicy) (json.R
 		Effect           string
 		Action, Resource any
 		Condition        map[string]map[string]any `json:",omitempty"`
-	}{Effect: p.Effect, Action: shortList(p.Actions), Resource: texts(p.Resources)}
+	}{Effect: p.Effect, Action: shortList(p.Actions), Resource: shortList(resources)}
 	seen := map[string]bool{}
-	for _, c := range p.Conditions {
-		// In one statement IAM would take a second as more values for the first.
-		if id := c.Operator + " " + strings.ToLower(c.Key); seen[id] {
-			return nil, fmt.Errorf("it has two conditions %s on %s", c.Operator, c.Key)
-		} else {
+	for _, op := range p.Condition {
+		for _, key := range op.Keys {
+			// In one statement IAM would take a second as more values for the first.
+			id := op.Name + " " + strings.ToLower(key.Name)
+			if seen[id] {
+				return nil, fmt.Errorf("it has two conditions %s on %s", op.Name, key.Name)
+			}
 			seen[id] = true
+			if out.Condition == nil {
+				out.Condition = map[string]map[string]any{}
+			}
+			if out.Condition[op.Name] == nil {
+				out.Condition[op.Name] = map[string]any{}
+			}
+			out.Condition[op.Name][key.Name] = shortList(key.Values)
 		}
-		if out.Condition == nil {
-			out.Condition = map[string]map[string]any{}
-		}
-		if out.Condition[c.Operator] == nil {
-			out.Condition[c.Operator] = map[string]any{}
-		}
-		out.Condition[c.Operator][c.Key] = texts(c.Values)
 	}
 	b, err := plainJSON(out)
 	return b, errors.Join(bad, err)
@@ -359,7 +359,7 @@ func excess(limit, connection []offer.IdentityPolicy) error {
 			}
 			for _, resource := range p.Resources {
 				if !slices.ContainsFunc(may, func(c offer.IdentityPolicy) bool {
-					return slices.ContainsFunc(c.Resources, func(r offer.Value) bool { return within(resource, r) }) && conditionsHold(p.Conditions, c.Conditions)
+					return slices.ContainsFunc(c.Resources, func(r offer.Value) bool { return within(resource, r) }) && conditionsHold(p.Condition, c.Condition)
 				}) {
 					return fmt.Errorf("the connection allows %s on less", action)
 				}
@@ -388,24 +388,31 @@ func within(narrow, wide offer.Value) bool {
 
 // conditionsHold says whether each of the connection's conditions is among the limit's, with
 // no other values.
-func conditionsHold(limit, connection []offer.Condition) bool {
-	for _, c := range connection {
-		if !slices.ContainsFunc(limit, func(l offer.Condition) bool {
-			if l.Operator != c.Operator || !strings.EqualFold(l.Key, c.Key) {
+func conditionsHold(limit, connection []perm.Operator) bool {
+	for _, op := range connection {
+		for _, wide := range op.Keys {
+			if !slices.ContainsFunc(limit, func(l perm.Operator) bool {
+				return l.Name == op.Name && slices.ContainsFunc(l.Keys, func(narrow perm.Key) bool {
+					return strings.EqualFold(narrow.Name, wide.Name) && valuesHold(op.Name, narrow.Values, wide.Values)
+				})
+			}) {
 				return false
 			}
-			if strings.Contains(c.Operator, "Not") { // there, fewer values allow more
-				return reflect.DeepEqual(l.Values, c.Values)
-			}
-			like := strings.Contains(c.Operator, "Like")
-			return !slices.ContainsFunc(l.Values, func(v offer.Value) bool {
-				return !slices.ContainsFunc(c.Values, func(w offer.Value) bool { return reflect.DeepEqual(v, w) || like && within(v, w) })
-			})
-		}) {
-			return false
 		}
 	}
 	return true
+}
+
+// valuesHold says whether a condition with the narrow values is met only if one with the
+// wide values is.
+func valuesHold(operator string, narrow, wide []string) bool {
+	if strings.Contains(operator, "Not") { // there, fewer values allow more
+		return slices.Equal(narrow, wide)
+	}
+	like := strings.Contains(operator, "Like")
+	return !slices.ContainsFunc(narrow, func(v string) bool {
+		return !slices.ContainsFunc(wide, func(w string) bool { return v == w || like && covers(w, v) })
+	})
 }
 
 // covers says whether IAM's pattern matches everything that text does, which can be a

@@ -32,6 +32,36 @@ func showValue(v any) string {
 	return fmt.Sprintf("%s %v", yamlType(v), v)
 }
 
+// checkBool validates a BoolType value. The key is what stands before it in the file.
+func checkBool(file string, f schema.Field, key string, v any) error {
+	if _, ok := v.(bool); ok {
+		return nil
+	}
+	return diag.New(diag.Diagnostic{
+		Code:    diag.CodeFieldNotBool,
+		File:    file,
+		Field:   f.Name,
+		Summary: fmt.Sprintf("field %q must be true or false, got %s", f.Name, showValue(v)),
+		Hint:    fmt.Sprintf("write %[1]s: true or %[1]s: false, without quotes", key),
+	})
+}
+
+// parseIntOrWord is parseInt, and takes the field's words too, as they are.
+func parseIntOrWord(file string, f schema.Field, v any) (any, error) {
+	if s, ok := v.(string); ok && slices.Contains(f.Words, s) {
+		return s, nil
+	}
+	return parseInt(file, f, v)
+}
+
+// orWords is the field's words, for the end of a message that says what it takes.
+func orWords(f schema.Field) string {
+	if len(f.Words) == 0 {
+		return ""
+	}
+	return " or " + strings.Join(f.Words, " or ")
+}
+
 // parseInt validates an IntType value and normalises it to Go's int. goccy
 // decodes a YAML integer into map[string]any as uint64 when it is
 // non-negative and int64 when negative, and a value written with a fraction
@@ -47,7 +77,7 @@ func parseInt(file string, f schema.Field, v any) (int, error) {
 			Code:    diag.CodeFieldNotInt,
 			File:    file,
 			Field:   f.Name,
-			Summary: fmt.Sprintf("field %q must be a whole number, got %s", f.Name, showValue(v)),
+			Summary: fmt.Sprintf("field %q must be a whole number%s, got %s", f.Name, orWords(f), showValue(v)),
 			Hint:    hint,
 		})
 	}
@@ -60,7 +90,7 @@ func parseInt(file string, f schema.Field, v any) (int, error) {
 			}
 			summary = fmt.Sprintf("field %q is %v, too %s for a whole number", f.Name, v, size)
 		} else {
-			summary = fmt.Sprintf("field %q is %v, outside the allowed range %s", f.Name, v, boundsText(f))
+			summary = fmt.Sprintf("field %q is %v, outside the allowed range %s%s", f.Name, v, boundsText(f), orWords(f))
 		}
 		return diag.New(diag.Diagnostic{
 			Code:    diag.CodeIntOutOfRange,
