@@ -789,7 +789,11 @@ clients:
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
 - **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
-  every passkey is useless. So the pipeline stops a new name while the pool has deletion protection.
+  every passkey is useless.
+  - **A new name for the pool** is stopped by the pipeline while the pool has deletion protection.
+  - **A new name for the project** is refused by `rdk apply`.
+  - **A new name for an environment is not stopped.** The new environment starts empty, with a new pool that has no
+    people in it. The old environment stays in AWS with its pool, and nothing manages it.
 
 Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
 All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.

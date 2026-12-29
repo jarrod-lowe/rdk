@@ -2391,9 +2391,12 @@ those settings.
   `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
   have one address in a Region, so the check for equal names goes over accounts.
 - **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
-  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool or
-  the environment keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
+  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool
+  keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
   `rdk apply` (DD-27). The way round is to turn protection off, in a deployment of its own.
+- **A new name for an environment is not stopped.** Its state is kept under its name, so the new environment starts empty, with a
+  new pool. The old one stays, with its people and passkeys, and nothing manages it. The check has nothing to stop, as the plan only creates. It
+  does stop the plan if somebody moves the state to the new name.
 - **That check covers any user pool**, also one of a module of the user's. If the plan does not say whether a pool is protected, it
   counts as protected. A login address whose pool is not in the plan is not judged.
 - **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
@@ -2421,8 +2424,8 @@ until it has the fields.
   pool count while it is made and straight after, and that the list of calls is complete.
 - **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
   through Cloud Control.
-- **`rdk apply` says nothing of a new name for the pool or the environment**, as it does not know the old one. The pull request's plan
-  fails.
+- **`rdk apply` says nothing of a new name for the pool**, as it does not know the old one. The pull request's plan fails. For a new
+  name for an environment, nothing speaks of the pool that is left behind. The new environment only needs a bootstrap of its own, as any does.
 - **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
   one that it sent, and not with AWS. The apps, scopes and address are compared.
 - **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and
