@@ -336,7 +336,6 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 		})
 	}
 	out := make([]string, 0, len(list))
-	seen := map[string]int{}
 	for i, item := range list {
 		it := *f.Item
 		it.Name = fmt.Sprintf("%s[%d]", f.Name, i)
@@ -346,26 +345,38 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 		if err := checkString(file, it, item); err != nil {
 			return nil, err
 		}
-		s := item.(string)
-		if f.Unique {
-			key := s
-			if f.UniqueFold {
-				key = strings.ToLower(s)
-			}
-			if first, dup := seen[key]; dup {
-				return nil, diag.New(diag.Diagnostic{
-					Code:    diag.CodeListDuplicate,
-					File:    file,
-					Field:   it.Name,
-					Summary: fmt.Sprintf("field %q repeats %q, already given as %s[%d]", it.Name, s, f.Name, first),
-					Hint:    "remove the repeat",
-				})
-			}
-			seen[key] = i
-		}
-		out = append(out, s)
+		out = append(out, item.(string))
+	}
+	if err := checkRepeats(file, f, out); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// checkRepeats refuses an item that is in a list twice, if the field says so.
+func checkRepeats(file string, f schema.Field, items []string) error {
+	if !f.Unique {
+		return nil
+	}
+	seen := map[string]int{}
+	for i, s := range items {
+		key := s
+		if f.UniqueFold {
+			key = strings.ToLower(s)
+		}
+		if first, dup := seen[key]; dup {
+			name := fmt.Sprintf("%s[%d]", f.Name, i)
+			return diag.New(diag.Diagnostic{
+				Code:    diag.CodeListDuplicate,
+				File:    file,
+				Field:   name,
+				Summary: fmt.Sprintf("field %q repeats %q, already given as %s[%d]", name, s, f.Name, first),
+				Hint:    "remove the repeat",
+			})
+		}
+		seen[key] = i
+	}
+	return nil
 }
 
 // checkMapKey applies the field's rule for its keys: KeyPattern if it has one,

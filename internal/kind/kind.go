@@ -334,8 +334,19 @@ type Limiter interface {
 	// allow it too, which a test checks.
 	LimitPolicies() []offer.IdentityPolicy
 	// LimitGoRequires is the modules that the code of a definition with limits needs, besides
-	// GoRequires. A project without limits is not asked for them.
-	LimitGoRequires() []emit.GoRequire
+	// GoRequires. A project without limits is not asked for them. rows says whether one of the
+	// limits has a value from the rows of a table, which needs more.
+	LimitGoRequires(rows bool) []emit.GoRequire
+}
+
+// RowKeeper is an optional capability of an Offerer: a table whose rows can hold the ids that
+// belong to a caller (DD-37). A function with limits queries it by itself, before the user's
+// code runs.
+type RowKeeper interface {
+	Offerer
+	// RowTable says how to query the rows with one partition key, which can have ${name} in it for
+	// a value that is not known yet, and what that has to be allowed.
+	RowTable(attrs map[string]any, partition string) offer.RowTable
 }
 
 // buildRegistry indexes kinds by name, rejecting a duplicate name as a

@@ -1,0 +1,4 @@
+kind: dynamodb-table
+name: core-table
+description: Logins, and the accounts that each may use
+expiry: expires_at

@@ -94,6 +94,9 @@ func limitSource(v offer.LimitValue) string {
 		return "the claim " + codeSpan(v.Detail) + " of the login token, which the API has checked"
 	case offer.FromCaller:
 		return "the name of the AWS role that signed the request"
+	case offer.FromRows:
+		return fmt.Sprintf("an id from the caller's own rows of %s, which are read for each call: what follows %s in the sort key, where the partition key is %s",
+			v.Rows.In, codeSpan(v.Rows.Sort), codeSpan(v.Rows.Partition))
 	}
 	return "the field " + codeSpan(v.Detail) + " of the function's input, as its caller sends it"
 }

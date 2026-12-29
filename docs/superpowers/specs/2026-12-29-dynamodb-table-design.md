@@ -123,8 +123,9 @@ connections:
   that there is one.
 - The function gets `table_name` and `table_arn`.
 
-A function with `limits` (DD-37) gets nothing of a table with a limit's credentials, and `rdk apply` refuses a limit that names a
-table, until the second part below is built.
+A function with `limits` (DD-37) gets only the rows that a limit names, with that limit's credentials. There, `rows` can hold a value of
+the caller, as in `A#${account}#*`. The caller's own rows can also say which accounts they may use (`from: rows`). Both are in
+`2026-12-29-limited-credentials-design.md`.
 
 ## What the deploy roles may do
 
@@ -170,5 +171,4 @@ deletes an expired row, which takes days.
 
 ## Left for later
 
-- **The second part:** `rows` in `limits`, such as `A#${account}#*`, and values from the caller's own rows (`from: rows`).
 - Streams, backups and restores, moving to a restored table, auto scaling, indexes, and the cheaper class of storage.

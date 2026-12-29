@@ -140,15 +140,24 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 // refuse everyone. The lambda kind reports one from the input.
 func checkLimitsFrom(f parse.Definition, c generate.Caller) []diag.Diagnostic {
 	var ds []diag.Diagnostic
+	check := func(field string, v offer.LimitValue) {
+		if v.Source == offer.FromInput || slices.Contains(c.LimitsFrom, string(v.Source)) {
+			return
+		}
+		ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitInputMismatch, File: f.File, Field: field,
+			Summary: fmt.Sprintf("%q has %q, and a caller of the %s %q never has that", field, v.From(), c.Kind, c.Name),
+			Hint:    "take the value from " + strings.Join(c.LimitsFrom, " or ") + ", as in caller.role"})
+	}
 	for _, l := range f.Limits {
 		for _, v := range l.Values {
-			if v.Source == offer.FromInput || slices.Contains(c.LimitsFrom, string(v.Source)) {
+			field := "limits." + l.Name + ".values." + v.Name
+			if v.Source != offer.FromRows {
+				check(field+".from", v)
 				continue
 			}
-			field := "limits." + l.Name + ".values." + v.Name + ".from"
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitInputMismatch, File: f.File, Field: field,
-				Summary: fmt.Sprintf("%q is %q, and a caller of the %s %q never has that", field, v.From(), c.Kind, c.Name),
-				Hint:    "take the value from " + strings.Join(c.LimitsFrom, " or ") + ", as in caller.role"})
+			for _, of := range v.Rows.Values { // whose rows they are
+				check(field+".partition", of)
+			}
 		}
 	}
 	return ds

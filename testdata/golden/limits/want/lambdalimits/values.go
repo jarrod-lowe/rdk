@@ -16,10 +16,10 @@ type Value struct {
 	source source
 }
 
-// source is where a value comes from. A source of another kind, such as the ids in the
-// caller's own rows of a DynamoDB table, is a new type here with a function that makes a
-// Value of it. That is why read has a context. Such a source gives several values, so
-// policy has to learn to fill in a list, and the cache needs a shorter life for them.
+// source is where a value comes from. A source of another kind is a new type here with a
+// function that makes a Value of it. The ids in a caller's own rows of a DynamoDB table are
+// not one: a caller has several, and the handler chooses. They are in rows.go, which is there
+// only if the project uses it.
 type source interface {
 	// check says why the source cannot work with an input of the type.
 	check(in reflect.Type) error

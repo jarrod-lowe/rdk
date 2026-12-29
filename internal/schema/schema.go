@@ -152,7 +152,7 @@ type Field struct {
 	// InLimit marks a setting of an offer that may hold ${value}, a value of the caller,
 	// in a function's `limits` (DD-37). Everywhere else ${ is an error. What the target makes
 	// of the setting has to be only the resources and conditions of IAM statements. Only a
-	// StringType setting without Choices may have it.
+	// StringType setting without Choices may have it, or a ListType of such texts.
 	InLimit bool
 
 	// Planned marks a field that is designed and not built: giving it is a

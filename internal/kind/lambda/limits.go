@@ -26,6 +26,9 @@ var limitsFS embed.FS
 const (
 	limitsDir = "lambdalimits"
 	launchDir = "lambdalimits/launch"
+	// rowsFile is the file of limitsDir that needs the client of DynamoDB. It is shipped only to
+	// projects that have a value from the rows of a table.
+	rowsFile = "rows.go"
 	// launcherOut is where the launcher's main lands. It is not in lambda/, as the build
 	// program takes every directory there for a function.
 	launcherOut = "launcher"
@@ -45,10 +48,17 @@ var limitGoRequires = []string{
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws",
 }
 
+// rowGoRequires are those that rowsFile imports, besides limitGoRequires.
+var rowGoRequires = []string{"github.com/aws/aws-sdk-go-v2/service/dynamodb"}
+
 // LimitGoRequires lists those modules at the versions in rdk's go.mod, as GoRequires does.
-func (Kind) LimitGoRequires() []emit.GoRequire {
+func (Kind) LimitGoRequires(rows bool) []emit.GoRequire {
+	paths := limitGoRequires
+	if rows {
+		paths = slices.Concat(paths, rowGoRequires)
+	}
 	var out []emit.GoRequire
-	for _, p := range limitGoRequires {
+	for _, p := range paths {
 		out = append(out, emit.GoRequire{Path: p, Version: ownmod.Version(p)})
 	}
 	return out
@@ -60,15 +70,31 @@ func (Kind) LimitPolicies() []offer.IdentityPolicy {
 	return []offer.IdentityPolicy{{Effect: "Allow", Actions: []string{"sts:GetScopedCredentials"}, Resources: []offer.Value{offer.Literal("*")}}}
 }
 
-// goName is what the generated code calls a limit: OwnFiles for own-files.
+// goName is what the generated code calls a limit: OwnFiles for own-files. The name of a
+// value can also have a _.
 func goName(limit string) string {
 	var b strings.Builder
-	for _, word := range strings.Split(limit, "-") {
+	for _, word := range strings.FieldsFunc(limit, func(r rune) bool { return r == '-' || r == '_' }) {
 		if word != "" {
 			b.WriteString(strings.ToUpper(word[:1]) + word[1:])
 		}
 	}
 	return b.String()
+}
+
+// listName is what it calls the list of a caller's ids for a value: Accounts for account.
+func listName(value string) string { return goName(value) + "s" }
+
+// sameRows says whether two values from rows are read by one query.
+func sameRows(a, b *offer.LimitRows) bool {
+	return a.In == b.In && a.Partition == b.Partition && a.Sort == b.Sort
+}
+
+// runtimeRows is where a caller's ids are, as the runtime has it. The generated code has the
+// same: see limits.go.tmpl.
+func runtimeRows(r *offer.LimitRows) lambdalimits.Rows {
+	return lambdalimits.Rows{Table: r.Variable, PartitionKey: r.Table.PartitionKey, SortKey: r.Table.SortKey, Expiry: r.Table.Expiry,
+		Partition: r.Partition, Values: runtimeValues(r.Values), Sort: r.Sort}
 }
 
 // runtimeValues is a limit's values as the runtime has them. The generated code makes the
@@ -83,6 +109,8 @@ func runtimeValues(values []offer.LimitValue) []lambdalimits.Value {
 			out = append(out, lambdalimits.IAMRole(v.Name))
 		case offer.FromInput:
 			out = append(out, lambdalimits.InputField(v.Name, v.Detail))
+		case offer.FromRows:
+			out = append(out, lambdalimits.RowID(v.Name))
 		}
 	}
 	return out
@@ -94,15 +122,18 @@ func (Kind) CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.Fie
 	if len(limits) == 0 {
 		return nil
 	}
-	out := checkCallers(attrs, limits)
-	names := map[string]string{}
+	out := slices.Concat(checkCallers(attrs, limits), checkNames(limits))
 	for _, l := range limits {
 		field := "limits." + l.Name
-		if first, clash := names[goName(l.Name)]; clash {
-			out = append(out, schema.FieldError{Code: diag.CodeLimitNameClash, Field: field,
-				Summary: fmt.Sprintf("the limits %q and %q would both be %s in Go", first, l.Name, goName(l.Name)), Hint: "rename one of them"})
-		} else {
-			names[goName(l.Name)] = l.Name
+		for _, v := range l.Values {
+			if v.Source != offer.FromRows {
+				continue
+			}
+			if err := runtimeRows(v.Rows).Valid(); err != nil {
+				out = append(out, schema.FieldError{Code: diag.CodeLimitValueUnsafe, Field: field + ".values." + v.Name,
+					Summary: fmt.Sprintf("the rows of %q could be another caller's, or cannot be read: %v", field+".values."+v.Name, err),
+					Hint:    "put a character such as # on both sides of ${...}, that is not a letter, a digit or a wildcard"})
+			}
 		}
 		if l.Policy != "" {
 			out = append(out, checkPolicy(field+".allow", l)...)
@@ -125,6 +156,68 @@ func (Kind) CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.Fie
 	return out
 }
 
+// checkNames checks that each limit, and each list of ids, has a name of its own in Go.
+func checkNames(limits []offer.Limit) []schema.FieldError {
+	var out []schema.FieldError
+	limitOf := map[string]string{}
+	for _, l := range limits {
+		if first, clash := limitOf[goName(l.Name)]; clash {
+			out = append(out, schema.FieldError{Code: diag.CodeLimitNameClash, Field: "limits." + l.Name,
+				Summary: fmt.Sprintf("the limits %q and %q would both be %s in Go", first, l.Name, goName(l.Name)), Hint: "rename one of them"})
+		} else {
+			limitOf[goName(l.Name)] = l.Name
+		}
+	}
+	type list struct {
+		field string
+		value offer.LimitValue
+	}
+	lists := map[string]list{}
+	for _, l := range limits {
+		for _, v := range l.Values {
+			if v.Source != offer.FromRows {
+				continue
+			}
+			name, field := listName(v.Name), "limits."+l.Name+".values."+v.Name
+			if limit, clash := limitOf[name]; clash {
+				out = append(out, schema.FieldError{Code: diag.CodeLimitNameClash, Field: field,
+					Summary: fmt.Sprintf("the list of %q and the limit %q would both be %s in Go", field, limit, name), Hint: "rename one of them"})
+			}
+			first, clash := lists[name]
+			if !clash {
+				lists[name] = list{field, v}
+			} else if first.value.Name != v.Name || !sameRows(first.value.Rows, v.Rows) {
+				out = append(out, schema.FieldError{Code: diag.CodeLimitNameClash, Field: field,
+					Summary: fmt.Sprintf("the lists of %q and %q would both be %s in Go, and they are not the same", first.field, field, name),
+					Hint:    "rename one of the values, or give both the same name, in, partition and sort"})
+			}
+		}
+	}
+	return out
+}
+
+// callerValue is a value that says who the caller is, and the field with its source.
+type callerValue struct {
+	offer.LimitValue
+	field string
+}
+
+// callerValues are those of a limit, with the ones by which the caller's rows are found.
+func callerValues(l offer.Limit) []callerValue {
+	var out []callerValue
+	for _, v := range l.Values {
+		at := "limits." + l.Name + ".values." + v.Name
+		if v.Source != offer.FromRows {
+			out = append(out, callerValue{v, at + ".from"})
+			continue
+		}
+		for _, r := range v.Rows.Values {
+			out = append(out, callerValue{r, at + ".partition"})
+		}
+	}
+	return out
+}
+
 // checkCallers checks that the function's input can have the values, and that they are all of
 // one kind of caller.
 func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldError {
@@ -135,8 +228,8 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 	var out []schema.FieldError
 	var first offer.LimitSource // of an HTTP caller
 	for _, l := range limits {
-		for _, v := range l.Values {
-			field := "limits." + l.Name + ".values." + v.Name + ".from"
+		for _, v := range callerValues(l) {
+			field := v.field
 			if v.Source == offer.FromInput {
 				if input.AWS == "" {
 					continue
@@ -204,6 +297,55 @@ type limitData struct {
 	GoName string
 }
 
+// ByRow says that the limit takes one of the caller's ids.
+func (l limitData) ByRow() bool { return offer.HasRows(l.Values) }
+
+// RowsName is the rowsData with the ids of such a limit, by its GoName.
+func (l limitData) RowsName(all []rowsData) string {
+	for _, v := range l.Values {
+		if v.Source != offer.FromRows {
+			continue
+		}
+		for _, r := range all {
+			if sameRows(r.LimitRows, v.Rows) {
+				return r.GoName
+			}
+		}
+	}
+	return ""
+}
+
+// rowsData is one query for a caller's ids. Several limits can use one, and so can values with
+// different names.
+type rowsData struct {
+	*offer.LimitRows
+	GoName string // the first of Lists
+	Lists  []listData
+}
+
+// listData is a method that lists a caller's ids.
+type listData struct{ GoName, Value string }
+
+// rowsOf are the queries of the limits.
+func rowsOf(limits []offer.Limit) []rowsData {
+	var out []rowsData
+	for _, l := range limits {
+		for _, v := range l.Values {
+			if v.Source != offer.FromRows {
+				continue
+			}
+			list := listData{listName(v.Name), v.Name}
+			i := slices.IndexFunc(out, func(r rowsData) bool { return sameRows(r.LimitRows, v.Rows) })
+			if i < 0 {
+				out = append(out, rowsData{v.Rows, list.GoName, []listData{list}})
+			} else if !slices.Contains(out[i].Lists, list) {
+				out[i].Lists = append(out[i].Lists, list)
+			}
+		}
+	}
+	return out
+}
+
 // Comment is the limit in one line, as a line end would end the comment.
 func (l limitData) Comment() string { return strings.Join(strings.Fields(l.Description), " ") }
 
@@ -219,6 +361,7 @@ func (l limitData) PolicyText() string {
 type limitedData struct {
 	codeData
 	Limits []limitData
+	Rows   []rowsData
 	// HTTP says that the function answers an HTTP API, so that a refused caller gets a 403.
 	HTTP bool
 }
@@ -226,8 +369,13 @@ type limitedData struct {
 // generateLimits emits what is there only for a function with limits, instead of the usual
 // main and handler. events is the import for AWS's types, or "" if the function has none.
 func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx emit.Context, out emit.Emitter) error {
+	rows := rowsOf(ctx.Limits)
+	except := rowsFile
+	if len(rows) > 0 {
+		except = ""
+	}
 	for _, dir := range []string{limitsDir, launchDir} {
-		if err := emitSource(out, limitsFS, dir, dir, ""); err != nil {
+		if err := emitSource(out, limitsFS, dir, dir, except); err != nil {
 			return err
 		}
 	}
@@ -239,7 +387,7 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 		return err
 	}
 
-	data := limitedData{codeData: d, HTTP: output.AWS == httpResponse}
+	data := limitedData{codeData: d, Rows: rows, HTTP: output.AWS == httpResponse}
 	for _, l := range ctx.Limits {
 		data.Limits = append(data.Limits, limitData{l, goName(l.Name)})
 	}
