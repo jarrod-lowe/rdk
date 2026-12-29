@@ -73,6 +73,19 @@ cognito() {
   aws cognito-idp "$@" --region "$region" --output json --no-cli-pager
 }
 
+# every <list> <id> <name> <arguments> prints all that Cognito lists, an id and a name on each
+# line. --max-results stops the AWS CLI from asking for the next page itself.
+every() {
+  local list=$1 id=$2 name=$3 next='' page
+  shift 3
+  while :; do
+    page=$(cognito "$@" --max-results 60 ${next:+--next-token "$next"} --query "{items: $list[].{id: $id, name: $name}, next: NextToken}") || return 1
+    jq -er '(.items // [])[] | "\(.id) \(.name)"' <<<"$page" || [ $? -eq 4 ] || return 1
+    next=$(jq -r '.next // empty' <<<"$page") || return 1
+    [ -n "$next" ] || return 0
+  done
+}
+
 # first_secret <pool> <client> prints true if the login still has its first secret, the only one
 # that Cognito ever shows, and false if not. The secret is not printed.
 first_secret() {
@@ -114,20 +127,19 @@ replace() {
 
 prefix=rdk-test-login-
 bad=
-all=$(cognito list-user-pools --max-results 60 --query 'UserPools[].{id: Id, name: Name}') ||
+all=$(every UserPools Id Name list-user-pools) ||
   stop "could not list the user pools of $name, to replace the first secrets of the test logins. What AWS says is above"
 while IFS= read -r pool_name; do
   # A deployment that failed can have left one of the same name, with logins of its own.
-  ids=$(jq -r --arg name "$pool_name" '(. // [])[] | select(.name == $name) | .id' <<<"$all")
+  ids=$(while read -r id is; do [ "$is" != "$pool_name" ] || echo "$id"; done <<<"$all")
   while IFS= read -r pool; do
     [ -n "$pool" ] || continue
-    if ! clients=$(cognito list-user-pool-clients --user-pool-id "$pool" --max-results 60 --query 'UserPoolClients[].{id: ClientId, name: ClientName}' |
-      jq -r --arg prefix "$prefix" '(. // [])[] | select(.name | startswith($prefix)) | "\(.id) \(.name)"'); then
+    if ! clients=$(every UserPoolClients ClientId ClientName list-user-pool-clients --user-pool-id "$pool"); then
       bad="$bad${bad:+, }those of $pool_name"
       continue
     fi
     while read -r client login; do
-      [ -n "$client" ] || continue
+      case $login in "$prefix"*) ;; *) continue ;; esac
       login="${login#"$prefix"} of $pool_name"
       replace "$pool" "$client" "$login" </dev/null || bad="$bad${bad:+, }$login"
     done <<<"$clients"

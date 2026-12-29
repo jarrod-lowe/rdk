@@ -1,4 +1,4 @@
-# R16: a login for tests (DD-49)
+# A login for tests (DD-49)
 
 **Status:** approved on 30 December 2026, and built. It was not tried in AWS yet: see [The live test](#the-live-test). It builds on the
 `user-pool` kind (DD-42), the tests after a deployment (DD-45) and login tokens on the HTTP API (DD-46).
@@ -105,7 +105,7 @@ Cognito's own login pages are not tested.
 ## What it costs
 
 [Cognito charges for each token](https://aws.amazon.com/cognito/pricing/) that an app gets for itself: US$0.00225 at the price of N. Virginia. That is one for each test login and run, with no
-price by the month. Refused requests are free. AWS lets a pool give [150 tokens a second](https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html), and that cannot be lowered. So a stolen secret could cost about
+price by the month. Refused requests are free. AWS lets an account get [150 tokens a second](https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html), and that cannot be lowered. So a stolen secret could cost about
 US$1,200 an hour, which is one more reason to keep none.
 
 ## The live test

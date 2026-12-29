@@ -14,6 +14,14 @@ import (
 const fakeCognito = `#!/bin/sh
 echo "aws $*" >> "$CALLS"
 refuse() { echo "An error occurred ($1) when calling the operation: no" >&2; exit 254; }
+# The second page is in a file of its own, if there is one.
+page() {
+  case "$2" in
+  *"--next-token more "*) jq '{items: ., next: null}' "$FAKE_POOL/$1-2" ;;
+  *) if [ -e "$FAKE_POOL/$1-2" ]; then next='"more"'; else next=null; fi
+    jq --argjson next "$next" '{items: ., next: $next}' "$FAKE_POOL/$1" ;;
+  esac
+}
 for a in "$@"; do
   case "$last" in --client-id) client=$a ;; --client-secret-id) id=$a ;; esac
   last=$a
@@ -21,8 +29,8 @@ done
 case "$*" in *"$FAKE_REFUSED"*) [ -z "$FAKE_REFUSED" ] || refuse AccessDeniedException ;; esac
 case "$2" in
 get-caller-identity) echo "$FAKE_LOGIN" ;;
-list-user-pools) cat "$FAKE_POOL/pools" ;;
-list-user-pool-clients) cat "$FAKE_POOL/clients" ;;
+list-user-pools) page pools "$*" ;;
+list-user-pool-clients) page clients "$*" ;;
 describe-user-pool-client) if [ -e "$FAKE_POOL/$client.first" ]; then echo true; else echo false; fi ;;
 list-user-pool-client-secrets) jq -Rn '[inputs]' "$FAKE_POOL/$client.secrets" ;;
 add-user-pool-client-secret)
@@ -102,6 +110,19 @@ func TestReplaceSecretsAfterOneThatStopped(t *testing.T) {
 		t.Errorf("%d, %s, %s\n%s", code, s.secrets("c1"), s.secrets("c2"), out)
 	}
 	mustContain(t, "calls", s.log(), "sleep 5")
+}
+
+// An account can have more pools, and a pool more clients, than Cognito lists at once.
+func TestReplaceSecretsReadsEveryPage(t *testing.T) {
+	t.Parallel()
+	s := loginsRepo(t)
+	for _, list := range []string{"pools", "clients"} {
+		s.write("pool/"+list+"-2", s.file(filepath.Join(s.repo, "pool", list)))
+		s.write("pool/"+list, `[{"id": "x", "name": "other"}]`)
+	}
+	if code, out := s.run("replace-secrets.sh", "dev"); code != 0 || s.secrets("c1") != "made" || s.secrets("c2") != "made" {
+		t.Errorf("%d, %s, %s\n%s", code, s.secrets("c1"), s.secrets("c2"), out)
+	}
 }
 
 func TestReplaceSecretsHasNothingToDo(t *testing.T) {
