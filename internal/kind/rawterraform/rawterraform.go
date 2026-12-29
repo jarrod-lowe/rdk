@@ -303,6 +303,9 @@ func (Kind) Outputs(attrs map[string]any) []string {
 	return out
 }
 
+// Publishable is any declared output, as only the author knows which are addresses.
+func (Kind) Publishable(map[string]any) offer.Publishable { return offer.Publishable{Chosen: true} }
+
 // Permissions is what the module needs the deployment to be allowed.
 func (Kind) Permissions(attrs map[string]any) []perm.Statement {
 	s, _ := attrs[perm.Field].([]perm.Statement)
@@ -399,9 +402,19 @@ func (Kind) DeliveredKey(target, key string) string {
 	return "var." + ConnectionInput(target) + "." + key
 }
 
-// CheckKey accepts every key: DeliveredKey makes them from rdk's own names, and
-// CheckReceived checks the target's.
-func (Kind) CheckKey(string) error { return nil }
+// CheckKey refuses an attribute that the module could not read, or that has the name of one
+// that holds a policy. The names of external addresses can give both. CheckReceived checks the target's
+// name.
+func (Kind) CheckKey(key string) error {
+	attr := key[strings.LastIndex(key, ".")+1:]
+	switch {
+	case attr == policyAttr || attr == statementsAttr:
+		return fmt.Errorf("rdk passes policies as %q", attr)
+	case attr == "" || attr[0] < 'a' || attr[0] > 'z':
+		return fmt.Errorf("Terraform can read %q only if it begins with a letter", attr)
+	}
+	return nil
+}
 
 // CheckReceived checks that each connection can have its input.
 func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered, _ []naming.Environment) []schema.FieldError {

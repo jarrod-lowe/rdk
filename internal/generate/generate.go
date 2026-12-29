@@ -122,7 +122,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	// One variables file per environment definition (not per environment that
 	// has a name: one with no named resource still needs its name and type).
 	for _, env := range envs {
-		if err := checkNames(defs, env, names); err != nil {
+		if err := checkNames(defs, graph, env, names); err != nil {
 			return nil, err
 		}
 		doc, err := tfvarsDoc(env, names, given)

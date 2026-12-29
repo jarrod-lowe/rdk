@@ -82,6 +82,45 @@ type Publisher interface {
 	Outputs(attrs map[string]any) []string // sorted
 }
 
+// AddressSource is an optional capability of a Publisher: its definitions can be the target of
+// an address that is published for other projects (DD-43). It is for an entry point that other
+// projects are meant to use, such as an API, and not for a bucket or a table: what those hold
+// is their own project's.
+type AddressSource interface {
+	Publisher
+	// Publishable is what the definition with these attributes has to publish, so a kind can
+	// have more values for a definition that lists more. Each output in it is one of Outputs.
+	// The empty answer means nothing.
+	Publishable(attrs map[string]any) offer.Publishable
+}
+
+// The module inputs that the spine fills for an AddressPublisher and an AddressReader, from the
+// naming policy's answers and what the resolver found.
+const (
+	// InputPublished is an AddressPublisher's: a map from offer.AddressInput to an object with
+	// the name of the parameter and the value for it.
+	InputPublished = "parameters"
+	// InputReadPath is an AddressReader's: the path of all that the other project publishes in
+	// this environment.
+	InputReadPath = "path"
+	// InputReadNames is an AddressReader's: a map from offer.AddressInput to the parameter's name.
+	InputReadNames = "names"
+)
+
+// AddressPublisher is an optional capability of a Resource: its definitions publish addresses
+// for other projects. The resolver checks each, and the spine gives the module InputPublished.
+type AddressPublisher interface {
+	Resource
+	Publications(attrs map[string]any) []offer.Publication // sorted by address
+}
+
+// AddressReader is an optional capability of a Resource: its definitions read the addresses that
+// another project publishes. The spine gives the module InputReadPath and InputReadNames.
+type AddressReader interface {
+	Resource
+	Wanted(attrs map[string]any) offer.Wanted
+}
+
 // Referrer is an optional capability of a Module: inputs that take another
 // definition's output. The resolver checks each and the spine writes the
 // Terraform.

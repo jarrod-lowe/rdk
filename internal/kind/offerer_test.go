@@ -3,6 +3,8 @@ package kind
 import (
 	"io/fs"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -99,6 +101,9 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"s3-bucket":      {true, false},
 		"lambda":         {true, true},
 		"terraform":      {false, true},
+
+		"published-addresses": {false, false},
+		"external-addresses":  {true, false},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
@@ -201,7 +206,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 		}
 		for _, settings := range settingCombinations(t, off.Offer()) {
 			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}, {offer.Principal, offer.KeyValue, offer.Service}} {
-				effects, err := off.Effects("target-x", map[string]any{"name": "target-x"}, withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
+				effects, err := off.Effects("target-x", map[string]any{"name": "target-x", "addresses": map[string]any{"api": []string{"url"}}}, withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
 				if err != nil {
 					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
 					continue
@@ -222,7 +227,9 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
 					}
 					for _, v := range vals {
-						if out, _, ok := v.Ref(); ok && !declared[out] {
+						out, _, ok := v.Ref()
+						out, _, _ = strings.Cut(out, "[") // an entry of an output that is a map
+						if ok && !declared[out] {
 							t.Errorf("%s %v refers to output %q, not declared in outputs.tf (have %v)", k.Name(), settings, out, declared)
 						}
 					}
@@ -247,4 +254,41 @@ func withDefaults(o offer.Offer, settings map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// What a kind publishes for other projects is among the outputs that it lets others refer to, and
+// each name is one that a policy can put in a parameter's.
+func TestWhatAKindPublishesExists(t *testing.T) {
+	sources := map[string]bool{}
+	for _, k := range All() {
+		s, ok := k.(AddressSource)
+		if !ok {
+			continue
+		}
+		sources[k.Name()] = true
+		attrs := map[string]any{"name": "x"}
+		p := s.Publishable(attrs)
+		if p.Chosen && len(p.Values) > 0 {
+			t.Errorf("%s has values, and lets the definition choose them", k.Name())
+		}
+		for value, output := range p.Values {
+			if !naming.IsFlat(value) || !slices.Contains(s.Outputs(attrs), output) {
+				t.Errorf("%s publishes %q as %q", k.Name(), output, value)
+			}
+		}
+	}
+	// A bucket, a table, a function or a model is not an entry point for other projects (DD-43).
+	if len(sources) != 1 || !sources["terraform"] {
+		t.Errorf("the kinds that can be published are %v", sources)
+	}
+}
+
+func TestWhichKindsPublishAndReadAddresses(t *testing.T) {
+	for _, k := range All() {
+		_, publishes := k.(AddressPublisher)
+		_, reads := k.(AddressReader)
+		if publishes != (k.Name() == "published-addresses") || reads != (k.Name() == "external-addresses") {
+			t.Errorf("%s: publishes %v, reads %v", k.Name(), publishes, reads)
+		}
+	}
 }
