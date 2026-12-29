@@ -1,6 +1,6 @@
 // Package policy is the kinds of policy: what holds for the whole project and not for one
 // resource (DD-29). Each is about one kind of resource, and is called after it, such as
-// policy/lambda (DD-36). A definition asks for a size by name (`size: large`), and a
+// policy/lambda (DD-36). A definition asks for a size by name (`size_policy: large`), and a
 // policy says what the name means in each type of environment. A default is for what a
 // definition leaves out (DD-30).
 //
@@ -52,9 +52,9 @@ func New(name string, about schema.Kind) Kind {
 			continue
 		}
 		settings, example := byType(f.Entry, false, func(schema.Field) bool { return true })
-		k.blocks = append(k.blocks, schema.Field{Name: f.Name, Type: schema.MapType,
-			Description: "What a " + about.Name + " can ask for as its " + f.Name + ", by the names that you choose.",
-			Example:     "{ my-" + f.Name + ": " + example + " }",
+		k.blocks = append(k.blocks, schema.Field{Name: f.EntryBlock(), Type: schema.MapType,
+			Description: "What a " + about.Name + " can ask for with " + f.Name + ", by the names that you choose.",
+			Example:     "{ my-" + f.EntryBlock() + ": " + example + " }",
 			Item: &schema.Field{Type: schema.ObjectType, Fields: settings,
 				Description: "What one name means. rdk's own value holds for what it leaves out.", Example: example}})
 	}
@@ -77,6 +77,9 @@ func byType(settings []schema.Field, required bool, wanted func(schema.Field) bo
 		}
 		// The kind's own rules for the setting hold for each value.
 		item := f
+		if len(f.Entry) > 0 {
+			f.Name = f.EntryBlock()
+		}
 		item.Required, item.Sized, item.RdkDefault, item.Entry = false, false, nil, nil
 		example := "{ " + Default + ": " + f.Example + " }"
 		out = append(out, schema.Field{Name: f.Name, Type: schema.MapType, Required: required, Item: &item,

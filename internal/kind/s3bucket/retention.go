@@ -13,9 +13,13 @@ import (
 
 const (
 	versionsField  = "versions"
-	retentionField = "retention"
-	storageField   = "storage"
+	retentionField = retentionBlock + schema.PolicySuffix
+	storageField   = storageBlock + schema.PolicySuffix
 	foldersField   = "folders"
+
+	// What a policy calls them, and so the settings that it gives.
+	retentionBlock = "retention"
+	storageBlock   = "storage"
 
 	removeAfter    = "remove_after_days"
 	removeVersions = "remove_old_versions_after_days"
@@ -100,7 +104,7 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 				if !ok {
 					continue // as in the rest of the bucket
 				}
-				than, days := "the bucket", v.Values[schema.SettingName(retentionField, s.setting)]
+				than, days := "the bucket", v.Values[schema.SettingName(retentionBlock, s.setting)]
 				for _, outer := range names {
 					if d, ok := v.Get(foldersField, outer, s.setting); ok && strings.HasPrefix(folder, outer+"/") && longer(days, d) {
 						than, days = fmt.Sprintf("the folder %s", outer), d
@@ -145,7 +149,7 @@ func removedEarly(attrs map[string]any, folders []string, in []schema.Settings) 
 	warn := func(field, what string, skip func(v schema.Settings, n int) bool, path ...string) {
 		for _, v := range in {
 			n := life(v, path...)
-			if c, _ := v.Get(storageField, class); c != glacierInstant || n >= glacierDays || skip(v, n) {
+			if c, _ := v.Get(storageBlock, class); c != glacierInstant || n >= glacierDays || skip(v, n) {
 				continue
 			}
 			out = append(out, schema.FieldError{Code: diag.CodeGlacierRemovedEarly, Field: field,
@@ -158,10 +162,10 @@ func removedEarly(attrs map[string]any, folders []string, in []schema.Settings) 
 	if _, ok := attrs[retentionField]; ok {
 		field = retentionField
 	}
-	warn(field, "files", func(schema.Settings, int) bool { return false }, retentionField)
+	warn(field, "files", func(schema.Settings, int) bool { return false }, retentionBlock)
 	for _, f := range folders {
 		warn(strings.Join([]string{foldersField, f, retentionField}, "."), "files in the folder "+f,
-			func(v schema.Settings, n int) bool { return n == life(v, retentionField) }, foldersField, f)
+			func(v schema.Settings, n int) bool { return n == life(v, retentionBlock) }, foldersField, f)
 	}
 	return out
 }

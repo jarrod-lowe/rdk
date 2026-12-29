@@ -48,15 +48,15 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 		pageSize map[string]string
 	}{
 		{"a number", "memory_mb: 384\n", "", "", map[string]float64{"dev": 384, "prod": 384}, nil, nil},
-		{"a size, the same everywhere", "size: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil, nil},
-		{"a size by type", "size: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, nil},
-		{"a default that is rdk's own", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil, nil},
+		{"a size, the same everywhere", "size_policy: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil, nil},
+		{"a size by type", "size_policy: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, nil},
+		{"a default that is rdk's own", "size_policy: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil, nil},
 		// A variable moves between main.tf.json and the variables files in the same way.
-		{"a variable", "size: large\nvariables: { PAGE_SIZE: 50 }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "50"}},
-		{"a variable by type, the same everywhere", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"50\" } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "50"}},
-		{"a variable by type", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: 200 } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "200"}},
-		{"a variable that is empty in one", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"\" } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": ""}},
-		{"a default by type", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"\" } }\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
+		{"a variable", "size_policy: large\nvariables: { PAGE_SIZE: 50 }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "50"}},
+		{"a variable by type, the same everywhere", "size_policy: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"50\" } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "50"}},
+		{"a variable by type", "size_policy: large\nvariables: { PAGE_SIZE: { default: 50, prod: 200 } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "200"}},
+		{"a variable that is empty in one", "size_policy: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"\" } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": ""}},
+		{"a default by type", "size_policy: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"\" } }\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
 			map[string]string{"dev": "retention_in_days = 30 -> 7", "prod": "retention_in_days = 30 -> 365"}, nil},
 	}
 	for _, env := range []string{"dev", "prod"} {

@@ -79,7 +79,7 @@ func TestVariables(t *testing.T) {
 
 // What a policy gives and what a definition gives are side by side in one variables file.
 func TestVariablesAreBesideWhatPoliciesGive(t *testing.T) {
-	d := function("f", map[string]any{"size": "large", "variables": map[string]any{"A_A": schema.ByType{"dev": 1, "prod": 2}, "B_B": schema.ByType{"dev": 3, "prod": 4}}})
+	d := function("f", map[string]any{"size_policy": "large", "variables": map[string]any{"A_A": schema.ByType{"dev": 1, "prod": 2}, "B_B": schema.ByType{"dev": 3, "prod": 4}}})
 	table, ds := Resolve([]parse.Definition{d, sizes("sizes.yaml", map[string]values{"large": {"default": 384, "prod": 512}}), env("dev", "dev"), env("prod", "prod")})
 	if len(ds) > 0 {
 		t.Fatalf("%+v", ds)

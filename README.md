@@ -233,7 +233,7 @@ whoever can view the function in AWS sees them.
 
 ## Sizes and defaults
 
-A function can ask for its memory by the name of a size, such as `size: large`, and
+A function can ask for its memory by the name of a size, such as `size_policy: large`, and
 `rdk/sizes.yaml` then says what each size means in each type of environment. The names
 and the numbers are yours:
 
@@ -311,17 +311,17 @@ what `defaults` has:
 kind: s3-bucket
 name: originals
 description: Original mail and its parts
-retention: keep
-storage: archive
+retention_policy: keep
+storage_policy: archive
 folders:
-  purges: { retention: ninety-days }
+  purges: { retention_policy: ninety-days }
 ```
 
 - **A folder is the start of the files' names.** `purges` is for `purges/…`. It can only remove
   files sooner than the rest of the bucket, as S3 goes by the shorter time.
 - **What an entry leaves out is as with nothing said**, and in a folder's entry, as in the rest of
   the bucket.
-- **`storage` is for the whole bucket.** It is `intelligent-tiering`, or `glacier-instant`, which
+- **`storage_policy` is for the whole bucket.** Its class is `intelligent-tiering`, or `glacier-instant`, which
   costs less to keep and more to read. S3 cannot move a file back from there, and charges for at
   least 90 days, so `rdk apply` warns if files are removed before that.
 - **`versions: false` keeps no old versions.** On a bucket that had them it only pauses them: those
