@@ -1,6 +1,6 @@
 # R9: user pool design (DD-42)
 
-**Status:** approved on 29 December 2026. It builds on the `http-api` kind (DD-39).
+**Status:** approved on 29 December 2026, built, and tried in AWS: [the live test](#the-live-test) says what was, and what not. It builds on the `http-api` kind (DD-39).
 
 `kind: user-pool` makes a Cognito user pool with every setting in jmail's SECURITY.md fixed, so that a project can't weaken its login by accident. People sign in with an email address on Cognito's own pages. Login through other providers is designed here and built later.
 
@@ -82,19 +82,19 @@ Terraform's AWS provider has no fields for three settings: passkeys counting as 
 
 ## Adding a person and their passkey
 
-This worked in the Sandbox trial on 29 December 2026, with the settings above.
+This worked in the trial on 29 December 2026 and in the live test, with the settings above.
 
 1. An administrator adds the person by email address, and gives them a temporary password.
 2. The person logs in, chooses a password and sets up an authenticator app. The app is needed, as a passkey can only be added after a login, and the first login is by password.
-3. They open the pool's page for adding a passkey. rdk gives its address for each client.
+3. Cognito offers to save a passkey, as part of that first login. For another one later, an app opens the pool's page for it. rdk gives its address for each client.
 4. From then on, the email address and passkey are enough. AWS's log of the trial shows no code being asked for.
 
 - **The password and authenticator code keep working,** as the way back in for someone who loses their passkey.
 - **The page for adding a passkey reuses a browser's login,** although the login page never does. In the trial it offered to save a new passkey 18 minutes after the last login. Whoever uses that browser next could add their own, and get in later from anywhere.
 
-**So each app logs out of Cognito's page as soon as it has its tokens.** In the trial, the passkey page then refused, and sent the browser back with `result=invalid_session`. That page never asks for a login itself, so adding a passkey is three steps in an app: log in, add it, log out of the page.
+**So each app logs out of Cognito's page as soon as it has its tokens.** In the trial, the passkey page then refused, and sent the browser back with `result=invalid_session`. That page never asks for a login itself, so adding another passkey is three steps in an app: log in, add it, log out of the page.
 
-rdk can't make an app do this. It can make sure that every app is able to, so `log_out_to` is required, and the pool gives the logout address. jmail's command line and web app each have to do it. The live test must show that the app itself stays logged in, which AWS's documents suggest but the trial didn't try.
+rdk can't make an app do this. It can make sure that every app is able to, so `log_out_to` is required, and the pool gives the logout address. jmail's command line and web app each have to do it. The app itself stays logged in: in the live test it renewed its tokens twice after the logout.
 
 ## Keeping the pool
 
@@ -109,7 +109,7 @@ Cognito now has a backup too. Since 18 November 2026, [users, passwords, MFA set
 | Both deploy roles | Read settings | Pools with this project's and environment's tags |
 | Both | Never read users, their sessions or a client's secrets (as now) | Every pool |
 | Apply role | Make, change and delete pools, apps, scopes, login pages and the address | The same tags, also in the request that makes a pool |
-| Both, and apply for changes | Use the Cloud Control API | Everything, as AWS has no narrower choice. It adds no reach if it uses the role's own permissions, which the live test has to show |
+| Both, and apply for changes | Use the Cloud Control API | Everything, as AWS has no narrower choice. It adds no reach, as it uses the role's own permissions (shown by the live test) |
 | A function | Nothing |  |
 
 - **A project's own Terraform is the remaining gap.** If it names `cognito-idp` in `permissions` and makes a client with a secret, any branch can read that secret, from AWS or from Terraform's state. The tags refuse reading another rdk project's pools, as for every service (DD-34), and `rdk apply` warns about this case.
@@ -151,15 +151,17 @@ defaults:
 
 ## The live test
 
-One project of its own, with two environments, deployed from the session:
+It passed on 29 and 30 December 2026, in one project with two environments, deployed from the session. dev was made, changed and deleted by a copy of the apply role, with the same policies.
 
-1. Every setting is read back from AWS, in both environments.
-2. Someone adds a passkey and logs in. After logging out of Cognito's page, the passkey page refuses, and the app can still renew its tokens.
-3. Each deploy role is refused another project's pool, directly and through Cloud Control, and is refused users.
-4. An app is added, changed and removed, and `login_days` changes, with the users still there.
-5. Removing the definition stops before anything changes, and the comment on the failed pull request shows the summary. The two steps delete the pool.
-6. A new name for the pool is stopped in the same way.
-7. A second pool of the same name stops the deployment.
+1. Every setting was read back from AWS, in both environments. The issuer in a real token is the one that the module gives. (Cloud Control's `ProviderURL` still shows the old form of it, so nothing should use that.)
+2. A person logged in, added a passkey, and logged in again with it. After logging out of Cognito's page, the passkey page refused, and the app could still renew its tokens.
+3. The copies of both deploy roles were refused another environment's pool and one with no tags, directly and through Cloud Control. They were refused users everywhere, and buckets and roles outside their names through Cloud Control.
+4. An app was added, changed and removed, a scope was removed that an app had, and `login_days` and the description changed. The person was still there each time, and each next plan was empty.
+5. Removing the definition was stopped before anything changed. The two steps then deleted the pool.
+6. A new name for the pool was stopped in the same way.
+7. A second pool of the same name stopped a first deployment and a later one, and the message had its ID.
+
+Not tried: the pipeline in GitHub, so neither the real roles' sign-in nor the comment on a failed pull request. Both are covered by tests with made-up answers. A pool that is deleted by hand doesn't stop a plan, as AWS answers "not found" to both roles.
 
 ## Left for later
 

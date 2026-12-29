@@ -2429,8 +2429,9 @@ until it has the fields.
 
 **Residual risk / still open.**
 
-- **The roles are not tried in AWS yet.** A live test has to show that Cloud Control uses the role's own permissions, that the tags of a new
-  pool count while it is made and straight after, and that the list of calls is complete.
+- **A live test passed on 30 December 2026**, in two environments, with copies of the deploy roles. It showed that Cloud Control uses the
+  role's own permissions, that the tags of a new pool count while it is made, and that the list of calls is complete. The pipeline
+  in GitHub was not part of it.
 - **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
   through Cloud Control.
 - **`rdk apply` says nothing of a new name for the pool**, as it does not know the old one. The pull request's plan fails. For a new
