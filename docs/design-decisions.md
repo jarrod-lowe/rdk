@@ -2245,7 +2245,9 @@ that no function can scan. The design is `docs/superpowers/specs/2026-12-29-dyna
   modes. So an entry needs `read_units` only for the types of environment where its mode is `provisioned`, and a level that
   counts in no environment that exists is an error (`policy-entry-unused`), as it would do nothing.
 - **The ceilings are 12,000 read and 4,000 write units a second.** A new table can sustain that, and runaway code costs less than
-  with AWS's own limit alone. `unlimited` takes one away.
+  with AWS's own limit alone. `unlimited` takes one away, but not both: AWS then reports
+  none, and every plan would show a change that does nothing (seen in the live test). AWS refuses a number over the account's quota,
+  so rdk cannot send one instead. `rdk apply` refuses the two together (`table-no-ceiling`).
 - **Deletion protection is on by default, in every environment.** So a definition that is removed, or a key that is renamed, fails
   the deployment and keeps the rows. To delete a table takes two deployments. The plan in a pull request warns when a table loses its
   protection, and when one would be deleted or replaced.
@@ -2270,11 +2272,11 @@ project's own for the encryption, which costs money and protects from nobody her
 
 - **Another name for `expiry` cannot be deployed in one step.** DynamoDB takes no new name while the old one is on, and the AWS
   provider does not turn it off first. An administrator has to, and the deploy roles cannot.
-- **With both ceilings `unlimited`, each plan may show a change to them that does nothing.** It depends on what AWS answers for a
-  table with none, and a live test has to show it.
+- **Deletion protection and capacity cannot change in one deployment.** AWS takes the first only in a request of its own, and the AWS
+  provider sends both in one. The deployment fails and changes neither. rdk does not know what is deployed, so it cannot say so before.
 - **Where access control by tag is off for DynamoDB, no table can be made.** It is a setting of each account and region.
-- **None of it has run in AWS.** AWS's own list has the tags of the resource among the conditions of `CreateTable`, as the
-  apply role needs. The live test has to show that they are the new table's.
+- **A live test passed on 29 December 2026**, in two environments, with the real deploy roles. It showed that AWS counts the tags of a
+  new table in `CreateTable`, as the apply role needs. Not tested in AWS: that an expired row goes, and turning `expiry` off by hand.
 - Streams, backups, indexes, auto scaling and rows in `limits` are left for later.
 
 ---
