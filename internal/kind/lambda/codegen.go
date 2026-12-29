@@ -7,6 +7,7 @@ import (
 	"go/format"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -131,17 +132,31 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir, ""); err != nil {
 		return err
 	}
+	requires := Kind{}.GoRequires()
+	if ctx.AnyLimits { // the build program is shared, so also for a function that has none
+		requires = append(requires, Kind{}.LimitGoRequires()...)
+	}
 	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
 		return err
 	}
-	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", Kind{}.GoRequires()); err != nil {
+	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", requires); err != nil {
 		return err
 	}
-	if err := emitGo(out.Managed, path.Join("lambda", name, "main.go"), "main.go.tmpl", main); err != nil {
-		return err
-	}
-	if err := emitGo(out.Seed, path.Join("handlers", name, "handler.go"), "handler.go.tmpl", handler); err != nil {
-		return err
+	if len(ctx.Limits) > 0 {
+		events := ""
+		if useEvents {
+			events = strconv.Quote(eventsImport)
+		}
+		if err := generateLimits(d, in, output, events, ctx.Limits, out); err != nil {
+			return err
+		}
+	} else {
+		if err := emitGo(out.Managed, path.Join("lambda", name, "main.go"), "main.go.tmpl", main); err != nil {
+			return err
+		}
+		if err := emitGo(out.Seed, path.Join("handlers", name, "handler.go"), "handler.go.tmpl", handler); err != nil {
+			return err
+		}
 	}
 
 	// One file per user type, so a type is seeded only when its file is
@@ -199,7 +214,7 @@ func emitSource(out emit.Emitter, fsys embed.FS, dir, outDir, except string) err
 		return err
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), "_test.go") || e.Name() == except {
+		if e.IsDir() || strings.HasSuffix(e.Name(), "_test.go") || e.Name() == except {
 			continue
 		}
 		b, err := fsys.ReadFile(path.Join(dir, e.Name()))

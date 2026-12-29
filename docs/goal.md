@@ -44,7 +44,8 @@ per-environment resources, no presence conditions. Variation is values-only,
 through three channels: policy (env-type-resolved settings), feature flags
 (gating behavior, not presence — idle-but-uniform infrastructure is accepted
 as cheaper than divergence), and selectors (per-environment asset/config
-choice, e.g. branding files for white-labels). Each environment is a
+choice, e.g. branding files for white-labels). One thing beside them can differ in a
+definition itself: a function's own variables (DD-38). Each environment is a
 `kind: environment` definition naming its account and region, with a type
 (`dev`, `stage`, `prod`) that drives policy resolution and
 pipeline gating. Labels are deferred until flags or selectors need them.

@@ -4,6 +4,8 @@
 // The kinds themselves live in internal/kind and its sub-packages.
 package schema
 
+import "strings"
+
 // FieldType is the YAML type a field accepts.
 type FieldType string
 
@@ -59,9 +61,9 @@ const (
 
 	// MapType is a mapping from names to values that all follow Field.Item's
 	// rules: a value that is a string (StringType, IdentifierType), a whole number
-	// (IntType), either of those or true or false (ScalarType), or an object (ObjectType, described by Item.Fields). The keys are free, so they
-	// are not fields; each must follow the resource-name rule, or the field's own
-	// KeyPattern. It exists for
+	// (IntType), true or false (BoolType), any of those (ScalarType), or an object
+	// (ObjectType, described by Item.Fields). The keys are free, so they are not fields;
+	// each must follow the resource-name rule, or the field's own KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
 	// deployment file. The parsed value is a map[string]any holding strings, ints, bools or
 	// map[string]any. Diagnostics name an entry by its dotted path
@@ -86,6 +88,24 @@ type TypeRef struct {
 	Type string
 }
 
+// DefaultType is the key of a ByType that holds for each type that is not listed.
+const DefaultType = "default"
+
+// ByType is the parsed form of an item that is given by type of environment (see
+// Field.ByType): the value for each type, or for DefaultType. Which keys there may be,
+// and that every environment has a value, is checked where the environments are known
+// (internal/settings), and not by parse.
+type ByType map[string]any
+
+// In is the value for one type of environment, if there is one.
+func (b ByType) In(typ string) (any, bool) {
+	if v, ok := b[typ]; ok {
+		return v, true
+	}
+	v, ok := b[DefaultType]
+	return v, ok
+}
+
 // Field describes one settable field of a kind.
 type Field struct {
 	Name        string
@@ -96,6 +116,10 @@ type Field struct {
 
 	// Min and Max bound an IntType field, inclusive; nil means unbounded.
 	Min, Max *int
+
+	// Words are what an IntType field takes in place of a number, such as never. The
+	// parsed value is then a string.
+	Words []string
 
 	// MaxLen bounds a StringType or IdentifierType field in characters (not bytes); 0 means
 	// unbounded.
@@ -125,6 +149,12 @@ type Field struct {
 	// IntChoices is Choices for an IntType field, and only for one.
 	IntChoices []int
 
+	// InLimit marks a setting of an offer that may hold ${value}, a value of the caller,
+	// in a function's `limits` (DD-37). Everywhere else ${ is an error. What the target makes
+	// of the setting has to be only the resources and conditions of IAM statements. Only a
+	// StringType setting without Choices may have it.
+	InLimit bool
+
 	// Planned marks a field that is designed and not built: giving it is a
 	// not-supported-yet error, whatever its value, and no message lists it. The
 	// author who read of it learns that they are early and not mistaken.
@@ -139,8 +169,8 @@ type Field struct {
 	// present; kinds that default in their own code simply leave it nil.
 	Default any
 
-	// Sized marks a setting that a size gives: `size: large` in a definition, with a
-	// policy to say what large means (DD-29). The kind must also have a field `size`, and
+	// Sized marks a setting that a size gives: `size_policy: large` in a definition, with a
+	// policy to say what large means (DD-29). The kind must also have a field `size_policy`, and
 	// its ModuleCall an input with the setting's name. A test over the registry checks.
 	Sized bool
 
@@ -149,6 +179,16 @@ type Field struct {
 	// Default, parse does not apply it: a policy comes first. ModuleCall must have an
 	// input with the setting's name. A test over the registry checks.
 	RdkDefault any
+
+	// OwnDefault is rdk's own value of a setting that no policy can give, for rdk explain.
+	// Parse does not apply it, so that it can be told from what a definition says.
+	OwnDefault any
+
+	// Entry marks an IdentifierType field, named with PolicySuffix, whose value is the name of an entry in a policy
+	// (DD-36), and describes the settings that the entry gives. The policy has a block of
+	// such entries, named as EntryBlock says, and its `defaults` can name one of them. Each
+	// setting has an RdkDefault, for where no entry says anything.
+	Entry []Field
 
 	// Fields describes the settings of an ObjectType field; ignored for other
 	// types, and a registry test rejects it on them.
@@ -165,6 +205,13 @@ type Field struct {
 	// KeyPatternHint saying in words what it accepts. Both or neither.
 	KeyPattern     string
 	KeyPatternHint string
+
+	// ByType marks a kind's own MapType field whose items may each be one value, or a
+	// mapping with a value for each type of environment (DD-38), which parses to a
+	// ByType. It is only for items of ScalarType, and they reach ModuleCall as text: one
+	// that differs between environments as a reference to the variables files. ModuleCall
+	// must have an input with the field's name. A test over the registry checks.
+	ByType bool
 
 	// Unique, on a ListType field, rejects a value that appears twice.
 	Unique bool
@@ -210,6 +257,36 @@ type FieldError struct {
 	Summary string
 	Hint    string
 }
+
+// Settings is what the settings of one definition come to in one environment, once
+// policies have had their say, for the rules that a kind has for them together.
+type Settings struct {
+	Where string // "in prod", for a message
+	// Values is by SettingName. One that has no value here is absent.
+	Values map[string]any
+}
+
+// Get is the value of the setting with a path.
+func (s Settings) Get(path ...string) (any, bool) {
+	v, ok := s.Values[SettingName(path...)]
+	return v, ok
+}
+
+// PolicySuffix ends the name of each field whose value is a name that a policy defines, so
+// that a definition shows which of its fields those are. The policy, and all that
+// is said of the values, have the name without it.
+const PolicySuffix = "_policy"
+
+// PolicyField is the field with which a definition asks for what a policy has under block.
+func PolicyField(block string) string { return block + PolicySuffix }
+
+// EntryBlock is the name that a policy has for what f asks for: retention for the field
+// retention_policy.
+func (f Field) EntryBlock() string { return strings.TrimSuffix(f.Name, PolicySuffix) }
+
+// SettingName is the name of a setting that is inside others, such as
+// folders.mail.remove_after_days.
+func SettingName(path ...string) string { return strings.Join(path, ".") }
 
 // Field returns the named field, if the kind has it.
 func (k Kind) Field(name string) (Field, bool) {

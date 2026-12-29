@@ -701,8 +701,9 @@ One roles stack for each environment:
   functions are not affected.
 - A role that the apply role creates can do no more than the boundary allows,
   whatever is attached to it: write to this environment's log groups (but not create them),
-  send X-Ray traces, and list, read, write and delete objects in this
-  environment's buckets. It cannot use this environment's state bucket. The
+  send X-Ray traces, ask for credentials that can do less than the role itself
+  (only a function with `limits` does), and list, read, write and delete objects in
+  this environment's buckets. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
@@ -817,14 +818,22 @@ parameter is `not set` did nothing: run these lines first.
    From now on, nothing can be merged to `main` while the ruleset `rdk: main` is on.
 2. **Empty the buckets**, in each environment, after you copied what you want to keep.
    Their names are in `rdk-managed/README.md`, under "Physical names". Do the same
-   for a bucket that a module of your own made. S3 deletes no bucket that holds something:
+   for a bucket that a module of your own made. S3 deletes no bucket that holds something.
+
+   Buckets keep old versions of their files, which must go too, and `aws s3 rm` leaves
+   them. Choose **Empty** in the S3 console, or run this for each bucket. It deletes
+   everything in the bucket for good, without asking:
 
    ```sh
-   aws s3 rm --recursive "s3://<bucket>"
+   bucket='<bucket>'
+   while found=$(aws s3api list-object-versions --bucket "${bucket:?}" --max-items 1000 --output json \
+       --query '{Quiet: `true`, Objects: [Versions, DeleteMarkers][].{Key: Key, VersionId: VersionId}}') &&
+     [ "$(jq '.Objects | length' <<<"$found")" -gt 0 ]; do
+     failed=$(aws s3api delete-objects --bucket "${bucket:?}" --delete file:///dev/stdin <<<"$found") || break
+     if [ -n "$failed" ]; then echo "$failed"; break; fi
+   done
    ```
 
-   If you switched on versioning, this leaves old versions: choose **Empty** in the S3
-   console instead.
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
    options in place of `terraform apply`. It shows what it will delete, and asks for

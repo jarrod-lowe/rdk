@@ -71,6 +71,122 @@ run "new" {
   }
 }
 `,
+	// What a bucket has with nothing said.
+	"defaults.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+}
+
+run "defaults" {
+  command = plan
+  variables {
+    name          = "demo-dev-photos-123456789012"
+    description   = "d"
+    account_local = false
+  }
+  assert {
+    condition     = aws_s3_bucket_versioning.this[0].versioning_configuration[0].status == "Enabled"
+    error_message = "the bucket has no versions"
+  }
+  assert {
+    condition     = [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["unfinished uploads", "storage", "markers of deleted files", "old versions"]
+    error_message = "the rules are not those that the README promises"
+  }
+  assert {
+    condition     = alltrue([for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.status == "Enabled"])
+    error_message = "a rule is off"
+  }
+  assert {
+    condition     = aws_s3_bucket_lifecycle_configuration.this.rule[0].abort_incomplete_multipart_upload[0].days_after_initiation == 7
+    error_message = "unfinished uploads are not removed after 7 days"
+  }
+  assert {
+    condition     = [for t in aws_s3_bucket_lifecycle_configuration.this.rule[1].transition : [t.days, t.storage_class]] == [[0, "INTELLIGENT_TIERING"]]
+    error_message = "files do not go to Intelligent-Tiering on the first day"
+  }
+  assert {
+    condition     = aws_s3_bucket_lifecycle_configuration.this.transition_default_minimum_object_size == "all_storage_classes_128K"
+    error_message = "small files would be moved, which costs more than it saves"
+  }
+  assert {
+    condition     = aws_s3_bucket_lifecycle_configuration.this.rule[2].expiration[0].expired_object_delete_marker
+    error_message = "the markers of deleted files stay"
+  }
+  assert {
+    condition     = aws_s3_bucket_lifecycle_configuration.this.rule[3].noncurrent_version_expiration[0].noncurrent_days == 30
+    error_message = "old versions are not removed after 30 days"
+  }
+  assert {
+    condition = jsondecode(aws_s3_bucket_policy.this.policy).Statement == [{
+      Sid       = "OnlyHTTPS"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource  = ["arn:aws:s3:::demo-dev-photos-123456789012", "arn:aws:s3:::demo-dev-photos-123456789012/*"]
+      Condition = { Bool = { "aws:SecureTransport" = "false" } }
+    }]
+    error_message = "plain HTTP is not refused for the bucket and its files"
+  }
+}
+`,
+	// The rules for old versions stay without versions: a bucket that had them has old ones.
+	"settings.tftest.hcl": `
+mock_provider "aws" {}
+
+run "settings" {
+  command = plan
+  variables {
+    name          = "demo-dev-mail-123456789012"
+    description   = "d"
+    account_local = false
+    versions      = false
+    retention     = { remove_after_days = 365, remove_old_versions_after_days = 14 }
+    storage       = { class = "glacier-instant" }
+    folders = {
+      purges     = { remove_after_days = 90 }
+      "mail/raw" = { remove_after_days = "never", remove_old_versions_after_days = 1 }
+    }
+  }
+  assert {
+    condition     = length(aws_s3_bucket_versioning.this) == 0
+    error_message = "the bucket has versions"
+  }
+  assert {
+    condition = { for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id => [r.filter[0].prefix, r.expiration[0].days] if startswith(r.id, "files") } == {
+      "files"            = ["", 365]
+      "files in purges/" = ["purges/", 90]
+    }
+    error_message = "files are not removed when they should be"
+  }
+  assert {
+    condition = { for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id => [r.filter[0].prefix, r.noncurrent_version_expiration[0].noncurrent_days] if startswith(r.id, "old versions") } == {
+      "old versions"              = ["", 14]
+      "old versions in mail/raw/" = ["mail/raw/", 1]
+    }
+    error_message = "old versions are not removed when they should be"
+  }
+  assert {
+    condition     = aws_s3_bucket_lifecycle_configuration.this.rule[1].transition != null && one(aws_s3_bucket_lifecycle_configuration.this.rule[1].transition).storage_class == "GLACIER_IR"
+    error_message = "files do not go to Glacier Instant Retrieval"
+  }
+}
+
+run "never" {
+  command = plan
+  variables {
+    name          = "demo-dev-mail-123456789012"
+    description   = "d"
+    account_local = false
+    retention     = { remove_after_days = "never", remove_old_versions_after_days = "never" }
+  }
+  assert {
+    condition     = length(aws_s3_bucket_lifecycle_configuration.this.rule) == 3
+    error_message = "something is removed that should be kept"
+  }
+}
+`,
 	"global.tftest.hcl": `
 mock_provider "aws" {
   mock_resource "aws_s3_bucket" {
@@ -152,6 +268,7 @@ run "role" {
     memory_mb          = 128
     timeout_seconds    = 3
     zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
   }
   assert {
     condition     = aws_iam_role.this.path == "/teams/dev/" && aws_iam_role.this.name == "demo-dev-api"
@@ -164,6 +281,10 @@ run "role" {
   assert {
     condition     = aws_lambda_function.this.role == aws_iam_role.this.arn
     error_message = "the function does not use the role"
+  }
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod" })
+    error_message = "the function does not know its environment"
   }
 }
 `,

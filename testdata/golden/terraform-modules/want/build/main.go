@@ -290,6 +290,21 @@ func goModPart(diff string) (modPart string, sumToo bool) {
 	return strings.TrimSpace(strings.Join(keep, "\n")), sumToo
 }
 
+// program is one executable of a zip, and the package that it is built from.
+type program struct{ name, pkg string }
+
+// programs is what goes in to one Lambda's zip, in this order. Lambda starts bootstrap. For
+// a function with limits, which has a package of them, that is rdk's launcher, which starts
+// the function.
+func programs(root, lambda string) ([]program, error) {
+	pkg := "./rdk-managed/lambda/" + lambda
+	_, err := os.Stat(filepath.Join(root, "rdk-managed", "lambda", lambda, "limits"))
+	if os.IsNotExist(err) {
+		return []program{{"bootstrap", pkg}}, nil
+	}
+	return []program{{"bootstrap", "./rdk-managed/launcher"}, {"function", pkg}}, err
+}
+
 // buildOne compiles one Lambda and replaces its zip. A failure leaves any
 // previous zip untouched.
 func buildOne(root, name string, r Runner) error {
@@ -298,27 +313,35 @@ func buildOne(root, name string, r Runner) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	bin := filepath.Join(tmp, "bootstrap")
-
-	out, err := r.Run(root, buildEnv(), "build", "-trimpath", "-buildvcs=false", "-tags", "lambda.norpc",
-		"-ldflags=-s -w -buildid=", "-o", bin, "./rdk-managed/lambda/"+name)
-	if err != nil {
-		msg := "go build failed:\n" + strings.TrimSpace(err.Error())
-		if o := strings.TrimSpace(string(out)); o != "" {
-			msg += "\n" + o
-		}
-		return errors.New(msg)
-	}
-	data, err := os.ReadFile(bin)
+	all, err := programs(root, name)
 	if err != nil {
 		return err
+	}
+
+	var files []zipped
+	for _, p := range all {
+		bin := filepath.Join(tmp, p.name)
+		out, err := r.Run(root, buildEnv(), "build", "-trimpath", "-buildvcs=false", "-tags", "lambda.norpc",
+			"-ldflags=-s -w -buildid=", "-o", bin, p.pkg)
+		if err != nil {
+			msg := "go build failed:\n" + strings.TrimSpace(err.Error())
+			if o := strings.TrimSpace(string(out)); o != "" {
+				msg += "\n" + o
+			}
+			return errors.New(msg)
+		}
+		data, err := os.ReadFile(bin)
+		if err != nil {
+			return err
+		}
+		files = append(files, zipped{p.name, data})
 	}
 
 	dir := filepath.Join(root, ".rdk", "build")
 	if err := ensureScratch(root, dir); err != nil {
 		return err
 	}
-	return writeFileAtomic(dir, name+".zip", func(w io.Writer) error { return writeZip(w, data) })
+	return writeFileAtomic(dir, name+".zip", func(w io.Writer) error { return writeZip(w, files...) })
 }
 
 // ensureScratch creates dir and, if .rdk lacks it, rdk's self-ignoring
@@ -362,24 +385,32 @@ func writeFileAtomic(dir, name string, write func(io.Writer) error) (err error) 
 	return os.Rename(f.Name(), filepath.Join(dir, name))
 }
 
-// writeZip writes a zip holding exactly one entry, bootstrap, that is a pure
+// zipped is one file of a zip.
+type zipped struct {
+	name string
+	data []byte
+}
+
+// writeZip writes a zip holding exactly these executables, that is a pure
 // function of the bytes: fixed time, fixed mode, no wall clock. The same
-// binary therefore always gives the same archive (for one Go toolchain, whose
+// binaries therefore always give the same archive (for one Go toolchain, whose
 // deflate output is stable), so Terraform sees no change on a rebuild.
-func writeZip(w io.Writer, bootstrap []byte) error {
+func writeZip(w io.Writer, files ...zipped) error {
 	zw := zip.NewWriter(w)
-	h := &zip.FileHeader{
-		Name:     "bootstrap",
-		Method:   zip.Deflate,
-		Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC),
-	}
-	h.SetMode(0o755) // also pins the creator OS to Unix, whatever runs this
-	fw, err := zw.CreateHeader(h)
-	if err != nil {
-		return err
-	}
-	if _, err := fw.Write(bootstrap); err != nil {
-		return err
+	for _, f := range files {
+		h := &zip.FileHeader{
+			Name:     f.name,
+			Method:   zip.Deflate,
+			Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC),
+		}
+		h.SetMode(0o755) // also pins the creator OS to Unix, whatever runs this
+		fw, err := zw.CreateHeader(h)
+		if err != nil {
+			return err
+		}
+		if _, err := fw.Write(f.data); err != nil {
+			return err
+		}
 	}
 	return zw.Close()
 }

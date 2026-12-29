@@ -28,15 +28,18 @@ import (
 // Raise it to the last release, and then empty notReadByThePreviousRdk and
 // acceptedChanges, when the series in docs/releases/SERIES is raised, or when one of
 // those two names something that is released: until then, no upgrade of it is tested.
-const previousRdk = "v0.3.9"
+const previousRdk = "v0.4.10"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
 // why: it uses something new, or a definition had to be edited. The release notes
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"parameters": "it uses ${parameter_path}, which is new",
-	"variables":  "a function's `variables` are new",
+	"defaults":  "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
+	"limits":    "a function's `limits`, and a bucket's `folder`, are new",
+	"retention": "a bucket's `retention_policy`, `storage_policy`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
+	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
+	"variables": "a function's `variables` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

@@ -213,8 +213,8 @@ global catalogue of typed connections to offers owned by kinds (spec:
 - **The target's kind makes an offer.** An offer is the settings a consumer may
   give, documented field by field like a kind's own fields (DD-13), and the
   effects those settings produce. There is no global catalogue of connection
-  types: S3 offers `profile: read-only | write-only | read-write`; another kind
-  offers what makes sense for it.
+  types: S3 offers `profile: read-only | add-only | write-only | read-write` and a
+  `folder`; another kind offers what makes sense for it.
 - **Declared exactly once, always by the consumer**, the resource that uses the
   target. **For a trigger that is its source** (the user's decision, 2026-12-25):
   the schedule, API, bucket or queue that starts the work names the function, as it is
@@ -227,9 +227,9 @@ global catalogue of typed connections to offers owned by kinds (spec:
   ```
 
   Each target maps to a list of entries. A raw module takes several, one for each
-  of its `access` profiles, and each is an edge of the graph. Any other target takes
-  one; the list keeps room for several (read on one prefix, write on another;
-  triggers) without a breaking change.
+  of its `access` profiles, and a bucket does, one for each profile and folder (DD-36).
+  Each is an edge of the graph. Any other target takes
+  one; the list keeps room for several without a breaking change.
 - **An offer may differ by definition.** A kind's offer is the same for all its
   definitions, but a raw module's is the profiles that its own definition declares.
 - **Effects land on either end, through the consumer's capabilities.** The
@@ -246,7 +246,8 @@ global catalogue of typed connections to offers owned by kinds (spec:
 - **Wiring runs over the DD-5 input/output contract.** Effects reach Terraform as
   structured module inputs; names and ARNs cross between modules as Terraform
   references to declared outputs (DD-12). rdk's own statements reach a module as data,
-  and it builds the policy with `aws_iam_policy_document`. What a raw module's `access`
+  and it builds the policy with `aws_iam_policy_document`. (A raw module gets a finished
+  policy instead if a statement has a condition: DD-36.) What a raw module's `access`
   gives is a finished policy, made with `jsonencode`: it may have any condition, and
   nothing between the definition and IAM should have to know them all.
 - **The graph is validated:** the target exists and makes an offer, the
@@ -315,7 +316,7 @@ lowest → highest precedence:
 
 - The order of layers stays, without pins, and without mandates for now. A size counts as what the definition says
   (layer 4), and not as a policy's default.
-- `size` and `memory_mb` together are refused, so no order is needed between them.
+- `size_policy` and `memory_mb` together are refused, so no order is needed between them.
 - `--trace` is not needed: `rdk explain` (DD-31) says what lost as well, in its JSONL.
 - Two policies that define the same size, or give the same default for the same type, are an error. That settles the
   conflict within a layer.
@@ -1471,7 +1472,7 @@ stack has another path or boundary.
 add it there and raise `RolesVersion`; a test compares it with every
 connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
 template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
-boundary is one policy of 6,144 characters, of which rdk's own part is 1,085 at the longest names, and
+boundary is one policy of 6,144 characters, of which rdk's own part is 1,176 at the longest names, and
 `rdk apply` counts it. The boundary leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
 cannot create its log group again.
 
@@ -1812,16 +1813,18 @@ so they should be short, and like the names in resources. A type is still not a 
 
 ## DD-29 — Named sizes, in policies
 
-**Decision (the user's, 2026-12-27).** A definition says `size: large`, and a file of `kind: policy` says what `large`
-means in each type of environment. The definition still says nothing about environments (DD-9). The design is
-`docs/superpowers/specs/2026-12-27-policies-design.md`.
+**Decision (the user's, 2026-12-27).** A definition says `size_policy: large`, and a file of `kind: policy/lambda` says what `large`
+means in each type of environment. The definition still says nothing about environments (DD-9), but for a function's own
+variables (DD-38). The design is `docs/superpowers/specs/2026-12-27-policies-design.md`. (The kind was plain `policy`, with
+a level for `lambda`, until DD-36.)
 
 - **A size sets only a function's memory.** A kind marks the settings that a size may set, in its schema (`Sized`).
 - **Every project names and defines its own sizes, and none is built in.** So an upgrade of rdk cannot change what `large`
   means.
 - **The keys are types of environment, or `default`** for each type that is not listed. They are not the names of environments.
 - **A size must have a value for every environment that exists**, even if nothing uses it. rdk's own 128 MB is never put in
-  its place, as a "large" function with 128 MB would be wrong with nothing to show it.
+  its place, as a "large" function with 128 MB would be wrong with nothing to show it. The same holds for a bucket's named
+  retention and storage (DD-36).
 - **A value that is the same everywhere stays a plain value in `main.tf.json`.** Only one that differs is in the variables
   files, as `settings`. So a project with no policy gets the same files as before, and a value can move from one form to the
   other with an empty plan. The type of the variable is `any`, as `map(any)` refuses a number and `true` together.
@@ -1859,8 +1862,9 @@ one, and which file says so.
   there does it say what a value is in place of, as the table has no room for it.
 - **It reads the definitions, and nothing else.** It writes nothing, and calls neither AWS nor the network.
 - **The values are chosen by the code that `rdk apply` uses** (`internal/settings`), so the two cannot disagree.
-- **It explains the settings that a policy can give.** Any other value is as the definition says, or is rdk's own default. For
-  a resource with none of these settings, such as a bucket, it says that.
+- **It explains the settings that a policy can give**, and a bucket's `versions`, which its other times depend on (DD-36). Any
+  other value is as the definition says, or is rdk's own default. For a resource with none of these settings, such as a raw
+  module, it says that.
 - **It fails with the errors of `rdk apply`** if a definition cannot be read, or a size or a default is wrong. It does not check
   names, connections or deployments, which change none of these values.
 - **Names, connections and permissions are left to the generated README**, which lists them.
@@ -2011,7 +2015,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4.** An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2049,10 +2053,120 @@ interface is as it was.
 - **They count towards Lambda's 4096 bytes**, together with what connections give.
 - **They are not for secrets.** The values are in the repository, in Terraform's state, and in view of whoever can view the
   function in AWS. The documentation says so. rdk does not guess from a name that a value is secret.
-- **A value is the same in every environment.** Values by environment are a later step, for which a value can become a mapping,
-  which is refused today.
-- **A function with neither variables nor connections has `RDK_CONNECTIONS`**, as before, and nothing changes for it. With any of
-  its own it does not: that variable is only there so that there is always one.
+- **A value is one for every environment, or one for each type of environment**: DD-38, which also replaced the variable
+  `RDK_CONNECTIONS`, that a function with no others had.
+
+---
+
+## DD-36 — What a bucket keeps, and who may only add to it
+
+**Decision (the user's, 2026-12-29).** Every bucket keeps old versions for 30 days, moves larger files to cheaper storage and
+refuses plain HTTP. Policies change how long files are kept, and where. A function can be held to adding files, to one folder,
+or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-design.md`.
+
+- **Each kind of resource has a kind of policy of its own**, `policy/lambda` and `policy/s3-bucket`, and says which it accepts.
+  Plain `policy` is gone, and with it the level for the kind inside it.
+- **A policy names each choice, and a bucket picks one by name:** `retention_policy: keep`. The values go by type of environment, with
+  the rules for sizes. rdk has no names of its own, so an upgrade cannot change what one means.
+- **A field that names what a policy has ends in `_policy`** (the user's), so that a definition shows which those are:
+  `retention_policy`, `storage_policy`, and `size_policy`, which was `size`. The policy keeps the short name, as do the module and
+  `rdk explain`. A test holds every kind to it.
+- **An entry that leaves out a setting means rdk's own value**, and not what a policy's default has. So an entry can be read
+  alone. Under a folder it means what the folder is in.
+- **A folder can only remove files sooner.** S3 applies the rules of the bucket and of the folder, and the shorter time holds. A
+  longer one would do nothing, so `rdk apply` refuses it. That holds for a folder in a folder too.
+- **Storage is for the whole bucket**, as S3 can make no exception for a folder.
+- **The rules for old versions stay with `versions: false`.** S3 can only pause versions, and those that there are should still go.
+- **With nothing said, all of this is the module's own**, and nothing of it is in `main.tf.json`. A test holds the module's
+  values and the schema's together.
+- **Everything new waits until the bucket's tags count for access**, as the deploy role may change it only then (DD-21). The
+  outputs wait for it in turn, so that what writes to a bucket is removed before its versions are paused.
+- **`add-only` rests on the header `If-None-Match`.** S3 refuses an upload without it, and one whose name is taken. The calls that
+  start an upload in parts, and send the parts, have no such header, and are allowed by another statement
+  (`s3:ObjectCreationOperation`).
+- **A folder is fixed text**, with no wildcard and nothing that IAM reads as a variable. `mail` is for `mail/` and not for
+  `mailbox/`. `s3bucket.Statements` turns a profile and a folder into statements, apart from connections, so that
+  something else can fill the folder in when a function runs.
+- **A connection's statement can have a condition.** A raw module then gets one finished `policy_json`, and no
+  `policy_statements`. A module that was written for the statements would drop the condition in silence, and allow more than the
+  connection says. Without the statements that it asks for, Terraform refuses it.
+- **The plan in a pull request warns** when files or old versions would be removed sooner, for any bucket, and when versions would
+  be paused. It compares the shortest time of all the rules for each folder. `rdk apply` warns when files leave Glacier Instant
+  Retrieval before the 90 days that AWS charges for.
+- **No profile can remove an old version for good.** That is a later step, as are locked files.
+
+---
+
+## DD-37 — What one caller of a function may reach
+
+**Decision (the user's, 2026-12-29).** `limits` in a `kind: lambda` names what one call may do, by who made it:
+`folder: "users/${user}"`, with `user: { from: token.sub }`. rdk gets credentials for just that from STS
+(`sts:GetScopedCredentials`), and gives the handler one config for each limit. The function's code gets no others.
+The design is `docs/superpowers/specs/2026-12-29-limited-credentials-design.md`.
+
+**Why.** A function's role has to reach what all of its callers need. A mistake in the code, such as a forgotten check, then
+gives one person another's data. With this, AWS refuses it.
+
+- **A limit is written as the access it narrows is**, with the settings of the target's offer. The target's kind turns both into
+  statements, so they cannot differ in what they mean. A setting has to be marked for it (`InLimit`), and so far only a
+  bucket's `folder` is.
+- **`connections` stay the most that a function may do.** `rdk apply` refuses a limit that allows more. It compares each statement
+  with one of the connection's, so it can refuse one whose access is split over two, and never lets one through.
+- **A value comes only from what the caller cannot choose:** a claim of the token that API Gateway checked, the AWS role that signed
+  the request, or a field of the project's own input type. A path, a header and a body are refused. A limit has one value or more.
+- **`${user}` is not an expression.** It names one of the limit's own values, only there, and rdk refuses any other. It is a
+  second exception to rule 9 of the philosophy, as no reference can name what is known only when the function runs.
+- **A value has to be set apart**, by a character that it cannot have. Beside a wildcard, a letter or a digit, the user `1` could
+  reach what is `12`'s. rdk refuses the definition. The function refuses a value with a wildcard, a `$` or a character that
+  sets it apart, before the user's code runs.
+- **Going back to the role's credentials takes intent.** A launcher takes them out of the environment before any of the user's
+  code runs, as Go runs package variables before `main`, and hands them to rdk's own code. A client that is made in the usual
+  way has none, and does not fall back to anything.
+- **A function without `limits` is as before**, and so are its role and its zip.
+- **The boundary allows the one call, and the role of a function with limits has it.** It can only narrow. `RolesVersion` is 5, as
+  a function whose boundary lacks it would refuse every caller.
+
+**Not chosen.** A role for each caller, which IAM has no room for. A role that is assumed with a policy, which needs a second role
+and a trust in the first. Checks in the code alone, which is what this guards. Calling a helper to get limited credentials
+beside the usual ones, which the next change to the code would forget.
+
+**Residual risk / still open.**
+
+- **The credentials of the role are in the function's process.** Code that means to can find them. This is for mistakes.
+- Whoever may invoke the function directly can send it any token, as nothing in the event proves that an API sent it.
+- CloudTrail records each policy, with the caller's value in it.
+- A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
+- Rows of a table, and values that need a lookup (`from: rows`), come with the kind for tables.
+
+---
+
+## DD-38 — A function's variables by type of environment
+
+**Decision (the user's, 2026-12-29).** A value in a function's `variables` (DD-35) is one value, or a mapping by type of
+environment: `PAGE_SIZE: { default: 50, prod: 200 }`. This is the one exception to the rule that a definition says nothing about
+environments (DD-9, DD-29).
+
+- **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
+  function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
+  exist is still the same everywhere.
+- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+  connections or the inputs of `kind: terraform`, whose module can read the type itself.
+- **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
+  says which type it has. Each value follows the rules of DD-35, and may be empty.
+- **Every environment that exists must have a value**, by its type or by `default`, or `rdk apply` refuses and writes nothing.
+  There is no default of rdk's to fall to. A type that no environment has may be left out.
+- **Every function gets `RDK_ENVIRONMENT` and `RDK_ENVIRONMENT_TYPE`**, the environment's name and its type. A function had no way
+  to know them, as for a line in a log. They are always there, so a function's variables are never empty, which matters to the AWS
+  provider. `RDK_CONNECTIONS` was only there for that, and is gone. A connection whose value would
+  have one of the two names is refused.
+- **The 4096 bytes are counted for each environment**, with rdk's two. The error names those that are over. Before there are
+  environments, each type is counted, with the longest name that an environment can have.
+- **A value whose text is the same everywhere stays a plain value in `main.tf.json`.** One that differs is in the variables files,
+  under the `settings` of DD-29. Both are text, as that is what the function gets, so 50 and `"50"` are the same.
+- **`rdk explain` lists them** as `variables.<NAME>`, and the generated README lists those that differ. rdk's own two and those from
+  connections are not settings, and are not there.
+- **A policy can also give a setting that is on or off**, as a default or in an entry (DD-29, DD-30, DD-36), and not only a number
+  or a word. `false` is a value like any other, and is never taken for none. No kind has such a setting yet.
 
 ---
 
@@ -2088,7 +2202,9 @@ interface is as it was.
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
-| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain` |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets |
+| — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
+| — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

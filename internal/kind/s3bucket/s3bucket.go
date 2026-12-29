@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -34,11 +35,15 @@ func New() Kind {
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return "s3-bucket" }
 
+// Policies lists the kinds of policy that a bucket accepts.
+func (Kind) Policies() []string { return []string{"policy/s3-bucket"} }
+
 // Schema returns the s3-bucket kind's field metadata.
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        "s3-bucket",
-		Description: "An S3 bucket with safe defaults (public access blocked).",
+		Description: "An S3 bucket with safe defaults: no public access, no plain HTTP, old versions kept for a while, and cheaper storage for larger files.",
+		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
@@ -55,6 +60,28 @@ func (Kind) Schema() schema.Kind {
 					"bucket is deleted and a new one created. If the bucket holds any objects, old versions " +
 					"included, S3 refuses to delete it and the apply fails; objects are never moved or deleted.",
 				Example: "false"},
+			{Name: versionsField, Type: schema.BoolType, OwnDefault: defaultVersions,
+				Description: "Whether the bucket keeps the old version of a file that is replaced or deleted. Default true. " +
+					"Set to false on a bucket that had versions, it only pauses them, as S3 has no way back: those already kept are still removed on time.",
+				Example: "false"},
+			{Name: retentionField, Type: schema.IdentifierType, Entry: retention,
+				Description: "How long files are kept, by a name that a policy of yours defines. The default is a policy's. Without one, files are never removed, and old versions are after 30 days.",
+				Example:     "keep"},
+			{Name: storageField, Type: schema.IdentifierType, Entry: storage,
+				Description: "Where files are stored, by a name that a policy of yours defines. The default is a policy's, or Intelligent-Tiering. It is for the whole bucket.",
+				Example:     "archive"},
+			{Name: foldersField, Type: schema.MapType,
+				Description: "Folders whose files are removed sooner than the rest of the bucket's. Each is the start of the files' names, without the last slash: mail is for mail/ and not for mailbox/.",
+				Example:     "{ purges: { retention_policy: ninety-days } }",
+				KeyPattern:  folderPattern, KeyPatternHint: folderHint,
+				Item: &schema.Field{Type: schema.ObjectType,
+					Description: "What is different in one folder.",
+					Example:     "{ retention_policy: ninety-days }",
+					Fields: []schema.Field{
+						{Name: retentionField, Type: schema.IdentifierType, Required: true, Entry: retention,
+							Description: "How long the folder's files are kept, by a name that a policy of yours defines. What that leaves out is as in the rest of the bucket.",
+							Example:     "ninety-days"},
+					}}},
 		},
 	}
 }
@@ -81,15 +108,17 @@ func accountLocal(attrs map[string]any) (bool, error) {
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity
-// today (every attr is a module input) except name, which the root module
-// fills from the naming policy's answer (kind.Named), and account_local, which
-// is always given so that it agrees with NameNeeds. It is the home for
-// future structured transforms (e.g. S3 lifecycle rules). It returns a fresh
-// map so callers never alias the definition's attrs.
+// except name, which the root module fills from the naming policy's answer
+// (kind.Named), account_local, which is always given so that it agrees with
+// NameNeeds, and the names of a policy's entries: internal/settings gives the module
+// what those say. The module has rdk's own values for what nobody says. It returns a
+// fresh map so callers never alias the definition's attrs.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
-		if k != "name" {
+		switch k {
+		case "name", retentionField, storageField, foldersField:
+		default:
 			inputs[k] = v
 		}
 	}
@@ -158,24 +187,29 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 
 const (
 	profileReadOnly  = "read-only"
+	profileAddOnly   = "add-only"
 	profileWriteOnly = "write-only"
 	profileReadWrite = "read-write"
 )
 
 // Offer is what a consumer may ask of a bucket: a profile, which says what the
-// consumer may do with the objects in it. Further settings (a key prefix, say)
-// can be added here later without touching any consumer.
+// consumer may do with the objects in it, and a folder that all of that is held to.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
 		Description: "Access to the bucket's objects, and the bucket's name and ARN.",
 		Requires:    []offer.Capability{offer.Principal},
+		Several:     true,
 		Settings: []schema.Field{
 			{Name: "profile", Type: schema.StringType,
-				Choices: []string{profileReadOnly, profileWriteOnly, profileReadWrite},
+				Choices: []string{profileReadOnly, profileAddOnly, profileWriteOnly, profileReadWrite},
 				Default: profileReadWrite,
-				Description: "What the consumer may do: read-only (get and list objects), write-only (put, delete and abort multipart uploads) " +
-					"or read-write (both). Default read-write.",
+				Description: "What the consumer may do: read-only (get and list objects), add-only (put new objects, and never replace or delete one: " +
+					"each upload must have the header If-None-Match: *), write-only (put, delete and abort multipart uploads) " +
+					"or read-write (read-only and write-only). Default read-write.",
 				Example: "read-only"},
+			{Name: folderSetting, Type: schema.StringType, Pattern: folderPattern, PatternHint: folderHint, MaxLen: maxFolder, InLimit: true,
+				Description: "The folder that the profile is for: mail is for mail/ and not for mailbox/. Without it the profile is for the whole bucket.",
+				Example:     "mail"},
 		},
 	}
 }
@@ -187,38 +221,82 @@ func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
 // Edge says what each profile means.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	profile, _ := settings["profile"].(string)
+	folder, _ := settings[folderSetting].(string)
 	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays}
 	switch profile {
 	case profileReadOnly:
 		e.Description, e.Data = "reads objects in", offer.DataToConsumer
 	case profileWriteOnly:
 		e.Description, e.Data = "writes objects to", offer.DataToTarget
+	case profileAddOnly:
+		e.Description, e.Data = "adds objects to", offer.DataToTarget
+	}
+	if folder != "" {
+		e.Description += " the folder " + folder + "/ of"
 	}
 	return e
 }
 
-// Effects turns one connection into an IAM policy for the consumer's
-// principal and, if the consumer can receive key-value data, the bucket's name
-// and ARN as bucket_name and bucket_arn. There is one
-// statement per resource shape (the objects, then the bucket itself) so the
-// result is stable and readable.
-func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	profile, _ := settings["profile"].(string)
-	var objectActions []string
-	var canList bool
+// folderSetting is the setting of a connection that holds it to one folder.
+const folderSetting = "folder"
+
+// Statements is what a profile allows, in a folder or, if that is empty, in the whole
+// bucket. The resources refer to the bucket's outputs. A connection uses it, and it is not
+// tied to one: whoever makes a policy when a program runs can fill the folder in then. The
+// folder is used as it is, so the caller must have refused one with a wildcard or a
+// variable of IAM's in it, as the schema does for a connection's.
+//
+// There is one statement per resource shape (the objects, then the bucket itself), and
+// another for each condition, so the result is stable and readable.
+func Statements(profile, folder string) ([]offer.IdentityPolicy, error) {
+	under := "/*"
+	if folder != "" {
+		under = "/" + folder + "/*"
+	}
+	objects := []offer.Value{offer.RefTo("arn", under)}
+	on := func(condition []perm.Operator, actions ...string) offer.IdentityPolicy {
+		return offer.IdentityPolicy{Effect: "Allow", Actions: actions, Resources: objects, Condition: condition}
+	}
+	list := offer.IdentityPolicy{Effect: "Allow", Actions: []string{"s3:ListBucket"}, Resources: []offer.Value{offer.RefTo("arn", "")}}
+	if folder != "" {
+		list.Condition = condition("StringLike", "s3:prefix", folder+"/*")
+	}
 	switch profile {
 	case profileReadOnly:
-		objectActions, canList = []string{"s3:GetObject"}, true
+		return []offer.IdentityPolicy{on(nil, "s3:GetObject"), list}, nil
+	case profileAddOnly:
+		// S3 refuses an upload with If-None-Match if there is a file of that name. A large
+		// file goes in parts, and only the last call, which creates it, has the header.
+		return []offer.IdentityPolicy{
+			on(condition("Null", "s3:if-none-match", "false"), "s3:PutObject"),
+			on(condition("Bool", "s3:ObjectCreationOperation", "false"), "s3:PutObject"),
+			on(nil, "s3:AbortMultipartUpload"),
+		}, nil
 	case profileWriteOnly:
-		objectActions = []string{"s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}
+		return []offer.IdentityPolicy{on(nil, "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload")}, nil
 	case profileReadWrite:
-		objectActions, canList = []string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}, true
-	default:
-		return nil, fmt.Errorf("s3-bucket: unknown profile %q (parse should have rejected it)", profile)
+		return []offer.IdentityPolicy{on(nil, "s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"), list}, nil
 	}
-	effects := []offer.Effect{offer.Policy("Allow", objectActions, []offer.Value{offer.RefTo("arn", "/*")})}
-	if canList {
-		effects = append(effects, offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}))
+	return nil, fmt.Errorf("s3-bucket: unknown profile %q (parse should have rejected it)", profile)
+}
+
+func condition(operator, key, value string) []perm.Operator {
+	return []perm.Operator{{Name: operator, Keys: []perm.Key{{Name: key, Values: []string{value}}}}}
+}
+
+// Effects turns one connection into IAM policies for the consumer's
+// principal and, if the consumer can receive key-value data, the bucket's name
+// and ARN as bucket_name and bucket_arn.
+func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+	profile, _ := settings["profile"].(string)
+	folder, _ := settings[folderSetting].(string)
+	statements, err := Statements(profile, folder)
+	if err != nil {
+		return nil, err
+	}
+	var effects []offer.Effect
+	for _, s := range statements {
+		effects = append(effects, offer.PolicyWith(s))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
 		nameLen, arnLen := valueLengths(names)

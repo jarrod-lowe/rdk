@@ -62,6 +62,7 @@
         "JOBS_QUEUE_URL": "${module.jobs.queue_url}"
       },
       "description": "Does the jobs, and adds more",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

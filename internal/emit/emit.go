@@ -4,12 +4,19 @@
 // kind, or in generate, would be an import cycle.
 package emit
 
+import "github.com/jarrod-lowe/rdk/internal/offer"
+
 // Context is everything a generating kind needs besides its own definition.
 // A struct so that a later addition does not change every Generate signature.
 type Context struct {
 	// ModulePath is the repository's Go module path, from go.mod. Empty when
 	// no definition generates code: apply does not read go.mod then.
 	ModulePath string
+	// Limits is the definition's own limits, resolved.
+	Limits []offer.Limit
+	// AnyLimits says that some definition of the project has limits: the files that all
+	// definitions share have to be the same for each.
+	AnyLimits bool
 }
 
 // Emitter receives the files a definition generates. Every method refuses to

@@ -83,12 +83,12 @@ type Context = emit.Context
 func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	envs := environmentsOf(defs)
 	given, ds := settings.Resolve(defs)
-	if len(ds) > 0 { // apply has refused them
-		return nil, fmt.Errorf("%s: internal error: %s", ds[0].File, ds[0].Summary)
+	if wrong, _ := connect.Split(ds); len(wrong) > 0 { // apply has refused them
+		return nil, fmt.Errorf("%s: internal error: %s", wrong[0].File, wrong[0].Summary)
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -208,6 +208,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, err
 		}
 	}
+	ctx.AnyLimits = slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(d.Limits) > 0 })
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -217,6 +218,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if !ok {
 			continue
 		}
+		node, _ := graph.Node(d.Name)
+		if len(node.Limits) != len(d.Limits) { // never a function that has its whole role instead
+			return nil, fmt.Errorf("%s: internal error: it has %d limits, and %d are resolved", d.File, len(d.Limits), len(node.Limits))
+		}
+		ctx.Limits = node.Limits
 		if err := cg.Generate(d.Attrs, ctx, out); err != nil {
 			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}

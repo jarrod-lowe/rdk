@@ -235,7 +235,7 @@ variable "report" {
 | Target | Attributes |
 |---|---|
 | `lambda` | `function_arn`, `function_name` |
-| `s3-bucket` | `bucket_name`, `bucket_arn`, `policy_statements` |
+| `s3-bucket` | `bucket_name`, `bucket_arn`, and `policy_statements`, or `policy_json` if any statement has a condition (DD-36) |
 | `terraform` | the outputs in the profile's `values` (none may be called `policy_json` or `policy_statements`), and `policy_json` if it has statements |
 
 - The module declares the attributes it uses. Terraform drops the rest, so rdk can
@@ -418,7 +418,7 @@ will use, so it never adds the condition by itself, and gives no warning if it i
   connects to, by the module's name, and puts each in the role as it is. There is nothing to translate, so no key can
   be dropped on the way. (By name and not in a list, so that removing one connection does not replace another's policy.)
 - **A raw module** gets the same document as `policy_json`, beside the values: `policy = var.news.policy_json`.
-  (Buckets keep `policy_statements`.) If it leaves the document out, its role has no right.
+  (Buckets keep `policy_statements`, but for one with a condition: DD-36.) If it leaves the document out, its role has no right.
 - One statement for each action, whose `Sid` is the id of the boundary's entry (*Taking access away*). If two
   profiles of a module that a function connects to have the same id, their resources are joined.
 - IAM's `${aws:...}` is written `$${aws:...}` in the generated Terraform.
@@ -1639,7 +1639,7 @@ without `access` has the same `roles.yaml`, byte for byte.
 `Resource: "*"` with both tags. The project's own topic, parameter, table and queue could be used. Another
 project's, another environment's and untagged ones were refused, and each refusal named the boundary.
 
-**Size.** rdk's own statements are 922 characters (1,085 at the longest names) of the 6,144 that IAM takes for the
+**Size.** rdk's own statements were 922 characters (1,085 at the longest names, and 1,176 since DD-37) of the 6,144 that IAM takes for the
 boundary. rdk counts, and refuses more.
 
 ### Approving `access`
@@ -1974,7 +1974,9 @@ first, then add such connections. `docs/errors.md` has both signs of it.
 
 **When a definition can set variables itself** (the `variables` field, DD-35), those count
 as some variables: a function that has any needs no `RDK_CONNECTIONS`, whether or not it has
-connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse.
+connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse. (Since done
+in another way: every function has `RDK_ENVIRONMENT` and `RDK_ENVIRONMENT_TYPE`, so its
+variables are never empty, and `RDK_CONNECTIONS` is gone. DD-38.)
 
 ## 7. A project that is already deployed
 

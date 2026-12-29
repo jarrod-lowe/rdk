@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 func attrs(inputs, outputs map[string]any) map[string]any {
@@ -137,6 +138,43 @@ func TestConnectionInputsAreOneObjectForEachTarget(t *testing.T) {
 	}
 }
 
+// addEffects is what an add-only connection has: a statement with a condition, and one
+// without.
+func addEffects() []offer.Effect {
+	on := []offer.Value{offer.RefTo("arn", "/mail/*")}
+	return []offer.Effect{
+		offer.PolicyWith(offer.IdentityPolicy{Effect: "Allow", Actions: []string{"s3:PutObject"}, Resources: on,
+			Condition: []perm.Operator{{Name: "Null", Keys: []perm.Key{{Name: "s3:if-none-match", Values: []string{"false"}}}}}}),
+		offer.Policy("Allow", []string{"s3:AbortMultipartUpload"}, on),
+	}
+}
+
+// A module that was written for statements without conditions would drop one in silence, so
+// it gets no statements then, but a whole policy, which such a module refuses.
+func TestAConditionMakesOneFinishedPolicy(t *testing.T) {
+	effects := append(received(t, "photo-store", addEffects()...), received(t, "other", bucketEffects()...)...)
+	got, err := New().ConnectionInputs(effects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"policy_json": `${jsonencode({"Version":"2012-10-17","Statement":[` +
+		`{"Effect":"Allow","Action":"s3:PutObject","Resource":"${module.photo-store.arn}/mail/*","Condition":{"Null":{"s3:if-none-match":"false"}}},` +
+		`{"Effect":"Allow","Action":"s3:AbortMultipartUpload","Resource":"${module.photo-store.arn}/mail/*"}]})}`}
+	if !reflect.DeepEqual(got["photo_store"], want) {
+		t.Errorf("%v", got["photo_store"])
+	}
+	if other, _ := got["other"].(map[string]any); other["policy_statements"] == nil || other["policy_json"] != nil {
+		t.Errorf("a target without conditions gives %v", other)
+	}
+	files := New().Skeleton("nightly.yaml", attrs(nil, nil), effects)
+	if vars := string(files["variables.tf"]); !strings.Contains(vars, "variable \"photo_store\" {\n  type = object({\n    policy_json = string\n  })") {
+		t.Errorf("variables.tf:\n%s", vars)
+	}
+	if main := string(files["main.tf"]); !strings.Contains(main, "#   policy = var.photo_store.policy_json") || strings.Contains(main, "var.photo_store.policy_statements") {
+		t.Errorf("main.tf:\n%s", main)
+	}
+}
+
 func TestCheckReceived(t *testing.T) {
 	for name, tc := range map[string]struct {
 		inputs map[string]any
@@ -152,7 +190,7 @@ func TestCheckReceived(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := ""
-			for _, e := range New().CheckReceived(attrs(tc.inputs, nil), received(t, tc.target, bucketEffects()...)) {
+			for _, e := range New().CheckReceived(attrs(tc.inputs, nil), received(t, tc.target, bucketEffects()...), nil) {
 				got += e.Code + " " + e.Field
 			}
 			if got != tc.want {

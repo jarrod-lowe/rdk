@@ -806,15 +806,15 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 4, "1006d1bb445306acfe3558aff259a2517000b0189fba79bb665149a762bc6b1c"
+	const version, hash = 5, "ce2e090c6e5aeece56af6fca48d661bc986b60b1a81d1316ace5becabdcd07db"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
 	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != hash {
 		t.Errorf("the roles template's hash is %s, want %s", got, hash)
 	}
-	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "4" {
-		t.Errorf("the RolesVersion output is %v, want 4", got)
+	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "5" {
+		t.Errorf("the RolesVersion output is %v, want 5", got)
 	}
 }
 
@@ -830,6 +830,7 @@ func boundaryCases() []policyCase {
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
+		{"ask for credentials that can do less", true, "sts:GetScopedCredentials", "*", none},
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
@@ -848,7 +849,7 @@ func boundaryCases() []policyCase {
 		{"change a bucket", false, "s3:PutBucketPolicy s3:DeleteBucket s3:PutBucketAbac s3:TagResource s3:PutObjectAcl", bucketARN + "acme-dev-photos", own},
 		{"read or write any state", false, objects, stateARN + "/acme/dev/terraform.tfstate", none},
 		{"change identities", false, "iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:PassRole iam:DeleteRolePermissionsBoundary iam:CreatePolicyVersion iam:CreateUser iam:CreateAccessKey", "*", own},
-		{"become another role", false, "sts:AssumeRole sts:TagSession", roleARN + "admin", none},
+		{"become another role", false, "sts:AssumeRole sts:TagSession sts:SetSourceIdentity", roleARN + "admin", none},
 		{"change or call functions", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:InvokeFunction", "*", own},
 		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue dynamodb:GetItem kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
 	}
@@ -943,6 +944,32 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	}
 	if granted == 0 {
 		t.Error("no connection grants anything, so this tested nothing")
+	}
+}
+
+// What a function's limits need of its role, no connection gives, so the boundary has to
+// have it as well. It may let the role become no other: that would lose the limits.
+func TestBoundaryAllowsWhatLimitsNeed(t *testing.T) {
+	t.Parallel()
+	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
+	needed := 0
+	for _, k := range kind.All() {
+		l, ok := k.(kind.Limiter)
+		if !ok {
+			continue
+		}
+		for _, p := range l.LimitPolicies() {
+			for _, action := range p.Actions {
+				needed++
+				resource, _ := p.Resources[0].Literal()
+				if allow, deny := verdict(t, statements, request{action: action, resource: resource}); !allow || deny {
+					t.Errorf("limits of a %s need %s on %s, which the boundary refuses", k.Name(), action, resource)
+				}
+			}
+		}
+	}
+	if needed == 0 {
+		t.Error("no limits need anything, so this tested nothing")
 	}
 }
 

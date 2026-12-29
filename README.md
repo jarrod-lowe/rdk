@@ -106,7 +106,8 @@ connections:
 
 `input` and `output` are Go types of your own. For an event of AWS's, write
 `{ aws: S3Event }`. The `profile` says what the function may do with the bucket: `read-only`,
-`write-only` or `read-write`. rdk makes an IAM role that
+`write-only`, `read-write`, or `add-only`, which
+[never changes a file](#let-a-function-only-add-files). rdk makes an IAM role that
 allows that, logs and traces, and nothing more.
 
 1. Run `rdk apply`. It writes the start of the function in `handlers/save-note/`, once, and
@@ -210,33 +211,39 @@ description: Lists the notes, a page at a time
 input: { type: Page }
 output: { type: Notes }
 variables:
-  PAGE_SIZE: 50
+  PAGE_SIZE: { default: 50, prod: 200 }
   LOG_BODIES: false
   GREETING: Kia ora
 ```
 
-The code reads them by the same names, always as text: `os.Getenv("PAGE_SIZE")` is `"50"`.
-A value is a string, a whole number, or `true` or `false`, and is the same in every
-environment. Quote a number that has a fraction or starts with 0. A name that one of the
+The code reads them by the same names, always as text: `os.Getenv("PAGE_SIZE")` is `"200"`
+in production, and `"50"` elsewhere. A value is a string, a whole number, or `true` or
+`false`. Quote a number that has a fraction or starts with 0. A name that one of the
 function's connections also gives is an error.
+
+One value is for every environment. To have it differ, give one for each type of
+environment: `dev`, `stage` and `prod`, whatever the environments are called. `default` is
+for each type that is not listed. `rdk apply` refuses an environment that has no value.
+
+Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in, and
+`RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
 whoever can view the function in AWS sees them.
 
 ## Sizes and defaults
 
-A function can ask for its memory by the name of a size, such as `size: large`, and
+A function can ask for its memory by the name of a size, such as `size_policy: large`, and
 `rdk/sizes.yaml` then says what each size means in each type of environment. The names
 and the numbers are yours:
 
 ```yaml
-kind: policy
+kind: policy/lambda
 name: sizes
 description: What each size means
 sizes:
-  lambda:
-    small: { memory_mb: { default: 128, prod: 256 } }
-    large: { memory_mb: { default: 384, prod: 512 } }
+  small: { memory_mb: { default: 128, prod: 256 } }
+  large: { memory_mb: { default: 384, prod: 512 } }
 ```
 
 `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
@@ -247,12 +254,11 @@ function's logs for 30 days. With this in `rdk/house.yaml`, it is a year in
 production, and a week elsewhere:
 
 ```yaml
-kind: policy
+kind: policy/lambda
 name: house
 description: What holds unless a definition says otherwise
 defaults:
-  lambda:
-    log_retention_days: { default: 7, prod: 365 }
+  log_retention_days: { default: 7, prod: 365 }
 ```
 
 `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
@@ -260,12 +266,185 @@ logs that are older. Removing a default can shorten it as well, back to 30 days.
 plan in the pull request warns of both.
 
 `rdk explain save-note` says what each of these settings is in each environment, and
-which file says so. It only reads the definitions. `rdk explain save-note prod` is for
-one environment. For a script, add `--log-format=jsonl`:
+which file says so. A function's own variables are there too. It only reads the
+definitions. `rdk explain save-note prod` is for one environment. For a script, add `--log-format=jsonl`:
 
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
 ```
+
+## What a bucket keeps
+
+With nothing said, a bucket works like this:
+
+- **A file that is replaced or deleted stays for 30 days, as an old version.** In the S3
+  console, **Show versions** has them, and you can get one back.
+- **Files are never removed**, but for uploads that were not finished in 7 days.
+- **A file of 128 KB or more moves to Intelligent-Tiering on the first day**, which costs less
+  for files that are seldom read.
+- **Plain HTTP is refused.**
+
+A policy can say something else, by type of environment. This is `rdk/files.yaml`, with
+names and numbers of your own:
+
+```yaml
+kind: policy/s3-bucket
+name: files
+description: How long files are kept, and where
+retention:
+  keep:
+    remove_after_days: { default: never }
+    remove_old_versions_after_days: { default: 7, prod: 30 }
+  ninety-days:
+    remove_after_days: { default: 90 }
+storage:
+  archive:
+    class: { default: glacier-instant }
+defaults:
+  retention: { default: keep }
+```
+
+A bucket asks for one by its name, as in `rdk/originals.yaml`. One that asks for nothing gets
+what `defaults` has:
+
+```yaml
+kind: s3-bucket
+name: originals
+description: Original mail and its parts
+retention_policy: keep
+storage_policy: archive
+folders:
+  purges: { retention_policy: ninety-days }
+```
+
+- **A folder is the start of the files' names.** `purges` is for `purges/…`. It can only remove
+  files sooner than the rest of the bucket, as S3 goes by the shorter time.
+- **What an entry leaves out is as with nothing said**, and in a folder's entry, as in the rest of
+  the bucket.
+- **`storage_policy` is for the whole bucket.** Its class is `intelligent-tiering`, or `glacier-instant`, which
+  costs less to keep and more to read. S3 cannot move a file back from there, and charges for at
+  least 90 days, so `rdk apply` warns if files are removed before that.
+- **`versions: false` keeps no old versions.** On a bucket that had them it only pauses them: those
+  that there are stay until their time.
+
+**A removed file is first an old version.** So it is really gone after both numbers together, and
+up to a day or two more, as S3 does this once a day. For files that must be gone in days, use
+`versions: false` as well.
+
+A shorter time deletes files that are already older than it. The plan in the pull request warns
+of that, and when versions would be paused. `rdk explain originals` says what holds in each
+environment, and which file says so.
+
+**A bucket with an old version left in it cannot be deleted**, even if it looks empty. If you remove
+the definition of one, the deployment fails, and its versions are then paused. Put the definition
+back to turn them on again.
+
+### Let a function only add files
+
+A connection can be for one folder, and a function can have several for one bucket, as in
+`rdk/keep-original.yaml`:
+
+```yaml
+kind: lambda
+name: keep-original
+description: Keeps each email as it came
+input: { type: Email }
+output: { type: Kept }
+connections:
+  originals:
+    - { profile: add-only, folder: mail }
+    - { profile: read-only, folder: settings }
+```
+
+This one can add files under `mail/`, and never replace or delete one. It can read and list those
+under `settings/`, and touch nothing else. Every upload with `add-only` must say that the file is new,
+or S3 refuses it. In Go, add this line to `s3.PutObjectInput`, and for an upload in parts, to
+`s3.CompleteMultipartUploadInput`:
+`IfNoneMatch: aws.String("*"),`
+
+S3 answers `PreconditionFailed` if there is a file with that name. A function that may only read or
+list one folder must list with a `Prefix` that starts with it, such as `settings/`.
+
+### Let each caller reach only what is theirs
+
+A function's role has to reach what all of its callers need. With `limits`, the code gets AWS
+credentials that can do only what one call may, by who made it. This is `rdk/my-notes.yaml`, for a
+function behind an HTTP API of API Gateway's, which checks the login token:
+
+```yaml
+kind: lambda
+name: my-notes
+description: Gives people their own notes
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  notes: [{ profile: read-only, folder: people }]
+limits:
+  own-notes:
+    description: The caller's own folder
+    values:
+      user: { from: token.sub }
+    allow:
+      notes: [{ profile: read-only, folder: "people/${user}" }]
+```
+
+`Handle` then has a third argument, with a method for each limit. This is `handler.go` in
+`handlers/my-notes/`:
+
+```go
+package mynotes
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/aws/aws-lambda-go/events"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/acme/notes/rdk-managed/lambda/my-notes/limits"
+)
+
+// Handler gives people their own notes.
+type Handler struct{}
+
+// New runs once per cold start.
+func New(context.Context) (*Handler, error) { return &Handler{}, nil }
+
+// Handle gives the caller the note that the path names.
+func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest, caller limits.Limits) (events.APIGatewayV2HTTPResponse, error) {
+	cfg, err := caller.OwnNotes(ctx)
+	if err != nil {
+		return events.APIGatewayV2HTTPResponse{}, err
+	}
+	client := s3.NewFromConfig(cfg) // for this call only: the next has another caller
+	key := "people/" + in.RequestContext.Authorizer.JWT.Claims["sub"] + in.RawPath
+	note, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(os.Getenv("NOTES_BUCKET_NAME")), Key: aws.String(key)})
+	if err != nil {
+		return events.APIGatewayV2HTTPResponse{}, fmt.Errorf("get the note: %w", err)
+	}
+	defer func() { _ = note.Body.Close() }()
+	text, err := io.ReadAll(note.Body)
+	return events.APIGatewayV2HTTPResponse{StatusCode: 200, Body: string(text)}, err
+}
+```
+
+- **The code has no other credentials.** A client that you make in the usual way, or in `New`, has none, and says so. AWS
+  does the refusing, so a mistake in the code cannot give one person another's files.
+- **`connections` is still the most that the function may do**, and `rdk apply` refuses a limit that allows more.
+- **A value comes from** `token.<claim>`, from `caller.role`, the name of the AWS role that signed the request, or from
+  `input.<field>`, a field of an input type of your own. The last is only as true as whoever calls the function. What a
+  person types, such as a path or a header, cannot say who they are.
+- **A caller whose value is missing or unsafe gets a 403**, and `Handle` does not run. A value cannot have a `/` in it here,
+  as that is what ends it in the folder's name.
+- **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
+- **Only a bucket's `folder` can hold a value** so far.
+
+This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
+gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
+with the caller's value.
 
 ## Approve production
 

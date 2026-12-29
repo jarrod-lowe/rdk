@@ -24,12 +24,16 @@ type fakeConsumer struct {
 	caps     []offer.Capability
 	checkKey func(string) error                                                       // nil accepts every key
 	check    func(attrs map[string]any, effects []offer.Rendered) []schema.FieldError // nil: accepts everything
+	envs     *[]naming.Environment
 }
 
 func (f fakeConsumer) Name() string                     { return f.name }
 func (f fakeConsumer) Schema() schema.Kind              { return schema.Kind{Name: f.name} }
 func (f fakeConsumer) Capabilities() []offer.Capability { return f.caps }
-func (f fakeConsumer) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
+func (f fakeConsumer) CheckReceived(attrs map[string]any, effects []offer.Rendered, envs []naming.Environment) []schema.FieldError {
+	if f.envs != nil {
+		*f.envs = envs
+	}
 	if f.check == nil {
 		return nil
 	}
@@ -686,6 +690,21 @@ func TestCheckReceivedIsCalledForEveryConsumerEvenWithoutConnections(t *testing.
 	}
 }
 
+func TestCheckReceivedGetsEveryEnvironment(t *testing.T) {
+	var got []naming.Environment
+	k := stdKinds()
+	k["consumer"] = fakeConsumer{name: "consumer", caps: both, envs: &got}
+	env := func(name, typ string) parse.Definition {
+		return parse.Definition{Kind: "environment", Name: name, File: name + ".yaml", Attrs: map[string]any{"name": name, "type": typ}}
+	}
+	if _, ds := resolve([]parse.Definition{env("test", "dev"), def("consumer", "bare", "bare.yaml"), env("live", "prod")}, k.lookup); len(ds) != 0 {
+		t.Fatalf("%+v", ds)
+	}
+	if want := []naming.Environment{{Name: "live", Type: "prod"}, {Name: "test", Type: "dev"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestAConsumerWithNoConnectionsCanStillBeFaulted(t *testing.T) {
 	k := checkKinds(func(map[string]any, []offer.Rendered) []schema.FieldError { return tooBig("own variables too big") })
 	_, ds := resolve([]parse.Definition{def("consumer", "bare", "bare.yaml")}, k.lookup)
@@ -803,8 +822,8 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		{"35 short account-local names will exceed", 35, shortName, "will", true},
 		{"19 long account-local names fit", 19, longName, "", true},
 		{"20 long account-local names could exceed", 20, longName, "could", true},
-		{"22 long account-local names could exceed", 22, longName, "could", true},
-		{"23 long account-local names will exceed", 23, longName, "will", true},
+		{"21 long account-local names could exceed", 21, longName, "could", true},
+		{"22 long account-local names will exceed", 22, longName, "will", true},
 		{"39 short names fit", 39, shortName, "", false},
 		{"40 short names could exceed", 40, shortName, "could", false},
 		{"44 short names could exceed", 44, shortName, "could", false},
@@ -822,7 +841,7 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 					defs[i].Attrs = map[string]any{"name": d.Name, "account_local": c.local}
 				}
 			}
-			_, ds := resolveWith(defs, realKinds().lookup, realNames(t, defs, "dev", "stage"))
+			_, ds := ResolveWith(defs, realKinds().lookup, realNames(t, defs, "dev", "stage"))
 			if c.wantErr == "" {
 				if len(ds) != 0 {
 					t.Fatalf("should fit: %+v", ds)
@@ -840,10 +859,10 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 // With no environment there is no physical name to measure, so the check says
 // it cannot be sure (a warning), if there are enough for it to matter.
 func TestRealS3BucketsWithoutEnvironmentsWarn(t *testing.T) {
-	if _, ds := resolveWith(realBuckets(2, shortName), realKinds().lookup, Names{}); len(ds) != 0 {
+	if _, ds := ResolveWith(realBuckets(2, shortName), realKinds().lookup, Names{}); len(ds) != 0 {
 		t.Errorf("two buckets: %+v", ds)
 	}
-	_, ds := resolveWith(realBuckets(4, shortName), realKinds().lookup, Names{})
+	_, ds := ResolveWith(realBuckets(4, shortName), realKinds().lookup, Names{})
 	d := only(t, ds, diag.CodeEnvironmentSizeUnchecked)
 	if !diag.IsWarning(d.Code) {
 		t.Errorf("%s is not a warning", d.Code)
@@ -868,7 +887,7 @@ func realNamesExcept(t *testing.T, defs []parse.Definition, skip string, envs ..
 func TestAnUnnamedTargetAddsNoSizeWarning(t *testing.T) {
 	defs := realBuckets(3, shortName)
 	n := realNamesExcept(t, defs, "b03", "dev", "stage")
-	if _, ds := resolveWith(defs, realKinds().lookup, n); len(ds) != 0 {
+	if _, ds := ResolveWith(defs, realKinds().lookup, n); len(ds) != 0 {
 		t.Fatalf("diagnostics = %+v, want none", ds)
 	}
 }
@@ -878,7 +897,7 @@ func TestAnUnnamedTargetAddsNoSizeWarning(t *testing.T) {
 func TestAnUnnamedTargetKeepsTheWillExceedError(t *testing.T) {
 	defs := realBuckets(60, shortName)
 	n := realNamesExcept(t, defs, "b03", "dev", "stage")
-	_, ds := resolveWith(defs, realKinds().lookup, n)
+	_, ds := ResolveWith(defs, realKinds().lookup, n)
 	d := only(t, ds, diag.CodeEnvironmentTooLarge)
 	if !strings.Contains(d.Summary, "will exceed") {
 		t.Errorf("diagnostic = %+v", d)
@@ -892,7 +911,7 @@ func TestTheWarningIsHeldBackOnlyForConsumersWithUnnamedTargets(t *testing.T) {
 	other := def("lambda", "other", "other.yaml", conn("b01", nil))
 	defs = append(defs, other)
 	n := realNamesExcept(t, defs, "b02", "dev")
-	_, ds := resolveWith(defs, realKinds().lookup, n)
+	_, ds := ResolveWith(defs, realKinds().lookup, n)
 	if len(ds) != 0 {
 		t.Fatalf("diagnostics = %+v: fn has an unnamed target and other has none, and other's names are all known", ds)
 	}

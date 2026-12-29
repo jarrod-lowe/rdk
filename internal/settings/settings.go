@@ -1,12 +1,14 @@
 // Package settings decides the values that policies give to definitions (DD-7, DD-29,
-// DD-30).
+// DD-30, DD-36).
 // It is the one place that does: rdk apply generates from it, and anything that says
 // where a value came from asks it too.
 //
 // For each setting, in each environment, the first of these that says something holds: the
-// definition (its own number, or its size), a policy's defaults, rdk's own default. A
-// setting that no policy has a say in is not here: it is the same in every environment,
-// and the kind has it.
+// definition (its own number, or an entry of a policy that it names, such as a size), a
+// policy's defaults, rdk's own default.
+//
+// An entry is what a policy says under a name: a size, or one of the kind's own
+// (schema.Field.Entry), such as a bucket's retention. A definition asks for it by name.
 package settings
 
 import (
@@ -25,49 +27,78 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// SizeField is the field with which a definition asks for a size.
-const SizeField = "size"
+// size is what an entry in the sizes is called. A definition asks for one with sizeField.
+const size = "size"
+
+var sizeField = schema.PolicyField(size)
+
+// sizesBlock is where a policy has the sizes. Other entries are in a block with the name
+// of the field that asks for them, without its ending (schema.Field.EntryBlock).
+const sizesBlock = "sizes"
 
 // Source is where a value was written. It is empty for rdk's own default.
 type Source struct {
 	File string // the policy's, or the definition's own
-	Size string // empty for one of the policy's defaults
 	Key  string // the type of environment, or policy.Default; empty for a definition's own value
+	// Field and Entry are the policy's own names for the entry with the value: size and
+	// large, which a definition asks for with `size_policy: large`. They are empty for a value that is not in an entry.
+	Field, Entry string
+	// Chosen is the policy with the default that names the entry. It is empty if the
+	// definition does.
+	Chosen string
 }
 
 // Value is one setting's value in one environment.
 type Value struct {
-	Value  any // nil if a size has none for the type, which Resolve refuses once an environment has it
+	Value  any // nil if an entry has none for the type, which Resolve refuses once an environment has it
 	Source Source
 }
 
-// Setting is one setting of one definition, as a policy has it.
+// Setting is one setting of one definition.
 type Setting struct {
-	Name string
+	// Path is where the setting is among the inputs of the module: its name, after the names
+	// of what it is inside.
+	Path []string
+	Name string // the path as one word, such as folders.mail.remove_after_days
 	// In is the value in each environment, by the environment's name.
 	In map[string]Value
 	// Same is the value if it is the same everywhere, and nil if not.
 	Same any
+
+	item  item
+	given bool // a policy gives it, so the module must be told
 }
 
-// Table is the settings that policies give, by definition.
+// Table is the settings of every definition.
 type Table struct {
 	byResource map[string][]Setting
 	rules      rules
+	variables  map[string][]Variable
 }
 
-// Of is what policies give to one definition, sorted by name.
-func (t Table) Of(resource string) []Setting { return t.byResource[resource] }
+// Of is what policies give to one definition, sorted by name. The rest is the same in
+// every environment, and the kind or its module has it.
+func (t Table) Of(resource string) []Setting {
+	var out []Setting
+	for _, s := range t.byResource[resource] {
+		if s.given {
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b Setting) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
 
-// Varying is each value in one environment of the settings that differ between
-// environments, by definition and setting. The rest are the same everywhere.
+// All is every setting of one definition that can come from somewhere else than the
+// definition, in the order of the kind's fields.
+func (t Table) All(resource string) []Setting { return t.byResource[resource] }
+
+// Varying is each value in one environment of the settings and variables that differ
+// between environments, by definition and by the name of the setting. The rest are the same everywhere.
 func (t Table) Varying(env string) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	for resource, settings := range t.byResource {
-		for _, s := range settings {
-			if s.Same != nil {
-				continue
-			}
+	for resource := range t.byResource {
+		for _, s := range t.varying(resource) {
 			if out[resource] == nil {
 				out[resource] = map[string]any{}
 			}
@@ -77,10 +108,20 @@ func (t Table) Varying(env string) map[string]map[string]any {
 	return out
 }
 
-// Varies reports whether any setting differs between environments.
+// varying is the settings and variables of one definition that differ between
+// environments.
+func (t Table) varying(resource string) []Setting {
+	all := t.Of(resource)
+	for _, v := range t.variables[resource] {
+		all = append(all, v.Setting)
+	}
+	return slices.DeleteFunc(all, func(s Setting) bool { return s.Same != nil })
+}
+
+// Varies reports whether any setting or variable differs between environments.
 func (t Table) Varies() bool {
-	for _, settings := range t.byResource {
-		if slices.ContainsFunc(settings, func(s Setting) bool { return s.Same == nil }) {
+	for resource := range t.byResource {
+		if len(t.varying(resource)) > 0 {
 			return true
 		}
 	}
@@ -89,6 +130,83 @@ func (t Table) Varies() bool {
 
 // Types are the types of environment, which are the keys in a policy beside policy.Default.
 var Types = []string{naming.TypeDev, naming.TypeStage, naming.TypeProd}
+
+// item is one setting that a definition has, before anything is known of its value.
+type item struct {
+	path  []string
+	field schema.Field
+	// entry is the block of a policy that has the setting in its entries, and folder the key that the
+	// field that names the entry is under, if it is in a map. Both are empty for a setting that is a field.
+	entry, folder string
+}
+
+func (i item) name() string { return schema.SettingName(i.path...) }
+
+// itemsOf is the settings that d has, in the order of the kind's fields.
+func itemsOf(d parse.Definition) []item {
+	k, ok := kind.Lookup(d.Kind)
+	if !ok {
+		return nil
+	}
+	var out []item
+	for _, f := range k.Schema().Fields {
+		if f.RdkDefault != nil || f.OwnDefault != nil {
+			out = append(out, item{path: []string{f.Name}, field: f})
+		}
+		for _, s := range f.Entry {
+			out = append(out, item{path: []string{f.EntryBlock(), s.Name}, field: s, entry: f.EntryBlock()})
+		}
+		if f.Item == nil {
+			continue
+		}
+		byFolder, _ := d.Attrs[f.Name].(map[string]any)
+		for _, folder := range slices.Sorted(maps.Keys(byFolder)) {
+			for _, e := range f.Item.Fields {
+				for _, s := range e.Entry {
+					out = append(out, item{path: []string{f.Name, folder, s.Name}, field: s, entry: e.EntryBlock(), folder: folder})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// asks is an entry that a definition asks for: the value of a field that names one.
+type asks struct {
+	path  []string // of the field in the definition
+	entry string   // the block of the policy that has it
+	name  string
+}
+
+// asked is every entry that d asks for, but for a size.
+func asked(d parse.Definition) []asks {
+	var out []asks
+	for _, i := range itemsOf(d) {
+		if i.entry == "" {
+			continue
+		}
+		path := append(slices.Clone(i.path[:len(i.path)-1]), schema.PolicyField(i.entry))
+		if i.folder == "" {
+			path = []string{schema.PolicyField(i.entry)}
+		}
+		a := asks{path: path, entry: i.entry, name: namedIn(d, i.path[0], i.folder, i.entry)}
+		if a.name != "" && !slices.ContainsFunc(out, func(b asks) bool { return slices.Equal(a.path, b.path) }) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// namedIn is the entry of a block that d names, or that it names under a folder in field.
+func namedIn(d parse.Definition, field, folder, entry string) string {
+	attrs := d.Attrs
+	if folder != "" {
+		byFolder, _ := attrs[field].(map[string]any)
+		attrs, _ = byFolder[folder].(map[string]any)
+	}
+	name, _ := attrs[schema.PolicyField(entry)].(string)
+	return name
+}
 
 // byType is what policies say of one setting, by type of environment or policy.Default.
 type byType map[string]Value
@@ -102,48 +220,157 @@ func (b byType) in(typ string) (Value, bool) {
 	return v, ok
 }
 
-// size is what one policy says of one size, by setting.
-type size struct {
+// entry is what one policy says under one name, by setting.
+type entry struct {
 	file     string
 	settings map[string]byType
 }
 
-// rules are what all policies say, by kind: the sizes by name, and the defaults by setting.
+// rules are what all policies say, by the kind of policy: the entries by their
+// block and by name, and the defaults by setting.
 type rules struct {
-	sizes    map[string]map[string]size
+	entries  map[string]map[string]map[string]entry
 	defaults map[string]map[string]byType
+}
+
+// accepted is the kinds of policy that definitions of a kind accept.
+func accepted(kindName string) []string {
+	k, _ := kind.Lookup(kindName)
+	if g, ok := k.(kind.Governed); ok {
+		return g.Policies()
+	}
+	return nil
+}
+
+// entry is the one with a name that a definition of the kind can ask for in a field.
+func (r rules) entry(kindName, field, name string) (entry, bool) {
+	for _, p := range accepted(kindName) {
+		if e, ok := r.entries[p][field][name]; ok {
+			return e, true
+		}
+	}
+	return entry{}, false
+}
+
+// names is the names of all of those, sorted.
+func (r rules) names(kindName, field string) []string {
+	var out []string
+	for _, p := range accepted(kindName) {
+		out = slices.AppendSeq(out, maps.Keys(r.entries[p][field]))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// defaultOf is the default for one setting of a definition of the kind.
+func (r rules) defaultOf(kindName, setting string) byType {
+	for _, p := range accepted(kindName) {
+		if b := r.defaults[p][setting]; len(b) > 0 {
+			return b
+		}
+	}
+	return nil
 }
 
 // says is everything that gives d a value for one setting in environments of one type.
 // The first holds, and it is over the others. The last is rdk's own default, unless d asks
-// for a size that has no value for the type: then that is all, as nothing takes its place.
-func (r rules) says(d parse.Definition, f schema.Field, typ string) []Value {
+// for an entry that has no value for the type: then that is all, as nothing takes its place.
+func (r rules) says(d parse.Definition, i item, typ string) []Value {
+	if i.entry != "" {
+		return r.entrySays(d, i, typ)
+	}
+	f := i.field
 	var out []Value
 	if v, ok := d.Attrs[f.Name]; ok {
 		out = append(out, Value{Value: v, Source: Source{File: d.File}})
 	}
-	if name, asked := d.Attrs[SizeField].(string); asked && f.Sized {
-		s := r.sizes[d.Kind][name]
-		v, ok := s.settings[f.Name].in(typ)
-		if !ok {
-			return []Value{{Source: Source{File: s.file, Size: name}}}
+	if f.OwnDefault != nil {
+		return append(out, Value{Value: f.OwnDefault})
+	}
+	if name, asked := d.Attrs[sizeField].(string); asked && f.Sized {
+		v, _ := r.fromEntry(d.Kind, size, name, f, typ, "")
+		if v.Value == nil {
+			return []Value{v}
 		}
 		out = append(out, v)
 	}
-	if v, ok := r.defaults[d.Kind][f.Name].in(typ); ok {
+	if v, ok := r.defaultOf(d.Kind, f.Name).in(typ); ok {
 		out = append(out, v)
 	}
 	return append(out, Value{Value: f.RdkDefault})
 }
 
+// fromEntry is what an entry says of a setting for one type, and whether it says anything.
+// With no value for the type, it is a Value with only its Source.
+func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ, chosen string) (Value, bool) {
+	e, _ := r.entry(kindName, field, name)
+	values, ok := e.settings[f.Name]
+	v, _ := values.in(typ)
+	if v.Value == nil {
+		v.Source = Source{File: e.file, Field: field, Entry: name}
+	}
+	v.Source.Chosen = chosen
+	return v, ok
+}
+
+// entrySays is says for a setting that only entries have. An entry that leaves it out
+// means rdk's own value, but under a folder it means what the folder is in: a folder with
+// a shorter name, or else the whole definition.
+func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
+	var out []Value
+	ended := false // rdk's own value holds here, so nothing after it could
+	add := func(name, chosen string, whole bool) {
+		v, ok := r.fromEntry(d.Kind, i.entry, name, i.field, typ, chosen)
+		if whole = whole && !ended; !ok && whole {
+			v, ended = Value{Value: i.field.RdkDefault}, true
+		}
+		if ok || whole {
+			out = append(out, v)
+		}
+	}
+	if i.folder != "" {
+		field := i.path[0]
+		byFolder, _ := d.Attrs[field].(map[string]any)
+		folders := slices.Sorted(maps.Keys(byFolder))
+		slices.Reverse(folders) // the innermost first
+		for _, folder := range folders {
+			if folder == i.folder || strings.HasPrefix(i.folder, folder+"/") {
+				add(namedIn(d, field, folder, i.entry), "", false)
+			}
+		}
+	}
+	if name := namedIn(d, i.entry, "", i.entry); name != "" {
+		add(name, "", true)
+	}
+	if v, ok := r.defaultOf(d.Kind, i.entry).in(typ); ok {
+		name, _ := v.Value.(string)
+		add(name, v.Source.File, true)
+	}
+	if !ended {
+		out = append(out, Value{Value: i.field.RdkDefault})
+	}
+	if out[0].Value == nil {
+		return out[:1]
+	}
+	return out
+}
+
 // Why is every value that one setting of d could have in environments of one type, for
-// rdk explain. The first is the one it has. f is a field with an RdkDefault.
-func (t Table) Why(d parse.Definition, f schema.Field, typ string) []Value {
-	return t.rules.says(d, f, typ)
+// rdk explain. The first is the one it has.
+func (t Table) Why(d parse.Definition, s Setting, typ string) []Value {
+	return t.rules.says(d, s.item, typ)
+}
+
+// Checker is an optional capability of a kind: rules for what its settings come to
+// together, which no schema can say. It gets the values in each environment (or for each
+// type, while there are none), and returns errors and warnings.
+type Checker interface {
+	CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError
 }
 
 // Resolve gives every definition its values, or says what is wrong with the
-// policies. The result does not depend on the order of the definitions.
+// policies, and with what the values come to together. Some of what it says can be
+// warnings. The result does not depend on the order of the definitions.
 func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	defs = slices.Clone(defs)
 	slices.SortStableFunc(defs, func(a, b parse.Definition) int { return cmp.Compare(a.File, b.File) })
@@ -155,56 +382,112 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	}
 	slices.SortFunc(envs, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
 
-	sizes, ds := readSizes(defs, envs)
+	entries, ds := readEntries(defs, envs)
 	defaults, more := readDefaults(defs, envs)
 	ds = append(ds, more...)
-	r := rules{sizes, defaults}
-	table := Table{byResource: map[string][]Setting{}, rules: r}
+	r := rules{entries, defaults}
+	ds = append(ds, r.checkDefaults(defs)...)
+	variables, more := readVariables(defs, envs)
+	ds = append(ds, more...)
+	table := Table{byResource: map[string][]Setting{}, rules: r, variables: variables}
 	for _, d := range defs {
-		k, ok := kind.Lookup(d.Kind)
-		if !ok {
-			continue
+		ds = append(ds, r.checkAsked(d)...)
+		table.byResource[d.Name] = nil // there, even if it has only variables
+		for _, i := range itemsOf(d) {
+			table.byResource[d.Name] = append(table.byResource[d.Name], r.setting(d, i, envs))
 		}
-		fields := slices.SortedFunc(slices.Values(k.Schema().Fields), func(a, b schema.Field) int { return strings.Compare(a.Name, b.Name) })
-		name, asked := d.Attrs[SizeField].(string)
-		asked = asked && len(sizedSettings(d.Kind)) > 0
-		found, known := sizes[d.Kind][name]
-		if asked && !known {
-			ds = append(ds, unknownSize(d, name, slices.Sorted(maps.Keys(sizes[d.Kind]))))
-		}
-		for _, f := range fields {
-			_, own := d.Attrs[f.Name]
-			fromSize := asked && f.Sized
-			switch {
-			case own && fromSize:
-				ds = append(ds, diag.Diagnostic{
-					Code: diag.CodeSizeWithSetting, File: d.File, Field: f.Name,
-					Summary: fmt.Sprintf("both %q and %q are given", SizeField, f.Name),
-					Hint:    fmt.Sprintf("keep %q, or keep %q, which is then the same in every environment", SizeField, f.Name),
-				})
-			case own:
-			case fromSize && known:
-				table.byResource[d.Name] = append(table.byResource[d.Name], r.setting(d, f, found.settings[f.Name], envs))
-			case fromSize: // refused above
-			case f.RdkDefault != nil:
-				s := r.setting(d, f, defaults[d.Kind][f.Name], envs)
-				if len(defaults[d.Kind][f.Name]) > 0 && (len(envs) == 0 || s.fromPolicy()) {
-					table.byResource[d.Name] = append(table.byResource[d.Name], s)
-				}
+	}
+	if len(ds) > 0 {
+		return table, ds
+	}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if c, ok := k.(Checker); ok {
+			for _, e := range c.CheckSettings(d.Attrs, r.together(d, envs)) {
+				ds = append(ds, diag.Diagnostic{Code: e.Code, File: d.File, Field: e.Field, Summary: e.Summary, Hint: e.Hint})
 			}
 		}
 	}
 	return table, ds
 }
 
-// fromPolicy reports whether a policy gives the setting in any environment.
-func (s Setting) fromPolicy() bool {
-	for _, v := range s.In {
-		if v.Source != (Source{}) {
-			return true
+// checkAsked checks that a policy has each entry that d asks for, and that d does not also
+// say itself what one gives.
+func (r rules) checkAsked(d parse.Definition) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	if name, ok := d.Attrs[sizeField].(string); ok && len(sizedSettings(d.Kind)) > 0 {
+		if _, known := r.entry(d.Kind, size, name); !known {
+			ds = append(ds, r.unknown(d, asks{path: []string{sizeField}, entry: size, name: name}))
+		}
+		for _, setting := range sizedSettings(d.Kind) {
+			if _, own := d.Attrs[setting]; own {
+				ds = append(ds, diag.Diagnostic{
+					Code: diag.CodeSizeWithSetting, File: d.File, Field: setting,
+					Summary: fmt.Sprintf("both %q and %q are given", sizeField, setting),
+					Hint:    fmt.Sprintf("keep %q, or keep %q, which is then the same in every environment", sizeField, setting),
+				})
+			}
 		}
 	}
-	return false
+	for _, a := range asked(d) {
+		if _, known := r.entry(d.Kind, a.entry, a.name); !known {
+			ds = append(ds, r.unknown(d, a))
+		}
+	}
+	return ds
+}
+
+// together is what the settings of d come to, for each environment, or for each type while
+// there are none.
+func (r rules) together(d parse.Definition, envs []naming.Environment) []schema.Settings {
+	where := func(e naming.Environment) string { return "in " + e.Name }
+	if len(envs) == 0 {
+		for _, typ := range Types {
+			envs = append(envs, naming.Environment{Type: typ})
+		}
+		where = func(e naming.Environment) string { return "in an environment of type " + e.Type }
+	}
+	var out []schema.Settings
+	for _, e := range envs {
+		s := schema.Settings{Where: where(e), Values: map[string]any{}}
+		for _, i := range itemsOf(d) {
+			if v := r.says(d, i, e.Type)[0].Value; v != nil {
+				s.Values[i.name()] = v
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// setting is one setting of d in every environment.
+func (r rules) setting(d parse.Definition, i item, envs []naming.Environment) Setting {
+	out := Setting{Path: i.path, Name: i.name(), In: map[string]Value{}, item: i}
+	var values []Value
+	for _, e := range envs {
+		v := r.says(d, i, e.Type)[0]
+		out.In[e.Name] = v
+		values = append(values, v)
+	}
+	if len(envs) == 0 { // what it would be for each type, where that is known
+		for _, typ := range Types {
+			if v := r.says(d, i, typ)[0]; v.Value != nil {
+				values = append(values, v)
+			}
+		}
+	}
+	if len(values) > 0 && !slices.ContainsFunc(values, func(v Value) bool { return v.Value != values[0].Value }) {
+		out.Same = values[0].Value
+	}
+	if i.folder != "" {
+		// Only what the folder's own entry says: the module leaves the rest to the rules
+		// of what the folder is in.
+		e, _ := r.entry(d.Kind, i.entry, namedIn(d, i.path[0], i.folder, i.entry))
+		_, out.given = e.settings[i.field.Name]
+		return out
+	}
+	out.given = slices.ContainsFunc(values, func(v Value) bool { return v.Source.Key != "" })
+	return out
 }
 
 // sizedSettings is the settings of a kind that a size gives, sorted.
@@ -223,20 +506,54 @@ func sizedSettings(kindName string) []string {
 	return out
 }
 
-func unknownSize(d parse.Definition, name string, known []string) diag.Diagnostic {
-	out := diag.Diagnostic{Code: diag.CodeSizeUnknown, File: d.File, Field: SizeField}
+// unknown is the error for an entry that d asks for and no policy has.
+func (r rules) unknown(d parse.Definition, a asks) diag.Diagnostic {
+	field, what := schema.SettingName(a.path...), a.entry
+	known := r.names(d.Kind, a.entry)
+	out := diag.Diagnostic{Code: codesOf(a.entry).unknown, File: d.File, Field: field}
 	if len(known) == 0 {
-		out.Summary = fmt.Sprintf("%q is %q, and no policy defines any size for %s", SizeField, name, d.Kind)
-		out.Hint = "add a file such as rdk/sizes.yaml:\n  " +
-			strings.ReplaceAll("kind: policy\nname: sizes\ndescription: What each size means\n"+policy.Example(d.Kind, name), "\n", "\n  ")
+		out.Summary = fmt.Sprintf("%q is %q, and no policy defines any %s for %s", field, a.name, what, d.Kind)
+		out.Hint = addPolicy(accepted(d.Kind)[0], a.entry, a.name)
 		return out
 	}
-	out.Summary = fmt.Sprintf("%q is %q, which no policy defines for %s", SizeField, name, d.Kind)
-	out.Hint = fmt.Sprintf("the sizes for %s are %s", d.Kind, And(known))
-	if len(known) == 1 {
-		out.Hint = fmt.Sprintf("the only size for %s is %s", d.Kind, known[0])
-	}
+	out.Summary = fmt.Sprintf("%q is %q, which no policy defines for %s", field, a.name, d.Kind)
+	out.Hint = theKnown(d.Kind, a.entry, known)
 	return out
+}
+
+// theKnown lists the entries that there are, for a hint.
+func theKnown(kindName, field string, known []string) string {
+	one, all := "choice for "+field, "choices for "+field
+	if field == size {
+		one, all = "size for "+kindName, "sizes for "+kindName
+	}
+	if len(known) == 1 {
+		return fmt.Sprintf("the only %s is %s", one, known[0])
+	}
+	return fmt.Sprintf("the %s are %s", all, And(known))
+}
+
+// addPolicy is a hint with a policy to copy, which has one entry.
+func addPolicy(policyKind, field, name string) string {
+	file, says, text := "sizes", "What each size means", policy.Example(name)
+	if field != size {
+		file, says = field, "What each name for "+field+" means"
+		k, _ := kind.Lookup(policyKind)
+		block, _ := k.Schema().Field(field)
+		text = field + ":\n  " + name + ": " + block.Item.Example
+	}
+	return "add a file such as rdk/" + file + ".yaml:\n  " +
+		strings.ReplaceAll("kind: "+policyKind+"\nname: "+file+"\ndescription: "+says+"\n"+text, "\n", "\n  ")
+}
+
+// codes are the codes for what can be wrong with one sort of entry.
+type codes struct{ unknown, incomplete, duplicate string }
+
+func codesOf(field string) codes {
+	if field == size {
+		return codes{diag.CodeSizeUnknown, diag.CodeSizeIncomplete, diag.CodeSizeDuplicate}
+	}
+	return codes{diag.CodePolicyEntryUnknown, diag.CodePolicyEntryIncomplete, diag.CodePolicyEntryDuplicate}
 }
 
 // And is a list in words: "a", "a and b", "a, b and c".
@@ -255,82 +572,133 @@ func whichHave(envs []string) string {
 	return "the environments " + And(envs) + " have"
 }
 
-// readSizes collects the sizes of every policy, by kind and name, and checks each,
-// whether or not a definition asks for it.
-func readSizes(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]size, []diag.Diagnostic) {
-	out := map[string]map[string]size{}
+// readEntries collects the entries of every policy, by its kind, the block that has
+// them and their names, and checks each, whether or not a definition asks for it.
+func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]map[string]entry, []diag.Diagnostic) {
+	out := map[string]map[string]map[string]entry{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
-		if d.Kind != "policy" {
+		if !policy.Is(d.Kind) {
 			continue
 		}
-		byKind, _ := d.Attrs["sizes"].(map[string]any)
-		for _, k := range slices.Sorted(maps.Keys(byKind)) {
-			byName, _ := byKind[k].(map[string]any)
-			for _, name := range slices.Sorted(maps.Keys(byName)) {
-				field := strings.Join([]string{"sizes", k, name}, ".")
-				if first, twice := out[k][name]; twice {
-					ds = append(ds, diag.Diagnostic{
-						Code: diag.CodeSizeDuplicate, File: d.File, Field: field,
-						Summary: fmt.Sprintf("the size %q for %s is also defined in %s", name, k, first.file),
-						Hint:    "keep one of the two",
-					})
-					continue
-				}
-				s := size{file: d.File, settings: map[string]byType{}}
-				bySetting, _ := byName[name].(map[string]any)
-				for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
-					values, _ := bySetting[setting].(map[string]any)
-					ds = append(ds, checkKeys(d.File, field+"."+setting, values, envs)...)
-					ds = append(ds, checkComplete(d.File, field+"."+setting, values, envs)...)
-					s.settings[setting] = byType{}
-					for key, v := range values {
-						s.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Size: name, Key: key}}
-					}
-				}
-				if out[k] == nil {
-					out[k] = map[string]size{}
-				}
-				out[k][name] = s
+		if out[d.Kind] == nil {
+			out[d.Kind] = map[string]map[string]entry{}
+		}
+		k, _ := kind.Lookup(d.Kind)
+		for _, block := range k.Schema().Fields {
+			if block.Type != schema.MapType {
+				continue // name, description and the defaults
 			}
+			field := block.Name
+			if field == sizesBlock {
+				field = size
+			}
+			if out[d.Kind][field] == nil {
+				out[d.Kind][field] = map[string]entry{}
+			}
+			more := readBlock(d, block.Name, field, out[d.Kind][field], envs)
+			ds = append(ds, more...)
 		}
 	}
 	return out, ds
 }
 
-// readDefaults collects the defaults of every policy, by kind and setting. Several
+// readBlock adds the entries of one block of one policy to those with the same use.
+func readBlock(d parse.Definition, block, field string, to map[string]entry, envs []naming.Environment) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	byName, _ := d.Attrs[block].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		at := block + "." + name
+		if first, twice := to[name]; twice {
+			ds = append(ds, diag.Diagnostic{
+				Code: codesOf(field).duplicate, File: d.File, Field: at,
+				Summary: fmt.Sprintf("the %s %q is also defined in %s", field, name, first.file),
+				Hint:    "keep one of the two",
+			})
+			continue
+		}
+		e := entry{file: d.File, settings: map[string]byType{}}
+		bySetting, _ := byName[name].(map[string]any)
+		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
+			values, _ := bySetting[setting].(map[string]any)
+			ds = append(ds, checkKeys(d.File, at+"."+setting, values, envs)...)
+			ds = append(ds, checkComplete(codesOf(field).incomplete, d.File, at+"."+setting, values, envs)...)
+			e.settings[setting] = byType{}
+			for key, v := range values {
+				e.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Key: key, Field: field, Entry: name}}
+			}
+		}
+		to[name] = e
+	}
+	return ds
+}
+
+// checkDefaults checks that a policy has each entry that a default names.
+func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	for _, d := range defs {
+		if !policy.Is(d.Kind) {
+			continue
+		}
+		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
+			byName, isEntry := r.entries[d.Kind][setting]
+			if !isEntry {
+				continue
+			}
+			values, _ := bySetting[setting].(map[string]any)
+			for _, key := range slices.Sorted(maps.Keys(values)) {
+				name, _ := values[key].(string)
+				if _, ok := byName[name]; ok {
+					continue
+				}
+				field := "defaults." + setting + "." + key
+				about := strings.TrimPrefix(d.Kind, policy.Prefix)
+				hint := "define it under " + setting + ", in this policy or in another"
+				if len(byName) > 0 {
+					hint = theKnown(about, setting, slices.Sorted(maps.Keys(byName))) + ". Or " + hint
+				}
+				ds = append(ds, diag.Diagnostic{
+					Code: diag.CodePolicyEntryUnknown, File: d.File, Field: field,
+					Summary: fmt.Sprintf("%q is %q, which no policy defines for %s", field, name, about),
+					Hint:    hint,
+				})
+			}
+		}
+	}
+	return ds
+}
+
+// readDefaults collects the defaults of every policy, by its kind and the setting. Several
 // policies can each say something of one setting, but not for the same key.
 func readDefaults(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]byType, []diag.Diagnostic) {
 	out := map[string]map[string]byType{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
-		if d.Kind != "policy" {
+		if !policy.Is(d.Kind) {
 			continue
 		}
-		byKind, _ := d.Attrs["defaults"].(map[string]any)
-		for _, k := range slices.Sorted(maps.Keys(byKind)) {
-			bySetting, _ := byKind[k].(map[string]any)
-			for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
-				values, _ := bySetting[setting].(map[string]any)
-				field := strings.Join([]string{"defaults", k, setting}, ".")
-				ds = append(ds, checkKeys(d.File, field, values, envs)...)
-				if out[k] == nil {
-					out[k] = map[string]byType{}
+		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
+			values, _ := bySetting[setting].(map[string]any)
+			field := "defaults." + setting
+			ds = append(ds, checkKeys(d.File, field, values, envs)...)
+			if out[d.Kind] == nil {
+				out[d.Kind] = map[string]byType{}
+			}
+			if out[d.Kind][setting] == nil {
+				out[d.Kind][setting] = byType{}
+			}
+			for _, key := range slices.Sorted(maps.Keys(values)) {
+				if first, twice := out[d.Kind][setting][key]; twice {
+					ds = append(ds, diag.Diagnostic{
+						Code: diag.CodeDefaultDuplicate, File: d.File, Field: field + "." + key,
+						Summary: fmt.Sprintf("%q is also given in %s", field+"."+key, first.Source.File),
+						Hint:    "keep one of the two",
+					})
+					continue
 				}
-				if out[k][setting] == nil {
-					out[k][setting] = byType{}
-				}
-				for _, key := range slices.Sorted(maps.Keys(values)) {
-					if first, twice := out[k][setting][key]; twice {
-						ds = append(ds, diag.Diagnostic{
-							Code: diag.CodeDefaultDuplicate, File: d.File, Field: field + "." + key,
-							Summary: fmt.Sprintf("%q is also given in %s", field+"."+key, first.Source.File),
-							Hint:    "keep one of the two",
-						})
-						continue
-					}
-					out[k][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Key: key}}
-				}
+				out[d.Kind][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Key: key}}
 			}
 		}
 	}
@@ -359,11 +727,11 @@ func checkKeys(file, field string, values map[string]any, envs []naming.Environm
 	return ds
 }
 
-// checkComplete checks that one setting of a size has a value for every environment. A
-// size with none is an error, and does not fall to the kind's default: a "large" function
+// checkComplete checks that one setting of an entry has a value for every environment. An
+// entry with none is an error, and does not fall to the kind's default: a "large" function
 // with the smallest memory would be wrong with nothing to show it. A default that has
 // none does fall through, as there nobody asked for anything.
-func checkComplete(file, field string, values map[string]any, envs []naming.Environment) []diag.Diagnostic {
+func checkComplete(code, file, field string, values map[string]any, envs []naming.Environment) []diag.Diagnostic {
 	if _, ok := values[policy.Default]; ok {
 		return nil
 	}
@@ -376,44 +744,17 @@ func checkComplete(file, field string, values map[string]any, envs []naming.Envi
 	}
 	for _, typ := range slices.Sorted(maps.Keys(missing)) {
 		ds = append(ds, diag.Diagnostic{
-			Code: diag.CodeSizeIncomplete, File: file, Field: field,
+			Code: code, File: file, Field: field,
 			Summary: fmt.Sprintf("%q has no value for the type %s, which %s", field, typ, whichHave(missing[typ])),
 			Hint:    fmt.Sprintf("add %s, or add %s for every type that is not listed", typ, policy.Default),
 		})
 	}
 	if len(values) == 0 && len(envs) == 0 {
 		ds = append(ds, diag.Diagnostic{
-			Code: diag.CodeSizeIncomplete, File: file, Field: field,
+			Code: code, File: file, Field: field,
 			Summary: fmt.Sprintf("%q has no value", field),
 			Hint:    fmt.Sprintf("add %s, or the types of environment: %s", policy.Default, strings.Join(Types, ", ")),
 		})
 	}
 	return ds
-}
-
-// setting is one setting of d in every environment. With no environment yet, it is the
-// same everywhere if only one value is possible: given is then what decides, which is
-// what d's size says, or else the policies' defaults.
-func (r rules) setting(d parse.Definition, f schema.Field, given byType, envs []naming.Environment) Setting {
-	out := Setting{Name: f.Name, In: map[string]Value{}}
-	var values []any
-	for _, e := range envs {
-		v := r.says(d, f, e.Type)[0]
-		out.In[e.Name] = v
-		values = append(values, v.Value)
-	}
-	if len(envs) == 0 {
-		for _, v := range given {
-			values = append(values, v.Value)
-		}
-		_, rest := given[policy.Default]
-		_, asked := d.Attrs[SizeField]
-		if size := asked && f.Sized; !size && !rest && len(given) < len(Types) { // a size must have a value
-			values = append(values, f.RdkDefault)
-		}
-	}
-	if len(values) > 0 && !slices.ContainsFunc(values, func(v any) bool { return v != values[0] }) {
-		out.Same = values[0]
-	}
-	return out
 }
