@@ -37,6 +37,8 @@ func (h *Handler) ModifyThreads(_ context.Context, request api.ModifyThreadsRequ
 		return api.ModifyThreads409{}, nil
 	case "wrong-range":
 		return api.ModifyThreads4XX{Status: 500}, nil
+	case "another-reply":
+		return api.ModifyThreads4XX{Status: 409}, nil
 	case "error":
 		return nil, errors.New("the table secret-table is gone")
 	case "panic":

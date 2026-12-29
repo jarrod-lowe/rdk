@@ -109,15 +109,15 @@ func (r ListThreads200) replyListThreads() httpapi.Reply {
 //
 // What went wrong.
 type ListThreadsDefault struct {
-	// Status is the status of the answer, from 200 to 599.
+	// Status is the status of the answer, from 200 to 599, but not 200.
 	Status int
 	Body   Problem
 }
 
 func (r ListThreadsDefault) replyListThreads() httpapi.Reply {
 	return httpapi.Reply{
-		Schema:      "reply.ListThreadsDefault",
-		Status:      r.Status,
+		Schema: "reply.ListThreadsDefault",
+		Status: r.Status, Others: []int{200},
 		ContentType: "application/json", Body: r.Body,
 	}
 }
@@ -233,7 +233,7 @@ func (r ModifyThreads409) replyModifyThreads() httpapi.Reply {
 //
 // What went wrong.
 type ModifyThreads4XX struct {
-	// Status is the status of the answer, such as 400.
+	// Status is the status of the answer, in the range 4XX, but not 409.
 	Status int
 	Body   Problem
 }
@@ -241,7 +241,7 @@ type ModifyThreads4XX struct {
 func (r ModifyThreads4XX) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ModifyThreads4XX",
-		Status: r.Status, Range: 4,
+		Status: r.Status, Range: 4, Others: []int{409},
 		ContentType: "application/json", Body: r.Body,
 	}
 }

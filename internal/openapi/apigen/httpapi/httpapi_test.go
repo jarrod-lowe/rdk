@@ -182,10 +182,12 @@ func TestFailuresShowTheCallerNothing(t *testing.T) {
 		status int
 		log    string
 	}{
-		"an error":        {fail(func() (Reply, error) { return Reply{}, errors.New("table secret-table is gone") }), 500, "secret-table"},
-		"a panic":         {fail(func() (Reply, error) { panic("secret-panic") }), 500, "secret-panic"},
-		"not implemented": {fail(func() (Reply, error) { return Reply{}, ErrNotImplemented }), 501, "not implemented"},
-		"a wrong status":  {fail(func() (Reply, error) { return Reply{Status: 404, Range: 5}, nil }), 500, "status 404"},
+		"an error":                  {fail(func() (Reply, error) { return Reply{}, errors.New("table secret-table is gone") }), 500, "secret-table"},
+		"a panic":                   {fail(func() (Reply, error) { panic("secret-panic") }), 500, "secret-panic"},
+		"not implemented":           {fail(func() (Reply, error) { return Reply{}, ErrNotImplemented }), 501, "not implemented"},
+		"a wrong status":            {fail(func() (Reply, error) { return Reply{Status: 404, Range: 5}, nil }), 500, "status 404"},
+		"a status of another reply": {fail(func() (Reply, error) { return Reply{Status: 200, Others: []int{200, 4}}, nil }), 500, "status 200"},
+		"a range of another reply":  {fail(func() (Reply, error) { return Reply{Status: 404, Others: []int{200, 4}}, nil }), 500, "status 404"},
 		"no JSON": {fail(func() (Reply, error) {
 			return Reply{Status: 200, ContentType: "application/json", Schema: "reply", Body: func() {}}, nil
 		}), 500, "cannot be JSON"},
