@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -47,6 +48,8 @@ func (a *addressNamer) name(env naming.Environment) {
 		}
 	}
 	a.paths[env.Name] = all
+	a.table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputPublishedPath, Label: "path of the addresses that projects publish for each other", Name: all, Order: rolePathOrder + 2})
+	a.table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputProjectPublishedPath, Label: "path of the addresses that it publishes", Name: own, Order: rolePathOrder + 3})
 
 	for _, d := range a.resources {
 		k, _ := a.lookup(d.Kind)
@@ -83,9 +86,9 @@ func (a *addressNamer) projectPath(env naming.Environment, project, file, field 
 			Hint:    "shorten or correct the project name or the environment name"})
 		return "", "", false
 	}
-	err = naming.CheckParameterPath(all)
+	err = naming.CheckPublishedPath(all)
 	if err == nil {
-		err = naming.CheckParameterPath(own)
+		err = naming.CheckPublishedPath(own)
 	}
 	if err == nil && (own == all || !strings.HasPrefix(own, all)) {
 		err = fmt.Errorf("the path %q of project %q is not inside the environment's %q", own, project, all)

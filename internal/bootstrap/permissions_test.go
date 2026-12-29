@@ -157,7 +157,7 @@ func TestTheTemplatesPolicyIsTheDocument(t *testing.T) {
 	}
 }
 
-var inDev = perm.Values{Project: "acme", Environment: "dev", Account: "111111111111", Region: "us-east-1", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/"}
+var inDev = perm.Values{Project: "acme", Environment: "dev", Account: "111111111111", Region: "us-east-1", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/"}
 
 // What the apply role may do with permissions, by the same model as its own
 // policies: the statements reach only this project's things, and what rdk adds

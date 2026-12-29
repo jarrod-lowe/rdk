@@ -7,6 +7,11 @@
 #   named     has no Get, List, Describe or BatchGet in front, or is of ssm. Both roles get it when a statement
 #             in permissions writes it out in full.
 #
+# Two of the refused, ssm:GetParameter and ssm:GetParametersByPath, are let through for the
+# addresses that projects publish for each other in the environment (DD-43), and the first for a path
+# that a definition opens. ssm:DescribeParameters, which has no values, and ssm:ListTagsForResource are
+# for that too, so every repository's roles have them.
+#
 # The names and what they return are from AWS's service authorization reference, December 2026.
 
 # Every action of the services that all repositories' roles read with a wildcard. A test fails

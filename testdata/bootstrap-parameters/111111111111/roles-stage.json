@@ -24,6 +24,14 @@
     "ParameterValue": "acme"
   },
   {
+    "ParameterKey": "ProjectPublishedPath",
+    "ParameterValue": "/published/stage/acme/"
+  },
+  {
+    "ParameterKey": "PublishedPath",
+    "ParameterValue": "/published/stage/"
+  },
+  {
     "ParameterKey": "ReadPolicyName",
     "ParameterValue": "acme-stage-rdk-read"
   },

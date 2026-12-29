@@ -30,6 +30,8 @@ want_roles=$(jq -er --arg e "$name" '.environments[] | select(.name == $e) | .ro
 want_path=$(env_get "$name" role_path)
 want_boundary=$(env_get "$name" role_boundary)
 want_parameters=$(env_get "$name" parameter_path)
+want_published=$(env_get "$name" published_path)
+want_project_published=$(env_get "$name" project_published_path)
 want_repository=$(deployment_str repository)
 want_repository_id=$(deployment_str repository_id)
 want_profile=$(deployment_str state_profile)
@@ -189,13 +191,19 @@ fi
 
 # The apply role may create roles only in the path, and with the boundary, that
 # its stack was deployed with. The Terraform uses the ones the naming policy now
-# gives. So it is with the path of the parameters that a definition may open.
+# gives. So it is with the path of the parameters that a definition may open, and with
+# those of the addresses that projects publish for each other.
 # (Older roles have none of them, and the message above has said so.)
 if [ "$deployed_roles" -ge "$want_roles" ]; then
-  for want in "RolePath=$want_path" "BoundaryPolicyName=$want_boundary" "ParameterPath=$want_parameters"; do
+  for want in "RolePath=$want_path" "BoundaryPolicyName=$want_boundary" "ParameterPath=$want_parameters" \
+    "PublishedPath=$want_published" "ProjectPublishedPath=$want_project_published"; do
     param=${want%%=*}
     fails="an apply that creates or changes an IAM role will fail"
-    [ "$param" != ParameterPath ] || fails="a module's parameters may be refused, and an apply will stop,"
+    case $param in
+      ParameterPath) fails="a module's parameters may be refused, and an apply will stop," ;;
+      *PublishedPath) fails="published addresses may be refused, and an apply will stop," ;;
+      *) ;;
+    esac
     value=$(printf '%s' "$stack_json" | jq -r --arg p "$param" '[.Stacks[0].Parameters[]? | select(.ParameterKey == $p) | .ParameterValue][0] // ""') ||
       die "cannot read the parameters of the roles stack $stack: unexpected output from the AWS CLI"
     if [ "$value" != "${want#*=}" ]; then

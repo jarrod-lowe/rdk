@@ -206,7 +206,7 @@ type Namer interface {
 	// PublishedName decides the full name of one value of one address, inside
 	// ProjectPublishedPath. A project that reads another's asks with the name of that one, and
 	// its own environment, so both need the same policy. Both names are Flat.
-	// CheckParameterPath, PathsOverlap and CheckPublishedName say what the three answers must be.
+	// CheckPublishedPath, PathsOverlap and CheckPublishedName say what the three answers must be.
 	PublishedName(project string, env Environment, address, value string) (string, error)
 	// Clashes is called once, after every request, and reports every pair of
 	// equal names in one namespace, in a fixed order.

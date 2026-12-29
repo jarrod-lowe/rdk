@@ -142,6 +142,8 @@ Another project makes these, under the names that this project's naming policy g
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
+  - path of the addresses that projects publish for each other: `/published/dev/`
+  - path of the addresses that it publishes: `/published/dev/demo/`
 
 ### reader
 

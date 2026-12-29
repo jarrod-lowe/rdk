@@ -31,6 +31,8 @@
         "ParameterPath": "/demo/dev/",
         "PlanRoleName": "demo-dev-rdk-plan",
         "Project": "demo",
+        "ProjectPublishedPath": "/published/dev/demo/",
+        "PublishedPath": "/published/dev/",
         "ReadPolicyName": "demo-dev-rdk-read",
         "RepositoryId": "1508062318",
         "RepositoryName": "external-addresses",

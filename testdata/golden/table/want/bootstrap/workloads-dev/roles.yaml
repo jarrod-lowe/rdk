@@ -47,6 +47,16 @@ Parameters:
     Description: The path in SSM Parameter Store that is this environment's own.
     AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
     MaxLength: 128
+  PublishedPath:
+    Type: String
+    Description: The path in SSM Parameter Store of what the projects of this environment publish for each other.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
+  ProjectPublishedPath:
+    Type: String
+    Description: The path inside PublishedPath where this project publishes.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
   BoundaryPolicyName:
     Type: String
     Description: The name of the permissions boundary of those roles, which this stack creates.
@@ -106,6 +116,7 @@ Resources:
             Action:
               - access-analyzer:ValidatePolicy
               - logs:DescribeLogGroups
+              - ssm:DescribeParameters
             Resource: "*"
           - Sid: ReadOwnPools
             Effect: Allow
@@ -193,10 +204,8 @@ Resources:
               - s3vectors:QueryVectors
               - secretsmanager:BatchGetSecretValue
               - secretsmanager:GetSecretValue
-              - ssm:GetParameter
               - ssm:GetParameterHistory
               - ssm:GetParameters
-              - ssm:GetParametersByPath
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
               - cognito-idp:ListUserPoolClientSecrets
@@ -262,6 +271,26 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -310,6 +339,10 @@ Resources:
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
+                  - ssm:AddTagsToResource
+                  - ssm:DeleteParameter
+                  - ssm:PutParameter
+                  - ssm:RemoveTagsFromResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
@@ -318,6 +351,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -527,6 +561,26 @@ Resources:
                   "Null":
                     aws:RequestTag/rdk:project: "true"
                     aws:RequestTag/rdk:environment: "true"
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -627,12 +681,16 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "9"
+    Value: "10"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
     Value: !GetAtt ApplyRole.Arn
   ParameterPath:
     Value: !Ref ParameterPath
+  PublishedPath:
+    Value: !Ref PublishedPath
+  ProjectPublishedPath:
+    Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "1aed56fae9ac4b1445a830d72cb800b8b86d9febe98398049c675773406c8efa"
+    Value: "5a5cd45f2e349d96839991d5969e9cde25b7efe67a4331734878a8148b54e31d"

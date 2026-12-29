@@ -15,6 +15,19 @@ const PublishedRoot = "published"
 // 1,000 characters with the ARN's start.
 const MaxPublishedNameLength = 512
 
+// MaxPublishedPathLength is rdk's limit for the two paths of published values. Each deploy
+// role has them in its policies more than once, and IAM limits the size of those. The default's
+// longest is 41.
+const MaxPublishedPathLength = 64
+
+// CheckPublishedPath is CheckParameterPath for the paths of published values, which are shorter.
+func CheckPublishedPath(p string) error {
+	if len(p) > MaxPublishedPathLength {
+		return fmt.Errorf("path %q is %d characters; over the limit of %d", p, len(p), MaxPublishedPathLength)
+	}
+	return CheckParameterPath(p)
+}
+
 // maxParameterLevels is SSM's limit on the levels of a parameter's name.
 const maxParameterLevels = 15
 
@@ -53,7 +66,7 @@ func (n *defaultNamer) PublishedPath(env Environment) (string, error) {
 		return "", err
 	}
 	p := "/" + PublishedRoot + "/" + env.Name + "/"
-	return p, CheckParameterPath(p)
+	return p, CheckPublishedPath(p)
 }
 
 // ProjectPublishedPath is /published/<env>/<project>/.
@@ -66,7 +79,7 @@ func (n *defaultNamer) ProjectPublishedPath(project string, env Environment) (st
 		return "", err
 	}
 	p += project + "/"
-	return p, CheckParameterPath(p)
+	return p, CheckPublishedPath(p)
 }
 
 // PublishedName is /published/<env>/<project>/<address>/<value>.

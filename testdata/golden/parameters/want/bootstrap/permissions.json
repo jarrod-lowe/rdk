@@ -21,7 +21,7 @@
     "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
     "ReadServices: Both roles, and so any branch, may read in ssm what a parameter needs, and the settings that a statement writes out a call for. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.",
     "NeverReadContents: Neither role may make the calls of ssm that rdk knows to return what is stored, or a way in, whatever the statements say.",
-    "NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. No other parameter can be read, and no encrypted one."
+    "NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. Of the others, only what projects publish for each other can be read, and no encrypted one."
   ],
   "policy": {
     "Version": "2012-10-17",
@@ -89,7 +89,10 @@
         "Sid": "NeverReadParameters",
         "Effect": "Deny",
         "Action": "ssm:GetParameter",
-        "NotResource": "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"
+        "NotResource": [
+          "arn:${partition}:ssm:${region}:${account}:parameter${published_path}*",
+          "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"
+        ]
       }
     ]
   }

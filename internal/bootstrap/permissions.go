@@ -58,7 +58,7 @@ func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
 
 // The places in roles.yaml where a repository's own part goes. A test checks that
-// each is there once.
+// each is there once, or for everyParameter twice.
 const (
 	beforeBoundary  = "\n  Boundary:\n    Type: AWS::IAM::ManagedPolicy\n"
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
@@ -66,9 +66,11 @@ const (
 	afterBoundary = "\n\nOutputs:\n"
 	// afterRead is what follows the last statement of the policy that both roles have.
 	afterRead = "\n  PlanRole:\n"
-	// everyParameter is the denial in it of reading any parameter. It goes when a path
-	// is opened, as an Allow cannot undo it, and a denial of all others comes.
-	everyParameter = "              - ssm:GetParameter\n"
+	// everyParameter is the denial in each role of reading any parameter that is not published.
+	// Its last line goes when a path is opened, as an Allow cannot undo it, and a denial of all
+	// others comes, in the policy that both have.
+	everyParameter  = parameterDenial + "                  - ssm:GetParameter\n"
+	parameterDenial = "              - Sid: NeverReadUnpublished\n                Effect: Deny\n                Action:\n"
 	// onlyToLambda goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
@@ -94,14 +96,11 @@ func BoundarySize(access perm.Access) (int, error) {
 
 // ReadOwn is the length of the statements that every repository's read policy has, as
 // IAM counts it, in the environment with the longest names. A test counts them.
-const ReadOwn = 4741
+const ReadOwn = 4721
 
 // ReadSize is the length of the read policy with what the permissions add to it.
 func ReadSize(policy perm.Policy) (int, error) {
 	n := ReadOwn
-	if policy.OpensParameters() {
-		n -= len(`"ssm:GetParameter",`)
-	}
 	for _, s := range policy.Reads() {
 		text, err := s.JSON(perm.Longest.Fill)
 		if err != nil {
@@ -121,10 +120,13 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		return rolesTemplate, nil
 	}
 	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda, afterRead, everyParameter} {
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda, afterRead} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
 		}
+	}
+	if strings.Count(text, everyParameter) != 2 {
+		return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once for each role", everyParameter)
 	}
 	if len(policy.Grants) > 0 {
 		own, err := permissionsPolicy(policy)
@@ -143,7 +145,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		}
 		text = strings.Replace(text, afterRead, reads+afterRead, 1)
 		if policy.OpensParameters() {
-			text = strings.Replace(text, everyParameter, "", 1)
+			text = strings.ReplaceAll(text, everyParameter, parameterDenial)
 		}
 		text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
 	}

@@ -18,8 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or
-`ParameterPath`;
+or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,
+`ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;
 a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
@@ -127,7 +127,8 @@ RDK ADDS
   NeverReadContents: Neither role may make the calls of ssm that rdk knows to return what is stored,
         | or a way in, whatever the statements say.
   NeverReadParameters: Any branch can read the plain (not encrypted) parameters in
-        | ${parameter_path}settings/*. No other parameter can be read, and no encrypted one.
+        | ${parameter_path}settings/*. Of the others, only what projects publish for each other can
+        | be read, and no encrypted one.
 ```
 
 The whole policy:
@@ -204,7 +205,10 @@ What the policy of both roles gets:
       "Sid": "NeverReadParameters",
       "Effect": "Deny",
       "Action": "ssm:GetParameter",
-      "NotResource": "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"
+      "NotResource": [
+        "arn:${partition}:ssm:${region}:${account}:parameter${published_path}*",
+        "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"
+      ]
     }
   ]
 }
@@ -417,6 +421,8 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `ParameterPath` | `/demo/dev/` |
 | `PlanRoleName` | `demo-dev-rdk-plan` |
 | `Project` | `demo` |
+| `ProjectPublishedPath` | `/published/dev/demo/` |
+| `PublishedPath` | `/published/dev/` |
 | `ReadPolicyName` | `demo-dev-rdk-read` |
 | `RepositoryId` | from `environments.dev.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.dev.stack_parameters.RepositoryName` in the deployment's JSON |
@@ -498,9 +504,9 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from
-  rdk's naming policy, and Terraform uses the same ones: an apply with others
-  stops before Terraform.
+- **The paths and the boundary.** `RolePath`, `ParameterPath`, `PublishedPath`, `ProjectPublishedPath`
+  and `BoundaryPolicyName` come from rdk's naming policy, and Terraform uses the same
+  ones: an apply with others stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
   reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`
   and on.
@@ -546,6 +552,8 @@ One roles stack for each environment:
   - permissions boundary (a managed policy): `demo-dev-rdk-boundary`
   - what both roles may read (a managed policy): `demo-dev-rdk-read`
   - path of its own SSM parameters: `/demo/dev/`
+  - path of the addresses that projects publish for each other: `/published/dev/`
+  - path of those that this project publishes: `/published/dev/demo/`
 
 ## What the roles can do
 
@@ -566,6 +574,8 @@ One roles stack for each environment:
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user;
+  - write, tag and delete the plain parameters in which this project publishes addresses for
+    other projects, only with those tags, and only in its own path of them, listed above;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - read the account's settings for where AWS sends logs, which AWS asks for when a
@@ -589,13 +599,17 @@ One roles stack for each environment:
   alone, so also of one with neither tag. Neither role can call a model or an API.
   They can read the settings of a user pool only if it has both tags, and the names
   and login addresses of every pool in the account and region.
+- Both roles can read every address that a project publishes for others in the same
+  environment, in the path listed above. They can also list the names and descriptions of
+  all parameters in the account and region, as AWS cannot narrow that, but not their values.
   They can also make every BatchGet, Describe, Get and List call of the services
   that the definitions ask for, listed under "What this repository's own Terraform
   may do". That is settings, and whatever else those calls return, unless rdk
   denies it. (Of ssm, only a few.)
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
-  encrypted parameters, other parameters than those listed below, and users.
+  encrypted parameters, other parameters than those listed below and published addresses,
+  and users.
   Terraform cannot have an encrypted one (`SecureString`) either. If a module makes one,
   AWS keeps it, and every plan and deployment then stops as it reads it back, also when
   it is taken out of the module. Take it out, and then delete the parameter by hand.
