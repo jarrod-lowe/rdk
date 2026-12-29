@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -33,7 +31,7 @@ func genLimited(t *testing.T, in, out schema.TypeRef, limits ...offer.Limit) *re
 	t.Helper()
 	r := newRecorder()
 	attrs := map[string]any{"name": "files", "description": "d", "input": in, "output": out}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", Limits: limits, AnyLimits: true}, r); err != nil {
+	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", Limits: limits}, r); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -94,31 +92,6 @@ func TestTheRuntimeForLimitsIsRdksOwnByteForByte(t *testing.T) {
 	tests, err := os.ReadFile("lambdalimits/testdata/launcher/main.go")
 	if err != nil || !strings.Contains(r.shared["launcher/main.go"], `func main() { launch.Start("function") }`) || !strings.Contains(string(tests), `func main() { launch.Start("function") }`) {
 		t.Errorf("the launcher is %s, %v", r.shared["launcher/main.go"], err)
-	}
-}
-
-// A project without limits is not asked for what they need, and a function without them is
-// generated as if no other had them, but for the list that the build program shares.
-func TestLimitsChangeNothingForOtherFunctions(t *testing.T) {
-	plain := gen(t, "thumbnailer", user("A"), user("B"))
-	other := newRecorder()
-	attrs := map[string]any{"name": "thumbnailer", "description": "d", "input": user("A"), "output": user("B")}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", AnyLimits: true}, other); err != nil {
-		t.Fatal(err)
-	}
-	const versions = "build/versions.go"
-	for _, r := range New().LimitGoRequires() {
-		if strings.Contains(plain.shared[versions], strconv.Quote(r.Path)) {
-			t.Errorf("a project without limits is asked for %s", r.Path)
-		}
-		if !strings.Contains(other.shared[versions], strconv.Quote(r.Path)) {
-			t.Errorf("a project with limits is not asked for %s", r.Path)
-		}
-	}
-	delete(plain.shared, versions)
-	delete(other.shared, versions)
-	if !reflect.DeepEqual(plain, other) {
-		t.Error("the function differs")
 	}
 }
 

@@ -15,7 +15,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -772,28 +771,7 @@ func (r Result) Diagnostic() diag.Diagnostic {
 // (it is offline, and never edits go.mod); it says exactly what to run. The
 // build program checks the same list and prints the same commands.
 func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, error) {
-	var want []emit.GoRequire
-	seen := map[string]bool{}
-	for _, d := range defs {
-		k, ok := kind.Lookup(d.Kind)
-		if !ok {
-			continue
-		}
-		var requires []emit.GoRequire
-		if gr, ok := k.(kind.GoRequirer); ok {
-			requires = gr.GoRequires()
-		}
-		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
-			requires = append(requires, l.LimitGoRequires()...)
-		}
-		for _, r := range requires {
-			if !seen[r.Path] {
-				seen[r.Path] = true
-				want = append(want, r)
-			}
-		}
-	}
-	unmet, err := gomod.Unmet(store, want)
+	unmet, err := gomod.Unmet(store, generate.GoRequires(defs))
 	if err != nil {
 		return nil, err
 	}

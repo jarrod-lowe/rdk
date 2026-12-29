@@ -81,7 +81,7 @@ var goRequires = []string{
 }
 
 // GoRequires lists those modules at the versions the runtime was tested with, which are
-// the ones in rdk's own go.mod. The build program gets the same list. It implements
+// the ones in rdk's own go.mod. The build program gets the whole project's list. It implements
 // kind.GoRequirer.
 func (Kind) GoRequires() []emit.GoRequire {
 	var out []emit.GoRequire
@@ -132,14 +132,10 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir, ""); err != nil {
 		return err
 	}
-	requires := Kind{}.GoRequires()
-	if ctx.AnyLimits { // the build program is shared, so also for a function that has none
-		requires = append(requires, Kind{}.LimitGoRequires()...)
-	}
 	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
 		return err
 	}
-	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", requires); err != nil {
+	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", ctx.GoRequires); err != nil {
 		return err
 	}
 	if len(ctx.Limits) > 0 {

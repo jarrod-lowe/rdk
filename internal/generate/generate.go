@@ -208,7 +208,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, err
 		}
 	}
-	ctx.AnyLimits = slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(d.Limits) > 0 })
+	ctx.GoRequires = GoRequires(defs)
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -228,6 +228,23 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 	}
 	return set, nil
+}
+
+// GoRequires is every module that the code generated for the definitions imports, sorted by
+// path. Each version is that of rdk's own go.mod, so two kinds never want different ones.
+func GoRequires(defs []parse.Definition) []emit.GoRequire {
+	var out []emit.GoRequire
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if r, ok := k.(kind.GoRequirer); ok {
+			out = append(out, r.GoRequires()...)
+		}
+		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
+			out = append(out, l.LimitGoRequires()...)
+		}
+	}
+	slices.SortFunc(out, func(a, b emit.GoRequire) int { return strings.Compare(a.Path, b.Path) })
+	return slices.Compact(out)
 }
 
 // requiresGo reports whether d's kind generates Go code that needs modules.

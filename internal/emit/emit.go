@@ -14,9 +14,9 @@ type Context struct {
 	ModulePath string
 	// Limits is the definition's own limits, resolved.
 	Limits []offer.Limit
-	// AnyLimits says that some definition of the project has limits: the files that all
-	// definitions share have to be the same for each.
-	AnyLimits bool
+	// GoRequires is what the generated code of the whole project needs, sorted by path. The
+	// files that all definitions share have to be the same for each.
+	GoRequires []GoRequire
 }
 
 // Emitter receives the files a definition generates. Every method refuses to
