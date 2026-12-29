@@ -60,12 +60,12 @@ func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
 // The places in roles.yaml where a repository's own part goes. A test checks that
 // each is there once.
 const (
-	beforeBoundary  = "\n  # The permissions boundary of every role that rdk's modules create:"
+	beforeBoundary  = "\n  Boundary:\n    Type: AWS::IAM::ManagedPolicy\n"
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
 	// afterBoundary is what follows the boundary's last statement.
 	afterBoundary = "\n\nOutputs:\n"
 	// afterRead is what follows the last statement of the policy that both roles have.
-	afterRead = "\n  # Assumed by pull-request workflows."
+	afterRead = "\n  PlanRole:\n"
 	// everyParameter is the denial in it of reading any parameter. It goes when a path
 	// is opened, as an Allow cannot undo it, and a denial of all others comes.
 	everyParameter = "              - ssm:GetParameter\n"
