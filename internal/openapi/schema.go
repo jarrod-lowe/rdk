@@ -360,15 +360,32 @@ func wrap(inner, outer *Schema, nullable bool) *Schema {
 	return inner
 }
 
+// isNull reports whether null, and nothing else, fits n. Each of type, const and enum has to
+// allow null, and one of them nothing more: null does not fit an integer whose const is null.
 func isNull(n *node) bool {
-	for _, item := range n.keys() {
-		if item != "type" && item != "const" && item != "enum" && !notes[item] {
+	only := false
+	for _, item := range n.items {
+		switch {
+		case notes[item.key], strings.HasPrefix(item.key, "x-"):
+		case item.key == "type" || item.key == "enum" && item.is(listNode):
+			values := []*node{item}
+			if item.is(listNode) {
+				values = item.items
+			}
+			null := func(v *node) bool {
+				return v.is(nullNode) && item.key == "enum" || v.is(stringNode) && v.text == "null" && item.key == "type"
+			}
+			if !slices.ContainsFunc(values, null) {
+				return false
+			}
+			only = only || len(values) == 1
+		case item.key == "const" && item.is(nullNode):
+			only = true
+		default:
 			return false
 		}
 	}
-	t, c, e := n.get("type"), n.get("const"), n.get("enum")
-	return t.is(stringNode) && t.text == "null" && c == nil && e == nil || c.is(nullNode) ||
-		e.is(listNode) && len(e.items) == 1 && e.items[0].is(nullNode)
+	return only
 }
 
 // choice is the values of branches that each have only a const and texts.

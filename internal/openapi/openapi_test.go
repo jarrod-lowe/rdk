@@ -379,6 +379,9 @@ func TestProblems(t *testing.T) {
 
 		"null twice":           {schema("3.1.0", "{oneOf: [{type: [string, 'null']}, {type: 'null'}]}"), RuleUnsupported, 10, "null fits two"},
 		"two nulls":            {schema("3.1.0", "{oneOf: [{type: 'null'}, {type: string}, {type: 'null'}]}"), RuleUnsupported, 10, "null fits two"},
+		"const outside type":   {schema("3.1.0", "{anyOf: [{type: string}, {type: integer, const: null}]}"), RuleUnsupported, 10, "a choice between schemas"},
+		"enum outside type":    {schema("3.1.0", "{anyOf: [{type: string}, {type: integer, enum: [null]}]}"), RuleUnsupported, 10, "a choice between schemas"},
+		"null outside enum":    {schema("3.1.0", "{anyOf: [{type: string}, {type: 'null', enum: [a]}]}"), RuleUnsupported, 10, "a choice between schemas"},
 		"type without null":    {schema("3.1.0", "{type: string, oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "leaves null out"},
 		"types of a choice":    {schema("3.1.0", "{type: [string, 'null'], oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "another type"},
 		"allOf without null":   {schema("3.1.0", "{type: string, allOf: [{type: [string, 'null']}]}"), RuleUnsupported, 10, "leaves null out"},
