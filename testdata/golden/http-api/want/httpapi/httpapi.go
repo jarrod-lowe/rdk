@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -196,6 +197,7 @@ func (d *Dispatcher) problem(ctx context.Context, p Problem) (response events.AP
 type Reply struct {
 	Status  int
 	Range   int      // the first digit that Status has to have, if the document leaves the rest open; 0 for any
+	Others  []int    // the statuses, and the first digits of ranges, that have a reply of their own in the document
 	Schema  string   // the name of the reply's schema, with a field for each header and Body
 	Headers []Header // of the document
 	// ContentType is "" if there is no body. The body is Bytes if Body is nil.
@@ -213,7 +215,8 @@ type Header struct {
 
 func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (events.APIGatewayV2HTTPResponse, error) {
 	out := events.APIGatewayV2HTTPResponse{StatusCode: reply.Status, Headers: map[string]string{}}
-	if reply.Status < 200 || reply.Status > 599 || reply.Range != 0 && reply.Status/100 != reply.Range {
+	if reply.Status < 200 || reply.Status > 599 || reply.Range != 0 && reply.Status/100 != reply.Range ||
+		slices.Contains(reply.Others, reply.Status) || slices.Contains(reply.Others, reply.Status/100) {
 		return out, fmt.Errorf("the reply has the status %d, which the API's document does not allow there", reply.Status)
 	}
 	schema := d.schemas[reply.Schema]

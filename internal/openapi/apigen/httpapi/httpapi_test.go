@@ -277,7 +277,7 @@ func TestParameters(t *testing.T) {
 		"JSON":           {Parameter{In: "query"}, integer, query("p=%201"), want{400, "must be of the type integer"}},
 		"null":           {Parameter{In: "query"}, integer, query("p=null"), want{400, "must be of the type integer"}},
 		"text of digits": {Parameter{In: "query"}, text, query("p=01"), want{204, `{"P":"01"}`}},
-		"a number":       {Parameter{In: "query"}, number, query("p=1.5e1"), want{204, `{"P":1.5e1}`}},
+		"a number":       {Parameter{In: "query"}, number, query("p=1.5e1"), want{204, `{"P":15}`}},
 		"not a number":   {Parameter{In: "query"}, number, query("p=NaN"), want{400, "must be of the type number"}},
 		"a boolean":      {Parameter{In: "query"}, boolean, query("p=true"), want{204, `{"P":true}`}},
 		"another":        {Parameter{In: "query"}, boolean, query("p=1"), want{400, "must be of the type boolean"}},
@@ -371,6 +371,46 @@ func TestBodies(t *testing.T) {
 			}
 			if strings.Contains(response.Body+log+got, "secret") {
 				t.Errorf("a value of the caller's was kept: %s\n%s\n%s", response.Body, log, got)
+			}
+		})
+	}
+}
+
+// The check is of the float64 that the method gets, and not of the number as sent.
+func TestANumberIsCheckedAsTheMethodGetsIt(t *testing.T) {
+	number := func(more string) string { return `{"type":"number",` + more + `}` }
+	least := number(`"minimum":9007199254740993`)
+	for name, c := range map[string]struct {
+		schema, body string
+		status       int
+		want         string
+	}{
+		"rounded below the least":  {least, `9007199254740993`, 400, ""},
+		"above the least":          {least, `9007199254740994`, 204, `9.007199254740994e+15`},
+		"rounded to an outer edge": {number(`"exclusiveMaximum":1`), `0.99999999999999999999`, 400, ""},
+		"a plain fraction":         {number(`"minimum":0.1,"multipleOf":0.1`), `0.1`, 204, `0.1`},
+		"or null":                  {`{"anyOf":[` + least + `,{"type":"null"}]}`, `9007199254740993`, 400, ""},
+		"in a list":                {`{"type":"array","items":` + least + `}`, `[9007199254740993]`, 400, ""},
+		"in a field":               {`{"type":"object","properties":{"a":` + least + `}}`, `{"a":9007199254740993}`, 400, ""},
+		"in a map":                 {`{"type":"object","additionalProperties":` + least + `}`, `{"a":9007199254740993}`, 400, ""},
+		"an integer":               {`{"type":"integer","minimum":9007199254740993}`, `9007199254740993`, 204, `9007199254740993`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			route := Route{Auth: IAM, Body: &Body{ContentType: "application/json"}, Call: func(_ context.Context, in *Input) (Reply, error) {
+				b, err := json.Marshal(in.values)
+				got = string(b)
+				return Reply{Status: 204, Schema: "reply"}, err
+			}}
+			request := signed("GET /a")
+			request.Body, request.Headers = c.body, map[string]string{"content-type": "application/json"}
+			schemas := `"request": {"type":"object","properties":{"Body":` + c.schema + `}}, "reply": {"type":"object"}`
+			response, _ := handle(t, project{}, schemas, route, request)
+			if c.want != "" {
+				c.want = `{"Body":` + c.want + `}`
+			}
+			if response.StatusCode != c.status || got != c.want {
+				t.Errorf("status %d, method got %s; want %d and %s", response.StatusCode, got, c.status, c.want)
 			}
 		})
 	}

@@ -2218,8 +2218,8 @@ call goes to the function that the document names, and none can be open to every
   nothing.
 - **rdk makes the types itself** (`internal/openapi/apigen`), and leaves the checks to a library for JSON Schema. What it cannot check it
   refuses, as a rule that is skipped looks like one that is kept.
-- **A number is a `float64` in Go, also with `format: float`.** The check is of the number as sent. Rounding it to a `float32` afterwards
-  could take it over a limit: `1e-100` became 0, which `exclusiveMinimum: 0` refuses.
+- **A number is a `float64` in Go, also with `format: float`,** and is rounded to one before the check. Rounding afterwards could take it
+  over a limit: as a `float32`, `1e-100` became 0, which `exclusiveMinimum: 0` refuses.
 - **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
   `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
 - **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value, as no token is checked. A caller whom they

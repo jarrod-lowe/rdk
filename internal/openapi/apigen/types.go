@@ -156,8 +156,8 @@ func (g *generator) plainType(s *openapi.Schema, name string) string {
 		}
 		return "int64"
 	case openapi.TypeNumber:
-		// Also for the format float. The check is of the number as sent, and rounding it to a
-		// float32 could take it over a limit: 1e-100 would be 0.
+		// Also for the format float. The check is of the number as a float64, and rounding it
+		// to a float32 could take it over a limit: 1e-100 would be 0.
 		return "float64"
 	case openapi.TypeBoolean:
 		return "bool"

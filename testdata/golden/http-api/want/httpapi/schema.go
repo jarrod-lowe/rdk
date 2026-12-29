@@ -147,6 +147,36 @@ func fit(s *jsonschema.Schema, value any) any {
 	return value
 }
 
+// round makes each number of a value that is a float64 in Go what that float64 has, before
+// the check: 9007199254740993 becomes 9007199254740992, which can be below the least that is
+// allowed. The value may be anything, and what does not fit its schema stays as it is.
+func round(s *jsonschema.Schema, value any) any {
+	if s == nil {
+		return value
+	}
+	s, _ = inner(s)
+	switch v := value.(type) {
+	case []any:
+		for i := range v {
+			v[i] = round(s.Items2020, v[i])
+		}
+	case map[string]any:
+		each, _ := s.AdditionalProperties.(*jsonschema.Schema)
+		for name := range v {
+			if p, known := s.Properties[name]; known {
+				v[name] = round(p, v[name])
+			} else {
+				v[name] = round(each, v[name])
+			}
+		}
+	case json.Number:
+		if f, err := v.Float64(); err == nil && isType(s, "number") {
+			return json.Number(strconv.FormatFloat(f, 'g', -1, 64))
+		}
+	}
+	return value
+}
+
 // maxFound is how many mistakes are reported of one request.
 const maxFound = 20
 
