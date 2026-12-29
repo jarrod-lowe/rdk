@@ -486,6 +486,24 @@ func (g *generator) replies(c openapi.Call, code *source) {
 	}
 }
 
+// moreSpecific is what a reply for several statuses must leave to the call's other replies,
+// as the document's text for its status and as the code that has it checked. A code goes
+// before a range, and a range before default.
+func moreSpecific(c openapi.Call, r openapi.Reply) (except, others string) {
+	var names, values []string
+	for _, other := range c.Replies {
+		first, isRange := strings.CutSuffix(other.Status, "XX")
+		if other.Status == "default" || r.Status != "default" && (isRange || first[:1] != r.Status[:1]) {
+			continue
+		}
+		names, values = append(names, other.Status), append(values, first)
+	}
+	if len(names) == 0 {
+		return "", ""
+	}
+	return ", but not " + orList(names), ", Others: []int{" + strings.Join(values, ", ") + "}"
+}
+
 func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *source) {
 	g.reserve(name, r.At)
 	fields := g.members()
@@ -493,13 +511,14 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 	var checked fieldsSchema
 	var value source
 	value.addf("Schema: %q,\n", def)
+	except, others := moreSpecific(c, r)
 	switch {
 	case r.Status == "default":
-		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, from 200 to 599.")
-		value.WriteString("Status: r.Status,\n")
+		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, from 200 to 599"+except+".")
+		value.addf("Status: r.Status%s,\n", others)
 	case strings.HasSuffix(r.Status, "XX"):
-		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, such as "+r.Status[:1]+"00.")
-		value.addf("Status: r.Status, Range: %s,\n", r.Status[:1])
+		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, in the range "+r.Status+except+".")
+		value.addf("Status: r.Status, Range: %s%s,\n", r.Status[:1], others)
 	default:
 		value.addf("Status: %s,\n", r.Status)
 	}

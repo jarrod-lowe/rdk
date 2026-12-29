@@ -156,9 +156,8 @@ func (g *generator) plainType(s *openapi.Schema, name string) string {
 		}
 		return "int64"
 	case openapi.TypeNumber:
-		if s.Format == "float" {
-			return "float32"
-		}
+		// Also for the format float. The check is of the number as a float64, and rounding it
+		// to a float32 could take it over a limit: 1e-100 would be 0.
 		return "float64"
 	case openapi.TypeBoolean:
 		return "bool"
@@ -241,6 +240,9 @@ func (g *generator) structType(s *openapi.Schema, name string) {
 		options := ""
 		if !p.Required && g.defaultOf(p.Schema) == "" {
 			options = ",omitzero"
+		} else if !p.Required && s.Keywords["maxProperties"] != nil {
+			// The default is filled in after the check, and could be one field too many.
+			g.problem(at, "a field with a default cannot be in an object with maxProperties", "remove the default, or maxProperties")
 		}
 		fields.add(at, field, fmt.Sprintf("%s %s `json:\"%s%s\"`", field, t, p.Name, options), p.Schema.Description)
 	}

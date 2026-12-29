@@ -300,14 +300,22 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 		if b := r.base(inner); t != nil && b != nil && !(t.is(stringNode) && (t.text == string(b.Type) || t.text == "object" && b.Type == TypeMap)) {
 			return refuse(t, "the part of the allOf is of another type than this", "remove type here")
 		}
+		if t != nil && !nullable && r.nullable(inner) {
+			return refuse(t, "the part of the allOf can be null, and this type leaves null out", "remove type here if null is allowed, or else use a part that cannot be null")
+		}
 		return wrap(inner, s, nullable)
 	}
 
 	// A branch of only null says that the rest can be null.
 	var branches []*node
+	nullBranch := false
+	const twice = "null fits two choices of the oneOf, so it is refused"
 	for _, b := range list.items {
 		if isNull(b) {
-			nullable = true
+			if nullBranch && key == "oneOf" {
+				return refuse(b, twice, "remove one of them")
+			}
+			nullable, nullBranch = true, true
 			continue
 		}
 		branches = append(branches, b)
@@ -320,13 +328,19 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 				return refuse(b, "the values are of more than one type", "make them all texts, or all integers")
 			}
 		}
-		if t := n.textOf("type"); t != "" && t != string(s.Type) {
-			return refuse(n.get("type"), "the values are of another type than this", "correct the type")
+		if t := n.get("type"); t != nil && (!t.is(stringNode) || t.text != string(s.Type)) {
+			return refuse(t, "the values are of another type than this", "remove type here, as the values say it")
+		} else if t != nil && nullBranch {
+			return refuse(t, "one choice is null, and this type leaves null out", "remove type here if null is allowed, or else the choice")
 		}
 		return r.checkEnum(list, s)
 	}
 	if len(branches) == 1 && n.get("type") == nil {
-		return wrap(r.schema(branches[0]), s, nullable)
+		inner := r.schema(branches[0])
+		if nullBranch && key == "oneOf" && r.nullable(inner) {
+			return refuse(list, twice, "remove the choice of null if null is allowed; the other one has it already")
+		}
+		return wrap(inner, s, nullable)
 	}
 	return refuse(list, "rdk makes no type for a choice between schemas", "use a call for each kind, or one object with a field for each. A choice of fixed values, each with const, is allowed, and so is a schema or null")
 }
@@ -346,15 +360,32 @@ func wrap(inner, outer *Schema, nullable bool) *Schema {
 	return inner
 }
 
+// isNull reports whether null, and nothing else, fits n. Each of type, const and enum has to
+// allow null, and one of them nothing more: null does not fit an integer whose const is null.
 func isNull(n *node) bool {
-	for _, item := range n.keys() {
-		if item != "type" && item != "const" && item != "enum" && !notes[item] {
+	only := false
+	for _, item := range n.items {
+		switch {
+		case notes[item.key], strings.HasPrefix(item.key, "x-"):
+		case item.key == "type" || item.key == "enum" && item.is(listNode):
+			values := []*node{item}
+			if item.is(listNode) {
+				values = item.items
+			}
+			null := func(v *node) bool {
+				return v.is(nullNode) && item.key == "enum" || v.is(stringNode) && v.text == "null" && item.key == "type"
+			}
+			if !slices.ContainsFunc(values, null) {
+				return false
+			}
+			only = only || len(values) == 1
+		case item.key == "const" && item.is(nullNode):
+			only = true
+		default:
 			return false
 		}
 	}
-	t, c, e := n.get("type"), n.get("const"), n.get("enum")
-	return t.is(stringNode) && t.text == "null" && c == nil && e == nil || c.is(nullNode) ||
-		e.is(listNode) && len(e.items) == 1 && e.items[0].is(nullNode)
+	return only
 }
 
 // choice is the values of branches that each have only a const and texts.
@@ -658,6 +689,9 @@ func (r *reader) checkEnum(at *node, s *Schema) *Schema {
 			n, ok := integer(&node{kind: numberNode, text: v.Value})
 			if !ok {
 				return refuse(fmt.Sprintf("%s is not an integer that rdk can hold", v.Value), "correct the value")
+			}
+			if s.Format == "int32" && (n < math.MinInt32 || n > math.MaxInt32) {
+				return refuse(fmt.Sprintf("%s does not fit the format int32", v.Value), "correct the value, or use int64")
 			}
 			s.Enum[i].Value = strconv.FormatInt(n, 10)
 		}

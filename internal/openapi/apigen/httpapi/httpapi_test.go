@@ -182,10 +182,12 @@ func TestFailuresShowTheCallerNothing(t *testing.T) {
 		status int
 		log    string
 	}{
-		"an error":        {fail(func() (Reply, error) { return Reply{}, errors.New("table secret-table is gone") }), 500, "secret-table"},
-		"a panic":         {fail(func() (Reply, error) { panic("secret-panic") }), 500, "secret-panic"},
-		"not implemented": {fail(func() (Reply, error) { return Reply{}, ErrNotImplemented }), 501, "not implemented"},
-		"a wrong status":  {fail(func() (Reply, error) { return Reply{Status: 404, Range: 5}, nil }), 500, "status 404"},
+		"an error":                  {fail(func() (Reply, error) { return Reply{}, errors.New("table secret-table is gone") }), 500, "secret-table"},
+		"a panic":                   {fail(func() (Reply, error) { panic("secret-panic") }), 500, "secret-panic"},
+		"not implemented":           {fail(func() (Reply, error) { return Reply{}, ErrNotImplemented }), 501, "not implemented"},
+		"a wrong status":            {fail(func() (Reply, error) { return Reply{Status: 404, Range: 5}, nil }), 500, "status 404"},
+		"a status of another reply": {fail(func() (Reply, error) { return Reply{Status: 200, Others: []int{200, 4}}, nil }), 500, "status 200"},
+		"a range of another reply":  {fail(func() (Reply, error) { return Reply{Status: 404, Others: []int{200, 4}}, nil }), 500, "status 404"},
 		"no JSON": {fail(func() (Reply, error) {
 			return Reply{Status: 200, ContentType: "application/json", Schema: "reply", Body: func() {}}, nil
 		}), 500, "cannot be JSON"},
@@ -275,7 +277,7 @@ func TestParameters(t *testing.T) {
 		"JSON":           {Parameter{In: "query"}, integer, query("p=%201"), want{400, "must be of the type integer"}},
 		"null":           {Parameter{In: "query"}, integer, query("p=null"), want{400, "must be of the type integer"}},
 		"text of digits": {Parameter{In: "query"}, text, query("p=01"), want{204, `{"P":"01"}`}},
-		"a number":       {Parameter{In: "query"}, number, query("p=1.5e1"), want{204, `{"P":1.5e1}`}},
+		"a number":       {Parameter{In: "query"}, number, query("p=1.5e1"), want{204, `{"P":15}`}},
 		"not a number":   {Parameter{In: "query"}, number, query("p=NaN"), want{400, "must be of the type number"}},
 		"a boolean":      {Parameter{In: "query"}, boolean, query("p=true"), want{204, `{"P":true}`}},
 		"another":        {Parameter{In: "query"}, boolean, query("p=1"), want{400, "must be of the type boolean"}},
@@ -374,6 +376,46 @@ func TestBodies(t *testing.T) {
 	}
 }
 
+// The check is of the float64 that the method gets, and not of the number as sent.
+func TestANumberIsCheckedAsTheMethodGetsIt(t *testing.T) {
+	number := func(more string) string { return `{"type":"number",` + more + `}` }
+	least := number(`"minimum":9007199254740993`)
+	for name, c := range map[string]struct {
+		schema, body string
+		status       int
+		want         string
+	}{
+		"rounded below the least":  {least, `9007199254740993`, 400, ""},
+		"above the least":          {least, `9007199254740994`, 204, `9.007199254740994e+15`},
+		"rounded to an outer edge": {number(`"exclusiveMaximum":1`), `0.99999999999999999999`, 400, ""},
+		"a plain fraction":         {number(`"minimum":0.1,"multipleOf":0.1`), `0.1`, 204, `0.1`},
+		"or null":                  {`{"anyOf":[` + least + `,{"type":"null"}]}`, `9007199254740993`, 400, ""},
+		"in a list":                {`{"type":"array","items":` + least + `}`, `[9007199254740993]`, 400, ""},
+		"in a field":               {`{"type":"object","properties":{"a":` + least + `}}`, `{"a":9007199254740993}`, 400, ""},
+		"in a map":                 {`{"type":"object","additionalProperties":` + least + `}`, `{"a":9007199254740993}`, 400, ""},
+		"an integer":               {`{"type":"integer","minimum":9007199254740993}`, `9007199254740993`, 204, `9007199254740993`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			route := Route{Auth: IAM, Body: &Body{ContentType: "application/json"}, Call: func(_ context.Context, in *Input) (Reply, error) {
+				b, err := json.Marshal(in.values)
+				got = string(b)
+				return Reply{Status: 204, Schema: "reply"}, err
+			}}
+			request := signed("GET /a")
+			request.Body, request.Headers = c.body, map[string]string{"content-type": "application/json"}
+			schemas := `"request": {"type":"object","properties":{"Body":` + c.schema + `}}, "reply": {"type":"object"}`
+			response, _ := handle(t, project{}, schemas, route, request)
+			if c.want != "" {
+				c.want = `{"Body":` + c.want + `}`
+			}
+			if response.StatusCode != c.status || got != c.want {
+				t.Errorf("status %d, method got %s; want %d and %s", response.StatusCode, got, c.status, c.want)
+			}
+		})
+	}
+}
+
 func TestReplies(t *testing.T) {
 	const schemas = `
 		"list": {"type":"object","properties":{"Body":{"type":"array","items":{"type":"object","properties":{"tags":{"type":"object","additionalProperties":{}}}}}}},
@@ -409,6 +451,35 @@ func TestReplies(t *testing.T) {
 				if _, there := got.Headers["x-b"]; there || got.Headers["x-a"] != "x" || got.Headers["x-c"] != "5" {
 					t.Errorf("headers: %v", got.Headers)
 				}
+			}
+		})
+	}
+}
+
+// Some types of Go have a nil of their own, so an optional header of theirs is no pointer.
+func TestAHeaderThatIsNotSetIsNotSent(t *testing.T) {
+	type named []byte
+	for name, c := range map[string]struct {
+		value any
+		want  string
+		there bool
+	}{
+		"bytes":           {[]byte("hi"), "aGk=", true},
+		"empty bytes":     {[]byte{}, "", true},
+		"no bytes":        {[]byte(nil), "", false},
+		"no named bytes":  {named(nil), "", false},
+		"no list":         {[]string(nil), "", false},
+		"no map":          {map[string]string(nil), "", false},
+		"no JSON":         {json.RawMessage(nil), "", false},
+		"nothing":         {nil, "", false},
+		"an unset number": {(*int)(nil), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reply := Reply{Status: 200, Schema: "reply", Headers: []Header{{"X-A", "XA", c.value}}}
+			schemas := `"request": {"type":"object"}, "reply": {"type":"object","properties":{"XA":{"type":"string","contentEncoding":"base64"}}}`
+			got, log := handle(t, project{}, schemas, Route{Auth: IAM, Call: func(context.Context, *Input) (Reply, error) { return reply, nil }}, signed("GET /a"))
+			if text, there := got.Headers["x-a"]; got.StatusCode != 200 || text != c.want || there != c.there || log != "" {
+				t.Errorf("%+v, log %s", got, log)
 			}
 		})
 	}

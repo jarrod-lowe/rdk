@@ -75,7 +75,7 @@ func TestModifyThreads(t *testing.T) {
 		!got.Note.Present || got.Note.Value != nil || got.Score != nil || string(got.Raw) != "hi" || !got.Options.Quiet || string(got.Options.Extra) != `{"x":[1]}` {
 		t.Errorf("answer %+v, request %+v", out, got)
 	}
-	for id, want := range map[string]int{"conflict": 409, "wrong-range": 500, "error": 500, "panic": 500, "nothing": 500, "nil-pointer": 500} {
+	for id, want := range map[string]int{"conflict": 409, "wrong-range": 500, "another-reply": 500, "error": 500, "panic": 500, "nothing": 500, "nil-pointer": 500} {
 		r.Body = `{"ids":["` + id + `"],"action":"add"}`
 		out, _, log := send(t, r)
 		if out.StatusCode != want || strings.Contains(out.Body, "secret") || (want == 500) != (log != "") {
