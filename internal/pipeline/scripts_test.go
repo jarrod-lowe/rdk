@@ -695,6 +695,7 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 			s.changeDeployment(func(d *depDoc) {
 				e := d.Environments["prod"]
 				e.Account, e.Region, e.StateBucket = "333333333333", "eu-west-1", "bucket-from-deployment"
+				e.AlarmTopic = "arn:aws:sns:eu-west-1:444444444444:on-call"
 				e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "arn:aws:iam::333333333333:role/acme-prod-rdk-apply"
 				d.Environments["prod"] = e
 			})
@@ -722,8 +723,8 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 			if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-prod.tfvars.json"))), &doc); err != nil {
 				t.Fatal(err)
 			}
-			if len(doc) != 1 || len(doc["deployment"]) != 2 || doc["deployment"]["account"] != "333333333333" || doc["deployment"]["region"] != "eu-west-1" {
-				t.Errorf("variables file = %v, want only deployment{account, region}", doc)
+			if len(doc) != 1 || len(doc["deployment"]) != 3 || doc["deployment"]["alarm_topic"] != "arn:aws:sns:eu-west-1:444444444444:on-call" || doc["deployment"]["account"] != "333333333333" || doc["deployment"]["region"] != "eu-west-1" {
+				t.Errorf("variables file = %v, want only deployment{account, region, alarm_topic}", doc)
 			}
 		})
 	}
@@ -739,6 +740,8 @@ func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
 			"short account":   func(e *depEnv) { e.Account = "12345" },
 			"newline account": func(e *depEnv) { e.Account = "111111111111\n" },
 			"empty region":    func(e *depEnv) { e.Region = "" },
+			"empty topic":     func(e *depEnv) { e.AlarmTopic = "" },
+			"FIFO topic":      func(e *depEnv) { e.AlarmTopic += ".fifo" },
 		} {
 			t.Run(script+" "+name, func(t *testing.T) {
 				s := newSandbox(t, sample())

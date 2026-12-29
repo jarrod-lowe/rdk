@@ -178,7 +178,7 @@ func fromAttrs(full string, p Path, attrs map[string]any) File {
 		if reviewers == nil {
 			reviewers = []string{}
 		}
-		f.Environments[name] = Environment{Region: str(e, "region"), Reviewers: reviewers}
+		f.Environments[name] = Environment{Region: str(e, "region"), Reviewers: reviewers, AlarmTopic: str(e, "alarm_topic")}
 	}
 	return f
 }

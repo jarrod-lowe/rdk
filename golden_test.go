@@ -518,7 +518,7 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 	// From here each case has a copy of the directory, so that they can run at once.
 	deployment := func(account, region string) string {
 		p := filepath.Join(t.TempDir(), "deployment.tfvars.json")
-		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region}})
+		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region, "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}})
 		if err := os.WriteFile(p, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -635,7 +635,7 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Fatalf("want the vars= and jq -e lines of the README, got %q", lines)
 		}
 		dep := filepath.Join(t.TempDir(), "d.json")
-		if err := os.WriteFile(dep, []byte(`{"environments":{"dev":{"account":"123456789012","region":"ap-southeast-2"}}}`), 0o644); err != nil {
+		if err := os.WriteFile(dep, []byte(`{"environments":{"dev":{"account":"123456789012","region":"ap-southeast-2","alarm_topic":"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		script := "set -e\ndeployment=" + dep + "\nenv=dev\n" + strings.Join(lines, "\n") + "\nprintf %s \"$vars\"\n"

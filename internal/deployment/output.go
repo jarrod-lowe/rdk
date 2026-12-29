@@ -37,6 +37,7 @@ type AccountStack struct {
 type OutputEnvironment struct {
 	Account         string            `json:"account"`
 	AccountName     string            `json:"account_name"`
+	AlarmTopic      string            `json:"alarm_topic"` // always a full ARN
 	ApplyRoleARN    string            `json:"apply_role_arn"`
 	PlanRoleARN     string            `json:"plan_role_arn"`
 	Region          string            `json:"region"`
@@ -94,6 +95,7 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		}
 		out.Environments[envName] = OutputEnvironment{
 			Account: e.Account, AccountName: e.AccountName,
+			AlarmTopic:      alarmTopic(e),
 			ApplyRoleARN:    pipeline.RoleARN(e.Region, e.Account, env.ApplyRole),
 			PlanRoleARN:     pipeline.RoleARN(e.Region, e.Account, env.PlanRole),
 			Region:          e.Region,
@@ -110,4 +112,13 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		}
 	}
 	return out, nil
+}
+
+// alarmTopic is the ARN of the SNS topic that an environment's alarms go to: the one that the
+// deployment file names, or the one that bootstrap.sh makes in the account and region.
+func alarmTopic(e DeployedEnvironment) string {
+	if e.AlarmTopic != "" {
+		return e.AlarmTopic
+	}
+	return fmt.Sprintf("arn:%s:sns:%s:%s:%s", pipeline.Partition(e.Region), e.Region, e.Account, naming.AlarmTopic)
 }

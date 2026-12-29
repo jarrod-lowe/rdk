@@ -96,7 +96,7 @@ func resolveDeployments(defs []parse.Definition, files []deployment.File) ([]dep
 				continue // Check has said so
 			}
 			dep.Environments[name] = deployment.DeployedEnvironment{
-				AccountName: acct, Account: number, Region: e.Region, Reviewers: slices.Clone(e.Reviewers), File: f.File,
+				AccountName: acct, Account: number, Region: e.Region, Reviewers: slices.Clone(e.Reviewers), AlarmTopic: e.AlarmTopic, File: f.File,
 			}
 		}
 		deps = append(deps, dep)
