@@ -1472,7 +1472,7 @@ stack has another path or boundary.
 add it there and raise `RolesVersion`; a test compares it with every
 connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
 template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
-boundary is one policy of 6,144 characters, of which rdk's own part is 1,176 at the longest names, and
+boundary is one policy of 6,144 characters, of which rdk's own part is 1,808 at the longest names, and
 `rdk apply` counts it. The boundary leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
 cannot create its log group again.
 
@@ -1993,7 +1993,8 @@ not stop a bucket's own policy that lets in the whole account, nor the apply rol
 **Decision — the list is by tag where AWS shows it, and by name.** The roles read the settings of this environment's own
 functions, log groups, buckets and roles. "If exists", as a new or deleted thing has no tags to show: then the name
 decides, and Terraform gets "not found" and not "access denied". For a role that is gone IAM leaves out the path, so roles are
-named without it too, for reads. A new kind adds its reads and its names.
+named without it too, for reads. A new kind adds its reads and its names. An `ai-model`'s profile has no name in its ARN, so
+both roles can also read the settings of a profile with neither tag (DD-41).
 
 **Decision — the project's own data is refused too,** as a branch would read it. This environment's state is the one file that is
 not. Both roles are also refused calling a function, assuming a role, and decrypting directly or through Parameter Store or
@@ -2015,7 +2016,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, and 6 since DD-41). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2120,6 +2121,11 @@ gives one person another's data. With this, AWS refuses it.
   code runs, as Go runs package variables before `main`, and hands them to rdk's own code. A client that is made in the usual
   way has none, and does not fall back to anything.
 - **A function without `limits` is as before**, and so are its role and its zip.
+- **What is the same for every caller is in every limit, without its name** (the user's, 2026-12-29). So far that is an `ai-model`
+  (DD-41), as a model holds nothing of one caller's. Its kind says so (`InLimits`), and the limit's policy then has the kind's
+  actions on `*`. That is short, which matters with 2,048 characters, and AWS takes only what the role allows too. To hold that,
+  `rdk apply` refuses another connection of the function that gives one of those actions. The rest of the limit is checked as
+  before: it must still use a value.
 - **The boundary allows the one call, and the role of a function with limits has it.** It can only narrow. `RolesVersion` is 5, as
   a function whose boundary lacks it would refuse every caller.
 
@@ -2132,6 +2138,8 @@ beside the usual ones, which the next change to the code would forget.
 - **The credentials of the role are in the function's process.** Code that means to can find them. This is for mistakes.
 - Whoever may invoke the function directly can send it any token, as nothing in the event proves that an API sent it.
 - CloudTrail records each policy, with the caller's value in it.
+- A policy that a module attaches to the function's role by itself, by its `role_name`, is not one that rdk sees. If it gives leave
+  for another model, the limits of a function that uses an `ai-model` let that through.
 - A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
 - Rows of a table, and values that need a lookup (`from: rows`), come with the kind for tables.
 
@@ -2194,6 +2202,14 @@ the only thing of a model's that can have tags, so AWS counts what each model co
 - **Tried in AWS on 29 December 2026**, for a model and for an `au.` profile. The condition's key has the ARN of our own profile in
   both cases, which AWS does not document. The models that the profile reports are all that the policy needs: nothing for AWS's
   own profile. A call without the profile, another model, another Region and another environment's profile were all refused.
+- **The apply role makes profiles with the project's tags, and changes only those with them** (`ChangeOwn`). AWS makes up a
+  profile's ARN, so no name holds it, as for a function: the tags alone do. To make one, AWS also asks for leave on the model,
+  which has no tags to ask for (`ProfileModels`). That makes nothing by itself.
+- **The boundary allows a function the project's own profiles, and a model only through a profile of this account's.** A profile
+  without both tags is refused. `RolesVersion` is 6, as older roles can neither make a profile nor let a function use one.
+- **Neither deploy role may call a model.** Nothing of rdk's lets them. A definition's `permissions` could, so the calls are denied
+  when one names `bedrock`, as with the other denials of a service (DD-34).
+- **A function with `limits` (DD-37) uses its models with any limit.** No limit names one, as a model is the same for all callers.
 - **Where data goes is not part of this.** Nothing refuses `global.`, or asks for a reason. That is a requirement of its own.
 
 **Not chosen.** A list of Regions in the definition, which is a copy of AWS's that goes out of date. Leave for the model in every Region
@@ -2204,10 +2220,10 @@ project would write this policy again.
 
 - **A call through a `global.` profile, and an `apac.` one, has not been tried.** For a global one AWS reports two models, one with
   no Region in its ARN and one in the Region of the call.
-- **The permissions boundary and the deploy roles do not have Bedrock yet.** Until they do, no profile can be made and no function
-  may use one. `TestBoundaryAllowsWhatConnectionsGrant` fails until then.
-- **A function with `limits` (DD-37) cannot use a model.** Its code has only the credentials of its limits, and no limit can name a
-  model.
+- **Both deploy roles can read the settings of a profile that has neither tag**, such as one that somebody made by hand: its name,
+  its model and its tags.
+- **Retagging was not tried in AWS.** That the apply role cannot take over a profile, or give its own away, is tested against rdk's
+  model of IAM. That Bedrock shows IAM the tags of a request was measured only for making a profile.
 - AWS can add Regions to a global profile. A profile that was made before keeps its policy until a deployment reads the list again.
 
 ---
