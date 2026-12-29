@@ -35,11 +35,12 @@ const previousRdk = "v0.4.10"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"defaults":  "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
-	"limits":    "a function's `limits`, and a bucket's `folder`, are new",
-	"retention": "a bucket's `retention`, `storage`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
-	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
-	"variables": "a function's `variables` are new",
+	"defaults":   "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
+	"limits":     "a function's `limits`, and a bucket's `folder`, are new",
+	"parameters": "it uses ${parameter_path}, which is new",
+	"retention":  "a bucket's `retention`, `storage`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
+	"sizes":      "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
+	"variables":  "a function's `variables` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
