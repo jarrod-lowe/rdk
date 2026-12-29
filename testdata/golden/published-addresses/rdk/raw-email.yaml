@@ -1,0 +1,6 @@
+kind: terraform
+name: raw-email
+description: Gives one email as it arrived
+outputs:
+  endpoint_url: { description: Where to ask for an email }
+  function_arn: { description: The function that answers }

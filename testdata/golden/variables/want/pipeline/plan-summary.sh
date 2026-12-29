@@ -39,7 +39,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
-    "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this"];
+    "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
+    "aws_ssm_parameter.this"];
   # These hold no data, and some are replaced often. They are only in the list of changes.
   # A type belongs here only if that is certain.
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
