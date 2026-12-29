@@ -717,16 +717,17 @@ says which no longer fit and what to do, and the function does not compile until
 ### Let people in with a login token
 
 A call can ask for a login token of a [`user-pool`](#let-people-log-in) in the same project, with one of the pool's scopes. This is what
-the document then has:
+the document `api/openapi.yaml` then has as well:
 
 ```yaml
 paths:
-  /v1/notes:
+  /v1/my/threads:
     get:
-      operationId: listNotes
-      x-rdk-function: notes
+      operationId: listMyThreads
+      summary: The threads of the person who is logged in
+      x-rdk-function: my-mail
       security: [{ login: [api] }]      # one scope, by its name in the pool
-      responses: { "200": { description: The notes } }
+      responses: { "200": { description: The threads } }
 components:
   securitySchemes:
     login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
