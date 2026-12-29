@@ -253,7 +253,7 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
-			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket can be narrowed")
+			"remove it: the credentials of a limit then reach nothing there; so far only a connection to an s3-bucket can be narrowed. For the rest, use a function without limits")
 		return nil, nil, false
 	}
 	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)

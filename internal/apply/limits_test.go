@@ -170,6 +170,45 @@ func TestLimitsThatAreNotResolvedStopTheApply(t *testing.T) {
 	}
 }
 
+// Nothing can narrow a table's rows for a caller yet (DD-40). Until something can, a limit
+// must not let any of them through, whatever else it lets through.
+func TestLimitsWithATable(t *testing.T) {
+	run := func(allow string) (*repofs.Mem, error) {
+		text := strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  haiku: [{}]\n  main: [{ rows: [\"A#*\"] }]\n", 1) + allow
+		m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML, "rdk/files.yaml": text,
+			"rdk/main.yaml":  "kind: dynamodb-table\nname: main\ndescription: d\n",
+			"rdk/haiku.yaml": "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\n"})
+		_, err := applyLimits(m)
+		return m, err
+	}
+	m, err := run("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, err := m.ReadFile("rdk-managed/lambda/files/limits/limits.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(limits), "bedrock:InvokeModel") || strings.Contains(string(limits), "dynamodb") {
+		t.Errorf("a limit must let the model through, and nothing of the table:\n%s", limits)
+	}
+	main, err := m.ReadFile("rdk-managed/terraform/main.tf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(main), "dynamodb:LeadingKeys") {
+		t.Error("the role itself has no access to the table, so this shows nothing")
+	}
+
+	for _, allow := range []string{"[{}]", "[{ rows: [\"A#1\"] }]", "[{ rows: [\"A#${user}\"] }]"} {
+		_, err := run("      main: " + allow + "\n")
+		wantCodes(t, err, diag.CodeLimitTargetCannotNarrow)
+		if !strings.Contains(err.Error(), `"main" cannot be in a limit`) {
+			t.Error(err)
+		}
+	}
+}
+
 // Every limit of a function that uses a model lets it, and AWS's limit on a policy counts that.
 func TestLimitsWithAModel(t *testing.T) {
 	const model = "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\n"
