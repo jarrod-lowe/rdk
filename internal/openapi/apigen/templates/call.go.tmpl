@@ -21,8 +21,13 @@ import (
 // and rdk will not touch it again.
 //
 {{- if .CatchAll}}
+{{- if .Login}}
+// It takes every path from there on, so rdk checks only the login token, and
+// httpapi.LoginOf says whose it is. Check the rest of the request here.
+{{- else}}
 // It takes every path from there on, so rdk checks only that the caller is a role of this
 // account, which httpapi.CallerOf names. Check the rest of the request here.
+{{- end}}
 {{- if .Limits}}
 //
 // caller has a method for each limit in the definition, which gives credentials that can do

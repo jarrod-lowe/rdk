@@ -1,0 +1,3 @@
+kind: lambda
+name: accounts
+description: Answers the calls about every account

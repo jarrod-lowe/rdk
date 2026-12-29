@@ -11,10 +11,12 @@ import (
 )
 
 // documentText makes an OpenAPI document of calls, each "<operationId> <method> <path>", with
-// the function fn for each.
+// the function fn for each. One with " login" after it takes a login token, and has the
+// function me.
 func documentText(calls ...string) string {
 	paths := map[string][]string{}
 	var order []string
+	login := ""
 	for _, c := range calls {
 		f := strings.Fields(c)
 		var params []string
@@ -34,13 +36,17 @@ func documentText(calls ...string) string {
 		if len(params) > 0 {
 			text += "      parameters: [" + strings.Join(params, ", ") + "]\n"
 		}
+		if len(f) > 3 {
+			text += "      x-rdk-function: me\n      security: [{ login: [api] }]\n"
+			login = ", login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }"
+		}
 		paths[f[2]] = append(paths[f[2]], text)
 	}
 	out := `openapi: 3.1.0
 info: { title: t, version: "1" }
 x-rdk-function: fn
 security: [{ aws: [] }]
-components: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } } }
+components: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }` + login + ` } }
 paths:
 `
 	for _, p := range order {
@@ -146,6 +152,9 @@ func checkAccess(t *testing.T, calls []openapi.Call, asked []string, may access)
 			best := slices.DeleteFunc(slices.Clone(fits), func(c openapi.Call) bool {
 				return slices.ContainsFunc(fits, func(o openapi.Call) bool { return o.RouteKey() != c.RouteKey() && moreExact(o, c) })
 			})
+			if slices.ContainsFunc(best, func(c openapi.Call) bool { return c.Auth.Check == openapi.AuthToken }) {
+				continue // it may go to a call that lets no role in, whatever the policy says
+			}
 			wanted := 0
 			for _, c := range best {
 				if slices.Contains(asked, c.OperationID) {
@@ -249,6 +258,34 @@ func TestACallAndOneBelowIt(t *testing.T) {
 			continue
 		}
 		checkAccess(t, calls, asked, may)
+	}
+}
+
+// A call with a login token needs no denial, as no role gets in there. The rest is as without.
+func TestAccessBesideCallsWithLoginTokens(t *testing.T) {
+	calls := callsOf(t, "getThread GET /threads/{id}", "countThreads GET /threads/count login", "messages GET /threads/{id}/messages login", "parts GET /threads/{id}/parts", "me ANY /me/{path+} login", "rest ANY /{path+}")
+	for _, asked := range [][]string{{"getThread"}, {"parts"}} {
+		may, stopped := accessTo(calls, asked)
+		if stopped != nil {
+			t.Errorf("%v: %+v", asked, stopped)
+			continue
+		}
+		if checkAccess(t, calls, asked, may) == 0 {
+			t.Errorf("%v: nothing is allowed", asked)
+		}
+		if slices.Contains(may.deny, "GET/threads/count") {
+			t.Errorf("%v: %q is denied", asked, may.deny)
+		}
+	}
+	// A call that takes the rest has one below it that needs no denial.
+	below := callsOf(t, "me GET /me login", "rest ANY /{path+}")
+	may, stopped := accessTo(below, []string{"rest"})
+	if stopped != nil || len(may.deny) > 0 || checkAccess(t, below, []string{"rest"}, may) == 0 {
+		t.Errorf("%+v, %+v", may, stopped)
+	}
+	// Even if it is asked for, which CheckConnection refuses.
+	if may, _ := accessTo(calls, []string{"countThreads"}); len(may.allow) > 0 {
+		t.Errorf("a role is allowed %q", may.allow)
 	}
 }
 

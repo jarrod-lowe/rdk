@@ -51,7 +51,8 @@ func generate(t *testing.T, doc *openapi.Document) map[string]string {
 
 func generateFor(t *testing.T, doc *openapi.Document, function string) map[string]string {
 	t.Helper()
-	options := Options{Runtime: options.Runtime, API: "example.com/m/rdk-managed/api/" + function, Handler: function}
+	options := Options{Runtime: options.Runtime, API: "example.com/m/rdk-managed/api/" + function, Handler: function,
+		Scope: func(_, scope string) string { return "demo/" + scope }}
 	out := map[string]string{}
 	for dir, f := range map[string]func() ([]File, error){
 		"rdk-managed/httpapi/":              Runtime,
@@ -260,6 +261,81 @@ func TestAwkwardDocumentsCompile(t *testing.T) {
 	}
 }
 
+const logins = `openapi: 3.1.0
+info: {title: T, version: "1"}
+x-rdk-function: mail
+security: [{login: [api]}]
+paths:
+  /a: {get: {operationId: getA, responses: {'204': {description: Done}}}}
+  /b/{path+}: {x-amazon-apigateway-any-method: {operationId: rest, security: [{login: [admin]}]}}
+  /c: {get: {operationId: getC, x-rdk-function: jobs, security: [{aws: []}], responses: {'204': {description: Done}}}}
+components:
+  securitySchemes:
+    aws: {type: http, scheme: x, x-rdk-auth: iam}
+    login: {type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people}
+`
+
+// A function with login tokens gets a caller of another type, so code that was written for a
+// role does not compile there, and the other way round.
+func TestTheCallerOfACallWithALoginToken(t *testing.T) {
+	doc := parse(t, logins)
+	files := generate(t, doc)
+	dispatch := files["rdk-managed/api/mail/dispatch.go"]
+	for _, want := range []string{"Auth:    httpapi.Token,\n\t\t\tScope:   \"demo/api\",\n", "Auth:  httpapi.Token,\n\t\t\tScope: \"demo/admin\",\n", "request.Caller = in.Login\n"} {
+		if !strings.Contains(dispatch, want) {
+			t.Errorf("dispatch.go has no %q:\n%s", want, dispatch)
+		}
+	}
+	if seed := files["handlers/mail/rest_call.go"]; !strings.Contains(seed, "httpapi.LoginOf") || strings.Contains(seed, "role") {
+		t.Errorf("the seed for any path says:\n%s", seed)
+	}
+	jobs := generateFor(t, doc, "jobs")
+	if text := fmt.Sprint(jobs["rdk-managed/api/jobs/dispatch.go"], jobs["rdk-managed/api/jobs/calls.go"]); strings.Contains(text, "Login") || strings.Contains(text, "Scope") {
+		t.Errorf("a function for roles has something of a login:\n%s", text)
+	}
+	method := func(field string) map[string]string {
+		out := map[string]string{"handlers/mail/handler.go": "package mail\n\ntype Handler struct{}\n"}
+		for name, content := range files {
+			out[name] = content
+		}
+		out["handlers/mail/get_a_call.go"] = `package mail
+
+import (
+	"context"
+	"fmt"
+
+	api "example.com/m/rdk-managed/api/mail"
+)
+
+func (h *Handler) GetA(_ context.Context, request api.GetARequest) (api.GetAReply, error) {
+	return api.GetA204{}, fmt.Errorf("%v", ` + field + `)
+}
+`
+		return out
+	}
+	goRun(t, newModule(t, method("request.Caller.Issuer+request.Caller.Subject+request.Caller.Client+request.Caller.LoggedInAt.String()")), "vet", "./...")
+	cmd := exec.Command("go", "vet", "./handlers/mail")
+	cmd.Dir = newModule(t, method("request.Caller.Role"))
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "request.Caller.Role undefined") {
+		t.Errorf("code for a role in a function for logins: %v\n%s", err, out)
+	}
+}
+
+// Without the scope as a token has it, the check would refuse everybody, or nobody.
+func TestAScopeThatIsNotKnownMakesNoCode(t *testing.T) {
+	for name, scope := range map[string]func(string, string) string{"no way to know": nil, "not known": func(string, string) string { return "" }} {
+		o := options
+		o.Scope = scope
+		if files, err := Package(parse(t, logins), "mail", o); err == nil || files != nil || !strings.Contains(err.Error(), `"api"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := Package(parse(t, logins), "jobs", o); err != nil {
+			t.Errorf("%s, for a role: %v", name, err)
+		}
+	}
+}
+
 func document(schemas string) string {
 	return `openapi: 3.1.0
 info: {title: T, version: "1"}
@@ -432,7 +508,10 @@ func FuzzPackage(f *testing.F) {
 	}
 	f.Add(string(mail))
 	f.Add(awkward)
+	f.Add(logins)
 	f.Add(document("S: {type: object, properties: {a: {type: integer, default: 6}}}"))
+	options := options
+	options.Scope = func(pool, scope string) string { return pool + "/" + scope }
 	f.Fuzz(func(t *testing.T, raw string) {
 		doc, err := openapi.Parse([]byte(raw), "api.yaml")
 		if err != nil {

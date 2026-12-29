@@ -1,0 +1,4 @@
+kind: http-api
+name: core
+description: The notes, for people and for the nightly job
+openapi: api/openapi.yaml

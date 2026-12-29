@@ -27,6 +27,7 @@ components:
 ` + components + `  securitySchemes:
     aws: {type: apiKey, name: Authorization, in: header, x-rdk-auth: iam}
     unmarked: {type: http, scheme: bearer}
+    login: {type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people}
 `
 }
 
@@ -248,6 +249,77 @@ func TestEveryCallHasACheckOfItsCaller(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A call with a login token says whose, and which one scope it needs.
+func TestTheLoginTokenOfACall(t *testing.T) {
+	doc := mustParse(t, document("3.1.0", "security: [{login: [api]}]\nx-rdk-function: mail",
+		"  /a: {get: "+op("a")+", post: "+op("b", "security: [{login: [admin]}]")+", put: "+op("c", "security: [{aws: []}]", "x-rdk-function: jobs")+"}", ""))
+	var got []string
+	for _, c := range doc.Calls {
+		got = append(got, fmt.Sprintf("%s %s %s %s %s %s", c.OperationID, c.Auth.Check, c.Auth.Pool, c.Auth.Scope, c.Auth.PoolAt.Field, c.Auth.ScopeAt.Field))
+	}
+	const at = "components.securitySchemes.login.x-rdk-user-pool"
+	want := []string{"a token people api " + at + " security[0].login[0]", "b token people admin " + at + ` paths["/a"].post.security[0].login[0]`, "c iam    "}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Error(diff)
+	}
+	if doc.CheckOf("mail") != AuthToken || doc.CheckOf("jobs") != AuthIAM || doc.CheckOf("other") != "" {
+		t.Errorf("the checks are %q, %q and %q", doc.CheckOf("mail"), doc.CheckOf("jobs"), doc.CheckOf("other"))
+	}
+}
+
+func TestMistakesInACallWithALoginToken(t *testing.T) {
+	const pool = "components.securitySchemes.x"
+	call := func(security string) string {
+		return document("3.1.0", "x-rdk-function: mail\n"+security, "  /a: {get: "+op("a")+"}", "")
+	}
+	scheme := func(fields string) string {
+		return call("security: [{x: [api]}]") + "    x: {type: http, scheme: bearer, " + fields + "}\n"
+	}
+	for name, c := range map[string]struct {
+		doc   string
+		rule  Rule
+		field string
+		want  string
+	}{
+		"no scope":             {call("security: [{login: []}]"), RuleToken, "security[0].login", "names no scope"},
+		"two scopes":           {call("security: [{login: [api, admin]}]"), RuleToken, "security[0].login", "more than one scope"},
+		"one scope twice":      {call("security: [{login: [api, api]}]"), RuleToken, "security[0].login", "more than one scope"},
+		"an empty scope":       {call("security: [{login: ['']}]"), RuleToken, "security[0].login[0]", "not the name of a scope"},
+		"no list":              {call("security: [{login: api}]"), RuleStructure, "security[0].login", ""},
+		"no scopes at all":     {call("security: [{login: }]"), RuleStructure, "security[0].login", ""},
+		"or a role":            {call("security: [{login: [api]}, {aws: []}]"), RuleSecurity, "security", "more than one way"},
+		"and a role":           {call("security: [{login: [api], aws: []}]"), RuleSecurity, "security[0]", "more than one scheme"},
+		"no pool":              {scheme("x-rdk-auth: token"), RuleToken, pool, "does not say which user pool"},
+		"no pool, not used":    {call("security: [{aws: []}]") + "    x: {type: http, scheme: bearer, x-rdk-auth: token}\n", RuleToken, pool, "does not say which user pool"},
+		"no name of a pool":    {scheme("x-rdk-auth: token, x-rdk-user-pool: My Pool"), RuleToken, pool + ".x-rdk-user-pool", "not the name of a user pool"},
+		"a list of pools":      {scheme("x-rdk-auth: token, x-rdk-user-pool: [people]"), RuleToken, pool + ".x-rdk-user-pool", "not the name of a user pool"},
+		"a pool for a role":    {scheme("x-rdk-auth: iam, x-rdk-user-pool: people"), RuleExtension, pool + ".x-rdk-user-pool", "does nothing here"},
+		"a pool and no check":  {scheme("x-rdk-user-pool: people"), RuleExtension, pool + ".x-rdk-user-pool", "does nothing here"},
+		"a pool misspelt":      {scheme("x-rdk-auth: token, x-rdk-user-pol: people"), RuleExtension, pool + ".x-rdk-user-pol", "rdk has no field"},
+		"a pool on a call":     {document("3.1.0", secure, "  /a: {get: "+op("a", "x-rdk-user-pool: people")+"}", ""), RuleExtension, `paths["/a"].get.x-rdk-user-pool`, "does nothing here"},
+		"a pool beside a $ref": {call("security: [{x: [api]}]") + "    x: {$ref: '#/components/securitySchemes/login', x-rdk-auth: token, x-rdk-user-pool: staff}\n", RuleExtension, pool + ".x-rdk-user-pool", "does nothing here"},
+		"a hidden scheme": {call("security: [{x: [api]}]") + "    x: {$ref: '#/components/x-more/s'}\n  x-more: {s: {type: http, scheme: bearer, x-rdk-auth: token}}\n",
+			RuleToken, "components.x-more.s", "does not say which user pool"},
+		"two pools": {document("3.1.0", "x-rdk-function: mail\nsecurity: [{login: [api]}]", "  /a: {get: "+op("a")+"}\n  /b: {get: "+op("b", "security: [{x: [api]}]", "x-rdk-function: other")+"}", "") +
+			"    x: {type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: staff}\n", RuleToken, pool + ".x-rdk-user-pool", `"staff", and another takes those of "people"`},
+		"two kinds of caller": {document("3.1.0", secure, "  /a: {get: "+op("a")+"}\n  /b: {get: "+op("b", "security: [{login: [api]}]")+", put: "+op("c", "security: [{login: [api]}]")+"}", ""),
+			RuleCallers, `paths["/b"].get`, `"mail" answers a call with the check iam already, and this call has the check token`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := problems(t, c.doc, "api.yaml")
+			n := 0
+			for _, p := range got {
+				if p.Rule == c.rule && p.Field == c.field && strings.Contains(p.Summary, c.want) && p.Line > 0 && p.Hint != "" {
+					n++
+				}
+			}
+			if n != 1 || len(got) > 2 {
+				t.Errorf("want one %s at %s with %q:\n%v", c.rule, c.field, c.want, got)
+			}
+		})
 	}
 }
 
@@ -542,6 +614,7 @@ func FuzzParse(f *testing.F) {
 	for _, s := range []string{
 		"", "a", "{", "[[[[", "- - - a", "? a", "&a *a", "a: |\n b", "openapi: 3.1.0", "openapi: 3.0.0\npaths: {/: null}", "%YAML 1.2\n---\n", "\x00", "a: !!int x",
 		`{"openapi":"3.1.0","paths":{"/a":{"get":{"security":[{}]}}}}`,
+		document("3.1.0", "security: [{login: [api]}]\nx-rdk-function: a", "  /a: {get: "+op("a")+"}", ""),
 		call("3.0.3"), call("3.1.0", "requestBody: {content: {application/json: {schema: {}}}}"), path("/{id+}"),
 		schema("3.1.0", "{oneOf: [{const: a}, {type: 'null'}]}"), schema("3.0.3", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object}]}"),
 		schema("3.1.0", "{type: integer, minimum: 1e400}"), schema("3.1.0", "{$ref: '#'}"), schema("3.1.0", "{$ref: '#/%zz/~2'}"),
@@ -559,6 +632,9 @@ func FuzzParse(f *testing.F) {
 				continue
 			}
 			for _, c := range d.Calls {
+				if (c.Auth.Check == AuthToken) != (c.Auth.Pool != "" && c.Auth.Scope != "") {
+					t.Fatalf("a token of any sort: %+v", c)
+				}
 				if c.Auth.Check == "" || c.Function == "" || c.GoName == "" {
 					t.Fatalf("an incomplete call: %+v", c)
 				}

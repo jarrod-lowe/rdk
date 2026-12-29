@@ -610,9 +610,10 @@ cd -
 
 Each call goes to one function, and AWS lets in only a request that is signed by a role which may
 make that call. A person's or another project's role needs a policy that says so, with the action
-`execute-api:Invoke`. A function gets its own by a connection. The log says for each request when, which
-call, the answer's status, how long it took, the role and its session, and the address it came from. It
-has no path or query as sent.
+`execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person
+instead, with an access token of the user pool that has the scope. The log says for each request when,
+which call, the answer's status, how long it took, the role and its session, or the ID of the person and
+of the app, and the address it came from. It has no path or query as sent, and no token.
 
 ### core API
 

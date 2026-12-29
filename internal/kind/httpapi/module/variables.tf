@@ -22,8 +22,20 @@ variable "routes" {
   type = map(object({
     function      = string
     authorization = string
+    pool          = optional(string)
+    scope         = optional(string)
   }))
-  description = "The calls, by method and path, such as GET /threads/{id}: the function that answers each, and how AWS checks who makes it."
+  description = "The calls, by method and path, such as GET /threads/{id}: the function that answers each, and how AWS checks who makes it. That is AWS_IAM, or JWT with one of the pools and the scope as a token has it."
+}
+
+variable "pools" {
+  type = map(object({
+    issuer     = string
+    client_ids = map(string)
+  }))
+  default     = {}
+  nullable    = false
+  description = "The user pools whose login tokens calls take, by their names in the definitions: who the tokens are from, and the ID of each client that they can be for."
 }
 
 variable "requests_per_second" {

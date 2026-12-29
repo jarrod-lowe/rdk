@@ -554,7 +554,12 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		// AWS_IAM, as it was refused in the live test: its default is NONE.
 		{"make an open call, or one that does not say", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("NONE"))},
 		{"open a call that is there", false, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("NONE"))},
-		{"make a call that a token opens", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(own, checkedBy("JWT"))},
+		{"make a call that takes a login token", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("JWT"))},
+		{"change a call to take a login token", true, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("JWT"))},
+		{"make, change and delete the check of login tokens", true, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/authorizers/abc", own},
+		{"make the check of login tokens in another project's API", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/authorizers", other},
+		{"make a call with a login token in another project's API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(other, checkedBy("JWT"))},
+		{"make a call with a login token together with an open one", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("JWT", "NONE"))},
 		{"make a call that a function of the user's checks", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(own, checkedBy("CUSTOM"))},
 		{"make many calls, of which one is open", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("AWS_IAM", "NONE"))},
 		// AWS makes such an API with an open route, and let the role do it in the live test.
@@ -1097,7 +1102,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// them, and the rest is what both roles have, which is here to leave the read policy's room to
 	// what definitions add. Queues (DD-44) took it to 9,626: a queue goes only with a tag that says
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
-	// took it to 7,224: some of what one service alone needs is there, and allows what it did here.)
+	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46) took it to 7,232.)
 	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1123,7 +1128,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 11, "219157c9cbfb659971f668863445e16d39a76f9fffc48904cf6a4e854756a2ee"
+	const version, hash = 12, "856521fee1c8816142af50d9f88a37ebf3bd86dcdf5247a8c2309a278916259e"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

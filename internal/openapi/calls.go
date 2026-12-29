@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// functionName is rdk's rule for the names of resources, as in package parse.
-var functionName = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
+// definitionName is rdk's rule for the names of resources, as in package parse.
+var definitionName = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 
 // pathItems are the paths of the document, each as its entry in paths, whatever it is.
 func (r *reader) pathItems() []*node {
@@ -28,6 +28,7 @@ func (r *reader) pathItems() []*node {
 func (r *reader) calls() []Call {
 	var calls []Call
 	shapes := map[string]*node{}
+	checks := map[string]AuthCheck{} // of the first call of each function; "" once one differs
 	for _, entry := range r.pathItems() {
 		path := r.path(entry)
 		if path != nil {
@@ -55,7 +56,19 @@ func (r *reader) calls() []Call {
 				r.reportShape(op, "an operation has to be a mapping")
 				continue
 			}
-			calls = append(calls, r.call(entry, item, op, path))
+			c := r.call(entry, item, op, path)
+			calls = append(calls, c)
+			if c.Function == "" || c.Auth.Check == "" {
+				continue // reported
+			}
+			first, known := checks[c.Function]
+			if !known {
+				checks[c.Function] = c.Auth.Check
+			} else if first != "" && first != c.Auth.Check {
+				checks[c.Function] = ""
+				r.reportOnce(op, RuleCallers, fmt.Sprintf("the function %q answers a call with the check %s already, and this call has the check %s: a function has one kind of caller", c.Function, first, c.Auth.Check),
+					"name another function for one of the two, with "+functionKey+"; they can share Go packages")
+			}
 		}
 		if len(calls) == before {
 			r.report(entry, RuleOperation, "the path has no operation", "add one, such as get, or remove the path")
@@ -97,7 +110,7 @@ func (r *reader) function(item, op *node) string {
 		if name == nil {
 			continue
 		}
-		if !name.is(stringNode) || !functionName.MatchString(name.text) {
+		if !name.is(stringNode) || !definitionName.MatchString(name.text) {
 			r.reportOnce(name, RuleFunction, "this is not the name of a function", "write the name of a definition with kind: lambda, in small letters, digits and dashes")
 			return ""
 		}
@@ -114,7 +127,7 @@ func (r *reader) reportOnce(n *node, rule Rule, summary, hint string) {
 	}
 }
 
-const secureHint = "write security: [{<scheme>: []}] with a scheme of components.securitySchemes that has " + authKey + ": iam"
+const secureHint = "write security: [{<scheme>: []}] with a scheme of components.securitySchemes that has " + authKey + ": iam, or [{<scheme>: [<scope>]}] with one that has " + authKey + ": token"
 
 // auth is the check of op's caller. Nothing may be open by accident: every way to write
 // that a call needs no check, or that rdk could take for a check that it does not make, is
@@ -140,7 +153,7 @@ func (r *reader) auth(op *node) Auth {
 	if len(security.items) > 1 {
 		bad(security, "there is more than one way to be let in, and a route of AWS has one check", "keep one entry in the list")
 	}
-	var check AuthCheck
+	var auth Auth
 	for _, way := range security.items {
 		if !way.is(mapNode) {
 			bad(way, "an entry of security has to be a mapping with the name of a scheme", secureHint)
@@ -154,33 +167,86 @@ func (r *reader) auth(op *node) Auth {
 			bad(way, "the entry asks for more than one scheme, and a route of AWS has one check", "keep one scheme")
 		}
 		for _, use := range way.items {
-			check = r.scheme(use)
+			auth = r.scheme(use)
 		}
 	}
-	return Auth{Check: check}
+	return auth
 }
 
 // scheme is the check of a scheme that a security entry uses.
-func (r *reader) scheme(use *node) AuthCheck {
+func (r *reader) scheme(use *node) Auth {
 	schemes := r.root.get("components").get("securitySchemes")
 	scheme := schemes.get(use.key)
 	if scheme == nil {
 		r.reportOnce(use, RuleSecurity, fmt.Sprintf("there is no security scheme %q", use.key), "add it to components.securitySchemes, or correct the name")
-		return ""
+		return Auth{}
 	}
 	if scheme = r.resolve(scheme); scheme == nil {
-		return "" // walk has reported the $ref, or resolve has
+		return Auth{} // walk has reported the $ref, or resolve has
 	}
 	ext := scheme.get(authKey)
 	if ext == nil {
-		r.reportOnce(scheme, RuleSecurity, "the security scheme does not say how rdk checks the caller", "add "+authKey+": iam")
-		return ""
+		r.reportOnce(scheme, RuleSecurity, "the security scheme does not say how rdk checks the caller", "add "+authKey+": iam, for requests that a role signs, or "+authKey+": token, for requests with a login token")
+		return Auth{}
 	}
-	check := r.authCheck(ext)
-	if check == AuthIAM && (!use.is(listNode) || len(use.items) > 0) {
-		r.reportOnce(use, RuleSecurity, "the check iam has no scopes, so these would not be checked", "write an empty list: []")
+	switch check := r.authCheck(ext); check {
+	case AuthIAM:
+		if !use.is(listNode) || len(use.items) > 0 {
+			r.reportOnce(use, RuleSecurity, "the check iam has no scopes, so these would not be checked", "write an empty list: []; scopes are for a scheme with "+authKey+": token")
+		}
+		return Auth{Check: check}
+	case AuthToken:
+		return r.token(scheme, use)
 	}
-	return check
+	return Auth{}
+}
+
+// poolOf is the user pool that a scheme with the check token names, or nil, reported once.
+func (r *reader) poolOf(scheme *node) *node {
+	pool := scheme.get(poolKey)
+	if pool == nil {
+		r.reportOnce(scheme, RuleToken, "the security scheme does not say which user pool's login tokens it takes", "add "+poolKey+": <name of a definition with kind: user-pool>")
+		return nil
+	}
+	if !pool.is(stringNode) || !definitionName.MatchString(pool.text) {
+		r.reportOnce(pool, RuleToken, "this is not the name of a user pool", "write the name of a definition with kind: user-pool, in small letters, digits and dashes")
+		return nil
+	}
+	return pool
+}
+
+// token is the check of a login token, for a scheme and the scopes that an entry of security
+// has for it. AWS lets in a token with any one of a route's scopes, and any token at all, an
+// ID token too, if there is none. So there is exactly one.
+func (r *reader) token(scheme, use *node) Auth {
+	pool := r.poolOf(scheme)
+	if pool == nil {
+		return Auth{}
+	}
+	if r.pool == nil {
+		r.pool = pool
+	}
+	if r.pool.text != pool.text {
+		r.reportOnce(pool, RuleToken, fmt.Sprintf("a call takes tokens of the user pool %q, and another takes those of %q: an API has one pool", pool.text, r.pool.text), "use one pool for the whole document, or make an API for each")
+		return Auth{}
+	}
+	switch {
+	case !use.is(listNode):
+		r.reportShape(use, "the scopes have to be a list")
+		return Auth{}
+	case len(use.items) == 0:
+		r.reportOnce(use, RuleToken, "the call takes a login token and names no scope, so any token of the pool would do, also an ID token, which says who someone is and not what an app may do", "name one scope of the pool, as in [api]")
+		return Auth{}
+	case len(use.items) > 1:
+		r.reportOnce(use, RuleToken, "the call names more than one scope, and AWS lets in a token with any one of them, where OpenAPI means all", "keep one scope")
+		return Auth{}
+	}
+	scope := use.items[0]
+	if !scope.is(stringNode) || scope.text == "" {
+		r.reportOnce(scope, RuleToken, "this is not the name of a scope", "write one of the names under scopes in the user pool, as in [api]")
+		return Auth{}
+	}
+	return Auth{Check: AuthToken, Pool: pool.text, Scope: scope.text, PoolAt: place(pool), ScopeAt: place(scope)}
 }
 
 func (r *reader) authCheck(ext *node) AuthCheck {

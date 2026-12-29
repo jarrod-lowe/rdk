@@ -31,6 +31,9 @@ type blocked struct{ other, call string }
 // what blocked is for: a permission that does less than it says is an error, and one that
 // does more is not made.
 //
+// A call that takes a login token lets no role in, whatever its policy says. So it needs no
+// denial, and cannot be asked for. It still has its part in which call a request goes to.
+//
 // What each request goes to is searched for and not guessed: see search.
 func accessTo(calls []openapi.Call, asked []string) (access, *blocked) {
 	var out access
@@ -66,7 +69,7 @@ func accessTo(calls []openapi.Call, asked []string) (access, *blocked) {
 		for {
 			var found *route
 			for i := range allow {
-				if found = search(routes, allow[i], deny, func(r route) bool { return !r.asked }); found != nil {
+				if found = search(routes, allow[i], deny, func(r route) bool { return r.signed && !r.asked }); found != nil {
 					break
 				}
 			}
@@ -109,10 +112,11 @@ type token struct {
 
 // route is a call as it looks to a request with one method.
 type route struct {
-	id    string
-	path  []token
-	any   bool // it takes any method
-	asked bool
+	id     string
+	path   []token
+	any    bool // it takes any method
+	signed bool // a role can make it
+	asked  bool // which is only true of one that a role can make
 }
 
 // routesFor is the calls that a request with the method can go to. One with any method does
@@ -128,7 +132,8 @@ func routesFor(calls []openapi.Call, asked []string, method string) []route {
 	for _, c := range calls {
 		any := c.Method == openapi.AnyMethod
 		if c.Method == method || any && !own[c.Path] {
-			out = append(out, route{id: c.OperationID, path: tokens(c.Path), any: any, asked: slices.Contains(asked, c.OperationID)})
+			signed := c.Auth.Check != openapi.AuthToken
+			out = append(out, route{id: c.OperationID, path: tokens(c.Path), any: any, signed: signed, asked: signed && slices.Contains(asked, c.OperationID)})
 		}
 	}
 	return out

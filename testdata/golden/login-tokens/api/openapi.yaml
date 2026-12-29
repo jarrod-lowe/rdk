@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info: { title: Notes, version: "1" }
+x-rdk-function: notes
+security: [{ login: [api] }]
+paths:
+  /v1/notes:
+    get:
+      operationId: listNotes
+      summary: Your own notes
+      responses: { "200": { description: The notes } }
+  /v1/notes/count:
+    get:
+      operationId: countNotes
+      x-rdk-function: reports
+      security: [{ aws: [] }]
+      summary: How many notes there are
+      responses: { "200": { description: The number } }
+  /v1/files/{path+}:
+    x-amazon-apigateway-any-method:
+      operationId: files
+      summary: Your own files
+  /v1/accounts/{id}:
+    delete:
+      operationId: closeAccount
+      x-rdk-function: accounts
+      security: [{ login: [admin] }]
+      summary: Close an account
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
+      responses: { "204": { description: Closed } }
+components:
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }

@@ -33,6 +33,16 @@ func (d *Document) Functions() []string {
 	return slices.Compact(out)
 }
 
+// CheckOf is how the callers of a function are checked. All of its calls have the same check.
+func (d *Document) CheckOf(function string) AuthCheck {
+	for _, c := range d.Calls {
+		if c.Function == function {
+			return c.Auth.Check
+		}
+	}
+	return ""
+}
+
 // AnyMethod is the method of a call that takes every method.
 const AnyMethod = "ANY"
 
@@ -61,10 +71,14 @@ type Call struct {
 // RouteKey is the name of the call's route in API Gateway, such as GET /labels/{id}.
 func (c Call) RouteKey() string { return c.Method + " " + c.Path }
 
-// Auth is the check of the caller that a call asks for. It is a struct as a check of
-// tokens, when there is one, also has scopes.
+// Auth is the check of the caller that a call asks for.
 type Auth struct {
 	Check AuthCheck
+	// Pool and Scope are only of AuthToken: the definition whose login tokens the call takes,
+	// and the one scope that a token needs, by its name there. Neither is empty then. All the
+	// calls of a document have the same Pool.
+	Pool, Scope     string
+	PoolAt, ScopeAt Place
 }
 
 // AuthCheck names a way to check the caller. The empty one is none, which no call has.
@@ -73,7 +87,10 @@ type AuthCheck string
 // AuthIAM is AWS's own check of a request that is signed with a role's credentials.
 const AuthIAM AuthCheck = "iam"
 
-var authChecks = []string{string(AuthIAM)}
+// AuthToken is AWS's own check of a login token of one of the project's user pools.
+const AuthToken AuthCheck = "token"
+
+var authChecks = []string{string(AuthIAM), string(AuthToken)}
 
 // Place is where something is in the document.
 type Place struct {
@@ -169,6 +186,7 @@ type reader struct {
 	schemas map[string]*Schema
 	ids     map[string]*node // of the operationIds, by their names in Go
 	inside  []*node          // the inline $refs that are being followed
+	pool    *node            // the user pool of the first call that takes a login token
 	budget  int              // of schemas still to read
 	spent   bool             // the budget was used up, and that has been reported
 }

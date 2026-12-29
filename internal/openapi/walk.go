@@ -10,6 +10,7 @@ import (
 const (
 	functionKey  = "x-rdk-function"
 	authKey      = "x-rdk-auth"
+	poolKey      = "x-rdk-user-pool"
 	anyMethodKey = "x-amazon-apigateway-any-method"
 )
 
@@ -87,17 +88,20 @@ func (r *reader) checkExtension(owner, ext *node) {
 				r.report(ext, RuleExtension, functionKey+" does nothing here", "put it at the top of the document, in a path, or in an operation")
 			}
 		case authKey:
-			schemes := r.root.get("components").get("securitySchemes")
-			if schemes == nil || owner.parent != schemes {
+			if !r.isScheme(owner) {
 				r.report(ext, RuleExtension, authKey+" does nothing here", "put it in a security scheme, in components.securitySchemes")
 				return
 			}
-			r.authCheck(ext)
-		default:
-			near := functionKey
-			if distance(name, authKey) < distance(name, functionKey) {
-				near = authKey
+			// A token scheme has to say whose, also one that no call uses.
+			if r.authCheck(ext) == AuthToken {
+				r.poolOf(owner)
 			}
+		case poolKey:
+			if check := owner.get(authKey); !r.isScheme(owner) || !check.is(stringNode) || check.text != string(AuthToken) {
+				r.report(ext, RuleExtension, poolKey+" does nothing here", "put it beside "+authKey+": token, in a security scheme in components.securitySchemes")
+			}
+		default:
+			near := slices.MinFunc([]string{functionKey, authKey, poolKey}, func(a, b string) int { return distance(name, a) - distance(name, b) })
 			r.report(ext, RuleExtension, fmt.Sprintf("rdk has no field %q", ext.key), "did you mean "+near+"?")
 		}
 	case strings.HasPrefix(name, "x-go-"), strings.HasPrefix(name, "x-oapi-codegen-"):
@@ -116,6 +120,13 @@ func (r *reader) checkExtension(owner, ext *node) {
 		}
 		r.report(ext, RuleExtension, fmt.Sprintf("rdk does not follow %s here", ext.key), hint)
 	}
+}
+
+// isScheme reports whether n is a security scheme. One that is a $ref is not: what is beside
+// the $ref would not count.
+func (r *reader) isScheme(n *node) bool {
+	schemes := r.root.get("components").get("securitySchemes")
+	return schemes != nil && n.parent == schemes && n.get("$ref") == nil
 }
 
 func (r *reader) isPathItem(n *node) bool {

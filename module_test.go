@@ -584,11 +584,74 @@ run "api" {
 `
 }
 
+// aPool is a user pool as the module takes it, and loginRoute a call that takes its tokens.
+const (
+	aPool      = `people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "id1", cli = "id2" } }`
+	loginRoute = `function = "mail", authorization = "JWT", pool = "people", scope = "demo/api"`
+)
+
+// apiFault is a test where one call and the pools have to stop the plan. The API's own
+// condition stops a wrong call.
+func apiFault(pools, call, stops string) string {
+	return httpAPITest(`
+  command = plan
+  variables {
+    pools  = { `+pools+` }
+    routes = {
+      "GET /threads" = { function = "mail", authorization = "AWS_IAM" }
+      "GET /fault"   = { `+call+` }
+    }
+  }
+  expect_failures = [`+stops+`]
+`, "")
+}
+
 var httpAPITests = map[string]string{
+	"tokens.tftest.hcl": httpAPITest(`
+  variables {
+    pools  = { `+aPool+` }
+    routes = {
+      "GET /threads" = { function = "mail", authorization = "AWS_IAM" }
+      "GET /me"      = { `+loginRoute+` }
+      "GET /you"     = { `+loginRoute+` }
+    }
+  }`, `
+  assert {
+    condition     = length(aws_apigatewayv2_authorizer.this) == 1 && aws_apigatewayv2_authorizer.this["people"].authorizer_type == "JWT" && aws_apigatewayv2_authorizer.this["people"].identity_sources == toset(["$request.header.Authorization"])
+    error_message = "there is not one check of login tokens"
+  }
+  assert {
+    condition     = aws_apigatewayv2_authorizer.this["people"].jwt_configuration[0].issuer == "https://issuer.example.com/pool" && aws_apigatewayv2_authorizer.this["people"].jwt_configuration[0].audience == toset(["id1", "id2"])
+    error_message = "another pool's tokens, or another app's, would get in"
+  }
+  assert {
+    condition     = alltrue([for r in ["GET /me", "GET /you"] : aws_apigatewayv2_route.this[r].authorization_type == "JWT" && aws_apigatewayv2_route.this[r].authorizer_id == aws_apigatewayv2_authorizer.this["people"].id && aws_apigatewayv2_route.this[r].authorization_scopes == toset(["demo/api"])])
+    error_message = "a call for logins does not ask for its token and scope"
+  }
+  assert {
+    condition     = aws_apigatewayv2_route.this["GET /threads"].authorization_type == "AWS_IAM" && aws_apigatewayv2_route.this["GET /threads"].authorizer_id == null && aws_apigatewayv2_route.this["GET /threads"].authorization_scopes == null
+    error_message = "a call for roles has something of a login token"
+  }
+`),
+	// A check that is only half there stops the plan too: without a scope an ID token gets in.
+	"noscope.tftest.hcl":    apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people"`, "aws_apigatewayv2_api.this"),
+	"emptyscope.tftest.hcl": apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people", scope = ""`, "aws_apigatewayv2_api.this"),
+	"twoscopes.tftest.hcl":  apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people", scope = "demo/api demo/admin"`, "aws_apigatewayv2_api.this"),
+	"nopool.tftest.hcl":     apiFault(aPool, `function = "mail", authorization = "JWT", scope = "demo/api"`, "aws_apigatewayv2_api.this"),
+	"rolescope.tftest.hcl":  apiFault(aPool, `function = "mail", authorization = "AWS_IAM", scope = "demo/api"`, "aws_apigatewayv2_api.this"),
+	"rolepool.tftest.hcl":   apiFault(aPool, `function = "mail", authorization = "AWS_IAM", pool = "people"`, "aws_apigatewayv2_api.this"),
+	"custom.tftest.hcl":     apiFault(aPool, `function = "mail", authorization = "CUSTOM", pool = "people", scope = "demo/api"`, "aws_apigatewayv2_api.this"),
+	"noclients.tftest.hcl":  apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = {} }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
+	"noclient.tftest.hcl":   apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
+	"noissuer.tftest.hcl":   apiFault(`people = { issuer = "", client_ids = { web = "id1" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"defaults.tftest.hcl": httpAPITest("", `
   assert {
     condition     = alltrue([for r in aws_apigatewayv2_route.this : r.authorization_type == "AWS_IAM"]) && length(aws_apigatewayv2_route.this) == 3
     error_message = "a call is open, or missing"
+  }
+  assert {
+    condition     = length(aws_apigatewayv2_authorizer.this) == 0 && alltrue([for r in aws_apigatewayv2_route.this : r.authorizer_id == null && r.authorization_scopes == null])
+    error_message = "a call for roles has something of a login token"
   }
   assert {
     condition     = aws_apigatewayv2_route.this["GET /threads/{id}"].route_key == "GET /threads/{id}" && aws_apigatewayv2_route.this["GET /threads/{id}"].target == "integrations/int1"
@@ -649,6 +712,7 @@ var httpAPITests = map[string]string{
     condition = toset(values(jsondecode(aws_apigatewayv2_stage.this.access_log_settings[0].format))) == toset([
       "$context.requestTime", "$context.requestId", "$context.httpMethod", "$context.routeKey", "$context.status",
       "$context.responseLatency", "$context.identity.userArn", "$context.identity.sourceIp",
+      "$context.authorizer.claims.sub", "$context.authorizer.claims.client_id",
     ])
     error_message = "the log holds something else"
   }

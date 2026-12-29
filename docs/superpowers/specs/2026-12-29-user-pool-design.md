@@ -117,7 +117,7 @@ Cognito now has a backup too. Since 18 November 2026, [users, passwords, MFA set
 
 ## What others get from it
 
-The pool gives its issuer, login address, scopes and client IDs. R11 uses them to check tokens and to tell a function whose data it may use. R12 can publish them. None is secret.
+The pool gives its issuer, login address, scopes and client IDs. [R11](2026-12-30-login-tokens-design.md) uses them to check tokens and to tell a function whose data it may use. R12 can publish them. None is secret.
 
 ## Other login providers, designed for later
 

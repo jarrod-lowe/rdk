@@ -15,19 +15,20 @@ import (
 // runtimeDir is where apigen's runtime goes, below rdk-managed/.
 const runtimeDir = "httpapi"
 
-// limitsFrom is where a function's limits can take a value from: each call has a role as its
-// caller, and there is no token whose claims have been checked.
-var limitsFrom = []string{"caller"}
+// limitsFrom is where a function's limits can take a value from, by how its callers are
+// checked: a role has no token, and a login has no role.
+var limitsFrom = map[openapi.AuthCheck][]string{openapi.AuthIAM: {"caller"}, openapi.AuthToken: {"token"}}
 
 // packageOf is where the code for one function's calls goes, below rdk-managed/.
 func packageOf(function string) string { return path.Join(apigen.PackageName, function) }
 
-// checkTypes finds what stops apigen, for all the document's functions. Where the code goes
-// makes no difference to that.
+// checkTypes finds what stops apigen, for all the document's functions. Where the code goes,
+// and what a token has for a scope, make no difference to that.
 func checkTypes(doc *openapi.Document) (openapi.Problems, error) {
 	var all openapi.Problems
 	for _, function := range doc.Functions() {
-		_, err := apigen.Package(doc, function, apigen.Options{Runtime: "m/httpapi", API: "m/api", Handler: "handler"})
+		_, err := apigen.Package(doc, function, apigen.Options{Runtime: "m/httpapi", API: "m/api", Handler: "handler",
+			Scope: func(_, scope string) string { return scope }})
 		var problems openapi.Problems
 		if errors.As(err, &problems) {
 			all = append(all, problems...) // two functions can use one wrong schema
@@ -71,7 +72,8 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		}
 	}
 	managed := func(dir string) string { return path.Join(ctx.ModulePath, "rdk-managed", dir) }
-	o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Handler: strings.ReplaceAll(function, "-", "")}
+	o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Handler: strings.ReplaceAll(function, "-", ""),
+		Scope: func(pool, scope string) string { return ctx.TokenScopes[pool][scope] }}
 	if ctx.Limited[function] {
 		o.Limits, o.LimitsRuntime = managed("lambda/"+function+"/limits"), managed("lambdalimits")
 	}
