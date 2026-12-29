@@ -102,7 +102,7 @@ func Run(ctx context.Context, store repofs.Store, get Getter, names []string) (R
 		}
 	}
 	report.Done = diag.Diagnostic{Code: diag.CodeFetchComplete,
-		Summary: fmt.Sprintf("rdk fetch: wrote %s to %s/, left %d as it was, and deleted %d", count(len(write), "file"), schema.FetchedDir, len(items)-len(write), len(remove)),
+		Summary: fmt.Sprintf("rdk fetch: wrote %s to %s/, left %d as before, and deleted %d", count(len(write), "file"), schema.FetchedDir, len(items)-len(write), len(remove)),
 		Attrs:   []diag.Attr{diag.Int("written", len(write)), diag.Int("unchanged", len(items)-len(write)), diag.Int("deleted", len(remove))}}
 	if len(write)+len(remove) > 0 {
 		report.Done.Summary += ". Run rdk apply, and commit both"

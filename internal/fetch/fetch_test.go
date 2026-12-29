@@ -116,7 +116,7 @@ func TestFetchBeforeTheFirstCopyAndAfter(t *testing.T) {
 	if want := []string{"rdk-fetched/README.md", "rdk-fetched/core/openapi.default.json", "rdk-fetched/core/openapi.prod.json", mailerCopy}; !slices.Equal(copies(m), want) {
 		t.Errorf("after all: %q", copies(m))
 	}
-	if !strings.Contains(report.Done.Summary, "wrote 2 files to rdk-fetched/, left 1 as it was, and deleted 1. Run rdk apply") {
+	if !strings.Contains(report.Done.Summary, "wrote 2 files to rdk-fetched/, left 1 as before, and deleted 1. Run rdk apply") {
 		t.Error(report.Done.Summary)
 	}
 	if _, err := apply.Run(m, "test"); err != nil {
