@@ -115,7 +115,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, kind := range []string{"dynamodbtable", "lambda", "s3bucket"} {
+	for _, kind := range []string{"dynamodbtable", "lambda", "publishedaddresses", "s3bucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
