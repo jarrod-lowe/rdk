@@ -156,7 +156,7 @@ func TestModuleDeclaresConnectionInputs(t *testing.T) {
 // (at least two characters), and some names are reserved
 // (https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html).
 func TestCheckKey(t *testing.T) {
-	for _, ok := range []string{"PHOTOS_BUCKET_NAME", "ab", "a1_", "Mixed_Case9"} {
+	for _, ok := range []string{"PHOTOS_BUCKET_NAME", "ab", "a1_", "Mixed_Case9", "RDK_PHOTOS_BUCKET_NAME", "RDK_ENVIRONMENT_BUCKET_NAME"} {
 		if err := New().CheckKey(ok); err != nil {
 			t.Errorf("CheckKey(%q) = %v, want nil", ok, err)
 		}
@@ -173,6 +173,9 @@ func TestCheckKey(t *testing.T) {
 		"AWS_LAMBDA_X":     "reserved",
 		"AWS_XRAY_FOO":     "reserved",
 		"TZ":               "reserved",
+		"RDK_ENVIRONMENT":  "reserved by rdk", // the module's would replace a connection's
+		// The output `type` of a target called rdk-environment.
+		New().DeliveredKey("rdk-environment", "type"): "reserved by rdk",
 		"_HANDLER":         "grammar", // also reserved, but fails the grammar first
 		"LAMBDA_TASK_ROOT": "reserved",
 	}

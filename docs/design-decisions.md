@@ -2047,7 +2047,8 @@ environments (DD-9, DD-29).
   There is no default of rdk's to fall to. A type that no environment has may be left out.
 - **Every function gets `RDK_ENVIRONMENT` and `RDK_ENVIRONMENT_TYPE`**, the environment's name and its type. A function had no way
   to know them, as for a line in a log. They are always there, so a function's variables are never empty, which matters to the AWS
-  provider. `RDK_CONNECTIONS` was only there for that, and is gone.
+  provider. `RDK_CONNECTIONS` was only there for that, and is gone. A connection whose value would
+  have one of the two names is refused.
 - **The 4096 bytes are counted for each environment**, with rdk's two. The error names those that are over. Before there are
   environments, each type is counted, with the longest name that an environment can have.
 - **A value whose text is the same everywhere stays a plain value in `main.tf.json`.** One that differs is in the variables files,
