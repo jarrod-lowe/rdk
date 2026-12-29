@@ -156,11 +156,13 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 }
 
 // tfDoc builds the root Terraform document as a data structure: one module
-// block per resource definition, plus the stack-level provider pin. Non-resource
+// block per resource definition, or one for all those that publish addresses, plus
+// the stack-level provider pin. Non-resource
 // kinds (e.g. config) contribute no module block. Serialized to deterministic
 // JSON by repofs (DD-1); this function does not encode.
 func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (tfRoot, error) {
 	modules := map[string]moduleCall{}
+	published := map[string]any{}
 	var data map[string]any
 	outputs := map[string]any{}
 	inPolicies := outputsInPolicies(graph)
@@ -177,6 +179,19 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
 		inputs = withSettings(d, inputs, given.Of(d.Name))
+		if _, publishes := r.(kind.AddressPublisher); publishes {
+			if len(inputs) > 0 {
+				return tfRoot{}, fmt.Errorf("%s: internal error: kind %q has inputs of its own, and all that publish share one module call", d.File, d.Kind)
+			}
+			node, _ := graph.Node(d.Name)
+			if err := publish(published, d, node); err != nil {
+				return tfRoot{}, err
+			}
+			if modules[publishedModule], err = newModuleCall(moduleSource(d), map[string]any{kind.InputPublished: published}); err != nil {
+				return tfRoot{}, err
+			}
+			continue
+		}
 		if c, isConsumer := consumer(d); isConsumer {
 			node, connected := graph.Node(d.Name)
 			if !connected && len(d.Connections) > 0 {
@@ -215,12 +230,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
-		node, _ := graph.Node(d.Name)
-		addresses, err := addressInputs(d, node)
-		if err != nil {
-			return tfRoot{}, err
-		}
-		if inputs, err = mergeInputs(d.File, d.Name, inputs, addresses); err != nil {
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
 			return tfRoot{}, err
 		}
 		if _, createsRoles := r.(kind.RoleCreator); createsRoles {

@@ -53,7 +53,7 @@ func (Kind) Schema() schema.Kind {
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
-				Description: "Resource name, which is the Terraform module label. Other projects do not see it, so an address can move from one definition to another.",
+				Description: "Resource name, for this repository only. Neither other projects nor Terraform's state have it, so an address can move from one definition to another and stay as it is.",
 				Example:     "entry-points"},
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What these addresses are; feeds generated documentation.",
@@ -94,7 +94,8 @@ func validate(attrs map[string]any) *schema.FieldError {
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
-// ModuleCall gives the module nothing of its own: the spine gives it kind.InputPublished.
+// ModuleCall gives the module nothing of its own: the spine calls it once for all the
+// definitions, with kind.InputPublished.
 func (Kind) ModuleCall(map[string]any) (map[string]any, error) { return map[string]any{}, nil }
 
 // Publications is the addresses, sorted.

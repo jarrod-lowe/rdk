@@ -359,7 +359,12 @@ func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
 		all.WriteString(out)
 	}
 	all.WriteString(s.log() + s.outputs() + s.file(filepath.Join(s.tmp, "env")))
-	mustNotContain(t, "everything", all.String(), "666", "evil", "sa-east-1")
+	// The number in a temporary directory's name is random, and can have a 666 in it.
+	said := all.String()
+	for _, dir := range []string{s.repo, s.tmp} {
+		said = strings.ReplaceAll(said, filepath.Dir(dir), "<temporary>")
+	}
+	mustNotContain(t, "everything", said, "666", "evil", "sa-east-1")
 }
 
 // A value from the JSON that holds a newline (or any control character) must not

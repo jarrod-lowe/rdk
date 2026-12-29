@@ -44,7 +44,9 @@ addresses:
 | `terraform` | The outputs that `values` names |
 | A bucket, table, function or AI model | Refused: these are not entry points for other repositories |
 
-- The definition's own name is not part of the address, so an address can move to another file.
+- The definition's own name is not part of the address, so an address can move to another file, and nothing changes in AWS. For that, all
+  that a project publishes is in one module call, `rdk_published_addresses`, by address and value. With a call for each definition, a move
+  would be a delete and a create of the same parameter, in no order.
 - Two definitions cannot publish the same address.
 - The names of addresses and values have lowercase letters, digits and single dashes. In an environment variable they are upper case, with
   underscores. Two that would give the same variable are refused.

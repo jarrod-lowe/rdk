@@ -139,6 +139,36 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 }
 
+// All that is published is in one module, so the summary and the errors have to say which definition
+// it is of. One that is gone has none, and is no resource of the user's own.
+func TestWhatIsPublishedNamesItsDefinition(t *testing.T) {
+	t.Parallel()
+	const at = `module.rdk_published_addresses.aws_ssm_parameter.this["mail/%s"]`
+	arn, url := strings.Replace(at, "%s", "arn", 1), strings.Replace(at, "%s", "url", 1)
+	const main = `{"module": {"rdk_published_addresses": {"source": "./modules/published-addresses", "parameters": {"mail/url": {"definition": "entry-points"}}}}}`
+	for name, root := range map[string]string{"one is gone": main, "all are gone": `{"module": {}}`} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", root)
+		var changes []string
+		for _, c := range [][2]string{{arn, "delete"}, {url, "update"}} {
+			changes = append(changes, fmt.Sprintf(`{"address": %q, "type": "aws_ssm_parameter", "change": {"actions": [%q]}}`, c[0], c[1]))
+		}
+		_, out := s.run("plan-summary.sh", "dev", "false", s.write("plan.json", `{"resource_changes": [`+strings.Join(changes, ", ")+`]}`))
+		mustContain(t, name, out, "- `"+arn+"` (destroy)\n")
+		mustNotContain(t, name, out, "Warning")
+		of, said := "", ")"
+		if root == main {
+			of, said = ", of the definition entry-points", `, of the definition "entry-points")`
+		}
+		mustContain(t, name, out, "- `"+url+"` (update)"+of+"\n")
+
+		s.set("FAKE_TF_FAIL=apply", "FAKE_LIST=exact", "FAKE_TF_STDERR="+s.write("stderr", "Error: no such thing\n\n  with "+url+",\n\nError: nor this\n\n  with "+arn+",\n"))
+		_, out = s.run("apply.sh", "dev")
+		mustContain(t, name, out, "no such thing ("+url+said+"\n")
+		mustContain(t, name, out, "nor this ("+arn+")\n")
+	}
+}
+
 // A pool is what the Cloud Control API makes, so what it is, and whether it is protected, is
 // in its values. One that somebody's own Terraform makes counts too, either way.
 func TestPlanSummaryWarnsAboutUserPools(t *testing.T) {

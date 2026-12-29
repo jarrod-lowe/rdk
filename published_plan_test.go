@@ -25,6 +25,7 @@ type fakeParameters struct {
 	mu         sync.Mutex
 	parameters map[string]jsonMap // with Type, Value and Tags
 	reads      []string           // each lookup by path
+	changes    []string           // each parameter made, changed or deleted
 	other      []string           // requests it does not know
 }
 
@@ -38,6 +39,17 @@ func (f *fakeParameters) remove(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.parameters, name)
+}
+
+// serve starts a server of Parameter Store, and of the other services that pools knows.
+func (f *fakeParameters) serve(pools *fakePools) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if service, _, _ := strings.Cut(r.Header.Get("X-Amz-Target"), "."); service == "AmazonSSM" {
+			f.ServeHTTP(w, r)
+			return
+		}
+		pools.ServeHTTP(w, r)
+	}))
 }
 
 func (f *fakeParameters) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +110,10 @@ func (f *fakeParameters) call(action string, in jsonMap) (jsonMap, string) {
 		}
 		return out, ""
 	case "PutParameter":
+		f.changes = append(f.changes, action+" "+name)
+		if over, _ := in["Overwrite"].(bool); there && !over {
+			return nil, "ParameterAlreadyExists"
+		}
 		if !there {
 			f.parameters[name] = jsonMap{"Tags": jsonMap{}}
 		}
@@ -128,6 +144,7 @@ func (f *fakeParameters) call(action string, in jsonMap) (jsonMap, string) {
 		tag()
 		return jsonMap{}, ""
 	case "DeleteParameter":
+		f.changes = append(f.changes, action+" "+name)
 		delete(f.parameters, name)
 		return jsonMap{}, ""
 	}
@@ -179,8 +196,35 @@ exec '` + tf + `' "${args[@]}"
 			t.Fatal(err)
 		}
 	}
-	writeFiles(t, filepath.Join(p.work, apply.ManagedDir, "terraform"), map[string]string{"backend_override.tf.json": `{"terraform":{"backend":{"local":{}}}}`})
+	p.keepState(t)
 	return p
+}
+
+// keepState puts the state outside of rdk's directory, which each rdk apply replaces.
+func (p deployedProject) keepState(t *testing.T) {
+	t.Helper()
+	writeFiles(t, filepath.Join(p.work, apply.ManagedDir, "terraform"), map[string]string{
+		"backend_override.tf.json": fmt.Sprintf(`{"terraform":{"backend":{"local":{"workspace_dir":%q}}}}`, filepath.Join(p.temp, "state"))})
+}
+
+// change writes definitions, or removes those with no text, and runs rdk apply again.
+func (p deployedProject) change(t *testing.T, files map[string]string) {
+	t.Helper()
+	for name, text := range files {
+		if text != "" {
+			writeFiles(t, p.work, map[string]string{name: text})
+		} else if err := os.Remove(filepath.Join(p.work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := repofs.New(p.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "test"); err != nil {
+		t.Fatal(err)
+	}
+	p.keepState(t)
 }
 
 // run runs one of the pipeline's scripts, as a job does, and returns all that the job's log has.
@@ -219,13 +263,7 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 	t.Parallel()
 	fake := &fakeParameters{parameters: map[string]jsonMap{}}
 	pools := newFakePools()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if service, _, _ := strings.Cut(r.Header.Get("X-Amz-Target"), "."); service == "AmazonSSM" {
-			fake.ServeHTTP(w, r)
-			return
-		}
-		pools.ServeHTTP(w, r)
-	}))
+	server := fake.serve(pools)
 	defer server.Close()
 	// Terraform prints a long message on several lines.
 	oneLine := func(out string) string { return strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ") }
@@ -275,7 +313,7 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 			"    return_to: [https://app.example/callback]\n    log_out_to: [https://app.example/]\n    scopes: [api]\n",
 		"terraform/raw-email/outputs.tf": module(`""`),
 	})
-	if out, err := core.run(t, "apply.sh"); err == nil || !strings.Contains(oneLine(out), "The address raw-email/url has to be 1 to 512 characters") {
+	if out, err := core.run(t, "apply.sh"); err == nil || !strings.Contains(oneLine(out), "The address raw-email/url has to be 1 to 512 characters. The definition entry-points publishes it") {
 		t.Errorf("an empty address is published: %v\n%s", err, out)
 	}
 	writeFiles(t, core.work, map[string]string{"terraform/raw-email/outputs.tf": module(`"https://mail.example/"`)})
@@ -332,6 +370,67 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 	for _, r := range fake.reads {
 		if !strings.Contains(r, `"Path":"/published/dev/mail-core"`) || !strings.Contains(r, `"Recursive":true`) || !strings.Contains(r, `"WithDecryption":false`) {
 			t.Errorf("the lookup is %s", r)
+		}
+	}
+}
+
+// What a published-addresses is called is nobody's business but the project's (DD-43). So an address
+// moves to another file, or its file gets another name, and nothing changes in AWS. SSM has one
+// parameter of a name, so a delete and a create of it would fail or lose it.
+func TestAnAddressMovesToAnotherDefinition(t *testing.T) {
+	tf, err := exec.LookPath("terraform")
+	if err != nil {
+		if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
+			t.Fatal("terraform is not installed")
+		}
+		t.Skip("terraform is not installed; CI installs it")
+	}
+	t.Parallel()
+	fake := &fakeParameters{parameters: map[string]jsonMap{}}
+	server := fake.serve(newFakePools())
+	defer server.Close()
+	publishes := func(name string, addresses ...string) string {
+		text := "kind: published-addresses\nname: " + name + "\ndescription: Where\naddresses:\n"
+		for _, a := range addresses {
+			text += "  " + a + ": { target: mail, values: { url: " + a + " } }\n"
+		}
+		return text
+	}
+	const url = "https://mail.example/"
+	p := newDeployedProject(t, tf, server.URL, "mail-core", map[string]string{
+		"rdk/mail.yaml":             "kind: terraform\nname: mail\ndescription: Emails\noutputs:\n  one: { description: d }\n  two: { description: d }\n  three: { description: d }\n",
+		"rdk/first.yaml":            publishes("first", "one", "two"),
+		"terraform/mail/outputs.tf": "output \"one\" { value = \"" + url + "1\" }\noutput \"two\" { value = \"" + url + "2\" }\noutput \"three\" { value = \"" + url + "3\" }\n",
+	})
+	const at = "/published/dev/mail-core/"
+	for _, s := range []struct {
+		name  string
+		files map[string]string
+		want  []string // the changes in Parameter Store
+		has   []string
+	}{
+		{"new", nil, []string{"PutParameter " + at + "one/url", "PutParameter " + at + "two/url"}, []string{at + "one/url", at + "two/url"}},
+		{"one moves to another file", map[string]string{"rdk/first.yaml": publishes("first", "one"), "rdk/second.yaml": publishes("second", "two")}, nil, []string{at + "one/url", at + "two/url"}},
+		{"a file gets another name", map[string]string{"rdk/second.yaml": "", "rdk/third.yaml": publishes("third", "two")}, nil, []string{at + "one/url", at + "two/url"}},
+		{"all in one, and one more", map[string]string{"rdk/first.yaml": "", "rdk/third.yaml": publishes("third", "one", "two", "three")}, []string{"PutParameter " + at + "three/url"}, []string{at + "one/url", at + "three/url", at + "two/url"}},
+		{"the last one goes", map[string]string{"rdk/third.yaml": ""}, []string{"DeleteParameter " + at + "one/url", "DeleteParameter " + at + "three/url", "DeleteParameter " + at + "two/url"}, nil},
+	} {
+		if s.files != nil {
+			p.change(t, s.files)
+		}
+		out, err := p.run(t, "apply.sh")
+		if err != nil {
+			t.Errorf("%s: %v\n%s", s.name, err, out)
+		}
+		fake.mu.Lock()
+		slices.Sort(fake.changes)
+		if has := slices.Sorted(maps.Keys(fake.parameters)); !slices.Equal(fake.changes, s.want) || !slices.Equal(has, s.has) {
+			t.Errorf("%s: the changes are %q, want %q; there is %q, want %q", s.name, fake.changes, s.want, has, s.has)
+		}
+		fake.changes = nil
+		fake.mu.Unlock()
+		if out, err := p.again(t, "plan", "-detailed-exitcode"); err != nil {
+			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
 	}
 }

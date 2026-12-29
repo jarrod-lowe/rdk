@@ -239,6 +239,7 @@ terraform_error() {
   said=$(redact "$title${detail:+: $detail}")
   text="Terraform: $said"
   definition=$(definition_of "$address")
+  [ -n "$definition" ] || definition=$(publisher_of "$address")
   [ -z "$address" ] || text="$text ($address${definition:+, of the definition \"$definition\"})"
   if [ "${#text}" -gt 1000 ]; then
     text="${text:0:1000}..."
@@ -270,6 +271,15 @@ terraform_error() {
 definition_of() {
   if [[ $1 =~ ^module\.([a-z][a-z0-9-]*)\. ]]; then
     printf '%s' "${BASH_REMATCH[1]}"
+  fi
+}
+
+# publisher_of <address> prints the name of the definition that publishes the address, if it is
+# one. They are all in one module, so that they can move between definitions. It prints nothing
+# if no definition does any more.
+publisher_of() {
+  if [[ $1 =~ ^module\.rdk_published_addresses\..*\[\"([a-z0-9/-]+)\"\]$ ]]; then
+    jq -r --arg p "${BASH_REMATCH[1]}" '.module.rdk_published_addresses.parameters[$p].definition // empty' "$repo_root/rdk-managed/terraform/main.tf.json" 2>/dev/null || true
   fi
 }
 
