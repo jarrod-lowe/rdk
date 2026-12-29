@@ -239,6 +239,31 @@ func TestACallerGetsOnlyTheirOwnIDs(t *testing.T) {
 	}
 }
 
+// The handler has the same input, whose claims it can change. The caller is who they were before.
+func TestTheHandlerCannotChangeTheCaller(t *testing.T) {
+	f := newFakeSTS(t)
+	table := newFakeTable(t, row("LOGIN#i#ann", "ACCT#1"), row("LOGIN#i#bob", "ACCT#2"))
+	limit := oneAccount()
+	limit.Policy = strings.Replace(accountPolicy, "A#${account}#*", "A#${account}#NOTES#${user}", 1)
+	limit.Values = append(limit.Values, JWTClaim("user", "sub"))
+	a := newAccounts(t, table, f, limit)
+	in := login("i", "ann")
+	_, caller, err := a.read(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.RequestContext.Authorizer.JWT.Claims["sub"] = "bob"
+	if _, err := caller.Config(context.Background(), "1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.policies[0], `"A#1#NOTES#ann"`) {
+		t.Errorf("the policy is for another caller: %s", f.policies[0])
+	}
+	if _, err := caller.Config(context.Background(), "2"); !errors.Is(err, ErrRefused) {
+		t.Errorf("the id of another caller gives %v", err)
+	}
+}
+
 // Credentials can be there from an earlier call. The rows of this one still decide.
 func TestAnIDThatIsNoLongerThereIsRefused(t *testing.T) {
 	f := newFakeSTS(t)

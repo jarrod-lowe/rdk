@@ -273,12 +273,12 @@ func (rowID) check(reflect.Type) error { return nil }
 
 func (rowID) read(context.Context, any) (string, error) { return "", refused("no id is chosen") }
 
-// chosen is an id that a caller has.
-type chosen string
+// known is a value that was read already.
+type known string
 
-func (chosen) check(reflect.Type) error { return nil }
+func (known) check(reflect.Type) error { return nil }
 
-func (c chosen) read(context.Context, any) (string, error) { return string(c), nil }
+func (k known) read(context.Context, any) (string, error) { return string(k), nil }
 
 // RowLimiter makes the credentials of each caller, for one limit and one of the caller's ids.
 type RowLimiter[In any] struct {
@@ -323,16 +323,34 @@ type RowCaller struct {
 // The ids have to be those of the same invocation.
 func (l *RowLimiter[In]) Read(ctx context.Context, in In, ids *IDs) (*RowCaller, error) {
 	fail := func(err error) error { return fmt.Errorf("limit %q: %w", l.limiter.name, err) }
-	// Any id will do to find out whether the others are good.
-	if _, _, err := l.with("x").read(ctx, in); err != nil {
-		return nil, fail(err)
+	// The other values are kept as they are now: the handler has the same input, and can change
+	// what a pointer or a map in it holds.
+	caller := *l.limiter
+	caller.values = slices.Clone(caller.values)
+	for i, v := range caller.values {
+		if i == l.id {
+			continue
+		}
+		text, err := v.source.read(ctx, in)
+		if err == nil {
+			err = caller.policy.check(i, text)
+		}
+		if err != nil {
+			return nil, fail(fmt.Errorf("value %q: %w", v.name, err))
+		}
+		caller.values[i].source = known(text)
 	}
 	own := ids.List()
 	return &RowCaller{func(ctx context.Context, id string) (aws.Config, error) {
 		if !slices.Contains(own, id) {
 			return aws.Config{}, fail(refused("the id is in none of the caller's rows"))
 		}
-		key, policy, err := l.with(id).read(ctx, in)
+		// A copy, as the handler can ask for several ids at once. All share the cache, whose keys
+		// have the id.
+		one := caller
+		one.values = slices.Clone(caller.values)
+		one.values[l.id].source = known(id)
+		key, policy, err := one.read(ctx, nil)
 		if err != nil {
 			return aws.Config{}, fail(err)
 		}
@@ -342,14 +360,6 @@ func (l *RowLimiter[In]) Read(ctx context.Context, in In, ids *IDs) (*RowCaller,
 		}
 		return cfg, nil
 	}}, nil
-}
-
-// with is the limiter for one id. It shares the cache, whose keys have the id.
-func (l *RowLimiter[In]) with(id string) *limiter {
-	one := *l.limiter
-	one.values = slices.Clone(one.values)
-	one.values[l.id].source = chosen(id)
-	return &one
 }
 
 // Config is Caller.Config for one of the caller's ids. The error is ErrRefused if the id is
