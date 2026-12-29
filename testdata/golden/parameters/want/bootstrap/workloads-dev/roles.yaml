@@ -445,8 +445,8 @@ Resources:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
-              # tags (measured). Its stage has no tags, and should be the same: a live test
-              # has to show it. But AWS judges a stage that is made with tags by its own
+              # tags (measured), and its stage too, as that has no tags (measured).
+              # But AWS judges a stage that is made with tags by its own
               # (measured), so this role could put one on another project's API. "Null" refuses a
               # request with rdk's tags. A definition can still ask for such stages, with a
               # reason that an administrator approves (internal/perm/stages.go), which is
@@ -899,13 +899,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "6f94d30416b5387652642b2beb1659432b53c325cffc38d83eef63b1c33305de"
+    Value: "dde9a89aef548435b04d0224c79b5f348925edf142a6a41e83b8d91fb58e848f"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: ea7da921496ae4476ee2359a173e3e763b1a4a0808ecae854794e666c6ff2626
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "f2a8d87b3258e1490427fc21811a20ad284e248d1940070b885fb783c84412c8"
+    Value: "124d358aaff422e58758f9b21c1c593664512582a94f7bc5def8cfec7687c4cf"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

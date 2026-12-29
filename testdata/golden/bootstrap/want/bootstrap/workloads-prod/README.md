@@ -373,8 +373,9 @@ One roles stack for each environment:
     cannot add, change or log in a user;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
-  - read the account's settings for where AWS sends logs, which AWS asks for when a
-    stage gets a log. It cannot change them;
+  - make, change, delete and read the account's settings for where AWS sends logs, only
+    when API Gateway asks with this role's credentials. It does that when a stage that has
+    a log is made, changed or deleted, and the role may do that only to its own APIs;
   - create IAM roles, only with those tags, with a name like a function's, in
     the environment's IAM path and with its permissions boundary:
     - `prod`: path `/rdk/acme/prod/`, boundary `acme-prod-rdk-boundary`;

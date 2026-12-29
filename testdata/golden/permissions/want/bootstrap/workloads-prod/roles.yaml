@@ -453,8 +453,8 @@ Resources:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
-              # tags (measured). Its stage has no tags, and should be the same: a live test
-              # has to show it. But AWS judges a stage that is made with tags by its own
+              # tags (measured), and its stage too, as that has no tags (measured).
+              # But AWS judges a stage that is made with tags by its own
               # (measured), so this role could put one on another project's API. "Null" refuses a
               # request with rdk's tags. A definition can still ask for such stages, with a
               # reason that an administrator approves (internal/perm/stages.go), which is
@@ -951,13 +951,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "12a0dd2724520feec3df4f99077cdf7131de84a3fb9a1a079e768a7d668f0d4b"
+    Value: "1404ab05deab3a87ea950f2d2f0dc85affece2f926a151af360992496c996da0"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "f2a8d87b3258e1490427fc21811a20ad284e248d1940070b885fb783c84412c8"
+    Value: "124d358aaff422e58758f9b21c1c593664512582a94f7bc5def8cfec7687c4cf"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

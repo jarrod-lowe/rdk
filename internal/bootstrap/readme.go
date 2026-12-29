@@ -313,8 +313,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    cannot add, change or log in a user;\n")
 	w("  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges\n")
 	w("    each change by what this role may do itself, so this adds nothing to this list;\n")
-	w("  - read the account's settings for where AWS sends logs, which AWS asks for when a\n")
-	w("    stage gets a log. It cannot change them;\n")
+	w("  - make, change, delete and read the account's settings for where AWS sends logs, only\n")
+	w("    when API Gateway asks with this role's credentials. It does that when a stage that has\n")
+	w("    a log is made, changed or deleted, and the role may do that only to its own APIs;\n")
 	w("  - create IAM roles, only with those tags, with a name like a function's, in\n")
 	w("    the environment's IAM path and with its permissions boundary:\n")
 	for _, e := range acct.envs {

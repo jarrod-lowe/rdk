@@ -2213,8 +2213,8 @@ call goes to the function that the document names, and none can be open to every
 - **A connection names calls** (`calls: [getThread]`). Its policy allows those routes. As `*` in an ARN also matches a `/`, it denies
   each other call that they reach. rdk finds these by a search through every request that there can be, and not by comparing texts. Where a
   denial would block a named call too, `rdk apply` stops: IAM cannot say it.
-- **`*%2F*` is denied to a connected function** that has a call with a variable. It is not documented whether IAM sees the path as it
-  was sent or decoded, so an escaped slash could be a way round a denial.
+- **`*%2F*` is denied to a connected function** that has a call with a variable. AWS decodes the path before it picks
+  the route, and in the live test IAM did too: no way to write a path got round a denial. As AWS documents neither, the denial stays.
 - **A path in the document has no `*` as text**, as IAM would take it for a wildcard.
 - **A function belongs to one API**, and has a timeout of 30 seconds or less, as AWS stops waiting then.
 - **What a function takes and returns is the API's to say.** Its definition has no `input` or `output`, and one beside an API is an
@@ -2245,17 +2245,19 @@ Lambda's limit on a function's policy.
 
 **Residual risk / still open.**
 
-- **None of it has run in AWS.** The spec lists what a live test has to show.
+- **While a call moves to another function**, requests for it can get a 404 or a 500 for a second or two (seen in the live test).
 - **The log needs permissions for the whole account** (measured): to make, change, delete, read and list "log deliveries". AWS has no ARN or
   tag to hold them to. So the apply role has them only when API Gateway asks with its credentials (`aws:CalledVia`), for a stage that the
-  role may change. What is left: AWS's own policy on a log group that takes an API's log lets every API of the account write there. So
-  merged Terraform could send one API's log, with lines of its choosing, into another project's. It stops nothing: the other's own
-  lines went on arriving, also after the first stage was changed back or deleted.
+  role may change.
+- **The log's own policy rests on something that AWS does not document.** AWS lets every API of the account write to a log group that takes
+  one API's log, and in the live test one project's API wrote lines of its choosing in another's. So the module adds a denial for all
+  streams but its own API's, which AWS names `<api-id>_...` (measured). If AWS named them otherwise, the log would get no new lines.
+  Nothing would open, and no deployment would fail: a user would notice that the log is quiet while the API answers.
 - **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
   when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
   calls another project's API, or `prod`'s from `dev` in one account.
 - **A module of the user's may make an open API** without asking in `permissions`, as it can a function's URL. Review guards that.
-- **Whether the throttle counts the whole API or each call** is not clear from AWS's documentation.
+- **The throttle counts the whole API** (measured), so one busy caller can use it up for all.
 - **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
   address.
 - Login tokens, domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
