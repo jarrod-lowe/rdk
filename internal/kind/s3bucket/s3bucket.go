@@ -72,11 +72,11 @@ func (Kind) Schema() schema.Kind {
 				Example:     "archive"},
 			{Name: foldersField, Type: schema.MapType,
 				Description: "Folders whose files are removed sooner than the rest of the bucket's. Each is the start of the files' names, without the last slash: mail is for mail/ and not for mailbox/.",
-				Example:     "{ purges: { retention: ninety-days } }",
+				Example:     "{ purges: { retention_policy: ninety-days } }",
 				KeyPattern:  folderPattern, KeyPatternHint: folderHint,
 				Item: &schema.Field{Type: schema.ObjectType,
 					Description: "What is different in one folder.",
-					Example:     "{ retention: ninety-days }",
+					Example:     "{ retention_policy: ninety-days }",
 					Fields: []schema.Field{
 						{Name: retentionField, Type: schema.IdentifierType, Required: true, Entry: retention,
 							Description: "How long the folder's files are kept, by a name that a policy of yours defines. What that leaves out is as in the rest of the bucket.",

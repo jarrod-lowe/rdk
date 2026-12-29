@@ -3,4 +3,4 @@ name: labeller
 description: Labels images
 input: { type: LabelRequest }
 output: { type: LabelResult }
-size: small
+size_policy: small

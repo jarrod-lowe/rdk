@@ -85,7 +85,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "output", Type: schema.TypeRefType, Required: true, Choices: choices,
 				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once.",
 				Example:     "{ aws: APIGatewayV2HTTPResponse }"},
-			{Name: "size", Type: schema.IdentifierType,
+			{Name: "size_policy", Type: schema.IdentifierType,
 				Description: "How much memory the function gets, by a name that a policy of yours defines. The policy can give each type of environment its own number, where memory_mb is the same everywhere. A function has one or the other.",
 				Example:     "large"},
 			{Name: "memory_mb", Type: schema.IntType, Min: intp(128), Max: intp(10240), Sized: true, RdkDefault: defaultMemoryMB,

@@ -35,9 +35,9 @@ const previousRdk = "v0.4.10"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"defaults":  "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
-	"retention": "a bucket's `retention`, `storage`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
-	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
+	"defaults":  "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
+	"retention": "a bucket's `retention_policy`, `storage_policy`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
+	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"variables": "a function's `variables` are new",
 }
 

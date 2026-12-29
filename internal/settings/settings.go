@@ -27,19 +27,21 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// SizeField is the field with which a definition asks for a size.
-const SizeField = "size"
+// size is what an entry in the sizes is called. A definition asks for one with sizeField.
+const size = "size"
+
+var sizeField = schema.PolicyField(size)
 
 // sizesBlock is where a policy has the sizes. Other entries are in a block with the name
-// of the field that asks for them.
+// of the field that asks for them, without its ending (schema.Field.EntryBlock).
 const sizesBlock = "sizes"
 
 // Source is where a value was written. It is empty for rdk's own default.
 type Source struct {
 	File string // the policy's, or the definition's own
 	Key  string // the type of environment, or policy.Default; empty for a definition's own value
-	// Field and Entry are how a definition asks for the entry with the value: size and
-	// large. They are empty for a value that is not in an entry.
+	// Field and Entry are the policy's own names for the entry with the value: size and
+	// large, which a definition asks for with `size_policy: large`. They are empty for a value that is not in an entry.
 	Field, Entry string
 	// Chosen is the policy with the default that names the entry. It is empty if the
 	// definition does.
@@ -125,8 +127,8 @@ var Types = []string{naming.TypeDev, naming.TypeStage, naming.TypeProd}
 type item struct {
 	path  []string
 	field schema.Field
-	// entry is the field that names an entry with the setting, and folder the key that the
-	// field is under, if it is in a map. Both are empty for a setting that is a field.
+	// entry is the block of a policy that has the setting in its entries, and folder the key that the
+	// field that names the entry is under, if it is in a map. Both are empty for a setting that is a field.
 	entry, folder string
 }
 
@@ -144,7 +146,7 @@ func itemsOf(d parse.Definition) []item {
 			out = append(out, item{path: []string{f.Name}, field: f})
 		}
 		for _, s := range f.Entry {
-			out = append(out, item{path: []string{f.Name, s.Name}, field: s, entry: f.Name})
+			out = append(out, item{path: []string{f.EntryBlock(), s.Name}, field: s, entry: f.EntryBlock()})
 		}
 		if f.Item == nil {
 			continue
@@ -153,7 +155,7 @@ func itemsOf(d parse.Definition) []item {
 		for _, folder := range slices.Sorted(maps.Keys(byFolder)) {
 			for _, e := range f.Item.Fields {
 				for _, s := range e.Entry {
-					out = append(out, item{path: []string{f.Name, folder, s.Name}, field: s, entry: e.Name, folder: folder})
+					out = append(out, item{path: []string{f.Name, folder, s.Name}, field: s, entry: e.EntryBlock(), folder: folder})
 				}
 			}
 		}
@@ -164,7 +166,7 @@ func itemsOf(d parse.Definition) []item {
 // asks is an entry that a definition asks for: the value of a field that names one.
 type asks struct {
 	path  []string // of the field in the definition
-	entry string   // the field's own name
+	entry string   // the block of the policy that has it
 	name  string
 }
 
@@ -175,9 +177,9 @@ func asked(d parse.Definition) []asks {
 		if i.entry == "" {
 			continue
 		}
-		path := append(slices.Clone(i.path[:len(i.path)-1]), i.entry)
+		path := append(slices.Clone(i.path[:len(i.path)-1]), schema.PolicyField(i.entry))
 		if i.folder == "" {
-			path = []string{i.entry}
+			path = []string{schema.PolicyField(i.entry)}
 		}
 		a := asks{path: path, entry: i.entry, name: namedIn(d, i.path[0], i.folder, i.entry)}
 		if a.name != "" && !slices.ContainsFunc(out, func(b asks) bool { return slices.Equal(a.path, b.path) }) {
@@ -187,14 +189,14 @@ func asked(d parse.Definition) []asks {
 	return out
 }
 
-// namedIn is the entry that d names in a field, or in the same field under a folder.
+// namedIn is the entry of a block that d names, or that it names under a folder in field.
 func namedIn(d parse.Definition, field, folder, entry string) string {
 	attrs := d.Attrs
 	if folder != "" {
 		byFolder, _ := attrs[field].(map[string]any)
 		attrs, _ = byFolder[folder].(map[string]any)
 	}
-	name, _ := attrs[entry].(string)
+	name, _ := attrs[schema.PolicyField(entry)].(string)
 	return name
 }
 
@@ -216,8 +218,8 @@ type entry struct {
 	settings map[string]byType
 }
 
-// rules are what all policies say, by the kind of policy: the entries by the field that
-// asks for them and by name, and the defaults by setting.
+// rules are what all policies say, by the kind of policy: the entries by their
+// block and by name, and the defaults by setting.
 type rules struct {
 	entries  map[string]map[string]map[string]entry
 	defaults map[string]map[string]byType
@@ -277,8 +279,8 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 	if f.OwnDefault != nil {
 		return append(out, Value{Value: f.OwnDefault})
 	}
-	if name, asked := d.Attrs[SizeField].(string); asked && f.Sized {
-		v, _ := r.fromEntry(d.Kind, SizeField, name, f, typ, "")
+	if name, asked := d.Attrs[sizeField].(string); asked && f.Sized {
+		v, _ := r.fromEntry(d.Kind, size, name, f, typ, "")
 		if v.Value == nil {
 			return []Value{v}
 		}
@@ -402,16 +404,16 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 // say itself what one gives.
 func (r rules) checkAsked(d parse.Definition) []diag.Diagnostic {
 	var ds []diag.Diagnostic
-	if name, ok := d.Attrs[SizeField].(string); ok && len(sizedSettings(d.Kind)) > 0 {
-		if _, known := r.entry(d.Kind, SizeField, name); !known {
-			ds = append(ds, r.unknown(d, asks{path: []string{SizeField}, entry: SizeField, name: name}))
+	if name, ok := d.Attrs[sizeField].(string); ok && len(sizedSettings(d.Kind)) > 0 {
+		if _, known := r.entry(d.Kind, size, name); !known {
+			ds = append(ds, r.unknown(d, asks{path: []string{sizeField}, entry: size, name: name}))
 		}
 		for _, setting := range sizedSettings(d.Kind) {
 			if _, own := d.Attrs[setting]; own {
 				ds = append(ds, diag.Diagnostic{
 					Code: diag.CodeSizeWithSetting, File: d.File, Field: setting,
-					Summary: fmt.Sprintf("both %q and %q are given", SizeField, setting),
-					Hint:    fmt.Sprintf("keep %q, or keep %q, which is then the same in every environment", SizeField, setting),
+					Summary: fmt.Sprintf("both %q and %q are given", sizeField, setting),
+					Hint:    fmt.Sprintf("keep %q, or keep %q, which is then the same in every environment", sizeField, setting),
 				})
 			}
 		}
@@ -511,7 +513,7 @@ func (r rules) unknown(d parse.Definition, a asks) diag.Diagnostic {
 // theKnown lists the entries that there are, for a hint.
 func theKnown(kindName, field string, known []string) string {
 	one, all := "choice for "+field, "choices for "+field
-	if field == SizeField {
+	if field == size {
 		one, all = "size for "+kindName, "sizes for "+kindName
 	}
 	if len(known) == 1 {
@@ -523,7 +525,7 @@ func theKnown(kindName, field string, known []string) string {
 // addPolicy is a hint with a policy to copy, which has one entry.
 func addPolicy(policyKind, field, name string) string {
 	file, says, text := "sizes", "What each size means", policy.Example(name)
-	if field != SizeField {
+	if field != size {
 		file, says = field, "What each name for "+field+" means"
 		k, _ := kind.Lookup(policyKind)
 		block, _ := k.Schema().Field(field)
@@ -537,7 +539,7 @@ func addPolicy(policyKind, field, name string) string {
 type codes struct{ unknown, incomplete, duplicate string }
 
 func codesOf(field string) codes {
-	if field == SizeField {
+	if field == size {
 		return codes{diag.CodeSizeUnknown, diag.CodeSizeIncomplete, diag.CodeSizeDuplicate}
 	}
 	return codes{diag.CodePolicyEntryUnknown, diag.CodePolicyEntryIncomplete, diag.CodePolicyEntryDuplicate}
@@ -559,7 +561,7 @@ func whichHave(envs []string) string {
 	return "the environments " + And(envs) + " have"
 }
 
-// readEntries collects the entries of every policy, by its kind, the field that asks for
+// readEntries collects the entries of every policy, by its kind, the block that has
 // them and their names, and checks each, whether or not a definition asks for it.
 func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]map[string]entry, []diag.Diagnostic) {
 	out := map[string]map[string]map[string]entry{}
@@ -578,7 +580,7 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 			}
 			field := block.Name
 			if field == sizesBlock {
-				field = SizeField
+				field = size
 			}
 			if out[d.Kind][field] == nil {
 				out[d.Kind][field] = map[string]entry{}

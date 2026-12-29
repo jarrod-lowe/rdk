@@ -44,10 +44,10 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 		plan map[string]string
 	}{
 		{"a number", "memory_mb: 384\n", "", "", map[string]float64{"dev": 384, "prod": 384}, nil},
-		{"a size, the same everywhere", "size: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil},
-		{"a size by type", "size: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil},
-		{"a default that is rdk's own", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil},
-		{"a default by type", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
+		{"a size, the same everywhere", "size_policy: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil},
+		{"a size by type", "size_policy: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil},
+		{"a default that is rdk's own", "size_policy: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil},
+		{"a default by type", "size_policy: large\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
 			map[string]string{"dev": "retention_in_days = 30 -> 7", "prod": "retention_in_days = 30 -> 365"}},
 	}
 	for _, env := range []string{"dev", "prod"} {
