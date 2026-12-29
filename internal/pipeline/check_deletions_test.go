@@ -224,6 +224,8 @@ func TestCheckDeletionsKeepsALoginAddress(t *testing.T) {
 				mustNotContain(t, "message", out, c.not)
 				if c.refused != refusedDeletion {
 					mustContain(t, "message", out, refusedAddress, "The plan for dev", domainAddress, "demo-dev-people", "passkey", "change the name back", "deletion_protection: false", "a deployment of its own")
+					// A renamed environment starts with an empty state, so this is never the reason.
+					mustNotContain(t, "message", out, "environment")
 				}
 			})
 		}

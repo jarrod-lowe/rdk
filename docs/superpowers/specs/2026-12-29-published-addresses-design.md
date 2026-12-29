@@ -149,9 +149,9 @@ At the longest names, in characters:
 | | Before | With this | Limit |
 | --- | --- | --- | --- |
 | The shared policy | 4,741 | 4,721 | 6,144 |
-| Apply role, inline | 7,836 | 8,722 | 10,240, and a test stops at 8,800 |
+| Apply role, inline | 7,920 | 8,806 | 10,240, and a test stops at 8,900 |
 | Plan role, inline | 470 | 1,143 | 10,240 |
-| `roles.yaml`, in bytes, without its comments | 26,653 (42,662 with them) | 29,298 | 51,200, and a test stops at 30,000 |
+| `roles.yaml`, in bytes, without its comments | 26,769 (43,288 with them) | 29,414 | 51,200, and a test stops at 30,000 |
 
 **For R16:** a reader then has the exact ARN of an API at deployment, and a role of `test` cannot read one of `prod`. R16 must still check
 the ARN, as a repository without rdk writes its own.

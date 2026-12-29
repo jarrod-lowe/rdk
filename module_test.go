@@ -616,6 +616,31 @@ var httpAPITests = map[string]string{
     condition     = aws_apigatewayv2_stage.this.access_log_settings[0].destination_arn == "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" && aws_cloudwatch_log_group.this.retention_in_days == 30
     error_message = "the log is not kept in the module's group for 30 days"
   }
+  # AWS writes the first statement itself if it is not there. The denial is what keeps other
+  # APIs out.
+  assert {
+    condition = aws_cloudwatch_log_resource_policy.this.resource_arn == "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" && jsondecode(aws_cloudwatch_log_resource_policy.this.policy_document).Statement == [
+      {
+        Sid       = "AWSLogDeliveryWrite1"
+        Effect    = "Allow"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource  = "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core:log-stream:*"
+        Condition = { StringEquals = { "aws:SourceAccount" = "123456789012" }, ArnLike = { "aws:SourceArn" = "arn:aws:logs:ap-southeast-2:123456789012:*" } }
+      },
+      {
+        Sid       = "OnlyThisApi"
+        Effect    = "Deny"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        NotResource = [
+          "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core:log-stream:abcdefghij_*",
+          "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core:log-stream:log_stream_created_by_aws_to_validate_log_delivery_subscriptions",
+        ]
+      },
+    ]
+    error_message = "the log group takes the lines of another API, or not this one's"
+  }
   # Whatever is added to the log has to be added here, after a look at what a caller can put
   # in it.
   assert {

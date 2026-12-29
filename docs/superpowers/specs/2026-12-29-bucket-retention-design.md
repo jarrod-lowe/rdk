@@ -1,6 +1,6 @@
 # What a bucket keeps, and narrower access to it
 
-**Status:** approved and built on 29 December 2026 (DD-36). The live tests below have not been run yet. It builds on policies
+**Status:** approved and built on 29 December 2026 (DD-36). The live tests below passed the same day. It builds on policies
 (`2026-12-27-policies-design.md`) and on connections (`2026-12-21-connections-offers-design.md`).
 
 Every bucket keeps old versions for 30 days, moves larger files to cheaper storage, and refuses plain HTTP. Policies change

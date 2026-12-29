@@ -98,7 +98,7 @@ rdk can't make an app do this. It can make sure that every app is able to, so `l
 
 ## Keeping the pool
 
-Deletion protection is on everywhere, but it covers the pool alone. If a definition were removed, Terraform would first delete the apps and the login address, and only then be refused. Nobody could log in, although the pool was still there. **So the pipeline stops a plan that deletes a protected pool or its login address, before anything changes.** A new name for the pool or the environment counts, as it replaces the address.
+Deletion protection is on everywhere, but it covers the pool alone. If a definition were removed, Terraform would first delete the apps and the login address, and only then be refused. Nobody could log in, although the pool was still there. **So the pipeline stops a plan that deletes a protected pool or its login address, before anything changes.** A new name for the pool counts, as it replaces the address. A new name for an environment does not: the new environment starts empty, with a new pool, and the old one stays, managed by nothing.
 
 Cognito now has a backup too. Since 18 November 2026, [users, passwords, MFA settings and passkeys can be restored](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-whats-new.html) to any point in the last day, at no charge. SECURITY.md says that there is none, and can be corrected. It doesn't help if the pool itself is deleted.
 

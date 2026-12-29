@@ -2213,8 +2213,8 @@ call goes to the function that the document names, and none can be open to every
 - **A connection names calls** (`calls: [getThread]`). Its policy allows those routes. As `*` in an ARN also matches a `/`, it denies
   each other call that they reach. rdk finds these by a search through every request that there can be, and not by comparing texts. Where a
   denial would block a named call too, `rdk apply` stops: IAM cannot say it.
-- **`*%2F*` is denied to a connected function** that has a call with a variable. It is not documented whether IAM sees the path as it
-  was sent or decoded, so an escaped slash could be a way round a denial.
+- **`*%2F*` is denied to a connected function** that has a call with a variable. AWS decodes the path before it picks
+  the route, and in the live test IAM did too: no way to write a path got round a denial. As AWS documents neither, the denial stays.
 - **A path in the document has no `*` as text**, as IAM would take it for a wildcard.
 - **A function belongs to one API**, and has a timeout of 30 seconds or less, as AWS stops waiting then.
 - **What a function takes and returns is the API's to say.** Its definition has no `input` or `output`, and one beside an API is an
@@ -2235,27 +2235,33 @@ call goes to the function that the document names, and none can be open to every
   condition and not a denial, so that a definition can still ask to open stages.
 - **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
   their settings. `RolesVersion` is 8.
+- **The deploy role can make or change a route only with `AWS_IAM`** (the user's, after the live test: nobody is to be insecure by
+  accident). It is a condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
+  of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
+  an open route in `permissions`, which an administrator approves. `rdk explain` and the README say how.
 - **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
   what is wrong.
 
 **Not chosen.** Importing the document into API Gateway, which would hand the document's own `x-amazon-*` words to AWS, an open route
-among them. A denial of open routes in the deploy roles, by `apigateway:Request/RouteAuthorizationType`: a module of the user's may
-have a reason for one, and rdk's own have two checks already. One permission for each route on a function, which would reach
-Lambda's limit on a function's policy.
+among them. One permission for each route on a function, which would reach Lambda's limit on a function's policy.
 
 **Residual risk / still open.**
 
-- **None of it has run in AWS.** The spec lists what a live test has to show.
+- **While a call moves to another function**, requests for it can get a 404 or a 500 for a second or two (seen in the live test).
 - **The log needs permissions for the whole account** (measured): to make, change, delete, read and list "log deliveries". AWS has no ARN or
   tag to hold them to. So the apply role has them only when API Gateway asks with its credentials (`aws:CalledVia`), for a stage that the
-  role may change. What is left: AWS's own policy on a log group that takes an API's log lets every API of the account write there. So
-  merged Terraform could send one API's log, with lines of its choosing, into another project's. It stops nothing: the other's own
-  lines went on arriving, also after the first stage was changed back or deleted.
+  role may change.
+- **The log's own policy rests on something that AWS does not document.** AWS lets every API of the account write to a log group that takes
+  one API's log, and in the live test one project's API wrote lines of its choosing in another's. So the module adds a denial for all
+  streams but its own API's, which AWS names `<api-id>_...` (measured). If AWS named them otherwise, the log would get no new lines.
+  Nothing would open, and no deployment would fail: a user would notice that the log is quiet while the API answers.
 - **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
   when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
   calls another project's API, or `prod`'s from `dev` in one account.
-- **A module of the user's may make an open API** without asking in `permissions`, as it can a function's URL. Review guards that.
-- **Whether the throttle counts the whole API or each call** is not clear from AWS's documentation.
+- **What the condition does not stop.** AWS lets the role make an API together with an open route ("quick create", measured), which only
+  Terraform of the user's own can ask for. And an approved permission for one open route opens every route of every API of that
+  environment, as AWS cannot hold it to one. Review guards both.
+- **The throttle counts the whole API** (measured), so one busy caller can use it up for all.
 - **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
   address.
 - Login tokens, domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
@@ -2391,9 +2397,12 @@ those settings.
   `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
   have one address in a Region, so the check for equal names goes over accounts.
 - **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
-  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool or
-  the environment keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
+  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool
+  keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
   `rdk apply` (DD-27). The way round is to turn protection off, in a deployment of its own.
+- **A new name for an environment is not stopped.** Its state is kept under its name, so the new environment starts empty, with a
+  new pool. The old one stays, with its people and passkeys, and nothing manages it. The check has nothing to stop, as the plan only creates. It
+  does stop the plan if somebody moves the state to the new name.
 - **That check covers any user pool**, also one of a module of the user's. If the plan does not say whether a pool is protected, it
   counts as protected. A login address whose pool is not in the plan is not judged.
 - **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
@@ -2421,8 +2430,8 @@ until it has the fields.
   pool count while it is made and straight after, and that the list of calls is complete.
 - **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
   through Cloud Control.
-- **`rdk apply` says nothing of a new name for the pool or the environment**, as it does not know the old one. The pull request's plan
-  fails.
+- **`rdk apply` says nothing of a new name for the pool**, as it does not know the old one. The pull request's plan fails. For a new
+  name for an environment, nothing speaks of the pool that is left behind. The new environment only needs a bootstrap of its own, as any does.
 - **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
   one that it sent, and not with AWS. The apps, scopes and address are compared.
 - **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and

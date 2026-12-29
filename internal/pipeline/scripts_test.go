@@ -1055,6 +1055,13 @@ func TestCheckNamesModulesThatAreNotCommitted(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no definition is left, so no module is called", func(t *testing.T) {
+		s := driftSandbox(t, "dev")
+		s.write("rdk-managed/terraform/main.tf.json", `{"terraform": {}}`)
+		if code, out := s.run("check.sh"); code != 0 {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
 	t.Run("a file it cannot read", func(t *testing.T) {
 		s := driftSandbox(t, "dev")
 		s.write("rdk-managed/terraform/main.tf.json", "<<<<<<< HEAD\n")

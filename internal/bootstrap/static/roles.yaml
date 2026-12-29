@@ -471,12 +471,19 @@ Resources:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
-              # tags (measured). Its stage has no tags, and should be the same: a live test
-              # has to show it. But AWS judges a stage that is made with tags by its own
+              # tags (measured), and its stage too, as that has no tags (measured).
+              # But AWS judges a stage that is made with tags by its own
               # (measured), so this role could put one on another project's API. "Null" refuses a
               # request with rdk's tags. A definition can still ask for such stages, with a
               # reason that an administrator approves (internal/perm/stages.go), which is
               # why this is no denial.
+              #
+              # A route is made, or changed, only with AWS's own check of who calls: AWS
+              # refuses NONE, and a request that leaves it out, which would be open
+              # (measured). The key has a list, and is not there in a request about anything
+              # else, which ForAllValues lets through. It does not stop an API that is made
+              # together with an open route ("quick create", measured). A definition can ask
+              # for other routes too, so this is no denial either.
               - Sid: ChangeOwnApis
                 Effect: Allow
                 Action:
@@ -485,6 +492,8 @@ Resources:
                   - apigateway:POST
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
                 Condition:
+                  ForAllValues:StringEquals:
+                    apigateway:Request/RouteAuthorizationType: AWS_IAM
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
