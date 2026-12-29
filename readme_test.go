@@ -37,12 +37,16 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "smoke_test": "smoke"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
 			of := declares.FindStringSubmatch(text) // the file of a call or a queue has only a method
 			if of == nil {
 				of = []string{"", "a method of " + dir}
 			}
-			file = "handlers/" + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go"}[of[1]]
+			top := "handlers/"
+			if dir == "smoke" {
+				top, of = "deploy-tests/", []string{"", "a test"}
+			}
+			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "a test": "core_get_thread_call_test.go"}[of[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -52,8 +56,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 41 {
-		t.Fatalf("found %d files, want 41: the README's examples are not where this test looks", len(files))
+	if len(files) != 43 {
+		t.Fatalf("found %d files, want 43: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)
@@ -81,7 +85,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	mustGo(t, work, nil, "mod", "tidy")
 	mustGo(t, work, nil, "vet", "./...")
 	mustGo(t, work, nil, "run", "./rdk-managed/build")
-	if out := mustGo(t, work, nil, "fmt", "./handlers/..."); out != "" { // it names what it changed
+	if out := mustGo(t, work, nil, "fmt", "./handlers/...", "./deploy-tests/..."); out != "" { // it names what it changed
 		t.Errorf("the README's Go is not formatted: %s", out)
 	}
 }

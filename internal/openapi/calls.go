@@ -291,7 +291,7 @@ var headerName = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 func (r *reader) parameter(n *node) (Parameter, bool) {
 	p := Parameter{
 		Name: n.textOf("name"), In: In(n.textOf("in")), Required: r.flag(n, "required", false),
-		Description: n.textOf("description"), At: place(n),
+		Description: n.textOf("description"), Example: r.example(n), At: place(n),
 	}
 	refuse := func(at *node, summary, hint string) (Parameter, bool) {
 		r.reportOnce(at, RuleUnsupported, summary, hint)

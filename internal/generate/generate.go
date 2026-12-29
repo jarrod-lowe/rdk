@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, deployTests(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -115,7 +115,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given)); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, len(deployTests(defs)) > 0)); err != nil {
 		return nil, err
 	}
 	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
@@ -162,7 +162,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	pipe.Checks, pipe.OpenAPI = codeChecks(defs), openAPIDocuments(defs)
+	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), deployTests(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}
@@ -214,7 +214,10 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	for _, d := range defs {
 		ctx.Limited[d.Name] = len(d.Limits) > 0
 	}
-	callers := Callers(defs)
+	callers, byName := Callers(defs), map[string]parse.Definition{}
+	for _, d := range defs {
+		byName[d.Name] = d
+	}
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -229,6 +232,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, fmt.Errorf("%s: internal error: it has %d limits, and %d are resolved", d.File, len(d.Limits), len(node.Limits))
 		}
 		ctx.Limits, ctx.Callers = node.Limits, nil
+		ctx.Connected = connectedTo(node, byName)
 		if d.Kind == "lambda" {
 			ctx.Callers = callers[d.Name]
 		}
@@ -241,6 +245,15 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 	return set, nil
+}
+
+// connectedTo is the targets of a node's connections, with their definitions' attributes.
+func connectedTo(node connect.Node, byName map[string]parse.Definition) []emit.Connected {
+	var out []emit.Connected
+	for _, l := range node.Out {
+		out = append(out, emit.Connected{Target: l.Target, Kind: l.TargetKind, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
+	}
+	return out
 }
 
 // generateCalls emits, once for each function that others call, the code of the kind that
@@ -312,6 +325,19 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 	}
 	slices.SortFunc(out, func(a, b emit.GoRequire) int { return strings.Compare(a.Path, b.Path) })
 	return slices.Compact(out)
+}
+
+// deployTests is the names of the definitions that the pipeline runs after a deployment, sorted.
+func deployTests(defs []parse.Definition) []string {
+	var out []string
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if _, ok := k.(kind.DeployTester); ok {
+			out = append(out, d.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // requiresGo reports whether d's kind generates Go code that needs modules.

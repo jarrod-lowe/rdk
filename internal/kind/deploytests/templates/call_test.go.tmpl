@@ -1,0 +1,66 @@
+{{- define "request" -}}
+{{.Definition.Package}}.{{.Request}}{
+{{- if and (not .Query) (not .Header)}}
+{{- range $i, $v := .Variables}}{{if $i}}, {{end}}{{.Field}}: {{printf "%q" .Sample}}{{end}}
+{{- else}}
+{{- range .Variables}}
+		{{.Field}}: {{printf "%q" .Sample}},
+{{- end}}
+{{- if .Query}}
+		Query: url.Values{ {{- range $i, $v := .Query}}{{if $i}}, {{end}}{{printf "%q" .Name}}: { {{- printf "%q" .Sample -}} }{{end -}} },
+{{- end}}
+{{- if .Header}}
+		Header: http.Header{ {{- range $i, $v := .Header}}{{if $i}}, {{end}}{{printf "%q" .Name}}: { {{- printf "%q" .Sample -}} }{{end -}} },
+{{- end}}
+	{{end}}}
+{{- end -}}
+// These are the tests of {{.Name}}, a call of the API {{.Target}}. The pipeline runs them against each
+// environment after it has deployed it. To run them yourself:
+//
+//	rdk-managed/pipeline/deploy-tests.sh <environment>
+//
+// rdk created this file once; from now on it is yours, and rdk will not touch it again. Change the
+// tests, and add more. If you delete the file, rdk makes it again: to have no tests here, leave
+// only the package line.
+package {{.Definition.Package}}_test
+
+import (
+{{- if .NeedsHTTP}}
+	"net/http"
+{{- end}}
+{{- if .NeedsURL}}
+	"net/url"
+{{- end}}
+	"testing"
+
+	{{.Definition.Alias}}"{{.Definition.Own}}"
+{{- if not .Reads}}
+	"{{.Definition.Runtime}}"
+{{- end}}
+)
+
+{{if .Reads -}}
+// The request gets past AWS, and the function does not fail. Its answer can be any other, such as
+// the 501 of a call that is not written yet: to check more, use reply.Status and reply.JSON.
+func Test{{.Base}}Answers(t *testing.T) {
+	reply := {{.Definition.Package}}.{{.Func}}(t).{{.Method}}({{template "request" .}})
+	reply.Answered()
+}
+{{- else -}}
+// The request gets past AWS, and the function does not fail. This call can change something, so
+// the test is off until you say what to send.
+func Test{{.Base}}Answers(t *testing.T) {
+	if deploytest.EnvironmentType(t) == deploytest.Prod {
+		t.Skip("this test writes, so it doesn't run in prod")
+	}
+	t.Skip("fill in the request, then delete this line")
+	reply := {{.Definition.Package}}.{{.Func}}(t).{{.Method}}({{template "request" .}})
+	reply.Answered()
+}
+{{- end}}
+
+// AWS refuses a request that is not signed, and the function never gets it.
+func Test{{.Base}}RefusesUnsigned(t *testing.T) {
+	reply := {{.Definition.Package}}.{{.Func}}(t).Unsigned().{{.Method}}({{template "request" .}})
+	reply.Refused()
+}

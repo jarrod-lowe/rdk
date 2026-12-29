@@ -49,6 +49,8 @@ type Schema struct {
 
 	// Default is the value, in JSON, that a value has if it is not there, or "".
 	Default string
+	// Example is the first example of the value, in JSON, or "". Nothing checks that it fits.
+	Example string
 
 	At Place
 }
@@ -180,12 +182,32 @@ func (r *reader) schema(n *node) *Schema {
 	if d := n.get("default"); d != nil {
 		s.Default = d.json()
 	}
+	s.Example = r.example(n)
 	for _, key := range []string{"allOf", "oneOf", "anyOf"} {
 		if n.get(key) != nil {
 			return r.composed(n, key, s)
 		}
 	}
 	return r.simple(n, s)
+}
+
+// example is the first example that a schema or a parameter has, in JSON, or "". The examples
+// of a schema are a list of values, and those of a parameter a mapping, with a value in each.
+func (r *reader) example(n *node) string {
+	if e := n.get("example"); e != nil {
+		return e.json()
+	}
+	all := n.get("examples")
+	if all == nil || len(all.items) == 0 {
+		return ""
+	}
+	first := all.items[0]
+	if all.is(mapNode) {
+		if first = r.resolve(first).get("value"); first == nil {
+			return "" // it is in a file somewhere else
+		}
+	}
+	return first.json()
 }
 
 // schemaRef reads a schema that is a $ref.
@@ -362,6 +384,9 @@ func wrap(inner, outer *Schema, nullable bool) *Schema {
 	}
 	if outer.Default != "" {
 		inner.Default = outer.Default
+	}
+	if outer.Example != "" {
+		inner.Example = outer.Example
 	}
 	return inner
 }

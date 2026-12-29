@@ -105,7 +105,15 @@ type Spec struct {
 	// OpenAPI is the OpenAPI documents of the repository's APIs, for the check of that name,
 	// by their paths from its root.
 	OpenAPI []string
+	// DeployTests is the names of the definitions of tests that run after each deployment,
+	// sorted (DD-45).
+	DeployTests []string
 }
+
+// DeployTestsOutput is the output of the root module that deploy-tests.sh gets what it needs
+// from. No output of a module of the user's has this name: those are <definition>_<output>, a
+// definition's name has no _, and rdk is not a name for one.
+const DeployTestsOutput = "rdk_deploy_tests"
 
 // Permission is one statement that the deployed roles must have, by its id in the
 // roles stack's outputs, and the definitions that ask for it.
@@ -200,6 +208,8 @@ type document struct {
 	// Permissions is left out when there are none, so that nothing changes for a
 	// repository without any.
 	Permissions []Permission `json:"permissions,omitempty"`
+	// DeployTests is left out in the same way.
+	DeployTests []string `json:"deploy_tests,omitempty"`
 }
 
 type environmentJSON struct {
@@ -234,7 +244,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:
