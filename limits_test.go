@@ -131,7 +131,7 @@ func TestAFunctionWithLimitsEndToEnd(t *testing.T) {
 	generateProject(t, work)
 
 	get := []string{"get"}
-	for _, r := range append((lambda.Kind{}).GoRequires(), (lambda.Kind{}).LimitGoRequires()...) {
+	for _, r := range append((lambda.Kind{}).GoRequires(), (lambda.Kind{}).LimitGoRequires(false)...) {
 		get = append(get, r.Path+"@"+r.Version)
 	}
 	mustGo(t, work, nil, get...)
@@ -172,7 +172,7 @@ func TestAFunctionWithLimitsEndToEnd(t *testing.T) {
 	request := func(claims string) string {
 		return `{"version": "2.0", "requestContext": {"accountId": "111122223333", "authorizer": {"jwt": {"claims": ` + claims + `}}}}`
 	}
-	answers, policies := runFunction(t, bin, request(`{"sub": "alice"}`), request(`{}`), request(`{"sub": "al*"}`), request(`{"sub": "bob"}`))
+	answers, policies := runFunction(t, bin, nil, request(`{"sub": "alice"}`), request(`{}`), request(`{"sub": "al*"}`), request(`{"sub": "bob"}`))
 
 	for i, user := range map[int]string{0: "alice", 3: "bob"} {
 		var got struct {
@@ -205,6 +205,142 @@ func TestAFunctionWithLimitsEndToEnd(t *testing.T) {
 	}
 }
 
+// rowsProject has a function whose callers have ids in a table, one with an input of its own, and
+// one with other limits. All of them get the same runtime.
+var rowsProject = map[string]string{
+	"go.mod":          "module example.com/limited\n\ngo 1.26\n",
+	"rdk/config.yaml": "kind: config\nname: demo\n",
+	"rdk/core.yaml":   "kind: dynamodb-table\nname: core\ndescription: d\n",
+	"rdk/files.yaml": `kind: lambda
+name: files
+description: d
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections: { core: [{ rows: ["A#*"] }, { profile: read-only, rows: ["LOGIN#*"] }] }
+limits:
+  one-account:
+    description: One of the caller's accounts
+    values: { account: { from: rows, in: core, partition: "LOGIN#${token.iss}#${token.sub}", sort: "ACCT#${account}" } }
+    allow: { core: [{ rows: ["A#${account}#*"] }] }
+  read-account:
+    description: The same, to read
+    values: { account: { from: rows, in: core, partition: "LOGIN#${token.iss}#${token.sub}", sort: "ACCT#${account}" } }
+    allow: { core: [{ profile: read-only, rows: ["A#${account}#*"] }] }
+`,
+	"rdk/jobs.yaml": `kind: lambda
+name: jobs
+description: d
+input: { type: Job }
+output: { type: Done }
+connections: { core: [{}] }
+limits:
+  one-part:
+    description: One part of the job
+    values: { part: { from: rows, in: core, partition: "JOB#${input.jobId}", sort: "PART#${part}" } }
+    allow: { core: [{ rows: ["P#${part}"] }] }
+`,
+	"rdk/plain.yaml": `kind: lambda
+name: plain
+description: d
+input: { type: Job }
+output: { type: Done }
+connections: { core: [{}] }
+limits:
+  own:
+    description: The job's own row
+    values: { id: { from: input.jobId } }
+    allow: { core: [{ rows: ["JOB#${id}"] }] }
+`,
+	"handlers/files/handler.go": `package files
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/aws/aws-lambda-go/events"
+
+	"example.com/limited/rdk-managed/lambda/files/limits"
+)
+
+type Handler struct{}
+
+func New(context.Context) (*Handler, error) { return &Handler{}, nil }
+
+func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest, caller limits.Limits) (events.APIGatewayV2HTTPResponse, error) {
+	out := map[string]any{"accounts": caller.Accounts()}
+	cfg, err := caller.OneAccount(ctx, in.RawPath)
+	switch {
+	case errors.Is(err, limits.ErrRefused):
+		out["refused"] = true
+	case err != nil:
+		return events.APIGatewayV2HTTPResponse{}, err
+	default:
+		c, err := cfg.Credentials.Retrieve(ctx)
+		if err != nil {
+			return events.APIGatewayV2HTTPResponse{}, err
+		}
+		out["key"] = c.AccessKeyID
+	}
+	body, err := json.Marshal(out)
+	return events.APIGatewayV2HTTPResponse{StatusCode: 200, Body: string(body)}, err
+}
+`,
+}
+
+// The same for ids that are in a table.
+func TestAFunctionWithIDsFromRowsEndToEnd(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("the launcher is for Linux")
+	}
+	work := t.TempDir()
+	writeFiles(t, work, rowsProject)
+	generateProject(t, work)
+	get := []string{"get"}
+	for _, r := range append((lambda.Kind{}).GoRequires(), (lambda.Kind{}).LimitGoRequires(true)...) {
+		get = append(get, r.Path+"@"+r.Version)
+	}
+	mustGo(t, work, nil, get...)
+	mustGo(t, work, nil, "mod", "tidy")
+	mustGo(t, work, nil, "vet", "./...") // with the other handlers as rdk seeds them
+	if out, err := goTool(t, work, nil, "test", "./..."); err == nil || !strings.Contains(out, `the value "input.jobId" of the partition key`) {
+		t.Fatalf("the project's tests do not find that the input lacks a field: %v:\n%s", err, out)
+	}
+	for _, name := range []string{"jobs", "plain"} {
+		writeFiles(t, work, map[string]string{"handlers/" + name + "/job_type.go": "package " + name + "\n\ntype Job struct {\n\tID string `json:\"jobId\"`\n}\n"})
+	}
+	mustGo(t, work, nil, "test", "./...")
+	mustGo(t, work, nil, "run", "./rdk-managed/build")
+
+	bin := t.TempDir()
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/launcher")
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "function"), "./rdk-managed/lambda/files")
+	request := func(sub, account string) string {
+		return `{"version": "2.0", "rawPath": "` + account + `", "requestContext": {"accountId": "111122223333", "authorizer": {"jwt": {"claims": {"iss": "i", "sub": "` + sub + `"}}}}}`
+	}
+	rows := map[string][]string{"LOGIN#i#alice": {"ACCT#2", "ACCT#1", "ACCT#1#NOTE"}, "LOGIN#i#bob": {"ACCT#3"}}
+	answers, asked := runFunction(t, bin, rows, request("alice", "1"), request("alice", "3"), request("bob", "3"), request("eve", "1"), request("al#ice", "1"))
+	for i, want := range []string{
+		`{"accounts":["1","2"],"key":"LIMITED-1"}`, `{"accounts":["1","2"],"refused":true}`, `{"accounts":["3"],"key":"LIMITED-2"}`, `{"accounts":[],"refused":true}`, `{"message":"Forbidden"}`,
+	} {
+		var got struct {
+			StatusCode int
+			Body       string
+		}
+		status := map[bool]int{true: 403, false: 200}[i == 4]
+		if err := json.Unmarshal([]byte(answers[i]), &got); err != nil || got.StatusCode != status || got.Body != want {
+			t.Errorf("answer %d is %s, want %d with %s", i, answers[i], status, want)
+		}
+	}
+	// One query for each call that is not refused before, although two limits use it.
+	for i, want := range []string{"Query LOGIN#i#alice", `"A#1#*"`, "Query LOGIN#i#alice", "Query LOGIN#i#bob", `"A#3#*"`, "Query LOGIN#i#eve"} {
+		if len(asked) != 6 || !strings.Contains(asked[i], want) {
+			t.Fatalf("AWS was asked %q", asked)
+		}
+	}
+}
+
 // generateProject does what rdk apply does. There is no environment, as the pipeline's files
 // need more of rdk apply.
 func generateProject(t *testing.T, work string) {
@@ -232,10 +368,11 @@ func generateProject(t *testing.T, work string) {
 }
 
 // runFunction starts the bootstrap in bin as Lambda does, and gives it the events, one by
-// one. It returns the answers, and the policies that STS was asked for.
-func runFunction(t *testing.T, bin string, inputs ...string) (answers, policies []string) {
+// one. It returns the answers, and what AWS was asked: the policies for STS, and Query with the
+// partition key for DynamoDB, which has the rows, by that key.
+func runFunction(t *testing.T, bin string, rows map[string][]string, inputs ...string) (answers, policies []string) {
 	t.Helper()
-	proxy, certificate, asked := fakeAWS(t)
+	proxy, certificate, asked := fakeAWS(t, rows)
 
 	done := make(chan string, len(inputs)+1)
 	next := make(chan string, len(inputs))
@@ -270,6 +407,7 @@ func runFunction(t *testing.T, bin string, inputs ...string) (answers, policies 
 		"AWS_LAMBDA_FUNCTION_NAME=demo-dev-files", "_HANDLER=bootstrap", "LAMBDA_TASK_ROOT=" + bin,
 		"AWS_ACCESS_KEY_ID=ROLE-KEY", "AWS_SECRET_ACCESS_KEY=ROLE-KEY-SECRET", "AWS_SESSION_TOKEN=ROLE-KEY-TOKEN",
 		"UPLOADS_BUCKET_ARN=arn:aws:s3:::demo-dev-uploads", "UPLOADS_BUCKET_NAME=demo-dev-uploads",
+		"CORE_TABLE_ARN=arn:aws:dynamodb:ap-southeast-2:111122223333:table/demo-dev-core", "CORE_TABLE_NAME=demo-dev-core",
 		// Every call to AWS goes to the fake one, and none can leave this machine.
 		"HTTPS_PROXY=" + proxy, "SSL_CERT_FILE=" + certificate,
 	}
@@ -308,15 +446,15 @@ func runFunction(t *testing.T, bin string, inputs ...string) (answers, policies 
 	return answers, policies
 }
 
-// fakeAWS is an HTTPS proxy that is every host itself, and answers as STS. It returns the
-// file with its certificate, and the policies that it is asked for.
-func fakeAWS(t *testing.T) (proxy, certificate string, policies chan string) {
+// fakeAWS is an HTTPS proxy that is every host itself, and answers as STS, and as DynamoDB if
+// there are rows. It returns the file with its certificate, and what it is asked for.
+func fakeAWS(t *testing.T, rows map[string][]string) (proxy, certificate string, policies chan string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fake"}, DNSNames: []string{"sts.ap-southeast-2.amazonaws.com"},
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fake"}, DNSNames: []string{"sts.ap-southeast-2.amazonaws.com", "dynamodb.ap-southeast-2.amazonaws.com"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
@@ -340,6 +478,14 @@ func fakeAWS(t *testing.T) (proxy, certificate string, policies chan string) {
 				return
 			}
 			b, _ := io.ReadAll(r.Body)
+			if r.Header.Get("X-Amz-Target") == "DynamoDB_20120810.Query" {
+				body, partition := queryRows(b, rows)
+				policies <- "Query " + partition
+				if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/x-amz-json-1.0\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+					return
+				}
+				continue
+			}
 			form, _ := url.ParseQuery(string(b))
 			calls++
 			policies <- form.Get("Policy")
@@ -352,7 +498,7 @@ func fakeAWS(t *testing.T) (proxy, certificate string, policies chan string) {
 		}
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.Host != "sts.ap-southeast-2.amazonaws.com:443" {
+		if r.Method != http.MethodConnect || r.Host != "sts.ap-southeast-2.amazonaws.com:443" && (rows == nil || r.Host != "dynamodb.ap-southeast-2.amazonaws.com:443") {
 			t.Errorf("the function calls %s", r.Host)
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -367,4 +513,19 @@ func fakeAWS(t *testing.T) (proxy, certificate string, policies chan string) {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL, certificate, policies
+}
+
+// queryRows answers a query, and says for which partition key.
+func queryRows(request []byte, rows map[string][]string) (answer, partition string) {
+	var q struct {
+		ExpressionAttributeValues map[string]struct{ S string }
+	}
+	_ = json.Unmarshal(request, &q)
+	partition = q.ExpressionAttributeValues[":partition"].S
+	items := []map[string]map[string]string{}
+	for _, sort := range rows[partition] {
+		items = append(items, map[string]map[string]string{"SK": {"S": sort}})
+	}
+	b, _ := json.Marshal(map[string]any{"Items": items, "Count": len(items)})
+	return string(b), partition
 }

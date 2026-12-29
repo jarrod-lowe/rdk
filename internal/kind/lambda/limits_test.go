@@ -29,11 +29,28 @@ func ownFiles(source offer.LimitSource, detail string) offer.Limit {
 	}
 }
 
+// byRow is a limit for one of the caller's accounts, as the resolver gives it.
+func byRow(name, value, partition string) offer.Limit {
+	return offer.Limit{
+		Name: name, Description: "d",
+		Values: []offer.LimitValue{{Name: value, Source: offer.FromRows, Rows: &offer.LimitRows{In: "main", Partition: partition, Sort: "ACCT#", Variable: "MAIN_TABLE_NAME",
+			Table:  offer.RowTable{PartitionKey: "PK", SortKey: "S\"K", Expiry: "ttl"},
+			Values: []offer.LimitValue{{Name: "token.sub", Source: offer.FromToken, Detail: "sub"}}}}},
+		Policy: `{"Statement":[{"Resource":"x/${` + value + `}/*"}]}`,
+	}
+}
+
+const login = "LOGIN#${token.sub}"
+
 func genLimited(t *testing.T, in, out schema.TypeRef, limits ...offer.Limit) *recorder {
 	t.Helper()
+	anyRows := false
+	for _, l := range limits {
+		anyRows = anyRows || offer.HasRows(l.Values)
+	}
 	r := newRecorder()
 	attrs := map[string]any{"name": "files", "description": "d", "input": in, "output": out}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", Limits: limits, AnyLimits: true}, r); err != nil {
+	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", Limits: limits, AnyLimits: true, AnyRows: anyRows}, r); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -69,6 +86,10 @@ func TestTheFilesOfAFunctionWithLimits(t *testing.T) {
 // As for lambdaruntime: what ships is what is tested here, without its tests.
 func TestTheRuntimeForLimitsIsRdksOwnByteForByte(t *testing.T) {
 	r := genLimited(t, user("In"), user("Out"), ownFiles(offer.FromInput, "id"))
+	if _, there := r.shared["lambdalimits/rows.go"]; there {
+		t.Error("a function without values from rows gets the client of DynamoDB")
+	}
+	r = genLimited(t, aws(httpRequestName), aws(httpResponseName), byRow("one-account", "account", login))
 	want := map[string]bool{"launcher/main.go": true}
 	for _, pattern := range []string{"lambdalimits/*.go", "lambdalimits/launch/*.go", "lambdalimits/launch/variables.txt"} {
 		files, err := filepath.Glob(pattern)
@@ -94,6 +115,43 @@ func TestTheRuntimeForLimitsIsRdksOwnByteForByte(t *testing.T) {
 	tests, err := os.ReadFile("lambdalimits/testdata/launcher/main.go")
 	if err != nil || !strings.Contains(r.shared["launcher/main.go"], `func main() { launch.Start("function") }`) || !strings.Contains(string(tests), `func main() { launch.Start("function") }`) {
 		t.Errorf("the launcher is %s, %v", r.shared["launcher/main.go"], err)
+	}
+}
+
+// Limits that use the same rows read them once, and have one list. One function with rows
+// changes nothing for the others but the list of modules.
+func TestTheFilesOfAFunctionWithIDsFromRows(t *testing.T) {
+	r := genLimited(t, aws(httpRequestName), aws(httpResponseName), byRow("one-account", "account", login), ownFiles(offer.FromToken, "sub"),
+		byRow("read-account", "account", login), byRow("renamed", "acct_id", login), byRow("team", "team", "TEAM#${token.sub}"))
+	limits := r.managed["lambda/files/limits/limits.go"]
+	for want, n := range map[string]int{
+		"OneAccount(ctx context.Context, id string) (aws.Config, error)":        2, // in the interface, and as a method
+		"OwnFiles(ctx context.Context) (aws.Config, error)":                     2,
+		"\tAccounts() []string\n":                                               1,
+		"func (c caller) AcctIds() []string { return c.rowsAccounts.List() }\n": 1,
+		"\tAcctIds() []string\n":                                                1,
+		"\tTeams() []string\n":                                                  1,
+		"= lambdalimits.Rows{":                                                  2,
+		"Read(ctx, in, c.rowsAccounts)":                                         3,
+		"Read(ctx, in, c.rowsTeams)":                                            1,
+		"NewByRow(limitTeam, r.rowsTeams)":                                      1,
+		"New[In](limitOwnFiles)":                                                1,
+		`lambdalimits.JWTClaim("token.sub", "sub")`:                             2,
+		`"S\"K"`: 2,
+		"var ErrRefused = lambdalimits.ErrRefused": 1,
+	} {
+		if got := strings.Count(limits, want); got != n {
+			t.Errorf("limits.go has %q %d times, want %d:\n%s", want, got, n, limits)
+		}
+	}
+	if h := r.seeds["handlers/files/handler.go"]; !strings.Contains(h, "caller.OneAccount(ctx, id)") || !strings.Contains(h, "caller.Accounts()") {
+		t.Errorf("the handler does not show how to use an id:\n%s", h)
+	}
+	if v := r.shared["build/versions.go"]; !strings.Contains(v, "service/dynamodb") {
+		t.Errorf("the build program does not ask for DynamoDB:\n%s", v)
+	}
+	if v := genLimited(t, aws(httpRequestName), aws(httpResponseName), ownFiles(offer.FromToken, "sub")); strings.Contains(v.shared["build/versions.go"], "dynamodb") || strings.Contains(v.managed["lambda/files/limits/limits.go"], "ErrRefused") {
+		t.Error("a project without rows has something of them")
 	}
 }
 
@@ -134,6 +192,21 @@ func TestCheckLimits(t *testing.T) {
 	unresolved := token
 	unresolved.Policy = ""
 	http, own := aws(httpRequestName), user("Request")
+	account := byRow("one-account", "account", login)
+	source := func(l offer.Limit, v offer.LimitValue) offer.Limit {
+		rows := *l.Values[0].Rows
+		rows.Values, rows.Partition = []offer.LimitValue{v}, "LOGIN#${"+v.Name+"}"
+		l.Values = []offer.LimitValue{{Name: l.Values[0].Name, Source: offer.FromRows, Rows: &rows}}
+		return l
+	}
+	sorted := func(l offer.Limit, sort string) offer.Limit {
+		l = source(l, l.Values[0].Rows.Values[0])
+		l.Values[0].Rows.Sort = sort
+		return l
+	}
+	byRole := source(account, offer.LimitValue{Name: "caller.role", Source: offer.FromCaller, Detail: "role"})
+	byField := source(account, offer.LimitValue{Name: "input.id", Source: offer.FromInput, Detail: "id"})
+	const partition, value = "limits.one-account.values.account.partition", "limits.one-account.values.account"
 	const from, allow = "limits.own-files.values.user.from", "limits.own-files.allow"
 	// What is not the variable and the caller's 256, for {"Statement":[{"Resource":"ARN/USER"}]}
 	const rest = len(`{"Statement":[{"Resource":"/"}]}`)
@@ -144,23 +217,35 @@ func TestCheckLimits(t *testing.T) {
 		want   []string // code and field
 		says   string
 	}{
-		"a token":                      {http, []offer.Limit{token}, nil, ""},
-		"a role":                       {http, []offer.Limit{role, named(role, "other")}, nil, ""},
-		"a field":                      {own, []offer.Limit{field}, nil, ""},
-		"a limit with another error":   {http, []offer.Limit{unresolved}, nil, ""},
-		"a token without an API":       {own, []offer.Limit{token}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
-		"a token of another AWS event": {aws("S3Event"), []offer.Limit{token}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
-		"a role without an API":        {own, []offer.Limit{role}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
-		"a field of an AWS event":      {aws("S3Event"), []offer.Limit{field}, []string{diag.CodeLimitInputMismatch, from}, "S3Event"},
-		"a field of a request":         {http, []offer.Limit{field}, []string{diag.CodeLimitInputMismatch, from}, "token"},
-		"two kinds of caller":          {http, []offer.Limit{token, named(role, "other")}, []string{diag.CodeLimitCallersMixed, "limits.other.values.user.from"}, "two functions"},
-		"one Go name":                  {http, []offer.Limit{named(token, "a-1"), named(token, "a1")}, []string{diag.CodeLimitNameClash, "limits.a1"}, "A1"},
-		"a value in a word":            {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/x${user}/*", offer.AtMost(9))}, []string{diag.CodeLimitValueUnsafe, allow}, "letter or digit"},
-		"a wildcard after a value":     {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}*", offer.AtMost(9))}, []string{diag.CodeLimitValueUnsafe, allow}, "wildcard"},
-		"as long as it may be":         {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtMost(2048-256-rest))}, nil, ""},
-		"one too long":                 {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtMost(2048-256-rest+1))}, []string{diag.CodeLimitPolicyTooLarge, allow}, "2049"},
-		"an unknown length":            {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtLeast(9))}, []string{diag.CodeLimitPolicyUnchecked, allow}, "UPLOADS_BUCKET_ARN"},
-		"too long in any case":         {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtLeast(2000))}, []string{diag.CodeLimitPolicyTooLarge, allow}, ""},
+		"a token":                         {http, []offer.Limit{token}, nil, ""},
+		"a role":                          {http, []offer.Limit{role, named(role, "other")}, nil, ""},
+		"a field":                         {own, []offer.Limit{field}, nil, ""},
+		"a limit with another error":      {http, []offer.Limit{unresolved}, nil, ""},
+		"a token without an API":          {own, []offer.Limit{token}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
+		"a token of another AWS event":    {aws("S3Event"), []offer.Limit{token}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
+		"a role without an API":           {own, []offer.Limit{role}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
+		"a field of an AWS event":         {aws("S3Event"), []offer.Limit{field}, []string{diag.CodeLimitInputMismatch, from}, "S3Event"},
+		"a field of a request":            {http, []offer.Limit{field}, []string{diag.CodeLimitInputMismatch, from}, "token"},
+		"two kinds of caller":             {http, []offer.Limit{token, named(role, "other")}, []string{diag.CodeLimitCallersMixed, "limits.other.values.user.from"}, "two functions"},
+		"one Go name":                     {http, []offer.Limit{named(token, "a-1"), named(token, "a1")}, []string{diag.CodeLimitNameClash, "limits.a1"}, "A1"},
+		"a value in a word":               {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/x${user}/*", offer.AtMost(9))}, []string{diag.CodeLimitValueUnsafe, allow}, "letter or digit"},
+		"a wildcard after a value":        {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}*", offer.AtMost(9))}, []string{diag.CodeLimitValueUnsafe, allow}, "wildcard"},
+		"as long as it may be":            {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtMost(2048-256-rest))}, nil, ""},
+		"one too long":                    {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtMost(2048-256-rest+1))}, []string{diag.CodeLimitPolicyTooLarge, allow}, "2049"},
+		"an unknown length":               {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtLeast(9))}, []string{diag.CodeLimitPolicyUnchecked, allow}, "UPLOADS_BUCKET_ARN"},
+		"rows":                            {http, []offer.Limit{account, token}, nil, ""},
+		"the same rows twice":             {http, []offer.Limit{account, named(account, "other")}, nil, ""},
+		"rows by a field":                 {own, []offer.Limit{byField}, nil, ""},
+		"rows by a token, without an API": {own, []offer.Limit{account}, []string{diag.CodeLimitInputMismatch, partition}, httpRequestName},
+		"rows by a field of a request":    {http, []offer.Limit{byField}, []string{diag.CodeLimitInputMismatch, partition}, "token"},
+		"rows by another kind of caller":  {http, []offer.Limit{token, byRole}, []string{diag.CodeLimitCallersMixed, partition}, "two functions"},
+		"rows by a value in a word":       {http, []offer.Limit{byRow("one-account", "account", "LOGIN${token.sub}")}, []string{diag.CodeLimitValueUnsafe, value}, "letter or digit"},
+		"an id in a word":                 {http, []offer.Limit{sorted(account, "ACCT")}, []string{diag.CodeLimitValueUnsafe, value}, "separates"},
+		"one name for two sorts of rows":  {http, []offer.Limit{account, byRow("other", "account", "TEAM#${token.sub}")}, []string{diag.CodeLimitNameClash, "limits.other.values.account"}, "Accounts"},
+		"one name for two starts":         {http, []offer.Limit{account, named(sorted(account, "TEAM#"), "other")}, []string{diag.CodeLimitNameClash, "limits.other.values.account"}, "Accounts"},
+		"one name for two values":         {http, []offer.Limit{account, byRow("other", "Account", login)}, []string{diag.CodeLimitNameClash, "limits.other.values.Account"}, "Accounts"},
+		"a limit with the name of a list": {http, []offer.Limit{account, named(token, "accounts")}, []string{diag.CodeLimitNameClash, value}, `"accounts"`},
+		"too long in any case":            {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/${user}", offer.AtLeast(2000))}, []string{diag.CodeLimitPolicyTooLarge, allow}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string

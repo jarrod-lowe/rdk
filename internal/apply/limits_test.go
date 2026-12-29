@@ -128,6 +128,33 @@ func checkAsksFor(t *testing.T, res Result, want bool) {
 	}
 }
 
+// Only a project with a value from rows is asked for the client of DynamoDB.
+func TestApplyWithIDsFromRows(t *testing.T) {
+	const dynamodb = "github.com/aws/aws-sdk-go-v2/service/dynamodb@v"
+	direct := strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  main: [{ rows: [\"A#*\", \"LOGIN#*\"] }]\n", 1)
+	rows := strings.Replace(direct, "{ from: token.sub }", "{ from: rows, in: main, partition: \"LOGIN#${token.sub}\", sort: \"ACCT#${user}\" }", 1)
+	for name, c := range map[string]struct {
+		yaml string
+		want bool
+	}{"rows": {rows, true}, "no rows": {direct, false}} {
+		m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML, "rdk/files.yaml": c.yaml, "rdk/main.yaml": "kind: dynamodb-table\nname: main\ndescription: d\n"})
+		res, err := applyLimits(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkAsksFor(t, res, true)
+		asks := slices.ContainsFunc(res.Warnings, func(d diag.Diagnostic) bool { return strings.Contains(d.Hint, dynamodb) })
+		_, missing := m.ReadFile("rdk-managed/lambdalimits/rows.go")
+		if asks != c.want || (missing == nil) != c.want {
+			t.Errorf("%s: asks for DynamoDB: %v, has rows.go: %v, want %v", name, asks, missing == nil, c.want)
+		}
+		readme, err := m.ReadFile("rdk-managed/README.md")
+		if says := strings.Contains(string(readme), "  - `${user}` is an id from the caller's own rows of main, which are read for each call: what follows `ACCT#` in the sort key, where the partition key is `LOGIN#${token.sub}`\n"); err != nil || says != c.want {
+			t.Errorf("%s: the README says %v: %v\n%s", name, says, err, readme)
+		}
+	}
+}
+
 func TestAProjectWithoutLimitsIsNotAskedForTheirModules(t *testing.T) {
 	m := limitedRepo(t, map[string]string{"rdk/files.yaml": lambdaYAML})
 	res, err := applyLimits(m)

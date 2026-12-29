@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -104,4 +105,60 @@ func TestALimitOnRowsThatIsRefused(t *testing.T) {
 	// A connection has no caller.
 	_, ds := ofTable(t, user("user"), entries{rowsOf("A#${user}")}, entries{rowsOf("A#${user}")})
 	only(t, ds, diag.CodeTemplateSyntax)
+}
+
+// ids is a value from the rows of a target.
+func ids(in, partition string) []offer.LimitValue {
+	return []offer.LimitValue{{Name: "account", Source: offer.FromRows, Rows: &offer.LimitRows{In: in, Partition: partition, Sort: "ACCT#",
+		Values: []offer.LimitValue{{Name: "token.sub", Source: offer.FromToken, Detail: "sub"}}}}}
+}
+
+func TestWhereACallersIDsAre(t *testing.T) {
+	const login = "LOGIN#${token.sub}"
+	account := entries{rowsOf("A#${account}#*")}
+	for name, c := range map[string]struct {
+		in, partition     string
+		connected         entries
+		code, field, says string // "" if it is fine
+	}{
+		"all rows":                {"main", login, entries{{}}, "", "", ""},
+		"rows to read":            {"main", login, entries{rowsOf("A#*"), {"profile": "read-only", "rows": []any{"LOGIN#*"}}}, "", "", ""},
+		"rows of nobody":          {"main", login, entries{rowsOf("A#*")}, diag.CodeLimitRowsNotReadable, "partition", `rows: ["LOGIN#*"]`},
+		"rows of one login":       {"main", login, entries{rowsOf("A#*", "LOGIN#1")}, diag.CodeLimitRowsNotReadable, "partition", "read-only"},
+		"rows below another":      {"main", login, entries{rowsOf("A#*", "LOGIN#x#*")}, diag.CodeLimitRowsNotReadable, "partition", ""},
+		"rows that have no start": {"main", "${token.sub}", entries{rowsOf("A#*")}, diag.CodeLimitRowsNotReadable, "partition", "without rows"},
+		"no connection":           {"other", login, entries{{}}, diag.CodeLimitNotConnected, "in", "add the connection"},
+		"nearly a connection":     {"mian", login, entries{{}}, diag.CodeLimitNotConnected, "in", `"main"`},
+		"a bucket":                {"photos", login, entries{{}}, diag.CodeLimitRowsNoTable, "in", "s3-bucket"},
+		"a letter beside a value": {"main", "LOGIN${token.sub}", entries{{}}, diag.CodeLimitValueUnsafe, "", "letter or digit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			values := ids(c.in, c.partition)
+			l, ds := ofTable(t, values, c.connected, account)
+			if values[0].Rows.Variable != "" {
+				t.Error("it changed the definition")
+			}
+			if c.code != "" {
+				d := only(t, ds, c.code)
+				if want := strings.TrimSuffix("limits.own.values.account."+c.field, "."); d.Field != want || !strings.Contains(d.Summary+d.Hint, c.says) {
+					t.Errorf("%+v", d)
+				}
+				return
+			}
+			if len(ds) > 0 {
+				t.Fatalf("%+v", ds)
+			}
+			r := l.Values[0].Rows
+			r.Table.Needs = nil
+			if want := (offer.RowTable{PartitionKey: "Part", SortKey: "Sort", Expiry: "gone", Name: "name"}); r.Variable != "MAIN_TABLE_NAME" || !reflect.DeepEqual(r.Table, want) {
+				t.Errorf("%+v", r)
+			}
+			if _, there := l.Variables["MAIN_TABLE_NAME"]; there || !strings.Contains(l.Policy, `"A#${account}#*"`) || strings.Contains(l.Policy, "LOGIN") {
+				t.Errorf("the policy is %s, with %v", l.Policy, l.Variables)
+			}
+		})
+	}
+	// A connection with an error of its own is reported once.
+	_, ds := ofTable(t, ids("main", login), entries{{"profile": "x"}}, account)
+	only(t, ds, diag.CodeFieldNotInChoices)
 }

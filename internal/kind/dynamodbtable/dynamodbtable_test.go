@@ -157,6 +157,22 @@ func TestStatements(t *testing.T) {
 	}
 }
 
+// The query for a caller's ids needs what a connection to those rows gives, and nothing else.
+func TestRowTable(t *testing.T) {
+	got := New().RowTable(map[string]any{"partition_key": "P", "sort_key": "S", "expiry": "e"}, "LOGIN#${token.sub}")
+	connection, err := Statements("read-only", []string{"LOGIN#${token.sub}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection[0].Actions = []string{"dynamodb:Query"}
+	if want := (offer.RowTable{PartitionKey: "P", SortKey: "S", Expiry: "e", Name: "name", Needs: connection}); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+	if !slices.Contains(New().Outputs(nil), got.Name) {
+		t.Errorf("a table has no output %q", got.Name)
+	}
+}
+
 func effects(t *testing.T, names []string, caps ...offer.Capability) (policies int, pairs map[string]offer.Length) {
 	t.Helper()
 	got, err := New().Effects("main", nil, map[string]any{"profile": "read-write", "rows": []string{"A#*"}}, names, caps)

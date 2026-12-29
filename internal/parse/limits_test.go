@@ -87,10 +87,42 @@ func TestLimitsAreTypedAndSorted(t *testing.T) {
 	}
 }
 
+func TestALimitWithIDsFromRows(t *testing.T) {
+	d, err := parseLimiter(t, `limits:
+  one-account:
+    description: d
+    values:
+      account:
+        from: rows
+        in: main
+        partition: "L#${token.sub}#${token.iss}#${token.sub}#${caller.role}#${input.shop}"
+        sort: "ACCT#1#${account}"
+      user: { from: token.sub }
+    allow: { main: [{}] }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []offer.LimitValue{
+		{Name: "account", Source: offer.FromRows, Rows: &offer.LimitRows{In: "main", Partition: "L#${token.sub}#${token.iss}#${token.sub}#${caller.role}#${input.shop}", Sort: "ACCT#1#", Values: []offer.LimitValue{
+			{Name: "caller.role", Source: offer.FromCaller, Detail: "role"}, {Name: "input.shop", Source: offer.FromInput, Detail: "shop"},
+			{Name: "token.iss", Source: offer.FromToken, Detail: "iss"}, {Name: "token.sub", Source: offer.FromToken, Detail: "sub"},
+		}}},
+		{Name: "user", Source: offer.FromToken, Detail: "sub"},
+	}
+	if got := d.Limits[0].Values; !reflect.DeepEqual(got, want) || !d.HasRowLimits() || got[0].From() != "rows" {
+		t.Errorf("values = %+v, %+v", got, got[0].Rows)
+	}
+	if d, err = parseLimiter(t, "limits: { own: { description: d, values: { user: { from: token.sub } }, allow: { main: [{}] } } }\n"); err != nil || d.HasRowLimits() {
+		t.Errorf("a limit without rows has some: %v", err)
+	}
+}
+
 func TestLimitsThatAreWrong(t *testing.T) {
 	limit := func(more string) string { return "limits:\n  own:\n    description: d\n" + more }
 	const value, allow = "    values: { user: { from: token.sub } }\n", "    allow: { uploads: [{}] }\n"
 	from := func(from string) string { return limit("    values: { user: { from: " + from + " } }\n" + allow) }
+	rows := func(more string) string { return limit("    values: { user: { from: rows, " + more + " } }\n" + allow) }
 	for name, c := range map[string]struct{ body, code, field, says string }{
 		"not a mapping":            {"limits: [a]\n", diag.CodeBadLimits, "limits", ""},
 		"null":                     {"limits:\n", diag.CodeBadLimits, "limits", ""},
@@ -116,17 +148,38 @@ func TestLimitsThatAreWrong(t *testing.T) {
 		"a target not a list":      {limit(value + "    allow: { uploads: {} }\n"), diag.CodeBadLimits, "limits.own.allow.uploads", ""},
 		"an entry not a mapping":   {limit(value + "    allow: { uploads: [{}, x] }\n"), diag.CodeBadLimits, "limits.own.allow.uploads[1]", ""},
 
-		"rows":              {from("rows"), diag.CodeNotSupportedYet, "limits.own.values.user.from", "rows"},
-		"rows of a table":   {from("rows.id"), diag.CodeNotSupportedYet, "limits.own.values.user.from", "rows"},
-		"rows as a mapping": {from("{ rows: { table: x } }"), diag.CodeNotSupportedYet, "limits.own.values.user.from", "rows"},
-		"another source":    {from("header.x"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "types"},
-		"nearly a source":   {from("tokn.sub"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", `"token"`},
-		"no claim":          {from("token"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
-		"an empty claim":    {from("token."), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
-		"a claim in spaces": {from("\"token.a b\""), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
-		"the session":       {from("caller.session"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "caller.role"},
-		"a deep field":      {from("input.a.b"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "top level"},
-		"not a text":        {from("1"), diag.CodeFieldNotString, "limits.own.values.user.from", ""},
+		"rows of nothing":                 {from("rows"), diag.CodeMissingField, "limits.own.values.user.in", "the table"},
+		"rows with a second part":         {from("rows.id"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "in: <table>"},
+		"rows as a mapping":               {from("{ rows: { table: x } }"), diag.CodeFieldNotString, "limits.own.values.user.from", ""},
+		"nearly rows":                     {from("row"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", `"rows"`},
+		"rows with no partition":          {rows("in: main, sort: 'ACCT#${user}'"), diag.CodeMissingField, "limits.own.values.user.partition", ""},
+		"rows with no sort":               {rows("in: main, partition: '${token.sub}'"), diag.CodeMissingField, "limits.own.values.user.sort", ""},
+		"rows with another field":         {rows("table: main"), diag.CodeUnknownField, "limits.own.values.user.table", "in, partition, sort"},
+		"rows in what is no name":         {rows("in: Main, partition: '${token.sub}', sort: 'ACCT#${user}'"), diag.CodeFieldNotIdentifier, "limits.own.values.user.in", ""},
+		"a partition for all":             {rows("in: main, partition: ACCTS, sort: 'ACCT#${user}'"), diag.CodeBadLimits, "limits.own.values.user.partition", "same for all"},
+		"a partition by a header":         {rows("in: main, partition: 'L#${header.x}', sort: 'ACCT#${user}'"), diag.CodeLimitSourceUnknown, "limits.own.values.user.partition", "header.x"},
+		"a partition by rows":             {rows("in: main, partition: 'L#${rows.x}', sort: 'ACCT#${user}'"), diag.CodeLimitSourceUnknown, "limits.own.values.user.partition", ""},
+		"a partition by the value":        {rows("in: main, partition: 'L#${user}', sort: 'ACCT#${user}'"), diag.CodeLimitSourceUnknown, "limits.own.values.user.partition", ""},
+		"a partition by the session":      {rows("in: main, partition: 'L#${caller.session}', sort: 'ACCT#${user}'"), diag.CodeLimitSourceUnknown, "limits.own.values.user.partition", "caller.role"},
+		"half a placeholder in partition": {rows("in: main, partition: 'L#${token.sub', sort: 'ACCT#${user}'"), diag.CodeTemplateSyntax, "limits.own.values.user.partition", ""},
+		"a number for a partition":        {rows("in: main, partition: 1, sort: 'ACCT#${user}'"), diag.CodeFieldNotString, "limits.own.values.user.partition", ""},
+		"a sort with no start":            {rows("in: main, partition: '${token.sub}', sort: '${user}'"), diag.CodeBadLimits, "limits.own.values.user.sort", "ACCT#${user}"},
+		"a sort with no value":            {rows("in: main, partition: '${token.sub}', sort: 'ACCT#'"), diag.CodeBadLimits, "limits.own.values.user.sort", ""},
+		"a sort with another value":       {rows("in: main, partition: '${token.sub}', sort: 'ACCT#${id}'"), diag.CodeBadLimits, "limits.own.values.user.sort", ""},
+		"a sort with something after":     {rows("in: main, partition: '${token.sub}', sort: 'ACCT#${user}#'"), diag.CodeBadLimits, "limits.own.values.user.sort", ""},
+		"a sort with two values":          {rows("in: main, partition: '${token.sub}', sort: '${token.sub}#${user}'"), diag.CodeBadLimits, "limits.own.values.user.sort", ""},
+		"two values from rows":            {limit("    values:\n      user: { from: rows, in: main, partition: '${token.sub}', sort: 'A#${user}' }\n      zone: { from: rows, in: main, partition: '${token.sub}', sort: 'Z#${zone}' }\n" + allow), diag.CodeBadLimits, "limits.own.values.zone", "second"},
+		"a table for another source":      {limit("    values: { user: { from: token.sub, in: main } }\n" + allow), diag.CodeUnknownField, "limits.own.values.user.in", "from: rows"},
+		"a sort for another source":       {limit("    values: { user: { from: token.sub, sort: 'A#${user}' } }\n" + allow), diag.CodeUnknownField, "limits.own.values.user.sort", "from: rows"},
+		"rows with no source":             {limit("    values: { user: { in: main, sort: a } }\n" + allow), diag.CodeMissingField, "limits.own.values.user.from", ""},
+		"another source":                  {from("header.x"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "types"},
+		"nearly a source":                 {from("tokn.sub"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", `"token"`},
+		"no claim":                        {from("token"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
+		"an empty claim":                  {from("token."), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
+		"a claim in spaces":               {from("\"token.a b\""), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
+		"the session":                     {from("caller.session"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "caller.role"},
+		"a deep field":                    {from("input.a.b"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "top level"},
+		"not a text":                      {from("1"), diag.CodeFieldNotString, "limits.own.values.user.from", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseLimiter(t, c.body)
