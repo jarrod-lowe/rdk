@@ -147,6 +147,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary: `acme-dev-rdk-boundary`
   - read policy: `acme-dev-rdk-read`
+  - deploy policy: `acme-dev-rdk-deploy`
   - bootstrap stack: `acme-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/dev/`
   - path of its SSM parameters: `/acme/dev/`
@@ -157,6 +158,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - apply role: `acme-prod-rdk-apply`
   - permissions boundary: `acme-prod-rdk-boundary`
   - read policy: `acme-prod-rdk-read`
+  - deploy policy: `acme-prod-rdk-deploy`
   - bootstrap stack: `acme-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/prod/`
   - path of its SSM parameters: `/acme/prod/`
@@ -167,6 +169,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary: `acme-stage-rdk-boundary`
   - read policy: `acme-stage-rdk-read`
+  - deploy policy: `acme-stage-rdk-deploy`
   - bootstrap stack: `acme-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/stage/`
   - path of its SSM parameters: `/acme/stage/`

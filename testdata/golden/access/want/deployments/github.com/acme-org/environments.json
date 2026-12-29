@@ -27,6 +27,7 @@
       "stack_parameters": {
         "ApplyRoleName": "demo-dev-rdk-apply",
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
+        "DeployPolicyName": "demo-dev-rdk-deploy",
         "Environment": "dev",
         "ParameterPath": "/demo/dev/",
         "PlanRoleName": "demo-dev-rdk-plan",
@@ -53,6 +54,7 @@
       "stack_parameters": {
         "ApplyRoleName": "demo-stage-rdk-apply",
         "BoundaryPolicyName": "demo-stage-rdk-boundary",
+        "DeployPolicyName": "demo-stage-rdk-deploy",
         "Environment": "stage",
         "ParameterPath": "/demo/stage/",
         "PlanRoleName": "demo-stage-rdk-plan",
