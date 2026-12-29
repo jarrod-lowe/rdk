@@ -169,6 +169,34 @@ profiles. The `config` file has none.
 - How to say a condition in words. `StringEquals aws:RequestedRegion = ap-southeast-2` can be shown
   as it is; a sentence for the common ones would read better.
 
+## `rdk skill`: what an agent needs to know of a kind
+
+**Why.** An AI agent that writes a definition guesses at the fields, or reads rdk's source to find them. It learns of a
+mistake only when `rdk apply` refuses the file. "AI friendly" is one of rdk's goals, and DD-13 decided on this command, but
+it is not built.
+
+**What it does.** `rdk skill <kind>` prints a guide to that kind, written for an agent in the style of a `SKILL.md`: what the kind is
+for, its fields with their defaults and examples, what it can connect to, and which policies affect it. It is made from the
+kind's own schema, so it always matches the version of rdk that prints it, and needs no network. The name is provisional.
+
+**What it touches.** A new command, and every kind's schema, which has the text for each field already. That text was written for error
+messages, so it has to be read again as a guide. What a kind offers to others, and which policies it takes, are outside its schema.
+DD-13's other aids that are not built come from the same source: a commented starter file, a reference for people, a list of the
+kinds, a JSON Schema for editors, and a check that generates nothing.
+
+**Open questions.**
+
+- Whether the guide is only printed, or also saved where agents look, such as `.claude/skills/`. A saved one is found without
+  being asked for, but it is a file outside `rdk-managed/`, which needs a reason (DD-4). DD-13 leans towards a guide in
+  `rdk-managed/` and a small file that points to it.
+- Whether rdk should also be an MCP server (Model Context Protocol), so that agents ask it directly: `rdk mcp`. DD-13 does not
+  consider it. It could give the same guides, and checks too, but each person has to set it up in their agent, and any agent
+  that can run a command can use `rdk skill`.
+- How an agent learns that the command exists, and which kinds there are.
+- What belongs to no single kind, such as connections, environments and policies, and where a guide to those goes.
+- Whether a guide says only what the fields mean, or also how to choose, such as when to use a queue. The schema does not
+  have that, so someone would have to write it for each kind and keep it right.
+
 ## `rdk cost`: what a project will cost
 
 **Why.** A policy can choose something that is paid for every hour, used or not, and nothing in the definitions says so.
