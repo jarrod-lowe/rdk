@@ -89,7 +89,7 @@ It gains `sub` and `client`, kept as long as the rest, which is 30 days by defau
 
 - The deploy role may make routes with `JWT` as well as with `AWS_IAM`. That is one more word, so the inline policies go from 9,626 to 9,634 of 10,240 characters.
 - **AWS cannot check a route's scope or issuer there.** rdk's own APIs always have the right ones. Terraform of a project's own could make a route for tokens with no scope, and that is its author's to get right, as DD-39 decided for open routes.
-- An open route still needs an administrator's approval.
+- An open route still needs an administrator's approval. (Not since [DD-48](2026-12-30-external-apis-design.md).)
 - `RolesVersion` is 12, so each environment needs a new bootstrap.
 
 ## Limits to know about
@@ -107,7 +107,7 @@ Planned, and not run yet: a project of its own, `dev` and `prod`, in an account 
 2. A real login gets in, and the function has the right person and the time of the login.
 3. Refused: no token, an expired one, an ID token, one without the scope, and `dev`'s token on `prod`.
 4. A function with `limits` reaches only the person's own rows and files.
-5. A copy of the real deploy role makes, changes and deletes all of it, and is still refused an open route.
+5. A copy of the real deploy role makes, changes and deletes all of it, and is still refused an open route. (Since [DD-48](2026-12-30-external-apis-design.md) it may make one.)
 6. A call goes from a role to a login and back, and each next plan is empty.
 
 ## Left for later

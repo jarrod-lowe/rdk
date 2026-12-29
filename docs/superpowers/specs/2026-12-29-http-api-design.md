@@ -4,7 +4,8 @@
 below. It builds on policies (`2026-12-27-policies-design.md`) and on connections
 (`2026-12-21-connections-offers-design.md`).
 
-A kind that reads an OpenAPI document and sends each call in it to a function. No call can be open to everybody.
+A kind that reads an OpenAPI document and sends each call in it to a function. No call can be open to everybody, but for the one that
+rdk adds since [DD-48](2026-12-30-external-apis-design.md), `GET /openapi.json`.
 
 | Part | What it adds |
 | --- | --- |
@@ -117,12 +118,15 @@ denial out.
 | --- | --- | --- |
 | Both | `apigateway:GET` | `/apis/*` with this project's and environment's tags, or with neither |
 | Apply | `apigateway:POST` | `/apis`, with both tags |
-| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request. A route only with `AWS_IAM`, or since DD-46 with `JWT` |
+| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request. A route only with `AWS_IAM`, or since DD-46 with `JWT`, or since DD-48 open |
 | Apply | `apigateway:POST`, `PUT`, `DELETE` | `/tags/*`. AWS checks each change on the API as well |
 | Apply | `logs:CreateLogDelivery`, `UpdateLogDelivery`, `DeleteLogDelivery`, `GetLogDelivery`, `ListLogDeliveries` | The account, and only when API Gateway asks |
 | The boundary | `execute-api:Invoke` | `$default` stages of any API of the account and region |
 
 ### Open routes
+
+**Superseded by [DD-48](2026-12-30-external-apis-design.md):** the deploy role may make open routes, as each API has one. What follows is how it
+was, and still is for `CUSTOM`.
 
 The deploy role is refused a route with any check but `AWS_IAM` (or `JWT`, since DD-46), by `ForAllValues:StringEquals` on `apigateway:Request/RouteAuthorizationType`.
 The key is not there in a request about anything else, and `ForAllValues` lets that through.
@@ -192,5 +196,6 @@ The log has what the table says, and no path or query. `caller` has the name of 
 
 ## Left for later
 
-Login tokens (built since, in [DD-46](2026-12-30-login-tokens-design.md)), a role of another repository that may make some calls, a ready-made
+Login tokens (built since, in [DD-46](2026-12-30-login-tokens-design.md)), a role of another repository that may make some calls (designed in
+[DD-48](2026-12-30-external-apis-design.md)), a ready-made
 client, REST APIs, domain names, CORS, WebSockets, and calls in a function's `limits`.
