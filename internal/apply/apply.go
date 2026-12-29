@@ -166,6 +166,10 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err != nil {
 		return Result{}, err
 	}
+	defs, wrong := readDocuments(store, defs)
+	if err := connect.Error(wrong); err != nil {
+		return Result{}, err
+	}
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
 	// checked below with every other error, so one run shows them all.
@@ -199,8 +203,9 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, NameClashes(defs, deps, policy)...)
 	moves := checkMoves(store, defs, deps, opts.AllowRenames)
 	all = append(all, moves...)
-	_, sds := settings.Resolve(defs)
+	given, sds := settings.Resolve(defs)
 	all = append(all, sds...)
+	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err
@@ -217,7 +222,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	}
 	all = append(all, ids...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
-		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
+		return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.At, b.At), strings.Compare(a.Field, b.Field))
 	})
 	if err := connect.Error(all); err != nil {
 		return Result{}, err

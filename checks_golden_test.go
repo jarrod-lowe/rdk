@@ -58,7 +58,7 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 		t.Run(c.Name(), func(t *testing.T) {
 			t.Parallel()
 			work := t.TempDir()
-			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			copyDefinitions(t, caseDir, work)
 			mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod"))
 			if hasGo := err == nil; hasGo {
 				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {

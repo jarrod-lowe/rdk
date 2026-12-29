@@ -594,14 +594,14 @@ func TestKindsWithDefaults(t *testing.T) {
 			if f.Type == schema.BoolType {
 				value = f.RdkDefault != true // the other one
 			}
-			given, err := m.ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: value})
+			given, err := m.ModuleCall(read(t, k, map[string]any{"name": "x", "description": "x", f.Name: value}))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if given[f.Name] != value {
 				t.Errorf("%s: %s: the module gets %v, want the definition's %v", k.Name(), f.Name, given[f.Name], value)
 			}
-			left, err := m.ModuleCall(map[string]any{"name": "x", "description": "x"})
+			left, err := m.ModuleCall(read(t, k, map[string]any{"name": "x", "description": "x"}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -610,4 +610,20 @@ func TestKindsWithDefaults(t *testing.T) {
 			}
 		}
 	}
+}
+
+// read is what rdk apply does for a kind that needs a file: an API with one call.
+func read(t *testing.T, k kind.Kind, attrs map[string]any) map[string]any {
+	t.Helper()
+	r, ok := k.(kind.DocumentReader)
+	if !ok {
+		return attrs
+	}
+	out, ds := r.WithDocument(attrs, []byte(`{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-rdk-function": "api", "security": [{"aws": []}],
+"components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256", "x-rdk-auth": "iam"}}},
+"paths": {"/a": {"get": {"operationId": "a", "responses": {"200": {"description": "d"}}}}}}`))
+	if len(ds) > 0 {
+		t.Fatalf("%s: %v", k.Name(), ds)
+	}
+	return out
 }

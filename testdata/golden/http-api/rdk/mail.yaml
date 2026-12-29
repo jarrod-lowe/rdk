@@ -1,0 +1,5 @@
+kind: lambda
+name: mail
+description: Answers the calls about threads
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }

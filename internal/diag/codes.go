@@ -80,6 +80,8 @@ const (
 	CodeConnectionCapabilityMissing = "connection-capability-missing"
 	CodeConnectionKeyCollision      = "connection-key-collision"
 	CodeConnectionBadKey            = "connection-bad-key"
+	CodeConnectionCallUnknown       = "connection-call-unknown"
+	CodeConnectionCallsOverlap      = "connection-calls-overlap"
 	CodeLimitsNotAccepted           = "limits-not-accepted"
 	CodeBadLimits                   = "bad-limits"
 	CodeLimitSourceUnknown          = "limit-source-unknown"
@@ -186,6 +188,22 @@ const (
 	CodePermissionKeyMayBeMissing = "permission-key-may-be-missing"
 	CodePermissionNoLimit         = "permission-no-limit"
 	CodePermissionNameWrittenOut  = "permission-name-written-out"
+
+	CodeAPIDocumentUnreadable = "api-document-unreadable"
+	CodeAPISyntax             = "api-document-syntax"
+	CodeAPIStructure          = "api-document-structure"
+	CodeAPIReference          = "api-document-reference"
+	CodeAPIExtension          = "api-document-extension"
+	CodeAPIUnsupported        = "api-document-unsupported"
+	CodeAPIName               = "api-document-name"
+	CodeAPICallFunction       = "api-call-function"
+	CodeAPICallOpen           = "api-call-open"
+	CodeAPIOperation          = "api-call-operation"
+	CodeAPIPath               = "api-call-path"
+	CodeAPIFunctionUnknown    = "api-function-unknown"
+	CodeAPIFunctionShared     = "api-function-shared"
+	CodeAPIFunctionTypes      = "api-function-types"
+	CodeAPIFunctionTimeout    = "api-function-timeout"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -231,6 +249,10 @@ var all = []string{
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
 	CodeAccessEmpty,
+	CodeConnectionCallUnknown, CodeConnectionCallsOverlap,
+	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
+	CodeAPICallFunction, CodeAPICallOpen, CodeAPIOperation, CodeAPIPath,
+	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut,
 }
 
