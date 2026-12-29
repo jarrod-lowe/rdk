@@ -243,6 +243,27 @@ type DocumentReader interface {
 	WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic)
 }
 
+// Fetcher is an optional capability of a Module: its definitions need copies of files that are
+// somewhere else, such as the OpenAPI document of another project's API (DD-48). rdk fetch gets
+// them, and rdk apply only reads the copies. As for a DocumentReader, the kind's other methods
+// fail on attributes that have not been through WithFetched.
+type Fetcher interface {
+	Module
+	// Fetches lists the files, in an order that is always the same.
+	Fetches(attrs map[string]any) []schema.FetchedFile
+	// FormatFetched checks a file as it came, and writes it in one way: the same bytes for the
+	// same content. What is in it is a stranger's. where is what to call it in a message, whose
+	// Summary goes after that.
+	FormatFetched(where string, raw []byte) ([]byte, *schema.FieldError)
+	// WithFetched returns the attributes with what is in the copies, by their names, or what is
+	// wrong with them. It does not modify attrs.
+	WithFetched(attrs map[string]any, files map[string][]byte) (map[string]any, []schema.FieldError)
+	// CompareFetched says what differs between a copy and the file as it is now. uses are the
+	// settings of the connections to the definition. The error is for a file that is not of the
+	// sort at all, such as a page that says that there is none.
+	CompareFetched(saved, now []byte, uses []map[string]any) (schema.FetchedChange, error)
+}
+
 // FunctionCaller is an optional capability of a Module: what its definitions create calls
 // functions of the project, which each names in a field, or in a file (DocumentReader).
 //

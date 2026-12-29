@@ -7,6 +7,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
@@ -33,6 +34,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	rawterraform.New(),
 	publishedaddresses.New(),
 	externaladdresses.New(),
+	externalapi.New(),
 	userpool.New(),
 	deploytests.New(),
 )...)

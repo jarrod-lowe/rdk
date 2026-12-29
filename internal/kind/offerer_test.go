@@ -106,6 +106,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"user-pool":           {false, false},
 		"published-addresses": {false, false},
 		"external-addresses":  {true, false},
+		"external-api":        {true, false},
 		"queue":               {true, false},
 	} {
 		k, _ := Lookup(name)
@@ -211,7 +212,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 		}
 		for _, settings := range settingCombinations(t, off.Offer()) {
 			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}, {offer.Principal, offer.KeyValue, offer.Service}} {
-				effects, err := off.Effects("target-x", withDocument(t, k, map[string]any{"name": "target-x", "addresses": map[string]any{"api": []string{"url"}}}), withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
+				effects, err := off.Effects("target-x", withDocument(t, k, map[string]any{"name": "target-x", "addresses": map[string]any{"api": []string{"url"}}, "openapi": "https://core.example/openapi.json"}), withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
 				if err != nil {
 					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
 					continue
@@ -304,7 +305,7 @@ func TestWhichKindsPublishAndReadAddresses(t *testing.T) {
 	for _, k := range All() {
 		_, publishes := k.(AddressPublisher)
 		_, reads := k.(AddressReader)
-		if publishes != (k.Name() == "published-addresses") || reads != (k.Name() == "external-addresses") {
+		if publishes != (k.Name() == "published-addresses") || reads != (k.Name() == "external-addresses" || k.Name() == "external-api") {
 			t.Errorf("%s: publishes %v, reads %v", k.Name(), publishes, reads)
 		}
 	}
@@ -318,6 +319,17 @@ const anAPI = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-r
 // withDocument is what rdk apply does for a kind that needs a file.
 func withDocument(t *testing.T, k Kind, attrs map[string]any) map[string]any {
 	t.Helper()
+	if f, ok := k.(Fetcher); ok {
+		files := map[string][]byte{}
+		for _, file := range f.Fetches(attrs) {
+			files[file.Name] = []byte(anAPI)
+		}
+		out, wrong := f.WithFetched(attrs, files)
+		if len(wrong) > 0 {
+			t.Fatalf("%s: %v", k.Name(), wrong)
+		}
+		return out
+	}
 	r, ok := k.(DocumentReader)
 	if !ok {
 		return attrs

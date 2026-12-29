@@ -627,7 +627,7 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	b.WriteString("in a definition is the same everywhere.\n\n")
 	for _, d := range defs {
 		for _, v := range given.Variables(d.Name) {
-			if v.Same != nil || !v.IsText() { // a pool's addresses are with the pool
+			if v.Same != nil || !v.IsText() || v.OnlyForRdk() { // a pool's addresses are with the pool
 				continue
 			}
 			var values []string

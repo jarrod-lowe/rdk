@@ -50,6 +50,10 @@ func (v Variable) IsText() bool {
 	return true
 }
 
+// OnlyForRdk reports whether no module gets it: where a file is to fetch from (DD-48). It is a
+// field of the definition itself, and rdk works with what is in the file.
+func (v Variable) OnlyForRdk() bool { return len(v.Path) == 1 }
+
 // Variables is every one that a definition has, sorted by name, or as in a list, in
 // the order of the kind's fields, whether or not it is given by type.
 func (t Table) Variables(resource string) []Variable { return t.variables[resource] }
@@ -57,7 +61,7 @@ func (t Table) Variables(resource string) []Variable { return t.variables[resour
 // VariablesVary reports whether any that is a text differs between environments.
 func (t Table) VariablesVary() bool {
 	for _, variables := range t.variables {
-		if slices.ContainsFunc(variables, func(v Variable) bool { return v.Same == nil && v.IsText() }) {
+		if slices.ContainsFunc(variables, func(v Variable) bool { return v.Same == nil && v.IsText() && !v.OnlyForRdk() }) {
 			return true
 		}
 	}
@@ -94,12 +98,15 @@ type given struct {
 	value any
 }
 
-// givenByType is each of them that a definition has: the items of a map, the lists in the
-// objects of a map, or the texts in the objects of a list. A test over the registry checks
+// givenByType is each of them that a definition has: a text of its own, the items of a map, the
+// lists in the objects of a map, or the texts in the objects of a list. A test over the registry checks
 // that there are no others.
 func givenByType(fields []schema.Field, attrs map[string]any) []given {
 	var out []given
 	for _, f := range fields {
+		if value, ok := attrs[f.Name]; ok && f.ByType && f.Type == schema.StringType {
+			out = append(out, given{[]string{f.Name}, f.Name, value})
+		}
 		if f.Item == nil {
 			continue
 		}
@@ -129,6 +136,25 @@ func givenByType(fields []schema.Field, attrs map[string]any) []given {
 		}
 	}
 	return out
+}
+
+// CheckOnlyForRdk checks the types of environment of what no module gets, which rdk has to have
+// right before it works with the files (DD-48).
+func CheckOnlyForRdk(defs []parse.Definition) []diag.Diagnostic {
+	envs := environmentsOf(defs)
+	var ds []diag.Diagnostic
+	for _, d := range defs {
+		k, ok := kind.Lookup(d.Kind)
+		if !ok {
+			continue
+		}
+		for _, g := range givenByType(k.Schema().Fields, d.Attrs) {
+			if values, byType := g.value.(schema.ByType); byType && len(g.path) == 1 {
+				ds = append(ds, checkVariable(d.File, g.name, values, envs)...)
+			}
+		}
+	}
+	return ds
 }
 
 // checkVariable checks the keys of one variable, and that every environment has a value,

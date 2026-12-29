@@ -117,7 +117,9 @@ func (t Table) Varying(env string) map[string]map[string]any {
 func (t Table) varying(resource string) []Setting {
 	all := t.Of(resource)
 	for _, v := range t.variables[resource] {
-		all = append(all, v.Setting)
+		if !v.OnlyForRdk() {
+			all = append(all, v.Setting)
+		}
 	}
 	return slices.DeleteFunc(all, func(s Setting) bool { return s.Same != nil })
 }
@@ -397,12 +399,8 @@ type Checker interface {
 	CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError
 }
 
-// Resolve gives every definition its values, or says what is wrong with the
-// policies, and with what the values come to together. Some of what it says can be
-// warnings. The result does not depend on the order of the definitions.
-func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
-	defs = slices.Clone(defs)
-	slices.SortStableFunc(defs, func(a, b parse.Definition) int { return cmp.Compare(a.File, b.File) })
+// environmentsOf is the environments, sorted by name.
+func environmentsOf(defs []parse.Definition) []naming.Environment {
 	var envs []naming.Environment
 	for _, d := range defs {
 		if d.Kind == "environment" {
@@ -410,7 +408,16 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		}
 	}
 	slices.SortFunc(envs, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
+	return envs
+}
 
+// Resolve gives every definition its values, or says what is wrong with the
+// policies, and with what the values come to together. Some of what it says can be
+// warnings. The result does not depend on the order of the definitions.
+func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
+	defs = slices.Clone(defs)
+	slices.SortStableFunc(defs, func(a, b parse.Definition) int { return cmp.Compare(a.File, b.File) })
+	envs := environmentsOf(defs)
 	entries, ds := readEntries(defs, envs)
 	defaults, more := readDefaults(defs, envs)
 	ds = append(ds, more...)

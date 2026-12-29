@@ -34,33 +34,50 @@ type blocked struct {
 //
 // A call that takes a login token lets no role in, whatever its policy says, and the API's own
 // document is for anyone. So neither needs a denial, and neither can be asked for. Both still
-// have their part in which call a request goes to.
+// have their part in which call a request goes to. The same goes for an open call of another
+// project's API. One that asks for something else may let a role in, so it is denied.
 //
 // A variable that where has a value for has that text in the permission. Such a call is two
 // routes here: one with the text, which was asked for, and one with any value, which was not.
 //
 // What each request goes to is searched for and not guessed: see search.
-func accessTo(calls []openapi.Call, asked []string, where map[string]string) (access, *blocked) {
+//
+// Another project's API can have a document for each type of environment, and the policy is one
+// for all of them. others are the calls of the other copies, which each have the calls that are
+// asked for. A call in any copy is denied, so in an environment that does not have it, a request
+// that looks like it is refused too. That is only an error if it is so in every copy.
+func accessTo(calls []openapi.Call, asked []string, where map[string]string, others ...[]openapi.Call) (access, *blocked) {
+	type at struct {
+		copy int
+		call string
+	}
 	var out access
+	copies := append([][]openapi.Call{calls}, others...)
 	slashes := false
-	unreached := map[string]*blocked{} // by call: nothing goes to it with those values
-	reached := map[string]bool{}
+	unreached := map[at]*blocked{} // nothing goes to the call with those values
+	reached := map[at]bool{}
 	for _, method := range openapi.Methods { // IAM has no way to say "any but these"
-		routes := routesFor(calls, asked, where, method)
 		var allow, deny [][]token
-		for _, r := range routes {
-			if !r.asked {
-				continue
-			}
-			allow = append(allow, r.path)
-			out.allow = append(out.allow, arn(method, r.path))
-			if !r.narrowed {
-				continue
-			}
-			if search(routes, r.path, nil, func(o route) bool { return o.id == r.id }) != nil {
-				reached[r.id] = true
-			} else if o := search(routes, r.path, nil, func(route) bool { return true }); o != nil {
-				unreached[r.id] = &blocked{other: o.id, call: r.id, never: true}
+		sets := make([][]route, len(copies))
+		for i, calls := range copies {
+			routes := routesFor(calls, asked, where, method)
+			sets[i] = routes
+			for _, r := range routes {
+				if !r.asked {
+					continue
+				}
+				if text := arn(method, r.path); !slices.Contains(out.allow, text) {
+					allow = append(allow, r.path)
+					out.allow = append(out.allow, text)
+				}
+				if !r.narrowed {
+					continue
+				}
+				if search(routes, r.path, nil, func(o route) bool { return o.id == r.id }) != nil {
+					reached[at{i, r.id}] = true
+				} else if o := search(routes, r.path, nil, func(route) bool { return true }); o != nil {
+					unreached[at{i, r.id}] = &blocked{other: o.id, call: r.id, never: true}
+				}
 			}
 		}
 		if len(allow) == 0 {
@@ -76,7 +93,9 @@ func accessTo(calls []openapi.Call, asked []string, where map[string]string) (ac
 				slashes = true
 				longer := slices.Insert(slices.Clone(path), i, token{kind: anySegments})
 				longer[i+1].kind = anySegments
-				if search(routes, longer, nil, func(r route) bool { return r.asked }) == nil {
+				if !slices.ContainsFunc(sets, func(routes []route) bool {
+					return search(routes, longer, nil, func(r route) bool { return r.asked }) != nil
+				}) {
 					deny = append(deny, longer)
 				}
 			}
@@ -84,15 +103,13 @@ func accessTo(calls []openapi.Call, asked []string, where map[string]string) (ac
 		// Then each other call that is still in reach.
 		for {
 			var found *route
-			for i := range allow {
-				if found = search(routes, allow[i], deny, func(r route) bool { return r.signed && !r.asked }); found != nil {
-					break
-				}
+			for i := 0; i < len(allow)*len(sets) && found == nil; i++ {
+				found = search(sets[i%len(sets)], allow[i/len(sets)], deny, func(r route) bool { return r.signed && !r.asked })
 			}
 			if found == nil {
 				break
 			}
-			if hit := search(routes, found.path, nil, func(r route) bool { return r.asked }); hit != nil {
+			if hit := searchAll(sets, found.path, nil, func(r route) bool { return r.asked }); hit != nil {
 				return access{}, &blocked{other: found.id, call: hit.id}
 			}
 			deny = append(deny, found.path)
@@ -101,9 +118,11 @@ func accessTo(calls []openapi.Call, asked []string, where map[string]string) (ac
 			out.deny = append(out.deny, arn(method, path))
 		}
 	}
-	for _, c := range calls {
-		if stopped := unreached[c.OperationID]; stopped != nil && !reached[c.OperationID] {
-			return access{}, stopped
+	for i, calls := range copies {
+		for _, c := range calls {
+			if stopped := unreached[at{i, c.OperationID}]; stopped != nil && !reached[at{i, c.OperationID}] {
+				return access{}, stopped
+			}
 		}
 	}
 	// A slash in a variable's value can also come as an escape. Whether AWS compares the path
@@ -137,7 +156,7 @@ type route struct {
 	path     []token
 	own      []token // the call's path as the API has it, which says which of two calls gets a request
 	any      bool    // it takes any method
-	signed   bool    // a role can make it
+	signed   bool    // a role can make it, or perhaps can
 	asked    bool    // which is only true of one that a role can make
 	narrowed bool    // path has the values that were asked for in place of variables of own
 }
@@ -152,14 +171,16 @@ func routesFor(calls []openapi.Call, asked []string, where map[string]string, me
 		}
 	}
 	var out []route
-	if method == "GET" {
+	if method == "GET" && !slices.ContainsFunc(calls, func(c openapi.Call) bool {
+		return c.Path == openapi.PublishedPath && (c.Method == method || c.Method == openapi.AnyMethod) // of an API that is not rdk's
+	}) {
 		path := tokens(openapi.PublishedPath, nil)
 		out = append(out, route{path: path, own: path}) // see aws_apigatewayv2_route.document
 	}
 	for _, c := range calls {
 		any := c.Method == openapi.AnyMethod
 		if c.Method == method || any && !own[c.Path] {
-			signed := c.Auth.Check != openapi.AuthToken
+			signed := c.Auth.Check != openapi.AuthToken && c.Auth.Unknown != openapi.UnknownOpen
 			path := tokens(c.Path, nil)
 			r := route{id: c.OperationID, path: path, own: path, any: any, signed: signed, asked: signed && slices.Contains(asked, c.OperationID)}
 			if narrow := tokens(c.Path, where); r.asked && !slices.Equal(narrow, path) {
@@ -227,12 +248,20 @@ func pattern(path []token) []token {
 // texts that come next in some path, or any other text, which are all alike. What matters of
 // the segments so far is only how far into each path they lead, so there are few cases.
 func search(routes []route, allow []token, deny [][]token, wanted func(route) bool) *route {
+	return searchAll([][]route{routes}, allow, deny, wanted)
+}
+
+// searchAll is search for one request that may go to a wanted route in every copy of an API. It
+// returns that of the first copy.
+func searchAll(sets [][]route, allow []token, deny [][]token, wanted func(route) bool) *route {
 	all := [][]token{pattern(allow)}
 	for _, d := range deny {
 		all = append(all, pattern(d))
 	}
-	for _, r := range routes {
-		all = append(all, r.path)
+	for _, routes := range sets {
+		for _, r := range routes {
+			all = append(all, r.path)
+		}
 	}
 	start := make([]places, len(all))
 	for i, path := range all {
@@ -274,8 +303,19 @@ func search(routes []route, allow []token, deny [][]token, wanted func(route) bo
 			if !to[0].atEnd() || denied {
 				continue
 			}
-			if r := goesTo(routes, to[1+len(deny):], wanted); r != nil {
-				return r
+			var first *route
+			rest := to[1+len(deny):]
+			for i, routes := range sets {
+				r := goesTo(routes, rest[:len(routes)], wanted)
+				if rest = rest[len(routes):]; r == nil {
+					first = nil
+					break
+				} else if i == 0 {
+					first = r
+				}
+			}
+			if first != nil {
+				return first
 			}
 		}
 	}

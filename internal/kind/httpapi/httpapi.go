@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -19,7 +18,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
-	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -155,8 +153,8 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleName:        diag.CodeAPIName,
 }
 
-// diagnostics is what is wrong with a document, with the documented codes.
-func diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
+// Diagnostics is what is wrong with a document, with the documented codes.
+func Diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
 	var out []diag.Diagnostic
 	for _, p := range problems {
 		code, ok := codes[p.Rule]
@@ -182,12 +180,12 @@ func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []
 		if !errors.As(err, &problems) || len(problems) == 0 {
 			return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "reading the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
 		}
-		return nil, diagnostics(file, problems)
+		return nil, Diagnostics(file, problems)
 	}
 	if problems, err := checkTypes(doc); err != nil {
 		return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "making Go types of the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
 	} else if len(problems) > 0 {
-		return nil, diagnostics(file, problems)
+		return nil, Diagnostics(file, problems)
 	}
 	out := make(map[string]any, len(attrs)+1)
 	for name, v := range attrs {
@@ -318,8 +316,8 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 }
 
 const (
-	outputARN = "execution_arn"
-	outputURL = "url"
+	outputARN = OutputARN
+	outputURL = OutputURL
 )
 
 // Outputs lists what other definitions may refer to. Neither gives any access.
@@ -331,246 +329,45 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
 }
 
-const (
-	callsSetting = "calls"
-	whereSetting = "where"
-
-	// maxValue is over any ID that is made, and keeps a policy short.
-	maxValue = 128
-)
-
-// plainValue is a text that is one segment of a path, that means only itself in an IAM policy,
-// and that is the same in an address: no *, ?, $ or slash, no escape, and not . or .., which a
-// client takes out.
-var plainValue = regexp.MustCompile(`^[A-Za-z0-9._~-]*[A-Za-z0-9_~-][A-Za-z0-9._~-]*$`)
-
-// ValueURL is the offer's name for the API's address.
-const ValueURL = "url"
+// API is what a connection has to know of the API.
+func (Kind) API(attrs map[string]any) (API, error) {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return API{}, err
+	}
+	file, _ := attrs[documentField].(string)
+	return API{Copies: []Copy{{File: file, Document: doc}}, MaxURL: maxURL}, nil
+}
 
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
-	return offer.Offer{
-		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none. With where, only the calls with one value of a variable in the path, such as one type of notification.",
-		Requires:    []offer.Capability{offer.Principal},
-		Settings: []schema.Field{
-			{Name: callsSetting, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
-				Description: "The calls, by the operationId that each has in the API's OpenAPI document.",
-				Example:     "[listThreads, modifyThreads]",
-				Item:        &schema.Field{Type: schema.StringType, Description: "The operationId of one call.", Example: "listThreads"}},
-			{Name: whereSetting, Type: schema.MapType,
-				Description: "The one value that a variable in the calls' paths may have, by the variable's name: AWS refuses a request with another. Every call that is named must have the variable. The default is any value.",
-				Example:     "{ type: email }",
-				KeyPattern:  `^[A-Za-z0-9._-]+$`, KeyPatternHint: "the name of a variable in a path, without its braces",
-				Item: &schema.Field{Type: schema.StringType, MaxLen: maxValue, Pattern: plainValue.String(), PatternHint: "one part of a path: letters, digits and - . _ ~ only, and not only dots",
-					Description: "The value.", Example: "email"}},
-		},
-	}
+	return ConnectionOffer("Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none. With where, only the calls with one value of a variable in the path, such as one type of notification.")
 }
 
 // Edge says what a connection means.
-func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "call", Description: "makes calls to", Data: offer.DataBothWays}
-}
-
-func asked(settings map[string]any) []string {
-	calls, _ := settings[callsSetting].([]string)
-	return calls
-}
-
-// Where is the values that a connection with these settings gives to variables of its calls'
-// paths, by the variable's name.
-func Where(settings map[string]any) map[string]string {
-	given, _ := settings[whereSetting].(map[string]any)
-	out := make(map[string]string, len(given))
-	for name, v := range given {
-		out[name], _ = v.(string) // "" is not a value: see misfitOf
-	}
-	return out
-}
-
-// misfit is a value in where that one of the calls cannot have.
-type misfit struct {
-	variable, call string
-	rest           bool // the variable takes the rest of the path
-	value          bool // it is the value that is wrong, whatever the call
-}
-
-// misfitOf is the first of where, by name, that does not fit every call that is asked for.
-func misfitOf(calls []openapi.Call, asked []string, where map[string]string) *misfit {
-	for _, name := range slices.Sorted(maps.Keys(where)) {
-		if !plainValue.MatchString(where[name]) {
-			return &misfit{variable: name, value: true}
-		}
-		for _, c := range calls {
-			parts := strings.Split(c.Path, "/")
-			if !slices.Contains(asked, c.OperationID) || slices.Contains(parts, "{"+name+"}") {
-				continue
-			}
-			return &misfit{variable: name, call: c.OperationID, rest: slices.Contains(parts, "{"+name+"+}")}
-		}
-	}
-	return nil
-}
-
-// NamedCalls is the calls that a connection with these settings may make, in the document's
-// order, and the document itself, for a kind that generates code for them.
-func NamedCalls(attrs, settings map[string]any) ([]openapi.Call, *openapi.Document, error) {
-	doc, err := documentOf(attrs)
-	if err != nil {
-		return nil, nil, err
-	}
-	named := asked(settings)
-	calls := slices.DeleteFunc(slices.Clone(doc.Calls), func(c openapi.Call) bool { return !slices.Contains(named, c.OperationID) })
-	if len(calls) != len(named) {
-		return nil, nil, fmt.Errorf("http-api: the document has %d of the calls %v", len(calls), named)
-	}
-	return calls, doc, nil
-}
+func (Kind) Edge(_, _ map[string]any) offer.Edge { return ConnectionEdge() }
 
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
 // given without others.
-func (Kind) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
-	doc, err := documentOf(attrs)
+func (k Kind) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
+	api, err := k.API(attrs)
 	if err != nil {
 		return &schema.FieldError{Code: diag.CodeInternal, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
 	}
-	file, _ := attrs[documentField].(string)
-	var ids, logins []string
-	for _, c := range doc.Calls {
-		if c.Auth.Check == openapi.AuthToken {
-			logins = append(logins, c.OperationID)
-		} else {
-			ids = append(ids, c.OperationID)
-		}
-	}
-	slices.Sort(ids)
-	may := "the calls that a role can make are " + strings.Join(ids, ", ")
-	if len(ids) == 0 {
-		may = "every call of this API takes a login token, so a role can make none"
-	}
-	calls := asked(settings)
-	for i, id := range calls {
-		if slices.Contains(logins, id) {
-			return &schema.FieldError{Code: diag.CodeConnectionCallToken, Field: fmt.Sprintf("%s[%d]", callsSetting, i),
-				Summary: fmt.Sprintf("is %q, which takes a login token, and what connects here signs with a role and has none", id),
-				Hint:    may + "; for the same work, add a call to " + file + " with x-rdk-auth: iam and another function, which can share Go packages"}
-		}
-		if !slices.Contains(ids, id) {
-			return &schema.FieldError{Code: diag.CodeConnectionCallUnknown, Field: fmt.Sprintf("%s[%d]", callsSetting, i),
-				Summary: fmt.Sprintf("is %q, and no call in %s has that operationId", id, file),
-				Hint:    may}
-		}
-	}
-	where := Where(settings)
-	if _, given := settings[whereSetting]; given && len(where) == 0 {
-		return &schema.FieldError{Code: diag.CodeEmptyField, Field: whereSetting, Summary: "is empty", Hint: "give a variable its value, such as { type: email }, or remove it: without it a variable can have any value"}
-	}
-	if m := misfitOf(doc.Calls, calls, where); m != nil {
-		return m.problem(file)
-	}
-	leave, stopped := accessTo(doc.Calls, calls, where)
-	if stopped != nil && stopped.never {
-		other := fmt.Sprintf("the call %q", stopped.other)
-		if stopped.other == "" {
-			other = "GET " + openapi.PublishedPath + ", which rdk adds"
-		}
-		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: whereSetting,
-			Summary: fmt.Sprintf("leaves nothing of the call %q, as every request with these values goes to %s", stopped.call, other),
-			Hint:    "a path with that text in it comes before one with a variable; name the other call instead if a role can make it, or give another value"}
-	}
-	if stopped != nil && stopped.other == stopped.call {
-		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: whereSetting,
-			Summary: fmt.Sprintf("would also allow the call %q with other values, as AWS compares paths by pattern, and denying those would block some requests that are asked for", stopped.call),
-			Hint:    fmt.Sprintf("remove %q if any value is fine; or change the path in %s, so that no other variable is before this one", whereSetting, file)}
-	}
-	if stopped != nil {
-		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: callsSetting,
-			Summary: fmt.Sprintf("would also allow the call %q of %q, as AWS compares paths by pattern, and denying it would block some requests for %q", stopped.other, target, stopped.call),
-			Hint:    fmt.Sprintf("name %q too, if it may make that call; or change one of the two paths in %s, so that they differ in a part that is not a variable", stopped.other, file)}
-	}
-	if n := leave.size(); n > perm.MaxInline {
-		return &schema.FieldError{Code: diag.CodePermissionsTooLarge, Field: callsSetting,
-			Summary: fmt.Sprintf("needs a policy of about %d characters, and IAM takes %d for all of a role's own policies together", n, perm.MaxInline),
-			Hint:    "name fewer calls, or give a part of them to another function; one call that takes any method counts as seven"}
-	}
-	return nil
+	return api.Check(target, settings)
 }
 
-// problem says what is wrong with the setting.
-func (m misfit) problem(file string) *schema.FieldError {
-	field := whereSetting + "." + m.variable
-	switch {
-	case m.value:
-		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: "is not one plain part of a path", Hint: "use letters, digits and - . _ ~ only, and not only dots"}
-	case m.rest:
-		return &schema.FieldError{Code: diag.CodeConnectionWhereVariable, Field: field,
-			Summary: fmt.Sprintf("is for a variable that takes the rest of the path in the call %q, and only one that takes a single part can have a fixed value", m.call),
-			Hint:    "remove it, or give the API a call with a path of its own for this, in " + file}
-	}
-	return &schema.FieldError{Code: diag.CodeConnectionWhereVariable, Field: field,
-		Summary: fmt.Sprintf("is for a variable that the path of the call %q does not have, so that call would not be limited", m.call),
-		Hint:    "correct the name to one in the paths in " + file + ", or name only calls that have it"}
-}
-
-// size is about how many characters the policy has, with the longest ARN of an API.
-func (a access) size() int {
-	n := 200 // what is around the resources
-	for _, r := range slices.Concat(a.allow, a.deny) {
-		n += len(`"arn:aws-us-gov:execute-api::123456789012:abcdefghij//",`) + naming.MaxRegionLength + len(stage) + len(r)
-	}
-	return n
-}
-
-// Effects is what a connection gives: the calls, a denial of what those would reach besides,
-// and the API's address.
-func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	doc, err := documentOf(attrs)
+// Effects is what a connection gives: see API.Effects.
+func (k Kind) Effects(target string, attrs, settings map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
+	api, err := k.API(attrs)
 	if err != nil {
 		return nil, err
 	}
-	calls := asked(settings)
-	for _, c := range doc.Calls {
-		if c.Auth.Check == openapi.AuthToken && slices.Contains(calls, c.OperationID) {
-			return nil, fmt.Errorf("http-api: the call %q of %q takes a login token, which no role has", c.OperationID, target)
-		}
-	}
-	where := Where(settings)
-	if _, given := settings[whereSetting]; given && len(where) == 0 {
-		return nil, fmt.Errorf("http-api: %q of the connection to %q could not be read", whereSetting, target)
-	}
-	if m := misfitOf(doc.Calls, calls, where); m != nil {
-		return nil, fmt.Errorf("http-api: the value of %q does not fit the calls %v of %q", m.variable, calls, target)
-	}
-	may, stopped := accessTo(doc.Calls, calls, where)
-	if stopped != nil {
-		return nil, fmt.Errorf("http-api: the calls %v of %q cannot be told from %q", calls, target, stopped.other)
-	}
-	if len(may.allow) == 0 {
-		return nil, fmt.Errorf("http-api: none of the calls %v is one of %q", calls, target)
-	}
-	statement := func(effect string, on []string) offer.Effect {
-		var resources []offer.Value
-		for _, r := range on {
-			resources = append(resources, offer.RefTo(outputARN, "/"+stage+"/"+r))
-		}
-		return offer.Policy(effect, []string{"execute-api:Invoke"}, resources)
-	}
-	effects := []offer.Effect{statement("Allow", may.allow)}
-	if len(may.deny) > 0 {
-		effects = append(effects, statement("Deny", may.deny))
-	}
-	if offer.Has(consumer, offer.KeyValue) {
-		effects = append(effects, offer.Pair(ValueURL, offer.RefTo(outputURL, ""), offer.AtMost(maxURL)))
-	}
-	return effects, nil
+	return api.Effects(target, settings, consumer)
 }
 
-const (
-	// stage is the name of the API's one stage, whose calls have no prefix in their address.
-	stage = "$default"
-	// maxURL is well over https://<10 characters>.execute-api.<region>.amazonaws.com.
-	maxURL = 100
-)
+// maxURL is well over https://<10 characters>.execute-api.<region>.amazonaws.com.
+const maxURL = 100
 
 // Catalogue is the README's list of APIs.
 func (Kind) Catalogue() (title, item, text string) {
