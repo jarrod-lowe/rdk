@@ -49,7 +49,7 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 - **One integration for each function**, and one route for each call, with `AWS_IAM`.
 - **One permission on each function**, for this API alone. It is for every call of the API, as Lambda's limit on the size of a function's
   policy is soon reached with one for each.
-- **A log group**, with a name by the naming policy.
+- **A log group**, with a name by the naming policy, and a policy that takes this API's log and no other's.
 
 The stage has no tags, so rdk's Terraform has a second provider, `aws.untagged`. Only a kind that says so gets it. A module of the
 user's does not.
@@ -128,11 +128,24 @@ ARN, tag or condition key of its own for them: our log group's ARN and our tags 
 calls them with the role's credentials, so `aws:CalledVia` holds them to it, and there the role may change only stages of its own API.
 The same condition with another service's name is refused.
 
-What is left: the policy that AWS puts on a log group that takes an API's log lets every API of the account write there. In the live test
-one project's role sent its API's log, with lines of its choosing, to the group of another project's API. The other's own lines went on
-arriving, then and after the first stage was changed back or deleted. A group that takes no API's log is refused.
+### Whose lines the log takes
 
-AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) has more, which were not needed:
+AWS puts a policy on a log group that takes an API's log, and it lets every API of the account write there. In the live test one project's
+role sent its API's log, with lines of its choosing, to the group of another project's API. The other's own lines went on arriving, so it
+can add, and stop nothing. Three forms of a policy were tried on the other's group:
+
+| The group's policy | The other project's stage | This API's own log |
+| --- | --- | --- |
+| AWS's own | Its lines arrive | Arrives |
+| AWS's, but only for streams named `<api-id>_*` | AWS refuses the change of the stage | Arrives. But when its stage is changed, AWS adds its own statement again, for every stream |
+| AWS's own, and a denial for all streams but `<api-id>_*` and the one by which AWS checks a new log | AWS takes the change, and no line arrives | Arrives, also after its stage is changed or made again. AWS leaves the policy |
+
+The module has the third. It needs the API's id, so the order is the API, the group, the policy, the stage. AWS does not document how it
+names the streams: see DD-39.
+
+### What else AWS lists
+
+AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) for the log has more, which were not needed:
 
 | Action | Why not |
 | --- | --- |
