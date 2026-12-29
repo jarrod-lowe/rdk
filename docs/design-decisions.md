@@ -1472,7 +1472,7 @@ stack has another path or boundary.
 add it there and raise `RolesVersion`; a test compares it with every
 connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
 template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
-boundary is one policy of 6,144 characters, of which rdk's own part is 1,808 at the longest names, and
+boundary is one policy of 6,144 characters, of which rdk's own part is 2,270 at the longest names, and
 `rdk apply` counts it. The boundary leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
 cannot create its log group again.
 
@@ -2016,7 +2016,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, and 6 since DD-41). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, and 7 since DD-40). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2174,7 +2174,54 @@ environments (DD-9, DD-29).
 - **`rdk explain` lists them** as `variables.<NAME>`, and the generated README lists those that differ. rdk's own two and those from
   connections are not settings, and are not there.
 - **A policy can also give a setting that is on or off**, as a default or in an entry (DD-29, DD-30, DD-36), and not only a number
-  or a word. `false` is a value like any other, and is never taken for none. No kind has such a setting yet.
+  or a word. `false` is a value like any other, and is never taken for none. A table's `deletion_protection` (DD-40) is one.
+
+---
+
+## DD-40 — Rows in a table
+
+**Decision (the user's, 2026-12-29).** `kind: dynamodb-table` is a table that is charged by use, that AWS refuses to delete, and
+that no function can scan. The design is `docs/superpowers/specs/2026-12-29-dynamodb-table-design.md`.
+
+- **Every table has a partition key and a sort key, both text**, `PK` and `SK`, and an attribute that says when a row expires,
+  `ttl`. A definition can give other names. Text is enough, as a number can be written as text that sorts.
+- **On-demand everywhere, also in `prod`** (the user's). A default that costs money all the time would be a surprise. Only a policy
+  makes a table provisioned, and `rdk apply` then warns, with the policy, the environments and the levels, and no prices.
+- **`capacity_policy` names what a policy has under `capacity`**, by DD-36's rule for names. A level counts only for one of the two
+  modes. So an entry needs `read_units` only for the types of environment where its mode is `provisioned`, and a level that
+  counts in no environment that exists is an error (`policy-entry-unused`), as it would do nothing.
+- **The ceilings are 12,000 read and 4,000 write units a second.** A new table can sustain that, and runaway code costs less than
+  with AWS's own limit alone. `unlimited` takes one away.
+- **Deletion protection is on by default, in every environment.** So a definition that is removed, or a key that is renamed, fails
+  the deployment and keeps the rows. To delete a table takes two deployments. The plan in a pull request warns when a table loses its
+  protection, and when one would be deleted or replaced.
+- **The profiles are `read-only` and `read-write`, with no way to scan.** They list actions, and have no PartiQL, as one of its
+  statements can scan. A connection's resource is the table alone, and no index of it.
+- **`rows` holds a connection to partition keys**, whole or with a `*` at the end. AWS's condition for that
+  (`ForAllValues:StringLike` on `dynamodb:LeadingKeys`) also holds for a call that has no key at all, so each statement asks for one
+  as well (`Null`). `rows` is a list, as each row of one batch must fit one statement.
+- **`dynamodbtable.Statements` turns a profile and rows into statements**, apart from connections, for `limits` (DD-37). Until rows
+  can hold a value of the caller, a limit lets nothing of a table through, and `rdk apply` refuses one that names a table.
+- **The apply role has six actions and not `dynamodb:*`:** those that create, change, tag and delete a table. A write can return the row
+  that it replaces, and an export, a restore or a table's own policy would open the rows to others. All of that would get round
+  DD-34. The plan role reads settings and tags.
+- **The boundary allows a role the same eight actions on rows, in this environment's own tables.** It asks for the table's tags to
+  be there, and not only for no others to be, as a table has them from the start. `RolesVersion` is 7.
+- **The tag `Purpose` has the description, in the letters that DynamoDB takes.** What it refuses becomes a space.
+
+**Not chosen.** `prevent_destroy` in Terraform, which cannot be a variable, and which goes with the definition. A key of the
+project's own for the encryption, which costs money and protects from nobody here. Provisioned capacity in `prod` by default.
+
+**Residual risk / still open.**
+
+- **Another name for `expiry` cannot be deployed in one step.** DynamoDB takes no new name while the old one is on, and the AWS
+  provider does not turn it off first. An administrator has to, and the deploy roles cannot.
+- **With both ceilings `unlimited`, each plan may show a change to them that does nothing.** It depends on what AWS answers for a
+  table with none, and a live test has to show it.
+- **Where access control by tag is off for DynamoDB, no table can be made.** It is a setting of each account and region.
+- **None of it has run in AWS.** AWS's own list has the tags of the resource among the conditions of `CreateTable`, as the
+  apply role needs. The live test has to show that they are the new table's.
+- Streams, backups, indexes, auto scaling and rows in `limits` are left for later.
 
 ---
 
