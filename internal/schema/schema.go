@@ -183,6 +183,10 @@ type Field struct {
 	// input with the setting's name. A test over the registry checks.
 	RdkDefault any
 
+	// RdkDefaultIn is rdk's own value for the types of environment where it is another than
+	// RdkDefault (DD-49). The module is then always told, as it does not know the type.
+	RdkDefaultIn map[string]any
+
 	// OwnDefault is rdk's own value of a setting that no policy can give, for rdk explain.
 	// Parse does not apply it, so that it can be told from what a definition says.
 	OwnDefault any

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -251,6 +252,9 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
+		if len(problems) == 0 {
+			ds = append(ds, checkLinks(c, links, byName, lookup)...)
+		}
 		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)
 		ds = append(ds, problems...)
 		if len(links) == 0 {
@@ -497,6 +501,28 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 	return links, ds
 }
 
+// checkLinks asks a consumer's kind what is wrong with its connections together.
+func checkLinks(c parse.Definition, links []Link, byName map[string]parse.Definition, lookup func(string) (kind.Kind, bool)) []diag.Diagnostic {
+	k, _ := lookup(c.Kind)
+	checker, ok := k.(kind.LinksChecker)
+	if !ok {
+		return nil
+	}
+	var to []emit.Connected
+	for _, l := range links {
+		to = append(to, emit.Connected{Target: l.Target, Kind: l.TargetKind, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
+	}
+	fe := checker.CheckLinks(to)
+	if fe == nil {
+		return nil
+	}
+	if !diag.Known(fe.Code) {
+		return []diag.Diagnostic{{Code: diag.CodeInternal, File: c.File, Field: "connections", Hint: "this is an rdk bug: report it",
+			Summary: fmt.Sprintf("kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary)}}
+	}
+	return []diag.Diagnostic{{Code: fe.Code, File: c.File, Field: fe.Field, Summary: fe.Summary, Hint: fe.Hint}}
+}
+
 // offered is a connection's target with what it offers.
 type offered struct {
 	parse.Definition
@@ -612,7 +638,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.
 		return fail(internal(entry, "validating settings: %v", err))
 	}
 	if checker, ok := t.Target.(kind.ConnectionChecker); ok {
-		if fe := checker.CheckConnection(cn.Target, t.Attrs, settings); fe != nil {
+		if fe := checker.CheckConnection(cn.Target, t.Attrs, settings, caps); fe != nil {
 			at := entry
 			if fe.Field != "" {
 				at += "." + fe.Field

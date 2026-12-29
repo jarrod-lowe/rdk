@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
@@ -289,7 +290,7 @@ func TestAConsumerOfOneKindOfTarget(t *testing.T) {
 // picky is a target that looks at each connection with its own definition.
 type picky struct{ fakeTarget }
 
-func (picky) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
+func (picky) CheckConnection(target string, attrs, settings map[string]any, _ []offer.Capability) *schema.FieldError {
 	if settings["profile"] == "read" {
 		return nil
 	}
@@ -307,6 +308,46 @@ func TestATargetCanRefuseAConnection(t *testing.T) {
 	}
 	if _, ds := resolve([]parse.Definition{def("consumer", "fn", "fn.yaml", conn("photos", nil)), at}, k.lookup); len(ds) > 0 {
 		t.Error(ds)
+	}
+}
+
+// linked is a consumer whose kind looks at all of its connections together.
+type linked struct {
+	fakeConsumer
+	code string
+	seen *[]emit.Connected
+}
+
+func (l linked) CheckLinks(links []emit.Connected) *schema.FieldError {
+	if *l.seen = links; l.code == "" {
+		return nil
+	}
+	return &schema.FieldError{Code: l.code, Field: "connections.photos", Summary: "not together", Hint: "do not"}
+}
+
+func TestAConsumerSeesItsConnectionsTogether(t *testing.T) {
+	photos, good := def("target", "photos", "photos.yaml"), def("consumer", "fn", "fn.yaml", conn("photos", nil))
+	for name, tt := range map[string]struct {
+		code, want string
+		c          parse.Definition
+		asked      bool
+	}{
+		"right":           {"", "", good, true},
+		"wrong":           {diag.CodeConnectionNoCalls, diag.CodeConnectionNoCalls, good, true},
+		"no code of ours": {"made-up", diag.CodeInternal, good, true},
+		"wrong already":   {diag.CodeConnectionNoCalls, diag.CodeConnectionTargetUnknown, def("consumer", "fn", "fn.yaml", conn("nothing-like-it", nil)), false},
+	} {
+		k, seen := stdKinds(), []emit.Connected(nil)
+		k["consumer"] = linked{k["consumer"].(fakeConsumer), tt.code, &seen}
+		_, ds := resolve([]parse.Definition{photos, tt.c}, k.lookup)
+		if tt.want == "" && len(ds) > 0 {
+			t.Errorf("%s: %+v", name, ds)
+		} else if tt.want != "" {
+			only(t, ds, tt.want)
+		}
+		if (len(seen) == 1 && seen[0].Target == "photos" && seen[0].Kind == "target") != tt.asked {
+			t.Errorf("%s: it saw %+v", name, seen)
+		}
 	}
 }
 

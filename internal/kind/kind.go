@@ -270,6 +270,13 @@ type TokenIssuer interface {
 	TokenScopes(attrs map[string]any, project string) []schema.TokenScope
 }
 
+// TestLoginIssuer is an optional capability of a TokenIssuer whose definitions can have logins
+// for tests (DD-49). The pipeline replaces the first secret of each after a deployment.
+type TestLoginIssuer interface {
+	TokenIssuer
+	HasTestLogins(attrs map[string]any) bool
+}
+
 // TokenChecker is an optional capability of a Module: what its definitions create lets in
 // callers with a login token of the project's. rdk apply checks that each token can exist.
 type TokenChecker interface {
@@ -331,7 +338,8 @@ type Target interface {
 // be registered, as for Validate.
 type ConnectionChecker interface {
 	Target
-	CheckConnection(target string, targetAttrs, settings map[string]any) *schema.FieldError
+	// consumer is what the one that connects can receive, as for Effects.
+	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
 }
 
 // OfferOf is what a definition of kind k with these attributes offers. ok is false
@@ -389,6 +397,14 @@ type Consumer interface {
 type Connector interface {
 	Consumer
 	TargetKinds() []string // sorted
+}
+
+// LinksChecker is an optional capability of a Consumer: what its connections come to
+// together, which no single one shows. The resolver asks once every connection is right by
+// itself. The error's Field is within the definition, such as connections.core[0].calls[1].
+type LinksChecker interface {
+	Consumer
+	CheckLinks(links []emit.Connected) *schema.FieldError
 }
 
 // DeployTester is an optional capability of a Resource: the pipeline runs what its definitions

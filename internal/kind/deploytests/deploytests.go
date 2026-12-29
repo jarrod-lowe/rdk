@@ -9,14 +9,19 @@ import (
 	"fmt"
 	"go/token"
 	"io/fs"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
+	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -53,7 +58,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
 		Description: "Tests in Go that the pipeline runs against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
-			"`connections:` to an http-api names the calls that they may make. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
+			"`connections:` to an http-api names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -118,12 +123,59 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 	}, nil
 }
 
-// TargetKinds is what tests can connect to. There is a way to ask only an API whether it works.
-func (Kind) TargetKinds() []string { return []string{"http-api"} }
+// The kinds that tests can connect to. There is a way to ask only an API whether it works, and
+// a user pool gives a login to ask it with.
+const (
+	apiKind  = "http-api"
+	poolKind = "user-pool"
+)
 
-// Capabilities lists what tests can receive: policies on their role, and values.
+// TargetKinds is those kinds.
+func (Kind) TargetKinds() []string { return []string{apiKind, poolKind} }
+
+// Capabilities lists what tests can receive: policies on their role, values, and a login of
+// their own.
 func (Kind) Capabilities() []offer.Capability {
-	return []offer.Capability{offer.Principal, offer.KeyValue}
+	return []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
+}
+
+// CheckLinks refuses tests with no call to make, and a call that takes a login token which no
+// test login of the definition's would have.
+func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
+	var pools []emit.Connected
+	apis := 0
+	for _, l := range links {
+		if l.Kind == poolKind {
+			pools = append(pools, l)
+		} else {
+			apis++
+		}
+	}
+	if apis == 0 {
+		return &schema.FieldError{Code: diag.CodeConnectionNoCalls, Field: "connections",
+			Summary: "the connections name a login and no call to make with it, so there is nothing to test",
+			Hint:    "connect to an " + apiKind + " too, with the calls to test"}
+	}
+	for _, l := range links {
+		if l.Kind != apiKind {
+			continue
+		}
+		calls, _, err := httpapi.NamedCalls(l.Attrs, l.Settings)
+		if err != nil {
+			return &schema.FieldError{Code: diag.CodeInternal, Field: "connections." + l.Target, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
+		}
+		for _, c := range calls {
+			if c.Auth.Check != openapi.AuthToken || slices.ContainsFunc(pools, func(p emit.Connected) bool {
+				return p.Target == c.Auth.Pool && slices.Contains(userpool.TestLoginScopes(p.Attrs, p.Settings), c.Auth.Scope)
+			}) {
+				continue
+			}
+			return &schema.FieldError{Code: diag.CodeConnectionTestLoginMissing, Field: "connections." + l.Target,
+				Summary: fmt.Sprintf("the call %q of %q takes a login token of %q with the scope %q, and no connection gives these tests a login that has it", c.OperationID, l.Target, c.Auth.Pool, c.Auth.Scope),
+				Hint:    fmt.Sprintf("connect to %s: [{ test_login: <name> }], one of its test_logins with the scope %s; or do not name the call", c.Auth.Pool, c.Auth.Scope)}
+		}
+	}
+	return nil
 }
 
 // CheckReceived finds nothing wrong: there is no limit on what tests can get, but for a
@@ -148,7 +200,11 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	values := map[string]string{}
 	for _, r := range effects {
 		if p, ok := r.Policy(); ok && len(p.Condition) == 0 {
-			statements = append(statements, map[string]any{"effect": p.Effect, "actions": p.Actions, "resources": p.Resources})
+			s := map[string]any{"effect": p.Effect, "actions": p.Actions, "resources": p.Resources}
+			// Two test logins of one pool need the same.
+			if !slices.ContainsFunc(statements, func(have map[string]any) bool { return reflect.DeepEqual(have, s) }) {
+				statements = append(statements, s)
+			}
 		} else if kv, ok := r.Pair(); ok {
 			values[kv.Key] = kv.Value
 		} else {

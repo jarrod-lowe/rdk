@@ -103,12 +103,15 @@ const (
 	// Service: the consumer can have an AWS service act for it (a schedule, an
 	// API), and has an output that holds the ARN the service acts for.
 	Service Capability = "service"
+	// TestLogin: the consumer is tests, which can log in as an app of their own (DD-49). A
+	// function never has it.
+	TestLogin Capability = "test-login"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service:
+	case Principal, KeyValue, Service, TestLogin:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

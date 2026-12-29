@@ -103,7 +103,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"s3-bucket":           {true, false},
 		"lambda":              {true, true},
 		"terraform":           {false, true},
-		"user-pool":           {false, false},
+		"user-pool":           {true, false},
 		"published-addresses": {false, false},
 		"external-addresses":  {true, false},
 		"queue":               {true, false},
