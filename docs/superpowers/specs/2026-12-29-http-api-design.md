@@ -116,10 +116,23 @@ denial out.
 | --- | --- | --- |
 | Both | `apigateway:GET` | `/apis/*` with this project's and environment's tags, or with neither |
 | Apply | `apigateway:POST` | `/apis`, with both tags |
-| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request |
+| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request. A route only with `AWS_IAM` |
 | Apply | `apigateway:POST`, `PUT`, `DELETE` | `/tags/*`. AWS checks each change on the API as well |
 | Apply | `logs:CreateLogDelivery`, `UpdateLogDelivery`, `DeleteLogDelivery`, `GetLogDelivery`, `ListLogDeliveries` | The account, and only when API Gateway asks |
 | The boundary | `execute-api:Invoke` | `$default` stages of any API of the account and region |
+
+### Open routes
+
+The deploy role is refused a route with any check but `AWS_IAM`, by `ForAllValues:StringEquals` on `apigateway:Request/RouteAuthorizationType`.
+The key is not there in a request about anything else, and `ForAllValues` lets that through.
+
+| Tried in AWS | Result |
+| --- | --- |
+| A new route with `NONE`, or with nothing about who checks it | Refused |
+| Opening a route that is there | Refused |
+| A route with `AWS_IAM`, another change of a route, and all that the module makes | Allowed |
+| An API that is made together with an open route ("quick create") | **Allowed.** Only Terraform of the user's own can ask for it |
+| An open route of a user's module, before and after an administrator approves its `permissions` | Refused, then allowed. Any other route can be opened then too |
 
 ### For the log
 
@@ -164,6 +177,7 @@ On 29 December 2026, in an account for tests, with a project of its own, `dev` a
 | Which permissions does the log need? | Five, see [above](#for-the-log) |
 | Does AWS judge a stage without tags by its API's? | Yes. The roles were refused each change of `prod`'s API, of another project's, of one without tags, and of `prod`'s stage |
 | Is an unsigned call refused? | Yes, with a 403. A path that is no call is a 404 |
+| Can the deploy role open a route? | Not with the condition [above](#open-routes), but for an API that is made together with a route |
 | Is a function held to its calls? | Yes: refused another call that its path matches, a path below, another method, and the other environment's API |
 | Can another way to write a path get round a denial? | No, of 30 tried. AWS decodes the path and joins double slashes before it picks the route, `%2F` included, and IAM refused each that reached a call that was denied |
 | Does AWS take `/threads:modify`? | Yes. It refuses `/labels/{id}:restore`, as rdk does |

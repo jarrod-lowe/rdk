@@ -17,6 +17,9 @@
 #   SecureString: every later plan stops, until someone deletes it by hand.
 # - It may create functions, log groups, buckets, tables, HTTP APIs and roles for functions. Ask for
 #   other services under permissions in rdk/alerts.yaml.
+# - It may make a route of an API only with authorization_type = "AWS_IAM". For any other, and so
+#   for one that is open to everybody, ask for apigateway:POST, PATCH and DELETE on the routes, under
+#   permissions too. That opens every route of every API that this environment has.
 # - A role made here may itself use only logs, traces, buckets, tables and HTTP APIs. Ask for more, for
 #   it and for functions that use this module, under access in the same file.
 #

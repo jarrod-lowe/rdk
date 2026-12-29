@@ -63,6 +63,16 @@ func (Kind) Policies() []string { return []string{"policy/http-api"} }
 // CodeChecks lists the check of the document.
 func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.OpenAPI} }
 
+// ExplainNote says who gets in, as no setting does.
+func (Kind) ExplainNote() string {
+	return "Every call needs a caller that AWS has checked, and no setting changes that. The deploy role is refused a route without that check.\n" +
+		"A route that is open on purpose is made by a module of your own (kind: terraform), which asks for it in `permissions`:\n" +
+		"  - Effect: Allow\n" +
+		"    Action: [\"apigateway:POST\", \"apigateway:PATCH\", \"apigateway:DELETE\"]\n" +
+		"    Resource: [\"arn:aws:apigateway:${region}::/apis/*/routes\", \"arn:aws:apigateway:${region}::/apis/*/routes/*\"]\n" +
+		"An administrator approves it. It then lets the deploy role open any route of any API of this project, in every environment."
+}
+
 func intp(n int) *int { return &n }
 
 // Schema returns the http-api kind's field metadata.

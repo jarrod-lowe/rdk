@@ -1,6 +1,6 @@
 # The DynamoDB table kind
 
-**Status:** approved on 29 December 2026 and built (DD-40). It has not run in AWS: the live test below comes next. It builds on
+**Status:** approved on 29 December 2026 and built (DD-40). The live test below passed the same day. It builds on
 policies (`2026-12-27-policies-design.md`) and on connections (`2026-12-21-connections-offers-design.md`).
 
 A table that is charged by use, can't be deleted by mistake, and can never be scanned by a function.

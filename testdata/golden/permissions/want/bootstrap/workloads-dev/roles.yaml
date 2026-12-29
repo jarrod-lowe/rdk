@@ -459,6 +459,13 @@ Resources:
               # request with rdk's tags. A definition can still ask for such stages, with a
               # reason that an administrator approves (internal/perm/stages.go), which is
               # why this is no denial.
+              #
+              # A route is made, or changed, only with AWS's own check of who calls: AWS
+              # refuses NONE, and a request that leaves it out, which would be open
+              # (measured). The key has a list, and is not there in a request about anything
+              # else, which ForAllValues lets through. It does not stop an API that is made
+              # together with an open route ("quick create", measured). A definition can ask
+              # for other routes too, so this is no denial either.
               - Sid: ChangeOwnApis
                 Effect: Allow
                 Action:
@@ -467,6 +474,8 @@ Resources:
                   - apigateway:POST
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
                 Condition:
+                  ForAllValues:StringEquals:
+                    apigateway:Request/RouteAuthorizationType: AWS_IAM
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -951,13 +960,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "1404ab05deab3a87ea950f2d2f0dc85affece2f926a151af360992496c996da0"
+    Value: "4dc78ee8eaccea47a2268695861851df2c308bbc6b09f0d784feb1a0b4ef567a"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "124d358aaff422e58758f9b21c1c593664512582a94f7bc5def8cfec7687c4cf"
+    Value: "8aa9107b48e251b78e87ba9d447ab5c09780e64803f5fe7a1fff03eb824bfbb9"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7
