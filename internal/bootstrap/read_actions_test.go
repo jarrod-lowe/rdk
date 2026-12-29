@@ -171,7 +171,7 @@ func TestNoReadingActionIsMissing(t *testing.T) {
 				}
 			}
 		}
-		if n < 10 {
+		if n < 5 { // SQS has 6, the fewest of these services
 			t.Errorf("cfn-lint names %d reading actions of %s: %.300s", n, svc, findings[0].Message)
 		}
 	}
