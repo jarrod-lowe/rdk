@@ -309,8 +309,12 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 	// A branch of only null says that the rest can be null.
 	var branches []*node
 	nullBranch := false
+	const twice = "null fits two choices of the oneOf, so it is refused"
 	for _, b := range list.items {
 		if isNull(b) {
+			if nullBranch && key == "oneOf" {
+				return refuse(b, twice, "remove one of them")
+			}
 			nullable, nullBranch = true, true
 			continue
 		}
@@ -332,7 +336,11 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 		return r.checkEnum(list, s)
 	}
 	if len(branches) == 1 && n.get("type") == nil {
-		return wrap(r.schema(branches[0]), s, nullable)
+		inner := r.schema(branches[0])
+		if nullBranch && key == "oneOf" && r.nullable(inner) {
+			return refuse(list, twice, "remove the choice of null if null is allowed; the other one has it already")
+		}
+		return wrap(inner, s, nullable)
 	}
 	return refuse(list, "rdk makes no type for a choice between schemas", "use a call for each kind, or one object with a field for each. A choice of fixed values, each with const, is allowed, and so is a schema or null")
 }

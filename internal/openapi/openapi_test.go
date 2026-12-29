@@ -377,6 +377,8 @@ func TestProblems(t *testing.T) {
 		"a list in the path":  {path("/{id}", parameter("id", "path", "{type: array, items: {type: string}}", "required: true")), RuleUnsupported, 7, "a list in the path"},
 		"a parameter twice":   {path("/a", parameter("a", "query", "{type: string}"), parameter("a", "query", "{type: string}")), RuleOperation, 7, "there twice"},
 
+		"null twice":           {schema("3.1.0", "{oneOf: [{type: [string, 'null']}, {type: 'null'}]}"), RuleUnsupported, 10, "null fits two"},
+		"two nulls":            {schema("3.1.0", "{oneOf: [{type: 'null'}, {type: string}, {type: 'null'}]}"), RuleUnsupported, 10, "null fits two"},
 		"type without null":    {schema("3.1.0", "{type: string, oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "leaves null out"},
 		"types of a choice":    {schema("3.1.0", "{type: [string, 'null'], oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "another type"},
 		"allOf without null":   {schema("3.1.0", "{type: string, allOf: [{type: [string, 'null']}]}"), RuleUnsupported, 10, "leaves null out"},
