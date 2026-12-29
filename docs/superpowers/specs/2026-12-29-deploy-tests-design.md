@@ -1,6 +1,6 @@
 # Tests of what was deployed
 
-**Status:** approved and built on 29 December 2026 (DD-45). Not yet tried in AWS or GitHub: see [What was tested](#what-was-tested). It builds on
+**Status:** approved and built on 29 December 2026 (DD-45). It was tried in AWS, and not in GitHub: see [What was tested](#what-was-tested). It builds on
 connections (`2026-12-21-connections-offers-design.md`) and on HTTP APIs (`2026-12-29-http-api-design.md`).
 
 After the pipeline has deployed an environment, it runs the project's own Go tests against it. If they fail in development or stage,
@@ -95,7 +95,24 @@ own data, so they come with the account and the region, from the deployment's JS
 - The generated code, compiled, and run by the script against a server that answers as API Gateway does.
 - The jobs, for every way that those before them can end, and the script with stand-ins for `aws`, `curl` and `go`.
 
-**Not tested yet:** that GitHub's token gets the role, that AWS counts the conditions on `ref` and `repository_id`, and a whole run of the pipeline.
+### In AWS
+
+On 29 December 2026 (30 December in New Zealand), in an account for tests, with a project of its own, `dev` and `prod`. Terraform ran from a computer as the real
+apply roles.
+
+| What was asked | What AWS showed |
+| --- | --- |
+| Do the deploy roles make, change and delete the tests' role? | Yes, with `roles.yaml` as it was. The plan role's next plan was empty |
+| Do the first tests pass as rdk writes them? | Yes, in both environments. The one that can write was skipped, in `prod` because of its type |
+| Is the role held to its calls? | The three that were named got an answer. Another call of the API, `prod`'s API, buckets, the state and calling a function directly were refused |
+| Who can use the role? | An administrator and the apply role were refused |
+| Does a failing test fail the run? | Yes, and the message names the test |
+| What if the definition names another call? | It got a file of its own, and its tests passed. A file that had been edited was left alone |
+
+For the checks of its calls, the role's trust was opened to an administrator for a few minutes, as only GitHub can give a job's token.
+
+**Not tested:** that GitHub's token gets the role with the conditions on `ref` and `repository_id`, which AWS documents, and a whole run of the
+pipeline. Sending a request again, when AWS does not know a permission yet, was tried only against a stand-in.
 
 ## Left for later
 

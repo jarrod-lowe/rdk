@@ -2585,6 +2585,8 @@ call an API (DD-34).
 - **Nothing tested is a failure:** a missing address, no tests, or every test skipped. Only in production may all be skipped.
 - **The output of the tests cannot give GitHub commands,** as an API's answer can be in it.
 - **`RolesVersion` stays as it is.** The apply role may already make such a role, and the boundary already lets one call the project's APIs.
+- **The live test passed on 2026-12-29**, and the design has what it showed. Not tested: that GitHub's token gets the role, and a whole run of
+  the pipeline.
 
 **Not chosen.** Tests in the hook `post-apply`, for the reason above. A Lambda function that tests from inside AWS, which is one more
 thing to deploy and shows less. A rollback when tests fail: Terraform has none, and to go back is a deployment of its own.
