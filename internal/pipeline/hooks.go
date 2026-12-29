@@ -26,6 +26,8 @@ type hookSpec struct {
 	credentials []string
 	// environment is the comment on the environment of a job with no credentials.
 	environment string
+	// note is what else to know before writing the hook, as comment lines.
+	note string
 }
 
 // applyRole is what hooks in the apply job can do. It is less than an
@@ -58,19 +60,26 @@ const checkEnvironment = `# Environment: none of the RDK_* environment variables
 # missing, say which, and exit with 1: a check that could not run has not passed.
 `
 
+// testsNote keeps a person from writing tests here, where they would only get AccessDenied.
+const testsNote = `# To test what was deployed, define a kind: deploy-tests in rdk/, and do not
+# do it here: its tests have a role that may call your API, which this one may not,
+# and production waits for them. The README of rdk has an example.
+#
+`
+
 var hookSpecs = []hookSpec{
-	{"check", "as one of the code checks, on every pull request and before anything is deployed", "code-checks (hook-check)", nil, checkEnvironment},
-	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", nil, buildEnvironment},
-	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", nil, buildEnvironment},
+	{"check", "as one of the code checks, on every pull request and before anything is deployed", "code-checks (hook-check)", nil, checkEnvironment, ""},
+	{"pre-build", "before the Lambdas are built (go run ./rdk-managed/build)", "build", nil, buildEnvironment, ""},
+	{"post-build", "after the Lambdas are built, before the build is saved for the plan and apply jobs", "build", nil, buildEnvironment, ""},
 	{"pre-plan", "in each environment's plan job, after the bootstrap check and before terraform plans", "plan (pull requests)",
 		[]string{
 			"the plan role. It is read-only, for the settings of what this project has in",
 			"this environment. It cannot read what is stored in the account, the project's",
-			"own data included, nor call a Lambda function."}, ""},
+			"own data included, nor call a Lambda function."}, "", ""},
 	{"pre-apply", "in each environment's apply job, after the bootstrap check and before terraform applies", "apply (merges to main)",
-		applyRole, ""},
+		applyRole, "", ""},
 	{"post-apply", "in each environment's apply job, after terraform has applied successfully", "apply (merges to main)",
-		applyRole, ""},
+		applyRole, "", testsNote},
 }
 
 // Hooks returns the six seeded hooks, in the order the pipeline reaches
@@ -110,6 +119,7 @@ func (s hookSpec) script() string {
 		w("# AWS credentials: the job's own are active, for %s\n", strings.Join(s.credentials, "\n# "))
 	}
 	w("#\n")
+	b.WriteString(s.note)
 	w("# A non-zero exit fails the job.\n")
 	w("#\n")
 	w("# This is trusted code: it runs inside the pipeline's job, with whatever\n")

@@ -115,7 +115,10 @@ type Parameter struct {
 	Description string
 	// Schema is of a text, a number, a boolean, or a list of them.
 	Schema *Schema
-	At     Place
+	// Example is the document's first example of the value, in JSON, or "". The schema can have
+	// one of its own. Neither is checked against the schema.
+	Example string
+	At      Place
 }
 
 // Body is what a request or a reply carries.

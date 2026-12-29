@@ -330,10 +330,13 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 
 const callsSetting = "calls"
 
+// ValueURL is the offer's name for the API's address.
+const ValueURL = "url"
+
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
-		Description: "Leave to make the calls that are named and no other, and the API's address. The function signs its requests with its own role, as for any AWS service. A call that takes a login token cannot be named, as a function has none.",
+		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none.",
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
 			{Name: callsSetting, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
@@ -354,6 +357,21 @@ func asked(settings map[string]any) []string {
 	return calls
 }
 
+// NamedCalls is the calls that a connection with these settings may make, in the document's
+// order, and the document itself, for a kind that generates code for them.
+func NamedCalls(attrs, settings map[string]any) ([]openapi.Call, *openapi.Document, error) {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return nil, nil, err
+	}
+	named := asked(settings)
+	calls := slices.DeleteFunc(slices.Clone(doc.Calls), func(c openapi.Call) bool { return !slices.Contains(named, c.OperationID) })
+	if len(calls) != len(named) {
+		return nil, nil, fmt.Errorf("http-api: the document has %d of the calls %v", len(calls), named)
+	}
+	return calls, doc, nil
+}
+
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
 // given without others.
 func (Kind) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
@@ -371,15 +389,15 @@ func (Kind) CheckConnection(target string, attrs, settings map[string]any) *sche
 		}
 	}
 	slices.Sort(ids)
-	may := "the calls that a function can make are " + strings.Join(ids, ", ")
+	may := "the calls that a role can make are " + strings.Join(ids, ", ")
 	if len(ids) == 0 {
-		may = "every call of this API takes a login token, so a function can make none"
+		may = "every call of this API takes a login token, so a role can make none"
 	}
 	calls := asked(settings)
 	for i, id := range calls {
 		if slices.Contains(logins, id) {
 			return &schema.FieldError{Code: diag.CodeConnectionCallToken, Field: fmt.Sprintf("%s[%d]", callsSetting, i),
-				Summary: fmt.Sprintf("is %q, which takes a login token, and a function signs with its role and has none", id),
+				Summary: fmt.Sprintf("is %q, which takes a login token, and what connects here signs with a role and has none", id),
 				Hint:    may + "; for the same work, add a call to " + file + " with x-rdk-auth: iam and another function, which can share Go packages"}
 		}
 		if !slices.Contains(ids, id) {
@@ -443,7 +461,7 @@ func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, c
 		effects = append(effects, statement("Deny", may.deny))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
-		effects = append(effects, offer.Pair("url", offer.RefTo(outputURL, ""), offer.AtMost(maxURL)))
+		effects = append(effects, offer.Pair(ValueURL, offer.RefTo(outputURL, ""), offer.AtMost(maxURL)))
 	}
 	return effects, nil
 }

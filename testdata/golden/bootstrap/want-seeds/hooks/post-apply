@@ -24,6 +24,10 @@
 # project's own data included: files, rows, messages, log events, parameters
 # and secrets. Nor can it call a Lambda function.
 #
+# To test what was deployed, define a kind: deploy-tests in rdk/, and do not
+# do it here: its tests have a role that may call your API, which this one may not,
+# and production waits for them. The README of rdk has an example.
+#
 # A non-zero exit fails the job.
 #
 # This is trusted code: it runs inside the pipeline's job, with whatever

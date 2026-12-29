@@ -37,9 +37,10 @@ const (
 	// maxWaitSeconds is 11 hours. SQS hides a message for 12 hours at most, counted from when
 	// the function got it, and the function may have run for a while by then.
 	maxWaitSeconds = 11 * 60 * 60
-	// maxWaits keeps all the waits together under the 14 days that SQS keeps a message for: SQS
-	// would else delete one that still has tries, and never set it aside.
-	maxWaits = 30
+	// maxWaits keeps all the waits together under the 14 days that SQS keeps a message for, with
+	// 15 minutes for each try and some time to spare: SQS would else delete one that still has
+	// tries, and never set it aside.
+	maxWaits = 28
 )
 
 // defaultWaits are the waits of the default policy: 1, 5, 15 and 60 minutes.

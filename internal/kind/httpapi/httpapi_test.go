@@ -292,7 +292,7 @@ func TestAConnection(t *testing.T) {
 	if fe := New().CheckConnection("core", logins, set("oen")); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || strings.Contains(fe.Hint, "one") {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one")); fe == nil || !strings.Contains(fe.Hint, "a function can make none") {
+	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one")); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
 		t.Errorf("%+v", fe)
 	}
 	if _, err := New().Effects("core", logins, set("one"), nil, nil); err == nil {

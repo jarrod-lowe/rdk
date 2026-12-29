@@ -656,3 +656,22 @@ func TestADeepDocumentIsRefusedQuickly(t *testing.T) {
 		}
 	}
 }
+
+// rdk's own starter tests send them.
+func TestExamplesAreKept(t *testing.T) {
+	d := mustParse(t, document("3.1.0", secure, `  /a/{one}/{two}/{three}/{four}:
+    get:
+      operationId: a
+      responses: {"200": {description: d}}
+      parameters:
+        - {name: one, in: path, required: true, schema: {type: string, example: in schema}, example: a1}
+        - {name: two, in: path, required: true, schema: {type: integer}, examples: {first: {$ref: "#/components/examples/Two"}, second: {value: 3}}}
+        - {name: three, in: path, required: true, schema: {type: string, examples: [x, y]}}
+        - {name: four, in: path, required: true, schema: {type: string}, examples: {away: {externalValue: "https://example.com/x"}}}`,
+		`  examples: {Two: {value: 2}}`))
+	p := d.Calls[0].Parameters
+	got := []string{p[0].Example, p[0].Schema.Example, p[1].Example, p[2].Example, p[2].Schema.Example, p[3].Example}
+	if want := []string{`"a1"`, `"in schema"`, "2", "", `"x"`, ""}; !slices.Equal(got, want) {
+		t.Errorf("examples = %q, want %q", got, want)
+	}
+}

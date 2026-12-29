@@ -105,18 +105,19 @@ func TestMistakesWithLoginTokens(t *testing.T) {
 		line        int
 		field, hint string
 	}{
-		"no scope":           {doc("login: [api]", "login: []"), diag.CodeAPICallToken, "api/openapi.yaml", 10, "", ""},
-		"two scopes":         {doc("login: [api]", "login: [api, spare]"), diag.CodeAPICallToken, "api/openapi.yaml", 10, "", ""},
-		"no such pool":       {doc("pool: people", "pool: poeple"), diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "components.securitySchemes.login.x-rdk-user-pool", `"people"`},
-		"no pool at all":     {map[string]string{"rdk/people.yaml": photosYAML}, diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "", "kind: user-pool"},
-		"another kind":       {doc("pool: people", "pool: mail"), diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "", "people"},
-		"no such scope":      {doc("login: [api]", "login: [admin]"), diag.CodePoolScopeUnknown, "api/openapi.yaml", 10, "", "api, spare"},
-		"a token's scope":    {doc("login: [api]", "login: [demo/api]"), diag.CodePoolScopeUnknown, "api/openapi.yaml", 10, "", "without the project's"},
-		"nobody's scope":     {doc("login: [api]", "login: [spare]"), diag.CodeAPIScopeNoClient, "api/openapi.yaml", 10, "", "rdk/people.yaml"},
-		"both callers":       {doc("x-rdk-function: me, ", ""), diag.CodeFunctionCallersMixed, "api/openapi.yaml", 10, "", ""},
-		"a role's limit":     {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/me.yaml": strings.Replace(limitedMail("caller.role"), "name: mail", "name: me", 1)}, diag.CodeLimitInputMismatch, "me.yaml", 0, "limits.own.values.user.from", "token.sub"},
-		"a role's own limit": {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
-		"a connection":       {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - calls: [me]\n"}, diag.CodeConnectionCallToken, "reader.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
+		"no scope":            {doc("login: [api]", "login: []"), diag.CodeAPICallToken, "api/openapi.yaml", 10, "", ""},
+		"two scopes":          {doc("login: [api]", "login: [api, spare]"), diag.CodeAPICallToken, "api/openapi.yaml", 10, "", ""},
+		"no such pool":        {doc("pool: people", "pool: poeple"), diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "components.securitySchemes.login.x-rdk-user-pool", `"people"`},
+		"no pool at all":      {map[string]string{"rdk/people.yaml": photosYAML}, diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "", "kind: user-pool"},
+		"another kind":        {doc("pool: people", "pool: mail"), diag.CodeAPIUserPoolUnknown, "api/openapi.yaml", 5, "", "people"},
+		"no such scope":       {doc("login: [api]", "login: [admin]"), diag.CodePoolScopeUnknown, "api/openapi.yaml", 10, "", "api, spare"},
+		"a token's scope":     {doc("login: [api]", "login: [demo/api]"), diag.CodePoolScopeUnknown, "api/openapi.yaml", 10, "", "without the project's"},
+		"nobody's scope":      {doc("login: [api]", "login: [spare]"), diag.CodeAPIScopeNoClient, "api/openapi.yaml", 10, "", "rdk/people.yaml"},
+		"both callers":        {doc("x-rdk-function: me, ", ""), diag.CodeFunctionCallersMixed, "api/openapi.yaml", 10, "", ""},
+		"a role's limit":      {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/me.yaml": strings.Replace(limitedMail("caller.role"), "name: mail", "name: me", 1)}, diag.CodeLimitInputMismatch, "me.yaml", 0, "limits.own.values.user.from", "token.sub"},
+		"a role's own limit":  {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
+		"a connection":        {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - calls: [me]\n"}, diag.CodeConnectionCallToken, "reader.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
+		"a deployment's test": {map[string]string{"rdk/smoke.yaml": smoke("me")}, diag.CodeConnectionCallToken, "smoke.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
 	} {
 		_, err := Run(repoOf(t, loginFiles(tt.files)), "v")
 		all := everyMistake(err)
