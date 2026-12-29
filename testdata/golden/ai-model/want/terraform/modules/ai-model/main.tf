@@ -45,6 +45,8 @@ resource "aws_bedrock_inference_profile" "this" {
   }
 
   # Its users get the new profile before the old one goes. Two may have one name.
+  # IAM takes a while to use their new policy, so calls can be refused until then,
+  # mostly for seconds. Whoever calls a model should try again.
   lifecycle {
     create_before_destroy = true
   }
