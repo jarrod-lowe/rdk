@@ -98,7 +98,7 @@ role's credentials, so limits need no permission for X-Ray.
 The role of a function with `limits:` may call `sts:GetScopedCredentials`, and no other role may. The permissions boundary
 allows it, so `RolesVersion` is 5, and every environment needs a bootstrap. The action has no resource to name, and can
 only narrow. The statement is `LimitCallers`, and rdk's own part of the boundary is 1,176 characters with it, at the longest
-names (1,085 before). The plan and apply roles are as they were. (DD-41 has since made them 6 and 1,808.)
+names (1,085 before). The plan and apply roles are as they were. (DD-41 has since made them 6 and 1,808, and DD-40 7 and 2,270.)
 
 A limit's policy never has `sts:AssumeRole`. A role that is assumed does not keep the limit, so that is the one way round it.
 

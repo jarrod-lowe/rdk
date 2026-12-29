@@ -770,12 +770,12 @@ func TestMalformedRoleDefinitionsAreRefused(t *testing.T) {
 	for name, tc := range map[string]struct{ from, to string }{
 		"no plan role":          {`"plan_role": "acme-dev-rdk-plan"`, `"was": ""`},
 		"an apply role number":  {`"apply_role": "acme-dev-rdk-apply"`, `"apply_role": 1`},
-		"no version":            {`"roles_version": 6`, `"was": 5`},
-		"a version as a string": {`"roles_version": 6`, `"roles_version": "5"`},
-		"a fractional version":  {`"roles_version": 6`, `"roles_version": 5.5`},
-		"version zero":          {`"roles_version": 6`, `"roles_version": 0`},
-		"a huge version":        {`"roles_version": 6`, `"roles_version": 99999999999999999999`},
-		"a larger one still":    {`"roles_version": 6`, `"roles_version": 1e1000`},
+		"no version":            {`"roles_version": 7`, `"was": 5`},
+		"a version as a string": {`"roles_version": 7`, `"roles_version": "5"`},
+		"a fractional version":  {`"roles_version": 7`, `"roles_version": 5.5`},
+		"version zero":          {`"roles_version": 7`, `"roles_version": 0`},
+		"a huge version":        {`"roles_version": 7`, `"roles_version": 99999999999999999999`},
+		"a larger one still":    {`"roles_version": 7`, `"roles_version": 1e1000`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSandbox(t, sample())

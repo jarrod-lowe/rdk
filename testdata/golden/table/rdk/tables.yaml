@@ -1,0 +1,14 @@
+kind: policy/dynamodb-table
+name: tables
+description: How tables are paid for
+capacity:
+  small:
+    max_read_units: { default: 1000 }
+    max_write_units: { default: 500, prod: unlimited }
+  steady:
+    mode: { default: on-demand, prod: provisioned }
+    read_units: { prod: 20 }
+    write_units: { prod: 10 }
+defaults:
+  capacity: { default: small }
+  deletion_protection: { dev: false }

@@ -111,6 +111,8 @@ Resources:
             Action:
               - bedrock:GetInferenceProfile
               - bedrock:ListTagsForResource
+              - dynamodb:Describe*
+              - dynamodb:List*
               - iam:Get*
               - iam:List*
               - lambda:Get*
@@ -121,6 +123,7 @@ Resources:
               - s3:List*
             Resource:
               - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+              - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
@@ -361,7 +364,7 @@ Resources:
             Version: "2012-10-17"
             Statement:
               # Create what will carry both tags, and change what does. When a function,
-              # a log group or a role is created, AWS counts the tags in the request as
+              # a log group, a table or a role is created, AWS counts the tags in the request as
               # the new resource's own. So asking for both on the resource lets a new one
               # be made with them and not without, and stops an untagged one that
               # something else made from being tagged, and so taken over.
@@ -373,6 +376,10 @@ Resources:
               # The roles are here for their tags alone: IAM has no boundary condition
               # for these two actions. ChangeOwnRoles has the rest.
               #
+              # Of DynamoDB's actions, only what Terraform calls. A write of a row can
+              # return the old one, and an export, a restore or a table's own policy are
+              # ways around ReadPolicy too (DD-40).
+              #
               # A model's profile can be in any region, and its ARN has an id that AWS
               # makes up and no name, so only the tags hold it. Its actions are written
               # out, as this role has no need to use a model.
@@ -383,6 +390,12 @@ Resources:
                   - bedrock:DeleteInferenceProfile
                   - bedrock:TagResource
                   - bedrock:UntagResource
+                  - dynamodb:CreateTable
+                  - dynamodb:DeleteTable
+                  - dynamodb:TagResource
+                  - dynamodb:UntagResource
+                  - dynamodb:UpdateTable
+                  - dynamodb:UpdateTimeToLive
                   - lambda:*
                   - logs:*
                   - s3:*
@@ -390,6 +403,7 @@ Resources:
                   - iam:UntagRole
                 Resource:
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   # The buckets and their objects: * matches a slash too.
@@ -686,6 +700,25 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of
+          # whose statements can scan. A table's tags count from the start, so this asks
+          # for them, and another project's table whose name overlaps is refused.
+          - Sid: UseOwnTables
+            Effect: Allow
+            Action:
+              - dynamodb:BatchGetItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:ConditionCheckItem
+              - dynamodb:DeleteItem
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:Query
+              - dynamodb:UpdateItem
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What connections to models grant, in any region. A profile's ARN has no name
           # in it, so its tags alone say whose it is, and they are there from the start.
           - Sid: UseOwnModels
@@ -725,7 +758,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "6"
+    Value: "7"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -738,13 +771,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "ee8a3633f9d0a07fdfd636ff2de9f18ac7a85f5badbae65dd561f6f148275922"
+    Value: "c6d3a7a34d9996da562c72af4e7cebd061686d587fef1e01873a4dca69a6c4d4"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: ea7da921496ae4476ee2359a173e3e763b1a4a0808ecae854794e666c6ff2626
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "78225e09c5f070b888aaea5ac55263227622fe63c5ce9752dce6d38986ab5f0e"
+    Value: "62c631b4d83353c1d6f5c8b573611b9afdf21f090606a66ab986821bb0a18aac"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

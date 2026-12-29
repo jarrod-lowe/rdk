@@ -20,6 +20,7 @@
     "Crossplane",
     "Dependabot",
     "DynamoDB",
+    "dynamodbtable",
     "Encore",
     "filebase",
     "fileset",

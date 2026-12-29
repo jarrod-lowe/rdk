@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -118,7 +119,7 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	if string(a) != string(b) {
 		t.Error("the shared part of the template changed")
 	}
-	if out["RolesVersion"].(map[string]any)["Value"] != "6" {
+	if out["RolesVersion"].(map[string]any)["Value"] != strconv.Itoa(RolesVersion) {
 		t.Error("RolesVersion moved")
 	}
 	if hash, err := RolesTemplateSHA256(spec.Permissions); err != nil || !strings.Contains(text, hash) || hash == hashOf(rolesTemplate) {
@@ -185,7 +186,7 @@ func TestWhatPermissionsAllow(t *testing.T) {
 			{"its API", true, "apigateway:POST apigateway:PATCH apigateway:DELETE", api + "/apis/abc", own},
 			{"another's API", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", api + "/apis/abc/routes", other},
 			{"a tagged stage on any API", false, "apigateway:POST", api + "/apis/abc/stages", taggedStage},
-			{"another service", false, "dynamodb:CreateTable", "arn:aws:dynamodb:us-east-1:111111111111:table/acme-dev-x", own},
+			{"another service", false, "kinesis:CreateStream", "arn:aws:kinesis:us-east-1:111111111111:stream/acme-dev-x", own},
 			{"its own policy", false, "iam:CreatePolicyVersion iam:DeletePolicy iam:DetachRolePolicy iam:SetDefaultPolicyVersion", policyARN + "acme-dev-rdk-bootstrap-Permissions-ABC", own},
 		}},
 		{apiGrant + openGrant, []policyCase{

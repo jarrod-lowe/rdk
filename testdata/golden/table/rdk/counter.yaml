@@ -1,0 +1,5 @@
+kind: terraform
+name: counter
+description: Counts what is in the main table
+connections:
+  main: [{ profile: read-only, rows: [TOTALS] }]

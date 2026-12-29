@@ -1,0 +1,9 @@
+# Its own names, how it is paid for, and that it may be deleted anywhere.
+kind: dynamodb-table
+name: sessions
+description: "Who is logged in, for a while"
+partition_key: Session
+sort_key: Part
+expiry: expires_at
+capacity_policy: steady
+deletion_protection: false

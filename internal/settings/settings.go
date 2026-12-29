@@ -46,6 +46,9 @@ type Source struct {
 	// Chosen is the policy with the default that names the entry. It is empty if the
 	// definition does.
 	Chosen string
+	// Unused is why a setting does not count (schema.Field.When), such as "capacity.mode is
+	// on-demand". It then has no value, and nothing is wrong. The rest is empty.
+	Unused string
 }
 
 // Value is one setting's value in one environment.
@@ -138,9 +141,22 @@ type item struct {
 	// entry is the block of a policy that has the setting in its entries, and folder the key that the
 	// field that names the entry is under, if it is in a map. Both are empty for a setting that is a field.
 	entry, folder string
+	beside        []schema.Field // the settings of the same entry, this one too
 }
 
 func (i item) name() string { return schema.SettingName(i.path...) }
+
+// other is another setting of the same entry.
+func (i item) other(setting string) item {
+	i.path = append(slices.Clone(i.path[:len(i.path)-1]), setting)
+	i.field = fieldIn(i.beside, setting)
+	return i
+}
+
+func fieldIn(fields []schema.Field, name string) schema.Field {
+	n := slices.IndexFunc(fields, func(f schema.Field) bool { return f.Name == name })
+	return fields[n] // a test over the registry checks that When names one
+}
 
 // itemsOf is the settings that d has, in the order of the kind's fields.
 func itemsOf(d parse.Definition) []item {
@@ -154,7 +170,7 @@ func itemsOf(d parse.Definition) []item {
 			out = append(out, item{path: []string{f.Name}, field: f})
 		}
 		for _, s := range f.Entry {
-			out = append(out, item{path: []string{f.EntryBlock(), s.Name}, field: s, entry: f.EntryBlock()})
+			out = append(out, item{path: []string{f.EntryBlock(), s.Name}, field: s, entry: f.EntryBlock(), beside: f.Entry})
 		}
 		if f.Item == nil {
 			continue
@@ -163,7 +179,7 @@ func itemsOf(d parse.Definition) []item {
 		for _, folder := range slices.Sorted(maps.Keys(byFolder)) {
 			for _, e := range f.Item.Fields {
 				for _, s := range e.Entry {
-					out = append(out, item{path: []string{f.Name, folder, s.Name}, field: s, entry: e.EntryBlock(), folder: folder})
+					out = append(out, item{path: []string{f.Name, folder, s.Name}, field: s, entry: e.EntryBlock(), folder: folder, beside: e.Entry})
 				}
 			}
 		}
@@ -317,12 +333,21 @@ func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ, chos
 // means rdk's own value, but under a folder it means what the folder is in: a folder with
 // a shorter name, or else the whole definition.
 func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
+	if when := i.field.When; when != nil {
+		other := i.other(when.Setting)
+		if is := r.entrySays(d, other, typ)[0].Value; is != nil && is != when.Is {
+			return []Value{{Source: Source{Unused: fmt.Sprintf("%s is %v", other.name(), is)}}}
+		}
+	}
 	var out []Value
 	ended := false // rdk's own value holds here, so nothing after it could
 	add := func(name, chosen string, whole bool) {
 		v, ok := r.fromEntry(d.Kind, i.entry, name, i.field, typ, chosen)
 		if whole = whole && !ended; !ok && whole {
-			v, ended = Value{Value: i.field.RdkDefault}, true
+			if i.field.RdkDefault != nil { // else the entry has to say it, and v names it
+				v = Value{Value: i.field.RdkDefault}
+			}
+			ended = true
 		}
 		if ok || whole {
 			out = append(out, v)
@@ -346,7 +371,7 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 		name, _ := v.Value.(string)
 		add(name, v.Source.File, true)
 	}
-	if !ended {
+	if !ended && (i.field.RdkDefault != nil || len(out) == 0) {
 		out = append(out, Value{Value: i.field.RdkDefault})
 	}
 	if out[0].Value == nil {
@@ -449,10 +474,14 @@ func (r rules) together(d parse.Definition, envs []naming.Environment) []schema.
 	}
 	var out []schema.Settings
 	for _, e := range envs {
-		s := schema.Settings{Where: where(e), Values: map[string]any{}}
+		s := schema.Settings{Where: where(e), Values: map[string]any{}, Origins: map[string]schema.Origin{}}
 		for _, i := range itemsOf(d) {
-			if v := r.says(d, i, e.Type)[0].Value; v != nil {
-				s.Values[i.name()] = v
+			v := r.says(d, i, e.Type)[0]
+			if v.Value != nil {
+				s.Values[i.name()] = v.Value
+			}
+			if v.Source.Key != "" {
+				s.Origins[i.name()] = schema.Origin{File: v.Source.File, Entry: v.Source.Entry}
 			}
 		}
 		out = append(out, s)
@@ -471,7 +500,7 @@ func (r rules) setting(d parse.Definition, i item, envs []naming.Environment) Se
 	}
 	if len(envs) == 0 { // what it would be for each type, where that is known
 		for _, typ := range Types {
-			if v := r.says(d, i, typ)[0]; v.Value != nil {
+			if v := r.says(d, i, typ)[0]; v.Value != nil || v.Source.Unused != "" {
 				values = append(values, v)
 			}
 		}
@@ -596,15 +625,31 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 			if out[d.Kind][field] == nil {
 				out[d.Kind][field] = map[string]entry{}
 			}
-			more := readBlock(d, block.Name, field, out[d.Kind][field], envs)
+			more := readBlock(d, block.Name, field, entryFields(d.Kind, field), out[d.Kind][field], envs)
 			ds = append(ds, more...)
 		}
 	}
 	return out, ds
 }
 
-// readBlock adds the entries of one block of one policy to those with the same use.
-func readBlock(d parse.Definition, block, field string, to map[string]entry, envs []naming.Environment) []diag.Diagnostic {
+// entryFields is the settings of an entry, as the kind that the policy is about has them.
+// There are none for a size.
+func entryFields(policyKind, field string) []schema.Field {
+	k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
+	if !ok {
+		return nil
+	}
+	for _, f := range k.Schema().Fields {
+		if len(f.Entry) > 0 && f.EntryBlock() == field {
+			return f.Entry
+		}
+	}
+	return nil
+}
+
+// readBlock adds the entries of one block of one policy to those with the same use. The
+// fields are the settings that an entry can have.
+func readBlock(d parse.Definition, block, field string, fields []schema.Field, to map[string]entry, envs []naming.Environment) []diag.Diagnostic {
 	var ds []diag.Diagnostic
 	byName, _ := d.Attrs[block].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
@@ -622,13 +667,71 @@ func readBlock(d parse.Definition, block, field string, to map[string]entry, env
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			values, _ := bySetting[setting].(map[string]any)
 			ds = append(ds, checkKeys(d.File, at+"."+setting, values, envs)...)
-			ds = append(ds, checkComplete(codesOf(field).incomplete, d.File, at+"."+setting, values, envs)...)
+			if !slices.ContainsFunc(fields, func(f schema.Field) bool { return f.Name == setting && f.When != nil }) {
+				ds = append(ds, checkComplete(codesOf(field).incomplete, d.File, at+"."+setting, values, envs)...)
+			}
 			e.settings[setting] = byType{}
 			for key, v := range values {
 				e.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Key: key, Field: field, Entry: name}}
 			}
 		}
+		ds = append(ds, checkWhen(d.File, at, fields, e, bySetting, envs)...)
 		to[name] = e
+	}
+	return ds
+}
+
+// checkWhen checks the settings of an entry that count only beside a value of another
+// (schema.Field.When): that they have a value wherever they count, and that they count
+// somewhere if they are given.
+func checkWhen(file, at string, fields []schema.Field, e entry, given map[string]any, envs []naming.Environment) []diag.Diagnostic {
+	in := envs
+	if len(envs) == 0 {
+		for _, typ := range Types {
+			in = append(in, naming.Environment{Type: typ})
+		}
+	}
+	var ds []diag.Diagnostic
+	for _, f := range fields {
+		if f.When == nil {
+			continue
+		}
+		other, says := e.settings[f.When.Setting]
+		var counts []naming.Environment
+		known := true
+		for _, env := range in {
+			is := fieldIn(fields, f.When.Setting).RdkDefault
+			if says {
+				v, _ := other.in(env.Type)
+				is = v.Value
+			}
+			known = known && is != nil // else there is an error for the other one already
+			if is == f.When.Is {
+				counts = append(counts, env)
+			}
+		}
+		values, set := given[f.Name].(map[string]any)
+		field := at + "." + f.Name
+		if len(counts) == 0 {
+			if set && known {
+				ds = append(ds, diag.Diagnostic{
+					Code: diag.CodePolicyEntryUnused, File: file, Field: field,
+					Summary: fmt.Sprintf("%q does nothing: it is only for where %s is %s, and that is in no environment", field, f.When.Setting, f.When.Is),
+					Hint:    fmt.Sprintf("remove it, or set %s to %s", f.When.Setting, f.When.Is),
+				})
+			}
+			continue
+		}
+		if !set && !f.Required {
+			continue
+		}
+		if len(envs) == 0 {
+			counts = nil
+		}
+		for _, d := range checkComplete(diag.CodePolicyEntryIncomplete, file, field, values, counts) {
+			d.Summary += fmt.Sprintf(". It needs one where %s is %s", f.When.Setting, f.When.Is)
+			ds = append(ds, d)
+		}
 	}
 	return ds
 }

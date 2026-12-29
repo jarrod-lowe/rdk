@@ -48,8 +48,9 @@ func hashOf(b []byte) string {
 // a project already deployed keeps deploying, with a warning. Version 3's roles
 // could read what is stored in the whole account (DD-34). Version 4's boundary refuses a
 // function its limited credentials (DD-37). Version 5's roles know nothing of Bedrock: they
-// can neither make an ai-model's profile nor let a function use one (DD-41).
-const RolesVersion = 6
+// can neither make an ai-model's profile nor let a function use one (DD-41). Version 6's can
+// neither make a table nor let a function use one (DD-40).
+const RolesVersion = 7
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

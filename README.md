@@ -447,6 +447,94 @@ This is for mistakes, and not for code that means harm: the role's credentials a
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
 with the caller's value.
 
+## Keep rows in a table
+
+`rdk/main.yaml` is all that a DynamoDB table needs:
+
+```yaml
+kind: dynamodb-table
+name: main
+description: Accounts, threads and messages
+```
+
+- **The keys are text, and are named `PK` and `SK`.** Every table has both. `partition_key` and `sort_key` give
+  other names.
+- **A row can expire.** Put the time in the attribute `ttl`, as a number: the seconds since 1970. A row without it
+  stays. `expiry` gives another name. DynamoDB deletes a row some time after that, typically within two days, so
+  code that cares must look at the time itself. `ttl` is one of DynamoDB's own words, so in an expression write
+  `#ttl`, and say what it is in `ExpressionAttributeNames`.
+- **Choose these names before the first deployment.** Another key needs a new table, and AWS refuses to delete the old
+  one, so the deployment fails and the table stays. For another `expiry`, somebody first has to turn off Time to Live on the
+  table by hand, and wait for up to an hour.
+- **It has no indexes, streams or backups yet.**
+
+### Who may use which rows
+
+A connection can be for some partition keys, as in `rdk/open-thread.yaml`:
+
+```yaml
+kind: lambda
+name: open-thread
+description: Opens a thread
+input: { type: Open }
+output: { type: Thread }
+connections:
+  main:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["LOGIN#*", ACCTS] }
+```
+
+This one can read and change the rows whose partition key starts with `A#`. It can read those that start with
+`LOGIN#`, and those of `ACCTS`. A `*` can only be at the end, and without one the key is exact, so `USER#12` is not
+for `USER#123`. Without `rows` a profile is for the whole table.
+
+- **No function can scan a table.** Neither profile allows it, nor PartiQL, as one of its queries can scan.
+- **One batch must fit one entry**, as AWS checks a batch as a whole. A transaction it checks row by row.
+- The function gets the table's name in `MAIN_TABLE_NAME`, and its ARN in `MAIN_TABLE_ARN`.
+
+### What a table costs
+
+A table is on-demand in every environment: AWS charges for what is read and written, and for what is kept. A ceiling on
+reads and writes a second, 12000 and 4000 units, stops runaway code. A policy can say something else, by type of
+environment, as in `rdk/tables.yaml`:
+
+```yaml
+kind: policy/dynamodb-table
+name: tables
+description: How tables are paid for
+capacity:
+  small:
+    max_read_units: { default: 1000 }
+    max_write_units: { default: 500 }
+defaults:
+  capacity: { default: small }
+```
+
+With `defaults`, every table gets `small`. A table asks for another one by its name, as `capacity_policy: big`. One of
+the two ceilings can also be `unlimited`.
+
+A choice can make a table provisioned, here in `prod` alone: `mode: { default: on-demand, prod: provisioned }`, with
+`read_units: { prod: 20 }` and `write_units: { prod: 10 }`. **AWS charges for those all the time, whether the table is used or
+not**, so `rdk apply` warns. It refuses levels that no environment uses, so add them when there is a `prod`.
+
+### Delete a table
+
+AWS refuses to delete a table that has deletion protection, which every table has. If you remove or rename a
+definition, the deployment fails, and the table stays with its rows. To delete one and all of its rows:
+
+1. Set `deletion_protection: false` in its definition, and deploy.
+2. Remove the definition, and deploy again.
+
+The plan in the pull request warns of both. AWS changes deletion protection only by itself: if one deployment also changes
+the table's capacity or ceilings, it fails and changes neither, so deploy one first. A policy's `defaults` can turn protection off by type of environment, as
+`deletion_protection: { dev: false }`.
+
+### If a table cannot be made
+
+rdk's roles go by a table's tags, and DynamoDB counts those only where access control by tag is on. It is on in most
+accounts. Where it is not, the deployment gets `AccessDenied` for `dynamodb:CreateTable`. An administrator turns it on
+in the DynamoDB console, for each region: **Settings**, then **Attribute-based access control**, then **Enable**.
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
@@ -558,7 +646,7 @@ enforcement status to **Disabled**, and `main` is then not protected.
 ## Remove a project
 
 `rdk-managed/bootstrap/<account name>/README.md` has the steps, under "Removing this
-repository": the buckets, what is deployed, what the bootstrap made, and what stays on GitHub.
+repository": the buckets and tables, what is deployed, what the bootstrap made, and what stays on GitHub.
 
 ## What to expect of v0.x
 

@@ -1261,7 +1261,7 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 	const old = "the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 has roles version "
 	version := func(v string) func(string) string {
 		return func(doc string) string {
-			return strings.Replace(doc, `"OutputValue":"6"`, `"OutputValue":"`+v+`"`, 1)
+			return strings.Replace(doc, `"OutputValue":"7"`, `"OutputValue":"`+v+`"`, 1)
 		}
 	}
 	missing := func(doc string) string { return strings.Replace(doc, `"RolesVersion"`, `"Other"`, 1) }
@@ -1272,22 +1272,22 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 		code      int
 		want, not []string
 	}{
-		{name: "older, plan", job: "plan", change: version("5"), hash: "deadbeef",
-			want: []string{"::warning::" + old + "5, and this repository needs 6: the apply will fail until an administrator updates the bootstrap stacks (see " + readme + ")"},
+		{name: "older, plan", job: "plan", change: version("6"), hash: "deadbeef",
+			want: []string{"::warning::" + old + "6, and this repository needs 7: the apply will fail until an administrator updates the bootstrap stacks (see " + readme + ")"},
 			not:  []string{"::error::", "different roles template"}},
-		{name: "older, apply", job: "apply", change: version("5"), hash: "deadbeef", code: 1,
-			want: []string{"::error::" + old + "5, and this repository needs 6: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
+		{name: "older, apply", job: "apply", change: version("6"), hash: "deadbeef", code: 1,
+			want: []string{"::error::" + old + "6, and this repository needs 7: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
 		{name: "missing is 1, plan", job: "plan", change: missing, hash: "deadbeef", want: []string{"::warning::" + old + "1, and"}, not: []string{"::error::"}},
 		{name: "missing is 1, apply", job: "apply", change: missing, hash: "deadbeef", code: 1, want: []string{"::error::" + old + "1, and"}},
-		{name: "same version, other template, plan", job: "plan", change: version("6"), hash: "deadbeef",
+		{name: "same version, other template, plan", job: "plan", change: version("7"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
-		{name: "same version, other template, apply", job: "apply", change: version("6"), hash: "deadbeef",
+		{name: "same version, other template, apply", job: "apply", change: version("7"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
-		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 6; nothing to do"}, not: []string{"::error::", "::warning::"}},
+		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 7; nothing to do"}, not: []string{"::error::", "::warning::"}},
 		{name: "newer, apply", job: "apply", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer"}, not: []string{"::error::", "::warning::"}},
 		{name: "malformed", job: "plan", change: version("x"), hash: testRolesHash, code: 1, want: []string{"::error::the roles stack acme-dev-rdk-bootstrap has the malformed roles version x: see " + readme}},
 		{name: "a leading zero", job: "apply", change: version("08"), hash: testRolesHash, code: 1, want: []string{"malformed roles version 08"}},
-		{name: "an unknown job", job: "destroy", change: version("6"), hash: testRolesHash, code: 1, want: []string{"::error::check-bootstrap.sh: the job must be plan or apply"}},
+		{name: "an unknown job", job: "destroy", change: version("7"), hash: testRolesHash, code: 1, want: []string{"::error::check-bootstrap.sh: the job must be plan or apply"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := checkBootstrap(t, nil)
@@ -1302,14 +1302,14 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 		})
 	}
 	// A number bash cannot compare must not read as "new enough". (Some releases
-	// of jq print 6.0 as 6, which is as good.)
-	for _, v := range []string{"6.0", "6e0", "99999999999999999999", "1e1000"} {
+	// of jq print 7.0 as 7, which is as good.)
+	for _, v := range []string{"7.0", "7e0", "99999999999999999999", "1e1000"} {
 		t.Run("needs "+v, func(t *testing.T) {
 			s := checkBootstrap(t, nil)
 			s.setStack(version("3")(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil)))
 			rel := "rdk-managed/pipeline/environments.json"
 			was := s.file(filepath.Join(s.repo, rel))
-			now := strings.ReplaceAll(was, `"roles_version": 6`, `"roles_version": `+v)
+			now := strings.ReplaceAll(was, `"roles_version": 7`, `"roles_version": `+v)
 			if now == was {
 				t.Fatal("the version in environments.json is not the one that this replaces")
 			}

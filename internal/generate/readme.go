@@ -196,6 +196,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- Lambda functions, with their permissions and URLs\n")
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
+			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
 			b.WriteString("For another service, such as SQS or EventBridge, the module's definition asks, in\n")
@@ -208,7 +209,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets and tables, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -571,7 +572,8 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	b.WriteString("value in a definition comes before a default.\n\n")
 	for _, d := range defs {
 		for _, s := range given.All(d.Name) {
-			if listed[about{d.Kind, s.Name}] {
+			used := slices.ContainsFunc(envs, func(e naming.Environment) bool { return s.In[e.Name].Source.Unused == "" })
+			if used && listed[about{d.Kind, s.Name}] {
 				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs)))
 			}
 		}
@@ -617,6 +619,10 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 	var values, sources []string
 	for _, e := range envs {
 		v := s.In[e.Name]
+		if v.Source.Unused != "" {
+			values, sources = append(values, "not used in "+codeSpan(e.Name)), append(sources, v.Source.Unused)
+			continue
+		}
 		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
 		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
@@ -928,7 +934,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables and roles, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

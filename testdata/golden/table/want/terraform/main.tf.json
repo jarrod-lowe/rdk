@@ -1,0 +1,171 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "counter": {
+      "main": {
+        "policy_json": "${jsonencode({\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"dynamodb:BatchGetItem\",\"dynamodb:ConditionCheckItem\",\"dynamodb:GetItem\",\"dynamodb:Query\"],\"Resource\":\"${module.main.arn}\",\"Condition\":{\"ForAllValues:StringLike\":{\"dynamodb:LeadingKeys\":\"TOTALS\"},\"Null\":{\"dynamodb:LeadingKeys\":\"false\"}}}]})}",
+        "table_arn": "${module.main.arn}",
+        "table_name": "${module.main.name}"
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"counter\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"counter\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/counter"
+    },
+    "main": {
+      "capacity": {
+        "max_read_units": 1000,
+        "max_write_units": "${var.settings[\"main\"][\"capacity.max_write_units\"]}"
+      },
+      "deletion_protection": "${var.settings[\"main\"][\"deletion_protection\"]}",
+      "description": "Accounts, threads and messages",
+      "expiry": "ttl",
+      "name": "${replace(replace(var.names[\"main\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "reader": {
+      "connection_values": {
+        "MAIN_TABLE_ARN": "${module.main.arn}",
+        "MAIN_TABLE_NAME": "${module.main.name}",
+        "SESSIONS_TABLE_ARN": "${module.sessions.arn}",
+        "SESSIONS_TABLE_NAME": "${module.sessions.name}"
+      },
+      "description": "Reads one person's threads",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"reader\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"reader\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:BatchWriteItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "A#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.main.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "ACCTS",
+                "LOGIN#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.main.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.sessions.arn}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"reader\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/reader.zip"
+    },
+    "sessions": {
+      "capacity": {
+        "mode": "${var.settings[\"sessions\"][\"capacity.mode\"]}",
+        "read_units": "${var.settings[\"sessions\"][\"capacity.read_units\"]}",
+        "write_units": "${var.settings[\"sessions\"][\"capacity.write_units\"]}"
+      },
+      "deletion_protection": false,
+      "description": "Who is logged in, for a while",
+      "expiry": "expires_at",
+      "name": "${replace(replace(var.names[\"sessions\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "Session",
+      "sort_key": "Part",
+      "source": "./modules/dynamodb-table"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  }
+}

@@ -75,17 +75,20 @@ func byType(settings []schema.Field, required bool, wanted func(schema.Field) bo
 		if !wanted(f) {
 			continue
 		}
-		// The kind's own rules for the setting hold for each value.
+		// The kind's own rules for the setting hold for each value. When it counts is checked
+		// where the environments are known (internal/settings).
 		item := f
 		if len(f.Entry) > 0 {
 			f.Name = f.EntryBlock()
 		}
-		item.Required, item.Sized, item.RdkDefault, item.Entry = false, false, nil, nil
+		item.Required, item.Sized, item.RdkDefault, item.Entry, item.When = false, false, nil, nil, nil
 		example := "{ " + Default + ": " + f.Example + " }"
 		out = append(out, schema.Field{Name: f.Name, Type: schema.MapType, Required: required, Item: &item,
 			Description: "The value for each type of environment (dev, stage or prod), and " + Default + " for each type that is not listed.",
 			Example:     example})
-		examples = append(examples, f.Name+": "+example)
+		if f.When == nil || !f.Required { // else the example would be of what does nothing
+			examples = append(examples, f.Name+": "+example)
+		}
 	}
 	return out, "{ " + strings.Join(examples, ", ") + " }"
 }

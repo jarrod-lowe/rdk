@@ -3,6 +3,7 @@ package kind
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
@@ -20,6 +21,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	environment.New(),
 	lambda.New(),
 	s3bucket.New(),
+	dynamodbtable.New(),
 	rawterraform.New(),
 )...)
 

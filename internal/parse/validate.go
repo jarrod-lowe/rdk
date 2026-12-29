@@ -308,6 +308,15 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 			Hint:    "this is an rdk bug: report it",
 		})
 	}
+	if f.NotEmpty && len(list) == 0 {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeEmptyField,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q is an empty list", f.Name),
+			Hint:    "leave it out, or add an item; example: " + f.Example,
+		})
+	}
 	if f.MaxItems > 0 && len(list) > f.MaxItems {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeListTooLong,

@@ -134,9 +134,13 @@ const (
 	CodePolicyTypeUnknown           = "policy-type-unknown"
 	CodePolicyEntryUnknown          = "policy-entry-unknown"
 	CodePolicyEntryIncomplete       = "policy-entry-incomplete"
+	CodePolicyEntryUnused           = "policy-entry-unused"
 	CodePolicyEntryDuplicate        = "policy-entry-duplicate"
 	CodeFolderKeepsLonger           = "folder-keeps-longer"
 	CodeGlacierRemovedEarly         = "glacier-removed-early"
+	CodeTableAttributeTwice         = "table-attribute-twice"
+	CodeTableNoCeiling              = "table-no-ceiling"
+	CodeTableProvisioned            = "table-provisioned"
 	CodeEnvironmentTypeUnknown      = "environment-type-unknown"
 	CodeEnvironmentValueMissing     = "environment-value-missing"
 	CodeResourceUnknown             = "resource-unknown"
@@ -219,7 +223,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeTableAttributeTwice, CodeTableNoCeiling, CodeTableProvisioned, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
@@ -242,7 +246,7 @@ var warnings = map[string]bool{
 	CodeDeploymentMissingForOrigin: true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true,
-	CodeGlacierRemovedEarly: true,
+	CodeGlacierRemovedEarly: true, CodeTableProvisioned: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

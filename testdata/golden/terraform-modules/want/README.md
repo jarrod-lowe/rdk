@@ -500,7 +500,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets and roles, and
+and environment's own Lambda functions, log groups, buckets, tables and roles, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.
@@ -587,6 +587,7 @@ project and environment, and tagged for them. Without `permissions` that is only
 - Lambda functions, with their permissions and URLs
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
+- DynamoDB tables, with their expiry, but not their backups
 - Bedrock application inference profiles, by their tags alone
 - IAM roles that Lambda uses, with `rdk`'s path and permissions boundary
 
@@ -601,7 +602,7 @@ such a role to any service. A deployment that needs what was not asked for fails
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,
-traces, the project's buckets, and models through the project's own Bedrock application
+traces, the project's buckets and tables, and models through the project's own Bedrock application
 inference profiles. For more, a module's definition declares profiles in
 `access`, an administrator approves them in the same way, and a function connects to a
 profile to have it. A role that a module makes needs no connection, only the profile: the
