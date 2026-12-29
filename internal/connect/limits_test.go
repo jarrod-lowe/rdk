@@ -256,6 +256,8 @@ func TestWhatATargetMakesOfALimit(t *testing.T) {
 		"any resource":              {[]offer.Effect{when("s3:GetObject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.Literal("*")})}, ""},
 		"a lost condition":          {[]offer.Effect{when("s3:GetObject", tail)}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
 		"another condition":         {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "k", "w"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
+		"another operator":          {[]offer.Effect{when("s3:GetObject", tail, test("StringNotEquals", "k", "v"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
+		"another key":               {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "j", "v"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
 		"no wildcard in Equals":     {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "k", "vw"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v*"))}, diag.CodeLimitExceedsConnection},
 		"the same condition":        {[]offer.Effect{when("s3:GetObject", tail, test("StringEquals", "K", "v"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringEquals", "k", "v", "w"))}, ""},
 		"a narrower condition":      {[]offer.Effect{when("s3:GetObject", tail, test("StringLike", "k", "a/b*"))}, []offer.Effect{when("s3:GetObject", offer.RefTo("arn", "/*"), test("StringLike", "k", "a/*"))}, ""},
@@ -315,6 +317,9 @@ func TestTheKindChecksTheLimits(t *testing.T) {
 	_, ds = resolve(limited(user("user"), folder("${usr}/${user}/")), k.lookup)
 	if len(ds) != 2 || got[0].Policy != "" {
 		t.Errorf("%+v, and the kind got %+v", ds, got)
+	}
+	if _, ds = resolve(limited(user("other", "user"), folder("${user}/")), k.lookup); len(ds) != 2 || got[0].Policy != "" {
+		t.Errorf("%+v, and with an unused value the kind got %+v", ds, got)
 	}
 	answer[0].Code = "made-up"
 	_, ds = resolve(limited(user("user"), folder("${user}/")), k.lookup)
