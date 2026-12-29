@@ -23,7 +23,8 @@ own with `kind: alarms`.
 - **The alarms of a kind are in its own module**, so they come and go with what they are about. A module of the user's own (`kind: terraform`) gets none.
 - **The two alarms of a queue go off at the first bad minute, and are over after five good ones.** Looking at a message in the set-aside
   queue hides it for a moment, which would else end the alarm and set it off again.
-- **No numbers count as nothing wrong**, as a function that is not called gives none.
+- **No numbers count as nothing wrong**, as a function that is not called gives none. The alarm for set-aside messages is the exception: it stays as it
+  is. SQS gives no numbers for a queue that nothing touches, and the messages are still there. What empties the queue makes SQS give numbers again.
 
 ## Other limits
 
@@ -105,7 +106,7 @@ A project can have several of these. Each entry makes a metric filter on the log
 
 - **One message when an alarm goes off, and one when it is over.** Nothing new while it stays on: later set-aside messages are covered by the first alarm, until that
   queue is empty.
-- **A new alarm should also send one "OK"** when it is first made. That is about 15 messages for each environment of jmail.
+- **A new alarm should also send one "OK"** when it is first made, or for set-aside messages when SQS first gives a number for that queue. That is about 15 messages for each environment of jmail.
 - **`policy/alarms` can stop the messages** by type of environment: `send: { default: true, dev: false }`. The alarms still show in AWS.
 
 ## Permissions
@@ -138,8 +139,7 @@ Not done yet. It is planned as two environments in one account for tests, for up
 6. The pipeline's check finds a missing topic, and one with no subscriber.
 7. The real apply role deletes all that it made, and then the topic's stack goes.
 
-**To watch in it:** SQS gives numbers only while a queue is in use. If they stop for a set-aside queue that nobody touches, its alarm would say that it is over
-while the messages are still there.
+**To watch in it:** the alarm for set-aside messages stays on while nobody touches the queue, and is over soon after the queue is emptied.
 
 It won't test a window of a day, or a topic in another account.
 

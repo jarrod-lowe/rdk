@@ -166,12 +166,13 @@ resource "aws_sqs_queue_policy" "senders" {
 locals {
   # SQS gives a number each minute. An alarm goes off at the first bad minute, and is over after
   # five good ones: a look at the set-aside queue hides its messages for a moment, and would
-  # else end the alarm and set it off again. With no numbers, as when nothing uses the queue,
-  # nothing is wrong.
+  # else end the alarm and set it off again.
   alarm_minutes = 5
 }
 
-# The first alarm lasts until the queue is empty again, so a later message sends nothing new.
+# The first alarm lasts until the queue is empty again, so a later message sends nothing new. SQS
+# gives no numbers for a queue that nothing touches, and the messages are still there then. So
+# with none, the alarm stays as it is. What empties the queue also makes SQS give numbers again.
 resource "aws_cloudwatch_metric_alarm" "set_aside" {
   count      = local.has_function ? 1 : 0
   alarm_name = var.set_aside_alarm_name
@@ -191,7 +192,7 @@ resource "aws_cloudwatch_metric_alarm" "set_aside" {
   threshold           = var.alarm.set_aside
   evaluation_periods  = local.alarm_minutes
   datapoints_to_alarm = 1
-  treat_missing_data  = "notBreaching"
+  treat_missing_data  = "ignore"
 
   actions_enabled = var.alarm.send
   alarm_actions   = [var.alarm_topic]
@@ -199,7 +200,8 @@ resource "aws_cloudwatch_metric_alarm" "set_aside" {
 }
 
 # AWS counts the time from when a message was sent, until the function has had it three times.
-# rdk apply checks that an ordinary message is through its third try by then.
+# rdk apply checks that an ordinary message is through its third try by then. The function's
+# trigger looks at this queue all the time, so there are always numbers while it can.
 resource "aws_cloudwatch_metric_alarm" "waiting" {
   count      = local.has_function ? 1 : 0
   alarm_name = var.waiting_alarm_name

@@ -891,8 +891,12 @@ var queueModuleTests = map[string]string{
   }
   assert {
     condition = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] :
-    a.comparison_operator == "GreaterThanOrEqualToThreshold" && a.statistic == "Maximum" && a.period == 60 && a.evaluation_periods == 5 && a.datapoints_to_alarm == 1 && a.treat_missing_data == "notBreaching"])
+    a.comparison_operator == "GreaterThanOrEqualToThreshold" && a.statistic == "Maximum" && a.period == 60 && a.evaluation_periods == 5 && a.datapoints_to_alarm == 1])
     error_message = "an alarm does not go off at the first bad minute, or is over before five good ones"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].treat_missing_data == "ignore" && aws_cloudwatch_metric_alarm.waiting[0].treat_missing_data == "notBreaching"
+    error_message = "the alarm for set-aside messages is over when SQS gives no numbers, or the other one is not"
   }
   assert {
     condition = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] :

@@ -221,9 +221,10 @@ func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
 
 // Every alarm in every kind's module sends to the topic that the spine gives, both when it goes off
 // and when it is over, unless policy/alarms says that alarms do not send. And no numbers is no
-// alarm: AWS gives none for what is not used.
+// alarm, as AWS gives none for what is not used. But for set-aside messages it changes nothing: they
+// are still there when SQS gives no numbers.
 func TestEveryAlarmInAModuleSends(t *testing.T) {
-	resource := regexp.MustCompile(`(?ms)^resource "aws_cloudwatch_metric_alarm" "[^"]*" \{\n(.*?)^\}`)
+	resource := regexp.MustCompile(`(?ms)^resource "aws_cloudwatch_metric_alarm" "([^"]*)" \{\n(.*?)^\}`)
 	found := 0
 	for _, k := range All() {
 		r, ok := k.(Resource)
@@ -251,10 +252,14 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 		}
 		for _, m := range alarms {
 			found++
-			body := strings.Join(strings.Fields(m[1]), " ")
+			body := strings.Join(strings.Fields(m[2]), " ")
+			missing := "notBreaching"
+			if m[1] == "set_aside" {
+				missing = "ignore"
+			}
 			for _, want := range []string{
 				"actions_enabled = var." + InputAlarm + "." + AlarmSend + " ", "alarm_actions = [var." + InputAlarmTopic + "]", "ok_actions = [var." + InputAlarmTopic + "]",
-				`treat_missing_data = "notBreaching"`,
+				`treat_missing_data = "` + missing + `"`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s: want %s in\n%s", k.Name(), want, m[0])

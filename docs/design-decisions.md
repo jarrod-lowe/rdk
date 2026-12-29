@@ -2561,7 +2561,8 @@ to one SNS topic for each environment. The design is `docs/superpowers/specs/202
   environment, and the alarms stay.
 - **`rdk apply` refuses an `oldest_minutes` that an ordinary message would reach.** AWS counts a message's age until its third try, so the limit is held against two waits and three
   runs. With the defaults, a queue's function can have a timeout of 179 seconds.
-- **A queue's alarms are over after five good minutes**, as looking at the set-aside queue hides its messages for a moment.
+- **A queue's alarms are over after five good minutes**, as looking at the set-aside queue hides its messages for a moment. With no numbers from SQS, as for a queue
+  that nothing touches, the alarm for set-aside messages stays as it is: they are still there. For all others, no numbers mean that nothing is wrong.
 - **An error that the code returns behind an API or a queue does not count as the function's.** The API's alarm and the queue's report it, and a message that works
   on a later try sends nothing.
 - **An alarm of the user's own counts lines of one function's log, or takes a number from them.** Its limits are in the definition, by type of environment, which widens
@@ -2575,7 +2576,7 @@ would have to know which it needs. An alarm for a queue that nothing handles, as
 
 **Residual risk / still open.**
 
-- **Not yet tested in AWS.** The design has the list. SQS may stop giving numbers for a set-aside queue that nobody touches, and its alarm would then say that it is over.
+- **Not yet tested in AWS.** The design has the list.
 - **rdk cannot check that the code logs the line of an alarm.** A message that is spelled differently is an alarm that never goes off.
 - **AWS allows 100 metric filters for a log group**, which rdk does not count.
 - **An alarm that stays on sends nothing new.**
