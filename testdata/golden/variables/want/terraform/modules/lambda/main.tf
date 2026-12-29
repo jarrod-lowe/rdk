@@ -127,15 +127,13 @@ resource "aws_lambda_function" "this" {
     mode = "Active"
   }
 
-  # Never empty, and never left out. The provider hides a change from no variables to
-  # some if any of them is not known until the apply, as when what a connection leads
-  # to is new. The first variables were then not set, though the apply succeeded, or
-  # it failed if anything else about the function changed. From one variable to others
-  # there is no such trouble, so a function with neither variables of its own nor
-  # connections has this one. Any other variable does as well, so it is not added to those.
-  # No name is in both maps: rdk refuses that.
+  # Never empty, and never left out, as rdk's own two are always there. The provider hides
+  # a change from no variables to some if any of them is not known until the apply, as when
+  # what a connection leads to is new. The first variables were then not set, though the
+  # apply succeeded, or it failed if anything else about the function changed. From one
+  # variable to others there is no such trouble. No name is in two of these: rdk refuses that.
   environment {
-    variables = length(var.variables) + length(var.connection_values) > 0 ? merge(var.variables, var.connection_values) : { RDK_CONNECTIONS = "none" }
+    variables = merge(var.variables, var.connection_values, { RDK_ENVIRONMENT = var.environment.name, RDK_ENVIRONMENT_TYPE = var.environment.type })
   }
 
   # The log group must exist first, or Lambda creates its own unmanaged one

@@ -513,6 +513,38 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	return b.String()
 }
 
+// variablesSection is the README's list of the variables of functions that differ between
+// environments. The rest are in main.tf.json as they are. With none, or no environments,
+// there is no section.
+func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
+	if len(envs) == 0 || !given.ItemsVary() {
+		return ""
+	}
+	defs = slices.Clone(defs)
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var b strings.Builder
+	b.WriteString("\n## Variables that differ between environments\n\n")
+	b.WriteString("A definition gives each of these a value for each type of environment. Any other variable\n")
+	b.WriteString("in a definition is the same everywhere.\n\n")
+	for _, d := range defs {
+		for _, i := range given.Items(d.Name) {
+			if i.Same != nil {
+				continue
+			}
+			var values []string
+			for _, e := range envs {
+				text := "empty"
+				if v := settingText(i.In[e.Name].Value); v != "" {
+					text = codeSpan(v)
+				}
+				values = append(values, text+" in "+codeSpan(e.Name))
+			}
+			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(i.Key), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
+		}
+	}
+	return b.String()
+}
+
 // policyText is one setting in each environment, with its source once if all have the
 // same one.
 func policyText(s settings.Setting, envs []naming.Environment) string {

@@ -210,15 +210,22 @@ description: Lists the notes, a page at a time
 input: { type: Page }
 output: { type: Notes }
 variables:
-  PAGE_SIZE: 50
+  PAGE_SIZE: { default: 50, prod: 200 }
   LOG_BODIES: false
   GREETING: Kia ora
 ```
 
-The code reads them by the same names, always as text: `os.Getenv("PAGE_SIZE")` is `"50"`.
-A value is a string, a whole number, or `true` or `false`, and is the same in every
-environment. Quote a number that has a fraction or starts with 0. A name that one of the
+The code reads them by the same names, always as text: `os.Getenv("PAGE_SIZE")` is `"200"`
+in production, and `"50"` elsewhere. A value is a string, a whole number, or `true` or
+`false`. Quote a number that has a fraction or starts with 0. A name that one of the
 function's connections also gives is an error.
+
+One value is for every environment. To have it differ, give one for each type of
+environment: `dev`, `stage` and `prod`, whatever the environments are called. `default` is
+for each type that is not listed. `rdk apply` refuses an environment that has no value.
+
+Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in, and
+`RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
 whoever can view the function in AWS sees them.
@@ -260,8 +267,8 @@ logs that are older. Removing a default can shorten it as well, back to 30 days.
 plan in the pull request warns of both.
 
 `rdk explain save-note` says what each of these settings is in each environment, and
-which file says so. It only reads the definitions. `rdk explain save-note prod` is for
-one environment. For a script, add `--log-format=jsonl`:
+which file says so. A function's own variables are there too. It only reads the
+definitions. `rdk explain save-note prod` is for one environment. For a script, add `--log-format=jsonl`:
 
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'

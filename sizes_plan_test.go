@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -23,7 +24,8 @@ const sizesOverride = `{
 // a size, and from one value everywhere to one by type of environment. Only an
 // environment whose number changes has a change, and nothing is replaced. The same holds
 // for how long logs are kept, which was 30 days before there was a setting. This applies
-// what rdk generates, with the variables files that it generates.
+// what rdk generates, with the variables files that it generates. A variable of the
+// function's own can move to a value by type of environment in the same way.
 func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 	t.Parallel()
 	tf := terraformBinary(t)
@@ -42,13 +44,20 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 		// If given, the only change that the plan may have, by environment. It is not
 		// applied, as there is no server for logs.
 		plan map[string]string
+		// The function's PAGE_SIZE, by environment, if it has one.
+		pageSize map[string]string
 	}{
-		{"a number", "memory_mb: 384\n", "", "", map[string]float64{"dev": 384, "prod": 384}, nil},
-		{"a size, the same everywhere", "size: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil},
-		{"a size by type", "size: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil},
-		{"a default that is rdk's own", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil},
-		{"a default by type", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
-			map[string]string{"dev": "retention_in_days = 30 -> 7", "prod": "retention_in_days = 30 -> 365"}},
+		{"a number", "memory_mb: 384\n", "", "", map[string]float64{"dev": 384, "prod": 384}, nil, nil},
+		{"a size, the same everywhere", "size: large\n", "{ default: 384 }", "", map[string]float64{"dev": 384, "prod": 384}, nil, nil},
+		{"a size by type", "size: large\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, nil},
+		{"a default that is rdk's own", "size: large\n", "{ default: 384, prod: 512 }", "{ default: 30 }", map[string]float64{"dev": 384, "prod": 512}, nil, nil},
+		// A variable moves between main.tf.json and the variables files in the same way.
+		{"a variable", "size: large\nvariables: { PAGE_SIZE: 50 }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "50"}},
+		{"a variable by type, the same everywhere", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"50\" } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "50"}},
+		{"a variable by type", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: 200 } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": "200"}},
+		{"a variable that is empty in one", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"\" } }\n", "{ default: 384, prod: 512 }", "", map[string]float64{"dev": 384, "prod": 512}, nil, map[string]string{"dev": "50", "prod": ""}},
+		{"a default by type", "size: large\nvariables: { PAGE_SIZE: { default: 50, prod: \"\" } }\n", "{ default: 384, prod: 512 }", "{ default: 7, prod: 365 }", nil,
+			map[string]string{"dev": "retention_in_days = 30 -> 7", "prod": "retention_in_days = 30 -> 365"}, nil},
 	}
 	for _, env := range []string{"dev", "prod"} {
 		t.Run(env, func(t *testing.T) {
@@ -73,7 +82,12 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 			state := lambdaState(registry, deployedFunction{"thumbnailer", "demo-" + env + "-thumbnailer", "/rdk/demo/" + env + "/", "demo-" + env + "-rdk-boundary",
 				"/demo/" + env + "/thumbnailer", map[string]any{"rdk:project": "demo", "rdk:environment": env}})
 
-			before := 0.0
+			// What the function has: its memory and all its variables.
+			type deployed struct {
+				memory    any
+				variables string
+			}
+			var before deployed
 			for _, s := range steps {
 				if err := os.Remove(filepath.Join(work, "rdk", "sizes.yaml")); err != nil && !os.IsNotExist(err) {
 					t.Fatal(err)
@@ -119,7 +133,11 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 					}
 					break // the last step
 				}
-				want := s.memory[env]
+				variables := map[string]any{"RDK_ENVIRONMENT": env, "RDK_ENVIRONMENT_TYPE": env}
+				if s.pageSize != nil {
+					variables["PAGE_SIZE"] = s.pageSize[env]
+				}
+				want := deployed{s.memory[env], fmt.Sprint(variables)}
 				if before == want { // -detailed-exitcode: any change is a failure
 					runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...)
 				}
@@ -128,11 +146,12 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				if err != nil || len(other) != 0 {
 					t.Fatalf("%s: %v, unexpected requests %v\n%s", s.name, err, other, out)
 				}
-				if strings.Contains(out, "must be replaced") || before != 0 && before != want && !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
+				if strings.Contains(out, "must be replaced") || before != (deployed{}) && before != want && !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
 					t.Errorf("%s: it should only change the function\n%s", s.name, out)
 				}
-				if got := api.functions["demo-"+env+"-thumbnailer"]["MemorySize"]; got != want {
-					t.Errorf("%s: the function has %v MB, want %v (%v)", s.name, got, want, calls)
+				function := api.functions["demo-"+env+"-thumbnailer"]
+				if got := (deployed{function["MemorySize"], fmt.Sprint(function["Environment"].(map[string]any)["Variables"])}); got != want {
+					t.Errorf("%s: the function has %v, want %v (%v)", s.name, got, want, calls)
 				}
 				before = want
 				b, err := os.ReadFile(filepath.Join(dir, "terraform.tfstate.d", env, "terraform.tfstate"))

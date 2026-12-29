@@ -25,6 +25,10 @@
     "roles": {
       "description": "For every IAM role a module creates in this environment: the path the naming policy chose, and the name of the permissions boundary. The apply role can create no other.",
       "type": "object({path=string,boundary=string})"
+    },
+    "settings": {
+      "description": "What the project's policies and definitions give to this environment, where it differs between environments: definition, setting, then value. Of a function's variables: definition, \"variables\", name, then value.",
+      "type": "any"
     }
   }
 }

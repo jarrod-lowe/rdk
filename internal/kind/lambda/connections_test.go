@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -212,15 +213,20 @@ func codes(fes []schema.FieldError) []string {
 	return out
 }
 
+// dev is one environment. rdk's own variables have rdkBytes there.
+var dev = []naming.Environment{{Name: "dev", Type: "dev"}}
+
+const rdkBytes = len("RDK_ENVIRONMENT" + "dev" + "RDK_ENVIRONMENT_TYPE" + "dev")
+
 func TestEnvironmentExactlyAtTheQuotaIsAccepted(t *testing.T) {
 	// 2 + 2046 + 2 + 2046 = 4096.
-	if fes := New().CheckReceived(map[string]any{"name": "fn"}, []offer.Rendered{literal(t, "a", "K0", 2046), literal(t, "b", "K1", 2046)}); fes != nil {
+	if fes := New().CheckReceived(map[string]any{"name": "fn"}, []offer.Rendered{literal(t, "a", "K0", 2046), literal(t, "b", "K1", 2046-rdkBytes)}, dev); fes != nil {
 		t.Fatalf("at the limit: %+v", fes)
 	}
 }
 
 func TestEnvironmentOneByteOverTheQuotaWillExceedIt(t *testing.T) {
-	fes := New().CheckReceived(nil, []offer.Rendered{literal(t, "a", "K0", 2046), literal(t, "b", "K1", 2047)})
+	fes := New().CheckReceived(nil, []offer.Rendered{literal(t, "a", "K0", 2046), literal(t, "b", "K1", 2047-rdkBytes)}, dev)
 	if len(fes) != 1 || fes[0].Code != diag.CodeEnvironmentTooLarge || fes[0].Field != "connections" {
 		t.Fatalf("%+v", fes)
 	}
@@ -232,15 +238,15 @@ func TestEnvironmentOneByteOverTheQuotaWillExceedIt(t *testing.T) {
 }
 
 func TestEnvironmentThatCouldExceedTheQuotaGivesTheRange(t *testing.T) {
-	// Keys 2+2 = 4. Min 4+100+100 = 204 fits; max 4+4000+100 = 4104 does not.
+	// Keys 2+2 = 4. With rdk's: min 4+100+100+41 = 245 fits; max 4+4000+100 = 4104 does not.
 	fes := New().CheckReceived(nil, []offer.Rendered{
-		pair(t, "a", "K0", offer.Between(100, 4000)),
+		pair(t, "a", "K0", offer.Between(100, 4000-rdkBytes)),
 		pair(t, "b", "K1", offer.Exactly(100)),
-	})
+	}, dev)
 	if len(fes) != 1 || fes[0].Code != diag.CodeEnvironmentTooLarge {
 		t.Fatalf("%+v", fes)
 	}
-	for _, want := range []string{"could exceed", "204–4104", "4096"} {
+	for _, want := range []string{"could exceed", "245–4104", "4096"} {
 		if !strings.Contains(fes[0].Summary, want) {
 			t.Errorf("summary %q lacks %q", fes[0].Summary, want)
 		}
@@ -248,8 +254,8 @@ func TestEnvironmentThatCouldExceedTheQuotaGivesTheRange(t *testing.T) {
 }
 
 func TestEnvironmentAtTheMaximumIsAcceptedEvenIfItCouldVary(t *testing.T) {
-	// min 2+2000, max 2+4094 = 4096 exactly.
-	if fes := New().CheckReceived(nil, []offer.Rendered{pair(t, "a", "K0", offer.Between(2000, 4094))}); fes != nil {
+	// With rdk's, max 2+4094 = 4096 exactly.
+	if fes := New().CheckReceived(nil, []offer.Rendered{pair(t, "a", "K0", offer.Between(2000, 4094-rdkBytes))}, dev); fes != nil {
 		t.Fatalf("%+v", fes)
 	}
 }
@@ -258,7 +264,7 @@ func TestEnvironmentContributionsAreListedLargestFirstWithRanges(t *testing.T) {
 	fes := New().CheckReceived(nil, []offer.Rendered{
 		literal(t, "small", "K0", 100), literal(t, "big", "K1", 3000),
 		pair(t, "mid-a", "K2", offer.Between(400, 500)), literal(t, "mid-b", "K3", 500),
-	})
+	}, dev)
 	if len(fes) != 1 {
 		t.Fatalf("%+v", fes)
 	}
@@ -276,7 +282,7 @@ func TestEnvironmentContributionsAreListedLargestFirstWithRanges(t *testing.T) {
 }
 
 func TestOneSourcesPairsAreSummedIntoOneLine(t *testing.T) {
-	fes := New().CheckReceived(nil, []offer.Rendered{literal(t, "a", "K0", 3000), literal(t, "a", "K1", 3000)})
+	fes := New().CheckReceived(nil, []offer.Rendered{literal(t, "a", "K0", 3000), literal(t, "a", "K1", 3000)}, dev)
 	if len(fes) != 1 || strings.Count(fes[0].Summary, "a:") != 1 || !strings.Contains(fes[0].Summary, "a: 6004 bytes") {
 		t.Fatalf("%+v", fes)
 	}
@@ -284,11 +290,11 @@ func TestOneSourcesPairsAreSummedIntoOneLine(t *testing.T) {
 
 func TestUnknownMaximumWithinTheMinimumIsAWarningNamingTheSources(t *testing.T) {
 	effects := []offer.Rendered{pair(t, "zed", "K0", offer.AtLeast(10)), pair(t, "amy", "K1", offer.UnknownLength()), literal(t, "own", "K2", 10)}
-	if fes := New().CheckReceived(nil, effects); len(fes) != 0 {
+	if fes := New().CheckReceived(nil, effects, dev); len(fes) != 0 {
 		t.Errorf("a warning with 512 bytes for each value within the limit: %+v", fes)
 	}
-	effects = append(effects, literal(t, "own", "K3", 4096-2*512-4*2-10+1))
-	fes := New().CheckReceived(nil, effects)
+	effects = append(effects, literal(t, "own", "K3", 4096-2*512-4*2-10-rdkBytes+1))
+	fes := New().CheckReceived(nil, effects, dev)
 	if got := codes(fes); !reflect.DeepEqual(got, []string{diag.CodeEnvironmentSizeUnchecked}) {
 		t.Fatalf("codes = %v (%+v)", got, fes)
 	}
@@ -306,21 +312,21 @@ func TestUnknownMaximumWithinTheMinimumIsAWarningNamingTheSources(t *testing.T) 
 }
 
 func TestUnknownMaximumWithMinimumOverTheQuotaIsStillAnError(t *testing.T) {
-	fes := New().CheckReceived(nil, []offer.Rendered{pair(t, "a", "K0", offer.AtLeast(4100))})
+	fes := New().CheckReceived(nil, []offer.Rendered{pair(t, "a", "K0", offer.AtLeast(4100))}, dev)
 	if got := codes(fes); !reflect.DeepEqual(got, []string{diag.CodeEnvironmentTooLarge}) || !strings.Contains(fes[0].Summary, "will exceed") {
 		t.Fatalf("%+v", fes)
 	}
 }
 
 func TestNoEffectsMeansNoFindings(t *testing.T) {
-	if fes := New().CheckReceived(map[string]any{"name": "fn"}, nil); fes != nil {
+	if fes := New().CheckReceived(map[string]any{"name": "fn"}, nil, dev); fes != nil {
 		t.Errorf("%+v", fes)
 	}
 }
 
 func TestPoliciesDoNotCountTowardsTheEnvironment(t *testing.T) {
 	p, _ := offer.Policy("Allow", []string{strings.Repeat("a", 5000)}, []offer.Value{offer.Literal("r")}).Render(func(string, string) string { return "" })
-	if fes := New().CheckReceived(nil, []offer.Rendered{p}); fes != nil {
+	if fes := New().CheckReceived(nil, []offer.Rendered{p}, dev); fes != nil {
 		t.Errorf("%+v", fes)
 	}
 }

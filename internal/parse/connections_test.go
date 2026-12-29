@@ -10,6 +10,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -25,7 +26,7 @@ func (fakeConsumer) Schema() schema.Kind {
 	}}
 }
 func (fakeConsumer) Capabilities() []offer.Capability { return nil }
-func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
 	return nil
 }
 func (fakeConsumer) DeliveredKey(_, key string) string { return key }
@@ -358,6 +359,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			}
 		} else if f.PatternHint != "" {
 			bad("has a PatternHint but no Pattern")
+		}
+		if f.ByType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
+			bad("ByType applies only to a map of scalars, not %q", f.Type)
 		}
 		if f.RejectNumber && f.Type != schema.StringType {
 			bad("RejectNumber applies only to StringType, not %q", f.Type)

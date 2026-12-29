@@ -22,6 +22,8 @@ var mapFields = []schema.Field{
 		Item: &schema.Field{Type: schema.IntType, Min: intp(128), Description: "m", Example: "128"}},
 	{Name: "plain", Type: schema.MapType, Description: "plain values", Example: "{ size: 5 }",
 		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
+	{Name: "typed", Type: schema.MapType, ByType: true, Description: "plain values, or by type", Example: "{ size: { default: 5 } }",
+		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
 }
 
 func TestMapFieldParsesStringsAndObjects(t *testing.T) {
@@ -62,6 +64,17 @@ func TestMapFieldParsesPlainValues(t *testing.T) {
 	}
 }
 
+// The keys are for internal/settings to check, as it knows the environments.
+func TestMapFieldParsesValuesByType(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "typed: { a: 5, b: { default: 5, prod: \"\", other: false }, c: {} }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"a": 5, "b": schema.ByType{"default": 5, "prod": "", "other": false}, "c": schema.ByType{}}; !reflect.DeepEqual(attrs["typed"], want) {
+		t.Errorf("typed = %#v, want %#v", attrs["typed"], want)
+	}
+}
+
 func TestMapFieldAbsentStaysAbsent(t *testing.T) {
 	attrs, err := validateFake(t, mapFields, "")
 	if err != nil {
@@ -87,6 +100,12 @@ func TestMapFieldDiagnosticsUseDottedPaths(t *testing.T) {
 		{"plain: { dev: [a] }\n", diag.CodeFieldNotScalar, "plain.dev"},
 		{"plain: { dev: \"${x}\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
 		{"plain: { dev: \"%{ if x }\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
+		{"plain: { dev: { default: 5 } }\n", diag.CodeFieldNotScalar, "plain.dev"},
+		{"typed: { a: [5] }\n", diag.CodeFieldNotScalar, "typed.a"},
+		{"typed: { a: { prod: 1.5 } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
+		{"typed: { a: { prod: null } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
+		{"typed: { a: { prod: { default: 5 } } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
+		{"typed: { a: { prod: \"${x}\" } }\n", diag.CodeTemplateSyntax, "typed.a.prod"},
 		{"envs: { dev: nope }\n", diag.CodeFieldNotObject, "envs.dev"},
 		{"envs: { dev: {} }\n", diag.CodeMissingField, "envs.dev.region"},
 		{"envs: { dev: { region: a, bogus: 1 } }\n", diag.CodeUnknownField, "envs.dev.bogus"},
@@ -131,8 +150,10 @@ func TestFieldProblemsChecksMapItems(t *testing.T) {
 		{Name: "m", Type: schema.MapType},
 		{Name: "n", Type: schema.MapType, Item: &schema.Field{Type: schema.ListType}},
 		{Name: "o", Type: schema.MapType, Item: &schema.Field{Type: schema.ObjectType}},
+		{Name: "p", Type: schema.MapType, ByType: true, Item: &schema.Field{Type: schema.IntType}},
+		{Name: "q", Type: schema.IntType, ByType: true},
 	}
-	if got := fieldProblems("k", bad); len(got) != 3 {
-		t.Errorf("problems = %v, want 3", got)
+	if got := fieldProblems("k", bad); len(got) != 5 {
+		t.Errorf("problems = %v, want 5", got)
 	}
 }

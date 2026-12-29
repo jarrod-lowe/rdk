@@ -95,6 +95,7 @@
     },
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images,\n\"small\" \u0026 'large' (one of each); café's too.\n",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

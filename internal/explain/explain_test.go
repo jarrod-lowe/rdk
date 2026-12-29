@@ -2,6 +2,7 @@ package explain
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -85,6 +86,30 @@ log_retention_days  30     30     30     rdk's own default
 
 memory_mb has no value for stage and prod: rdk apply will refuse such an environment
 there are no environments yet, so the columns are the types of environment`},
+		"variables, by name, after the rest": {"", map[string]string{"api.yaml": function +
+			"variables:\n  PAGE_SIZE: { default: 50, prod: 200 }\n  LOG_BODIES: false\n  GREETING: Kia ora\n  EMPTY: { default: \"\", prod: none }\n", "dev.yaml": dev, "prod.yaml": live}, `
+                      dev      prod
+memory_mb             128      128      rdk's own default
+timeout_seconds       10       10       rdk's own default
+log_retention_days    30       30       rdk's own default
+variables.EMPTY       ""       "none"   from rdk/api.yaml
+variables.GREETING    Kia ora  Kia ora  from rdk/api.yaml
+variables.LOG_BODIES  false    false    from rdk/api.yaml
+variables.PAGE_SIZE   50       200      from rdk/api.yaml`},
+		"a variable, in one environment": {"prod", map[string]string{"api.yaml": function + "variables: { PAGE_SIZE: { default: 50, prod: 200 } }\n", "dev.yaml": dev, "prod.yaml": live}, `
+memory_mb            128   rdk's own default
+timeout_seconds      10    rdk's own default
+log_retention_days   30    rdk's own default
+variables.PAGE_SIZE  200   from rdk/api.yaml`},
+		"no environments, and a variable without some types": {"", map[string]string{"api.yaml": function + "variables: { PAGE_SIZE: { prod: 200 } }\n"}, `
+                     dev    stage  prod
+memory_mb            128    128    128    rdk's own default
+timeout_seconds      10     10     10     rdk's own default
+log_retention_days   30     30     30     rdk's own default
+variables.PAGE_SIZE  none   none   200    from rdk/api.yaml
+
+variables.PAGE_SIZE has no value for dev and stage: rdk apply will refuse such an environment
+there are no environments yet, so the columns are the types of environment`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _, err := resource(t, "api", tt.env, tt.files)
@@ -113,6 +138,33 @@ func TestRecords(t *testing.T) {
 		if want := "log_retention_days is 14 in prod-eu: from rdk/api.yaml, in place of 365 (a default in rdk/house.yaml, under prod) and 30 (rdk's own default)"; last.Summary != want {
 			t.Errorf("got  %s\nwant %s", last.Summary, want)
 		}
+	}
+}
+
+func TestRecordsOfVariables(t *testing.T) {
+	files := map[string]string{"api.yaml": function + "variables: { GREETING: Kia ora, PAGE_SIZE: { prod: 200 } }\n"}
+	got, _, err := resource(t, "api", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var says []string
+	for _, r := range got.Records[len(got.Records)-6:] {
+		says = append(says, r.Summary)
+	}
+	const missing = " has no value in %s: rdk/api.yaml gives none, so rdk apply will refuse such an environment"
+	want := []string{
+		"variables.GREETING is Kia ora in dev: from rdk/api.yaml", "variables.GREETING is Kia ora in stage: from rdk/api.yaml", "variables.GREETING is Kia ora in prod: from rdk/api.yaml",
+		"variables.PAGE_SIZE" + strings.Replace(missing, "%s", "dev", 1), "variables.PAGE_SIZE" + strings.Replace(missing, "%s", "stage", 1),
+		"variables.PAGE_SIZE is 200 in prod: from rdk/api.yaml",
+	}
+	if diff := cmp.Diff(want, says); diff != "" {
+		t.Error(diff)
+	}
+	// The function gets text, so a script does.
+	last := []diag.Attr{diag.Str("resource", "api"), diag.Str("setting", "variables.PAGE_SIZE"), diag.Str("type", "prod"),
+		diag.Str("value", "200"), diag.Str("source", "rdk/api.yaml"), diag.List("in_place_of", [][]diag.Attr{})}
+	if attrs := got.Records[len(got.Records)-1].Attrs; !reflect.DeepEqual(attrs, last) {
+		t.Errorf("got %+v, want %+v", attrs, last)
 	}
 }
 
