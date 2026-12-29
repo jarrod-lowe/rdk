@@ -18,7 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath` or `BoundaryPolicyName`;
+or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or
+`ParameterPath`;
 a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
@@ -223,8 +224,10 @@ Roles stack `demo-prod-eu-rdk-bootstrap`
 | `ApplyRoleName` | `demo-prod-eu-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-eu-rdk-boundary` |
 | `Environment` | `prod-eu` |
+| `ParameterPath` | `/demo/prod-eu/` |
 | `PlanRoleName` | `demo-prod-eu-rdk-plan` |
 | `Project` | `demo` |
+| `ReadPolicyName` | `demo-prod-eu-rdk-read` |
 | `RepositoryId` | from `environments.prod-eu.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.prod-eu.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.prod-eu.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -244,8 +247,10 @@ Roles stack `demo-prod-us-rdk-bootstrap`
 | `ApplyRoleName` | `demo-prod-us-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-us-rdk-boundary` |
 | `Environment` | `prod-us` |
+| `ParameterPath` | `/demo/prod-us/` |
 | `PlanRoleName` | `demo-prod-us-rdk-plan` |
 | `Project` | `demo` |
+| `ReadPolicyName` | `demo-prod-us-rdk-read` |
 | `RepositoryId` | from `environments.prod-us.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.prod-us.stack_parameters.RepositoryName` in the deployment's JSON |
 | `RepositoryOwner` | from `environments.prod-us.stack_parameters.RepositoryOwner` in the deployment's JSON |
@@ -338,7 +343,7 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **The path and the boundary.** `RolePath` and `BoundaryPolicyName` come from
+- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from
   rdk's naming policy, and Terraform uses the same ones: an apply with others
   stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
@@ -384,19 +389,22 @@ One roles stack for each environment:
   - plan role: `demo-prod-eu-rdk-plan`
   - apply role: `demo-prod-eu-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-eu-rdk-boundary`
+  - what both roles may read (a managed policy): `demo-prod-eu-rdk-read`
+  - path of its own SSM parameters: `/demo/prod-eu/`
 - `prod-us` (prod)
   - stack: `demo-prod-us-rdk-bootstrap`
   - plan role: `demo-prod-us-rdk-plan`
   - apply role: `demo-prod-us-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-us-rdk-boundary`
+  - what both roles may read (a managed policy): `demo-prod-us-rdk-read`
+  - path of its own SSM parameters: `/demo/prod-us/`
 
 ## What the roles can do
 
 - The plan role is assumed by pull-request workflows of the repository. It
-  has `ReadOnlyAccess` and can read its environment's state. It can write
-  nothing.
+  can read its environment's state and settings, as below. It can write nothing.
 - The apply role is assumed by workflows running in the GitHub environment of
-  the same name. It has `ReadOnlyAccess`, reads and writes its environment's
+  the same name. It reads the same settings, reads and writes its environment's
   state, and can:
   - create Lambda functions, log groups and S3 buckets, only with the tags
     `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
@@ -414,10 +422,18 @@ One roles stack for each environment:
   its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
-- Neither role can take messages from an SQS queue, in any project.
-  `ReadOnlyAccess` allows that, but it hides a message from its consumer for a
-  while, so both roles are refused it. The roles of Lambda functions are not
-  affected.
+- Both roles can read the settings of this environment's own functions, log
+  groups, buckets and roles, and the names of every log group in the account.
+  What shows another project's or environment's tags is refused.
+- Neither role can read what is stored in the account, this project's own data
+  included: files, table rows, messages, log events, vectors, secrets,
+  parameters and users.
+  Nor can they decrypt anything themselves, call a function or an API's method, or
+  become another role. This environment's state is the only file they can read.
+  (The apply role may also look for a state at the top of the state bucket, where
+  Terraform asks first and rdk keeps nothing. Put nothing there.)
+  This is a denial, so nothing else that allows it helps. The roles of Lambda
+  functions are not affected.
 - A role that the apply role creates can do no more than the boundary allows,
   whatever is attached to it: write to this environment's log groups (but not create them),
   send X-Ray traces, and list, read, write and delete objects in this
@@ -432,12 +448,20 @@ more power than this environment needs. They are not a complete wall between
 this repository and the rest of the account. Anyone who can change what the
 apply job runs can use everything it may do, on purpose, and these remain:
 
-- It can do anything to this environment's own resources, including reading and
-  deleting their data, making them public, and letting other accounts use its
-  roles, within the boundary.
-- `ReadOnlyAccess`, on both roles, reads every bucket in the account, including
-  other projects' state, and settings such as Lambda environment variables. A
-  secret kept in any of those can be read, and then used.
+- It can do anything to this environment's own resources, including deleting
+  their data, making them public, and letting other accounts use its roles,
+  within the boundary.
+- Any branch can read this environment's state, and the code and settings of its
+  functions, environment variables included. A secret kept in any of those can be
+  read, and then used.
+- The denial of reading data holds the two roles, and not what they deploy. Merged
+  code can add a function that reads this project's data, or a policy that gives
+  it to someone else. Review is what guards that.
+- The denial is a list. A call that returns contents and is not in it is open only if
+  a definition asks for its service. Some are left out because Terraform needs them,
+  and return a secret with the settings: the secret of a Cognito client, or an API key.
+- If a definition is allowed to change a table's rows, the apply role can have the
+  old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
   and without the boundary, can be passed to a Lambda function. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a

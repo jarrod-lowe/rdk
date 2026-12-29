@@ -20,22 +20,24 @@ func TestNameTableNamesRdksOwnRolesAndStackInEveryEnvironment(t *testing.T) {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
 	for k, want := range map[string]string{
-		"dev/" + bootstrap.InputPlanRole:   "demo-dev-rdk-plan",
-		"dev/" + bootstrap.InputApplyRole:  "demo-dev-rdk-apply",
-		"dev/" + bootstrap.InputStack:      "demo-dev-rdk-bootstrap",
-		"dev/" + bootstrap.InputBoundary:   "demo-dev-rdk-boundary",
-		"dev/" + bootstrap.InputRolePath:   "/rdk/demo/dev/",
-		"prod/" + bootstrap.InputRolePath:  "/rdk/demo/prod/",
-		"prod/" + bootstrap.InputPlanRole:  "demo-prod-rdk-plan",
-		"prod/" + bootstrap.InputApplyRole: "demo-prod-rdk-apply",
-		"prod/" + bootstrap.InputStack:     "demo-prod-rdk-bootstrap",
+		"dev/" + bootstrap.InputPlanRole:      "demo-dev-rdk-plan",
+		"dev/" + bootstrap.InputApplyRole:     "demo-dev-rdk-apply",
+		"dev/" + bootstrap.InputStack:         "demo-dev-rdk-bootstrap",
+		"dev/" + bootstrap.InputBoundary:      "demo-dev-rdk-boundary",
+		"dev/" + bootstrap.InputRead:          "demo-dev-rdk-read",
+		"dev/" + bootstrap.InputRolePath:      "/rdk/demo/dev/",
+		"prod/" + bootstrap.InputRolePath:     "/rdk/demo/prod/",
+		"dev/" + bootstrap.InputParameterPath: "/demo/dev/",
+		"prod/" + bootstrap.InputPlanRole:     "demo-prod-rdk-plan",
+		"prod/" + bootstrap.InputApplyRole:    "demo-prod-rdk-apply",
+		"prod/" + bootstrap.InputStack:        "demo-prod-rdk-bootstrap",
 	} {
 		env, input, _ := strings.Cut(k, "/")
 		if got, _ := tb.Get(env, bootstrap.Resource, input); got != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
 	}
-	labels := []string{"plan role", "apply role", "permissions boundary", "bootstrap stack", "path of the roles it deploys"}
+	labels := []string{"plan role", "apply role", "permissions boundary", "read policy", "bootstrap stack", "path of the roles it deploys", "path of its SSM parameters"}
 	for i, it := range tb.Names("dev", bootstrap.Resource) {
 		if it.Label != labels[i] {
 			t.Errorf("label %d = %q, want %q", i, it.Label, labels[i])
@@ -82,7 +84,7 @@ func TestARdkNameThePolicyCannotMakeIsReportedWithoutAResourceHint(t *testing.T)
 	}}
 	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")})
 	_, ds := NameTable(defs, p)
-	if len(ds) != 4 {
+	if len(ds) != 5 {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
 	for _, d := range ds {

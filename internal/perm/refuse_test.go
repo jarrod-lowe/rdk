@@ -71,7 +71,7 @@ func TestWhatStaysRefused(t *testing.T) {
 func TestAReasonOpensTheRest(t *testing.T) {
 	const reason = "without_tags: a reason that is long enough"
 	for _, a := range []string{
-		"s3:*", "lambda:*", "lambda:UpdateFunctionCode", "ec2:*", "ec2:CreateTags", "ecs:RunTask", "ssm:SendCommand", "ssm:*", "sqs:ReceiveMessage",
+		"s3:*", "lambda:*", "lambda:UpdateFunctionCode", "ec2:*", "ec2:CreateTags", "ecs:RunTask", "ssm:SendCommand", "ssm:Put*", "sqs:ReceiveMessage",
 		"eks-auth:AssumeRoleForPodIdentity", "codebuild:UpdateProject", "cognito-idp:UpdateUserPool", "apigateway:*", "apigateway:PATCH", "events:*", "kms:PutKeyPolicy",
 		"organizations:*", "servicecatalog:*", "rolesanywhere:*", "madeup-service:DoAnything",
 		"iam:CreateServiceLinkedRole", "IAM:createInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:DeleteInstanceProfile", "iam:TagInstanceProfile", "iam:UntagInstanceProfile",
@@ -101,7 +101,11 @@ func TestAReasonOpensTheRest(t *testing.T) {
 // would stop at every deployed role that has an old one.
 func TestAnApprovedLineIsApprovedAgain(t *testing.T) {
 	const before = "Ssm82723b8bb19a5dae82eefa8c9a2ebe09879f950918c9d59d042fb0464ad5bb8a"
-	p := build(t, allow(`"ssm:*"`, `"*"`))
+	// Parse refuses it now, for the parameters that it reads. The id is of the text.
+	p, err := Build([]Declared{{"jobs", "jobs.yaml", goodAccess(t, allow(`"ssm:*"`, `"*"`))}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if id := p.IDs()[0]; id == before || !strings.HasPrefix(id, "Ssm") {
 		t.Errorf("ssm:* has the id %s, as when rdk took commands out of it", id)
 	}

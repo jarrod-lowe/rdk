@@ -362,8 +362,8 @@ func variablesDoc(given settings.Table) map[string]any {
 			},
 		},
 		"roles": map[string]any{
-			"type":        "object({path=string,boundary=string})",
-			"description": "For every IAM role a module creates in this environment: the path the naming policy chose, and the name of the permissions boundary. The apply role can create no other.",
+			"type":        "object({path=string,boundary=string,parameter_path=string})",
+			"description": "For every IAM role a module creates in this environment: the path the naming policy chose, and the name of the permissions boundary. The apply role can create no other. And the path of the environment's own SSM parameters, which is the only one that the roles can be let read.",
 		},
 		"names": map[string]any{
 			"type":        "map(map(string))",
@@ -438,7 +438,7 @@ func tfvarsDoc(env naming.Environment, names naming.Table, given settings.Table)
 	}
 	doc := map[string]any{
 		"environment": map[string]string{"name": env.Name, "type": env.Type},
-		"roles":       map[string]string{"path": own.RolePath, "boundary": own.Boundary},
+		"roles":       map[string]string{"path": own.RolePath, "boundary": own.Boundary, "parameter_path": own.ParameterPath},
 		"names":       byResource,
 	}
 	if given.Varies() {

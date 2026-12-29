@@ -314,7 +314,7 @@ func pipelineSpec(b bootstrap.Spec) (pipeline.Spec, error) {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName,
 			StateKey: path.Join(b.Project, e.Name, "terraform.tfstate"),
 			Stack:    e.Stack, RolesTemplateSHA256: hash, RolesBaseSHA256: base, RolesVersion: bootstrap.RolesVersion,
-			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, Boundary: e.Boundary,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, Boundary: e.Boundary, ParameterPath: e.ParameterPath,
 		})
 	}
 	return spec, nil
