@@ -701,8 +701,9 @@ One roles stack for each environment:
   functions are not affected.
 - A role that the apply role creates can do no more than the boundary allows,
   whatever is attached to it: write to this environment's log groups (but not create them),
-  send X-Ray traces, and list, read, write and delete objects in this
-  environment's buckets. It cannot use this environment's state bucket. The
+  send X-Ray traces, ask for credentials that can do less than the role itself
+  (only a function with `limits` does), and list, read, write and delete objects in
+  this environment's buckets. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 

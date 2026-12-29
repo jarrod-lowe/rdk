@@ -365,6 +365,87 @@ or S3 refuses it. In Go, add this line to `s3.PutObjectInput`, and for an upload
 S3 answers `PreconditionFailed` if there is a file with that name. A function that may only read or
 list one folder must list with a `Prefix` that starts with it, such as `settings/`.
 
+### Let each caller reach only what is theirs
+
+A function's role has to reach what all of its callers need. With `limits`, the code gets AWS
+credentials that can do only what one call may, by who made it. This is `rdk/my-notes.yaml`, for a
+function behind an HTTP API of API Gateway's, which checks the login token:
+
+```yaml
+kind: lambda
+name: my-notes
+description: Gives people their own notes
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  notes: [{ profile: read-only, folder: people }]
+limits:
+  own-notes:
+    description: The caller's own folder
+    values:
+      user: { from: token.sub }
+    allow:
+      notes: [{ profile: read-only, folder: "people/${user}" }]
+```
+
+`Handle` then has a third argument, with a method for each limit. This is `handler.go` in
+`handlers/my-notes/`:
+
+```go
+package mynotes
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/aws/aws-lambda-go/events"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/acme/notes/rdk-managed/lambda/my-notes/limits"
+)
+
+// Handler gives people their own notes.
+type Handler struct{}
+
+// New runs once per cold start.
+func New(context.Context) (*Handler, error) { return &Handler{}, nil }
+
+// Handle gives the caller the note that the path names.
+func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest, caller limits.Limits) (events.APIGatewayV2HTTPResponse, error) {
+	cfg, err := caller.OwnNotes(ctx)
+	if err != nil {
+		return events.APIGatewayV2HTTPResponse{}, err
+	}
+	client := s3.NewFromConfig(cfg) // for this call only: the next has another caller
+	key := "people/" + in.RequestContext.Authorizer.JWT.Claims["sub"] + in.RawPath
+	note, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(os.Getenv("NOTES_BUCKET_NAME")), Key: aws.String(key)})
+	if err != nil {
+		return events.APIGatewayV2HTTPResponse{}, fmt.Errorf("get the note: %w", err)
+	}
+	defer func() { _ = note.Body.Close() }()
+	text, err := io.ReadAll(note.Body)
+	return events.APIGatewayV2HTTPResponse{StatusCode: 200, Body: string(text)}, err
+}
+```
+
+- **The code has no other credentials.** A client that you make in the usual way, or in `New`, has none, and says so. AWS
+  does the refusing, so a mistake in the code cannot give one person another's files.
+- **`connections` is still the most that the function may do**, and `rdk apply` refuses a limit that allows more.
+- **A value comes from** `token.<claim>`, from `caller.role`, the name of the AWS role that signed the request, or from
+  `input.<field>`, a field of an input type of your own. The last is only as true as whoever calls the function. What a
+  person types, such as a path or a header, cannot say who they are.
+- **A caller whose value is missing or unsafe gets a 403**, and `Handle` does not run. A value cannot have a `/` in it here,
+  as that is what ends it in the folder's name.
+- **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
+- **Only a bucket's `folder` can hold a value** so far.
+
+This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
+gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
+with the caller's value.
+
 ## Approve production
 
 An environment of type `prod` waits for one of the `reviewers` in your deployment file.

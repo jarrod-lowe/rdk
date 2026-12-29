@@ -52,6 +52,7 @@ func connectionsSection(g connect.Graph) string {
 				writeGrants(&b, l)
 			}
 		}
+		writeLimits(&b, n)
 		if len(n.In) > 0 {
 			b.WriteString("\nConnected from:\n\n")
 			for _, in := range n.In {
@@ -62,6 +63,35 @@ func connectionsSection(g connect.Graph) string {
 		writeReferences(&b, n)
 	}
 	return b.String()
+}
+
+// writeLimits says what one caller may do through the connections above.
+func writeLimits(b *strings.Builder, n connect.Node) {
+	if len(n.Limits) == 0 {
+		return
+	}
+	b.WriteString("\nLimits. The function's code gets AWS credentials only by these, for the caller of each\n")
+	b.WriteString("invocation, and never those of its role, which can do all of the above:\n\n")
+	for _, l := range n.Limits {
+		b.WriteString(fmt.Sprintf("- %s: %s\n", l.Name, escapeNewlines(escapeMarkdown(l.Description))))
+		for _, e := range l.Allow {
+			b.WriteString(fmt.Sprintf("  - Allows, on %s: %s\n", e.Target, strings.Join(settingItems(e.Settings), ", ")))
+		}
+		for _, v := range l.Values {
+			b.WriteString(fmt.Sprintf("  - %s is %s\n", codeSpan("${"+v.Name+"}"), limitSource(v)))
+		}
+	}
+}
+
+// limitSource says where a value of the caller comes from.
+func limitSource(v offer.LimitValue) string {
+	switch v.Source {
+	case offer.FromToken:
+		return "the claim " + codeSpan(v.Detail) + " of the login token, which the API has checked"
+	case offer.FromCaller:
+		return "the name of the AWS role that signed the request"
+	}
+	return "the field " + codeSpan(v.Detail) + " of the function's input, as its caller sends it"
 }
 
 // writeGrants says which permissions a connection makes that the consumer's kind
@@ -245,18 +275,17 @@ func writeProfile(b *strings.Builder, p perm.Profile, graph connect.Graph) {
 
 // writeSettings writes the settings as `key: value` code spans, sorted by key.
 func writeSettings(b *strings.Builder, settings map[string]any) {
-	keys := make([]string, 0, len(settings))
-	for k := range settings {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	items := make([]string, 0, len(keys))
-	for _, k := range keys {
-		items = append(items, codeSpan(k+": "+settingText(settings[k])))
-	}
-	if len(items) > 0 {
+	if items := settingItems(settings); len(items) > 0 {
 		b.WriteString(fmt.Sprintf("  - Settings: %s\n", strings.Join(items, ", ")))
 	}
+}
+
+func settingItems(settings map[string]any) []string {
+	var items []string
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		items = append(items, codeSpan(k+": "+settingText(settings[k])))
+	}
+	return items
 }
 
 // settingText renders a setting value deterministically.

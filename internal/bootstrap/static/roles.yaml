@@ -578,6 +578,13 @@ Resources:
               - xray:PutTelemetryRecords
               - xray:PutTraceSegments
             Resource: "*"
+          # A function with limits asks for credentials that can do less than its role
+          # (DD-37). The call has no resource to name, and can only narrow. Those
+          # credentials have this boundary too.
+          - Sid: LimitCallers
+            Effect: Allow
+            Action: sts:GetScopedCredentials
+            Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
           # tags do not count until its access control by tag is on. Another
           # project's bucket whose name overlaps is refused by its tags, but only
@@ -612,7 +619,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "4"
+    Value: "5"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:

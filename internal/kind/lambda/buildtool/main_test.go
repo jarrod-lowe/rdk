@@ -182,11 +182,11 @@ func readZip(t *testing.T, b []byte) *zip.Reader {
 func TestZipIsMinimalAndReproducible(t *testing.T) {
 	payload := bytes.Repeat([]byte("bootstrap bytes "), 500)
 	var a, b bytes.Buffer
-	if err := writeZip(&a, payload); err != nil {
+	if err := writeZip(&a, zipped{"bootstrap", payload}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(1100 * time.Millisecond) // nothing may depend on the wall clock
-	if err := writeZip(&b, payload); err != nil {
+	if err := writeZip(&b, zipped{"bootstrap", payload}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {
@@ -304,6 +304,70 @@ func TestBuildsEachLambdaInOrder(t *testing.T) {
 	ents, _ := os.ReadDir(filepath.Join(root, ".rdk", "build"))
 	if len(ents) != 2 {
 		t.Errorf(".rdk/build holds %d entries, want exactly the two zips", len(ents))
+	}
+}
+
+// A function with limits is started by the launcher, which takes its credentials away.
+func TestAFunctionWithLimitsHasALauncher(t *testing.T) {
+	root := repo(t, "limited", "plain")
+	for _, dir := range []string{"rdk-managed/lambda/limited/limits", "rdk-managed/launcher"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var zips [2][]byte
+	for i := range zips {
+		f := &fakeRunner{}
+		if code, out, stderr := runIn(root, f); code != 0 || strings.Contains(out, "launcher") {
+			t.Fatalf("exit = %d: %s%s", code, out, stderr)
+		}
+		for name, want := range map[string]string{
+			"limited": "bootstrap: ELF for ./rdk-managed/launcher, function: ELF for ./rdk-managed/lambda/limited, ",
+			"plain":   "bootstrap: ELF for ./rdk-managed/lambda/plain, ",
+		} {
+			b, err := os.ReadFile(filepath.Join(root, ".rdk", "build", name+".zip"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "limited" {
+				zips[i] = b
+			}
+			got := ""
+			for _, e := range readZip(t, b).File {
+				rc, err := e.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				content, _ := io.ReadAll(rc)
+				got += e.Name + ": " + string(content) + ", "
+				if e.Mode().Perm() != 0o755 || e.ModifiedDate != 1<<5|1 || e.ModifiedTime != 0 {
+					t.Errorf("%s in %s.zip has the mode %v and the time %v", e.Name, name, e.Mode(), e.Modified)
+				}
+			}
+			if got != want {
+				t.Errorf("%s.zip has %s; want %s", name, got, want)
+			}
+		}
+		// The launcher gets the same environment and flags.
+		for j, c := range f.calls {
+			if c[0] == "build" && (lastEnv(f.envs[j], "GOARCH") != "arm64" || c[1] != "-trimpath" || c[5] != "-ldflags=-s -w -buildid=") {
+				t.Errorf("%v is built otherwise", c)
+			}
+		}
+	}
+	if !bytes.Equal(zips[0], zips[1]) {
+		t.Error("two builds gave different zips")
+	}
+
+	f := &fakeRunner{buildErr: map[string]error{"/launcher": errors.New("no launcher")}}
+	if err := os.Remove(filepath.Join(root, ".rdk", "build", "limited.zip")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runIn(root, f); code != 1 || !strings.Contains(stderr, "limited") || !strings.Contains(stderr, "no launcher") {
+		t.Errorf("exit = %d: %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rdk", "build", "limited.zip")); err == nil {
+		t.Error("there is a zip without the launcher")
 	}
 }
 

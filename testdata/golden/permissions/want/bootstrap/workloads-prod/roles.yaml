@@ -688,6 +688,13 @@ Resources:
               - xray:PutTelemetryRecords
               - xray:PutTraceSegments
             Resource: "*"
+          # A function with limits asks for credentials that can do less than its role
+          # (DD-37). The call has no resource to name, and can only narrow. Those
+          # credentials have this boundary too.
+          - Sid: LimitCallers
+            Effect: Allow
+            Action: sts:GetScopedCredentials
+            Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
           # tags do not count until its access control by tag is on. Another
           # project's bucket whose name overlaps is refused by its tags, but only
@@ -722,7 +729,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "4"
+    Value: "5"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -735,13 +742,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "a6cd56c5be9758664f958210b9fc56a928d35164829e1c05c1adffbc39ea3fec"
+    Value: "6c848acbe2f8ebad78dd99facc997a8c93a83450f946661db5be3d07af51c0b7"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "1006d1bb445306acfe3558aff259a2517000b0189fba79bb665149a762bc6b1c"
+    Value: "ce2e090c6e5aeece56af6fca48d661bc986b60b1a81d1316ace5becabdcd07db"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

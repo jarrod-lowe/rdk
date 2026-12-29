@@ -229,7 +229,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		// No environment means no names to measure; no-environments says so,
 		// and a size warning for every connection would only repeat it.
 		connWarnings = slices.DeleteFunc(connWarnings, func(d diag.Diagnostic) bool {
-			return d.Code == diag.CodeEnvironmentSizeUnchecked
+			return d.Code == diag.CodeEnvironmentSizeUnchecked || d.Code == diag.CodeLimitPolicyUnchecked
 		})
 	}
 	warnings = append(warnings, connWarnings...)
@@ -774,12 +774,17 @@ func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, 
 		if !ok {
 			continue
 		}
+		var requires []emit.GoRequire
 		if gr, ok := k.(kind.GoRequirer); ok {
-			for _, r := range gr.GoRequires() {
-				if !seen[r.Path] {
-					seen[r.Path] = true
-					want = append(want, r)
-				}
+			requires = gr.GoRequires()
+		}
+		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
+			requires = append(requires, l.LimitGoRequires()...)
+		}
+		for _, r := range requires {
+			if !seen[r.Path] {
+				seen[r.Path] = true
+				want = append(want, r)
 			}
 		}
 	}

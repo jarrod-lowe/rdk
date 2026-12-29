@@ -207,7 +207,7 @@ func (Kind) Offer() offer.Offer {
 					"each upload must have the header If-None-Match: *), write-only (put, delete and abort multipart uploads) " +
 					"or read-write (read-only and write-only). Default read-write.",
 				Example: "read-only"},
-			{Name: folderSetting, Type: schema.StringType, Pattern: folderPattern, PatternHint: folderHint, MaxLen: maxFolder,
+			{Name: folderSetting, Type: schema.StringType, Pattern: folderPattern, PatternHint: folderHint, MaxLen: maxFolder, InLimit: true,
 				Description: "The folder that the profile is for: mail is for mail/ and not for mailbox/. Without it the profile is for the whole bucket.",
 				Example:     "mail"},
 		},

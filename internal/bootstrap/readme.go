@@ -348,8 +348,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  functions are not affected.\n")
 	w("- A role that the apply role creates can do no more than the boundary allows,\n")
 	w("  whatever is attached to it: write to this environment's log groups (but not create them),\n")
-	w("  send X-Ray traces, and list, read, write and delete objects in this\n")
-	w("  environment's buckets. It cannot use this environment's state bucket. The\n")
+	w("  send X-Ray traces, ask for credentials that can do less than the role itself\n")
+	w("  (only a function with `limits` does), and list, read, write and delete objects in\n")
+	w("  this environment's buckets. It cannot use this environment's state bucket. The\n")
 	w("  apply role cannot remove the boundary from a role, replace it, or change what\n")
 	w("  it allows.\n")
 

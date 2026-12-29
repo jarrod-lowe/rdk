@@ -255,6 +255,24 @@ type Consumer interface {
 	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
 }
 
+// Limiter is an optional capability of a Consumer that is also a GoRequirer: its definitions
+// may have `limits:`, which narrow what one caller may do through its connections (DD-37).
+// Generate gets them in its Context.
+type Limiter interface {
+	Consumer
+	GoRequirer
+	// CheckLimits checks a definition's limits, as far as they do not depend on the targets,
+	// which the resolver has checked. Its results are as CheckReceived's.
+	CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.FieldError
+	// LimitPolicies is what the role of a definition with limits has to be allowed, besides
+	// what its connections give. No other role gets it. The permissions boundary has to
+	// allow it too, which a test checks.
+	LimitPolicies() []offer.IdentityPolicy
+	// LimitGoRequires is the modules that the code of a definition with limits needs, besides
+	// GoRequires. A project without limits is not asked for them.
+	LimitGoRequires() []emit.GoRequire
+}
+
 // buildRegistry indexes kinds by name, rejecting a duplicate name as a
 // build-time programming error. Returning an error (surfaced by Validate)
 // rather than panicking lets the CLI exit with a controlled message and

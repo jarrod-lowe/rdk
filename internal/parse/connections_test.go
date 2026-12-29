@@ -220,7 +220,7 @@ func TestUnknownFieldListsConnections(t *testing.T) {
 	fn := "kind: lambda\nname: x\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
 	for text, want := range map[string]bool{fn + "colour: red\n": true, fn + "connections: {}\ncolour: red\n": true, "kind: s3-bucket\nname: x\ndescription: d\ncolour: red\n": false} {
 		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": text}), "rdk")
-		if d := diagOf(t, err); d.Code != diag.CodeUnknownField || strings.HasSuffix(d.Hint, ", connections") != want {
+		if d := diagOf(t, err); d.Code != diag.CodeUnknownField || strings.HasSuffix(d.Hint, ", connections, limits") != want {
 			t.Errorf("%s\n%v, hint %q", text, err, d.Hint)
 		}
 	}

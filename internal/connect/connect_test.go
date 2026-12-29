@@ -841,7 +841,7 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 					defs[i].Attrs = map[string]any{"name": d.Name, "account_local": c.local}
 				}
 			}
-			_, ds := resolveWith(defs, realKinds().lookup, realNames(t, defs, "dev", "stage"))
+			_, ds := ResolveWith(defs, realKinds().lookup, realNames(t, defs, "dev", "stage"))
 			if c.wantErr == "" {
 				if len(ds) != 0 {
 					t.Fatalf("should fit: %+v", ds)
@@ -859,10 +859,10 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 // With no environment there is no physical name to measure, so the check says
 // it cannot be sure (a warning), if there are enough for it to matter.
 func TestRealS3BucketsWithoutEnvironmentsWarn(t *testing.T) {
-	if _, ds := resolveWith(realBuckets(2, shortName), realKinds().lookup, Names{}); len(ds) != 0 {
+	if _, ds := ResolveWith(realBuckets(2, shortName), realKinds().lookup, Names{}); len(ds) != 0 {
 		t.Errorf("two buckets: %+v", ds)
 	}
-	_, ds := resolveWith(realBuckets(4, shortName), realKinds().lookup, Names{})
+	_, ds := ResolveWith(realBuckets(4, shortName), realKinds().lookup, Names{})
 	d := only(t, ds, diag.CodeEnvironmentSizeUnchecked)
 	if !diag.IsWarning(d.Code) {
 		t.Errorf("%s is not a warning", d.Code)
@@ -887,7 +887,7 @@ func realNamesExcept(t *testing.T, defs []parse.Definition, skip string, envs ..
 func TestAnUnnamedTargetAddsNoSizeWarning(t *testing.T) {
 	defs := realBuckets(3, shortName)
 	n := realNamesExcept(t, defs, "b03", "dev", "stage")
-	if _, ds := resolveWith(defs, realKinds().lookup, n); len(ds) != 0 {
+	if _, ds := ResolveWith(defs, realKinds().lookup, n); len(ds) != 0 {
 		t.Fatalf("diagnostics = %+v, want none", ds)
 	}
 }
@@ -897,7 +897,7 @@ func TestAnUnnamedTargetAddsNoSizeWarning(t *testing.T) {
 func TestAnUnnamedTargetKeepsTheWillExceedError(t *testing.T) {
 	defs := realBuckets(60, shortName)
 	n := realNamesExcept(t, defs, "b03", "dev", "stage")
-	_, ds := resolveWith(defs, realKinds().lookup, n)
+	_, ds := ResolveWith(defs, realKinds().lookup, n)
 	d := only(t, ds, diag.CodeEnvironmentTooLarge)
 	if !strings.Contains(d.Summary, "will exceed") {
 		t.Errorf("diagnostic = %+v", d)
@@ -911,7 +911,7 @@ func TestTheWarningIsHeldBackOnlyForConsumersWithUnnamedTargets(t *testing.T) {
 	other := def("lambda", "other", "other.yaml", conn("b01", nil))
 	defs = append(defs, other)
 	n := realNamesExcept(t, defs, "b02", "dev")
-	_, ds := resolveWith(defs, realKinds().lookup, n)
+	_, ds := ResolveWith(defs, realKinds().lookup, n)
 	if len(ds) != 0 {
 		t.Fatalf("diagnostics = %+v: fn has an unnamed target and other has none, and other's names are all known", ds)
 	}

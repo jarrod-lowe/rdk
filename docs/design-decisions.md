@@ -1472,7 +1472,7 @@ stack has another path or boundary.
 add it there and raise `RolesVersion`; a test compares it with every
 connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
 template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
-boundary is one policy of 6,144 characters, of which rdk's own part is 1,085 at the longest names, and
+boundary is one policy of 6,144 characters, of which rdk's own part is 1,176 at the longest names, and
 `rdk apply` counts it. The boundary leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
 cannot create its log group again.
 
@@ -2015,7 +2015,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4.** An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2097,6 +2097,49 @@ or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-desig
 
 ---
 
+## DD-37 — What one caller of a function may reach
+
+**Decision (the user's, 2026-12-29).** `limits` in a `kind: lambda` names what one call may do, by who made it:
+`folder: "users/${user}"`, with `user: { from: token.sub }`. rdk gets credentials for just that from STS
+(`sts:GetScopedCredentials`), and gives the handler one config for each limit. The function's code gets no others.
+The design is `docs/superpowers/specs/2026-12-29-limited-credentials-design.md`.
+
+**Why.** A function's role has to reach what all of its callers need. A mistake in the code, such as a forgotten check, then
+gives one person another's data. With this, AWS refuses it.
+
+- **A limit is written as the access it narrows is**, with the settings of the target's offer. The target's kind turns both into
+  statements, so they cannot differ in what they mean. A setting has to be marked for it (`InLimit`), and so far only a
+  bucket's `folder` is.
+- **`connections` stay the most that a function may do.** `rdk apply` refuses a limit that allows more. It compares each statement
+  with one of the connection's, so it can refuse one whose access is split over two, and never lets one through.
+- **A value comes only from what the caller cannot choose:** a claim of the token that API Gateway checked, the AWS role that signed
+  the request, or a field of the project's own input type. A path, a header and a body are refused. A limit has one value or more.
+- **`${user}` is not an expression.** It names one of the limit's own values, only there, and rdk refuses any other. It is a
+  second exception to rule 9 of the philosophy, as no reference can name what is known only when the function runs.
+- **A value has to be set apart**, by a character that it cannot have. Beside a wildcard, a letter or a digit, the user `1` could
+  reach what is `12`'s. rdk refuses the definition. The function refuses a value with a wildcard, a `$` or a character that
+  sets it apart, before the user's code runs.
+- **Going back to the role's credentials takes intent.** A launcher takes them out of the environment before any of the user's
+  code runs, as Go runs package variables before `main`, and hands them to rdk's own code. A client that is made in the usual
+  way has none, and does not fall back to anything.
+- **A function without `limits` is as before**, and so are its role and its zip.
+- **The boundary allows the one call, and the role of a function with limits has it.** It can only narrow. `RolesVersion` is 5, as
+  a function whose boundary lacks it would refuse every caller.
+
+**Not chosen.** A role for each caller, which IAM has no room for. A role that is assumed with a policy, which needs a second role
+and a trust in the first. Checks in the code alone, which is what this guards. Calling a helper to get limited credentials
+beside the usual ones, which the next change to the code would forget.
+
+**Residual risk / still open.**
+
+- **The credentials of the role are in the function's process.** Code that means to can find them. This is for mistakes.
+- Whoever may invoke the function directly can send it any token, as nothing in the event proves that an API sent it.
+- CloudTrail records each policy, with the caller's value in it.
+- A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
+- Rows of a table, and values that need a lookup (`from: rows`), come with the kind for tables.
+
+---
+
 ## DD-38 — A function's variables by type of environment
 
 **Decision (the user's, 2026-12-29).** A value in a function's `variables` (DD-35) is one value, or a mapping by type of
@@ -2162,5 +2205,6 @@ environments (DD-9, DD-29).
 | — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets |
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
+| — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

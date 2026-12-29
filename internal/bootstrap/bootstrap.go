@@ -46,8 +46,9 @@ func hashOf(b []byte) string {
 // could create a role with any permissions. Refusing both roles the messages in
 // queues (DD-24) did not raise it: the older roles deploy the same Terraform, and
 // a project already deployed keeps deploying, with a warning. Version 3's roles
-// could read what is stored in the whole account (DD-34).
-const RolesVersion = 4
+// could read what is stored in the whole account (DD-34). Version 4's boundary refuses a
+// function its limited credentials (DD-37).
+const RolesVersion = 5
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

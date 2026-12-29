@@ -1261,7 +1261,7 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 	const old = "the roles stack acme-dev-rdk-bootstrap in ap-southeast-2 has roles version "
 	version := func(v string) func(string) string {
 		return func(doc string) string {
-			return strings.Replace(doc, `"OutputValue":"4"`, `"OutputValue":"`+v+`"`, 1)
+			return strings.Replace(doc, `"OutputValue":"5"`, `"OutputValue":"`+v+`"`, 1)
 		}
 	}
 	missing := func(doc string) string { return strings.Replace(doc, `"RolesVersion"`, `"Other"`, 1) }
@@ -1272,22 +1272,22 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 		code      int
 		want, not []string
 	}{
-		{name: "older, plan", job: "plan", change: version("3"), hash: "deadbeef",
-			want: []string{"::warning::" + old + "3, and this repository needs 4: the apply will fail until an administrator updates the bootstrap stacks (see " + readme + ")"},
+		{name: "older, plan", job: "plan", change: version("4"), hash: "deadbeef",
+			want: []string{"::warning::" + old + "4, and this repository needs 5: the apply will fail until an administrator updates the bootstrap stacks (see " + readme + ")"},
 			not:  []string{"::error::", "different roles template"}},
-		{name: "older, apply", job: "apply", change: version("3"), hash: "deadbeef", code: 1,
-			want: []string{"::error::" + old + "3, and this repository needs 4: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
+		{name: "older, apply", job: "apply", change: version("4"), hash: "deadbeef", code: 1,
+			want: []string{"::error::" + old + "4, and this repository needs 5: nothing was applied; an administrator must update the bootstrap stacks first (see " + readme + ")"}},
 		{name: "missing is 1, plan", job: "plan", change: missing, hash: "deadbeef", want: []string{"::warning::" + old + "1, and"}, not: []string{"::error::"}},
 		{name: "missing is 1, apply", job: "apply", change: missing, hash: "deadbeef", code: 1, want: []string{"::error::" + old + "1, and"}},
-		{name: "same version, other template, plan", job: "plan", change: version("4"), hash: "deadbeef",
+		{name: "same version, other template, plan", job: "plan", change: version("5"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
-		{name: "same version, other template, apply", job: "apply", change: version("4"), hash: "deadbeef",
+		{name: "same version, other template, apply", job: "apply", change: version("5"), hash: "deadbeef",
 			want: []string{"::warning::the roles stack acme-dev-rdk-bootstrap was deployed from a different roles template"}, not: []string{"::error::"}},
-		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 4; nothing to do"}, not: []string{"::error::", "::warning::"}},
+		{name: "newer, plan", job: "plan", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer than this rdk's 5; nothing to do"}, not: []string{"::error::", "::warning::"}},
 		{name: "newer, apply", job: "apply", change: version("10"), hash: "deadbeef", want: []string{"::notice::" + old + "10, newer"}, not: []string{"::error::", "::warning::"}},
 		{name: "malformed", job: "plan", change: version("x"), hash: testRolesHash, code: 1, want: []string{"::error::the roles stack acme-dev-rdk-bootstrap has the malformed roles version x: see " + readme}},
 		{name: "a leading zero", job: "apply", change: version("08"), hash: testRolesHash, code: 1, want: []string{"malformed roles version 08"}},
-		{name: "an unknown job", job: "destroy", change: version("4"), hash: testRolesHash, code: 1, want: []string{"::error::check-bootstrap.sh: the job must be plan or apply"}},
+		{name: "an unknown job", job: "destroy", change: version("5"), hash: testRolesHash, code: 1, want: []string{"::error::check-bootstrap.sh: the job must be plan or apply"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := checkBootstrap(t, nil)

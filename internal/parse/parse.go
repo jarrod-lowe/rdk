@@ -48,6 +48,10 @@ type Definition struct {
 	// target and validates the settings against its offer.
 	Connections []Connection
 
+	// Limits are the entries of the reserved `limits` field, sorted by name. As for
+	// Connections, the resolver checks what needs other files.
+	Limits []Limit
+
 	// Warnings are about this definition alone. Dir returns them with its own.
 	Warnings []diag.Diagnostic
 }
@@ -294,6 +298,18 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 	if _, ok := ki.(kind.Consumer); ok {
 		reserved = []string{connectionsField}
 	}
+	rawLimits, hasLimits := doc[limitsField]
+	if _, ok := ki.(kind.Limiter); ok {
+		reserved = append(reserved, limitsField)
+	} else if hasLimits {
+		return Definition{}, diag.New(diag.Diagnostic{
+			Code:    diag.CodeLimitsNotAccepted,
+			File:    name,
+			Field:   limitsField,
+			Summary: fmt.Sprintf("kind %q does not accept limits", kindVal),
+			Hint:    "remove 'limits', or use a kind that serves many callers, which is only lambda",
+		})
+	}
 	if hasConns {
 		if len(reserved) == 0 {
 			return Definition{}, diag.New(diag.Diagnostic{
@@ -307,6 +323,7 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 	}
 	doc = maps.Clone(doc)
 	delete(doc, connectionsField)
+	delete(doc, limitsField)
 	delete(doc, "kind")
 
 	doc, warnings, statementErrs, err := withStatements(name, k, raw, doc)
@@ -324,7 +341,13 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 	defName, _ := attrs["name"].(string)
 	def := Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs, Warnings: warnings}
 	if hasConns {
-		def.Connections, err = parseConnections(name, defName, rawConns, connectionLines(raw))
+		def.Connections, err = parseConnections(name, defName, rawConns, keyLines(raw, connectionsField))
+		if err != nil {
+			return Definition{}, err
+		}
+	}
+	if hasLimits {
+		def.Limits, err = parseLimits(name, rawLimits, raw)
 		if err != nil {
 			return Definition{}, err
 		}

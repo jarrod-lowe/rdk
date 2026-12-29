@@ -208,6 +208,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, err
 		}
 	}
+	ctx.AnyLimits = slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(d.Limits) > 0 })
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -217,6 +218,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if !ok {
 			continue
 		}
+		node, _ := graph.Node(d.Name)
+		if len(node.Limits) != len(d.Limits) { // never a function that has its whole role instead
+			return nil, fmt.Errorf("%s: internal error: it has %d limits, and %d are resolved", d.File, len(d.Limits), len(node.Limits))
+		}
+		ctx.Limits = node.Limits
 		if err := cg.Generate(d.Attrs, ctx, out); err != nil {
 			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}
