@@ -510,8 +510,8 @@ defaults:
   capacity: { default: small }
 ```
 
-With `defaults`, every table gets `small`. A table asks for another one by its name, as `capacity_policy: big`. A ceiling
-can also be `unlimited`.
+With `defaults`, every table gets `small`. A table asks for another one by its name, as `capacity_policy: big`. One of
+the two ceilings can also be `unlimited`.
 
 A choice can make a table provisioned, here in `prod` alone: `mode: { default: on-demand, prod: provisioned }`, with
 `read_units: { prod: 20 }` and `write_units: { prod: 10 }`. **AWS charges for those all the time, whether the table is used or
@@ -525,7 +525,8 @@ definition, the deployment fails, and the table stays with its rows. To delete o
 1. Set `deletion_protection: false` in its definition, and deploy.
 2. Remove the definition, and deploy again.
 
-The plan in the pull request warns of both. A policy's `defaults` can turn protection off by type of environment, as
+The plan in the pull request warns of both. AWS changes deletion protection only by itself: if one deployment also changes
+the table's capacity or ceilings, it fails and changes neither, so deploy one first. A policy's `defaults` can turn protection off by type of environment, as
 `deletion_protection: { dev: false }`.
 
 ### If a table cannot be made

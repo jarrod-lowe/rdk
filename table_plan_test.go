@@ -20,11 +20,8 @@ import (
 type jsonMap = map[string]any
 
 // fakeTables keeps tables in memory, and refuses what AWS's documentation says that
-// DynamoDB does. How DynamoDB answers for a table with no ceilings is not written down,
-// so that is a setting. It never saw the real one: only a live test shows that they agree.
+// DynamoDB does. A ceiling of -1 is not in its answers, as a live test showed of the real one.
 type fakeTables struct {
-	noCeiling string // what is there for no ceiling: "nothing", "empty" or "-1"
-
 	mu     sync.Mutex
 	tables map[string]jsonMap
 	ttl    map[string]string
@@ -108,6 +105,9 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 		if len(in) == 1 {
 			return refuse("At least one of ProvisionedThroughput, BillingMode, UpdateStreamEnabled, ... is required")
 		}
+		if says && len(in) > 2 {
+			return refuse("One or more parameter values were invalid: DeletionProtection modification must be the only operation in the request")
+		}
 		if says {
 			table["DeletionProtectionEnabled"] = protect
 		}
@@ -189,11 +189,11 @@ func (f *fakeTables) pay(table, in jsonMap) string {
 			now = jsonMap{}
 		}
 		for k, v := range ceilings {
-			if now[k] = v; v == float64(-1) && f.noCeiling != "-1" {
+			if now[k] = v; v == float64(-1) {
 				delete(now, k)
 			}
 		}
-		if table["OnDemandThroughput"] = now; len(now) == 0 && f.noCeiling == "nothing" {
+		if table["OnDemandThroughput"] = now; len(now) == 0 {
 			delete(table, "OnDemandThroughput")
 		}
 	}
@@ -208,102 +208,91 @@ func TestATableThroughItsChanges(t *testing.T) {
 	t.Parallel()
 	tf := terraformBinary(t)
 	const (
-		small     = `{"mode": "on-demand", "max_read_units": 1000, "max_write_units": 500}`
-		oneLimit  = `{"max_read_units": "unlimited", "max_write_units": 500}`
-		unlimited = `{"max_read_units": "unlimited", "max_write_units": "unlimited"}`
-		steady    = `{"mode": "provisioned", "read_units": 20, "write_units": 10}`
+		small    = `{"mode": "on-demand", "max_read_units": 1000, "max_write_units": 500}`
+		oneLimit = `{"max_read_units": "unlimited", "max_write_units": 500}`
+		steady   = `{"mode": "provisioned", "read_units": 20, "write_units": 10}`
 	)
 	type step struct {
 		name, capacity string
 		input, value   string // of the module, beside the capacity
 		want           string // the change that DynamoDB got, or part of it
 		refused        string // what it says, if it refuses
-		still          bool   // the next plan may set the ceilings again
 	}
-	// What AWS answers for a table with no ceiling at all decides if every plan after that
-	// has a change that does nothing. The provider's own test shows that one -1 of the two
-	// comes back as nothing, so that is likely; only a live test can tell. It is allowed
-	// here for that one step, to show that it goes away with the next ceiling.
 	steps := []step{
 		{name: "new", capacity: `{}`, want: `"BillingMode":"PAY_PER_REQUEST","DeletionProtectionEnabled":true,"OnDemandThroughput":{"MaxReadRequestUnits":12000,"MaxWriteRequestUnits":4000}`},
 		{name: "none for reads", capacity: oneLimit, want: `"MaxReadRequestUnits":-1`},
-		{name: "no ceiling", capacity: unlimited, want: `"MaxWriteRequestUnits":-1`, still: true},
 		{name: "a ceiling again", capacity: small, want: `"MaxReadRequestUnits":1000`},
 		{name: "provisioned", capacity: steady, want: `{"BillingMode":"PROVISIONED","ProvisionedThroughput":{"ReadCapacityUnits":20,"WriteCapacityUnits":10}}`},
 		{name: "on-demand again", capacity: small, want: `"BillingMode":"PAY_PER_REQUEST"`},
 		{name: "another name for expiry", capacity: small, input: "expiry", value: `"expires_at"`, refused: "active on a different AttributeName"},
 		{name: "another name for expiry, once someone turned it off", capacity: small, input: "expiry", value: `"expires_at"`, want: `"AttributeName":"expires_at","Enabled":true`},
 		{name: "another partition key", capacity: small, input: "partition_key", value: `"ID"`, refused: "protected against deletion"},
+		{name: "no protection, and another ceiling", capacity: oneLimit, input: "deletion_protection", value: `false`, refused: "must be the only operation"},
 		{name: "no protection", capacity: small, input: "deletion_protection", value: `false`, want: `{"DeletionProtectionEnabled":false}`},
 	}
-	for _, answer := range []string{"nothing", "empty", "-1"} {
-		t.Run(answer, func(t *testing.T) {
-			t.Parallel()
-			fake := &fakeTables{noCeiling: answer, tables: map[string]jsonMap{}, ttl: map[string]string{}, tags: map[string]jsonMap{}}
-			server := httptest.NewServer(fake)
-			defer server.Close()
-			dir := t.TempDir()
-			if err := os.CopyFS(filepath.Join(dir, "table"), dynamodbtable.New().ModuleFS()); err != nil {
-				t.Fatal(err)
+	fake := &fakeTables{tables: map[string]jsonMap{}, ttl: map[string]string{}, tags: map[string]jsonMap{}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "table"), dynamodbtable.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	inputs := map[string]string{"source": `"./table"`, "name": `"demo-dev-main"`, "description": `"Rows"`, "partition_key": `"PK"`, "sort_key": `"SK"`, "expiry": `"ttl"`}
+	write := func() {
+		b, err := json.Marshal(func() map[string]json.RawMessage {
+			out := map[string]json.RawMessage{}
+			for k, v := range inputs {
+				out[k] = json.RawMessage(v)
 			}
-			inputs := map[string]string{"source": `"./table"`, "name": `"demo-dev-main"`, "description": `"Rows"`, "partition_key": `"PK"`, "sort_key": `"SK"`, "expiry": `"ttl"`}
-			write := func() {
-				b, err := json.Marshal(func() map[string]json.RawMessage {
-					out := map[string]json.RawMessage{}
-					for k, v := range inputs {
-						out[k] = json.RawMessage(v)
-					}
-					return out
-				}())
-				if err != nil {
-					t.Fatal(err)
-				}
-				writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
+			return out
+		}())
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
 "module":{"main":%s}}`, b)})
+	}
+	for i, s := range steps {
+		was := inputs[s.input]
+		if inputs["capacity"] = s.capacity; s.input != "" {
+			inputs[s.input] = s.value
+		}
+		if strings.Contains(s.name, "someone turned it off") {
+			fake.mu.Lock()
+			fake.ttl["demo-dev-main"] = ""
+			fake.mu.Unlock()
+		}
+		write()
+		if i == 0 {
+			initTerraform(t, tf, dir)
+		}
+		out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
+		calls, other := fake.seen()
+		if len(other) > 0 {
+			t.Fatalf("%s: the provider asked for %v, which the deploy roles may lack too", s.name, other)
+		}
+		if s.refused != "" {
+			if err == nil || !strings.Contains(strings.Join(strings.Fields(out), " "), s.refused) {
+				t.Fatalf("%s: want it refused, %q: %v\n%s", s.name, s.refused, err, out)
 			}
-			for i, s := range steps {
-				was := inputs[s.input]
-				if inputs["capacity"] = s.capacity; s.input != "" {
-					inputs[s.input] = s.value
-				}
-				if strings.Contains(s.name, "someone turned it off") {
-					fake.mu.Lock()
-					fake.ttl["demo-dev-main"] = ""
-					fake.mu.Unlock()
-				}
-				write()
-				if i == 0 {
-					initTerraform(t, tf, dir)
-				}
-				out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
-				calls, other := fake.seen()
-				if len(other) > 0 {
-					t.Fatalf("%s: the provider asked for %v, which the deploy roles may lack too", s.name, other)
-				}
-				if s.refused != "" {
-					if err == nil || !strings.Contains(strings.Join(strings.Fields(out), " "), s.refused) {
-						t.Fatalf("%s: want it refused, %q: %v\n%s", s.name, s.refused, err, out)
-					}
-					if len(fake.tables) != 1 {
-						t.Fatalf("%s: the table is gone", s.name)
-					}
-					inputs[s.input] = was
-					continue
-				}
-				if err != nil {
-					t.Fatalf("%s: %v\n%s\n%v", s.name, err, out, calls)
-				}
-				if !strings.Contains(strings.Join(calls, "\n"), s.want) {
-					t.Errorf("%s: want %s in %v", s.name, s.want, calls)
-				}
-				if i > 0 && !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
-					t.Errorf("%s: want one change in place:\n%s", s.name, out)
-				}
-				if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil && !(s.still && answer != "-1" && strings.Contains(out, "+ max_read_request_units  = -1") && strings.Contains(out, "0 to add, 1 to change, 0 to destroy")) {
-					t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
-				}
+			if len(fake.tables) != 1 {
+				t.Fatalf("%s: the table is gone", s.name)
 			}
-		})
+			inputs[s.input] = was
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v\n%s\n%v", s.name, err, out, calls)
+		}
+		if !strings.Contains(strings.Join(calls, "\n"), s.want) {
+			t.Errorf("%s: want %s in %v", s.name, s.want, calls)
+		}
+		if i > 0 && !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
+			t.Errorf("%s: want one change in place:\n%s", s.name, out)
+		}
+		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
+			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
+		}
 	}
 }

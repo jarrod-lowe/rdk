@@ -99,6 +99,43 @@ func TestWhatATableGets(t *testing.T) {
 	}
 }
 
+// One ceiling can be unlimited, and not both. An environment where the table is provisioned
+// has no ceilings.
+func TestATableWithNoCeiling(t *testing.T) {
+	free := m{"default": "unlimited"}
+	for name, tt := range map[string]struct {
+		capacity m
+		want     string
+	}{
+		"reads":            {m{"max_read_units": free}, ""},
+		"writes":           {m{"max_write_units": free}, ""},
+		"both":             {m{"max_read_units": free, "max_write_units": free}, "in dev"},
+		"both in one":      {m{"max_read_units": free, "max_write_units": m{"default": 5, "prod": "unlimited"}}, "in live"},
+		"one in each":      {m{"max_read_units": m{"default": 5, "prod": "unlimited"}, "max_write_units": m{"default": "unlimited", "prod": 5}}, ""},
+		"both, not in use": {m{"mode": m{"default": "on-demand", "prod": "provisioned"}, "read_units": m{"prod": 2}, "write_units": m{"prod": 2}, "max_read_units": m{"default": 5, "prod": "unlimited"}, "max_write_units": free}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, ds := Resolve([]parse.Definition{env("dev", "dev"), env("live", "prod"), tableDef("main", m{"capacity_policy": "c"}), tables("c", tt.capacity, nil)})
+			var got []diag.Diagnostic
+			for _, d := range ds {
+				if d.Code != diag.CodeTableProvisioned {
+					got = append(got, d)
+				}
+			}
+			if tt.want == "" {
+				if len(got) > 0 {
+					t.Fatalf("%+v", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Code != diag.CodeTableNoCeiling || got[0].File != "main.yaml" || got[0].Field != "capacity_policy" || got[0].Hint == "" ||
+				got[0].Summary != `both ceilings of this table are unlimited `+tt.want+` ("c" in tables.yaml), and every plan would then show a change that does nothing` {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
 // With no policy a table is on-demand in every environment and nobody is warned, and the
 // module's own values hold.
 func TestATableThatNoPolicySaysAnythingOf(t *testing.T) {

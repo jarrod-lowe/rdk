@@ -48,7 +48,7 @@ var capacity = []schema.Field{
 		Example:     onDemand},
 	{Name: maxReadUnits, Type: schema.IntType, Min: &one, Max: &maxUnits, Words: []string{unlimited}, RdkDefault: defaultMaxReadUnits,
 		When:        &schema.When{Setting: mode, Is: onDemand},
-		Description: "The most that an on-demand table reads, in read units a second, or unlimited, which leaves only AWS's own quota. DynamoDB keeps to it as well as it can, and refuses what is over it.",
+		Description: "The most that an on-demand table reads, in read units a second, or unlimited, which leaves only AWS's own quota. Only one of the two ceilings can be unlimited. DynamoDB keeps to it as well as it can, and refuses what is over it.",
 		Example:     "1000"},
 	{Name: maxWriteUnits, Type: schema.IntType, Min: &one, Max: &maxUnits, Words: []string{unlimited}, RdkDefault: defaultMaxWriteUnits,
 		When:        &schema.When{Setting: mode, Is: onDemand},
@@ -64,9 +64,32 @@ var capacity = []schema.Field{
 		Example:     "10"},
 }
 
-// CheckSettings warns of a table that is charged for all the time, used or not, as a policy
-// that someone else wrote can bring that about.
+// CheckSettings refuses a table with no ceiling at all. It also warns of one that is charged
+// for all the time, used or not, as a policy that someone else wrote can bring that about.
 func (Kind) CheckSettings(_ map[string]any, in []schema.Settings) []schema.FieldError {
+	return append(noCeiling(in), chargedAllTheTime(in)...)
+}
+
+// noCeiling refuses `unlimited` for both. AWS then says nothing of ceilings, which the
+// provider takes for a difference, so every plan would show a change that does nothing.
+// AWS refuses a number over the account's quota, so none can stand for it.
+func noCeiling(in []schema.Settings) []schema.FieldError {
+	for _, s := range in {
+		read, _ := s.Get(capacityBlock, maxReadUnits)
+		write, _ := s.Get(capacityBlock, maxWriteUnits)
+		if read != unlimited || write != unlimited {
+			continue
+		}
+		// One error for the table: the next environment would repeat it.
+		origin := s.Origins[schema.SettingName(capacityBlock, maxReadUnits)]
+		return []schema.FieldError{{Code: diag.CodeTableNoCeiling, Field: capacityField,
+			Summary: fmt.Sprintf("both ceilings of this table are %s %s (%q in %s), and every plan would then show a change that does nothing", unlimited, s.Where, origin.Entry, origin.File),
+			Hint:    fmt.Sprintf("give %s or %s a number. AWS's own quota for a table does the same as %s: 40000, unless your account's is another", maxReadUnits, maxWriteUnits, unlimited)}}
+	}
+	return nil
+}
+
+func chargedAllTheTime(in []schema.Settings) []schema.FieldError {
 	var levels []string
 	var origin schema.Origin
 	for _, s := range in {

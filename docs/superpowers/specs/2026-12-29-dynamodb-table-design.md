@@ -58,7 +58,7 @@ defaults:
 | Setting | Default | For the mode |
 | --- | --- | --- |
 | `mode` | `on-demand` | |
-| `max_read_units`, `max_write_units` | 12000 and 4000, or `unlimited` | `on-demand` |
+| `max_read_units`, `max_write_units` | 12000 and 4000. One of them can be `unlimited` | `on-demand` |
 | `read_units`, `write_units` | None. Both are needed | `provisioned` |
 
 **With no policy, every table is on-demand in every environment, `prod` included.** A table is provisioned only where a policy says
@@ -159,8 +159,8 @@ Two environments in one account, with made-up rows:
 4. The function of `dev` is refused the table of `prod`.
 5. Removing the definition, and renaming a key, fail the deployment, and the rows stay.
 6. The two steps delete the table.
-7. From on-demand to provisioned and back, with the rows in place and nothing in the next plan. The same for both ceilings `unlimited`:
-   if AWS answers with nothing for them, each plan shows a change that does nothing.
+7. From on-demand to provisioned and back, with the rows in place and nothing in the next plan. The same for the ceilings.
+   With both `unlimited`, every plan showed a change that does nothing, so `rdk apply` now refuses that.
 8. Another name for `expiry`, with the step by hand.
 9. The deploy roles are refused reading, writing and exporting rows.
 10. The table's settings are as they should be in AWS, expiry included.
