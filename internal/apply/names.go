@@ -124,6 +124,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 	var answers []answered
 	suffixes := map[suffixKey]string{}
 	paths := map[string]string{} // environment to its IAM role path
+	parameterPaths := map[string]string{}
 	for _, env := range envs {
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
@@ -186,18 +187,35 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 			internal(roleFile, "naming policy returned a bad IAM role path for environment %q: %v", env.Name, err)
 			continue
 		}
+		params, err := namer.ParameterPath(project, pathEnvironment(env))
+		if err != nil {
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeNameNotPossible, File: roleFile, Field: "name",
+				Summary: fmt.Sprintf("environment %q: cannot make the path of its SSM parameters: %v", env.Name, err),
+				Hint:    "shorten or correct the project name or the environment name"})
+			continue
+		}
+		if err := checkParameterPath(namer, project, env, params); err != nil {
+			internal(roleFile, "naming policy returned a bad path of SSM parameters for environment %q: %v", env.Name, err)
+			continue
+		}
 		for _, other := range slices.Sorted(maps.Keys(paths)) {
-			if naming.RolePathsOverlap(p, paths[other]) {
+			if naming.PathsOverlap(p, paths[other]) {
 				internal(roleFile, "naming policy returned the IAM role path %q for environment %q and %q for environment %q; one holds the other, so one environment's deployment could reach the other's roles", paths[other], other, p, env.Name)
 			}
 		}
-		paths[env.Name] = p
+		for _, other := range slices.Sorted(maps.Keys(parameterPaths)) {
+			if naming.PathsOverlap(params, parameterPaths[other]) {
+				internal(roleFile, "naming policy returned the path of SSM parameters %q for environment %q and %q for environment %q; one holds the other, so any branch could read one environment's parameters where the other's are opened", parameterPaths[other], other, params, env.Name)
+			}
+		}
+		paths[env.Name], parameterPaths[env.Name] = p, params
 		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputRolePath, Label: "path of the roles it deploys", Name: p, Order: rolePathOrder})
+		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputParameterPath, Label: "path of its SSM parameters", Name: params, Order: rolePathOrder + 1})
 	}
 	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers, suffixes: suffixes}
 }
 
-// rolePathOrder lists the path after every one of bootstrap.Needs.
+// rolePathOrder lists the paths after every one of bootstrap.Needs.
 const rolePathOrder = 100
 
 // pathEnvironment is what the policy is told of an environment when it decides a
@@ -216,14 +234,30 @@ func checkRolePath(namer naming.Namer, project string, env naming.Environment, p
 	if err := naming.CheckRolePath(p); err != nil {
 		return err
 	}
-	other := "rdk-probe"
-	if project == other {
-		other = "rdk-probe-2"
-	}
-	if q, err := namer.RolePath(other, pathEnvironment(env)); err == nil && naming.RolePathsOverlap(p, q) {
+	other := probe(project)
+	if q, err := namer.RolePath(other, pathEnvironment(env)); err == nil && naming.PathsOverlap(p, q) {
 		return fmt.Errorf("path %q for project %q and %q for another project overlap, so two projects in one account could reach each other's roles", p, project, q)
 	}
 	return nil
+}
+
+// checkParameterPath is checkRolePath for the path of SSM parameters.
+func checkParameterPath(namer naming.Namer, project string, env naming.Environment, p string) error {
+	if err := naming.CheckParameterPath(p); err != nil {
+		return err
+	}
+	if q, err := namer.ParameterPath(probe(project), pathEnvironment(env)); err == nil && naming.PathsOverlap(p, q) {
+		return fmt.Errorf("path %q for project %q and %q for another project overlap, so one project could read the parameters of another in the account", p, project, q)
+	}
+	return nil
+}
+
+// probe is a project that is not this one.
+func probe(project string) string {
+	if project == "rdk-probe" {
+		return "rdk-probe-2"
+	}
+	return "rdk-probe"
 }
 
 // request is the policy's question for one need. A need with a Suffix asks for

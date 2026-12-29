@@ -85,6 +85,7 @@ func rdkInput(name string) map[string]any {
 		"environment_type":         "${var.environment.type}",
 		"role_path":                "${var.roles.path}",
 		"permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+		"parameter_path":           "${var.roles.parameter_path}",
 	}}
 }
 

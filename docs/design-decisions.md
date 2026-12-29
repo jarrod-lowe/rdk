@@ -1392,6 +1392,8 @@ buckets to keep.
 
 ## DD-21 — The apply role is held to its own tagged resources
 
+**Amended by DD-34 (2026-12-29):** neither role has `ReadOnlyAccess` any more.
+
 **Decision (2026-12-24).** Everything rdk deploys carries `rdk:project` and
 `rdk:environment`, from the generated provider's `default_tags`. The apply role
 has `ReadOnlyAccess` and a policy that lets it create Lambda functions, log
@@ -1438,7 +1440,7 @@ it has itself. DD-22 has since added both.
   including deleting its objects.
 - An untagged bucket with this environment's name can be adopted. (So could a
   function, log group or role, until DD-22.)
-- Both roles read the whole account, other projects' state included.
+- Both roles read the whole account, other projects' state included. (Until DD-34.)
 - The policies are tested against a model of IAM in rdk's suite, which is not
   AWS; the live test is what confirms them.
 - Each new kind needs its service added to the roles template and
@@ -1466,7 +1468,7 @@ same for every repository. An apply stops before Terraform when the deployed
 stack has another path or boundary.
 
 **Decision — the boundary lists actions.** A kind that grants something new must
-add it there and raise `RolesVersion` (now 3); a test compares it with every
+add it there and raise `RolesVersion`; a test compares it with every
 connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
 template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
 boundary is one policy of 6,144 characters, of which rdk's own part is 1,085 at the longest names, and
@@ -1498,7 +1500,8 @@ new apply role cannot delete the old ones. Nothing deployed needed keeping.
 - **Not a complete wall.** The spec lists every route found. The main ones left:
   a bucket with access control by tag off, with a name that fits, can be taken
   over; and `ReadOnlyAccess` reads secrets kept in state or function settings. (It
-  could also take messages from any SQS queue in the account, until DD-24.)
+  could also take messages from any SQS queue in the account, until DD-24. Since DD-34 that is
+  only this environment's own state and functions.)
 - rdk cannot see other projects in a shared account. It checks only that the
   policy gives a different project a different path.
 - What the boundary allows rests on names and tags, as the apply role does.
@@ -1521,7 +1524,7 @@ other resources, and rdk writes everything that follows from that. The seven par
    that repository's own roles template, and is approved by an administrator who runs the
    bootstrap. The pipeline cannot grant it.
    It is written as IAM policy statements, `Condition` included. Only `Allow` is taken. rdk adds
-   the project's two tags to each, so a condition can narrow it and never loosen it. Six
+   the project's two tags to each, so a condition can narrow it and never loosen it. Seven
    placeholders (`${prefix}` and others) stand for what differs between environments. That is an
    exception to DD-12 and philosophy rule 9, for these statements only.
 3. **A permission that cannot be limited to the project's tags is allowed**, with a written
@@ -1605,6 +1608,8 @@ and what is not.
 **Residual risk / still open.**
 
 - The declarations are the author's claims; see DD-5.
+- Since DD-34, `permissions` also let both deploy roles, and so any branch, make the reading calls of the services that they
+  name, but for the ones known to return contents. They can open a path of the project's own SSM parameters, and nothing else that is stored.
 - A module can create something in one environment only, which breaks DD-9 where rdk cannot
   see it. If the thing calls a function, the deployment stops: a connection's source must be
   an ARN that names an account, or the service could call the function for anyone.
@@ -1614,6 +1619,9 @@ and what is not.
   rule without tags, whose name fits, can be overwritten.
 
 ## DD-24 — The deploy roles cannot take messages from queues
+
+**Amended by DD-34 (2026-12-29):** the denial is now one of many, in a policy that both roles have, and
+`ReadOnlyAccess` is gone. `RolesVersion` is 4, so the older roles stop an apply.
 
 **Decision (the user's, 2026-12-25).** The plan and apply roles are both refused
 `sqs:ReceiveMessage` on every queue, by a denial in the roles template.
@@ -1967,6 +1975,62 @@ permissions, and a person has to read the change anyway); overrides in a project
 - The script does not raise the version of Go in `go.mod`, or OpenTofu's, which CI takes as the newest.
 - GitHub stops both weekly runs in a public repository that is idle for 60 days.
 
+## DD-34 — The deploy roles cannot read what is stored
+
+**Decision (the user's, 2026-12-29).** Neither deploy role has AWS's `ReadOnlyAccess`. In its place both have one policy
+of rdk's: a short list of what they may read, and a denial of everything that returns what is stored in the account.
+
+**Why.** Any branch can use the plan role, before a review. With `ReadOnlyAccess` it could read every file, table row, log
+event and plain parameter in the account, and every project's state.
+
+**Decision — both a list and a denial.** A denial alone is open to each new call of AWS's until rdk names it. A list alone does
+not stop a bucket's own policy that lets in the whole account, nor the apply role's `s3:*` on the project's own things.
+
+**Decision — the list is by tag where AWS shows it, and by name.** The roles read the settings of this environment's own
+functions, log groups, buckets and roles. "If exists", as a new or deleted thing has no tags to show: then the name
+decides, and Terraform gets "not found" and not "access denied". For a role that is gone IAM leaves out the path, so roles are
+named without it too, for reads. A new kind adds its reads and its names.
+
+**Decision — the project's own data is refused too,** as a branch would read it. This environment's state is the one file that is
+not. Both roles are also refused calling a function, assuming a role, and decrypting directly or through Parameter Store or
+Secrets Manager, as each is a way round. Another service may decrypt for them, or a table could not have a key of its own. So a hook cannot call a function until a project can declare it.
+
+**Decision — a definition's `permissions` let both roles make the `BatchGet*`, `Describe*`, `Get*` and `List*` calls of each service
+that they name.** Otherwise a plan of a module's own resources would fail. `iam`, `lambda`, `logs` and `s3` are held to what the
+statement names. Those calls return settings, and some return more. So both roles are denied the ones that rdk knows to return
+contents or credentials in that service, and the approval says that the rest are open. Of `ssm` they get only what a parameter
+needs. Another read, such as `states:ValidateStateMachineDefinition`, goes to both when a statement writes it out in full
+and rdk knows that it only reads.
+
+**Decision — every such call is judged in a list.** `internal/bootstrap/testdata/read_actions.txt` has each reading action of the services
+that every repository's roles read by a wildcard, and those of any service that return contents. A test fails for one that is
+missing, by the list of actions that cfn-lint has. What is in the denial for all is what could be reached without
+`permissions`; the rest is denied with the service, which keeps the policy small.
+
+**Decision — a definition can open a path of its own SSM parameters,** for plain values, as the AWS provider always reads a
+parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
+`ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
+
+**Decision — `RolesVersion` is 4.** An apply stops until an administrator bootstraps again; a plan only warns. Until then
+an account keeps the old access.
+
+**Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
+in rdk of the read calls of every service. A key on a statement for the plan role, which would be forgotten.
+
+**Spec:** `docs/superpowers/specs/2026-12-29-deploy-roles-no-data-design.md`.
+
+**Residual risk / still open.**
+
+- The policies were tried in AWS as well as against rdk's model of IAM. The spec says what was not, such as Kinesis.
+- An encrypted parameter that a custom module makes stops every later plan, until someone deletes it by hand.
+- The denial is a list, so a service that a definition names can return contents that rdk does not know of. And some calls that
+  Terraform needs return a secret: `cognito-idp:DescribeUserPoolClient`, an API's keys (`apigateway:GET`), a VPN's shared key.
+- An approved statement that changes a table's rows also returns the old ones, if the caller asks (`ReturnValues`).
+- The apply role may read the key `terraform.tfstate` at the top of the state bucket, which `terraform init` asks for. Nobody has it.
+- What merged code deploys can still read the project's data. Review guards that.
+- A branch still sees the names of all log groups and of the project's own files, the settings and code of its functions, and its
+  state. Code on `main` can list the names of all states in the state bucket.
+
 ---
 
 ### Fault scorecard (see `alternatives.md`)
@@ -2003,4 +2067,5 @@ permissions, and a person has to read the change anyway); overrides in a project
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
 | — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain` |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
+| — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -12,12 +12,20 @@
     "ParameterValue": "prod"
   },
   {
+    "ParameterKey": "ParameterPath",
+    "ParameterValue": "/acme/prod/"
+  },
+  {
     "ParameterKey": "PlanRoleName",
     "ParameterValue": "acme-prod-rdk-plan"
   },
   {
     "ParameterKey": "Project",
     "ParameterValue": "acme"
+  },
+  {
+    "ParameterKey": "ReadPolicyName",
+    "ParameterValue": "acme-prod-rdk-read"
   },
   {
     "ParameterKey": "RepositoryId",

@@ -50,8 +50,15 @@ func TestHooksAreTheSixNoOpScripts(t *testing.T) {
 	if want := "check pre-build post-build pre-plan pre-apply post-apply"; strings.Join(names, " ") != want {
 		t.Errorf("hooks = %v, want %s", names, want)
 	}
-	if c := string(hooks[3].Content); !strings.Contains(c, "read-only") {
-		t.Error("pre-plan does not say the plan role is read-only")
+	for _, want := range []string{"read-only", "what is stored in the account", "nor call a Lambda function"} {
+		if c := string(hooks[3].Content); !strings.Contains(c, want) {
+			t.Errorf("pre-plan does not say what the plan role can do: no %q", want)
+		}
+	}
+	for _, h := range hooks {
+		if strings.Contains(string(h.Content), "ReadOnlyAccess") {
+			t.Errorf("%s names ReadOnlyAccess, which no role has", h.Name)
+		}
 	}
 	for _, want := range []string{"laptop", "rdk-managed/pipeline/code-checks.sh", "Linux and macOS", "before anything is deployed", "change no files"} {
 		if c := string(hooks[0].Content); !strings.Contains(c, want) {
@@ -59,7 +66,7 @@ func TestHooksAreTheSixNoOpScripts(t *testing.T) {
 		}
 	}
 	for _, h := range hooks[4:] {
-		for _, want := range []string{"the apply role", "read-only (ReadOnlyAccess)", "tagged for", "nothing else"} {
+		for _, want := range []string{"the apply role", "tagged for", "nothing else", "what is stored in the account", "Nor can it call a Lambda function"} {
 			if !strings.Contains(string(h.Content), want) {
 				t.Errorf("%s does not say what the apply role can do: no %q", h.Name, want)
 			}

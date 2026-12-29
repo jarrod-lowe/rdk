@@ -23,6 +23,14 @@ func TestPermissionsAreCheckedAgainstTheProject(t *testing.T) {
 			}
 			return b.String()
 		}(), diag.CodePermissionsTooLarge, "nightly ("},
+		"too much to read": {func() string {
+			var services []string
+			for i := range 80 {
+				services = append(services, fmt.Sprintf("service%d:*", i))
+			}
+			return "  - Effect: Allow\n    Action: [\"" + strings.Join(services, "\", \"") + "\"]\n    Resource: \"*\"\n"
+		}(), diag.CodePermissionsTooLarge, "let both deploy roles read"},
+		"another's parameters": {statement("ssm:*", "arn:aws:ssm:${region}:${account}:parameter/*", "    without_tags: A reason that is long enough\n"), diag.CodePermissionRefused, "ssm:GetParameter"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := rawRepo(t, "permissions:\n"+tc.statements, nil)

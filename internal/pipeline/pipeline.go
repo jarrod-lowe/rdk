@@ -84,6 +84,9 @@ type Environment struct {
 	// Boundary their permissions boundary. The scripts hold the deployment's
 	// parameters to them, and the bootstrap check the deployed stack's.
 	RolePath, Boundary string
+	// ParameterPath is the path of the environment's own SSM parameters, which the
+	// modules are given. The scripts hold both to it too.
+	ParameterPath string
 }
 
 // Spec is everything Add needs, as plain values.
@@ -208,6 +211,8 @@ type environmentJSON struct {
 	// with for the apply role to be able to create the modules' roles.
 	RolePath     string `json:"role_path"`
 	RoleBoundary string `json:"role_boundary"`
+	// ParameterPath is so for the roles to be able to read the parameters of a module.
+	ParameterPath string `json:"parameter_path"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -230,7 +235,7 @@ func environmentsDoc(spec Spec) (document, error) {
 		doc.Environments = append(doc.Environments, environmentJSON{
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
-			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary,
+			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
 		})
 	}
 	return doc, nil

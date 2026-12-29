@@ -21,13 +21,15 @@ const (
 	phAccount     = "${account}"
 	phRegion      = "${region}"
 	phPartition   = "${partition}"
+	// phParameterPath begins and ends with a slash. The naming policy decides it.
+	phParameterPath = "${parameter_path}"
 )
 
 // phStack stands for the bootstrap stack's name in rdk's own statement. A
 // definition may not have it.
 const phStack = "${stack}"
 
-var placeholders = []string{phPrefix, phProject, phEnvironment, phAccount, phRegion, phPartition}
+var placeholders = []string{phPrefix, phProject, phEnvironment, phAccount, phRegion, phPartition, phParameterPath}
 
 var (
 	bracesPattern = regexp.MustCompile(`\$\{[^{}]*\}`)
@@ -253,6 +255,9 @@ func named(r string) bool {
 		return false
 	}
 	p := splitARN(r)
+	if p[2] == "ssm" && strings.HasPrefix(p[5], ownParameters) {
+		return true
+	}
 	before, _, ok := strings.Cut(p[5], phPrefix)
 	switch {
 	case !ok:

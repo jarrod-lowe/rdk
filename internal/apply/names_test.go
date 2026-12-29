@@ -135,6 +135,8 @@ type fakePolicy struct {
 	rdk bool
 	// path answers RolePath; nil gives the default policy's.
 	path func(project string, env naming.Environment) (string, error)
+	// parameters is the same for ParameterPath.
+	parameters func(project string, env naming.Environment) (string, error)
 }
 
 func (p fakePolicy) NewNamer() naming.Namer { return &fakeNamer{p: p} }
@@ -165,6 +167,13 @@ func (n *fakeNamer) RolePath(project string, env naming.Environment) (string, er
 		return n.p.path(project, env)
 	}
 	return naming.Default{}.NewNamer().RolePath(project, env)
+}
+
+func (n *fakeNamer) ParameterPath(project string, env naming.Environment) (string, error) {
+	if n.p.parameters != nil {
+		return n.p.parameters(project, env)
+	}
+	return naming.Default{}.NewNamer().ParameterPath(project, env)
 }
 
 func (n *fakeNamer) Clashes() []naming.Clash {
