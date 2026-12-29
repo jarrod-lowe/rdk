@@ -131,6 +131,18 @@ The project's name is in all of them, and AWS cannot rename anything. So `rdk ap
 to change it, or an environment's account, region or state prefix, after the first apply. If
 nothing is deployed yet, run `rdk apply --allow-renames`.
 
+### copier
+
+- dev
+  - module: `demo-dev-copier`
+  - log group: `/demo/dev/copier`
+- prod
+  - module: `demo-prod-copier`
+  - log group: `/demo/prod/copier`
+- stage
+  - module: `demo-stage-copier`
+  - log group: `/demo/stage/copier`
+
 ### exports
 
 - dev
@@ -139,6 +151,21 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bucket: `demo-prod-exports-{account}-{region}-an`
 - stage
   - bucket: `demo-stage-exports-{account}-{region}-an`
+
+### importer
+
+- dev
+  - function: `demo-dev-importer`
+  - execution role: `demo-dev-importer`
+  - log group: `/demo/dev/importer`
+- prod
+  - function: `demo-prod-importer`
+  - execution role: `demo-prod-importer`
+  - log group: `/demo/prod/importer`
+- stage
+  - function: `demo-stage-importer`
+  - execution role: `demo-stage-importer`
+  - log group: `/demo/stage/importer`
 
 ### mail
 
@@ -314,10 +341,14 @@ your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json
 Those of Go also run whenever git tracks a `go.mod` outside `rdk-managed/`, and
 `terraform` whenever there is a `terraform/` directory. The list is:
 
+- `go-lint`: golangci-lint finds no usual mistakes in the Go code, security among them, and gofmt nothing to change. It needs Go. Your settings: `.golangci.yml`. To accept a finding: `//nolint:<linter> // <reason>` at the end of the line.
+- `go-test`: every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. `go mod tidy` has nothing to change, and the downloaded modules are those in `go.sum`. It needs Go and a C compiler.
+- `go-vuln`: the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.
 - `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
 - `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
 - `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
 - `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
+- `terraform`: the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.
 - `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
 
 To run them all on your computer (Linux or macOS), at the same time, use
@@ -337,6 +368,19 @@ GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used o
 has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
 you can delete at any time. A tool of yours, of another version, is not used, so that the
 results are the same everywhere.
+
+### Vulnerabilities
+
+`go-vuln` can fail with no change to the code, as vulnerabilities become known every day.
+Raise the version of the dependency, or of Go in `go.mod`, as it says. If that is not
+possible yet, accept it with a line in `.govulncheck-accept`, a file of yours in the root:
+its id, the last day that you accept it, and the reason.
+
+```text
+GO-2026-1234 2026-12-31 there is no release with the fix yet
+```
+
+After that day the check fails again. A line without a date or a reason is an error.
 
 ### The weekly run
 
@@ -573,3 +617,112 @@ When it is done, go back to where you were:
 ```sh
 cd -
 ```
+
+## Your Terraform modules
+
+These modules are yours. rdk wrote each one's first files, when its directory did
+not exist, and never changes, adds or deletes a file in it again. The generated
+Terraform calls each with its inputs, one input for each connection, and `rdk`:
+the names to use, the environment, and the path and permissions boundary of any
+IAM role. rdk cannot see what a module creates.
+
+The deployment role limits what a module can create: only what is named for this
+project and environment, and tagged for them. Without `permissions` that is only these:
+
+- Lambda functions, with their permissions and URLs
+- CloudWatch log groups
+- S3 buckets, with their settings, such as notifications
+- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary
+
+For another service, such as SQS or EventBridge, the module's definition asks, in
+`permissions`, with statements as in an IAM policy. Merging that allows nothing: an
+administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
+then the apply stops before it changes anything. Do not add and remove permissions in the
+same pull request: add first, then remove, as the bootstrap README says. What the project's
+tags cannot hold needs `without_tags` and a reason. IAM policies that are not part of a role,
+other roles and CloudFormation cannot be asked for. Once anything is approved, a module can give
+such a role to any service. A deployment that needs what was not asked for fails part way, and
+says what was refused; a plan does not.
+
+What a function, or a role that a module makes, may do when it runs has its own limit: logs,
+traces and the project's buckets. For more, a module's definition declares profiles in
+`access`, an administrator approves them in the same way, and a function connects to a
+profile to have it. A role that a module makes needs no connection, only the profile: the
+module writes that role's policy. To give a policy to a function for something that is itself
+made from the function's ARN, as a Cognito user pool is, do not connect the two, which would
+be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.
+
+To feed a function from a queue or a stream, the module makes an event source mapping, for
+which it asks `["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]` on
+`*`, and the function connects to a profile that may read. A mapping can call only this
+environment's functions. `input: { aws: DynamoDBEvent }` is not a type that rdk knows, so for
+a table's stream give the function a type of its own, such as `input: { type: TableChanges }`,
+and in the file that rdk makes for it, write `type TableChanges = events.DynamoDBEvent`.
+
+A connection's `source` is the ARN of what calls the function, and the module
+must make that in every environment. Without an ARN there, a service could call
+the function for any account, so the deployment stops. To have the function
+called only in production, turn the source off elsewhere, by its state. For a
+bucket, leave out only the notification: the bucket is there anyway.
+
+### copier module
+
+- Directory: `terraform/copier/`
+- Description: Copies exports into the mail bucket
+
+## Connections
+
+### copier (terraform)
+
+Connects to:
+
+- exports (s3-bucket)
+  - Settings: `profile: read-only`
+  - Receives: `var.exports.bucket_arn`, `var.exports.bucket_name`
+  - Policy statement, for the module to use: `s3:GetObject`
+  - Policy statement, for the module to use: `s3:ListBucket`
+- mail (s3-bucket)
+  - Settings: `folder: copies`, `profile: add-only`
+  - Receives: `var.mail.bucket_arn`, `var.mail.bucket_name`
+  - Policy statement, for the module to use: `s3:AbortMultipartUpload`
+  - Policy statement, for the module to use: `s3:PutObject`, with a condition
+  - Policy statement, for the module to use: `s3:PutObject`, with a condition
+
+### exports (s3-bucket)
+
+Connected from:
+
+- copier (terraform)
+  - Settings: `profile: read-only`
+
+### importer (lambda)
+
+Connects to:
+
+- mail (s3-bucket)
+  - Settings: `folder: raw`, `profile: add-only`
+  - Receives: `MAIL_BUCKET_ARN`, `MAIL_BUCKET_NAME`
+- mail (s3-bucket)
+  - Settings: `folder: purges/now`, `profile: read-only`
+  - Receives: `MAIL_BUCKET_ARN`, `MAIL_BUCKET_NAME`
+- photos (s3-bucket)
+  - Settings: `profile: read-only`
+  - Receives: `PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`
+
+### mail (s3-bucket)
+
+Connected from:
+
+- copier (terraform)
+  - Settings: `folder: copies`, `profile: add-only`
+- importer (lambda)
+  - Settings: `folder: raw`, `profile: add-only`
+- importer (lambda)
+  - Settings: `folder: purges/now`, `profile: read-only`
+
+### photos (s3-bucket)
+
+Connected from:
+
+- importer (lambda)
+  - Settings: `profile: read-only`

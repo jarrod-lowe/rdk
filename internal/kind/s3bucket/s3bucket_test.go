@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -214,54 +215,82 @@ func TestOfferShape(t *testing.T) {
 	if len(o.Requires) != 1 || o.Requires[0] != offer.Principal {
 		t.Errorf("Requires = %v, want [principal]", o.Requires)
 	}
-	if len(o.Settings) != 1 {
-		t.Fatalf("settings = %+v, want exactly profile", o.Settings)
+	if !o.Several {
+		t.Error("a consumer cannot have a profile for each of two folders")
+	}
+	if len(o.Settings) != 2 {
+		t.Fatalf("settings = %+v, want exactly profile and folder", o.Settings)
 	}
 	f := o.Settings[0]
 	if f.Name != "profile" || f.Type != schema.StringType || f.Required {
 		t.Errorf("profile field = %+v", f)
 	}
-	if want := []string{"read-only", "write-only", "read-write"}; !slices.Equal(f.Choices, want) {
+	if want := []string{"read-only", "add-only", "write-only", "read-write"}; !slices.Equal(f.Choices, want) {
 		t.Errorf("Choices = %v, want %v", f.Choices, want)
 	}
 	if f.Default != "read-write" {
 		t.Errorf("Default = %v, want read-write", f.Default)
+	}
+	// The same rule as for a folder with retention of its own.
+	folders, _ := New().Schema().Field("folders")
+	if f := o.Settings[1]; f.Name != "folder" || f.Type != schema.StringType || f.Required || f.Default != nil || f.Pattern != folders.KeyPattern || f.MaxLen != maxFolder {
+		t.Errorf("folder field = %+v", f)
 	}
 }
 
 type wantPolicy struct {
 	actions   []string
 	resources []offer.Value
+	condition []perm.Operator
+}
+
+func when(operator, key, value string) []perm.Operator {
+	return []perm.Operator{{Name: operator, Keys: []perm.Key{{Name: key, Values: []string{value}}}}}
 }
 
 var (
 	objects = wantPolicy{
 		[]string{"s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"},
-		[]offer.Value{offer.RefTo("arn", "/*")},
+		[]offer.Value{offer.RefTo("arn", "/*")}, nil,
 	}
-	readObjects = wantPolicy{[]string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/*")}}
-	list        = wantPolicy{[]string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}}
+	readObjects = wantPolicy{[]string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/*")}, nil}
+	list        = wantPolicy{[]string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}, nil}
 )
 
 func TestEffectsPerProfile(t *testing.T) {
 	both := []offer.Capability{offer.Principal, offer.KeyValue}
 	onlyPrincipal := []offer.Capability{offer.Principal}
+	add := func(resource string) []wantPolicy {
+		on := []offer.Value{offer.RefTo("arn", resource)}
+		return []wantPolicy{
+			{[]string{"s3:PutObject"}, on, when("Null", "s3:if-none-match", "false")},
+			{[]string{"s3:PutObject"}, on, when("Bool", "s3:ObjectCreationOperation", "false")},
+			{[]string{"s3:AbortMultipartUpload"}, on, nil},
+		}
+	}
 	cases := []struct {
-		profile  string
-		policies []wantPolicy
+		profile, folder string
+		policies        []wantPolicy
 	}{
-		{"read-only", []wantPolicy{readObjects, list}},
-		{"write-only", []wantPolicy{objects}},
-		{"read-write", []wantPolicy{
-			{[]string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}, []offer.Value{offer.RefTo("arn", "/*")}},
+		{"read-only", "", []wantPolicy{readObjects, list}},
+		{"add-only", "", add("/*")},
+		{"write-only", "", []wantPolicy{objects}},
+		{"read-write", "", []wantPolicy{
+			{[]string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}, []offer.Value{offer.RefTo("arn", "/*")}, nil},
 			list,
 		}},
+		{"read-only", "mail", []wantPolicy{
+			{[]string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/mail/*")}, nil},
+			{[]string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}, when("StringLike", "s3:prefix", "mail/*")},
+		}},
+		{"add-only", "mail/raw", add("/mail/raw/*")},
+		{"write-only", "mail", []wantPolicy{{objects.actions, []offer.Value{offer.RefTo("arn", "/mail/*")}, nil}}},
 	}
 	for _, tc := range cases {
 		for _, caps := range [][]offer.Capability{both, onlyPrincipal} {
-			name := tc.profile + "/" + strings.Join(capNames(caps), "+")
+			name := tc.profile + "/" + tc.folder + "/" + strings.Join(capNames(caps), "+")
 			t.Run(name, func(t *testing.T) {
-				effects, err := New().Effects("photo-store", map[string]any{"name": "photo-store"}, map[string]any{"profile": tc.profile}, []string{"photo-store"}, caps)
+				effects, err := New().Effects("photo-store", map[string]any{"name": "photo-store"}, map[string]any{"profile": tc.profile, "folder": tc.folder}, []string{"photo-store"}, caps)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -278,7 +307,7 @@ func TestEffectsPerProfile(t *testing.T) {
 						if p.Effect != "Allow" {
 							t.Errorf("effect = %q, want Allow", p.Effect)
 						}
-						policies = append(policies, wantPolicy{p.Actions, p.Resources})
+						policies = append(policies, wantPolicy{p.Actions, p.Resources, p.Condition})
 					}
 					if kv, ok := e.Pair(); ok {
 						pairs = append(pairs, kv)
@@ -311,6 +340,34 @@ func capNames(caps []offer.Capability) []string {
 		out = append(out, string(c))
 	}
 	return out
+}
+
+// add-only must never allow what replaces or removes a file.
+func TestAddOnlyAllowsNothingElse(t *testing.T) {
+	statements, err := Statements("add-only", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range statements {
+		for _, a := range s.Actions {
+			if a != "s3:PutObject" && a != "s3:AbortMultipartUpload" || a == "s3:PutObject" && len(s.Condition) == 0 {
+				t.Errorf("%+v", s)
+			}
+		}
+	}
+}
+
+func TestEdgeSaysWhichFolder(t *testing.T) {
+	for want, settings := range map[string]map[string]any{
+		"adds objects to":                          {"profile": "add-only"},
+		"adds objects to the folder mail/ of":      {"profile": "add-only", "folder": "mail"},
+		"reads and writes objects in":              {"profile": "read-write"},
+		"reads objects in the folder mail/raw/ of": {"profile": "read-only", "folder": "mail/raw"},
+	} {
+		if e := New().Edge(nil, settings); e.Description != want || e.Valid() != nil {
+			t.Errorf("%+v, want %s", e, want)
+		}
+	}
 }
 
 func TestEffectsRejectsAnUnknownProfile(t *testing.T) {

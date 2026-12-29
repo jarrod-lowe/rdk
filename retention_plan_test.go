@@ -22,6 +22,8 @@ func TestABucketsRulesAreKnownInThePlan(t *testing.T) {
 	defer server.Close()
 	work := t.TempDir()
 	copyDir(t, filepath.Join("testdata", "golden", "retention", "want"), filepath.Join(work, apply.ManagedDir))
+	copyDir(t, filepath.Join("testdata", "golden", "retention", "want-seeds"), work)
+	writeFiles(t, work, map[string]string{".rdk/build/importer.zip": "not really a zip"})
 	dir := filepath.Join(work, apply.ManagedDir, "terraform")
 	writeFiles(t, dir, map[string]string{
 		"test_override.tf.json": strings.ReplaceAll(sizesOverride, "ENDPOINT", server.URL),

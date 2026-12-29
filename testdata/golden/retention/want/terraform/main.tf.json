@@ -24,6 +24,46 @@
     }
   },
   "module": {
+    "copier": {
+      "exports": {
+        "bucket_arn": "${module.exports.arn}",
+        "bucket_name": "${module.exports.name}",
+        "policy_statements": [
+          {
+            "actions": [
+              "s3:GetObject"
+            ],
+            "effect": "Allow",
+            "resources": [
+              "${module.exports.arn}/*"
+            ]
+          },
+          {
+            "actions": [
+              "s3:ListBucket"
+            ],
+            "effect": "Allow",
+            "resources": [
+              "${module.exports.arn}"
+            ]
+          }
+        ]
+      },
+      "mail": {
+        "bucket_arn": "${module.mail.arn}",
+        "bucket_name": "${module.mail.name}",
+        "policy_json": "${jsonencode({\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:AbortMultipartUpload\",\"Resource\":\"${module.mail.arn}/copies/*\"},{\"Effect\":\"Allow\",\"Action\":\"s3:PutObject\",\"Resource\":\"${module.mail.arn}/copies/*\",\"Condition\":{\"Null\":{\"s3:if-none-match\":\"false\"}}},{\"Effect\":\"Allow\",\"Action\":\"s3:PutObject\",\"Resource\":\"${module.mail.arn}/copies/*\",\"Condition\":{\"Bool\":{\"s3:ObjectCreationOperation\":\"false\"}}}]})}"
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"copier\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"copier\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/copier"
+    },
     "exports": {
       "account_local": true,
       "description": "Files that are made again when they are needed",
@@ -33,6 +73,116 @@
       },
       "source": "./modules/s3-bucket",
       "versions": false
+    },
+    "importer": {
+      "connection_values": {
+        "MAIL_BUCKET_ARN": "${module.mail.arn}",
+        "MAIL_BUCKET_NAME": "${module.mail.name}",
+        "PHOTOS_BUCKET_ARN": "${module.photos.arn}",
+        "PHOTOS_BUCKET_NAME": "${module.photos.name}"
+      },
+      "description": "Adds each email once, and never changes one",
+      "log_group_name": "${replace(replace(var.names[\"importer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"importer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:AbortMultipartUpload"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mail.arn}/raw/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:PutObject"
+          ],
+          "conditions": [
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "s3:if-none-match"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mail.arn}/raw/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:PutObject"
+          ],
+          "conditions": [
+            {
+              "test": "Bool",
+              "values": [
+                "false"
+              ],
+              "variable": "s3:ObjectCreationOperation"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mail.arn}/raw/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mail.arn}/purges/now/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "conditions": [
+            {
+              "test": "StringLike",
+              "values": [
+                "purges/now/*"
+              ],
+              "variable": "s3:prefix"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mail.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.photos.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.photos.arn}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"importer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/importer.zip"
     },
     "mail": {
       "account_local": true,
@@ -64,6 +214,11 @@
         "remove_old_versions_after_days": "${var.settings[\"photos\"][\"retention.remove_old_versions_after_days\"]}"
       },
       "source": "./modules/s3-bucket"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
     }
   }
 }

@@ -2,9 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
+	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
@@ -88,6 +95,118 @@ func TestTerraformMakesThePolicyOfAccess(t *testing.T) {
 		w.Sid, w.Effect, w.Action = s.Sid, "Allow", s.Action
 		if s.Sid == "" || !reflect.DeepEqual(s, w) {
 			t.Errorf("got  %+v\nwant %+v", s, w)
+		}
+	}
+}
+
+// A connection's conditions get to IAM by both ways: the statements that a function's
+// module makes a policy of, and the finished policy that a module of the user's gets.
+func TestTerraformMakesThePolicyOfAConnectionWithConditions(t *testing.T) {
+	t.Parallel()
+	tf := terraformBinary(t)
+	var rendered []offer.Rendered
+	for _, settings := range []map[string]any{{"profile": "add-only", "folder": "mail"}, {"profile": "read-only", "folder": "it's/(new) a&b"}} {
+		effects, err := s3bucket.New().Effects("photos", nil, settings, nil, []offer.Capability{offer.Principal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range effects {
+			r, err := e.Render(func(output, suffix string) string { return "${module.photos." + output + "}" + suffix })
+			if err != nil {
+				t.Fatal(err)
+			}
+			rendered = append(rendered, r.WithSource("photos"))
+		}
+	}
+	function, err := lambda.New().ConnectionInputs(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := rawterraform.New().ConnectionInputs(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := json.Marshal(map[string]any{
+		"module": map[string]any{
+			"photos": map[string]any{"source": "./photos"},
+			"fn":     map[string]any{"source": "./fn", "policy_statements": function["policy_statements"]},
+		},
+		"output": map[string]any{
+			"function": map[string]any{"value": "${module.fn.json}"},
+			"raw":      map[string]any{"value": raw["photos"].(map[string]any)["policy_json"]},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the part of the function's module that makes the policy: the rest needs AWS.
+	part := func(file, start string) string {
+		b, err := fs.ReadFile(lambda.New().ModuleFS(), file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		i := strings.Index(text, start)
+		if i < 0 {
+			t.Fatalf("%s has no %s", file, start)
+		}
+		return text[i:i+strings.Index(text[i:], "\n}\n")] + "\n}\n"
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"main.tf.json":      string(root),
+		"pin.tf.json":       pinnedProvider,
+		"provider.tf":       "provider \"aws\" {\n  region = \"ap-southeast-2\"\n  access_key = \"none\"\n  secret_key = \"none\"\n  skip_credentials_validation = true\n  skip_requesting_account_id = true\n  skip_metadata_api_check = true\n}\n",
+		"photos/outputs.tf": "output \"arn\" {\n  value = \"arn:aws:s3:::b\"\n}\n",
+		"fn/main.tf": part("main.tf", `data "aws_iam_policy_document" "connections"`) + part("variables.tf", `variable "policy_statements"`) +
+			"output \"json\" {\n  value = data.aws_iam_policy_document.connections.json\n}\n",
+	})
+	initTerraform(t, tf, dir)
+	runTerraform(t, tf, dir, "apply", "-auto-approve", "-input=false", "-no-color")
+
+	// In IAM a list of one is the same as what it holds.
+	one := func(v any) any {
+		if l, ok := v.([]any); ok && len(l) == 1 {
+			return l[0]
+		}
+		return v
+	}
+	want := []string{
+		`s3:PutObject arn:aws:s3:::b/mail/* map[Null:map[s3:if-none-match:false]]`,
+		`s3:PutObject arn:aws:s3:::b/mail/* map[Bool:map[s3:ObjectCreationOperation:false]]`,
+		`s3:AbortMultipartUpload arn:aws:s3:::b/mail/* map[]`,
+		`s3:GetObject arn:aws:s3:::b/it's/(new) a&b/* map[]`,
+		`s3:ListBucket arn:aws:s3:::b map[StringLike:map[s3:prefix:it's/(new) a&b/*]]`,
+	}
+	for _, output := range []string{"function", "raw"} {
+		out, err := terraformOutput(terraformCommand(tf, dir, "output", "-raw", output))
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		var doc struct {
+			Statement []struct {
+				Effect           string
+				Action, Resource any
+				Condition        map[string]map[string]any
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		var got []string
+		for _, s := range doc.Statement {
+			for _, keys := range s.Condition {
+				for k := range keys {
+					keys[k] = one(keys[k])
+				}
+			}
+			if s.Effect != "Allow" {
+				t.Errorf("%s: %+v", output, s)
+			}
+			got = append(got, fmt.Sprintf("%v %v %v", one(s.Action), one(s.Resource), s.Condition))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\ngot  %q\nwant %q", output, got, want)
 		}
 	}
 }

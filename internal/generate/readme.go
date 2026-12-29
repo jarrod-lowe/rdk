@@ -89,7 +89,7 @@ func writeGrants(b *strings.Builder, l connect.Link) {
 			}
 			b.WriteString(fmt.Sprintf("  - %s: %s on %s%s\n", who, strings.Join(actions, ", "), resourceList(g.Resources), withCondition(len(g.Condition) > 0)))
 		case !g.ByRdk:
-			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s\n", strings.Join(actions, ", ")))
+			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s%s\n", strings.Join(actions, ", "), withCondition(len(g.Condition) > 0)))
 		}
 	}
 }

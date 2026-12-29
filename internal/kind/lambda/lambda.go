@@ -501,9 +501,17 @@ func connectionInputs(reserved map[string]any, effects []offer.Rendered) (map[st
 			policies[r.Source()] = policy
 		}
 		if p, ok := r.Policy(); ok {
-			statements = append(statements, map[string]any{
-				"effect": p.Effect, "actions": p.Actions, "resources": p.Resources,
-			})
+			statement := map[string]any{"effect": p.Effect, "actions": p.Actions, "resources": p.Resources}
+			var conditions []map[string]any
+			for _, op := range p.Condition {
+				for _, k := range op.Keys {
+					conditions = append(conditions, map[string]any{"test": op.Name, "variable": k.Name, "values": k.Values})
+				}
+			}
+			if len(conditions) > 0 {
+				statement["conditions"] = conditions
+			}
+			statements = append(statements, statement)
 		}
 		if kv, ok := r.Pair(); ok {
 			values[kv.Key] = kv.Value
