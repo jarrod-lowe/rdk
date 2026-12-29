@@ -60,6 +60,11 @@ call, and gives credentials only for an id that is there.
 
 - A limit on something the function has no connection to, or that allows more than the connection does.
 - A limit that narrows nothing, and a value that nothing uses.
+- An `ai-model` in `allow`. Every limit lets the function use the models that it connects to, as they are the same for every
+  caller. Its policy gets one statement, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on `*`, which the
+  role narrows to those models.
+- In a function that connects to an `ai-model`, another connection that gives leave to call models. Every limit would let it
+  through.
 - A wildcard directly after a value: `A#${account}*` for account `1` is also account `12`.
 - A policy that could be over 2,048 characters, which is AWS's limit.
 
@@ -93,7 +98,7 @@ role's credentials, so limits need no permission for X-Ray.
 The role of a function with `limits:` may call `sts:GetScopedCredentials`, and no other role may. The permissions boundary
 allows it, so `RolesVersion` is 5, and every environment needs a bootstrap. The action has no resource to name, and can
 only narrow. The statement is `LimitCallers`, and rdk's own part of the boundary is 1,176 characters with it, at the longest
-names (1,085 before). The plan and apply roles are as they were.
+names (1,085 before). The plan and apply roles are as they were. (DD-41 has since made them 6 and 1,808.)
 
 A limit's policy never has `sts:AssumeRole`. A role that is assumed does not keep the limit, so that is the one way round it.
 

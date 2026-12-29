@@ -1,0 +1,26 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "78225e09c5f070b888aaea5ac55263227622fe63c5ce9752dce6d38986ab5f0e",
+      "roles_version": 6,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/"
+    }
+  ],
+  "all": [
+    "dev"
+  ],
+  "first_wave": [
+    "dev"
+  ],
+  "production": []
+}

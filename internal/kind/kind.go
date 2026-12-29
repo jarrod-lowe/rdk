@@ -64,6 +64,16 @@ type Governed interface {
 	Policies() []string
 }
 
+// Catalogued is an optional capability of a Module: the README has a section that lists its
+// definitions, with what the definition says of each and what connects to it.
+type Catalogued interface {
+	Module
+	// Catalogue is the section's title, what one definition is called there, and an
+	// introduction.
+	Catalogue() (title, item, text string)
+	CatalogueItem(attrs map[string]any) []schema.Fact
+}
+
 // Publisher is an optional capability of a Module: outputs that other
 // definitions may refer to (DD-12). Not every output of the module is one: those
 // listed are a contract, and a test checks that the module has them.

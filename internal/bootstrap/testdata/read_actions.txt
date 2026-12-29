@@ -340,7 +340,11 @@ bedrock:GetAnthropicSessionThreadEvents refused
 bedrock:GetAnthropicSessionThreadEventsWithResponseStream refused
 bedrock:GetAnthropicSessionThreads refused
 bedrock:GetDocumentContent refused
+bedrock:GetInferenceProfile settings
 bedrock:GetInvocationStep refused
+bedrock:InvokeModel refused
+bedrock:InvokeModelWithResponseStream refused
+bedrock:ListTagsForResource settings
 bedrock:ValidateFlowDefinition named
 budgets:ViewBudget named
 cassandra:GetRecords refused

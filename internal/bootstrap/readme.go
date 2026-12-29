@@ -303,6 +303,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    `rdk:project` = `%s` and `rdk:environment` = the environment's name, and\n", spec.Project)
 	w("    only under this project's and environment's names (`%s-<environment>-*`,\n", spec.Project)
 	w("    and `/%s/<environment>/*` for log groups);\n", spec.Project)
+	w("  - create Bedrock application inference profiles, each for one model, in any\n")
+	w("    region, only with those tags. AWS gives them no name to hold them to;\n")
 	w("  - create IAM roles, only with those tags, with a name like a function's, in\n")
 	w("    the environment's IAM path and with its permissions boundary:\n")
 	for _, e := range acct.envs {
@@ -323,7 +325,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  and the bucket stops it writing another project's or environment's state.\n")
 	w("- Both roles can read the settings of this environment's own functions, log\n")
 	w("  groups, buckets and roles, and the names of every log group in the account.\n")
-	w("  What shows another project's or environment's tags is refused.\n")
+	w("  What shows another project's or environment's tags is refused. They can read the\n")
+	w("  settings of a Bedrock application inference profile by its tags alone, so also of\n")
+	w("  one with neither tag. Neither role can call a model.\n")
 	if len(spec.Permissions.Grants) > 0 {
 		w("  They can also make every BatchGet, Describe, Get and List call of the services\n")
 		w("  that the definitions ask for, listed under \"What this repository's own Terraform\n")
