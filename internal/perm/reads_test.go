@@ -96,12 +96,12 @@ func TestWhatBothRolesMayReadBesides(t *testing.T) {
 		"a path": {[]string{path}, []string{
 			`{"Sid":"ReadServices","Effect":"Allow","Action":[` + ssm + `],"Resource":"*",` + tags + `}`,
 			strings.Replace(never, "%s", `"ssm:GetAccessToken","ssm:GetAutomationExecution","ssm:GetCommandInvocation","ssm:ListCommandInvocations"`, 1),
-			`{"Sid":"NeverReadParameters","Effect":"Deny","Action":"ssm:GetParameter","NotResource":"arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/settings/*"}`,
+			`{"Sid":"NeverReadParameters","Effect":"Deny","Action":"ssm:GetParameter","NotResource":["arn:aws:ssm:ap-southeast-2:111122223333:parameter/published/dev/*","arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/settings/*"]}`,
 		}},
 		"two paths": {[]string{path, path2}, []string{
 			`{"Sid":"ReadServices","Effect":"Allow","Action":[` + ssm + `],"Resource":"*",` + tags + `}`,
 			strings.Replace(never, "%s", `"ssm:GetAccessToken","ssm:GetAutomationExecution","ssm:GetCommandInvocation","ssm:ListCommandInvocations"`, 1),
-			`{"Sid":"NeverReadParameters","Effect":"Deny","Action":"ssm:GetParameter","NotResource":["arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/a","arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/settings/*"]}`,
+			`{"Sid":"NeverReadParameters","Effect":"Deny","Action":"ssm:GetParameter","NotResource":["arn:aws:ssm:ap-southeast-2:111122223333:parameter/published/dev/*","arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/a","arn:aws:ssm:ap-southeast-2:111122223333:parameter/acme/dev/settings/*"]}`,
 		}},
 	} {
 		p := build(t, c.items...)
@@ -128,7 +128,7 @@ func TestADenialOfAllButSomeInATemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "  - Sid: \"NeverReadParameters\"\n    Effect: \"Deny\"\n    Action: \"ssm:GetParameter\"\n    NotResource: !Sub \"arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPath}x/*\"\n"
+	want := "  - Sid: \"NeverReadParameters\"\n    Effect: \"Deny\"\n    Action: \"ssm:GetParameter\"\n    NotResource:\n      - !Sub \"arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*\"\n      - !Sub \"arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPath}x/*\"\n"
 	if text != want {
 		t.Errorf("got\n%s\nwant\n%s", text, want)
 	}

@@ -24,7 +24,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		// A function's modules, in versions that were tried: the README's go get takes the newest.
 		"go.mod": "module github.com/acme/notes\n\ngo 1.24\n\nrequire (\n\tgithub.com/aws/aws-sdk-go-v2 v1.51.2\n\tgithub.com/aws/aws-sdk-go-v2/config v1.34.3\n\tgithub.com/aws/aws-sdk-go-v2/service/s3 v1.119.3\n)\n",
 	}
-	for _, f := range []string{"mail", "old"} { // the functions of the README's API, which it only describes
+	for _, f := range []string{"mail", "old", "indexer"} { // the functions of the README's API and queue, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
@@ -37,12 +37,12 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
-			of := declares.FindStringSubmatch(text) // a call's file has only a method
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			of := declares.FindStringSubmatch(text) // the file of a call or a queue has only a method
 			if of == nil {
-				of = []string{"", "a call"}
+				of = []string{"", "a method of " + dir}
 			}
-			file = "handlers/" + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "a call": "get_thread_call.go"}[of[1]]
+			file = "handlers/" + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go"}[of[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -52,8 +52,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 33 {
-		t.Fatalf("found %d files, want 33: the README's examples are not where this test looks", len(files))
+	if len(files) != 41 {
+		t.Fatalf("found %d files, want 41: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)

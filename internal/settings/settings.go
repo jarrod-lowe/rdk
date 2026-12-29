@@ -15,6 +15,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -33,7 +34,7 @@ const size = "size"
 var sizeField = schema.PolicyField(size)
 
 // sizesBlock is where a policy has the sizes. Other entries are in a block with the name
-// of the field that asks for them, without its ending (schema.Field.EntryBlock).
+// that the field that asks for them gives (schema.Field.EntriesBlock).
 const sizesBlock = "sizes"
 
 // Source is where a value was written. It is empty for rdk's own default.
@@ -166,6 +167,9 @@ func itemsOf(d parse.Definition) []item {
 	}
 	var out []item
 	for _, f := range k.Schema().Fields {
+		if _, has := d.Attrs[f.Needs]; f.Needs != "" && !has {
+			continue
+		}
 		if f.RdkDefault != nil || f.OwnDefault != nil {
 			out = append(out, item{path: []string{f.Name}, field: f})
 		}
@@ -505,7 +509,7 @@ func (r rules) setting(d parse.Definition, i item, envs []naming.Environment) Se
 			}
 		}
 	}
-	if len(values) > 0 && !slices.ContainsFunc(values, func(v Value) bool { return v.Value != values[0].Value }) {
+	if len(values) > 0 && !slices.ContainsFunc(values, func(v Value) bool { return !reflect.DeepEqual(v.Value, values[0].Value) }) {
 		out.Same = values[0].Value
 	}
 	if i.folder != "" {
@@ -562,14 +566,30 @@ func theKnown(kindName, field string, known []string) string {
 	return fmt.Sprintf("the %s are %s", all, And(known))
 }
 
+// entriesField is the block of a policy's schema with the entries that definitions ask for
+// under a name, such as retries for retry.
+func entriesField(k schema.Kind, name string) schema.Field {
+	about, _ := kind.Lookup(strings.TrimPrefix(k.Name, policy.Prefix))
+	for _, f := range about.Schema().Fields {
+		if len(f.Entry) > 0 && f.EntryBlock() == name {
+			block, _ := k.Field(f.EntriesBlock())
+			return block
+		}
+	}
+	return schema.Field{} // unreachable: the name is of such a field
+}
+
 // addPolicy is a hint with a policy to copy, which has one entry.
 func addPolicy(policyKind, field, name string) string {
 	file, says, text := "sizes", "What each size means", policy.Example(name)
 	if field != size {
 		file, says = field, "What each name for "+field+" means"
 		k, _ := kind.Lookup(policyKind)
-		block, _ := k.Schema().Field(field)
-		text = field + ":\n  " + name + ": " + block.Item.Example
+		block := entriesField(k.Schema(), field)
+		if block.Name != field {
+			file = block.Name
+		}
+		text = block.Name + ":\n  " + name + ": " + block.Item.Example
 	}
 	return "add a file such as rdk/" + file + ".yaml:\n  " +
 		strings.ReplaceAll("kind: "+policyKind+"\nname: "+file+"\ndescription: "+says+"\n"+text, "\n", "\n  ")
@@ -618,10 +638,7 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 			if block.Type != schema.MapType {
 				continue // name, description and the defaults
 			}
-			field := block.Name
-			if field == sizesBlock {
-				field = size
-			}
+			field := entryName(d.Kind, block.Name)
 			if out[d.Kind][field] == nil {
 				out[d.Kind][field] = map[string]entry{}
 			}
@@ -630,6 +647,22 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 		}
 	}
 	return out, ds
+}
+
+// entryName is what definitions ask for with an entry of a policy's block: size for sizes,
+// and retention for retention.
+func entryName(policyKind, block string) string {
+	if block == sizesBlock {
+		return size
+	}
+	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
+		for _, f := range about.Schema().Fields {
+			if len(f.Entry) > 0 && f.EntriesBlock() == block {
+				return f.EntryBlock()
+			}
+		}
+	}
+	return block
 }
 
 // entryFields is the settings of an entry, as the kind that the policy is about has them.
@@ -757,7 +790,11 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 				}
 				field := "defaults." + setting + "." + key
 				about := strings.TrimPrefix(d.Kind, policy.Prefix)
-				hint := "define it under " + setting + ", in this policy or in another"
+				under := setting
+				if k, _ := kind.Lookup(d.Kind); setting != size {
+					under = entriesField(k.Schema(), setting).Name
+				}
+				hint := "define it under " + under + ", in this policy or in another"
 				if len(byName) > 0 {
 					hint = theKnown(about, setting, slices.Sorted(maps.Keys(byName))) + ". Or " + hint
 				}

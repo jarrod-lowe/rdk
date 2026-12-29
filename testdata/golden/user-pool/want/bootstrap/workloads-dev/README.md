@@ -18,8 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or
-`ParameterPath`;
+or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,
+`ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;
 a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
@@ -227,6 +227,8 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `ParameterPath` | `/demo/dev/` |
 | `PlanRoleName` | `demo-dev-rdk-plan` |
 | `Project` | `demo` |
+| `ProjectPublishedPath` | `/published/dev/demo/` |
+| `PublishedPath` | `/published/dev/` |
 | `ReadPolicyName` | `demo-dev-rdk-read` |
 | `RepositoryId` | from `environments.dev.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.dev.stack_parameters.RepositoryName` in the deployment's JSON |
@@ -250,6 +252,8 @@ Roles stack `demo-stage-rdk-bootstrap`
 | `ParameterPath` | `/demo/stage/` |
 | `PlanRoleName` | `demo-stage-rdk-plan` |
 | `Project` | `demo` |
+| `ProjectPublishedPath` | `/published/stage/demo/` |
+| `PublishedPath` | `/published/stage/` |
 | `ReadPolicyName` | `demo-stage-rdk-read` |
 | `RepositoryId` | from `environments.stage.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.stage.stack_parameters.RepositoryName` in the deployment's JSON |
@@ -343,9 +347,9 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from
-  rdk's naming policy, and Terraform uses the same ones: an apply with others
-  stops before Terraform.
+- **The paths and the boundary.** `RolePath`, `ParameterPath`, `PublishedPath`, `ProjectPublishedPath`
+  and `BoundaryPolicyName` come from rdk's naming policy, and Terraform uses the same
+  ones: an apply with others stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
   reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`
   and on.
@@ -391,6 +395,8 @@ One roles stack for each environment:
   - permissions boundary (a managed policy): `demo-dev-rdk-boundary`
   - what both roles may read (a managed policy): `demo-dev-rdk-read`
   - path of its own SSM parameters: `/demo/dev/`
+  - path of the addresses that projects publish for each other: `/published/dev/`
+  - path of those that this project publishes: `/published/dev/demo/`
 - `stage` (stage)
   - stack: `demo-stage-rdk-bootstrap`
   - plan role: `demo-stage-rdk-plan`
@@ -398,6 +404,8 @@ One roles stack for each environment:
   - permissions boundary (a managed policy): `demo-stage-rdk-boundary`
   - what both roles may read (a managed policy): `demo-stage-rdk-read`
   - path of its own SSM parameters: `/demo/stage/`
+  - path of the addresses that projects publish for each other: `/published/stage/`
+  - path of those that this project publishes: `/published/stage/demo/`
 
 ## What the roles can do
 
@@ -406,10 +414,12 @@ One roles stack for each environment:
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It reads the same settings, reads and writes its environment's
   state, and can:
-  - create Lambda functions, log groups, S3 buckets and DynamoDB tables, only with the tags
+  - create Lambda functions, log groups, S3 buckets, DynamoDB tables and SQS queues, only with the tags
     `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`demo-<environment>-*`,
     and `/demo/<environment>/*` for log groups);
+  - give a queue to a function by an event source mapping, only with those tags, and only to a
+    function of this environment;
   - create Bedrock application inference profiles, each for one model, in any
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
@@ -421,6 +431,8 @@ One roles stack for each environment:
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user;
+  - write, tag and delete the plain parameters in which this project publishes addresses for
+    other projects, only with those tags, and only in its own path of them, listed above;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -431,7 +443,8 @@ One roles stack for each environment:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
     - `stage`: path `/rdk/demo/stage/`, boundary `demo-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary;
+    boundary. A queue can be deleted only if it also has the tag `rdk:deletable`, which rdk
+    gives it when its definition has `deletion_protection: false`;
   - pass such roles to Lambda, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
@@ -439,15 +452,18 @@ One roles stack for each environment:
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
-  groups, buckets, tables and roles, and the names of every log group in the account.
+  groups, buckets, tables, queues and roles, and the names of every log group in the account.
   What shows another project's or environment's tags is refused. They can read the
-  settings of a Bedrock application inference profile and of an HTTP API by the tags
+  settings of a Bedrock application inference profile, an HTTP API and an event source mapping by the tags
   alone, so also of one with neither tag. Neither role can call a model or an API.
   They can read the settings of a user pool only if it has both tags, and the names
   and login addresses of every pool in the account and region.
+- Both roles can read every address that a project publishes for others in the same
+  environment, in the path listed above. They can also list the names and descriptions of
+  all parameters in the account and region, as AWS cannot narrow that, but not their values.
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
-  parameters and users.
+  parameters that are not published addresses, and users.
   Nor can they decrypt anything themselves, call a function or an API's method, or
   become another role. This environment's state is the only file they can read.
   (The apply role may also look for a state at the top of the state bucket, where
@@ -459,7 +475,7 @@ One roles stack for each environment:
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, and call HTTP APIs. It cannot use this environment's state bucket. The
+  but never scan one, send, receive and delete messages in its queues, and call HTTP APIs. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
@@ -485,6 +501,10 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - Cloud Control uses the roles' own permissions for AWS's types of resource. A type
   from outside AWS can have a role of its own. If an administrator has activated such a
   type in the account, the apply role can use it.
+- The apply role can set the policy of a queue, and AWS cannot limit what that says. Merged
+  Terraform could let someone else send to a queue or read it.
+- If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
+  delete every queue of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
@@ -608,6 +628,9 @@ parameter is `not set` did nothing: run these lines first.
    ```sh
    aws dynamodb update-table --region <region> --table-name <table> --no-deletion-protection-enabled
    ```
+
+   **Let the queues go** in the same way, with all their messages: `deletion_protection: false`
+   in each `queue`. The apply role deletes no queue without the tag that this gives it.
 
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`

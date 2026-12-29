@@ -3,6 +3,8 @@ package kind
 import (
 	"io/fs"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -93,14 +95,17 @@ func TestInterfacesAreOptional(t *testing.T) {
 		t.Error("fakeConsumer should be a Consumer")
 	}
 	for name, want := range map[string]struct{ offerer, consumer bool }{
-		"config":         {false, false},
-		"ai-model":       {true, false},
-		"dynamodb-table": {true, false},
-		"http-api":       {true, false},
-		"s3-bucket":      {true, false},
-		"lambda":         {true, true},
-		"terraform":      {false, true},
-		"user-pool":      {false, false},
+		"config":              {false, false},
+		"ai-model":            {true, false},
+		"dynamodb-table":      {true, false},
+		"http-api":            {true, false},
+		"s3-bucket":           {true, false},
+		"lambda":              {true, true},
+		"terraform":           {false, true},
+		"user-pool":           {false, false},
+		"published-addresses": {false, false},
+		"external-addresses":  {true, false},
+		"queue":               {true, false},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
@@ -205,7 +210,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 		}
 		for _, settings := range settingCombinations(t, off.Offer()) {
 			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}, {offer.Principal, offer.KeyValue, offer.Service}} {
-				effects, err := off.Effects("target-x", withDocument(t, k, map[string]any{"name": "target-x"}), withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
+				effects, err := off.Effects("target-x", withDocument(t, k, map[string]any{"name": "target-x", "addresses": map[string]any{"api": []string{"url"}}}), withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
 				if err != nil {
 					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
 					continue
@@ -226,7 +231,9 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
 					}
 					for _, v := range vals {
-						if out, _, ok := v.Ref(); ok && !declared[out] {
+						out, _, ok := v.Ref()
+						out, _, _ = strings.Cut(out, "[") // an entry of an output that is a map
+						if ok && !declared[out] {
 							t.Errorf("%s %v refers to output %q, not declared in outputs.tf (have %v)", k.Name(), settings, out, declared)
 						}
 					}
@@ -251,6 +258,55 @@ func withDefaults(o offer.Offer, settings map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// What a kind publishes for other projects is among the outputs that it lets others refer to, and
+// each name is one that a policy can put in a parameter's.
+func TestWhatAKindPublishesExists(t *testing.T) {
+	sources := map[string]bool{}
+	for _, k := range All() {
+		s, ok := k.(AddressSource)
+		if !ok {
+			continue
+		}
+		sources[k.Name()] = true
+		attrs := map[string]any{"name": "x", "clients": map[string]any{"web": nil, "phone-app": nil}}
+		p := s.Publishable(attrs)
+		var values []string
+		for _, v := range p.Values {
+			values = append(values, v.Name+"="+v.Ref().Render(func(output, _ string) string { return output }))
+		}
+		// These are contracts with the projects that read them, so a change breaks those.
+		if want := map[string][]string{
+			"http-api":  {"arn=execution_arn", "url=url"},
+			"queue":     {"arn=arn", "url=url"},
+			"user-pool": {"issuer=issuer", "login-url=login_url", `phone-app-client-id=client_ids["phone-app"]`, `web-client-id=client_ids["web"]`},
+		}[k.Name()]; !slices.Equal(values, want) {
+			t.Errorf("%s publishes %q, want %q", k.Name(), values, want)
+		}
+		if p.Chosen && len(p.Values) > 0 {
+			t.Errorf("%s has values, and lets the definition choose them", k.Name())
+		}
+		for _, v := range p.Values {
+			if !naming.IsFlat(v.Name) || !slices.Contains(s.Outputs(attrs), v.Output) {
+				t.Errorf("%s publishes %+v", k.Name(), v)
+			}
+		}
+	}
+	// A bucket, a table, a function or a model is not an entry point for other projects (DD-43).
+	if len(sources) != 4 || !sources["terraform"] || !sources["http-api"] || !sources["queue"] || !sources["user-pool"] {
+		t.Errorf("the kinds that can be published are %v", sources)
+	}
+}
+
+func TestWhichKindsPublishAndReadAddresses(t *testing.T) {
+	for _, k := range All() {
+		_, publishes := k.(AddressPublisher)
+		_, reads := k.(AddressReader)
+		if publishes != (k.Name() == "published-addresses") || reads != (k.Name() == "external-addresses") {
+			t.Errorf("%s: publishes %v, reads %v", k.Name(), publishes, reads)
+		}
+	}
 }
 
 // anAPI has the call that the example of a connection to an http-api names.

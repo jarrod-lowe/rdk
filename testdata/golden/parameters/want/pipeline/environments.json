@@ -7,14 +7,16 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "5153664406298d3c2a7ce5b8798c381192291128ff81659c4641e16e09e43e98",
-      "roles_base_sha256": "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6",
-      "roles_version": 9,
+      "roles_template_sha256": "6ed51d4529029463a5e3a23d39a6efeee132ceb65775fe7f887ad64f3dc0c423",
+      "roles_base_sha256": "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a",
+      "roles_version": 11,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
       "role_path": "/rdk/demo/dev/",
       "role_boundary": "demo-dev-rdk-boundary",
-      "parameter_path": "/demo/dev/"
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/"
     }
   ],
   "all": [

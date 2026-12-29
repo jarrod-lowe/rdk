@@ -112,6 +112,7 @@ const (
 	CodeNameClash                   = "name-clash"
 	CodeFieldNotObject              = "field-not-object"
 	CodeFieldNotList                = "field-not-list"
+	CodeFieldNeedsAnother           = "field-needs-another"
 	CodeStatePrefixTooLong          = "state-prefix-too-long"
 	CodeStatePrefixReserved         = "state-prefix-reserved"
 	CodeReservedName                = "reserved-name"
@@ -183,6 +184,14 @@ const (
 	CodeOrphanedModule           = "orphaned-module"
 	CodeModulesUnreadable        = "modules-unreadable"
 
+	CodeAddressTargetUnsupported = "address-target-unsupported"
+	CodeAddressValues            = "address-values"
+	CodeAddressValueName         = "address-value-name"
+	CodeAddressDuplicate         = "address-duplicate"
+	CodeAddressVariableClash     = "address-variable-clash"
+	CodeExternalOwnProject       = "external-own-project"
+	CodeExternalProjectDuplicate = "external-project-duplicate"
+
 	CodeAccessEmpty               = "access-empty"
 	CodePermissionBadStatement    = "permission-bad-statement"
 	CodePermissionBadResource     = "permission-bad-resource"
@@ -212,6 +221,12 @@ const (
 	CodeAPIFunctionShared     = "api-function-shared"
 	CodeAPIFunctionTypes      = "api-function-types"
 	CodeAPIFunctionTimeout    = "api-function-timeout"
+
+	CodeFunctionCallersMixed = "function-callers-mixed"
+	CodeQueueFunctionUnknown = "queue-function-unknown"
+	CodeQueueFunctionTypes   = "queue-function-types"
+	CodeQueueMethodClash     = "queue-method-clash"
+	CodeQueueSender          = "queue-sender"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -243,7 +258,7 @@ var all = []string{
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeModelSourceUnclear, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
-	CodeFieldNotObject, CodeFieldNotList,
+	CodeFieldNotObject, CodeFieldNotList, CodeFieldNeedsAnother,
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,
 	CodeListDuplicate, CodeListTooLong,
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
@@ -257,11 +272,13 @@ var all = []string{
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
+	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
 	CodeAccessEmpty,
 	CodeConnectionCallUnknown, CodeConnectionCallsOverlap,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPIOperation, CodeAPIPath,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
+	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
 

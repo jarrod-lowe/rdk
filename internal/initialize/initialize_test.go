@@ -576,6 +576,7 @@ func TestProjectNameIsAValidSlugOfTheDirectory(t *testing.T) {
 		"SSM":                            "project-ssm",
 		"aws-tools":                      "project-aws-tools",
 		"awsome-long-service":            "project-awsome-long",
+		"Published":                      "project-published", // nor this one
 	} {
 		got := projectName(dir)
 		if got != want {

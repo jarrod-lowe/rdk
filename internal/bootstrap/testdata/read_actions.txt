@@ -7,6 +7,11 @@
 #   named     has no Get, List, Describe or BatchGet in front, or is of ssm. Both roles get it when a statement
 #             in permissions writes it out in full.
 #
+# Two of the refused, ssm:GetParameter and ssm:GetParametersByPath, are let through for the
+# addresses that projects publish for each other in the environment (DD-43), and the first for a path
+# that a definition opens. ssm:DescribeParameters, which has no values, and ssm:ListTagsForResource are
+# for that too, so every repository's roles have them.
+#
 # The names and what they return are from AWS's service authorization reference, December 2026.
 
 # Every action of the services that all repositories' roles read with a wildcard. A test fails
@@ -335,6 +340,13 @@ s3:ListObjectVersionAnnotations open names of files; HeadBucket is s3:ListBucket
 s3:ListStorageLensConfigurations settings
 s3:ListStorageLensGroups settings
 s3:ListTagsForResource settings
+sqs:GetQueueAttributes settings
+sqs:GetQueueUrl settings
+sqs:ListDeadLetterSourceQueues settings
+sqs:ListMessageMoveTasks settings
+sqs:ListQueueTags settings
+sqs:ListQueues settings
+sqs:ReceiveMessage refused
 
 # Actions of any service that return what is stored, or a way in, or that a plan may need.
 acm:ExportCertificate refused
@@ -660,7 +672,6 @@ sns:ListEndpointsByPlatformApplication refused
 sns:ListPhoneNumbersOptedOut refused
 sns:ListSubscriptions open addresses, which the provider needs for a subscription
 sns:ListSubscriptionsByTopic open addresses, which the provider needs for a subscription
-sqs:ReceiveMessage refused
 ssm:DescribeActivations named
 ssm:DescribeAssociation named
 ssm:DescribeDocument named

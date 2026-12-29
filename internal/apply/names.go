@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -125,7 +126,11 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 	suffixes := map[suffixKey]string{}
 	paths := map[string]string{} // environment to its IAM role path
 	parameterPaths := map[string]string{}
+	published, _ := connect.Published(resources, lookup) // connect.Resolve reports what is wrong with them
+	addresses := addressNamer{namer: namer, project: project, resources: resources, lookup: lookup, published: published, config: files[bootstrap.Resource],
+		table: &table, report: func(d diag.Diagnostic) { ds = append(ds, d) }, internal: internal, paths: map[string]string{}}
 	for _, env := range envs {
+		addresses.name(env)
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
 			named, ok := k.(kind.Named)
@@ -212,6 +217,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputRolePath, Label: "path of the roles it deploys", Name: p, Order: rolePathOrder})
 		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputParameterPath, Label: "path of its SSM parameters", Name: params, Order: rolePathOrder + 1})
 	}
+	addresses.checkParameters(envs, parameterPaths)
 	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers, suffixes: suffixes}
 }
 

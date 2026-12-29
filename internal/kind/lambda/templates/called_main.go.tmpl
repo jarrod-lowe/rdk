@@ -4,7 +4,7 @@ package main
 
 import (
 	"context"
-{{- if .Limits}}
+{{- if and .Limits (not .Messages)}}
 	"fmt"
 {{- end}}
 {{range .Imports}}
@@ -21,7 +21,7 @@ func main() {
 	lambdalimits.TakeCredentials()
 {{- end}}
 	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
-{{- if .Limits}}
+{{- if and .Limits (not .Messages)}}
 		reader, err := limits.New[{{.In.Qualified}}]()
 		if err != nil {
 			return nil, fmt.Errorf("the function's limits: %w", err)
@@ -31,6 +31,6 @@ func main() {
 		if err != nil {
 			return nil, err
 		}
-		return caller.New(calls{{if .Limits}}, reader{{end}})
+		return caller.New(calls{{if and .Limits (not .Messages)}}, reader{{end}})
 	})
 }

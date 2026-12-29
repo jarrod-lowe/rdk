@@ -48,6 +48,7 @@ func sampleDeployment() depDoc {
 			StackParameters: map[string]string{
 				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
 				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read", "ParameterPath": "/acme/" + name + "/",
+				"PublishedPath": "/published/" + name + "/", "ProjectPublishedPath": "/published/" + name + "/acme/",
 				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",
 				"StateBucket": "rdk-terraform-state-" + account + "-" + region + "-an",
 			},
@@ -358,7 +359,12 @@ func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
 		all.WriteString(out)
 	}
 	all.WriteString(s.log() + s.outputs() + s.file(filepath.Join(s.tmp, "env")))
-	mustNotContain(t, "everything", all.String(), "666", "evil", "sa-east-1")
+	// The number in a temporary directory's name is random, and can have a 666 in it.
+	said := all.String()
+	for _, dir := range []string{s.repo, s.tmp} {
+		said = strings.ReplaceAll(said, filepath.Dir(dir), "<temporary>")
+	}
+	mustNotContain(t, "everything", said, "666", "evil", "sa-east-1")
 }
 
 // A value from the JSON that holds a newline (or any control character) must not
@@ -716,6 +722,8 @@ func TestEnvironmentPinsTheRoleNames(t *testing.T) {
 		"a plan role name parameter":           {func(e *depEnv) { e.StackParameters["PlanRoleName"] = "OrganizationAccountAccessRole" }, "PlanRoleName"},
 		"another role path":                    {func(e *depEnv) { e.StackParameters["RolePath"] = "/" }, "RolePath"},
 		"another path of parameters":           {func(e *depEnv) { e.StackParameters["ParameterPath"] = "/payroll/" }, "ParameterPath"},
+		"another path of addresses":            {func(e *depEnv) { e.StackParameters["PublishedPath"] = "/" }, "PublishedPath"},
+		"another project's addresses":          {func(e *depEnv) { e.StackParameters["ProjectPublishedPath"] = "/published/dev/payroll/" }, "ProjectPublishedPath"},
 		"another boundary":                     {func(e *depEnv) { e.StackParameters["BoundaryPolicyName"] = "AdministratorAccess" }, "BoundaryPolicyName"},
 		"an apply role name parameter":         {func(e *depEnv) { e.StackParameters["ApplyRoleName"] = "AdministratorAccess" }, "ApplyRoleName"},
 	} {

@@ -139,6 +139,18 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - API: `demo-stage-core`
   - log group: `/demo/stage/core`
 
+### entry-points
+
+- dev
+  - api/arn: `/published/dev/demo/api/arn`
+  - api/url: `/published/dev/demo/api/url`
+- prod
+  - api/arn: `/published/prod/demo/api/arn`
+  - api/url: `/published/prod/demo/api/url`
+- stage
+  - api/arn: `/published/stage/demo/api/arn`
+  - api/url: `/published/stage/demo/api/url`
+
 ### labels
 
 - dev
@@ -194,6 +206,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
+  - path of the addresses that projects publish for each other: `/published/dev/`
+  - path of the addresses that it publishes: `/published/dev/demo/`
 - prod
   - plan role: `demo-prod-rdk-plan`
   - apply role: `demo-prod-rdk-apply`
@@ -202,6 +216,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
+  - path of the addresses that projects publish for each other: `/published/prod/`
+  - path of the addresses that it publishes: `/published/prod/demo/`
 - stage
   - plan role: `demo-stage-rdk-plan`
   - apply role: `demo-stage-rdk-apply`
@@ -210,6 +226,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bootstrap stack: `demo-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/stage/`
   - path of its SSM parameters: `/demo/stage/`
+  - path of the addresses that projects publish for each other: `/published/stage/`
+  - path of the addresses that it publishes: `/published/stage/demo/`
 
 ## Settings from policies
 
@@ -541,7 +559,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, HTTP APIs and roles, and
+and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs and roles, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.
@@ -633,6 +651,17 @@ has no path or query as sent.
 - Call: `modifyThreads, POST /v1/threads:modify, to mail`
 - Connected from: `nightly`
 
+## Addresses for other projects
+
+Each environment publishes these in SSM Parameter Store, as plain text. Every project of
+rdk's in the same AWS account may read them in its environment with the same name. That lets
+it find them, and not call them.
+
+### entry-points addresses
+
+- Description: Where other projects find the API
+- Address api: of core
+
 ## Connections
 
 ### core (http-api)
@@ -641,6 +670,18 @@ Connected from:
 
 - nightly (lambda)
   - Settings: `calls: ["getThread","modifyThreads"]`
+
+Published for other projects:
+
+- `api/arn`, by entry-points
+- `api/url`, by entry-points
+
+### entry-points (published-addresses)
+
+Publishes for other projects:
+
+- `api/arn`, from core (http-api)
+- `api/url`, from core (http-api)
 
 ### nightly (lambda)
 

@@ -20,6 +20,10 @@ const readParameter = "ssm:GetParameter"
 // ownParameters begins the resource of every parameter that is the environment's own.
 const ownParameters = "parameter" + phParameterPath
 
+// publishedParameters is what projects publish for each other in the environment, which both
+// roles read in every repository (DD-43).
+const publishedParameters = "arn:" + phPartition + ":ssm:" + phRegion + ":" + phAccount + ":parameter" + phPublishedPath + "*"
+
 // opensParameters says whether the statement asks to read parameters, by a wildcard too. The
 // denial leaves out what it names.
 func (s Statement) opensParameters() bool {
@@ -109,8 +113,8 @@ func (p Policy) Reads() []Out {
 		for _, r := range paths {
 			short = append(short, strings.TrimPrefix(splitARN(r)[5], "parameter"))
 		}
-		out = append(out, Out{Sid: "NeverReadParameters", Deny: true, Actions: []string{readParameter}, NotResources: paths,
-			Why: "Any branch can read the plain (not encrypted) parameters in " + strings.Join(sortedSet(short), ", ") + ". No other parameter can be read, and no encrypted one."})
+		out = append(out, Out{Sid: "NeverReadParameters", Deny: true, Actions: []string{readParameter}, NotResources: append([]string{publishedParameters}, paths...),
+			Why: "Any branch can read the plain (not encrypted) parameters in " + strings.Join(sortedSet(short), ", ") + ". Of the others, only what projects publish for each other can be read, and no encrypted one."})
 	}
 	return out
 }

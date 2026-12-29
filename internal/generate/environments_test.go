@@ -48,6 +48,8 @@ func rdkNames(t *naming.Table, envs ...string) {
 		t.Set(e, "rdk", naming.Item{Input: "read_policy_name", Label: "read policy", Name: "reads-" + e, Order: 3})
 		t.Set(e, "rdk", naming.Item{Input: "role_path", Label: "path of the roles it deploys", Name: "/teams/" + e + "/", Order: 100})
 		t.Set(e, "rdk", naming.Item{Input: "parameter_path", Label: "path of its SSM parameters", Name: "/values/" + e + "/", Order: 101})
+		t.Set(e, "rdk", naming.Item{Input: "published_path", Label: "path of all addresses", Name: "/shared/" + e + "/", Order: 102})
+		t.Set(e, "rdk", naming.Item{Input: "project_published_path", Label: "path of its addresses", Name: "/shared/" + e + "/of-demo/", Order: 103})
 	}
 }
 
@@ -268,7 +270,11 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 				return err
 			}
 			checked++
-			if strings.Contains(strings.ToLower(string(b)), "rdk:") {
+			text := strings.ToLower(string(b))
+			if k.Name() == "queue" { // a tag of its own, which the apply role deletes a queue by
+				text = strings.ReplaceAll(text, `"rdk:deletable" = "true"`, "")
+			}
+			if strings.Contains(text, "rdk:") {
 				t.Errorf("%s: %s names an rdk: tag; the provider's default_tags sets them", k.Name(), p)
 			}
 			return nil

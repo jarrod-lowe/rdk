@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,12 +11,13 @@ import (
 )
 
 // A project whose last definition is removed calls no module. Terraform still has to read
-// it, and to delete what the definition made. Its state here has a user pool: a protected one
-// is stopped by the pipeline's check, and the other goes.
+// it, and to delete what the definition made. Its state here has a user pool, whose addresses are
+// published: a protected one is stopped by the pipeline's check, and the other goes.
 func TestTheLastDefinitionCanBeRemoved(t *testing.T) {
 	t.Parallel()
 	fake := newFakePools()
-	server := httptest.NewServer(fake)
+	parameters := &fakeParameters{parameters: map[string]jsonMap{}}
+	server := parameters.serve(fake)
 	defer server.Close()
 	tf, work := terraformBinary(t), goldenProject(t, "user-pool")
 	managedDir := filepath.Join(work, apply.ManagedDir)
@@ -59,12 +59,15 @@ func TestTheLastDefinitionCanBeRemoved(t *testing.T) {
 		makePlan(env)
 		run("apply", "-input=false", "-no-color", plan)
 	}
-	if len(fake.pools) != 2 || len(fake.domains) != 2 {
-		t.Fatalf("%v, %v", fake.pools, fake.domains)
+	published := len(parameters.parameters)
+	if len(fake.pools) != 2 || len(fake.domains) != 2 || published == 0 {
+		t.Fatalf("%v, %v, %d published", fake.pools, fake.domains, published)
 	}
 
-	if err := os.Remove(filepath.Join(work, "rdk", "people.yaml")); err != nil {
-		t.Fatal(err)
+	for _, file := range []string{"people.yaml", "entry-points.yaml"} {
+		if err := os.Remove(filepath.Join(work, "rdk", file)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	generate()
 	for env, stopped := range map[string]bool{"dev": false, "prod": true} {
@@ -82,6 +85,14 @@ func TestTheLastDefinitionCanBeRemoved(t *testing.T) {
 		if !stopped {
 			run("apply", "-input=false", "-no-color", plan)
 		}
+	}
+	for name := range parameters.parameters {
+		if !strings.HasPrefix(name, "/published/prod/") {
+			t.Errorf("%s is left", name)
+		}
+	}
+	if len(parameters.parameters) != published/2 {
+		t.Errorf("%d addresses are left of %d, and half are prod's", len(parameters.parameters), published)
 	}
 	if len(fake.pools) != 1 || fake.domains["demo-prod-people"] == nil || len(fake.domains) != 1 {
 		t.Errorf("only prod's pool should be left: %v, %v", fake.pools, fake.domains)

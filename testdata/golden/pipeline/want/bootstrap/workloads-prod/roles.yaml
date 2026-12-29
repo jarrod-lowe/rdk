@@ -47,6 +47,16 @@ Parameters:
     Description: The path in SSM Parameter Store that is this environment's own.
     AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
     MaxLength: 128
+  PublishedPath:
+    Type: String
+    Description: The path in SSM Parameter Store of what the projects of this environment publish for each other.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
+  ProjectPublishedPath:
+    Type: String
+    Description: The path inside PublishedPath where this project publishes.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
   BoundaryPolicyName:
     Type: String
     Description: The name of the permissions boundary of those roles, which this stack creates.
@@ -88,15 +98,27 @@ Resources:
               - logs:List*
               - s3:Get*
               - s3:List*
+              - sqs:Get*
+              - sqs:List*
             Resource:
               - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
               - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
               - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
               - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadGoneMappings
+            Effect: Allow
+            Action: lambda:GetEventSourceMapping
+            Resource: "*"
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -106,6 +128,7 @@ Resources:
             Action:
               - access-analyzer:ValidatePolicy
               - logs:DescribeLogGroups
+              - ssm:DescribeParameters
             Resource: "*"
           - Sid: ReadOwnPools
             Effect: Allow
@@ -193,10 +216,8 @@ Resources:
               - s3vectors:QueryVectors
               - secretsmanager:BatchGetSecretValue
               - secretsmanager:GetSecretValue
-              - ssm:GetParameter
               - ssm:GetParameterHistory
               - ssm:GetParameters
-              - ssm:GetParametersByPath
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
               - cognito-idp:ListUserPoolClientSecrets
@@ -262,6 +283,26 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -310,18 +351,38 @@ Resources:
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
+                  - ssm:AddTagsToResource
+                  - ssm:DeleteParameter
+                  - ssm:PutParameter
+                  - ssm:RemoveTagsFromResource
+                  - sqs:CreateQueue
+                  - sqs:SetQueueAttributes
+                  - sqs:TagQueue
+                  - sqs:UntagQueue
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+                  - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              - Sid: DeleteOwnQueues
+                Effect: Allow
+                Action: sqs:DeleteQueue
+                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                    aws:ResourceTag/rdk:deletable: "true"
               - Sid: ChangeOwnApis
                 Effect: Allow
                 Action:
@@ -499,6 +560,15 @@ Resources:
                   - iam:*PermissionsBoundary
                   - s3:PutBucketTagging
                 Resource: "*"
+              - Sid: OwnMappingsOnly
+                Effect: Deny
+                Action:
+                  - lambda:CreateEventSourceMapping
+                  - lambda:UpdateEventSourceMapping
+                Resource: "*"
+                Condition:
+                  ArnNotLike:
+                    lambda:FunctionArn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - Sid: KeepProjectTag
                 Effect: Deny
                 Action: "*"
@@ -529,6 +599,26 @@ Resources:
                   "Null":
                     aws:RequestTag/rdk:project: "true"
                     aws:RequestTag/rdk:environment: "true"
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -596,6 +686,19 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: UseOwnQueues
+            Effect: Allow
+            Action:
+              - sqs:ChangeMessageVisibility
+              - sqs:DeleteMessage
+              - sqs:GetQueueAttributes
+              - sqs:ReceiveMessage
+              - sqs:SendMessage
+            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: UseOwnModels
             Effect: Allow
             Action:
@@ -629,12 +732,16 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "9"
+    Value: "11"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
     Value: !GetAtt ApplyRole.Arn
   ParameterPath:
     Value: !Ref ParameterPath
+  PublishedPath:
+    Value: !Ref PublishedPath
+  ProjectPublishedPath:
+    Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6"
+    Value: "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a"

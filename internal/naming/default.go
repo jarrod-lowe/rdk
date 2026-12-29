@@ -13,7 +13,8 @@ import (
 //	Path:         /<project>/<env>/<resource>
 //	Path, global: /<project>/<env>/<resource>/{account}
 //
-// The IAM path of an environment's roles is /rdk/<project>/<env>/ (RolePath).
+// The IAM path of an environment's roles is /rdk/<project>/<env>/ (RolePath). An address that
+// a project publishes for others is /published/<env>/<project>/<address>/<value> (published.go).
 //
 // A qualifier is appended after all of those (-<qualifier> or /<qualifier>),
 // so the account always sits next to the resource and the qualifier is last.

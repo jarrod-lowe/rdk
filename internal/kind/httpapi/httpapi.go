@@ -215,6 +215,7 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 	for _, name := range doc.Functions() {
 		i := slices.IndexFunc(doc.Calls, func(c openapi.Call) bool { return c.Function == name })
 		out = append(out, schema.FunctionUse{Function: name, File: file, Line: doc.Calls[i].At.Line, Field: doc.Calls[i].At.Field,
+			Unknown: diag.CodeAPIFunctionUnknown, Stated: diag.CodeAPIFunctionTypes,
 			Input: "APIGatewayV2HTTPRequest", Output: "APIGatewayV2HTTPResponse", Package: packageOf(name),
 			LimitsFrom: limitsFrom, MaxTimeoutSeconds: maxTimeoutSeconds})
 	}
@@ -282,6 +283,12 @@ const (
 
 // Outputs lists what other definitions may refer to. Neither gives any access.
 func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputURL} }
+
+// Publishable is where the API is, and what the ARN of each call starts with, for a policy. Another
+// project still needs leave to make a call (DD-43).
+func (Kind) Publishable(map[string]any) offer.Publishable {
+	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
+}
 
 const callsSetting = "calls"
 

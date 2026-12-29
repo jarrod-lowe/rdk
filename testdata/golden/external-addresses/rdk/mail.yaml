@@ -1,0 +1,7 @@
+kind: external-addresses
+name: mail
+description: The mail service, which gives emails as they arrived
+project: mail-core
+addresses:
+  raw-email: [url, arn]
+  login: [issuer, web-client-id]

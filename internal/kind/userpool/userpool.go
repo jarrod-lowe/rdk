@@ -15,6 +15,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -276,6 +277,18 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 // Outputs lists what other definitions may refer to. None is secret, or gives any access.
 func (Kind) Outputs(map[string]any) []string {
 	return []string{"client_ids", "issuer", "login_url", "logout_addresses", "passkey_addresses", "scopes"}
+}
+
+// Publishable is what an app of another project needs to log people in, and to check their
+// tokens (DD-43). The ID of a client is no secret. The pool's own ID and ARN are not here, as
+// they are for managing it, and its scopes are not addresses.
+func (Kind) Publishable(attrs map[string]any) offer.Publishable {
+	values := []offer.PublishableValue{{Name: "issuer", Output: "issuer"}, {Name: "login-url", Output: "login_url"}}
+	clients, _ := attrs[clientsField].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(clients)) {
+		values = append(values, offer.PublishableValue{Name: name + "-client-id", Output: "client_ids", Key: name})
+	}
+	return offer.Publishable{Values: values}
 }
 
 // Catalogue is the README's list of pools.

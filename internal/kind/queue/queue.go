@@ -1,0 +1,322 @@
+// Package queue is the queue resource kind: an SQS queue that gives its messages to a
+// function one at a time, tries again after waits that a policy chooses, and sets aside a
+// message that keeps failing (DD-44). Without a function it only holds messages.
+package queue
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"slices"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+//go:embed module
+var moduleFS embed.FS
+
+const (
+	functionField   = "function"
+	messageField    = "message"
+	retryField      = "retry_policy"
+	concurrentField = "max_concurrent"
+	perCallField    = "messages_per_call"
+	sendersField    = "senders"
+	protectionField = "deletion_protection"
+	waitsSetting    = "waits_seconds"
+
+	// The defaults are also in the module's variables.tf. A test compares the two.
+	defaultMaxConcurrent   = 5
+	defaultMessagesPerCall = 1
+	defaultProtection      = true
+
+	// maxWaitSeconds is 11 hours. SQS hides a message for 12 hours at most, counted from when
+	// the function got it, and the function may have run for a while by then.
+	maxWaitSeconds = 11 * 60 * 60
+	// maxWaits keeps all the waits together under the 14 days that SQS keeps a message for: SQS
+	// would else delete one that still has tries, and never set it aside.
+	maxWaits = 30
+)
+
+// defaultWaits are the waits of the default policy: 1, 5, 15 and 60 minutes.
+func defaultWaits() []int { return []int{60, 300, 900, 3600} }
+
+// Kind is the queue resource kind.
+type Kind struct {
+	module fs.FS
+}
+
+// New returns the queue kind with its module subtree rooted for vendoring.
+func New() Kind {
+	sub, err := fs.Sub(moduleFS, "module")
+	if err != nil {
+		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
+	}
+	return Kind{module: sub}
+}
+
+// Name is the kind's name as written in a definition file's `kind:` field.
+func (Kind) Name() string { return "queue" }
+
+// Policies lists the kinds of policy that a queue accepts.
+func (Kind) Policies() []string { return []string{"policy/queue"} }
+
+func intp(n int) *int { return &n }
+
+// Schema returns the queue kind's field metadata.
+func (Kind) Schema() schema.Kind {
+	return schema.Kind{
+		Name: "queue",
+		Description: "An SQS queue. It gives its messages to a function one at a time, tries a failed one again after longer and longer waits, " +
+			"and sets aside a message that keeps failing, alone. Without a function it only holds messages.",
+		Validate: validate,
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.IdentifierType, Required: true,
+				Description: "Resource name; the naming policy builds the queue's name in AWS from it. The function's method for a message has it too: IndexMail for index-mail.",
+				Example:     "index"},
+			{Name: "description", Type: schema.StringType, Required: true,
+				Description: "What this queue is for. It is also the queue's Purpose tag, where a character that SQS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
+				Example:     "Emails that wait to be indexed"},
+			{Name: functionField, Type: schema.IdentifierType,
+				Description: "The function that handles the messages. Its own definition has no input or output. It may handle other queues too, but not an http-api. Without a function, the queue only holds messages.",
+				Example:     "worker"},
+			{Name: messageField, Type: schema.TypeRefType, Needs: functionField,
+				Description: "The Go type of a message, which is yours to write: { type: <Name> }. A message is JSON. rdk makes the type's file once. A queue with a function has to have it.",
+				Example:     "{ type: IndexJob }"},
+			{Name: retryField, Type: schema.IdentifierType, Needs: functionField, EntriesIn: "retries",
+				Description: "How often a failed message is tried again, and after how long, by a name that a policy of yours defines. The default is a policy's. " +
+					"The default policy waits for 1, 5, 15 and 60 minutes, which makes five tries.",
+				Example: "patient",
+				Entry: []schema.Field{
+					{Name: waitsSetting, Type: schema.ListType, MaxItems: maxWaits, RdkDefault: defaultWaits(),
+						Item: &schema.Field{Type: schema.IntType, Min: intp(1), Max: intp(maxWaitSeconds),
+							Description: "How long to wait after one failed try, in seconds. At most 11 hours.", Example: "60"},
+						Description: fmt.Sprintf("The wait after each failed try, in seconds, at most %d of them. The first try and one after each wait are all the tries that a message gets. "+
+							"With no waits, [], it gets one.", maxWaits),
+						Example: "[60, 300, 900, 3600]"},
+				}},
+			{Name: concurrentField, Type: schema.IntType, Min: intp(2), Max: intp(1000), Needs: functionField, RdkDefault: defaultMaxConcurrent,
+				Description: fmt.Sprintf("The most copies of the function that this queue runs at once. The default is a policy's, or %d.", defaultMaxConcurrent),
+				Example:     "5"},
+			{Name: perCallField, Type: schema.IntType, Min: intp(1), Max: intp(10), Needs: functionField, RdkDefault: defaultMessagesPerCall,
+				Description: fmt.Sprintf("How many messages AWS may give the function in one call. The function's timeout is for all of them together, and if it crashes, all of them are tried again. The default is a policy's, or %d.", defaultMessagesPerCall),
+				Example:     "1"},
+			{Name: sendersField, Type: schema.ListType, NotEmpty: true, MaxItems: 20,
+				Description: "What outside this project may send to the queue: rules of EventBridge, and IAM roles, in the same account and Region. A function of this project needs a connection instead.",
+				Example:     "[{ rule: mail-arrived }]",
+				Item: &schema.Field{Type: schema.ObjectType,
+					Description: "One sender: a rule, with its bus if that is not the default one, or a role. Each is one name, or a name for each type of environment.",
+					Example:     "{ rule: { default: mail-arrived-test, prod: mail-arrived } }",
+					Fields: []schema.Field{
+						{Name: "rule", Type: schema.StringType, ByType: true, Pattern: `^[A-Za-z0-9._-]{1,64}$`, PatternHint: "the name of an EventBridge rule: up to 64 letters, digits, dots, dashes and underscores",
+							Description: "The name of an EventBridge rule.", Example: "mail-arrived"},
+						{Name: "bus", Type: schema.StringType, ByType: true, Pattern: `^[A-Za-z0-9._-][A-Za-z0-9/._-]{0,255}$`, PatternHint: "the name of an event bus: up to 256 letters, digits, slashes, dots, dashes and underscores",
+							Description: "The event bus of the rule. Leave it out for the account's default bus.", Example: "mail"},
+						{Name: "role", Type: schema.StringType, ByType: true, Pattern: `^([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]{1,64}$`, PatternHint: "the name of an IAM role, after its path if it has one, such as services/mailer",
+							Description: "The name of an IAM role, after its path if it has one. The role must exist before the queue is deployed.", Example: "mailer"},
+					}}},
+			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
+				Description: "Whether a deployment that would delete the queue is refused. Default true. To delete a queue, set this to false and deploy, and then remove the definition and deploy again. All messages go with it.",
+				Example:     "false"},
+		},
+	}
+}
+
+func validate(attrs map[string]any) *schema.FieldError {
+	if _, has := attrs[functionField]; has {
+		message, given := attrs[messageField].(schema.TypeRef)
+		if !given {
+			return &schema.FieldError{Code: diag.CodeMissingField, Field: messageField,
+				Summary: fmt.Sprintf("a queue with a %q needs %q: the Go type of a message", functionField, messageField),
+				Hint:    "example: { type: IndexJob }"}
+		}
+		if fe := lambda.CheckOwnType(messageField, message.Type); fe != nil {
+			return fe
+		}
+	}
+	senders, _ := attrs[sendersField].([]map[string]any)
+	for i, s := range senders {
+		at := fmt.Sprintf("%s[%d]", sendersField, i)
+		_, rule := s["rule"]
+		_, bus := s["bus"]
+		_, role := s["role"]
+		wrong := func(summary, hint string) *schema.FieldError {
+			return &schema.FieldError{Code: diag.CodeQueueSender, Field: at, Summary: fmt.Sprintf("%q %s", at, summary), Hint: hint}
+		}
+		switch {
+		case rule && role:
+			return wrong("has a rule and a role, and is one sender", "make two senders of it: - rule: ..., and - role: ...")
+		case bus && !rule:
+			return wrong("has a bus and no rule: a bus does not send, its rules do", "add the rule's name")
+		case !rule && !role:
+			return wrong("names nothing", "name a rule or a role, for example { rule: mail-arrived }")
+		}
+	}
+	return nil
+}
+
+// ModuleFS returns the embedded HCL module, rooted at its top-level files.
+func (k Kind) ModuleFS() fs.FS { return k.module }
+
+// functionOf is the function that handles the messages, or "".
+func functionOf(attrs map[string]any) string {
+	name, _ := attrs[functionField].(string)
+	return name
+}
+
+// ModuleCall maps definition attrs to module inputs. What a policy gives comes from
+// internal/settings, and the module has rdk's own values for what nobody says. The function's
+// three values are inputs of their own, and not one object, as the queue itself needs only
+// the timeout, which does not depend on the function: a function can so send to its own queue.
+func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
+	inputs := map[string]any{"description": attrs["description"]}
+	for _, name := range []string{concurrentField, perCallField, protectionField} {
+		if v, ok := attrs[name]; ok {
+			inputs[name] = v
+		}
+	}
+	if f := functionOf(attrs); f != "" {
+		inputs["function_arn"] = "${module." + f + ".function_arn}"
+		inputs["function_role_name"] = "${module." + f + ".role_name}"
+		inputs["function_timeout_seconds"] = "${module." + f + ".timeout_seconds}"
+	}
+	switch senders := attrs[sendersField].(type) {
+	case nil:
+	case map[string]any: // see schema.Field.ByType
+		inputs[sendersField] = senders
+	default:
+		return nil, fmt.Errorf("queue: internal error: the senders still have a value for each type of environment")
+	}
+	return inputs, nil
+}
+
+// NameInputs lists the inputs NameNeeds fills.
+func (Kind) NameInputs() []string { return []string{"name", "set_aside_name"} }
+
+// maxQueueName is SQS's limit:
+// https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-queues.html
+const maxQueueName = 80
+
+// NameNeeds is the queue's name, and that of the queue for the messages that are set aside.
+// The second is asked for without a function too, so that one can be added without a surprise.
+func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
+	ns, err := naming.AWS("sqs-queue", env.Account, env.Region)
+	if err != nil {
+		return nil, err
+	}
+	shape := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: maxQueueName}
+	aside := "set-aside queue"
+	if functionOf(attrs) == "" {
+		aside += " (only made once there is a function)"
+	}
+	return []naming.Need{
+		{Input: "name", Label: "queue", Namespace: ns, Shape: shape},
+		{Input: "set_aside_name", Label: aside, Namespace: ns, Shape: shape, Qualifier: "set-aside"},
+	}, nil
+}
+
+const (
+	outputARN  = "arn"
+	outputName = "name"
+	outputURL  = "url"
+	// outputForFunction is what the function's code has to know of the queue.
+	outputForFunction = "for_function"
+)
+
+// Outputs lists what other definitions may refer to. None gives any access.
+func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputName, outputURL} }
+
+// Publishable is where the queue is, for code that sends to it, and its ARN, which a rule of
+// EventBridge needs. Another project still needs to be one of the senders (DD-43).
+func (Kind) Publishable(map[string]any) offer.Publishable {
+	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
+}
+
+const profileSend = "send"
+
+// Offer is the leave to send.
+func (Kind) Offer() offer.Offer {
+	return offer.Offer{
+		Description: "Leave to send messages to the queue, and its address.",
+		Requires:    []offer.Capability{offer.Principal},
+		Settings: []schema.Field{
+			{Name: "profile", Type: schema.StringType, Choices: []string{profileSend}, Default: profileSend,
+				Description: "What the consumer may do: send messages. It can neither read nor delete them. Default send.",
+				Example:     profileSend},
+		},
+	}
+}
+
+// Edge says what a connection means.
+func (Kind) Edge(_, _ map[string]any) offer.Edge {
+	return offer.Edge{Type: profileSend, Description: "sends messages to", Data: offer.DataToTarget}
+}
+
+// Effects is what a connection gives: sending, to this queue only, and the queue's address.
+func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+	if profile, _ := settings["profile"].(string); profile != profileSend {
+		return nil, fmt.Errorf("queue: unknown profile %q (parse should have rejected it)", profile)
+	}
+	effects := []offer.Effect{offer.Policy("Allow", []string{"sqs:SendMessage"}, []offer.Value{offer.RefTo(outputARN, "")})}
+	if offer.Has(consumer, offer.KeyValue) {
+		effects = append(effects, offer.Pair("queue_url", offer.RefTo(outputURL, ""), urlLength(names)))
+	}
+	return effects, nil
+}
+
+// urlLength is the length of the queue's address, in bytes. An empty name, or none, is an
+// environment where the name is not known.
+func urlLength(names []string) offer.Length {
+	const (
+		shortest = len("https://sqs.us-east-1.amazonaws.com/123456789012/")
+		longest  = len("https://sqs..amazonaws.com.cn/123456789012/") + naming.MaxRegionLength
+	)
+	if len(names) == 0 || slices.Contains(names, "") {
+		return offer.AtLeast(shortest + 1)
+	}
+	least, most := len(names[0]), len(names[0])
+	for _, n := range names {
+		least, most = min(least, len(n)), max(most, len(n))
+	}
+	return offer.Between(shortest+least, longest+most)
+}
+
+// CallsFunctions is the function that handles the messages, if there is one.
+func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
+	f := functionOf(attrs)
+	if f == "" {
+		return nil
+	}
+	name, _ := attrs["name"].(string)
+	message, _ := attrs[messageField].(schema.TypeRef)
+	return []schema.FunctionUse{{
+		Function: f, Field: functionField, Shared: true,
+		Unknown: diag.CodeQueueFunctionUnknown, Stated: diag.CodeQueueFunctionTypes,
+		Input: "SQSEvent", Output: "SQSEventResponse", Package: packageOf(f),
+		Message: message.Type, Method: schema.GoName(name),
+		Tells: outputForFunction, TellsBytes: len(`{"":{"name":"","waits_seconds":[]}}`) + 2*len(name),
+	}}
+}
+
+// Catalogue is the README's list of queues.
+func (Kind) Catalogue() (title, item, text string) {
+	return "Queues", "Queue", catalogueText
+}
+
+// CatalogueItem is what the README says of one queue.
+func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
+	f := functionOf(attrs)
+	if f == "" {
+		return []schema.Fact{{Name: "Function", Value: "none, so it only holds messages"}}
+	}
+	name, _ := attrs["name"].(string)
+	message, _ := attrs[messageField].(schema.TypeRef)
+	return []schema.Fact{
+		{Name: "Function", Value: f, Code: true},
+		{Name: "Method", Value: schema.GoName(name) + ", for a " + message.Type, Code: true},
+	}
+}

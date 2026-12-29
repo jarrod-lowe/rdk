@@ -52,7 +52,7 @@ func New(name string, about schema.Kind) Kind {
 			continue
 		}
 		settings, example := byType(f.Entry, false, func(schema.Field) bool { return true })
-		k.blocks = append(k.blocks, schema.Field{Name: f.EntryBlock(), Type: schema.MapType,
+		k.blocks = append(k.blocks, schema.Field{Name: f.EntriesBlock(), Type: schema.MapType,
 			Description: "What a " + about.Name + " can ask for with " + f.Name + ", by the names that you choose.",
 			Example:     "{ my-" + f.EntryBlock() + ": " + example + " }",
 			Item: &schema.Field{Type: schema.ObjectType, Fields: settings,
@@ -82,6 +82,7 @@ func byType(settings []schema.Field, required bool, wanted func(schema.Field) bo
 			f.Name = f.EntryBlock()
 		}
 		item.Required, item.Sized, item.RdkDefault, item.Entry, item.When = false, false, nil, nil, nil
+		item.EntriesIn, item.Needs = "", ""
 		example := "{ " + Default + ": " + f.Example + " }"
 		out = append(out, schema.Field{Name: f.Name, Type: schema.MapType, Required: required, Item: &item,
 			Description: "The value for each type of environment (dev, stage or prod), and " + Default + " for each type that is not listed.",

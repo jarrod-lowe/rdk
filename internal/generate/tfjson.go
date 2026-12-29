@@ -157,11 +157,13 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 }
 
 // tfDoc builds the root Terraform document as a data structure: one module
-// block per resource definition, plus the stack-level provider pin. Non-resource
+// block per resource definition, or one for all those that publish addresses, plus
+// the stack-level provider pin. Non-resource
 // kinds (e.g. config) contribute no module block. Serialized to deterministic
 // JSON by repofs (DD-1); this function does not encode.
 func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (tfRoot, error) {
 	modules := map[string]moduleCall{}
+	published := map[string]any{}
 	var data map[string]any
 	outputs := map[string]any{}
 	inPolicies := outputsInPolicies(graph)
@@ -178,6 +180,19 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
 		inputs = withSettings(d, inputs, given.Of(d.Name))
+		if _, publishes := r.(kind.AddressPublisher); publishes {
+			if len(inputs) > 0 {
+				return tfRoot{}, fmt.Errorf("%s: internal error: kind %q has inputs of its own, and all that publish share one module call", d.File, d.Kind)
+			}
+			node, _ := graph.Node(d.Name)
+			if err := publish(published, d, node); err != nil {
+				return tfRoot{}, err
+			}
+			if modules[publishedModule], err = newModuleCall(moduleSource(d), map[string]any{kind.InputPublished: published}); err != nil {
+				return tfRoot{}, err
+			}
+			continue
+		}
 		if c, isConsumer := consumer(d); isConsumer {
 			node, connected := graph.Node(d.Name)
 			if !connected && len(d.Connections) > 0 {
@@ -215,6 +230,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			if inputs, err = withNameInputs(d.File, d.Name, inputs, n.NameInputs()); err != nil {
 				return tfRoot{}, err
 			}
+		}
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
+			return tfRoot{}, err
 		}
 		if _, createsRoles := r.(kind.RoleCreator); createsRoles {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, roleInputs()); err != nil {
@@ -285,8 +303,10 @@ func withVariables(d parse.Definition, variables []settings.Variable) map[string
 		// withSettings writes in the maps on the way to it, so they may not be d's.
 		in := attrs
 		for _, name := range v.Path[:len(v.Path)-1] {
-			inner, _ := in[name].(map[string]any)
-			inner = maps.Clone(inner)
+			inner, ok := in[name].(map[string]any)
+			if inner = maps.Clone(inner); !ok { // a list, of which every item is in the variables
+				inner = map[string]any{}
+			}
 			in[name], in = inner, inner
 		}
 	}
@@ -433,7 +453,8 @@ func variablesDoc(given settings.Table) map[string]any {
 //
 // default_tags puts the project's and the environment's tags on everything the
 // provider creates. The apply role may create only what carries them and change
-// only what already does (DD-21), so no module may set an rdk: tag of its own.
+// only what already does (DD-21), so no module may set one of these itself. The queue kind has
+// another rdk: tag, rdk:deletable, without which the role may not delete a queue (DD-44).
 //
 // The second has no tags, and is otherwise the same: see untagged.
 func providersDoc(project string) map[string]any {
@@ -453,15 +474,16 @@ func providersDoc(project string) map[string]any {
 }
 
 // checkNames confirms that every Named resource has every name input it
-// declares in env. Apply stops on any naming error first, so a gap here is an
+// declares in env, and every address its parameter's. Apply stops on any naming error first, so a gap here is an
 // rdk bug; refusing is better than a variables file that deploys an empty name.
-func checkNames(defs []parse.Definition, env naming.Environment, names naming.Table) error {
+func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environment, names naming.Table) error {
 	for _, d := range defs {
-		n, ok := namedKind(d)
-		if !ok {
-			continue
+		node, _ := graph.Node(d.Name)
+		inputs := addressNames(d, node)
+		if n, ok := namedKind(d); ok {
+			inputs = append(inputs, n.NameInputs()...)
 		}
-		for _, in := range n.NameInputs() {
+		for _, in := range inputs {
 			if _, have := names.Get(env.Name, d.Name, in); !have {
 				return fmt.Errorf("%s: internal error: no name for input %q of %q in environment %q", d.File, in, d.Name, env.Name)
 			}

@@ -13,9 +13,15 @@ import (
 {{- end}}
 )
 
+{{if .Messages -}}
+// Limits gives credentials for what one message is about, and nothing else. Each method
+// gives those of one limit. Use a config for this message only: the next is about something
+// else. "The caller" is whoever sent the message, and a value is only as true as they are. An error
+{{- else -}}
 // Limits gives credentials for the caller of one invocation, and nobody else. Each method
 // gives those of one limit. Use a config for this invocation only: the next has another
-// caller. An error is a failure of AWS or of the function, and never a caller who is refused:
+// caller. An error
+{{- end}} is a failure of AWS or of the function, and never a caller who is refused:
 // the handler is not called for one.
 {{- if .Rows}} Only a method that takes an id gives
 // ErrRefused, for an id that is not the caller's.

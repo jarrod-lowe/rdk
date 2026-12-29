@@ -1,0 +1,6 @@
+kind: queue
+name: summarise
+description: Emails that wait for a summary
+function: worker
+message: { type: SummaryJob }
+messages_per_call: 5

@@ -109,6 +109,12 @@ func TestTheRuntimeForLimitsIsRdksOwnByteForByte(t *testing.T) {
 			if strings.HasSuffix(f, "_test.go") {
 				continue
 			}
+			if f == "lambdalimits/queues.go" { // only for a function that handles queues
+				if _, there := r.shared[f]; there {
+					t.Error("a function without queues gets the client of SQS")
+				}
+				continue
+			}
 			want[f] = true
 			if b, _ := os.ReadFile(f); r.shared[f] != string(b) {
 				t.Errorf("%s differs from rdk's own", f)

@@ -1117,6 +1117,7 @@ func stackDoc(status, repositoryID, hash string, params map[string]string) strin
 	p := map[string]string{
 		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
 		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "ParameterPath": "/acme/dev/",
+		"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/acme/",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
 	for k, v := range params {
@@ -1246,9 +1247,11 @@ func TestBootstrapCheckRolePath(t *testing.T) {
 	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
 	const role = "an apply that creates or changes an IAM role will fail until"
 	for param, c := range map[string]struct{ was, want, plan string }{
-		"RolePath":           {"/old/dev/", "/rdk/acme/dev/", role},
-		"BoundaryPolicyName": {"old-boundary", "acme-dev-rdk-boundary", role},
-		"ParameterPath":      {"/old/dev/", "/acme/dev/", "a module's parameters may be refused, and an apply will stop, until"},
+		"RolePath":             {"/old/dev/", "/rdk/acme/dev/", role},
+		"BoundaryPolicyName":   {"old-boundary", "acme-dev-rdk-boundary", role},
+		"ParameterPath":        {"/old/dev/", "/acme/dev/", "a module's parameters may be refused, and an apply will stop, until"},
+		"PublishedPath":        {"/old/dev/", "/published/dev/", "published addresses may be refused, and an apply will stop, until"},
+		"ProjectPublishedPath": {"/old/dev/acme/", "/published/dev/acme/", "published addresses may be refused, and an apply will stop, until"},
 	} {
 		for _, was := range []string{c.was, ""} { // "": the stack has no such parameter
 			s := checkBootstrap(t, nil)

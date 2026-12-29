@@ -1,0 +1,6 @@
+kind: published-addresses
+name: entry-points
+description: What other projects need to log people in
+addresses:
+  login:
+    target: people

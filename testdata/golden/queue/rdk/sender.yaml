@@ -1,0 +1,5 @@
+kind: lambda
+name: sender
+description: Sends emails, and puts the later parts of a long list back
+connections:
+  outbox: [{}]

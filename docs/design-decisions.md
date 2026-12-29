@@ -2022,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, and 9 since DD-42). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, and 11 since DD-44). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2444,6 +2444,112 @@ until it has the fields.
 
 ---
 
+## DD-43 — Addresses that projects publish for each other
+
+**Decision (the user's, 2026-12-29).** A project can publish the addresses of its entry points, and any rdk project in the same AWS
+account can read those of its environment with the same name. `kind: published-addresses` and `kind: external-addresses` do it,
+through SSM Parameter Store. The whole design is in `superpowers/specs/2026-12-29-published-addresses-design.md`.
+
+**Why.** Two repositories that use each other otherwise copy URLs and ARNs by hand, which puts account numbers in definitions and
+goes wrong when something is replaced. To read the other's Terraform state instead would show all that is in it.
+
+- **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
+  definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
+  they are a contract. An API has `url` and `arn`, and so has a queue (DD-44). A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
+  or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
+  hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
+- **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
+  address can move to another file. For that, one module call, `rdk_published_addresses`, has what every definition publishes, by
+  address and value. It is the only kind without a call for each definition: a move would then be a delete and a create of one parameter, in no order,
+  which fails or loses it. Each entry has its definition's name too, for errors and the plan's summary only. No two definitions publish the same one, and no two read the same project.
+- **Two kinds and not one**, as they share no field but the name and description.
+- **The naming policy decides where they are.** The default is `/published/<env>/<project>/<address>/<value>`. The environment comes
+  first, in a path that holds nothing else, because whoever may look in a path sees all that is below it. The policy gives three
+  answers: the environment's path (what its projects may read), the project's part (what it may write) and each name. rdk checks them:
+  a name is inside its project's path, no environment's path holds another's or the project's own parameters, and another project gets another path. The answers
+  cannot depend on the account or region, which rdk does not pass.
+- **The reader asks its own policy for the other project's names**, so both need the same one. If they differ, the address looks as if
+  it is missing, and the warning has the name that was looked for.
+- **No project can be called `published`**, as its own parameters would be where every project reads.
+- **What is missing is a warning, and an empty value.** So two projects can be deployed in any order, and removed too. The lookup is
+  one of a path, as Terraform stops if it asks for one parameter that is not there. A `check` block names each one
+  missing, and a test runs the pipeline's own scripts to see that this reaches the job's log.
+- **What is there and cannot be an address stops the deployment:** another type than `String`, or over 512 characters. The message names
+  the parameter, and never has its value. The publisher refuses an empty value too, and one of over 512.
+- **Both deploy roles may read the environment's path**, one parameter or a whole path at a time, and every other value stays refused, as in
+  DD-34. The old values of a published one are refused too. The denial names the path, as an Allow cannot undo one, so it is also in the denial for a
+  path that a definition opens. The apply role may write only in the project's own part, and only what has the project's tags, which AWS counts for a
+  new parameter as well. Both may list the names and descriptions of all parameters, as Terraform asks for that and AWS cannot narrow it.
+  `RolesVersion` is 10.
+- **What both roles have for this is in an inline policy of each**, and not in the policy that they share. There it took about half of the
+  1,403 characters that were left for what `permissions` add, at the longest names, and projects that fit before would have been refused.
+  Now the shared policy is 20 characters shorter than it was. Only a project that opens a path of parameters gets a longer
+  one, by one ARN. The two paths may have at most 64 characters, as each is in those policies several times.
+- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call. They are
+  in rdk's own copy, and its first line says where. Who asks for each permission, and why, is still in the template and in
+  `permissions.json`, as a person reads that before approving. A test compares the two by what they say.
+- **The values are shown in plans.** They are not secret, and a changed address should be seen in a review.
+- **A connection gives the addresses only.** Leave to call something is for R16. The size of an address is not known before the deployment,
+  so rdk warns if a function's variables may be too large, and does not refuse.
+
+**Not chosen.** Reading the other project's Terraform state, which has far more in it than addresses. An approval for each reader, which would
+be work for something that is not secret. `/<project>/<env>/`, where the project's own parameters are: a reader would see those too. One parameter
+with all the addresses as JSON, which a repository without rdk could not write a part of. An error for a missing address, which would make
+the order of deployments matter, and two projects that use each other could never start. A choice of environment for the reader, which
+would let `dev` call `prod`.
+
+**Residual risk / still open.**
+
+- **A false address.** An administrator, or a project with permissions that someone approved, could write one in another project's path.
+- **A module's output may hold something that is no address.** The review of the pull request is the only check.
+- **A reader has an old address until it is deployed again.**
+- **One account only.** Projects in two accounts cannot read each other's.
+
+---
+
+## DD-44 — Work that waits in a queue
+
+**Decision (the user's, 2026-12-29).** `kind: queue` is an SQS queue that gives its messages to a function, one at a time. A message
+that keeps failing is set aside alone. The design is `docs/superpowers/specs/2026-12-29-queue-design.md`.
+
+- **The queue names the function**, as an API does. One function can serve several queues, but not a queue and an API. How a kind
+  calls a function is now in one place for both kinds (`kind.FunctionCaller`).
+- **The numbers for trying again are in a policy** (`policy/queue`), and a queue names a set of waits. A policy always applies: the default
+  one waits 1, 5, 15 and 60 minutes. The list also sets the number of tries.
+- **rdk's code sets the wait after each failure**, as SQS has only one wait for a queue. After a crash or a timeout it cannot, so the
+  message comes back after 6 times the function's timeout.
+- **One message in a call by default.** Only then can a crash not affect another message.
+- **The method for a new queue returns an error**, so no message is lost before it is written.
+- **The log never has what is in a message.** The user's own errors and panics are logged as they are, and the seeded file warns of that.
+- **`limits` count for each message** (DD-37), with values from the message. They are as true as whoever sent it.
+- **The access for the wait is not in the credentials of a method with limits.** rdk's code uses it apart from those.
+- **Senders outside the project are named**, as rules and roles. The queue's policy lets in only those, but a role with broad rights gets in anyway (below).
+- **`rdk:deletable` is the protection**, as SQS has none. The apply role can delete a queue only with that tag, which
+  `deletion_protection: false` adds. The set-aside queue has the same tag.
+- **The pull request's plan warns** when a queue is deleted or replaced, or loses its protection.
+- **A project can publish a queue's `url` and `arn`** (DD-43). A rule of EventBridge's needs the ARN.
+- **`RolesVersion` is 11.** The apply role may make, change and tag the project's queues, and the triggers of its own functions only. It may not send,
+  receive, move or purge messages. The boundary lets functions use the environment's own queues only. The apply role's inline policies are now at 9,626 of
+  AWS's 10,240 characters at the longest names, so the next kind has little room there. A
+  repository's own `access` has 3,341 characters left in the boundary, where it had 3,727. What both roles may read is at 5,136 of 6,144.
+- **Both roles may look for a trigger that is gone** (`ReadGoneMappings`). Terraform does that after it deletes one, and AWS checks it on `*`. Without
+  this, no queue with a function could be deleted, and every later plan failed. The live test showed it. One that has another project's or
+  environment's tags is refused.
+
+**Not chosen.** Retry numbers in the queue's own definition. SQS's single wait for all tries. A queue that takes `input` from the function's definition,
+as two queues of one function have different messages. A check that stops the plan, as for user pools: it is in the backlog.
+
+**Residual risk / still open.**
+
+- **The live test passed on 2026-12-29**, and the design has what it showed. Not tested: the real 14 days, the default waits, and the limit on
+  how many run at once under load.
+- **AWS cannot limit what a queue's policy says.** Merged Terraform could open a queue to someone else, and the review guards against it.
+- **A module of the user's that may delete any queue of the project** can do so without the tag. The bootstrap's README says so.
+- **A role with broad rights to SQS can send** without being named, such as an administrator's.
+- **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2480,6 +2586,8 @@ until it has the fields.
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
+| — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |

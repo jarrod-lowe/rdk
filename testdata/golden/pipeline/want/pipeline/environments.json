@@ -7,13 +7,15 @@
       "account_name": "workloads-dev",
       "state_key": "acme/dev/terraform.tfstate",
       "stack": "acme-dev-rdk-bootstrap",
-      "roles_template_sha256": "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6",
-      "roles_version": 9,
+      "roles_template_sha256": "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a",
+      "roles_version": 11,
       "plan_role": "acme-dev-rdk-plan",
       "apply_role": "acme-dev-rdk-apply",
       "role_path": "/rdk/acme/dev/",
       "role_boundary": "acme-dev-rdk-boundary",
-      "parameter_path": "/acme/dev/"
+      "parameter_path": "/acme/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/acme/"
     },
     {
       "name": "prod",
@@ -21,13 +23,15 @@
       "account_name": "workloads-prod",
       "state_key": "acme/prod/terraform.tfstate",
       "stack": "acme-prod-rdk-bootstrap",
-      "roles_template_sha256": "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6",
-      "roles_version": 9,
+      "roles_template_sha256": "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a",
+      "roles_version": 11,
       "plan_role": "acme-prod-rdk-plan",
       "apply_role": "acme-prod-rdk-apply",
       "role_path": "/rdk/acme/prod/",
       "role_boundary": "acme-prod-rdk-boundary",
-      "parameter_path": "/acme/prod/"
+      "parameter_path": "/acme/prod/",
+      "published_path": "/published/prod/",
+      "project_published_path": "/published/prod/acme/"
     },
     {
       "name": "stage",
@@ -35,13 +39,15 @@
       "account_name": "workloads-dev",
       "state_key": "acme/stage/terraform.tfstate",
       "stack": "acme-stage-rdk-bootstrap",
-      "roles_template_sha256": "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6",
-      "roles_version": 9,
+      "roles_template_sha256": "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a",
+      "roles_version": 11,
       "plan_role": "acme-stage-rdk-plan",
       "apply_role": "acme-stage-rdk-apply",
       "role_path": "/rdk/acme/stage/",
       "role_boundary": "acme-stage-rdk-boundary",
-      "parameter_path": "/acme/stage/"
+      "parameter_path": "/acme/stage/",
+      "published_path": "/published/stage/",
+      "project_published_path": "/published/stage/acme/"
     }
   ],
   "all": [

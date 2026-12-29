@@ -175,8 +175,9 @@ func TestVariablesThatAreWrong(t *testing.T) {
 }
 
 // The module of a kind with variables by type must take them, as text, in an input with the
-// field's name, and one with lists by type in the objects of a map must take those as they
-// are, in the same place. Nothing else may be by type, as nothing else is looked at here.
+// field's name, and those of a list's objects as a map by their place. One with lists by type in
+// the objects of a map must take those as they are, in the same place. Nothing else may be by
+// type, as nothing else is looked at here.
 func TestKindsWithItemsByType(t *testing.T) {
 	if schema.DefaultType != policy.Default {
 		t.Errorf("a definition's key is %q and a policy's %q", schema.DefaultType, policy.Default)
@@ -230,9 +231,18 @@ func TestKindsWithItemsByType(t *testing.T) {
 			nested(k, i)
 		}
 	}
-	found := 0
+	found, lists := 0, 0
 	for _, k := range kind.All() {
 		for _, f := range k.Schema().Fields {
+			if f.Type == schema.ListType && f.Item.Type == schema.ObjectType && f.Item.Fields[0].ByType {
+				lists++ // the rest are too, or none is: a test of parse checks
+				entry := map[string]any{f.Item.Fields[0].Name: "${a reference}"}
+				inputs, err := k.(kind.Module).ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: map[string]any{"0": entry}})
+				if diff := cmp.Diff(map[string]any{"0": entry}, inputs[f.Name]); err != nil || diff != "" {
+					t.Errorf("%s: %s: %v %s", k.Name(), f.Name, err, diff)
+				}
+				continue
+			}
 			nested(k.Name(), f)
 			if !f.ByType {
 				continue
@@ -254,7 +264,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			}
 		}
 	}
-	if found == 0 {
-		t.Error("no kind has variables by type, so this tested nothing")
+	if found == 0 || lists == 0 {
+		t.Error("no kind has variables, or a list, by type, so this tested nothing")
 	}
 }

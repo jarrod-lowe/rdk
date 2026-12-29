@@ -56,6 +56,31 @@
         "api": "Read and change your own notes"
       },
       "source": "./modules/user-pool"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "login/cli-client-id": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/cli-client-id\"]}",
+          "value": "${module.people.client_ids[\"cli\"]}"
+        },
+        "login/issuer": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/issuer\"]}",
+          "value": "${module.people.issuer}"
+        },
+        "login/login-url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/login-url\"]}",
+          "value": "${module.people.login_url}"
+        },
+        "login/web-client-id": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/web-client-id\"]}",
+          "value": "${module.people.client_ids[\"web\"]}"
+        }
+      },
+      "source": "./modules/published-addresses"
     }
   }
 }

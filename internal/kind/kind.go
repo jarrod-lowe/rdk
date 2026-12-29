@@ -83,6 +83,46 @@ type Publisher interface {
 	Outputs(attrs map[string]any) []string // sorted
 }
 
+// AddressSource is an optional capability of a Publisher: its definitions can be the target of
+// an address that is published for other projects (DD-43). It is for an entry point that other
+// projects are meant to use, such as an API, and not for a bucket or a table: what those hold
+// is their own project's.
+type AddressSource interface {
+	Publisher
+	// Publishable is what the definition with these attributes has to publish, so a kind can
+	// have more values for a definition that lists more. Each output in it is one of Outputs.
+	// The empty answer means nothing.
+	Publishable(attrs map[string]any) offer.Publishable
+}
+
+// The module inputs that the spine fills for an AddressPublisher and an AddressReader, from the
+// naming policy's answers and what the resolver found.
+const (
+	// InputPublished is an AddressPublisher's: a map from offer.AddressInput to an object with
+	// the name of the parameter, the value for it, and the definition that publishes it.
+	InputPublished = "parameters"
+	// InputReadPath is an AddressReader's: the path of all that the other project publishes in
+	// this environment.
+	InputReadPath = "path"
+	// InputReadNames is an AddressReader's: a map from offer.AddressInput to the parameter's name.
+	InputReadNames = "names"
+)
+
+// AddressPublisher is an optional capability of a Resource: its definitions publish addresses
+// for other projects. The resolver checks each. The spine calls the module once for all the
+// definitions together, with InputPublished only, so that an address can move between them.
+type AddressPublisher interface {
+	Resource
+	Publications(attrs map[string]any) []offer.Publication // sorted by address
+}
+
+// AddressReader is an optional capability of a Resource: its definitions read the addresses that
+// another project publishes. The spine gives the module InputReadPath and InputReadNames.
+type AddressReader interface {
+	Resource
+	Wanted(attrs map[string]any) offer.Wanted
+}
+
 // Referrer is an optional capability of a Module: inputs that take another
 // definition's output. The resolver checks each and the spine writes the
 // Terraform.
@@ -203,17 +243,23 @@ type DocumentReader interface {
 	WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic)
 }
 
-// FunctionCaller is an optional capability of a DocumentReader: what its definitions create
-// calls functions of the project, which the file names.
+// FunctionCaller is an optional capability of a Module: what its definitions create calls
+// functions of the project, which each names in a field, or in a file (DocumentReader).
 //
 // This is the one place where a kind says so, and everything follows from it: the function's
 // definition has no input and output, rdk apply checks its timeout and its limits, and its
-// main uses the package that the kind's own Generate makes (schema.FunctionUse.Package).
+// main uses the package that GenerateCalls makes (schema.FunctionUse.Package).
 type FunctionCaller interface {
-	DocumentReader
-	// CallsFunctions lists the functions, and what each has to be like. attrs have been
-	// through WithDocument.
+	Module
+	// CallsFunctions lists the functions, and what each has to be like. It can be empty. attrs
+	// have been through WithDocument, if the kind has that.
 	CallsFunctions(attrs map[string]any) []schema.FunctionUse
+	// GenerateCalls emits the code for one function, once: callers are the attributes of every
+	// definition that calls it, sorted by name, which are all of this kind.
+	GenerateCalls(function string, callers []map[string]any, ctx emit.Context, out emit.Emitter) error
+	// CallGoRequires is the modules that this code imports directly. A project with no
+	// function that the kind calls is not asked for them.
+	CallGoRequires() []emit.GoRequire
 }
 
 // Offerer is an optional capability of a kind: other definitions may connect

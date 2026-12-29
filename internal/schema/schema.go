@@ -4,7 +4,10 @@
 // The kinds themselves live in internal/kind and its sub-packages.
 package schema
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // FieldType is the YAML type a field accepts.
 type FieldType string
@@ -52,21 +55,21 @@ const (
 	// bug: an absent object is made present with its defaults, so Required
 	// could never fire. A registry test rejects it.
 
-	// ListType is a sequence of values that all follow Field.Item's rules.
-	// Only scalar items (StringType, IdentifierType) are supported: a list of
-	// lists or of objects has no use yet and so no validation to get wrong.
-	// The parsed value is a []string. Diagnostics name an item as
-	// reviewers[1].
+	// ListType is a sequence of values that all follow Field.Item's rules: strings
+	// (StringType, IdentifierType), whole numbers (IntType) or objects (ObjectType,
+	// described by Item.Fields). A list of lists has no use yet and so no validation to get
+	// wrong. The parsed value is a []string, an []int or a []map[string]any. Diagnostics
+	// name an item as reviewers[1].
 	ListType FieldType = "list"
 
 	// MapType is a mapping from names to values that all follow Field.Item's
 	// rules: a value that is a string (StringType, IdentifierType), a whole number
-	// (IntType), true or false (BoolType), any of those (ScalarType), or an object
-	// (ObjectType, described by Item.Fields). The keys are free, so they are not fields;
+	// (IntType), true or false (BoolType), any of those (ScalarType), a list (ListType,
+	// described by Item.Item), or an object (ObjectType, described by Item.Fields). The keys are free, so they are not fields;
 	// each must follow the resource-name rule, or the field's own KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
-	// deployment file. The parsed value is a map[string]any holding strings, ints, bools or
-	// map[string]any. Diagnostics name an entry by its dotted path
+	// deployment file. The parsed value is a map[string]any holding strings, ints, bools,
+	// what a list parses to, or map[string]any. Diagnostics name an entry by its dotted path
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
 
@@ -186,9 +189,18 @@ type Field struct {
 
 	// Entry marks an IdentifierType field, named with PolicySuffix, whose value is the name of an entry in a policy
 	// (DD-36), and describes the settings that the entry gives. The policy has a block of
-	// such entries, named as EntryBlock says, and its `defaults` can name one of them. Each
+	// such entries, named as EntriesBlock says, and its `defaults` can name one of them. Each
 	// setting has an RdkDefault, for where no entry says anything.
 	Entry []Field
+
+	// EntriesIn is the name of that block, where it is not the one that EntryBlock says: a
+	// policy has retries, and a definition asks for one of them with retry_policy.
+	EntriesIn string
+
+	// Needs is the name of another field of the kind, without which this one does nothing.
+	// To give this one alone is an error, and it is then not among the settings of the
+	// definition.
+	Needs string
 
 	// When marks a setting of an Entry that counts only where another setting of the same
 	// entry has one value, such as read units only where the mode is provisioned. Such a
@@ -222,6 +234,11 @@ type Field struct {
 	// It also marks a ListType field of the objects in such a map (DD-42): one list, or a
 	// mapping with a list for each type. That reaches ModuleCall as a list, or a reference
 	// to one.
+	//
+	// It is also for a StringType setting of the objects in a kind's own ListType field, whose
+	// value is then one text, or a text for each type of environment. ModuleCall gets such a
+	// list as a map of the objects, by their place in the list ("0", "1"), so that each value has a
+	// path of its own among the settings.
 	ByType bool
 
 	// Unique, on a ListType field, rejects a value that appears twice.
@@ -311,9 +328,26 @@ const PolicySuffix = "_policy"
 // PolicyField is the field with which a definition asks for what a policy has under block.
 func PolicyField(block string) string { return block + PolicySuffix }
 
-// EntryBlock is the name that a policy has for what f asks for: retention for the field
-// retention_policy.
+// EntryBlock is what a policy calls one of what f asks for: retention for the field
+// retention_policy. A default for it, and the settings that it comes to, have that name.
 func (f Field) EntryBlock() string { return strings.TrimSuffix(f.Name, PolicySuffix) }
+
+// EntriesBlock is the name of the block of a policy that has the entries that f names.
+func (f Field) EntriesBlock() string {
+	if f.EntriesIn != "" {
+		return f.EntriesIn
+	}
+	return f.EntryBlock()
+}
+
+// ValueText is a parsed value in words, as an author would write it: a list is
+// [60, 300].
+func ValueText(v any) string {
+	if list, ok := v.([]int); ok {
+		return strings.ReplaceAll(fmt.Sprint(list), " ", ", ")
+	}
+	return fmt.Sprint(v)
+}
 
 // SettingName is the name of a setting that is inside others, such as
 // folders.mail.remove_after_days.

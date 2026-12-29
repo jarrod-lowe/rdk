@@ -37,7 +37,7 @@ ROLES=(
 # The names of their roles, the IAM path of the roles that Terraform creates, those
 # roles' permissions boundary, and the policy of what the plan and apply roles may
 # read, as the naming policy chose them.
-ROLE_NAMES='{"dev":{"plan":"demo-dev-rdk-plan","apply":"demo-dev-rdk-apply","path":"/rdk/demo/dev/","boundary":"demo-dev-rdk-boundary","read":"demo-dev-rdk-read","parameters":"/demo/dev/"},"stage":{"plan":"demo-stage-rdk-plan","apply":"demo-stage-rdk-apply","path":"/rdk/demo/stage/","boundary":"demo-stage-rdk-boundary","read":"demo-stage-rdk-read","parameters":"/demo/stage/"}}'
+ROLE_NAMES='{"dev":{"plan":"demo-dev-rdk-plan","apply":"demo-dev-rdk-apply","path":"/rdk/demo/dev/","boundary":"demo-dev-rdk-boundary","read":"demo-dev-rdk-read","parameters":"/demo/dev/","published":"/published/dev/","project_published":"/published/dev/demo/"},"stage":{"plan":"demo-stage-rdk-plan","apply":"demo-stage-rdk-apply","path":"/rdk/demo/stage/","boundary":"demo-stage-rdk-boundary","read":"demo-stage-rdk-read","parameters":"/demo/stage/","published":"/published/stage/","project_published":"/published/stage/demo/"}}'
 
 OIDC_HOST=token.actions.githubusercontent.com
 DEPLOYMENTS=$PWD/../../deployments
@@ -144,7 +144,7 @@ read -r -d '' VALIDATE <<'JQ' || true
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["ApplyRoleName", "BoundaryPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
+| ["ApplyRoleName", "BoundaryPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -167,6 +167,8 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($roles[$e].boundary) as $boundary
       | ($roles[$e].read) as $read
       | ($roles[$e].parameters) as $parameters
+      | ($roles[$e].published) as $published
+      | ($roles[$e].project_published) as $project_published
       | (select(($x | type) != "object") | "has no environment " + $e),
         (select($x.account_name != $a) | "has the environment " + $e + " in another account name"),
         (select($x.account != $num) | "has the environment " + $e + " with a number other than the account's"),
@@ -185,6 +187,8 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.BoundaryPolicyName != $boundary) | "has BoundaryPolicyName for the environment " + $e + " that is not " + $boundary),
         (select($x.stack_parameters.ReadPolicyName != $read) | "has ReadPolicyName for the environment " + $e + " that is not " + $read),
         (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
+        (select($x.stack_parameters.PublishedPath != $published) | "has PublishedPath for the environment " + $e + " that is not " + $published),
+        (select($x.stack_parameters.ProjectPublishedPath != $project_published) | "has ProjectPublishedPath for the environment " + $e + " that is not " + $project_published),
         (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
           | (select($x.plan_role_arn != ($arn + $plan)) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $plan),
             (select($x.apply_role_arn != ($arn + $apply)) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $apply))),
@@ -918,7 +922,7 @@ approve_permissions() {
   fi
   values=$(jq -ce --arg e "$2" --arg r "$1" --arg n "$ACCOUNT" --arg p "$PROJECT" --arg s "$3" --argjson roles "$ROLE_NAMES" -n '
     {prefix: ($p + "-" + $e), project: $p, environment: $e, account: $n, region: $r, stack: $s,
-     parameter_path: $roles[$e].parameters,
+     parameter_path: $roles[$e].parameters, published_path: $roles[$e].published,
      partition: ($r | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end)}') ||
     die "cannot fill in the permissions"
   terminal_width

@@ -1,0 +1,3 @@
+kind: dynamodb-table
+name: core-table
+description: Accounts and their mail

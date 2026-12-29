@@ -209,13 +209,17 @@ func boundsText(f schema.Field) string {
 // identifier of the user's). The AWS names come from the field so parse stays
 // kind-agnostic.
 func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
+	forms := "write { aws: <Name> } for an AWS type or { type: <ExportedName> } for your own"
+	if len(f.Choices) == 0 {
+		forms = "write { type: <ExportedName> }, for a type of your own"
+	}
 	bad := func(format string, args ...any) error {
 		return diag.New(diag.Diagnostic{
 			Code:    diag.CodeBadTypeRef,
 			File:    file,
 			Field:   f.Name,
 			Summary: fmt.Sprintf("field %q "+format, append([]any{f.Name}, args...)...),
-			Hint:    "write { aws: <Name> } for an AWS type or { type: <ExportedName> } for your own; example: " + f.Example,
+			Hint:    forms + "; example: " + f.Example,
 		})
 	}
 	m, ok := v.(map[string]any)
@@ -237,6 +241,9 @@ func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
 	s, isStr := m[key].(string)
 	if !isStr {
 		return schema.TypeRef{}, bad("%s must be a string, got %s", key, showValue(m[key]))
+	}
+	if key == "aws" && len(f.Choices) == 0 {
+		return schema.TypeRef{}, bad("takes only a type of your own, and not AWS's %q", s)
 	}
 	if key == "type" {
 		// go/token is the compiler's own definition, so a name accepted here
