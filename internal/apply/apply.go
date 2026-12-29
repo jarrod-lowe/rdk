@@ -169,6 +169,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err := connect.Error(wrong); err != nil {
 		return Result{}, err
 	}
+	defs, tds := giveTypes(defs)
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
 	// checked below with every other error, so one run shows them all.
@@ -204,6 +205,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, moves...)
 	given, sds := settings.Resolve(defs)
 	all = append(all, sds...)
+	all = append(all, tds...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {

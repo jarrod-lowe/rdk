@@ -1,5 +1,3 @@
 kind: lambda
 name: labels
 description: Answers the calls about labels
-input: { aws: APIGatewayV2HTTPRequest }
-output: { aws: APIGatewayV2HTTPResponse }

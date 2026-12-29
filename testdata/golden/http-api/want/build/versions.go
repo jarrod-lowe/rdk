@@ -7,10 +7,12 @@ package main
 // than let `go mod tidy` pick the latest.
 var pinned = []pin{
 	{"github.com/aws/aws-lambda-go", "v1.55.1"},
+	{"github.com/santhosh-tekuri/jsonschema/v6", "v6.0.3"},
 	{"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda", "v0.73.0"},
 	{"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-lambda-go/otellambda/xrayconfig", "v0.73.0"},
 	{"go.opentelemetry.io/contrib/propagators/aws", "v1.48.0"},
 	{"go.opentelemetry.io/otel", "v1.48.0"},
 	{"go.opentelemetry.io/otel/trace", "v1.48.0"},
 	{"golang.org/x/net", "v0.64.0"},
+	{"golang.org/x/text", "v0.44.0"},
 }

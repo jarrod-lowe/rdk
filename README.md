@@ -559,10 +559,14 @@ paths:
       operationId: getThread
       summary: One thread
       parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
-      responses: { "200": { description: The thread } }
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "404": { description: There is no such thread }
   /v1/{path+}:
     x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: old }
 components:
+  schemas:
+    Thread: { type: object, required: [subject], properties: { subject: { type: string }, unread: { type: boolean } } }
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
 ```
@@ -571,11 +575,44 @@ components:
   A more exact call wins. AWS answers 404 to what is in no call.
 - **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call.
   `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
-- **A function belongs to one API,** and answers in 30 seconds or less. For now it has
-  `input: { aws: APIGatewayV2HTTPRequest }` and `output: { aws: APIGatewayV2HTTPResponse }`. AWS does not compare a request
-  with your document, so the function has to check what it is sent.
+- **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
+  document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line. The pipeline also looks for poor style, with
   [vacuum](https://github.com/daveshanley/vacuum).
+
+### Write the calls
+
+Every call has a method, in a file of its own in `handlers/<function>/`. rdk makes that file once, and until you write the method the
+caller gets a 501. This is `get_thread_call.go` in `handlers/mail/`:
+
+```go
+package mail
+
+import (
+	"context"
+
+	api "github.com/acme/notes/rdk-managed/api/mail"
+)
+
+func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (api.GetThreadReply, error) {
+	if request.Id != "a1" {
+		return api.GetThread404{}, nil
+	}
+	return api.GetThread200{Body: api.Thread{Subject: "Hello"}}, nil
+}
+```
+
+- **The request has been checked** against the document before the method gets it. One that does not fit gets a 400 that names each wrong
+  field, and never shows its value. `request.Caller.Role` is the role that signed it.
+- **Each answer in the document has a type.** One that does not fit its schema is logged, and still sent.
+- **An error that you return is logged,** and the caller gets a 500 that says nothing about it. So does a panic.
+- **`problem.go` has the format of those answers,** which is yours to change. `handler.go` has `New`, for what all calls share.
+- **A call that takes any path,** such as `/v1/{path+}`, gets AWS's request as it came. rdk checks only the caller.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** each method has one more argument, as `Handle` does there. The values
+  can only come from `caller.role`.
+
+`rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
+says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
 
 ### Who may make which calls
 

@@ -129,6 +129,9 @@ func (Kind) CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.Fie
 // one kind of caller.
 func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldError {
 	input, _ := attrs["input"].(schema.TypeRef)
+	if input == (schema.TypeRef{}) {
+		return nil // rdk apply reports it
+	}
 	var out []schema.FieldError
 	var first offer.LimitSource // of an HTTP caller
 	for _, l := range limits {
@@ -140,7 +143,7 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 				}
 				hint := "use an input type of your own, whose fields the function's caller vouches for"
 				if input.AWS == httpRequest {
-					hint = "whoever sends a request chooses what is in it: use token.<claim> or caller.role"
+					hint = "whoever sends a request chooses what is in it: use caller.role, or token.<claim> if a token is checked before the function gets the request"
 				}
 				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
 					Summary: fmt.Sprintf("%q cannot be %q, as the function's input is AWS's %s", field, v.From(), input.AWS), Hint: hint})
@@ -222,7 +225,7 @@ type limitedData struct {
 
 // generateLimits emits what is there only for a function with limits, instead of the usual
 // main and handler. events is the import for AWS's types, or "" if the function has none.
-func generateLimits(d codeData, input, output schema.TypeRef, events string, limits []offer.Limit, out emit.Emitter) error {
+func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx emit.Context, out emit.Emitter) error {
 	for _, dir := range []string{limitsDir, launchDir} {
 		if err := emitSource(out, limitsFS, dir, dir, ""); err != nil {
 			return err
@@ -237,7 +240,7 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, lim
 	}
 
 	data := limitedData{codeData: d, HTTP: output.AWS == httpResponse}
-	for _, l := range limits {
+	for _, l := range ctx.Limits {
 		data.Limits = append(data.Limits, limitData{l, goName(l.Name)})
 	}
 	dir := path.Join("lambda", d.Name)
@@ -247,16 +250,28 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, lim
 	if input.AWS != "" {
 		inputImport = events
 	}
-	for _, f := range []struct {
+	type file struct {
 		emit       func(string, []byte) error
 		path, tmpl string
 		imports    []string
-	}{
-		{out.Managed, path.Join(dir, "main.go"), "limited_main.go.tmpl", []string{managed(runtimeDir), managed(limitsDir), own, handler, events}},
+	}
+	files := []file{
 		{out.Managed, path.Join(dir, "main_test.go"), "limited_main_test.go.tmpl", []string{own, inputImport}},
 		{out.Managed, path.Join(dir, limitsPackage, "limits.go"), "limits.go.tmpl", []string{managed(limitsDir)}},
-		{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", []string{own, events}},
-	} {
+	}
+	mainImports := []string{managed(runtimeDir), managed(limitsDir), own, handler, events}
+	if ctx.Caller != nil {
+		called := data
+		called.Imports = sorted(append(mainImports, callerImport(ctx)))
+		if err := generateCalled(called, out); err != nil {
+			return err
+		}
+	} else {
+		files = append(files,
+			file{out.Managed, path.Join(dir, "main.go"), "limited_main.go.tmpl", mainImports},
+			file{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", []string{own, events}})
+	}
+	for _, f := range files {
 		data.Imports = sorted(slices.DeleteFunc(f.imports, func(i string) bool { return i == "" }))
 		if err := emitGo(f.emit, f.path, f.tmpl, data); err != nil {
 			return err

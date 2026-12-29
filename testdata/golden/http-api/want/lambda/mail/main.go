@@ -6,17 +6,21 @@ import (
 	"context"
 
 	userhandler "example.com/golden/handlers/mail"
+	caller "example.com/golden/rdk-managed/api/mail"
 	"example.com/golden/rdk-managed/lambdaruntime"
 	"github.com/aws/aws-lambda-go/events"
 )
 
-// handler names the types from the definition, so this file never has to
-// discover them from user code.
+// handler is what AWS sends to the function, and what it gets back.
 type handler = lambdaruntime.Handler[
 	events.APIGatewayV2HTTPRequest, events.APIGatewayV2HTTPResponse]
 
 func main() {
 	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
-		return userhandler.New(ctx)
+		calls, err := userhandler.New(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return caller.New(calls)
 	})
 }

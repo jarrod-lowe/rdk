@@ -28,8 +28,8 @@ func TestSchemaFields(t *testing.T) {
 	cases := map[string]want{
 		"name":               {schema.IdentifierType, true, nil, nil},
 		"description":        {schema.StringType, true, nil, nil},
-		"input":              {schema.TypeRefType, true, nil, nil},
-		"output":             {schema.TypeRefType, true, nil, nil},
+		"input":              {schema.TypeRefType, false, nil, nil},
+		"output":             {schema.TypeRefType, false, nil, nil},
 		"size_policy":        {schema.IdentifierType, false, nil, nil},
 		"memory_mb":          {schema.IntType, false, ip(128), ip(10240)},
 		"timeout_seconds":    {schema.IntType, false, ip(1), ip(900)},

@@ -24,7 +24,17 @@ paths:
 )
 
 func behindAnAPI(name string) string {
-	return "kind: lambda\nname: " + name + "\ndescription: d\ninput: { aws: APIGatewayV2HTTPRequest }\noutput: { aws: APIGatewayV2HTTPResponse }\n"
+	return "kind: lambda\nname: " + name + "\ndescription: d\n"
+}
+
+func limitedMail(from string) string {
+	return behindAnAPI("mail") + `connections: { photos: [{}] }
+limits:
+  own:
+    description: The caller's own
+    values: { user: { from: ` + from + ` } }
+    allow: { photos: [{ folder: "users/${user}" }] }
+`
 }
 
 func apiFiles(more map[string]string) map[string]string {
@@ -65,8 +75,12 @@ func TestMistakesInAnAPI(t *testing.T) {
 		"no function":      {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "function: mail", "function: mial", 1)}, diag.CodeAPIFunctionUnknown, "api/openapi.yaml", 8, "", `"mail"`},
 		"another kind":     {map[string]string{"rdk/mail.yaml": "kind: s3-bucket\nname: mail\ndescription: d\n"}, diag.CodeAPIFunctionUnknown, "api/openapi.yaml", 8, "", "kind: lambda"},
 		"two APIs":         {map[string]string{"rdk/zoo.yaml": strings.Replace(apiYAML, "core", "zoo", 1)}, diag.CodeAPIFunctionShared, "api/openapi.yaml", 8, "", "a function each"},
-		"another input":    {map[string]string{"rdk/mail.yaml": strings.Replace(behindAnAPI("mail"), "input: { aws: APIGatewayV2HTTPRequest }", "input: { aws: SQSEvent }", 1)}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "input", "APIGatewayV2HTTPRequest"},
-		"another output":   {map[string]string{"rdk/mail.yaml": strings.Replace(behindAnAPI("mail"), "output: { aws: APIGatewayV2HTTPResponse }", "output: { type: Out }", 1)}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "output", "APIGatewayV2HTTPResponse"},
+		"its own input":    {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "input: { type: In }\n"}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "input", "remove input"},
+		"AWS's output":     {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "output: { aws: APIGatewayV2HTTPResponse }\n"}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "output", "remove output"},
+		"not in the API":   {map[string]string{"rdk/other.yaml": behindAnAPI("other") + "output: { type: Out }\n"}, diag.CodeMissingField, "other.yaml", 0, "input", "x-rdk-function: other"},
+		"no Go type":       {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "listThreads,", "listThreads, parameters: [{ name: a-b, in: query, schema: { type: string } }, { name: a_b, in: query, schema: { type: string } }],", 1)}, diag.CodeAPIName, "api/openapi.yaml", 8, "", "change one"},
+		"a token's limit":  {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
+		"an input's limit": {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("input.id")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
 		"too long":         {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "timeout_seconds: 31\n"}, diag.CodeAPIFunctionTimeout, "mail.yaml", 0, "timeout_seconds", "30 or less"},
 		"an unknown call":  {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - calls: [listThread]\n"}, diag.CodeConnectionCallUnknown, "reader.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
 		"no calls":         {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - calls: []\n"}, "", "reader.yaml", 0, "connections.core[0].calls", ""},

@@ -142,7 +142,25 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleName:        diag.CodeAPIName,
 }
 
-// WithDocument reads the OpenAPI document.
+// diagnostics is what is wrong with a document, with the documented codes.
+func diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
+	var out []diag.Diagnostic
+	for _, p := range problems {
+		code, ok := codes[p.Rule]
+		if !ok {
+			code = diag.CodeInternal
+		}
+		summary := p.Summary
+		if p.Field != "" {
+			summary = p.Field + ": " + summary
+		}
+		out = append(out, diag.Diagnostic{Code: code, File: file, At: p.Line, Field: p.Field, Summary: summary, Hint: p.Hint})
+	}
+	return out
+}
+
+// WithDocument reads the OpenAPI document. It also refuses one that no Go types can be made
+// of, so that Generate only fails on a mistake of rdk's.
 func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic) {
 	file, _ := k.DocumentPath(attrs)
 	doc, err := openapi.Parse(raw, file)
@@ -151,19 +169,12 @@ func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []
 		if !errors.As(err, &problems) || len(problems) == 0 {
 			return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "reading the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
 		}
-		var out []diag.Diagnostic
-		for _, p := range problems {
-			code, ok := codes[p.Rule]
-			if !ok {
-				code = diag.CodeInternal
-			}
-			summary := p.Summary
-			if p.Field != "" {
-				summary = p.Field + ": " + summary
-			}
-			out = append(out, diag.Diagnostic{Code: code, File: file, At: p.Line, Field: p.Field, Summary: summary, Hint: p.Hint})
-		}
-		return nil, out
+		return nil, diagnostics(file, problems)
+	}
+	if problems, err := checkTypes(doc); err != nil {
+		return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "making Go types of the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
+	} else if len(problems) > 0 {
+		return nil, diagnostics(file, problems)
 	}
 	out := make(map[string]any, len(attrs)+1)
 	for name, v := range attrs {
@@ -194,7 +205,8 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 	for _, name := range doc.Functions() {
 		i := slices.IndexFunc(doc.Calls, func(c openapi.Call) bool { return c.Function == name })
 		out = append(out, schema.FunctionUse{Function: name, File: file, Line: doc.Calls[i].At.Line, Field: doc.Calls[i].At.Field,
-			Input: "APIGatewayV2HTTPRequest", Output: "APIGatewayV2HTTPResponse", MaxTimeoutSeconds: maxTimeoutSeconds})
+			Input: "APIGatewayV2HTTPRequest", Output: "APIGatewayV2HTTPResponse", Package: packageOf(name),
+			LimitsFrom: limitsFrom, MaxTimeoutSeconds: maxTimeoutSeconds})
 	}
 	return out
 }

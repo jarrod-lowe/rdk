@@ -195,6 +195,10 @@ type DocumentReader interface {
 
 // FunctionCaller is an optional capability of a DocumentReader: what its definitions create
 // calls functions of the project, which the file names.
+//
+// This is the one place where a kind says so, and everything follows from it: the function's
+// definition has no input and output, rdk apply checks its timeout and its limits, and its
+// main uses the package that the kind's own Generate makes (schema.FunctionUse.Package).
 type FunctionCaller interface {
 	DocumentReader
 	// CallsFunctions lists the functions, and what each has to be like. attrs have been
