@@ -78,7 +78,14 @@ fi
 case "$1" in
 init)
   if [ -e "$chdir/backend_override.tf.json" ]; then echo "(init saw the backend override)" >> "$CALLS"; fi ;;
-show) cat "$FAKE_PLAN_JSON" ;;
+plan)
+  for a in "$@"; do
+    case "$a" in -out=*) echo "a saved plan" > "${a#-out=}" ;; esac
+  done ;;
+show) if [ -n "${FAKE_PLAN_JSON:-}" ]; then cat "$FAKE_PLAN_JSON"; else echo '{"format_version": "1.2"}'; fi ;;
+apply) # only a plan that was saved
+  for a in "$@"; do :; done
+  [ "$(cat "$a")" = "a saved plan" ] || exit 9 ;;
 esac
 `
 
@@ -361,7 +368,7 @@ const tfErrors = `╷
 func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ script, step, status string }{
-		{"apply.sh", "init", "1"}, {"apply.sh", "workspace", "1"}, {"apply.sh", "apply", "3"}, {"plan.sh", "init", "1"}, {"plan.sh", "plan", "2"},
+		{"apply.sh", "init", "1"}, {"apply.sh", "workspace", "1"}, {"apply.sh", "plan", "2"}, {"apply.sh", "apply", "3"}, {"plan.sh", "init", "1"}, {"plan.sh", "plan", "2"},
 	} {
 		t.Run(c.script+" "+c.step, func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -774,7 +781,10 @@ func TestApplyScript(t *testing.T) {
 	want := []string{
 		"terraform init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
-		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",
+		"terraform plan -input=false -no-color -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json -out=" + s.tmp + "/rdk-apply-stage.tfplan",
+		"terraform show -json " + s.tmp + "/rdk-apply-stage.tfplan",
+		// The plan holds the variables, and Terraform refuses to be given them again.
+		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m " + s.tmp + "/rdk-apply-stage.tfplan",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))

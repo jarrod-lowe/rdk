@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # plan.sh <environment>: plans one environment and writes a summary of the
 # changes (never the plan itself, which can hold sensitive values) to
-# $RUNNER_TEMP/rdk-plan-<environment>.md.
+# $RUNNER_TEMP/rdk-plan-<environment>.md. After that, it fails if a deployment would
+# refuse the plan (check-deletions.sh).
 #
 # When the environment has no state yet (its first plan), the plan runs against
 # an empty local state, in this job's working copy only, and shows what the
@@ -26,6 +27,10 @@ tf="$repo_root/rdk-managed/terraform"
 # JSON, in a variables file passed after the environment's.
 deployment_vars="$tmp/rdk-deployment-$name.tfvars.json"
 write_deployment_vars "$name" "$deployment_vars"
+# Both hold the whole plan, which can have sensitive values.
+plan="$tmp/rdk-plan-$name.tfplan"
+plan_json="$tmp/rdk-plan-$name.json"
+trap 'rm -f -- "$plan" "$plan_json"' EXIT
 
 # The plan role may list the state bucket only under the project's own prefixes,
 # so a HeadObject on a missing key would likely answer 403. The listing gives an
@@ -69,7 +74,7 @@ run_terraform -chdir="$tf" workspace select -or-create "$name"
 # plan), and a pull request's plan must not wait on, or hold up, an apply on
 # main, which runs in another concurrency group.
 run_terraform -chdir="$tf" plan -input=false -no-color -lock=false \
-  "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars" "-out=$tmp/rdk-plan-$name.tfplan"
-terraform -chdir="$tf" show -json "$tmp/rdk-plan-$name.tfplan" >"$tmp/rdk-plan-$name.json"
-"$here/plan-summary.sh" "$name" "$first_plan" "$tmp/rdk-plan-$name.json" >"$tmp/rdk-plan-$name.md"
-rm -f "$tmp/rdk-plan-$name.json" "$tmp/rdk-plan-$name.tfplan"
+  "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars" "-out=$plan"
+terraform -chdir="$tf" show -json "$plan" >"$plan_json"
+"$here/plan-summary.sh" "$name" "$first_plan" "$plan_json" >"$tmp/rdk-plan-$name.md"
+"$here/check-deletions.sh" "$name" "$plan_json"
