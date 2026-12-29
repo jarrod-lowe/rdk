@@ -171,6 +171,16 @@ type RoleCreator interface {
 	CreatesRoles()
 }
 
+// InputProject is the module input that receives the project's name.
+const InputProject = "project"
+
+// ProjectUser is an optional capability of a Resource: its module has the project's name in
+// what it makes, beside the names that the naming policy gives. The spine fills InputProject.
+type ProjectUser interface {
+	Resource
+	UsesProject()
+}
+
 // UntaggedCreator is an optional capability of a Resource: its module creates something
 // that must have no tags. The provider puts the project's tags on everything, so the module
 // also gets one that does not, as aws.untagged. AWS judges a change to an untagged thing by

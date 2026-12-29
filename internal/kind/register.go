@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 )
 
 // registry holds every kind keyed by name; regErr captures a duplicate-name
@@ -25,6 +26,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	s3bucket.New(),
 	dynamodbtable.New(),
 	rawterraform.New(),
+	userpool.New(),
 )...)
 
 // withPolicies adds the kinds of policy that the others accept. Each is about the kind

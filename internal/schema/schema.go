@@ -218,6 +218,10 @@ type Field struct {
 	// ByType. It is only for items of ScalarType, and they reach ModuleCall as text: one
 	// that differs between environments as a reference to the variables files. ModuleCall
 	// must have an input with the field's name. A test over the registry checks.
+	//
+	// It also marks a ListType field of the objects in such a map (DD-42): one list, or a
+	// mapping with a list for each type. That reaches ModuleCall as a list, or a reference
+	// to one.
 	ByType bool
 
 	// Unique, on a ListType field, rejects a value that appears twice.

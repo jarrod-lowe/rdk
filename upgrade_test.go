@@ -42,6 +42,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"table":     "the kinds `dynamodb-table` and `policy/dynamodb-table` are new",
 	"http-api":  "the kinds `http-api` and `policy/http-api` are new",
+	"user-pool": "the kinds `user-pool` and `policy/user-pool` are new",
 	"variables": "a function's `variables` are new",
 }
 
