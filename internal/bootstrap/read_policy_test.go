@@ -133,8 +133,11 @@ func readCalls() []policyCase {
 		policyCase{"a thing by Cloud Control, which reads it as this role", true, "cloudformation:DescribeType cloudformation:GetResource cloudformation:GetResourceRequestStatus", "*", nil},
 		policyCase{"what others asked of Cloud Control", false, "cloudformation:ListResourceRequests cloudformation:ListResources cloudformation:BatchDescribeTypeConfigurations", "*", nil},
 		policyCase{"what gives a queue to its function", true, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, ownTags},
-		policyCase{"one of those that is gone", true, "lambda:GetEventSourceMapping", feedARN, nil},
+		policyCase{"one of those that has no tags", true, "lambda:GetEventSourceMapping", feedARN, nil},
+		// AWS checks a read of one that is gone on "*", and not on its ARN (measured, DD-44).
+		policyCase{"one of those that is gone", true, "lambda:GetEventSourceMapping", noARN, nil},
 		policyCase{"another project's", false, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, otherTags},
+		policyCase{"another environment's", false, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 		policyCase{"its API", true, "apigateway:GET", apiARN, ownTags},
 		policyCase{"what is in its API", true, "apigateway:GET", apiARN + "/stages/$default", ownTags},
 		policyCase{"an API that is gone", true, "apigateway:GET", apiARN, nil},

@@ -144,6 +144,8 @@ Every environment needs a new bootstrap (`RolesVersion` 11).
 `internal/bootstrap/static/roles.yaml`:
 
 - **`ReadOwnSettings`** has `sqs:Get*` and `sqs:List*`, and covers triggers for Lambda's reads.
+- **`ReadGoneMappings`** has `lambda:GetEventSourceMapping` on `*`. Terraform looks for a trigger that it has just deleted, and AWS checks
+  that on `*`, as there is no trigger to name. One with another project's or environment's tags is still refused.
 - **`ChangeOwn`** has `sqs:CreateQueue`, `sqs:SetQueueAttributes`, `sqs:TagQueue` and `sqs:UntagQueue`, and covers triggers for Lambda's changes.
 - **`DeleteOwnQueues`** has `sqs:DeleteQueue`, and also wants the tag `rdk:deletable`.
 - **`OwnMappingsOnly`** denies making or changing a trigger for a function outside the environment.
@@ -154,7 +156,7 @@ AWS limits how long the policies may be. At the longest names that rdk allows:
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
 | The apply role's inline policies | 9,626 | 8,806 | 10,240 |
-| What both deploy roles may read | 4,900 | 4,721 | 6,144 |
+| What both deploy roles may read | 5,136 | 4,721 | 6,144 |
 | The boundary of functions | 2,803 | 2,417 | 6,144 |
 
 **The first gap:** the apply role has to be able to set a queue's policy, and AWS can't limit what that policy says. So merged Terraform could open a queue to someone else, and reviewing the pull request is what guards against it.

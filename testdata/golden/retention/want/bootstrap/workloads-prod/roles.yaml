@@ -115,6 +115,14 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadGoneMappings
+            Effect: Allow
+            Action: lambda:GetEventSourceMapping
+            Resource: "*"
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: ReadToDeploy
             Effect: Allow
             Action:
@@ -736,4 +744,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "a209a0cccf8436849d903d75dd493e2d720d133c45e5402e33883370e57c39da"
+    Value: "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a"

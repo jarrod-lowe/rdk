@@ -276,6 +276,8 @@ const (
 	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
 	// feedARN is an event source mapping, whose ARN has only an id.
 	feedARN = "arn:aws:lambda:us-east-1:111111111111:event-source-mapping:x"
+	// noARN is where AWS checks a call on nothing in particular, which only "*" matches.
+	noARN = "nothing in particular"
 	// publishedARN is what projects publish for each other in every environment (DD-43).
 	publishedARN = "arn:aws:ssm:us-east-1:111111111111:parameter/published/"
 
@@ -314,6 +316,7 @@ type policyCase struct {
 
 // requests is the case's calls. "*" stands for a resource of the action's own
 // service, in own names.
+// Where on is "*", a call gets something of the project's, but noARN is IAM's own "*".
 func (c policyCase) requests() []request {
 	resourceFor := map[string]string{"lambda": fnARN + "acme-dev-api", "logs": logARN + "/acme/dev/api", "s3": bucketARN + "acme-dev-photos", "dynamodb": tableARN + "acme-dev-main", "iam": ownRole + "acme-dev-api"}
 	var out []request
@@ -324,6 +327,8 @@ func (c policyCase) requests() []request {
 			if r.resource = resourceFor[service]; r.resource == "" {
 				r.resource = "arn:aws:" + service + ":us-east-1:111111111111:thing/acme-dev-x"
 			}
+		} else if c.on == noARN {
+			r.resource = "*"
 		}
 		out = append(out, r)
 	}
@@ -1090,7 +1095,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 11, "a209a0cccf8436849d903d75dd493e2d720d133c45e5402e33883370e57c39da"
+	const version, hash = 11, "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

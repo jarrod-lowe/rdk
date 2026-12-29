@@ -115,6 +115,14 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadGoneMappings
+            Effect: Allow
+            Action: lambda:GetEventSourceMapping
+            Resource: "*"
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: ReadToDeploy
             Effect: Allow
             Action:
@@ -846,13 +854,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "ae2b478dbb322891f78ee79fd30f184faba1dfcb3a008d936f1b04fe9112c850"
+    Value: "7c331a834c551d3aa3beb454c52bb257ad3c4a5878c33897d90ee4f2d8f586f1"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "a209a0cccf8436849d903d75dd493e2d720d133c45e5402e33883370e57c39da"
+    Value: "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

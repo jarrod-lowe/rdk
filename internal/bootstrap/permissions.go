@@ -96,7 +96,7 @@ func BoundarySize(access perm.Access) (int, error) {
 
 // ReadOwn is the length of the statements that every repository's read policy has, as
 // IAM counts it, in the environment with the longest names. A test counts them.
-const ReadOwn = 4900
+const ReadOwn = 5136
 
 // ReadSize is the length of the read policy with what the permissions add to it.
 func ReadSize(policy perm.Policy) (int, error) {

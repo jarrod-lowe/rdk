@@ -150,6 +150,17 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Terraform reads an event source mapping again once it has deleted it. AWS checks a
+          # read of one that is gone on "*", and not on its ARN (measured), so without this
+          # every later plan is refused. One that has another's tags is refused still.
+          - Sid: ReadGoneMappings
+            Effect: Allow
+            Action: lambda:GetEventSourceMapping
+            Resource: "*"
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # None can be held to a name. The last shows the names and descriptions of all
           # parameters, and no value.
           - Sid: ReadToDeploy

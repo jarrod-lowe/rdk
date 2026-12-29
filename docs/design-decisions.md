@@ -2527,7 +2527,10 @@ that keeps failing is set aside alone. The design is `docs/superpowers/specs/202
 - **`RolesVersion` is 11.** The apply role may make, change and tag the project's queues, and the triggers of its own functions only. It may not send,
   receive, move or purge messages. The boundary lets functions use the environment's own queues only. The apply role's inline policies are now at 9,626 of
   AWS's 10,240 characters at the longest names, so the next kind has little room there. A
-  repository's own `access` has 3,341 characters left in the boundary, where it had 3,727.
+  repository's own `access` has 3,341 characters left in the boundary, where it had 3,727. What both roles may read is at 5,136 of 6,144.
+- **Both roles may look for a trigger that is gone** (`ReadGoneMappings`). Terraform does that after it deletes one, and AWS checks it on `*`. Without
+  this, no queue with a function could be deleted, and every later plan failed. The live test showed it. One that has another project's or
+  environment's tags is refused.
 
 **Not chosen.** Retry numbers in the queue's own definition. SQS's single wait for all tries. A queue that takes `input` from the function's definition,
 as two queues of one function have different messages. A check that stops the plan, as for user pools: it is in the backlog.
