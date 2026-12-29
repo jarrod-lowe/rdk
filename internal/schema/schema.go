@@ -258,6 +258,12 @@ type FieldError struct {
 	Hint    string
 }
 
+// Fact is one thing that the README says of a definition: see kind.Catalogued.
+type Fact struct {
+	Name, Value string
+	Code        bool // the value is written as code
+}
+
 // Settings is what the settings of one definition come to in one environment, once
 // policies have had their say, for the rules that a kind has for them together.
 type Settings struct {

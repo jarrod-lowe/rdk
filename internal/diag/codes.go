@@ -98,6 +98,7 @@ const (
 	CodeEnvironmentTooLarge         = "environment-too-large"
 	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
 	CodeFieldBadFormat              = "field-bad-format"
+	CodeModelSourceUnclear          = "model-source-unclear"
 	CodeNumberNotString             = "number-not-string"
 	CodeNoEnvironments              = "no-environments"
 	CodeNameNotPossible             = "name-not-possible"
@@ -209,7 +210,7 @@ var all = []string{
 	CodeLimitExceedsConnection, CodeLimitValueUnused, CodeLimitValueUndefined, CodeLimitCallersMixed, CodeLimitInputMismatch,
 	CodeLimitValueUnsafe, CodeLimitPolicyTooLarge, CodeLimitPolicyUnchecked, CodeLimitNameClash, CodeLimitVariableRemoved,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
-	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
+	CodeFieldBadFormat, CodeModelSourceUnclear, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
 	CodeFieldNotObject, CodeFieldNotList,
 	CodeStatePrefixTooLong, CodeStatePrefixReserved, CodeReservedName, CodeProductionUnreviewed,

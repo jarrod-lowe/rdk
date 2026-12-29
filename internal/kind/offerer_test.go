@@ -94,6 +94,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 	}
 	for name, want := range map[string]struct{ offerer, consumer bool }{
 		"config":    {false, false},
+		"ai-model":  {true, false},
 		"s3-bucket": {true, false},
 		"lambda":    {true, true},
 		"terraform": {false, true},
@@ -212,6 +213,9 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 					}
 					if kv, ok := e.Pair(); ok {
 						vals = append(vals, kv.Value)
+					}
+					if d, ok := e.Document(); ok {
+						vals = append(vals, offer.RefTo(d.Output, ""))
 					}
 					if p, ok := e.Permission(); ok {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
