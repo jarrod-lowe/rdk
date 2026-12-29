@@ -550,7 +550,16 @@ The data is made up, and belongs to a second project.
 - *Two faults, both corrected above.* A role that was deleted by hand stopped every plan and apply with "access denied" on `iam:GetRole`; with
   the ARN without the path allowed as well, IAM answered `NoSuchEntity`. And a `SecureString` in a custom module left the project stuck, until
   the parameter was deleted by hand; the advice did not say so.
+- *Through GitHub.* With the roles of 0.3 a plan could do 34 of 38 reads in both environments, so the test can fail. With the new
+  roles all 38 were refused: to the plan role from a branch that was not merged, and to the apply role before and after an apply.
+- *The upgrade from 0.3.* The plan warned, the apply stopped before Terraform, and after the bootstrap it deployed with no
+  changes. With new roles and the old files, an apply worked with a warning, and a plan was refused the state, as the release note says.
+- *Custom Terraform through GitHub,* in both environments: a queue, a mapping and a parameter in an opened path were made and removed. The
+  parameter's history, a read by path, and a parameter beside the path were refused.
+- *The two corrections* worked through GitHub, in one environment: the role was made again, and the advice about the
+  `SecureString` was shown, and was true.
 - *Not tested:* Kinesis, and a decryption by a role through DynamoDB, of which only the grant was seen.
+- *It cost* about US$0.65 in AWS, an estimate, most of it AWS Config's 166 recorded changes, and about 179 minutes of GitHub Actions.
 
 The check in the account that holds stored email is jmail's own, in its step 1.1.
 
