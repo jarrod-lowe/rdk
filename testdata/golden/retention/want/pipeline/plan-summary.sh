@@ -35,7 +35,9 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
   # that is gone, or now of another kind. So unless the module is a custom one now, one
   # with nothing else is taken for one of these. A log group alone is not, if it is gone.
   def rdks: [
-    "aws_cloudwatch_log_group.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
+    "aws_cloudcontrolapi_resource.client_sessions", "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions",
+    "aws_cloudwatch_log_group.this", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
+    "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
@@ -47,11 +49,16 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     "aws_lambda_layer_version", "aws_cloudwatch_metric_alarm", "aws_s3_bucket_versioning",
     "aws_s3_bucket_lifecycle_configuration", "aws_apigatewayv2_integration",
     "aws_apigatewayv2_route", "aws_apigatewayv2_stage", "aws_security_group", "aws_vpc", "aws_subnet",
-    "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint");
+    "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint",
+    "aws_cognito_managed_login_branding", "aws_cognito_resource_server", "aws_cognito_user_pool_client");
+  # A user pool, made by the Cloud Control API or not, and whether AWS refuses to delete it.
+  def is_pool: .type == "aws_cognito_user_pool"
+    or (.type == "aws_cloudcontrolapi_resource" and (.change.before // .change.after // {}).type_name == "AWS::Cognito::UserPool");
+  def protection: objects | .deletion_protection // (.desired_state | fromjson? | objects | .DeletionProtection);
   # The resources that a custom module makes, and that are deleted or replaced.
   def own_deleted:
     [.resource_changes[]? | select(.change.actions | index("delete"))
-      | (.address | capture("^module\\.(?<module>[^.\\[]+)\\.(?<rest>.*)$"; "p")) + {type: (.type // ""), address}]
+      | (.address | capture("^module\\.(?<module>[^.\\[]+)\\.(?<rest>.*)$"; "p")) + {type: (.type // ""), address, pool: is_pool}]
     | group_by(.module)
     | map(select(.[0].module as $m
         | (map(.rest | sub("\\[.*$"; ""; "p")) | unique) as $made
@@ -139,6 +146,15 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     [tables | select(.change.actions == ["update"])
       | select(.change.before.deletion_protection_enabled == true and .change.after.deletion_protection_enabled != true)
       | "`\(.address | shown_address)`"];
+  # The same for user pools, whoever made them, and the addresses that people log in at.
+  def pools: .resource_changes[]? | select(is_pool);
+  def pools_deleted: [pools | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
+  def pools_unprotected:
+    [pools | select(.change.actions == ["update"])
+      | select([.change.before | protection] == ["ACTIVE"] and [.change.after | protection] != ["ACTIVE"])
+      | "`\(.address | shown_address)`"];
+  def logins_deleted: [.resource_changes[]? | select(.type == "aws_cognito_user_pool_domain" and (.change.actions | index("delete")))
+    | "`\(.address | shown_address)`"];
   def listed: (.[:20] | join(", ")) + (if length > 20 then " and \(length - 20) more" else "" end);
   own_deleted as $own
   | shorter as $shorter
@@ -146,10 +162,13 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
   | paused as $paused
   | tables_deleted as $tables
   | unprotected as $unprotected
+  | pools_deleted as $pools
+  | pools_unprotected as $open_pools
+  | logins_deleted as $logins
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[].type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -166,6 +185,9 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
           (if $bucket then "**Warning:** this deletes an S3 bucket. One that holds objects, old versions included, normally makes the deployment fail until it is emptied. With `force_destroy`, do not count on that to protect the objects. Objects are never moved.\n" else empty end),
           (if ($tables | length) > 0 then "**Warning:** this deletes or replaces a DynamoDB table, with all the rows in it: \($tables | listed). While a table has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
           (if ($unprotected | length) > 0 then "**Warning:** this turns off the deletion protection of a table, or may do so. A later deployment can then delete it, with all its rows: \($unprotected | listed).\n" else empty end),
+          (if ($pools | length) > 0 then "**Warning:** this deletes or replaces a user pool, with all the users in it: \($pools | listed). Everyone has to be added again. While a pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
+          (if ($open_pools | length) > 0 then "**Warning:** this turns off the deletion protection of a user pool, or may do so. A later deployment can then delete it, with all its users: \($open_pools | listed).\n" else empty end),
+          (if ($logins | length) > 0 then "**Warning:** this deletes or replaces a login address. Nobody can log in there afterwards, and a passkey that was made for it works nowhere else: \($logins | listed). While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($types | length) > 0 then "**Warning:** this deletes or replaces resources of your own Terraform: \([$types[:20][] | "`\(.)`"] | join(", "))\(if ($types | length) > 20 then " and \(($types | length) - 20) more types" else "" end). If they hold data, it is lost unless you have moved it.\n" else empty end),
           (if ($shorter | length) > 0 then "**Warning:** this keeps logs for a shorter time, or may do so. Logs that are older than the new time are deleted: \($shorter | listed).\n" else empty end),
           (if ($sooner | length) > 0 then "**Warning:** this removes files from a bucket sooner than now, or may do so. S3 also deletes those that are already older than the new time: \($sooner | listed).\n" else empty end),

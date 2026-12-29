@@ -1,0 +1,210 @@
+package userpool
+
+import (
+	"fmt"
+	"io/fs"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+func client(back, out any) map[string]any {
+	return map[string]any{"description": "An app", "return_to": back, "log_out_to": out}
+}
+
+func pool(scopes, clients map[string]any) map[string]any {
+	return map[string]any{"name": "people", "description": "d", "scopes": scopes, "clients": clients}
+}
+
+var (
+	api  = map[string]any{"api": "Read your notes"}
+	good = []string{"https://app.example.com/callback"}
+)
+
+func TestAddresses(t *testing.T) {
+	for _, ok := range []string{
+		"https://app.example.com", "https://app.example.com/", "https://app.example.com/a/b?c=d&e=%20f", "https://app.example.com:8443/x", "https://a.b-c.example/~me",
+		"http://localhost", "http://localhost:8765/callback", "http://127.0.0.1:1/", "http://[::1]:65535/done", "https://localhost/", "https://app.example.com/a@b",
+	} {
+		if why, _ := wrongAddress(ok); why != "" {
+			t.Errorf("%s: %s", ok, why)
+		}
+	}
+	for address, says := range map[string]string{
+		"":                               "https://",
+		"app.example.com":                "https://",
+		"//app.example.com/":             "https://",
+		"myapp://callback":               "https://",
+		"HTTPS://app.example.com/":       "https://",
+		"https:app.example.com":          "https://",
+		"https://":                       "no host",
+		"https:///callback":              "no host",
+		"https://:443/":                  "no host",
+		"http://app.example.com/":        "http",
+		"http://localhost.example.com/":  "http",
+		"http://127.0.0.2/":              "http",
+		"http://[::2]/":                  "http",
+		"https://app.example.com/#here":  "#",
+		"https://app.example.com/#":      "#",
+		"https://*.example.com/":         "*",
+		"https://app.example.com/*":      "*",
+		"https://me@app.example.com/":    "user name",
+		"https://me:pw@app.example.com/": "user name",
+		"http://localhost@evil.example/": "user name",
+		"https://@app.example.com/":      "user name",
+		"https://app.example.com/a b":    "space",
+		" https://app.example.com/":      "space",
+		"https://app.example.com/\n":     "space",
+		"https://app.example.com/\u200b": "cannot be seen",
+		"https://app.example.com\\@x/":   `\`,
+		"https://App.example.com/":       "host",
+		"https://bücher.example/":        "host",
+		"https://a..example/":            "host",
+		"https://app.example.com./":      "host",
+		"https://[0:0::1]/":              "host",
+		"https://app.example.com:/":      "port",
+		"https://app.example.com:0/":     "port",
+		"https://app.example.com:65536/": "port",
+		"https://app.example.com:x/":     "browser can open",
+		"https://app.example.com/%zz":    "browser can open",
+	} {
+		if why, hint := wrongAddress(address); !strings.Contains(why, says) || hint == "" {
+			t.Errorf("%q: %q (%q), want %q", address, why, hint, says)
+		}
+	}
+}
+
+func many(n int, v any) map[string]any {
+	out := map[string]any{}
+	for i := range n {
+		out[fmt.Sprintf("n%d", i)] = v
+	}
+	return out
+}
+
+func TestValidate(t *testing.T) {
+	asks := func(scopes ...string) map[string]any {
+		c := client(good, good)
+		c["scopes"] = scopes
+		return map[string]any{"web": c}
+	}
+	web := map[string]any{"web": client(good, good)}
+	for name, attrs := range map[string]map[string]any{
+		"plain":       pool(api, web),
+		"by type":     pool(api, map[string]any{"web": client(schema.ByType{"default": good, "prod": good}, good)}),
+		"the most":    pool(many(100, "d"), asks("n1")),
+		"20 clients":  pool(api, many(20, client(good, good))),
+		"49 scopes":   pool(many(49, "d"), web),
+		"long names":  pool(map[string]any{strings.Repeat("s", 196): "d"}, map[string]any{strings.Repeat("c", 128): client(good, good)}),
+		"some scopes": pool(map[string]any{"api": "d", "admin": "d"}, asks("admin")),
+	} {
+		if fe := validate(attrs); fe != nil {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+	bad := []string{good[0], "http://app.example.com/"}
+	for name, tt := range map[string]struct {
+		attrs       map[string]any
+		code, field string
+	}{
+		"no scopes":           {pool(map[string]any{}, web), diag.CodeEmptyField, "scopes"},
+		"no clients":          {pool(api, map[string]any{}), diag.CodeEmptyField, "clients"},
+		"101 scopes":          {pool(many(101, "d"), web), diag.CodeListTooLong, "scopes"},
+		"21 clients":          {pool(api, many(21, client(good, good))), diag.CodeListTooLong, "clients"},
+		"50 scopes for one":   {pool(many(50, "d"), web), diag.CodeListTooLong, "clients.web"},
+		"a long scope":        {pool(map[string]any{strings.Repeat("s", 197): "d"}, web), diag.CodeStringTooLong, "scopes." + strings.Repeat("s", 197)},
+		"a long client":       {pool(api, map[string]any{strings.Repeat("c", 129): client(good, good)}), diag.CodeStringTooLong, "clients." + strings.Repeat("c", 129)},
+		"no such scope":       {pool(api, asks("api", "apy")), diag.CodePoolScopeUnknown, "clients.web.scopes[1]"},
+		"a bad address":       {pool(api, map[string]any{"web": client(bad, good)}), diag.CodePoolAddress, "clients.web.return_to[1]"},
+		"one after logout":    {pool(api, map[string]any{"web": client(good, bad)}), diag.CodePoolAddress, "clients.web.log_out_to[1]"},
+		"one for a type":      {pool(api, map[string]any{"web": client(schema.ByType{"default": good, "prod": bad}, good)}), diag.CodePoolAddress, "clients.web.return_to.prod[1]"},
+		"one for the default": {pool(api, map[string]any{"web": client(good, schema.ByType{"default": bad})}), diag.CodePoolAddress, "clients.web.log_out_to.default[1]"},
+	} {
+		if fe := validate(tt.attrs); fe == nil || fe.Code != tt.code || fe.Field != tt.field || fe.Summary == "" || fe.Hint == "" {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+}
+
+func TestModuleCall(t *testing.T) {
+	const reference = `${var.settings["people"]["clients.web.return_to"]}`
+	cli := client(good, good)
+	cli["scopes"] = []string{"read", "api"}
+	in := pool(map[string]any{"read": "r", "api": "a"}, map[string]any{"web": client(reference, good), "cli": cli})
+	in["login_days"], in["deletion_protection"] = 7, false
+	got, err := New().ModuleCall(in)
+	want := map[string]any{"description": "d", "scopes": map[string]any{"read": "r", "api": "a"}, "login_days": 7, "deletion_protection": false,
+		"clients": map[string]any{
+			"web": map[string]any{"return_to": reference, "log_out_to": good, "scopes": []string{"api", "read"}},
+			"cli": map[string]any{"return_to": good, "log_out_to": good, "scopes": []string{"api", "read"}},
+		}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got["scopes"].(map[string]any)["api"] = "changed"; in["scopes"].(map[string]any)["api"] != "a" || cli["scopes"].([]string)[0] != "read" {
+		t.Error("it changed the caller's map")
+	}
+	if got, _ := New().ModuleCall(pool(api, nil)); got["login_days"] != nil || got["deletion_protection"] != nil {
+		t.Errorf("rdk's own values are not left to the module: %v", got)
+	}
+	if _, err := New().ModuleCall(pool(api, map[string]any{"web": client(schema.ByType{"default": good}, good)})); err == nil {
+		t.Error("addresses that nobody chose went to the module")
+	}
+}
+
+// rdk's own values are in the module and in the schema, which rdk explain and the README go
+// by. They must be the same.
+func TestTheModuleHasRdksOwnValues(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"login_days", "deletion_protection"} {
+		f, _ := New().Schema().Field(name)
+		_, block, _ := strings.Cut(string(b), `variable "`+name+`" {`)
+		if block, _, _ = strings.Cut(block, "\n}"); f.RdkDefault == nil || !regexp.MustCompile(`default +=\s`+fmt.Sprint(f.RdkDefault)+"\n").MatchString(block) {
+			t.Errorf("%s is not %v in the module", name, f.RdkDefault)
+		}
+	}
+}
+
+func TestNameNeeds(t *testing.T) {
+	got, err := New().NameNeeds(nil, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	// Two accounts cannot have one login address in a Region.
+	n := got[0]
+	if n.Input != "name" || n.Namespace != "aws/cognito-domain/ap-southeast-2" || n.Shape.MaxLength != 63 || n.Shape.Global || n.Shape.Valid() != nil ||
+		!reflect.DeepEqual(n.Shape.Words, []string{"aws", "amazon", "cognito"}) {
+		t.Errorf("%+v", n)
+	}
+}
+
+func TestCatalogueItem(t *testing.T) {
+	got := New().CatalogueItem(pool(api, map[string]any{
+		"web": client(schema.ByType{"default": good, "prod": []string{"https://a.example.com/", "https://b.example.com/"}}, schema.ByType{"default": good}),
+		"cli": client(good, good)}))
+	var lines []string
+	for _, f := range got {
+		lines = append(lines, f.Name+": "+f.Value)
+	}
+	want := []string{
+		"Scope `api`: Read your notes",
+		"Client `cli`: An app",
+		"Client `cli` goes back to: " + good[0],
+		"Client `cli` after logging out, goes to: " + good[0],
+		"Client `web`: An app",
+		"Client `web` goes back to, in environments of any other type: " + good[0],
+		"Client `web` goes back to, in environments of the type prod: https://a.example.com/, https://b.example.com/",
+		"Client `web` after logging out, goes to, in every environment: " + good[0],
+	}
+	if !reflect.DeepEqual(lines, want) {
+		t.Errorf("%s", strings.Join(lines, "\n"))
+	}
+}

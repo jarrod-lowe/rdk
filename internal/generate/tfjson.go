@@ -44,9 +44,10 @@ const untagged = "untagged"
 // keyed by definition name. Field names are fixed by Terraform's JSON syntax,
 // so the struct tags are the schema, not decoration.
 type tfRoot struct {
-	Terraform tfSettings            `json:"terraform"`
-	Resource  map[string]any        `json:"resource"`
-	Module    map[string]moduleCall `json:"module"`
+	Terraform tfSettings     `json:"terraform"`
+	Resource  map[string]any `json:"resource"`
+	// Module is left out without definitions, as Terraform refuses an empty block.
+	Module map[string]moduleCall `json:"module,omitempty"`
 	// Data and Output are only there for modules of the user's (kind.UserModule).
 	Data   map[string]any `json:"data,omitempty"`
 	Output map[string]any `json:"output,omitempty"`
@@ -220,6 +221,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if _, usesProject := r.(kind.ProjectUser); usesProject {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputProject: projectOf(defs)}); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		call, err := newModuleCall(moduleSource(d), inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
@@ -276,7 +282,13 @@ func withVariables(d parse.Definition, variables []settings.Variable) map[string
 	given := make([]settings.Setting, len(variables))
 	for i, v := range variables {
 		given[i] = v.Setting
-		delete(attrs, v.Path[0]) // so that withSettings makes a new map, and not in d's
+		// withSettings writes in the maps on the way to it, so they may not be d's.
+		in := attrs
+		for _, name := range v.Path[:len(v.Path)-1] {
+			inner, _ := in[name].(map[string]any)
+			inner = maps.Clone(inner)
+			in[name], in = inner, inner
+		}
 	}
 	return withSettings(d, attrs, given)
 }

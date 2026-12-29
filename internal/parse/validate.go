@@ -227,6 +227,15 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 			}
 			attrs[orig] = nested
 		case schema.ListType:
+			byType, isMap := v.(map[string]any)
+			if f.ByType && isMap {
+				lists, err := listByType(file, f, byType)
+				if err != nil {
+					return nil, err
+				}
+				attrs[orig] = lists
+				break
+			}
 			items, err := checkList(file, f, v)
 			if err != nil {
 				return nil, err
@@ -518,6 +527,23 @@ func checkByType(file string, item schema.Field, byType map[string]any) (schema.
 			return nil, err
 		}
 		out[typ] = v
+	}
+	return out, nil
+}
+
+// listByType checks each list of a field that is given by type of environment
+// (schema.Field.ByType), under the field's own rules. As for an item, internal/settings
+// checks the keys.
+func listByType(file string, f schema.Field, byType map[string]any) (schema.ByType, error) {
+	out := make(schema.ByType, len(byType))
+	for _, typ := range slices.Sorted(maps.Keys(byType)) {
+		of := f
+		of.Name = f.Name + "." + typ
+		items, err := checkList(file, of, byType[typ])
+		if err != nil {
+			return nil, err
+		}
+		out[typ] = items
 	}
 	return out, nil
 }

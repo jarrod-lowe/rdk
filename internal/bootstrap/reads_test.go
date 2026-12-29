@@ -40,6 +40,12 @@ func TestWhatPermissionsLetBothRolesRead(t *testing.T) {
 			{"a service that none names", false, "events:DescribeRule", "arn:aws:events" + account + "rule/acme-dev-x", ownTags},
 			{"parameters", false, "ssm:GetParameter ssm:DescribeParameters", param + "/acme/dev/settings/a", ownTags},
 		}},
+		{"user pools", []string{strings.ReplaceAll(queueGrant, "sqs", "cognito-idp")}, []policyCase{
+			{"another service that logs people in to its pool", true, "cognito-idp:DescribeIdentityProvider", poolARN, ownTags},
+			{"another project's pool, and its clients' secrets", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeIdentityProvider", poolARN, otherTags},
+			{"another environment's", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeIdentityProvider", poolARN, otherEnvironment},
+			{"users and tokens", false, "cognito-idp:ListUsers cognito-idp:AdminGetUser cognito-idp:ListUserPoolClientSecrets cognito-idp:GetTokensFromRefreshToken", poolARN, ownTags},
+		}},
 		{"a service held to names", []string{layerGrant}, []policyCase{
 			{"its own layer", true, "lambda:GetLayerVersion", "arn:aws:lambda" + account + "layer:acme-dev-x", nil},
 			{"another's layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + account + "layer:other", nil},

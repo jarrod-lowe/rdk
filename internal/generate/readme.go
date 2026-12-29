@@ -298,6 +298,9 @@ func catalogueSections(defs []parse.Definition, graph connect.Graph) string {
 				}
 				b.WriteString("- " + f.Name + ": " + value + "\n")
 			}
+			if _, offers := k.(kind.Offerer); !offers {
+				continue // nothing can connect to it
+			}
 			node, _ := graph.Node(d.Name)
 			var users []string
 			for _, in := range node.In {
@@ -600,7 +603,7 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	b.WriteString("in a definition is the same everywhere.\n\n")
 	for _, d := range defs {
 		for _, v := range given.Variables(d.Name) {
-			if v.Same != nil {
+			if v.Same != nil || !v.OfFunction() { // a pool's addresses are with the pool
 				continue
 			}
 			var values []string

@@ -100,13 +100,30 @@ func readCalls() []policyCase {
 			policyCase{"a " + own.name + " with another name", false, own.actions, own.other, nil},
 			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
 	}
-	const profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
+	const (
+		profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
+		pool    = "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeResourceServer " +
+			"cognito-idp:DescribeManagedLoginBranding cognito-idp:DescribeManagedLoginBrandingByClient cognito-idp:GetUserPoolMfaConfig " +
+			"cognito-idp:GetUserPoolSessionConfiguration cognito-idp:GetUserPoolClientSessionConfiguration cognito-idp:ListTagsForResource cognito-idp:ListUserPoolClients"
+	)
 	return append(out,
 		policyCase{"its model's profile", true, profile, profileARN, ownTags},
 		policyCase{"a profile that is gone", true, profile, profileARN, nil},
 		policyCase{"another project's profile", false, profile, profileARN, otherTags},
 		policyCase{"another environment's profile", false, profile, profileARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 		policyCase{"AWS's own profile", false, profile, crossARN, nil},
+		// A pool's client can have a secret, and a pool's ARN has only an id. So these ask
+		// for both tags, and one that shows none is refused.
+		policyCase{"its user pool", true, pool, poolARN, ownTags},
+		policyCase{"a user pool with no tags", false, pool, poolARN, nil},
+		policyCase{"a user pool with only the project tag", false, pool, poolARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		policyCase{"a user pool with only the environment tag", false, pool, poolARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		policyCase{"another project's user pool", false, pool, poolARN, otherTags},
+		policyCase{"another environment's user pool", false, pool, poolARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"the secret of another service that logs people in", false, "cognito-idp:DescribeIdentityProvider cognito-idp:GetIdentityProviderByIdentifier", poolARN, ownTags},
+		policyCase{"which user pools and addresses there are", true, "cognito-idp:ListUserPools cognito-idp:DescribeUserPoolDomain", "*", nil},
+		policyCase{"a thing by Cloud Control, which reads it as this role", true, "cloudformation:DescribeType cloudformation:GetResource cloudformation:GetResourceRequestStatus", "*", nil},
+		policyCase{"what others asked of Cloud Control", false, "cloudformation:ListResourceRequests cloudformation:ListResources cloudformation:BatchDescribeTypeConfigurations", "*", nil},
 		policyCase{"its API", true, "apigateway:GET", apiARN, ownTags},
 		policyCase{"what is in its API", true, "apigateway:GET", apiARN + "/stages/$default", ownTags},
 		policyCase{"an API that is gone", true, "apigateway:GET", apiARN, nil},

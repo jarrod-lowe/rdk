@@ -474,6 +474,12 @@ sets them from `reviewers`). Each plan and apply job begins with a read-only
 bootstrap check that fails on a missing or foreign bootstrap and only warns
 when it is out of date.
 
+**A deployment applies the plan that it checked (2026-12-29, with DD-42).** `apply.sh` makes a plan of its own with the
+apply role, saves it, checks it (`check-deletions.sh`), and applies exactly that one. The plan of the pull
+request is still only for people to read, but it goes through the same check, and fails where the deployment would. If the
+state changes between the two steps, Terraform refuses the saved plan as stale and changes nothing. A saved plan can hold
+sensitive values, so it stays on the runner and is deleted at the end.
+
 ## DD-9 — Strict uniformity: identical resource graph everywhere; variation is values-only
 
 **Decision.** GOAL.md's rule stands *by choice*: every environment gets the
@@ -2016,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, and 8 since DD-39). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, and 9 since DD-42). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2168,7 +2174,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2374,6 +2380,70 @@ project would write this policy again.
 
 ---
 
+## DD-42 — Who can log in
+
+**Decision (the user's, 2026-12-29).** `kind: user-pool` is an Amazon Cognito user pool with every security setting fixed, so that
+no project can weaken its login by accident. The design is `docs/superpowers/specs/2026-12-29-user-pool-design.md`, with the list of
+those settings.
+
+- **A definition says who an app is, and never how a login works:** the scopes, the apps and their addresses, how many days a login
+  lasts, and deletion protection. The last two can come from `policy/user-pool`.
+- **No app has a secret.** A command and a web page could not keep one, and any branch can read what Terraform's state holds.
+- **`return_to` and `log_out_to` can be by type of environment**, which widens DD-38 to a list in an entry of a map. The keys, the check
+  that every environment has a value, and `rdk explain` are the same. The generated README has them with the pool.
+- **`log_out_to` is required.** Cognito's page for adding a passkey reuses a browser's login, so each app has to log out of the page
+  after every login. rdk cannot make an app do it, but it makes sure that each one can.
+- **The pool is made with the Cloud Control API**, by the AWS provider's general resource. The provider's own has no fields for passkeys
+  that count as MFA, or for the issuer, and two resources would undo each other. Session tracking is made in the same way. The provider's default tags
+  do not reach such a resource, so the module adds them.
+- **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
+  `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
+  have one address in a Region, so the check for equal names goes over accounts.
+- **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
+  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool
+  keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
+  `rdk apply` (DD-27). The way round is to turn protection off, in a deployment of its own.
+- **A new name for an environment is not stopped.** Its state is kept under its name, so the new environment starts empty, with a
+  new pool. The old one stays, with its people and passkeys, and nothing manages it. The check has nothing to stop, as the plan only creates. It
+  does stop the plan if somebody moves the state to the new name.
+- **That check covers any user pool**, also one of a module of the user's. If the plan does not say whether a pool is protected, it
+  counts as protected. A login address whose pool is not in the plan is not judged.
+- **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
+- **A second pool of the same name stops the deployment**, with its ID and what to do. A deployment that fails halfway can leave one. The check is on the
+  login address, so our own pool is there by then, and the next deployment uses it.
+- **A plan warns** when a pool is deleted or replaced, when it loses its protection, and when a login address goes, as every passkey
+  goes with that.
+- **`rdk apply` warns when a module's `permissions` name `cognito-idp`** (`permission-cognito-secret`). Such a module can make a client with a
+  secret, which any branch could then read.
+
+- **The deploy roles hold a pool by its two tags alone**, as its ARN has only an id. Both roles read the settings of a pool that shows
+  both tags, and one that shows none is refused, as an app's settings can hold a secret. The apply role makes a pool only with both tags in
+  the request. It may do nothing with users, and neither role may read the secret of another service that logs people in.
+- **`RolesVersion` is 9**, so an administrator has to bootstrap again. Both roles may use the Cloud Control API on everything, the plan role only
+  to read, as AWS has no narrower choice. It uses the permissions of the role that asks, so it should add nothing.
+- **A project's own Terraform cannot read another rdk project's pool.** If it names `cognito-idp`, both roles get that service's reads, and the
+  tags refuse what is another project's, as for every service (DD-34). A pool with no tags can still be read.
+
+**Not chosen.** Settings for the password, MFA or the token's time, as each would be a way to weaken a login. The provider's own resource for the pool,
+until it has the fields.
+
+**Residual risk / still open.**
+
+- **A live test passed on 30 December 2026**, in two environments, with copies of the deploy roles. It showed that Cloud Control uses the
+  role's own permissions, that the tags of a new pool count while it is made, and that the list of calls is complete. The pipeline
+  in GitHub was not part of it.
+- **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
+  through Cloud Control.
+- **`rdk apply` says nothing of a new name for the pool**, as it does not know the old one. The pull request's plan fails. For a new
+  name for an environment, nothing speaks of the pool that is left behind. The new environment only needs a bootstrap of its own, as any does.
+- **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
+  one that it sent, and not with AWS. The apps, scopes and address are compared.
+- **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and
+  this is its own default.
+- **An app that does not log out of the page** leaves the way in that is described above.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2412,5 +2482,6 @@ project would write this policy again.
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

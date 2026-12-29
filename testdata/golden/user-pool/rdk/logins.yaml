@@ -1,0 +1,6 @@
+kind: policy/user-pool
+name: logins
+description: How long a login lasts, and which pools can be deleted
+defaults:
+  login_days: { default: 7, prod: 30 }
+  deletion_protection: { dev: false }

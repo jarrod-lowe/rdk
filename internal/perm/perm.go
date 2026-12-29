@@ -101,7 +101,18 @@ var statementKeys = []string{"Action", "Condition", "Effect", "Resource", "Sid",
 
 // Parse checks the value of a definition's `permissions`. It returns every
 // problem, not the first. With an error among them the statements are not usable.
-func Parse(n Node) ([]Statement, []Problem) { return parseList(n, Field, deployRules) }
+func Parse(n Node) ([]Statement, []Problem) {
+	statements, problems := parseList(n, Field, deployRules)
+	for _, s := range statements {
+		if slices.ContainsFunc(s.Actions, func(a string) bool { return service(a) == "cognito-idp" }) {
+			problems = append(problems, Problem{diag.CodePermissionCognitoSecret, s.field + ".Action",
+				s.field + " is for Cognito user pools. If this module makes a client with a secret, any branch can read the secret, from AWS or from Terraform's state",
+				"make only clients without a secret, as rdk's own kind user-pool does; if one needs a secret, make it outside rdk"})
+			break // once is enough
+		}
+	}
+	return statements, problems
+}
 
 // parseList checks a list of statements that is in a field, by the rules for whoever
 // gets them.

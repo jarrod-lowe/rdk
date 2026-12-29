@@ -100,6 +100,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"s3-bucket":      {true, false},
 		"lambda":         {true, true},
 		"terraform":      {false, true},
+		"user-pool":      {false, false},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {

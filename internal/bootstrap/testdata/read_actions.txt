@@ -389,6 +389,9 @@ cassandra:GetRecords refused
 cassandra:Select open how a keyspace's settings are read, and rows too
 chime:GetChannelMessage refused
 chime:ListChannelMessages refused
+cloudformation:DescribeType settings
+cloudformation:GetResource open it reads with the permissions of the role that asks, so only what that role may read
+cloudformation:GetResourceRequestStatus settings
 cloudfront-keyvaluestore:GetKey open the provider manages the resource with it, and it returns a secret
 cloudfront-keyvaluestore:ListKeys open the provider manages the resource with it, and it returns a secret
 cloudfront:VerifyDnsConfiguration named
@@ -428,11 +431,22 @@ cognito-idp:AdminListGroupsForUser refused
 cognito-idp:AdminListUserAuthEvents refused
 cognito-idp:AdminListUserSessions refused
 cognito-idp:DescribeIdentityProvider open the provider manages the resource with it, and it returns a secret
+cognito-idp:DescribeManagedLoginBranding settings
+cognito-idp:DescribeManagedLoginBrandingByClient settings
+cognito-idp:DescribeResourceServer settings
+cognito-idp:DescribeUserPool settings
 cognito-idp:DescribeUserPoolClient open the provider manages the resource with it, and it returns a secret
+cognito-idp:DescribeUserPoolDomain settings
 cognito-idp:GetClientToken refused
 cognito-idp:GetDerivedToken refused
 cognito-idp:GetTokensFromRefreshToken refused
+cognito-idp:GetUserPoolClientSessionConfiguration settings
+cognito-idp:GetUserPoolMfaConfig settings
+cognito-idp:GetUserPoolSessionConfiguration settings
+cognito-idp:ListTagsForResource settings
 cognito-idp:ListUserPoolClientSecrets refused
+cognito-idp:ListUserPoolClients settings
+cognito-idp:ListUserPools settings
 cognito-idp:ListUserSessions refused
 cognito-idp:ListUsers refused
 cognito-idp:ListUsersInGroup refused

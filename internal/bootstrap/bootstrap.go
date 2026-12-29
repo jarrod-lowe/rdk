@@ -14,13 +14,42 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/goccy/go-yaml/lexer"
+	"github.com/goccy/go-yaml/token"
+
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
 //go:embed static/roles.yaml
-var rolesTemplate []byte
+var commentedRoles []byte
+
+// rolesTemplate is what a repository's roles.yaml is made from: ours without its comments,
+// which are a third of it, as CloudFormation limits the size (MaxTemplate). The first line
+// says where they are.
+var rolesTemplate = append([]byte("# Made by rdk. What each part is for is in the comments of rdk's own copy:\n"+
+	"# https://github.com/jarrod-lowe/rdk/blob/main/internal/bootstrap/static/roles.yaml\n"),
+	withoutComments(commentedRoles)...)
+
+// withoutComments removes the lines that are only a comment. The YAML lexer says which they
+// are, so a # in a text stays. A comment after a value stays too: a test refuses one.
+func withoutComments(source []byte) []byte {
+	drop := map[int]bool{}
+	lines := strings.SplitAfter(string(source), "\n")
+	for _, t := range lexer.Tokenize(string(source)) {
+		if n := t.Position.Line; t.Type == token.CommentType && strings.HasPrefix(strings.TrimSpace(lines[n-1]), "#") {
+			drop[n] = true
+		}
+	}
+	var out strings.Builder
+	for i, line := range lines {
+		if !drop[i+1] {
+			out.WriteString(line)
+		}
+	}
+	return []byte(out.String())
+}
 
 //go:embed static/account.yaml.tmpl
 var accountTemplate string
@@ -50,8 +79,8 @@ func hashOf(b []byte) string {
 // function its limited credentials (DD-37). Version 5's roles know nothing of Bedrock: they
 // can neither make an ai-model's profile nor let a function use one (DD-41). Version 6's can
 // neither make a table nor let a function use one (DD-40). Version 7's can neither make an
-// HTTP API nor let a function call one (DD-39).
-const RolesVersion = 8
+// HTTP API nor let a function call one (DD-39). Version 8's cannot make a user pool (DD-42).
+const RolesVersion = 9
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
