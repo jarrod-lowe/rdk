@@ -164,7 +164,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		return Result{}, err
 	}
 	defs, wrong := readDocuments(store, defs)
-	if err := connect.Error(wrong); err != nil {
+	defs, missing := readFetched(store, defs)
+	if err := connect.Error(append(wrong, missing...)); err != nil {
 		return Result{}, err
 	}
 	defs, tds := giveTypes(defs)
@@ -281,6 +282,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
 	}
 
+	warnings = append(warnings, unwantedWarnings(store, defs)...)
 	warnings = append(warnings, checkHandlers(store, set, defs, gctx.ModulePath)...)
 
 	// Before anything is published: replacing the managed dir would delete

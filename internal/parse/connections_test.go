@@ -390,8 +390,8 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		} else if f.PatternHint != "" {
 			bad("has a PatternHint but no Pattern")
 		}
-		if f.ByType && f.Type != schema.ListType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
-			bad("ByType applies only to a list, a map of scalars, and the settings of a list's objects, not %q", f.Type)
+		if f.ByType && f.Type != schema.ListType && f.Type != schema.StringType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
+			bad("ByType applies only to a list, a map of scalars, a string that only rdk uses, and the settings of a list's objects, not %q", f.Type)
 		}
 		if f.EntriesIn != "" && len(f.Entry) == 0 {
 			bad("has EntriesIn and no Entry")

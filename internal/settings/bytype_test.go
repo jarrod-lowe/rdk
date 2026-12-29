@@ -247,6 +247,12 @@ func TestKindsWithItemsByType(t *testing.T) {
 			if !f.ByType {
 				continue
 			}
+			if f.Type == schema.StringType { // no module gets it: only rdk has a use for it
+				if !strings.Contains(f.Description, "type of environment") {
+					t.Errorf("%s: the description of %s does not say that it can be by type", k.Name(), f.Name)
+				}
+				continue
+			}
 			found++
 			m, ok := k.(kind.Module)
 			if !ok {
@@ -266,5 +272,34 @@ func TestKindsWithItemsByType(t *testing.T) {
 	}
 	if found == 0 || lists == 0 {
 		t.Error("no kind has variables, or a list, by type, so this tested nothing")
+	}
+}
+
+// Where a document is can be by type of environment, and only rdk has a use for it: rdk explain
+// shows it, and no variable of Terraform is made of it.
+func TestAnAddressThatOnlyRdkUses(t *testing.T) {
+	api := func(openapi any) parse.Definition {
+		return parse.Definition{Kind: "external-api", Name: "core", File: "core.yaml", Attrs: map[string]any{"name": "core", "openapi": openapi}}
+	}
+	envs := []parse.Definition{env("test", "dev"), env("live", "prod")}
+	addresses := schema.ByType{"default": "https://a.example/", "prod": "https://b.example/"}
+	defs := append(envs, api(addresses))
+	table, ds := Resolve(defs)
+	if v := table.Variables("core"); len(ds) > 0 || len(v) != 1 || v[0].Name != "openapi" || !v[0].OnlyForRdk() || v[0].For("prod").Value != "https://b.example/" {
+		t.Errorf("%+v, %+v", v, ds)
+	}
+	if table.VariablesVary() || len(table.Varying("live")["core"]) > 0 {
+		t.Error("it is a variable of Terraform's")
+	}
+	if ds := CheckOnlyForRdk(defs); len(ds) > 0 {
+		t.Errorf("%+v", ds)
+	}
+	for code, given := range map[string]schema.ByType{
+		diag.CodeEnvironmentValueMissing: {"dev": "https://a.example/"},
+		diag.CodeEnvironmentTypeUnknown:  {"default": "https://a.example/", "test": "https://b.example/"},
+	} {
+		if ds := CheckOnlyForRdk(append(envs, api(given))); len(ds) != 1 || ds[0].Code != code || !strings.HasPrefix(ds[0].Field, "openapi") {
+			t.Errorf("%s: %+v", code, ds)
+		}
 	}
 }

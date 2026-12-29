@@ -225,7 +225,7 @@ func theirs(t *testing.T, name string, openapi any, paths map[string]string, cal
 	t.Helper()
 	files := map[string][]byte{}
 	for file, text := range paths {
-		saved, wrong := externalapi.New().FormatFetched("the document", []byte("openapi: 3.1.0\ninfo: {title: t, version: \"1\"}\nsecurity: [{aws: []}]\npaths:" + text + "\ncomponents: {securitySchemes: {aws: {type: http, scheme: aws4-hmac-sha256}}}\n"))
+		saved, wrong := externalapi.New().FormatFetched("the document", []byte("openapi: 3.1.0\ninfo: {title: t, version: \"1\"}\nsecurity: [{aws: []}]\npaths:"+text+"\ncomponents: {securitySchemes: {aws: {type: http, scheme: aws4-hmac-sha256}}}\n"))
 		if wrong != nil {
 			t.Fatal(wrong)
 		}
