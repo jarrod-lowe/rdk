@@ -1200,6 +1200,9 @@ of these:
 `within` is `hour` or `day`: always the last 60 minutes or 24 hours, not a calendar day. AWS cannot look back a month. For that, let
 the code keep the total and log it, as above.
 
+The alarm is over once the hour or the day has passed and the function has logged something else since. While the function logs nothing
+at all, AWS keeps to the last number that it has, so the alarm stays on for longer.
+
 `message` is the whole message of the line. **rdk cannot check that your code logs it.** So have the function log the line once, and look
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 

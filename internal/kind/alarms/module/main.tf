@@ -41,6 +41,9 @@ resource "aws_cloudwatch_log_metric_filter" "this" {
     namespace = local.namespace
     name      = var.alarm_names[each.key]
     value     = each.value.count_over != null ? "1" : "$.${each.value.field}"
+    # For a minute with other lines only. Without a newer number, AWS goes on judging the alarm by
+    # an old one, and the alarm stays on long after its hour or day (measured).
+    default_value = "0"
   }
 }
 

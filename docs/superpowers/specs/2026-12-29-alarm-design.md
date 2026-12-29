@@ -1,6 +1,6 @@
 # Alarms
 
-**Status:** approved on 30 December 2026 (DD-47), and built; not yet tested in AWS. It builds on policies
+**Status:** approved on 30 December 2026 (DD-47), and built. Its live test passed the same day. It builds on policies
 (`2026-12-27-policies-design.md`), queues (`2026-12-29-queue-design.md`) and HTTP APIs (`2026-12-29-http-api-design.md`).
 
 rdk makes alarms for every queue, function and API by itself, and sends them to one SNS topic for each environment. Users add alarms of their
@@ -80,6 +80,8 @@ A project can have several of these. Each entry makes a metric filter on the log
 | `highest_over` | The highest number in `field` is more than this |
 
 - **`hour` and `day` are the last 60 minutes and 24 hours**, always moving, and not a calendar day.
+- **Such an alarm is over once the hour or day has passed and the function has logged another line.** Without a newer number, AWS keeps to the last one
+  that it has, so the filter gives a 0 for each minute with other lines only. While a function logs nothing at all, the alarm stays on for longer.
 - **A month is too long for AWS**, which looks back 7 days at most. So jmail logs its running total, and `highest_over` watches that.
 - **`message` is the whole message of a line.** rdk can't check that the code logs it. The README says to log it once, and to look for the number in AWS.
 - **`message` and `field` can't have what means something in a filter pattern**, such as a quote or a `*`.
@@ -130,19 +132,31 @@ test and prod. The alarm on AI spending adds up to US$0.40 for each environment.
 
 ## The live test
 
-Not done yet. It is planned as two environments in one account for tests, for up to US$0.50:
+Done on 30 December 2026, with one environment, in an account for tests. The real deploy roles deployed, changed and deleted everything.
 
-1. Each default alarm goes off for a real failure, and says when it is over.
-2. An alarm on a log, for a count and for a highest number.
-3. An email arrives, and another one does after two more deployments.
-4. An ordinary retry sets nothing off.
-5. The deploy roles are refused the topic's subscribers, and another project's alarms.
-6. The pipeline's check finds a missing topic, and one with no subscriber.
-7. The real apply role deletes all that it made, and then the topic's stack goes.
+**What it showed:**
 
-**To watch in it:** the alarm for set-aside messages stays on while nobody touches the queue, and is over soon after the queue is emptied.
+- **Each default alarm goes off for a real failure, and says when it is over:** a set-aside message, one that waits, a crash, and an API's 500. The
+  messages came 1.5 to 4.5 minutes after the failure. A crash and a 500 were over after about 17 minutes, though the limit is for 5, as AWS keeps
+  to its last number for a while.
+- **Alarms on a log go off** for a count, a total and a highest number, within a minute.
+- **An ordinary retry sets nothing off.** An error of the code behind an API doesn't set off the function's own alarm.
+- **An email arrives, and another one did after two more deployments**, which changed and deleted alarms. The number of subscribers stayed as it was.
+- **The alarm for set-aside messages stayed on** for the 42 minutes that nobody touched the queue, and was over 6.5 minutes after the message was moved
+  back. SQS gave a number each minute all that time.
+- **Each new alarm sent one "OK"**, within a few minutes, also the one for set-aside messages.
+- **The deploy roles are refused** the topic's subscribers, any change to the topic, another project's alarms, and alarms that stop a server or run a
+  function, also as an action for "over" or "no numbers".
+- **The pipeline** stops for older roles and for a missing topic, and warns while nobody subscribes. A new subscriber shows in its count after about
+  half a minute.
+- **The topic and its subscribers stay when the topic's stack is deleted**, and `bootstrap.sh` takes the topic into a new stack.
 
-It won't test a window of a day, or a topic in another account.
+**What it found:** an alarm on the last hour was still on after 67 minutes, as nothing had been logged since. That is why the filter gives a 0
+now. Two alarms on made-up numbers, one with a later 0, showed the difference: with it the alarm was over as the hour ended, and without it the
+alarm was still on 11 minutes later, when the test stopped.
+
+**Not tested:** a window of a day, a topic in another account, what happens when SQS gives no more numbers for a set-aside queue (after 6
+hours, by AWS's documentation), a deployment through GitHub, and OpenTofu.
 
 ## Left for later
 

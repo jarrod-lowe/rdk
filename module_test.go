@@ -1087,15 +1087,15 @@ run "alarms" {
 var alarmsModuleTests = map[string]string{
 	"alarms.tftest.hcl": alarmsTest("", `
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ ($.msg = \"monthly AI spending\") && ($.cost_usd = *) }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month"
+    condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ ($.msg = \"monthly AI spending\") && ($.cost_usd = *) }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].default_value == "0"
     error_message = "the filter month finds other lines, or gives another number"
   }
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.this["tokens"].pattern == "{ ($.msg = \"used\") && ($.use.tokens = *) }" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].value == "$.use.tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].name == "demo-dev-spending-tokens"
+    condition     = aws_cloudwatch_log_metric_filter.this["tokens"].pattern == "{ ($.msg = \"used\") && ($.use.tokens = *) }" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].value == "$.use.tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].name == "demo-dev-spending-tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].default_value == "0"
     error_message = "the filter tokens finds other lines, or gives another number"
   }
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.this["refused"].pattern == "{ $.msg = \"sign-in refused\" }" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].value == "1" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].name == "demo-dev-spending-refused"
+    condition     = aws_cloudwatch_log_metric_filter.this["refused"].pattern == "{ $.msg = \"sign-in refused\" }" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].value == "1" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].name == "demo-dev-spending-refused" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].default_value == "0"
     error_message = "the filter refused finds other lines, or gives another number"
   }
   assert {

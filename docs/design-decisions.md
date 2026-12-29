@@ -2714,7 +2714,8 @@ The deploy roles:
 
 **Residual risk / still open.**
 
-- **Not yet tested in AWS.** The design has the list. It includes what AWS checks when Terraform looks for an alarm that is gone, and the import of the topic.
+- **An alarm on a log can stay on after its hour or day**, while the function logs nothing at all (measured). AWS then keeps to the last number that it has.
+- **Not tested in AWS:** a window of a day, a topic in another account, and a set-aside queue that SQS gives no more numbers for. The design says what the live test showed.
 - **An alarm that stays on sends nothing new.**
 - **The tests after a deployment (DD-45) set off the API's alarm** where a call is not written yet: they let a 501 pass, and AWS counts it with the 500s.
 - **rdk cannot check that the code logs the line of an alarm.** A message that is spelled differently is an alarm that never goes off.
