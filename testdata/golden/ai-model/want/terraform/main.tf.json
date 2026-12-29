@@ -24,12 +24,81 @@
     }
   },
   "module": {
+    "ask": {
+      "access_policies": {
+        "haiku": "${module.haiku.policy}",
+        "rerank": "${module.rerank.policy}"
+      },
+      "connection_values": {
+        "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
+        "HAIKU_REGION": "${module.haiku.region}",
+        "NOTES_BUCKET_ARN": "${module.notes.arn}",
+        "NOTES_BUCKET_NAME": "${module.notes.name}",
+        "RERANK_PROFILE_ARN": "${module.rerank.arn}",
+        "RERANK_REGION": "${module.rerank.region}"
+      },
+      "description": "Answers a person's question from their own notes",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"ask\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"ask\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.notes.arn}/people/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "conditions": [
+            {
+              "test": "StringLike",
+              "values": [
+                "people/*"
+              ],
+              "variable": "s3:prefix"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.notes.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"ask\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/ask.zip"
+    },
     "haiku": {
       "cross_region": true,
       "description": "Writes short summaries",
       "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0",
       "name": "${replace(replace(var.names[\"haiku\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/ai-model"
+    },
+    "notes": {
+      "account_local": true,
+      "description": "The notes that people keep",
+      "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
     },
     "rerank": {
       "cross_region": false,

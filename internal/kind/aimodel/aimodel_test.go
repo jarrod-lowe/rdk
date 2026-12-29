@@ -131,7 +131,7 @@ func TestEffects(t *testing.T) {
 		t.Fatalf("%+v, %v", effects, err)
 	}
 	d, ok := effects[0].Document()
-	if !ok || d.Output != "policy" {
+	if !ok || d.Output != "policy" || !d.InLimits {
 		t.Errorf("%+v", d)
 	}
 	// What rdk says of the policy is what the module puts in it.

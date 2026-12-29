@@ -86,6 +86,7 @@ const (
 	CodeLimitNotConnected           = "limit-not-connected"
 	CodeLimitTargetCannotNarrow     = "limit-target-cannot-narrow"
 	CodeLimitExceedsConnection      = "limit-exceeds-connection"
+	CodeLimitLetsThrough            = "limit-lets-through"
 	CodeLimitValueUnused            = "limit-value-unused"
 	CodeLimitValueUndefined         = "limit-value-undefined"
 	CodeLimitCallersMixed           = "limit-callers-mixed"
@@ -207,7 +208,7 @@ var all = []string{
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
 	CodeLimitsNotAccepted, CodeBadLimits, CodeLimitSourceUnknown, CodeLimitNotConnected, CodeLimitTargetCannotNarrow,
-	CodeLimitExceedsConnection, CodeLimitValueUnused, CodeLimitValueUndefined, CodeLimitCallersMixed, CodeLimitInputMismatch,
+	CodeLimitExceedsConnection, CodeLimitLetsThrough, CodeLimitValueUnused, CodeLimitValueUndefined, CodeLimitCallersMixed, CodeLimitInputMismatch,
 	CodeLimitValueUnsafe, CodeLimitPolicyTooLarge, CodeLimitPolicyUnchecked, CodeLimitNameClash, CodeLimitVariableRemoved,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeModelSourceUnclear, CodeNumberNotString, CodeNoEnvironments,

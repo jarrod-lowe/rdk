@@ -78,6 +78,9 @@ func writeLimits(b *strings.Builder, n connect.Node) {
 		for _, e := range l.Allow {
 			b.WriteString(fmt.Sprintf("  - Allows, on %s: %s\n", e.Target, strings.Join(settingItems(e.Settings), ", ")))
 		}
+		if len(l.Through) > 0 {
+			b.WriteString(fmt.Sprintf("  - Allows, as every limit here does, the use of: %s\n", strings.Join(l.Through, ", ")))
+		}
 		for _, v := range l.Values {
 			b.WriteString(fmt.Sprintf("  - %s is %s\n", codeSpan("${"+v.Name+"}"), limitSource(v)))
 		}

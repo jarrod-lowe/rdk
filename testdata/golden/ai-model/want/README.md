@@ -111,14 +111,30 @@ policy.
 
 ## Physical names
 
+`{account}` stands for the deployment's account number, and `{region}` for its region. Terraform fills them in when it runs, so these names hold neither.
+
+A bucket name ending `-{account}-{region}-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
+
 The project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses
 to change it, or an environment's account, region or state prefix, after the first apply. If
 nothing is deployed yet, run `rdk apply --allow-renames`.
+
+### ask
+
+- dev
+  - function: `demo-dev-ask`
+  - execution role: `demo-dev-ask`
+  - log group: `/demo/dev/ask`
 
 ### haiku
 
 - dev
   - inference profile: `demo-dev-haiku`
+
+### notes
+
+- dev
+  - bucket: `demo-dev-notes-{account}-{region}-an`
 
 ### rdk
 
@@ -552,28 +568,57 @@ connects to. A cross-Region profile of AWS's runs each call in one of several Re
 - Description: Writes short summaries
 - Cross-Region profile: `au.anthropic.claude-haiku-4-5-20251001-v1:0`
 - Region: each environment's own
-- Connected from: `search`, `summarise`
+- Connected from: `ask`, `search`, `summarise`
 
 ### rerank model
 
 - Description: Puts search results in order, best first
 - Model: `cohere.rerank-v3-5:0`
 - Region: `us-west-2`
-- Connected from: `search`
+- Connected from: `ask`, `search`
 
 ## Connections
+
+### ask (lambda)
+
+Connects to:
+
+- haiku (ai-model)
+  - Receives: `HAIKU_PROFILE_ARN`, `HAIKU_REGION`
+- notes (s3-bucket)
+  - Settings: `folder: people`, `profile: read-only`
+  - Receives: `NOTES_BUCKET_ARN`, `NOTES_BUCKET_NAME`
+- rerank (ai-model)
+  - Receives: `RERANK_PROFILE_ARN`, `RERANK_REGION`
+
+Limits. The function's code gets AWS credentials only by these, for the caller of each
+invocation, and never those of its role, which can do all of the above:
+
+- own-notes: The caller's own folder
+  - Allows, on notes: `folder: people/${user}`, `profile: read-only`
+  - Allows, as every limit here does, the use of: haiku, rerank
+  - `${user}` is the claim `sub` of the login token, which the API has checked
 
 ### haiku (ai-model)
 
 Connected from:
 
+- ask (lambda)
 - search (lambda)
 - summarise (lambda)
+
+### notes (s3-bucket)
+
+Connected from:
+
+- ask (lambda)
+  - Settings: `folder: people`, `profile: read-only`
 
 ### rerank (ai-model)
 
 Connected from:
 
+- ask (lambda)
 - search (lambda)
 
 ### search (lambda)

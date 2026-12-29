@@ -56,9 +56,10 @@ func TestTwoPoliciesOfOneTargetAreRefused(t *testing.T) {
 
 func TestInvalidDocuments(t *testing.T) {
 	for name, d := range map[string]PolicyDocument{
-		"no output":  {Actions: []string{"a:B"}, Size: 1},
-		"no actions": {Output: "o", Size: 1},
-		"no size":    {Output: "o", Actions: []string{"a:B"}},
+		"a wildcard that limits let through": {Output: "o", Actions: []string{"a:B", "a:*"}, Size: 1, InLimits: true},
+		"no output":                          {Actions: []string{"a:B"}, Size: 1},
+		"no actions":                         {Output: "o", Size: 1},
+		"no size":                            {Output: "o", Actions: []string{"a:B"}},
 	} {
 		if Document(d).Valid() == nil {
 			t.Errorf("%s: valid", name)

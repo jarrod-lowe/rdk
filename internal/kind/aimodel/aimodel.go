@@ -129,8 +129,11 @@ var actions = []string{"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseSt
 
 // Effects gives the consumer the policy that the module writes. An IdentityPolicy cannot say
 // it: only AWS knows the Regions of a cross-Region profile, and so the models' ARNs.
+//
+// A model keeps nothing of one caller's that another could reach, so a function's limits let
+// it through.
 func (Kind) Effects(_ string, attrs, _ map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	effects := []offer.Effect{offer.Document(offer.PolicyDocument{Output: "policy", Actions: actions, Size: policySize(attrs)})}
+	effects := []offer.Effect{offer.Document(offer.PolicyDocument{Output: "policy", Actions: actions, Size: policySize(attrs), InLimits: true})}
 	if offer.Has(consumer, offer.KeyValue) {
 		region := offer.Between(len("us-east-1"), naming.MaxRegionLength)
 		if r, ok := attrs[regionField].(string); ok {

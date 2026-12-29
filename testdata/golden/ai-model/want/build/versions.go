@@ -13,4 +13,8 @@ var pinned = []pin{
 	{"go.opentelemetry.io/otel", "v1.48.0"},
 	{"go.opentelemetry.io/otel/trace", "v1.48.0"},
 	{"golang.org/x/net", "v0.64.0"},
+	{"github.com/aws/aws-sdk-go-v2", "v1.51.3"},
+	{"github.com/aws/aws-sdk-go-v2/service/sts", "v1.57.4"},
+	{"github.com/aws/smithy-go", "v1.33.0"},
+	{"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws", "v0.73.0"},
 }

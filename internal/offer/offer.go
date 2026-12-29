@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -301,6 +302,11 @@ type PolicyDocument struct {
 	// Size is about the most characters that the policy has, which count towards IAM's
 	// limit on a role.
 	Size int
+	// InLimits says that every one of the consumer's limits (DD-37) lets the whole of this
+	// through, without naming it. It is for what is the same whoever the caller is, as what
+	// it reaches holds nothing of one caller's. A limit then allows the actions on anything,
+	// as what the consumer's role has says on what. So each action is written out.
+	InLimits bool
 }
 
 // Effect is one thing a connection does. Exactly one member is set; build
@@ -430,6 +436,9 @@ func (e Effect) Valid() error {
 	case e.document != nil:
 		if e.document.Output == "" || len(e.document.Actions) == 0 || e.document.Size <= 0 {
 			return errors.New("policy document names no output, no actions or no size")
+		}
+		if e.document.InLimits && slices.ContainsFunc(e.document.Actions, func(a string) bool { return strings.ContainsAny(a, "*?") }) {
+			return errors.New("policy document is let through limits, and has a wildcard in an action")
 		}
 		return nil
 	case e.policy != nil:
