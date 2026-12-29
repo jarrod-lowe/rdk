@@ -352,6 +352,7 @@ func TestWhatHasNoTypeIsAnError(t *testing.T) {
 		"without end":              {document("S: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
 		"without end, further on":  {document("S: {type: object, required: [t], properties: {t: {$ref: '#/components/schemas/T'}}}\n    T: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
 		"a wrong default":          {document("S: {type: object, properties: {a: {type: integer, maximum: 5, default: 6}}}"), 14, "does not fit its own schema"},
+		"one field too many":       {document("S: {type: object, maxProperties: 1, properties: {a: {type: string, default: x}, b: {type: string}}}"), 14, "with maxProperties"},
 		"a large default":          {document("S: {type: object, properties: {a: {type: object, default: {b: 1}}}}"), 14, "rdk fills in a default only"},
 		"a call named Problem":     {strings.Replace(good, "doIt", "problem", 1), 7, "a method that rdk needs"},
 		"a parameter named body":   {strings.Replace(good, "      requestBody:", "      parameters: [{name: body, in: query, schema: {type: string}}]\n      requestBody:", 1), 10, "becomes Body in Go"},
