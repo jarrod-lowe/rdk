@@ -163,10 +163,11 @@ For the 90 days, the time as an old version counts, as the file is stored for th
 1. An `add-only` function with a folder can add a file there, in one piece and in parts. It is refused a delete, a
    replacement, an upload without the header, and an upload to another folder.
 2. A `read-only` function with a folder can list and read there, and nowhere else. This also shows what S3 answers for a
-   missing file.
+   missing file: it was `404 NoSuchKey`, as for a function that can read the whole bucket.
 3. A replaced file still has its old version, and plain HTTP is refused.
 4. A bucket deployed by the rdk before this takes the upgrade with its files in place, and the next plan shows no change.
-5. A one-day rule really removes a file. S3 runs rules daily, so the test project has to stay up for about two days.
+5. The rules are on the real buckets, and S3 gives the right date for a file that a one-day rule removes. The user decided not
+   to wait two days to see it go.
 
 ## Left for later
 
