@@ -54,8 +54,8 @@ defaults:
 ```
 
 - **The list also sets the number of tries:** one, and then one more after each wait. Four waits make five tries.
-- Each wait is up to 11 hours, because SQS can hide a message for 12 hours at most. There are 30 waits at most, as more could pass
-  14 days. No waits (`[]`) means one try.
+- Each wait is up to 11 hours, because SQS can hide a message for 12 hours at most. There are 28 waits at most, as more, with 15 minutes
+  for each try, could pass 14 days. No waits (`[]`) means one try.
 - **A policy always applies.** The default policy has the numbers in `patient`: 1, 5, 15 and 60 minutes. A policy of yours replaces them.
 - Values can differ by type of environment, as in other policies.
 
