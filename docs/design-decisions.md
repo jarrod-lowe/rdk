@@ -2155,7 +2155,7 @@ beside the usual ones, which the next change to the code would forget.
   for another model, the limits of a function that uses an `ai-model` let that through.
 - A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
 - **With `from: rows`, a mistake can still open the wrong one of the caller's own accounts.** The code chooses among them.
-- `from: rows` has not run in AWS.
+- A live test of `from: rows` passed on 29 December 2026. It called the function directly, with made-up tokens, and not through an API.
 
 ---
 

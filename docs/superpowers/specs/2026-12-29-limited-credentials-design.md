@@ -1,6 +1,6 @@
 # Limited credentials for functions
 
-**Status:** approved on 29 December 2026 (DD-37), and built. It has not run in AWS.
+**Status:** approved on 29 December 2026 (DD-37), and built. Live tests of both parts passed on that day.
 
 A function's role has to reach what all its callers together need. A definition can now say what **one call** may reach,
 by who made it. rdk gets credentials that can do only that, and the function's code never has its role's own.
@@ -169,7 +169,9 @@ Medians of 60 runs of x86 builds on one development machine, and not in Lambda:
 | Start until the function asks for work | 3.4 ms | 5.5 ms |
 | Zip | 5.15 MB | 6.96 MB |
 
-A caller's first call also waits for STS, which is not measured yet.
+With `from: rows`, in AWS on 29 December 2026: on a warm function with 512 MB, a call takes about 12 ms in all, and a new
+caller's about 27 ms. The first call after a cold start takes 2.6 to 2.9 s with 128 MB and about 0.35 s with 1,024 MB, beside about
+0.5 s to start. The first part's test had the same with 128 MB and no limits at all: it is the little CPU that comes with it.
 
 ## Left for later
 
