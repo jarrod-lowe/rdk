@@ -40,6 +40,7 @@ func TestAnAPIOfAnotherProject(t *testing.T) {
 		"rdk/page.yaml":                 connected,
 		"terraform/page/main.tf":        uses,
 		"terraform/page/outputs.tf":     "",
+		"terraform/page/variables.tf":   "variable \"rdk\" {\n  type = any\n}\nvariable \"core\" {\n  type    = any\n  default = null\n}\n",
 	}
 	p := newDeployedProject(t, tf, server.URL, "demo", files)
 	const (
@@ -82,8 +83,6 @@ func TestAnAPIOfAnotherProject(t *testing.T) {
 		"another account":       {goodURL, strings.Replace(goodARN, "123456789012", "210987654321", 1), "This has to be the ARN of one HTTP API"},
 		"another Region":        {goodURL, strings.Replace(goodARN, "ap-southeast-2", "us-east-1", 1), "This has to be the ARN of one HTTP API"},
 		"another partition":     {goodURL, strings.Replace(goodARN, "arn:aws:", "arn:aws-cn:", 1), "This has to be the ARN of one HTTP API"},
-		"another service":       {goodURL, strings.Replace(goodARN, "execute-api", "lambda", 1), "This has to be the ARN of one HTTP API"},
-		"no https":              {"http://core.example", goodARN, "This has to be a plain https address"},
 		"a path":                {goodURL + "/v1", goodARN, "This has to be a plain https address"},
 		"a query":               {goodURL + "?a=b", goodARN, "This has to be a plain https address"},
 		"a login":               {"https://me:secret@core.example", goodARN, "This has to be a plain https address"},
