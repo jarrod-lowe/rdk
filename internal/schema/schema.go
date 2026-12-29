@@ -143,6 +143,12 @@ type Field struct {
 	// IntChoices is Choices for an IntType field, and only for one.
 	IntChoices []int
 
+	// InLimit marks a setting of an offer that may hold ${value}, a value of the caller,
+	// in a function's `limits` (DD-37). Everywhere else ${ is an error. What the target makes
+	// of the setting has to be only the resources and conditions of IAM statements. Only a
+	// StringType setting without Choices may have it.
+	InLimit bool
+
 	// Planned marks a field that is designed and not built: giving it is a
 	// not-supported-yet error, whatever its value, and no message lists it. The
 	// author who read of it learns that they are early and not mistaken.

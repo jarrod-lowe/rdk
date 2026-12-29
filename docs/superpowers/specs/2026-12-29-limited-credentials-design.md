@@ -1,7 +1,7 @@
 # Limited credentials for functions
 
-**Status:** approved on 29 December 2026 (DD-37). The code that runs in the function is built, and not yet wired to
-the definitions. It has not run in AWS.
+**Status:** approved on 29 December 2026 (DD-37), and built, but for two parts. No kind can be narrowed until a
+connection to a bucket has a `folder`, and a role may not yet ask STS. It has not run in AWS.
 
 A function's role has to reach what all its callers together need. A definition can now say what **one call** may reach,
 by who made it. rdk gets credentials that can do only that, and the function's code never has its role's own.
@@ -75,7 +75,7 @@ ordinary Go, so that would be a mistake and not an attack.
 **An ordinary AWS client has no credentials,** and says so. The launcher takes out every variable that an SDK reads
 credentials from, and turns off the instance metadata service.
 
-**Values** are refused if they are empty, over 256 bytes, not printable ASCII, or hold `*`, `?`, `$` or a character
+**Values** are refused if they are empty, over 256 characters as JSON has them, not printable ASCII, or hold `*`, `?`, `$` or a character
 that is directly beside their place in the policy. Errors name the value, and never quote it.
 
 **Credentials are used again** for the same limit and values, until a minute before they expire. At most 100 sets are kept.

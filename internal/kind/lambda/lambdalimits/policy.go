@@ -10,9 +10,11 @@ import (
 	"strings"
 )
 
+// MaxPolicy is AWS STS's limit on the policy of GetScopedCredentials, in characters.
+const MaxPolicy = 2048
+
 const (
-	maxPolicy = 2048 // characters, STS's limit on the policy of GetScopedCredentials
-	maxValue  = 256  // bytes
+	maxValue = 256 // characters, as they are in JSON
 	// wildcards are IAM's. A $ begins a policy variable of IAM's.
 	wildcards = "*?"
 	special   = wildcards + "$"
@@ -36,7 +38,8 @@ type piece struct {
 	value int // an index, or -1
 }
 
-func parsePolicy(template string, values []Value) (*policy, error) {
+// parsePolicy also gets what a variable of the environment has.
+func parsePolicy(template string, values []Value, variable func(name string) (string, error)) (*policy, error) {
 	index := map[string]int{}
 	for i, v := range values {
 		if !valueName.MatchString(v.name) || v.source == nil {
@@ -85,7 +88,7 @@ func parsePolicy(template string, values []Value) (*policy, error) {
 			return nil, fmt.Errorf("the key %q of the policy cannot have a placeholder", text)
 		}
 		p.add(string(b[:start]) + `"`)
-		if err := p.addText(text, index, used); err != nil {
+		if err := p.addText(text, index, used, variable); err != nil {
 			return nil, fmt.Errorf("the text %q of the policy: %w", text, err)
 		}
 		p.add(`"`)
@@ -95,13 +98,6 @@ func parsePolicy(template string, values []Value) (*policy, error) {
 		if !used[i] {
 			return nil, fmt.Errorf("the policy does not use the value %q", v.name)
 		}
-	}
-	shortest := make([]string, len(values))
-	for i := range shortest {
-		shortest[i] = "x"
-	}
-	if _, err := p.fill(shortest); err != nil {
-		return nil, err
 	}
 	return p, nil
 }
@@ -116,7 +112,7 @@ func (p *policy) add(text string) {
 }
 
 // addText adds a text of the policy, which can have placeholders.
-func (p *policy) addText(text string, index map[string]int, used []bool) error {
+func (p *policy) addText(text string, index map[string]int, used []bool, variable func(name string) (string, error)) error {
 	if !printable(text) {
 		return errors.New("only printable ASCII characters can be in a policy")
 	}
@@ -156,7 +152,7 @@ func (p *policy) addText(text string, index map[string]int, used []bool) error {
 			p.separators[i] += before + following
 			used[i] = true
 		} else if connection.MatchString(name) {
-			value, err := connectionValue(strings.TrimPrefix(name, "env:"))
+			value, err := variable(strings.TrimPrefix(name, "env:"))
 			if err != nil {
 				return err
 			}
@@ -185,8 +181,8 @@ func (p *policy) check(value int, text string) error {
 	switch {
 	case text == "":
 		return refused("it is missing or empty")
-	case len(text) > maxValue:
-		return refused(fmt.Sprintf("it is longer than %d bytes", maxValue))
+	case len(escape(text)) > maxValue:
+		return refused(fmt.Sprintf("it is longer than %d characters, as JSON has it", maxValue))
 	case !printable(text):
 		return refused("it has a character that is not printable ASCII")
 	case strings.ContainsAny(text, special):
@@ -195,6 +191,19 @@ func (p *policy) check(value int, text string) error {
 		return refused("it has a character that separates it from the rest of the policy")
 	}
 	return nil
+}
+
+// length is how long the policy is if every value has n characters.
+func (p *policy) length(n int) int {
+	total := 0
+	for _, piece := range p.pieces {
+		if piece.value < 0 {
+			total += len(piece.text)
+		} else {
+			total += n
+		}
+	}
+	return total
 }
 
 // fill returns the policy with the values, which check has accepted.
@@ -207,8 +216,8 @@ func (p *policy) fill(values []string) (string, error) {
 			b.WriteString(escape(values[piece.value]))
 		}
 	}
-	if b.Len() > maxPolicy { // all of it is ASCII, so bytes are characters
-		return "", fmt.Errorf("the policy is %d characters with the values filled in, and AWS allows %d", b.Len(), maxPolicy)
+	if b.Len() > MaxPolicy { // all of it is ASCII, so bytes are characters
+		return "", fmt.Errorf("the policy is %d characters with the values filled in, and AWS allows %d", b.Len(), MaxPolicy)
 	}
 	return b.String(), nil
 }

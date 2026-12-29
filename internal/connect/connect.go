@@ -37,6 +37,7 @@ type Node struct {
 	In         []Incoming
 	Uses       []Use
 	UsedBy     []UsedBy
+	Limits     []offer.Limit // what one caller may do through Out, sorted by name
 }
 
 // Link is one resolved connection, as seen from the consumer.
@@ -142,7 +143,7 @@ func renderRef(target, output, suffix string) string {
 // reports every problem it finds, not just the first, sorted by file then
 // field; the graph is meaningful only when there are none.
 func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
-	return resolveWith(defs, kind.Lookup, names)
+	return ResolveWith(defs, kind.Lookup, names)
 }
 
 // Names is what resolution needs to know about physical names: the answers,
@@ -189,11 +190,12 @@ func (n Names) unnamed(target string) bool {
 // resolve is Resolve with the kind lookup passed in, so tests supply fake kinds
 // with no package-level seam.
 func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Graph, []diag.Diagnostic) {
-	return resolveWith(defs, lookup, Names{})
+	return ResolveWith(defs, lookup, Names{})
 }
 
-// resolveWith is resolve with the physical names.
-func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) (Graph, []diag.Diagnostic) {
+// ResolveWith is Resolve with the kind lookup passed in, so that a test of another package can
+// supply a kind, too.
+func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) (Graph, []diag.Diagnostic) {
 	byName := map[string]parse.Definition{}
 	var names []string
 	for _, d := range defs {
@@ -234,10 +236,12 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
+		limits, problems := resolveLimits(c, links, byName, lookup, pn)
+		ds = append(ds, problems...)
 		if len(links) == 0 {
 			continue
 		}
-		node(c).Out = links
+		node(c).Out, node(c).Limits = links, limits
 		for _, l := range links {
 			t := node(byName[l.Target])
 			t.In = append(t.In, Incoming{Consumer: c.Name, ConsumerKind: c.Kind, Settings: maps.Clone(l.Settings)})

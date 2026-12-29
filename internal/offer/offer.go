@@ -68,6 +68,8 @@ func (o Offer) Validate() error {
 			return fmt.Errorf("setting %q has no example", f.Name)
 		case f.Required && f.Default != nil:
 			return fmt.Errorf("setting %q is required and has a default, which can never apply", f.Name)
+		case f.InLimit && (f.Type != schema.StringType || len(f.Choices) > 0):
+			return fmt.Errorf("setting %q may hold a caller's value in a limit, so it has to be a free text", f.Name)
 		}
 		seen[f.Name] = true
 	}
@@ -206,6 +208,16 @@ type IdentityPolicy struct {
 	Effect    string // "Allow" or "Deny"
 	Actions   []string
 	Resources []Value
+	// Conditions all have to hold. Only a function's limit can have them for now: the
+	// modules cannot take them yet, so rendering refuses a connection's.
+	Conditions []Condition
+}
+
+// Condition is one of IAM's, for a statement: the operator, the key, and the values, of
+// which one has to match.
+type Condition struct {
+	Operator, Key string
+	Values        []Value
 }
 
 // Length bounds how long a delivered value is, in bytes (the unit a
@@ -333,6 +345,21 @@ func Policy(effect string, actions []string, resources []Value) Effect {
 	return Effect{policy: &IdentityPolicy{Effect: effect, Actions: slices.Clone(actions), Resources: slices.Clone(resources)}}
 }
 
+// PolicyWith is Policy with conditions.
+func PolicyWith(effect string, actions []string, resources []Value, conditions ...Condition) Effect {
+	e := Policy(effect, actions, resources)
+	e.policy.Conditions = cloneConditions(conditions)
+	return e
+}
+
+func cloneConditions(in []Condition) []Condition {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].Values = slices.Clone(out[i].Values)
+	}
+	return out
+}
+
 // Pair is a key-value effect.
 func Pair(key string, value Value, length Length) Effect {
 	return Effect{pair: &KeyValuePair{Key: key, Value: value, ValueLength: length}}
@@ -344,7 +371,7 @@ func (e Effect) Policy() (IdentityPolicy, bool) {
 		return IdentityPolicy{}, false
 	}
 	p := *e.policy
-	p.Actions, p.Resources = slices.Clone(p.Actions), slices.Clone(p.Resources)
+	p.Actions, p.Resources, p.Conditions = slices.Clone(p.Actions), slices.Clone(p.Resources), cloneConditions(p.Conditions)
 	return p, true
 }
 
@@ -400,6 +427,16 @@ func (e Effect) Valid() error {
 				return fmt.Errorf("policy resource: %w", err)
 			}
 		}
+		for _, c := range p.Conditions {
+			if c.Operator == "" || c.Key == "" || len(c.Values) == 0 {
+				return errors.New("policy condition has no operator, no key or no values")
+			}
+			for _, v := range c.Values {
+				if err := v.Valid(); err != nil {
+					return fmt.Errorf("policy condition: %w", err)
+				}
+			}
+		}
 		return nil
 	}
 	kv := e.pair
@@ -451,6 +488,9 @@ func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (
 		return Rendered{access: slices.Clone(e.access)}, nil
 	}
 	if e.policy != nil {
+		if len(e.policy.Conditions) > 0 {
+			return Rendered{}, errors.New("a connection's statement has a condition, which no module can take yet")
+		}
 		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...)}
 		for _, r := range e.policy.Resources {
 			rp.Resources = append(rp.Resources, r.Render(refFn))

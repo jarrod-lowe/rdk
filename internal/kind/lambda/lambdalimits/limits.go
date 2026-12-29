@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -62,25 +63,20 @@ func New[In any](limit Limit) (*Limiter[In], error) {
 
 // newLimiter is New with the credentials given. The tests also give it another STS.
 func newLimiter[In any](limit Limit, own *aws.Credentials, options ...func(*sts.Options)) (*Limiter[In], error) {
-	if limit.Name == "" {
-		return nil, errors.New("a limit has no name")
+	policy, err := checked[In](limit, connectionValue)
+	if err != nil {
+		return nil, err
 	}
-	fail := func(err error) (*Limiter[In], error) { return nil, fmt.Errorf("limit %q: %w", limit.Name, err) }
+	fail := func(text string) (*Limiter[In], error) { return nil, fmt.Errorf("limit %q: %s", limit.Name, text) }
 	if own == nil {
-		return fail(errors.New("there are no credentials: main has to call TakeCredentials first"))
+		return fail("there are no credentials: main has to call TakeCredentials first")
 	}
 	region := os.Getenv("AWS_REGION")
 	if region == "" {
-		return fail(errors.New("AWS_REGION is not set"))
+		return fail("AWS_REGION is not set")
 	}
-	policy, err := parsePolicy(limit.Policy, limit.Values)
-	if err != nil {
-		return fail(err)
-	}
-	for _, v := range limit.Values {
-		if err := v.source.check(reflect.TypeFor[In]()); err != nil {
-			return fail(fmt.Errorf("value %q: %w", v.name, err))
-		}
+	if n := policy.length(1); n > MaxPolicy {
+		return fail(fmt.Sprintf("the policy is at least %d characters, and AWS allows %d", n, MaxPolicy))
 	}
 	return &Limiter[In]{&limiter{
 		name: limit.Name, values: limit.Values, policy: policy,
@@ -88,15 +84,75 @@ func newLimiter[In any](limit Limit, own *aws.Credentials, options ...func(*sts.
 	}}, nil
 }
 
-// Config returns a config for AWS clients whose only credentials are those of the caller of
-// in. Use it for this invocation only: another has another caller. The error is ErrRefused
-// if the caller has no value that can be used.
-func (l *Limiter[In]) Config(ctx context.Context, in In) (aws.Config, error) {
-	cfg, err := l.limiter.resolve(ctx, in)
-	if err != nil {
-		return aws.Config{}, fmt.Errorf("limit %q: %w", l.limiter.name, err)
+// Check is what New checks, but for what only a deployed function has: its credentials, and
+// the variables of its connections. A project's tests call it.
+func Check[In any](limit Limit) error {
+	_, err := checked[In](limit, func(string) (string, error) { return "x", nil })
+	return err
+}
+
+func checked[In any](limit Limit, variable func(name string) (string, error)) (*policy, error) {
+	if limit.Name == "" {
+		return nil, errors.New("a limit has no name")
 	}
-	return cfg, nil
+	policy, err := parsePolicy(limit.Policy, limit.Values, variable)
+	if err != nil {
+		return nil, fmt.Errorf("limit %q: %w", limit.Name, err)
+	}
+	for _, v := range limit.Values {
+		if err := v.source.check(reflect.TypeFor[In]()); err != nil {
+			return nil, fmt.Errorf("limit %q: value %q: %w", limit.Name, v.name, err)
+		}
+	}
+	return policy, nil
+}
+
+// Longest is the most characters that the policy can have, if the variables of the
+// connections have at most these. rdk apply calls it. The error says what is wrong with the
+// policy, whatever its length.
+func (l Limit) Longest(variables map[string]int) (int, error) {
+	p, err := parsePolicy(l.Policy, l.Values, func(name string) (string, error) {
+		n, ok := variables[name]
+		if !ok {
+			return "", fmt.Errorf("no connection gives the environment variable %s", name)
+		}
+		return strings.Repeat("x", n), nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return p.length(maxValue), nil
+}
+
+// Caller is the caller of one invocation, whose values were found good.
+type Caller struct {
+	// A function, as every form of print shows only its address, and not the values.
+	config func(context.Context) (aws.Config, error)
+}
+
+// Read reads the caller's values from the input, and checks them. It asks AWS nothing. The
+// error is ErrRefused if the caller has no value that can be used.
+func (l *Limiter[In]) Read(ctx context.Context, in In) (*Caller, error) {
+	key, policy, err := l.limiter.read(ctx, in)
+	if err != nil {
+		return nil, fmt.Errorf("limit %q: %w", l.limiter.name, err)
+	}
+	return &Caller{func(ctx context.Context) (aws.Config, error) {
+		cfg, err := l.limiter.config(ctx, key, policy)
+		if err != nil {
+			return aws.Config{}, fmt.Errorf("limit %q: %w", l.limiter.name, err)
+		}
+		return cfg, nil
+	}}, nil
+}
+
+// Config returns a config for AWS clients whose only credentials are the caller's. Use it
+// for this invocation only: another has another caller.
+func (c *Caller) Config(ctx context.Context) (aws.Config, error) {
+	if c == nil || c.config == nil {
+		return aws.Config{}, errors.New("there is no caller: only Read makes one")
+	}
+	return c.config(ctx)
 }
 
 type limiter struct {
@@ -106,7 +162,8 @@ type limiter struct {
 	*cache
 }
 
-func (l *limiter) resolve(ctx context.Context, in any) (aws.Config, error) {
+// read returns the caller's policy, and the key of its credentials in the cache.
+func (l *limiter) read(ctx context.Context, in any) (key, policy string, err error) {
 	values := make([]string, len(l.values))
 	for i, v := range l.values {
 		text, err := v.source.read(ctx, in)
@@ -114,20 +171,20 @@ func (l *limiter) resolve(ctx context.Context, in any) (aws.Config, error) {
 			err = l.policy.check(i, text)
 		}
 		if err != nil {
-			return aws.Config{}, fmt.Errorf("value %q: %w", v.name, err)
+			return "", "", fmt.Errorf("value %q: %w", v.name, err)
 		}
 		values[i] = text
 	}
-	policy, err := l.policy.fill(values)
+	policy, err = l.policy.fill(values)
 	if err != nil {
-		return aws.Config{}, err
+		return "", "", err
 	}
 	// JSON, as with only a separator two callers' values could make one key.
-	key, err := json.Marshal(values)
+	text, err := json.Marshal(values)
 	if err != nil {
-		return aws.Config{}, errors.New("the values cannot be a key")
+		return "", "", errors.New("the values cannot be a key")
 	}
-	return l.config(ctx, string(key), policy)
+	return string(text), policy, nil
 }
 
 // refused is an ErrRefused with the reason. The reason must not hold the value.

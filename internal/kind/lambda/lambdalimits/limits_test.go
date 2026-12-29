@@ -93,6 +93,15 @@ func limiterFor[In any](t *testing.T, f *fakeSTS, limit Limit) *Limiter[In] {
 	return l
 }
 
+// configFor does both steps for one caller.
+func configFor[In any](l *Limiter[In], ctx context.Context, in In) (aws.Config, error) {
+	caller, err := l.Read(ctx, in)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	return caller.Config(ctx)
+}
+
 type order struct {
 	Customer string `json:"customer"`
 	Shop     string `json:"shop"`
@@ -123,7 +132,7 @@ func keyOf(t *testing.T, cfg aws.Config) string {
 func TestTheConfigHasOnlyTheLimitedCredentials(t *testing.T) {
 	f := newFakeSTS(t)
 	l := rowsLimiter(t, f)
-	cfg, err := l.Config(context.Background(), order{Customer: `a"b\`, Shop: "s1"})
+	cfg, err := configFor(l, context.Background(), order{Customer: `a"b\`, Shop: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +147,7 @@ func TestTheConfigHasOnlyTheLimitedCredentials(t *testing.T) {
 	if !strings.Contains(f.auth[0], "Credential=ASIABASE/") || !strings.HasSuffix(f.auth[0], " "+baseToken) {
 		t.Errorf("STS was not called with the function's own credentials: %s", f.auth[0])
 	}
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x"} {
 		if s := fmt.Sprintf(verb+verb+verb, cfg, l, *l); strings.Contains(s, "nobody-may-see") || strings.Contains(s, "limited-1") || strings.Contains(s, "ASIABASE") {
 			t.Errorf("%s shows the function's own credentials: %s", verb, s)
 		}
@@ -163,7 +172,7 @@ func TestSTSIsRegional(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := l.Config(context.Background(), order{"c", "s"}); err == nil || host != "sts."+region+".amazonaws.com" {
+		if _, err := configFor(l, context.Background(), order{"c", "s"}); err == nil || host != "sts."+region+".amazonaws.com" {
 			t.Errorf("STS is asked at %q, with %v", host, err)
 		}
 	}
@@ -178,7 +187,7 @@ func TestARefusedCallerIsNotAnAWSFailure(t *testing.T) {
 	f := newFakeSTS(t)
 	l := rowsLimiter(t, f)
 
-	_, err := l.Config(context.Background(), order{Customer: secret + "*", Shop: "s"})
+	_, err := configFor(l, context.Background(), order{Customer: secret + "*", Shop: "s"})
 	if !errors.Is(err, ErrRefused) {
 		t.Errorf("a wildcard gives %v", err)
 	}
@@ -188,15 +197,83 @@ func TestARefusedCallerIsNotAnAWSFailure(t *testing.T) {
 	}
 
 	f.set(func() { f.answer = deny })
-	_, err = l.Config(context.Background(), order{Customer: secret, Shop: "s"})
+	_, err = configFor(l, context.Background(), order{Customer: secret, Shop: "s"})
 	if err == nil || errors.Is(err, ErrRefused) {
 		t.Errorf("an AWS failure gives %v", err)
 	}
 	checkText(t, err, secret, `"own-orders"`, "AccessDenied", "req-1", "403")
 
 	f.set(func() { f.answer = nil })
-	if _, err = l.Config(context.Background(), order{Customer: secret, Shop: "s"}); err != nil {
+	if _, err = configFor(l, context.Background(), order{Customer: secret, Shop: "s"}); err != nil {
 		t.Errorf("the failure was kept: %v", err)
+	}
+}
+
+// The generated main reads the caller before the handler runs, and the handler asks for the
+// credentials, or does not.
+func TestTheCallerIsReadBeforeAWSIsAsked(t *testing.T) {
+	f := newFakeSTS(t)
+	l := rowsLimiter(t, f)
+	const secret = "caller-value-9"
+	in := order{Customer: secret, Shop: "s"}
+	caller, err := l.Read(context.Background(), in)
+	if err != nil || f.calls() != 0 {
+		t.Fatalf("Read gives %v, after %d calls to STS", err, f.calls())
+	}
+	for _, format := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x"} {
+		if text := fmt.Sprintf(format, caller) + fmt.Sprintf(format, *caller); strings.Contains(text, secret) {
+			t.Errorf("%s shows the value: %s", format, text)
+		}
+	}
+	for range 2 {
+		if _, err := caller.Config(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.calls() != 1 || !strings.Contains(f.policies[0], secret) {
+		t.Errorf("STS had %d calls, with %v", f.calls(), f.policies)
+	}
+	if _, err := (*Caller)(nil).Config(context.Background()); err == nil {
+		t.Error("no caller at all gets credentials")
+	}
+	if _, err := (&Caller{}).Config(context.Background()); err == nil {
+		t.Error("an empty caller gets credentials")
+	}
+}
+
+// A project's tests, and rdk apply, check a limit where nothing is deployed.
+func TestCheckNeedsNoCredentialsAndNoEnvironment(t *testing.T) {
+	t.Setenv("AWS_REGION", "")
+	if err := Check[order](rows()); err != nil {
+		t.Error(err)
+	}
+	type other struct{ Customer int }
+	for name, err := range map[string]error{
+		"no such field": Check[other](rows()),
+		"a bad policy":  Check[order](with("files/${a}*")),
+		"no name":       Check[order](Limit{Policy: rowsPolicy, Values: rows().Values}),
+	} {
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestTheLongestPolicy(t *testing.T) {
+	limit := with("${env:FILES_ARN}/${a}/${a}")
+	policy := func(arn, a, b string) string {
+		return `{"Statement":{"Resource":"` + arn + "/" + a + "/" + a + `","Also":"` + b + `"}}`
+	}
+	arn, value := strings.Repeat("x", 40), strings.Repeat("v", 256)
+	n, err := limit.Longest(map[string]int{"FILES_ARN": 40})
+	if want := len(policy(arn, value, value)); err != nil || n != want {
+		t.Errorf("the longest is %d, %v; want %d", n, err, want)
+	}
+	if _, err := limit.Longest(nil); err == nil {
+		t.Error("a variable that nothing gives is accepted")
+	}
+	if n, err := with(strings.Repeat("x", 3000) + "/${a}").Longest(nil); err != nil || n < 3000 {
+		t.Errorf("a policy that is too long gives %d, %v", n, err)
 	}
 }
 
@@ -235,7 +312,7 @@ func TestAnUnusableAnswerFromSTS(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeSTS(t)
 			f.answer = func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, answer) }
-			_, err := rowsLimiter(t, f).Config(context.Background(), order{Customer: secret, Shop: "s"})
+			_, err := configFor(rowsLimiter(t, f), context.Background(), order{Customer: secret, Shop: "s"})
 			if errors.Is(err, ErrRefused) {
 				t.Error("it counts as a refused caller")
 			}
@@ -251,7 +328,7 @@ func TestCredentialsAreReusedUntilAMinuteBeforeTheyExpire(t *testing.T) {
 	l.limiter.now = func() time.Time { return now }
 	key := func(c, s string) string {
 		t.Helper()
-		cfg, err := l.Config(context.Background(), order{c, s})
+		cfg, err := configFor(l, context.Background(), order{c, s})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +356,7 @@ func TestAtMost100SetsAreKept(t *testing.T) {
 	l := rowsLimiter(t, f)
 	ask := func(i int) {
 		t.Helper()
-		if _, err := l.Config(context.Background(), order{fmt.Sprint(i), "s"}); err != nil {
+		if _, err := configFor(l, context.Background(), order{fmt.Sprint(i), "s"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -317,14 +394,14 @@ func TestOneCallForAllWhoAskAtOnce(t *testing.T) {
 	first, cancel := context.WithCancel(context.Background())
 	firstErr := make(chan error)
 	go func() {
-		_, err := l.Config(first, order{"a", "s"})
+		_, err := configFor(l, first, order{"a", "s"})
 		firstErr <- err
 	}()
 	<-arrived
 	results := make(chan error, 20)
 	for range 20 {
 		go func() {
-			_, err := l.Config(context.Background(), order{"a", "s"})
+			_, err := configFor(l, context.Background(), order{"a", "s"})
 			results <- err
 		}()
 	}
@@ -364,7 +441,7 @@ func TestACallThatNobodyWaitsForStops(t *testing.T) {
 	l := rowsLimiter(t, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-arrived; cancel() }()
-	if _, err := l.Config(ctx, order{"a", "s"}); !errors.Is(err, context.Canceled) {
+	if _, err := configFor(l, ctx, order{"a", "s"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
 	select {
@@ -373,7 +450,7 @@ func TestACallThatNobodyWaitsForStops(t *testing.T) {
 		t.Fatal("the call goes on")
 	}
 	f.set(func() { f.answer = nil })
-	if _, err := l.Config(context.Background(), order{"a", "s"}); err != nil {
+	if _, err := configFor(l, context.Background(), order{"a", "s"}); err != nil {
 		t.Errorf("the next caller got %v", err)
 	}
 }
@@ -393,7 +470,7 @@ func TestManyCallersAtOnce(t *testing.T) {
 	var all sync.WaitGroup
 	for i := range 400 {
 		all.Go(func() {
-			if _, err := l.Config(context.Background(), order{fmt.Sprint(i % 150), "s"}); err != nil {
+			if _, err := configFor(l, context.Background(), order{fmt.Sprint(i % 150), "s"}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -407,8 +484,8 @@ func TestManyCallersAtOnce(t *testing.T) {
 // A function's clients add to the options of its config. That must not reach another's.
 func TestConfigsDoNotShareTheirOptions(t *testing.T) {
 	l := rowsLimiter(t, newFakeSTS(t))
-	a, _ := l.Config(context.Background(), order{"a", "s"})
-	b, _ := l.Config(context.Background(), order{"b", "s"})
+	a, _ := configFor(l, context.Background(), order{"a", "s"})
+	b, _ := configFor(l, context.Background(), order{"b", "s"})
 	if len(a.APIOptions) == 0 || &a.APIOptions[0] == &b.APIOptions[0] {
 		t.Error("two callers' configs have the same list of options")
 	}

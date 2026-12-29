@@ -1,0 +1,389 @@
+package connect
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+// fakeLimiter is a consumer that takes limits. Its variables are named as a Lambda's.
+type fakeLimiter struct {
+	fakeConsumer
+	limits func([]offer.Limit) []schema.FieldError
+}
+
+func (fakeLimiter) Generate(map[string]any, emit.Context, emit.Emitter) error { return nil }
+func (fakeLimiter) GoRequires() []emit.GoRequire                              { return nil }
+func (fakeLimiter) LimitGoRequires() []emit.GoRequire                         { return nil }
+func (fakeLimiter) DeliveredKey(target, key string) string {
+	return strings.ToUpper(strings.ReplaceAll(target, "-", "_") + "_" + key)
+}
+func (f fakeLimiter) CheckLimits(_ map[string]any, limits []offer.Limit) []schema.FieldError {
+	if f.limits == nil {
+		return nil
+	}
+	return f.limits(limits)
+}
+
+var _ kind.Limiter = fakeLimiter{}
+
+// folders is a target like a bucket whose connections can be for one folder.
+type folders struct {
+	fakeTarget
+	several bool
+	// change, if set, has the last word on the effects.
+	change func(settings map[string]any, out []offer.Effect) []offer.Effect
+}
+
+func (f folders) Offer() offer.Offer {
+	return offer.Offer{Description: "d", Several: f.several, Requires: []offer.Capability{offer.Principal}, Settings: []schema.Field{
+		{Name: "profile", Type: schema.StringType, Choices: []string{"read", "write"}, Default: "read", Description: "d", Example: "read"},
+		{Name: "folder", Type: schema.StringType, InLimit: true, Default: "", Description: "d", Example: "a/"},
+	}}
+}
+
+func (f folders) Effects(_ string, _, settings map[string]any, _ []string, _ []offer.Capability) ([]offer.Effect, error) {
+	folder := settings["folder"].(string)
+	action := map[string]string{"read": "s3:GetObject", "write": "s3:PutObject"}[settings["profile"].(string)]
+	list := offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")})
+	if folder != "" {
+		list = offer.PolicyWith("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")},
+			offer.Condition{Operator: "StringLike", Key: "s3:prefix", Values: []offer.Value{offer.Literal(folder + "*")}})
+	}
+	out := []offer.Effect{
+		offer.Policy("Allow", []string{action}, []offer.Value{offer.RefTo("arn", "/"+folder+"*")}), list,
+		offer.Pair("bucket_arn", offer.RefTo("arn", ""), offer.Between(20, 70)),
+		offer.Pair("bucket_name", offer.RefTo("name", ""), offer.AtMost(63)),
+	}
+	if f.change != nil {
+		out = f.change(settings, out)
+	}
+	return out, nil
+}
+
+func limitKinds() kinds {
+	k := stdKinds()
+	k["limiter"] = fakeLimiter{fakeConsumer: fakeConsumer{name: "limiter", caps: both}}
+	k["folders"] = folders{fakeTarget: fakeTarget{name: "folders"}}
+	return k
+}
+
+// limited is a definition with connections to photos and plain, and the one limit own.
+func limited(values []offer.LimitValue, allow ...parse.Connection) []parse.Definition {
+	d := def("limiter", "fn", "fn.yaml", conn("photos", nil), conn("plain", nil))
+	d.Limits = []parse.Limit{{Name: "own", Description: "the caller's", Values: values, Allow: allow}}
+	return []parse.Definition{d, def("folders", "photos", "p.yaml"), def("target", "plain", "t.yaml")}
+}
+
+func user(names ...string) []offer.LimitValue {
+	var out []offer.LimitValue
+	for _, n := range names {
+		out = append(out, offer.LimitValue{Name: n, Source: offer.FromToken, Detail: "sub"})
+	}
+	return out
+}
+
+func folder(f string) parse.Connection { return conn("photos", map[string]any{"folder": f}) }
+
+func TestALimitIsMadeOfTheTargetsEffects(t *testing.T) {
+	second := folder("shared/")
+	second.Entry = 1
+	third := conn("photos", map[string]any{"folder": "more/${user}/"})
+	third.Entry = 2
+	g, ds := resolve(limited(user("user"), folder("users/${user}/"), second, third), limitKinds().lookup)
+	if len(ds) > 0 {
+		t.Fatalf("%+v", ds)
+	}
+	n, _ := g.Node("fn")
+	if len(n.Limits) != 1 {
+		t.Fatalf("limits = %+v", n.Limits)
+	}
+	l := n.Limits[0]
+	var got, want any
+	if err := json.Unmarshal([]byte(l.Policy), &got); err != nil {
+		t.Fatalf("%v: %s", err, l.Policy)
+	}
+	object := func(folder string) string {
+		return `{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "${env:PHOTOS_BUCKET_ARN}/` + folder + `*"},
+			{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "${env:PHOTOS_BUCKET_ARN}", "Condition": {"StringLike": {"s3:prefix": "` + folder + `*"}}}`
+	}
+	if err := json.Unmarshal([]byte(`{"Version": "2012-10-17", "Statement": [`+object("users/${user}/")+","+object("shared/")+","+object("more/${user}/")+`]}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("policy = %s", l.Policy)
+	}
+	if !reflect.DeepEqual(l.Variables, map[string]offer.Length{"PHOTOS_BUCKET_ARN": offer.Between(20, 70)}) {
+		t.Errorf("variables = %+v", l.Variables)
+	}
+	entries := []offer.LimitEntry{}
+	for _, f := range []string{"users/${user}/", "shared/", "more/${user}/"} {
+		entries = append(entries, offer.LimitEntry{Target: "photos", Settings: map[string]any{"profile": "read", "folder": f}})
+	}
+	if l.Name != "own" || l.Description != "the caller's" || !reflect.DeepEqual(l.Values, user("user")) || !reflect.DeepEqual(l.Allow, entries) {
+		t.Errorf("limit = %+v", l)
+	}
+}
+
+func TestLimitsThatTheConnectionsDoNotAllow(t *testing.T) {
+	photos := func(settings map[string]any) parse.Connection { return conn("photos", settings) }
+	for name, c := range map[string]struct {
+		values []offer.LimitValue
+		allow  parse.Connection
+		code   string
+		field  string
+		says   string
+	}{
+		"not connected":        {user("user"), conn("other", nil), diag.CodeLimitNotConnected, "limits.own.allow.other", "other"},
+		"nearly connected":     {user("user"), conn("photo", nil), diag.CodeLimitNotConnected, "limits.own.allow.photo", `"photos"`},
+		"a target that cannot": {user("user"), conn("plain", nil), diag.CodeLimitTargetCannotNarrow, "limits.own.allow.plain", "target"},
+		"an unknown setting":   {user("user"), photos(map[string]any{"foldr": "${user}/"}), diag.CodeUnknownField, "limits.own.allow.photos[0].foldr", `"folder"`},
+		"a value elsewhere":    {user("user"), photos(map[string]any{"profile": "${user}"}), diag.CodeFieldNotInChoices, "limits.own.allow.photos[0].profile", ""},
+		"undefined":            {user("user"), folder("${usr}/${user}/"), diag.CodeLimitValueUndefined, "limits.own.allow.photos[0].folder", `"user"`},
+		"a variable":           {user("user"), folder("${env:PHOTOS_BUCKET_ARN}/${user}/"), diag.CodeLimitValueUndefined, "limits.own.allow.photos[0].folder", "env:PHOTOS_BUCKET_ARN"},
+		"unused":               {user("other", "user"), folder("${user}/"), diag.CodeLimitValueUnused, "limits.own.values.other", "other"},
+		"another action":       {user("user"), photos(map[string]any{"profile": "write", "folder": "${user}/"}), diag.CodeLimitExceedsConnection, "limits.own.allow.photos[0]", "does not allow s3:PutObject"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, ds := resolve(limited(c.values, c.allow), limitKinds().lookup)
+			if c.allow.Settings == nil {
+				ds = slicesWithout(ds, diag.CodeLimitValueUnused) // which is true, too
+			}
+			d := only(t, ds, c.code)
+			if d.Field != c.field || d.File != "fn.yaml" || !strings.Contains(d.Summary+d.Hint, c.says) {
+				t.Errorf("%+v", d)
+			}
+		})
+	}
+}
+
+func slicesWithout(ds []diag.Diagnostic, code string) []diag.Diagnostic {
+	var out []diag.Diagnostic
+	for _, d := range ds {
+		if d.Code != code {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func TestMoreThanTheConnection(t *testing.T) {
+	for name, c := range map[string]struct {
+		connected []string // folders of the connection's entries
+		limit     string
+		ok        bool
+	}{
+		"all":                          {[]string{""}, "users/${user}/", true},
+		"inside":                       {[]string{"users/"}, "users/${user}/", true},
+		"the same":                     {[]string{"users/"}, "users/", true},
+		"above":                        {[]string{"users/a/"}, "users/", false},
+		"beside":                       {[]string{"users/"}, "other/${user}/", false},
+		"a value for the folder":       {[]string{"users/"}, "${user}/", false},
+		"one of two":                   {[]string{"a/", "users/"}, "users/${user}/", true},
+		"a wildcard and one character": {[]string{"users/?/"}, "users/*/", false},
+		"a value and one character":    {[]string{"users/?/"}, "users/${user}/", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defs := limited(user("user"), folder(c.limit))
+			defs[0].Connections = nil
+			for i, f := range c.connected {
+				cn := folder(f)
+				cn.Entry = i
+				defs[0].Connections = append(defs[0].Connections, cn)
+			}
+			k := limitKinds()
+			k["folders"] = folders{fakeTarget: fakeTarget{name: "folders"}, several: true,
+				change: func(_ map[string]any, out []offer.Effect) []offer.Effect { return append(out[:1:1], out[2:]...) }} // no conditions
+			_, ds := resolve(defs, k.lookup)
+			ds = slicesWithout(ds, diag.CodeLimitValueUnused)
+			if c.ok != (len(ds) == 0) {
+				t.Fatalf("%+v", ds)
+			}
+			if !c.ok {
+				only(t, ds, diag.CodeLimitExceedsConnection)
+			}
+		})
+	}
+}
+
+// What a target makes of a limit may not be what its author thought, or can be a mistake
+// in the target. Each is an error, as a limit that is wider than it looks is worse than none.
+func TestWhatATargetMakesOfALimit(t *testing.T) {
+	arn := []offer.Value{offer.RefTo("arn", "")}
+	isLimit := func(s map[string]any) bool { return s["folder"] != "" }
+	like := func(op, key string, values ...string) offer.Condition {
+		c := offer.Condition{Operator: op, Key: key}
+		for _, v := range values {
+			c.Values = append(c.Values, offer.Literal(v))
+		}
+		return c
+	}
+	statement := func(action string, resource offer.Value, conditions ...offer.Condition) offer.Effect {
+		return offer.PolicyWith("Allow", []string{action}, []offer.Value{resource}, conditions...)
+	}
+	tail := offer.RefTo("arn", "/${user}/*")
+	for name, c := range map[string]struct {
+		limit []offer.Effect
+		wide  []offer.Effect // the connection's, or nil for the usual
+		code  string         // "" if it is fine
+	}{
+		"nothing":                   {nil, nil, diag.CodeInternal},
+		"only a value":              {[]offer.Effect{offer.Pair("x", offer.RefTo("arn", ""), offer.AtMost(9))}, nil, diag.CodeInternal},
+		"assuming a role":           {[]offer.Effect{statement("sts:AssumeRole", tail)}, []offer.Effect{offer.Policy("Allow", []string{"sts:*"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeInternal},
+		"every action":              {[]offer.Effect{statement("*", tail)}, []offer.Effect{offer.Policy("Allow", []string{"*"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeInternal},
+		"an output of no variable":  {[]offer.Effect{statement("s3:GetObject", offer.RefTo("id", "/${user}/*"))}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.RefTo("id", "/*")})}, diag.CodeInternal},
+		"one condition twice":       {[]offer.Effect{statement("s3:ListBucket", arn[0], like("StringLike", "s3:prefix", "${user}/"), like("StringLike", "S3:Prefix", "b"))}, nil, diag.CodeInternal},
+		"an invalid effect":         {[]offer.Effect{offer.Policy("Allow", nil, arn)}, nil, diag.CodeInternal},
+		"a denial":                  {[]offer.Effect{statement("s3:GetObject", tail), offer.Policy("Deny", []string{"s3:PutObject"}, arn)}, nil, ""},
+		"a wildcard action":         {[]offer.Effect{statement("S3:getobject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:Get*"}, []offer.Value{offer.RefTo("arn", "/*")})}, ""},
+		"what is only denied":       {[]offer.Effect{statement("s3:PutObject", tail)}, []offer.Effect{offer.Policy("Deny", []string{"s3:PutObject"}, []offer.Value{offer.RefTo("arn", "/*")})}, diag.CodeLimitExceedsConnection},
+		"another output":            {[]offer.Effect{statement("s3:GetObject", offer.RefTo("name", "/${user}/*"))}, nil, diag.CodeLimitExceedsConnection},
+		"a literal for an output":   {[]offer.Effect{statement("s3:GetObject", offer.Literal("/${user}/*"))}, nil, diag.CodeLimitExceedsConnection},
+		"any resource":              {[]offer.Effect{statement("s3:GetObject", tail)}, []offer.Effect{offer.Policy("Allow", []string{"s3:GetObject"}, []offer.Value{offer.Literal("*")})}, ""},
+		"a lost condition":          {[]offer.Effect{statement("s3:GetObject", tail)}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
+		"another condition":         {[]offer.Effect{statement("s3:GetObject", tail, like("StringEquals", "k", "w"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v"))}, diag.CodeLimitExceedsConnection},
+		"no wildcard in Equals":     {[]offer.Effect{statement("s3:GetObject", tail, like("StringEquals", "k", "vw"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v*"))}, diag.CodeLimitExceedsConnection},
+		"the same condition":        {[]offer.Effect{statement("s3:GetObject", tail, like("StringEquals", "K", "v"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringEquals", "k", "v", "w"))}, ""},
+		"a narrower condition":      {[]offer.Effect{statement("s3:GetObject", tail, like("StringLike", "k", "a/b*"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringLike", "k", "a/*"))}, ""},
+		"fewer things are excluded": {[]offer.Effect{statement("s3:GetObject", tail, like("StringNotLike", "k", "a"))}, []offer.Effect{statement("s3:GetObject", offer.RefTo("arn", "/*"), like("StringNotLike", "k", "a", "b"))}, diag.CodeLimitExceedsConnection},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := limitKinds()
+			k["folders"] = folders{fakeTarget: fakeTarget{name: "folders"}, change: func(settings map[string]any, usual []offer.Effect) []offer.Effect {
+				if isLimit(settings) {
+					return c.limit
+				}
+				if c.wide != nil {
+					// A connection cannot have a condition yet, so it is compared by itself below.
+					return append(c.wide, usual[2:]...)
+				}
+				return usual
+			}}
+			var ds []diag.Diagnostic
+			if conditional := func() bool {
+				for _, e := range c.wide {
+					if p, ok := e.Policy(); ok && len(p.Conditions) > 0 {
+						return true
+					}
+				}
+				return false
+			}(); conditional {
+				if excess(statementsOf(c.limit), statementsOf(c.wide)) != nil {
+					ds = []diag.Diagnostic{{Code: diag.CodeLimitExceedsConnection}}
+				}
+			} else {
+				_, ds = resolve(limited(user("user"), folder("${user}/")), k.lookup)
+			}
+			if c.code != "" {
+				only(t, ds, c.code)
+			} else if len(ds) > 0 {
+				t.Errorf("%+v", ds)
+			}
+		})
+	}
+}
+
+func TestALimitWithTwoEqualEntries(t *testing.T) {
+	second := conn("photos", map[string]any{"folder": "${user}/", "profile": "read"}) // the default
+	second.Entry = 1
+	_, ds := resolve(limited(user("user"), folder("${user}/"), second), limitKinds().lookup)
+	if d := only(t, ds, diag.CodeConnectionMultiple); d.Field != "limits.own.allow.photos[1]" {
+		t.Errorf("%+v", d)
+	}
+}
+
+// A connection that is wrong is reported once, and not again as one that is not there.
+func TestALimitOnAWrongConnection(t *testing.T) {
+	defs := limited(user("user"), folder("${user}/"))
+	defs[0].Connections[0].Settings = map[string]any{"profile": "x"}
+	_, ds := resolve(defs, limitKinds().lookup)
+	only(t, ds, diag.CodeFieldNotInChoices)
+}
+
+func TestTheKindChecksTheLimits(t *testing.T) {
+	k := limitKinds()
+	var got []offer.Limit
+	answer := []schema.FieldError{{Code: diag.CodeLimitNameClash, Field: "limits.own", Summary: "s", Hint: "h"}}
+	k["limiter"] = fakeLimiter{k["limiter"].(fakeLimiter).fakeConsumer, func(l []offer.Limit) []schema.FieldError { got = l; return answer }}
+	_, ds := resolve(limited(user("user"), folder("${user}/")), k.lookup)
+	if d := only(t, ds, diag.CodeLimitNameClash); d.File != "fn.yaml" || d.Field != "limits.own" || d.Summary != "s" || d.Hint != "h" {
+		t.Errorf("%+v", d)
+	}
+	if len(got) != 1 || got[0].Policy == "" {
+		t.Errorf("the kind got %+v", got)
+	}
+	// Also with what is wrong so far, to report all at once. Such a limit has no policy.
+	_, ds = resolve(limited(user("user"), folder("${usr}/${user}/")), k.lookup)
+	if len(ds) != 2 || got[0].Policy != "" {
+		t.Errorf("%+v, and the kind got %+v", ds, got)
+	}
+	answer[0].Code = "made-up"
+	_, ds = resolve(limited(user("user"), folder("${user}/")), k.lookup)
+	only(t, ds, diag.CodeInternal)
+
+	// The targets have no names here, which is an error of its own.
+	answer[0].Code = diag.CodeLimitPolicyUnchecked
+	if _, ds = ResolveWith(limited(user("user"), folder("${user}/")), k.lookup, Names{Environments: []string{"dev"}}); len(ds) != 0 {
+		t.Errorf("a length that no name gives is reported again: %+v", ds)
+	}
+	if _, ds = resolve(limited(user("user"), folder("${user}/")), k.lookup); len(ds) != 1 {
+		t.Errorf("%+v", ds)
+	}
+}
+
+// The modules cannot take a condition yet, so losing it would give a connection too much.
+func TestAConnectionWithAConditionIsRefused(t *testing.T) {
+	defs := limited(nil)
+	defs[0].Limits = nil
+	defs[0].Connections[0] = folder("a/")
+	_, ds := resolve(defs, limitKinds().lookup)
+	if d := only(t, ds, diag.CodeInternal); !strings.Contains(d.Summary, "condition") {
+		t.Errorf("%+v", d)
+	}
+}
+
+func TestCovers(t *testing.T) {
+	for _, c := range []struct {
+		pattern, text string
+		want          bool
+	}{
+		{"", "", true}, {"a", "a", true}, {"a", "ab", false}, {"ab", "a", false}, {"*", "", true}, {"*b", "ab", true}, {"*b", "abc", false},
+		{"a*c*", "abcd", true}, {"a?c", "abc", true}, {"a?c", "ac", false}, {"?", "*", false}, {"?", "?", true}, {"*", "*", true}, {"a", "*", false},
+		{"/???????/", "/${user}/", false}, {"/*/", "/${user}/", true}, {"/x/*", "/${user}/*", false},
+	} {
+		if got := covers(c.pattern, c.text); got != c.want {
+			t.Errorf("covers(%q, %q) = %v", c.pattern, c.text, got)
+		}
+	}
+}
+
+// Another connection can have an output of the same name, and a policy has to be short.
+func TestTheTextOfAPolicy(t *testing.T) {
+	defs := limited(user("user"), folder("a&b/${user}/"), folder("c/${user}/"))
+	defs[0].Limits[0].Allow[1].Entry = 1
+	defs[0].Connections = append([]parse.Connection{conn("archive", nil)}, defs[0].Connections...)
+	defs = append(defs, def("folders", "archive", "a.yaml"))
+	k := limitKinds()
+	k["folders"] = folders{fakeTarget: fakeTarget{name: "folders"}, change: func(_ map[string]any, out []offer.Effect) []offer.Effect {
+		return append([]offer.Effect{out[0], offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")})}, out[2:]...)
+	}}
+	g, ds := resolve(defs, k.lookup)
+	if len(ds) > 0 {
+		t.Fatalf("%+v", ds)
+	}
+	n, _ := g.Node("fn")
+	const want = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"${env:PHOTOS_BUCKET_ARN}/a&b/${user}/*"},` +
+		`{"Effect":"Allow","Action":"s3:ListBucket","Resource":"${env:PHOTOS_BUCKET_ARN}"},` +
+		`{"Effect":"Allow","Action":"s3:GetObject","Resource":"${env:PHOTOS_BUCKET_ARN}/c/${user}/*"}]}`
+	if got := n.Limits[0].Policy; got != want {
+		t.Errorf("policy = %s\nwant     %s", got, want)
+	}
+}

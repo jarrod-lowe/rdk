@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
@@ -40,10 +41,10 @@ func ownVersions(t *testing.T) map[string]string {
 func TestTheVersionsForProjectsAreThoseOfRdksGoMod(t *testing.T) {
 	own := ownVersions(t)
 	requires := Kind{}.GoRequires()
-	if len(requires) == 0 {
+	if len(requires) == 0 || len(Kind{}.LimitGoRequires()) == 0 {
 		t.Fatal("no requirements")
 	}
-	for _, r := range requires {
+	for _, r := range append(Kind{}.LimitGoRequires(), requires...) {
 		if r.Version == "" || r.Version != own[r.Path] {
 			t.Errorf("%s is asked for at %q, and rdk's go.mod requires %q", r.Path, r.Version, own[r.Path])
 		}
@@ -76,10 +77,22 @@ func TestTheVersionsForProjectsAreThoseOfRdksGoMod(t *testing.T) {
 // main.go and handler templates import; each is mapped to its module by
 // longest prefix against rdk's own go.mod, so a missing one is caught.
 func TestEveryGeneratedImportIsPinned(t *testing.T) {
-	imports := map[string]bool{eventsImport: true}
-	files, err := filepath.Glob("lambdaruntime/*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("glob: %v %v", files, err)
+	usual := Kind{}.GoRequires()
+	checkPinned(t, usual, eventsImport, "lambdaruntime/*.go")
+	limits := append(Kind{}.LimitGoRequires(), usual...)
+	checkPinned(t, limits, "github.com/aws/aws-sdk-go-v2/aws", "lambdalimits/*.go", "lambdalimits/launch/*.go")
+}
+
+func checkPinned(t *testing.T, requires []emit.GoRequire, inTemplates string, patterns ...string) {
+	t.Helper()
+	imports := map[string]bool{inTemplates: true}
+	var files []string
+	for _, p := range patterns {
+		found, err := filepath.Glob(p)
+		if err != nil || len(found) == 0 {
+			t.Fatalf("glob: %v %v", found, err)
+		}
+		files = append(files, found...)
 	}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -95,7 +108,7 @@ func TestEveryGeneratedImportIsPinned(t *testing.T) {
 	}
 
 	asked := map[string]bool{}
-	for _, r := range (Kind{}).GoRequires() {
+	for _, r := range requires {
 		asked[r.Path] = true
 	}
 	own := ownVersions(t)

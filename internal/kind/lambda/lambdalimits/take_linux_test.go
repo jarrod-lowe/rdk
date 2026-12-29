@@ -109,7 +109,7 @@ func TestMain(m *testing.M) {
 	} else {
 		r.Printed = fmt.Sprintf("%v %+v %#v", l, *l, *l)
 		l, _ = newLimiter[order](rows(), hidden.Load(), stsAt(os.Getenv("FAKE_STS")))
-		if cfg, err := l.Config(ctx, order{"c", "s"}); err != nil {
+		if cfg, err := configFor(l, ctx, order{"c", "s"}); err != nil {
 			r.Key = err.Error()
 		} else {
 			c, _ := cfg.Credentials.Retrieve(ctx)

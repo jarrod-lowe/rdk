@@ -30,7 +30,7 @@ func TestSpansSayNothingOfTheCaller(t *testing.T) {
 	ctx, parent := otel.Tracer("test").Start(context.Background(), "invocation")
 
 	in := order{Customer: secret, Shop: "s"}
-	cfg, err := l.Config(ctx, in)
+	cfg, err := configFor(l, ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestSpansSayNothingOfTheCaller(t *testing.T) {
 			ProjectionExpression: aws.String("notes." + secret), ExpressionAttributeValues: map[string]types.AttributeValue{":k": &types.AttributeValueMemberS{Value: secret}}})
 	}
 	f.set(func() { f.answer = deny })
-	if _, err := l.Config(ctx, order{Customer: secret + "8", Shop: "s"}); err == nil {
+	if _, err := configFor(l, ctx, order{Customer: secret + "8", Shop: "s"}); err == nil {
 		t.Fatal("no error")
 	}
 	parent.End()

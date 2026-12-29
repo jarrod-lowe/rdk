@@ -18,7 +18,7 @@ func folder(v Value) Limit {
 func limitOf[In any](t *testing.T, v Value, in In) (string, error) {
 	t.Helper()
 	f := newFakeSTS(t)
-	if _, err := limiterFor[In](t, f, folder(v)).Config(context.Background(), in); err != nil {
+	if _, err := configFor(limiterFor[In](t, f, folder(v)), context.Background(), in); err != nil {
 		if f.calls() != 0 {
 			t.Error("STS was asked for a refused caller")
 		}

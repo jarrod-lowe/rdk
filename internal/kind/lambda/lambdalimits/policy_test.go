@@ -17,16 +17,16 @@ func with(resource string) Limit {
 func TestValuesThatAreRefused(t *testing.T) {
 	f := newFakeSTS(t)
 	l := limiterFor[order](t, f, with("arn:aws:s3:::files/x:${a}#${b}/*"))
-	good := []string{"a", "x y", `"`, `\`, `\u002a`, "a{b}", "{aws}", "~!@%^&()_+-=[]|;'<>,.", strings.Repeat("a", 256)}
+	good := []string{"a", "x y", `"`, `\`, `\u002a`, "a{b}", "{aws}", "~!@%^&()_+-=[]|;'<>,.", strings.Repeat("a", 256), strings.Repeat(`"`, 128)}
 	bad := []string{"", "*", "a*", "?", "a?b", "$", "${b}", "${aws:username}", "\x00", "a\nb", "\t", "\x7f", "é", "\xff", "\u202e", "\uff0a",
-		"a:b", "a#b", ":", strings.Repeat("a", 257)}
+		"a:b", "a#b", ":", strings.Repeat("a", 257), strings.Repeat(`"`, 129)}
 	for _, v := range good {
-		if _, err := l.Config(context.Background(), order{v, "s"}); err != nil {
+		if _, err := configFor(l, context.Background(), order{v, "s"}); err != nil {
 			t.Errorf("%q is refused: %v", v, err)
 		}
 	}
 	for _, v := range bad {
-		_, err := l.Config(context.Background(), order{v, "s"})
+		_, err := configFor(l, context.Background(), order{v, "s"})
 		if !errors.Is(err, ErrRefused) {
 			t.Errorf("%q gives %v", v, err)
 			continue
@@ -37,7 +37,7 @@ func TestValuesThatAreRefused(t *testing.T) {
 	}
 	// Each value has its own separators, and those of every place that it is in.
 	for v, ok := range map[string]bool{"a:b": true, "a/b": false, "a#b": false} {
-		if _, err := l.Config(context.Background(), order{"c", v}); (err == nil) != ok {
+		if _, err := configFor(l, context.Background(), order{"c", v}); (err == nil) != ok {
 			t.Errorf("%q as the second value gives %v", v, err)
 		}
 	}
@@ -47,7 +47,7 @@ func TestValuesThatAreRefused(t *testing.T) {
 func policyOf(t *testing.T, limit Limit, in order) string {
 	t.Helper()
 	f := newFakeSTS(t)
-	if _, err := limiterFor[order](t, f, limit).Config(context.Background(), in); err != nil {
+	if _, err := configFor(limiterFor[order](t, f, limit), context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
 	return f.policies[0]
@@ -77,7 +77,7 @@ func TestThePolicyFromTheConnections(t *testing.T) {
 	f := newFakeSTS(t)
 	l := limiterFor[order](t, f, limit)
 	t.Setenv("FILES_ARN", "changed-later")
-	if _, err := l.Config(context.Background(), order{"env:FILES_ARN", "b"}); err != nil {
+	if _, err := configFor(l, context.Background(), order{"env:FILES_ARN", "b"}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(f.policies[0], `"arn:aws:s3:::fi\"les/env:FILES_ARN/*"`) {
@@ -149,12 +149,12 @@ func TestTheLengthOfThePolicy(t *testing.T) {
 	f := newFakeSTS(t)
 	l := limiterFor[order](t, f, with(strings.Repeat("x", 1900)+"/${a}"))
 	fits := strings.Repeat("a", 2048-len(policyOf(t, with(strings.Repeat("x", 1900)+"/${a}"), order{"a", "b"}))+1)
-	if _, err := l.Config(context.Background(), order{fits, "b"}); err != nil || len(f.policies[0]) != 2048 {
+	if _, err := configFor(l, context.Background(), order{fits, "b"}); err != nil || len(f.policies[0]) != 2048 {
 		t.Fatalf("a policy of 2,048: %v", err)
 	}
 	// What counts is the length after escaping.
 	for _, v := range []string{fits + "a", fits[1:] + `"`} {
-		_, err := l.Config(context.Background(), order{v, "b"})
+		_, err := configFor(l, context.Background(), order{v, "b"})
 		if err == nil || errors.Is(err, ErrRefused) || f.calls() != 1 {
 			t.Errorf("a policy of 2,049: %v, and STS had %d calls", err, f.calls())
 		}

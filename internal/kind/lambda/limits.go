@@ -1,0 +1,260 @@
+package lambda
+
+import (
+	"embed"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda/lambdalimits"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/ownmod"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+// limitsFS holds the source of the runtime for `limits:` (DD-37), shipped as lambdaruntime
+// is, but only to projects that have a function with limits.
+//
+//go:embed lambdalimits/*.go lambdalimits/launch/*.go lambdalimits/launch/variables.txt
+var limitsFS embed.FS
+
+const (
+	limitsDir = "lambdalimits"
+	launchDir = "lambdalimits/launch"
+	// launcherOut is where the launcher's main lands. It is not in lambda/, as the build
+	// program takes every directory there for a function.
+	launcherOut = "launcher"
+	// limitsPackage is the package of one function's limits, below its main. By it the build
+	// program knows that the function has limits.
+	limitsPackage = "limits"
+
+	httpRequest  = "APIGatewayV2HTTPRequest"
+	httpResponse = "APIGatewayV2HTTPResponse"
+)
+
+// limitGoRequires are the modules that the code for limits imports, besides goRequires.
+var limitGoRequires = []string{
+	"github.com/aws/aws-sdk-go-v2",
+	"github.com/aws/aws-sdk-go-v2/service/sts",
+	"github.com/aws/smithy-go",
+	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws",
+}
+
+// LimitGoRequires lists those modules at the versions in rdk's go.mod, as GoRequires does.
+func (Kind) LimitGoRequires() []emit.GoRequire {
+	var out []emit.GoRequire
+	for _, p := range limitGoRequires {
+		out = append(out, emit.GoRequire{Path: p, Version: ownmod.Version(p)})
+	}
+	return out
+}
+
+// goName is what the generated code calls a limit: OwnFiles for own-files.
+func goName(limit string) string {
+	var b strings.Builder
+	for _, word := range strings.Split(limit, "-") {
+		if word != "" {
+			b.WriteString(strings.ToUpper(word[:1]) + word[1:])
+		}
+	}
+	return b.String()
+}
+
+// runtimeValues is a limit's values as the runtime has them. The generated code makes the
+// same calls: see limits.go.tmpl.
+func runtimeValues(values []offer.LimitValue) []lambdalimits.Value {
+	var out []lambdalimits.Value
+	for _, v := range values {
+		switch v.Source {
+		case offer.FromToken:
+			out = append(out, lambdalimits.JWTClaim(v.Name, v.Detail))
+		case offer.FromCaller:
+			out = append(out, lambdalimits.IAMRole(v.Name))
+		case offer.FromInput:
+			out = append(out, lambdalimits.InputField(v.Name, v.Detail))
+		}
+	}
+	return out
+}
+
+// CheckLimits checks what the limits need of the function, and their policies by the rules of
+// the runtime itself, so that what is wrong stops rdk apply and not the function.
+func (Kind) CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.FieldError {
+	if len(limits) == 0 {
+		return nil
+	}
+	out := checkCallers(attrs, limits)
+	names := map[string]string{}
+	for _, l := range limits {
+		field := "limits." + l.Name
+		if first, clash := names[goName(l.Name)]; clash {
+			out = append(out, schema.FieldError{Code: diag.CodeLimitNameClash, Field: field,
+				Summary: fmt.Sprintf("the limits %q and %q would both be %s in Go", first, l.Name, goName(l.Name)), Hint: "rename one of them"})
+		} else {
+			names[goName(l.Name)] = l.Name
+		}
+		if l.Policy != "" {
+			out = append(out, checkPolicy(field+".allow", l)...)
+		}
+	}
+
+	own, _ := attrs["variables"].(map[string]any)
+	list, err := limitsFS.ReadFile(path.Join(launchDir, "variables.txt"))
+	if err != nil {
+		panic("lambda: the launcher's list of variables: " + err.Error()) // unreachable: it is embedded
+	}
+	removed := append(strings.Fields(string(list)), "AWS_EC2_METADATA_DISABLED")
+	for _, name := range slices.Sorted(maps.Keys(own)) {
+		if slices.Contains(removed, name) {
+			out = append(out, schema.FieldError{Code: diag.CodeLimitVariableRemoved, Field: "variables." + name,
+				Summary: fmt.Sprintf("a function with limits cannot have the variable %q: AWS's libraries get credentials by it, so rdk takes it out before the function starts", name),
+				Hint:    "remove or rename the variable"})
+		}
+	}
+	return out
+}
+
+// checkCallers checks that the function's input can have the values, and that they are all of
+// one kind of caller.
+func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldError {
+	input, _ := attrs["input"].(schema.TypeRef)
+	var out []schema.FieldError
+	var first offer.LimitSource // of an HTTP caller
+	for _, l := range limits {
+		for _, v := range l.Values {
+			field := "limits." + l.Name + ".values." + v.Name + ".from"
+			if v.Source == offer.FromInput {
+				if input.AWS == "" {
+					continue
+				}
+				hint := "use an input type of your own, whose fields the function's caller vouches for"
+				if input.AWS == httpRequest {
+					hint = "whoever sends a request chooses what is in it: use token.<claim> or caller.role"
+				}
+				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
+					Summary: fmt.Sprintf("%q cannot be %q, as the function's input is AWS's %s", field, v.From(), input.AWS), Hint: hint})
+				continue
+			}
+			if input.AWS != httpRequest {
+				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
+					Summary: fmt.Sprintf("%q is %q, which only an HTTP API can say, and the function's input is not { aws: %s }", field, v.From(), httpRequest),
+					Hint:    "use that input, or a value from input.<field>"})
+				continue
+			}
+			if first == "" {
+				first = v.Source
+			}
+			if v.Source != first {
+				out = append(out, schema.FieldError{Code: diag.CodeLimitCallersMixed, Field: field,
+					Summary: fmt.Sprintf("%q is %q, and another value is from %s: a function has one kind of caller", field, v.From(), first),
+					Hint:    "define two functions, one for each kind of caller, that share code"})
+			}
+		}
+	}
+	return out
+}
+
+// checkPolicy checks one limit's policy, and that no caller's can be too long.
+func checkPolicy(field string, l offer.Limit) []schema.FieldError {
+	lengths := map[string]int{}
+	var unknown []string
+	for _, name := range slices.Sorted(maps.Keys(l.Variables)) {
+		n, known := l.Variables[name].Max()
+		if !known {
+			unknown = append(unknown, name)
+			n, _ = l.Variables[name].Min()
+		}
+		lengths[name] = n
+	}
+	n, err := lambdalimits.Limit{Name: l.Name, Policy: l.Policy, Values: runtimeValues(l.Values)}.Longest(lengths)
+	switch {
+	case err != nil:
+		return []schema.FieldError{{Code: diag.CodeLimitValueUnsafe, Field: field,
+			Summary: fmt.Sprintf("the policy of %q could let one caller reach what is another's, or cannot be used: %v", field, err),
+			Hint:    "put a character such as / on both sides of ${...}, that is not a letter, a digit or a wildcard"}}
+	case n > lambdalimits.MaxPolicy:
+		return []schema.FieldError{{Code: diag.CodeLimitPolicyTooLarge, Field: field,
+			Summary: fmt.Sprintf("the policy of %q could be %d characters for a caller with long values, and AWS takes %d", field, n, lambdalimits.MaxPolicy),
+			Hint:    "make two limits of it, or use each value in fewer places"}}
+	case len(unknown) > 0:
+		return []schema.FieldError{{Code: diag.CodeLimitPolicyUnchecked, Field: field,
+			Summary: fmt.Sprintf("the policy of %q cannot be checked against AWS's limit of %d characters, because the longest value is unknown for: %s", field, lambdalimits.MaxPolicy, strings.Join(unknown, ", ")),
+			Hint:    "nothing to do unless the function's credentials are refused for size; then make two limits of it"}}
+	}
+	return nil
+}
+
+// limitData is one limit for the templates.
+type limitData struct {
+	offer.Limit
+	GoName string
+}
+
+// Comment is the limit in one line, as a line end would end the comment.
+func (l limitData) Comment() string { return strings.Join(strings.Fields(l.Description), " ") }
+
+// PolicyText is the policy as Go source.
+func (l limitData) PolicyText() string {
+	if strconv.CanBackquote(l.Policy) {
+		return "`" + l.Policy + "`"
+	}
+	return strconv.Quote(l.Policy)
+}
+
+// limitedData is what the templates of a function with limits are given.
+type limitedData struct {
+	codeData
+	Limits []limitData
+	// HTTP says that the function answers an HTTP API, so that a refused caller gets a 403.
+	HTTP bool
+}
+
+// generateLimits emits what is there only for a function with limits, instead of the usual
+// main and handler. events is the import for AWS's types, or "" if the function has none.
+func generateLimits(d codeData, input, output schema.TypeRef, events string, limits []offer.Limit, out emit.Emitter) error {
+	for _, dir := range []string{limitsDir, launchDir} {
+		if err := emitSource(out, limitsFS, dir, dir, ""); err != nil {
+			return err
+		}
+	}
+	managed := func(dir ...string) string {
+		return strconv.Quote(path.Join(append([]string{d.ModulePath, "rdk-managed"}, dir...)...))
+	}
+	launcher := codeData{Imports: []string{managed(launchDir)}}
+	if err := emitGo(out.Shared, path.Join(launcherOut, "main.go"), "launcher.go.tmpl", launcher); err != nil {
+		return err
+	}
+
+	data := limitedData{codeData: d, HTTP: output.AWS == httpResponse}
+	for _, l := range limits {
+		data.Limits = append(data.Limits, limitData{l, goName(l.Name)})
+	}
+	dir := path.Join("lambda", d.Name)
+	own := managed(dir, limitsPackage)
+	handler := handlerAlias + " " + strconv.Quote(path.Join(d.ModulePath, "handlers", d.Name))
+	inputImport := handler
+	if input.AWS != "" {
+		inputImport = events
+	}
+	for _, f := range []struct {
+		emit       func(string, []byte) error
+		path, tmpl string
+		imports    []string
+	}{
+		{out.Managed, path.Join(dir, "main.go"), "limited_main.go.tmpl", []string{managed(runtimeDir), managed(limitsDir), own, handler, events}},
+		{out.Managed, path.Join(dir, "main_test.go"), "limited_main_test.go.tmpl", []string{own, inputImport}},
+		{out.Managed, path.Join(dir, limitsPackage, "limits.go"), "limits.go.tmpl", []string{managed(limitsDir)}},
+		{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", []string{own, events}},
+	} {
+		data.Imports = sorted(slices.DeleteFunc(f.imports, func(i string) bool { return i == "" }))
+		if err := emitGo(f.emit, f.path, f.tmpl, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}

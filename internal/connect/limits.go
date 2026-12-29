@@ -1,0 +1,432 @@
+package connect
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+// resolveLimits resolves a definition's `limits:` (DD-37). links are its connections that
+// are good. The policy of a limit is made by the Effects of the targets, from the limit's own
+// settings, so that a limit and a connection cannot disagree on what a setting means.
+//
+// A limit with an error has no Policy, and there is no graph then. The kind still gets it,
+// so that all errors are reported at once.
+func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) ([]offer.Limit, []diag.Diagnostic) {
+	if len(c.Limits) == 0 {
+		return nil, nil
+	}
+	ck, _ := lookup(c.Kind)
+	limiter, ok := ck.(kind.Limiter)
+	if !ok {
+		return nil, []diag.Diagnostic{limitBug(c, "limits", "kind %q has limits but cannot have them; parse should have rejected this", c.Kind)}
+	}
+	var out []offer.Limit
+	var ds []diag.Diagnostic
+	unnamed := false
+	for _, given := range c.Limits {
+		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn,
+			field: "limits." + given.Name}
+		limit := r.resolve(given)
+		if len(r.ds) > 0 {
+			limit.Policy = ""
+		}
+		out, ds = append(out, limit), append(ds, r.ds...)
+		for _, e := range limit.Allow {
+			unnamed = unnamed || pn.unnamed(e.Target)
+		}
+	}
+	for _, fe := range limiter.CheckLimits(c.Attrs, out) {
+		if unnamed && fe.Code == diag.CodeLimitPolicyUnchecked {
+			continue // the error for the name is enough
+		}
+		if !diag.Known(fe.Code) {
+			ds = append(ds, limitBug(c, "limits", "kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary))
+			continue
+		}
+		ds = append(ds, diag.Diagnostic{Code: fe.Code, File: c.File, Field: fe.Field, Summary: fe.Summary, Hint: fe.Hint})
+	}
+	return out, ds
+}
+
+func limitBug(c parse.Definition, field, format string, args ...any) diag.Diagnostic {
+	return diag.Diagnostic{Code: diag.CodeInternal, File: c.File, Field: field, Summary: fmt.Sprintf(format, args...), Hint: "this is an rdk bug: report it"}
+}
+
+// limitResolver resolves one limit.
+type limitResolver struct {
+	c       parse.Definition
+	limiter kind.Limiter
+	links   []Link
+	byName  map[string]parse.Definition
+	lookup  func(string) (kind.Kind, bool)
+	names   Names
+
+	field     string
+	variables map[string]offer.Length
+	ds        []diag.Diagnostic
+}
+
+func (r *limitResolver) fail(code, field, summary, hint string) {
+	r.ds = append(r.ds, diag.Diagnostic{Code: code, File: r.c.File, Field: field, Summary: summary, Hint: hint})
+}
+
+func (r *limitResolver) bug(field, format string, args ...any) {
+	r.ds = append(r.ds, limitBug(r.c, field, format, args...))
+}
+
+func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
+	r.variables = map[string]offer.Length{}
+	out := offer.Limit{Name: given.Name, Description: given.Description, Values: given.Values, Variables: r.variables}
+	var statements []json.RawMessage
+	for _, cn := range given.Allow {
+		field := fmt.Sprintf("%s.allow.%s[%d]", r.field, cn.Target, cn.Entry)
+		settings, policies, ok := r.entry(field, cn, given.Values)
+		if !ok {
+			continue
+		}
+		if slices.ContainsFunc(out.Allow, func(e offer.LimitEntry) bool {
+			return e.Target == cn.Target && reflect.DeepEqual(e.Settings, settings)
+		}) {
+			r.fail(diag.CodeConnectionMultiple, field, fmt.Sprintf("%q allows the same as an entry before it", field), "remove one of them")
+			continue
+		}
+		out.Allow = append(out.Allow, offer.LimitEntry{Target: cn.Target, Settings: settings})
+		for _, p := range policies {
+			text, err := r.statement(cn.Target, p)
+			if err != nil {
+				r.bug(field, "a statement for %q cannot be in a limit: %v", cn.Target, err)
+				break
+			}
+			if !slices.ContainsFunc(statements, func(s json.RawMessage) bool { return bytes.Equal(s, text) }) {
+				statements = append(statements, text)
+			}
+		}
+	}
+	// As written, so that an entry with another error does not also make its values unused.
+	used := map[string]bool{}
+	for _, cn := range given.Allow {
+		for _, setting := range cn.Settings {
+			text, _ := setting.(string)
+			for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
+				used[m[1]] = true
+			}
+		}
+	}
+	for _, v := range given.Values {
+		if !used[v.Name] {
+			r.fail(diag.CodeLimitValueUnused, r.field+".values."+v.Name,
+				fmt.Sprintf("nothing in %q uses the value %q", r.field+".allow", v.Name),
+				fmt.Sprintf("put ${%s} in a setting there, or remove the value", v.Name))
+		}
+	}
+	policy, err := plainJSON(struct {
+		Version   string
+		Statement []json.RawMessage
+	}{"2012-10-17", statements})
+	if err != nil {
+		r.bug(r.field, "writing the policy: %v", err)
+	}
+	out.Policy = string(policy)
+	return out
+}
+
+// entry checks one entry of allow. It returns its settings, and what they allow.
+func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.LimitValue) (map[string]any, []offer.IdentityPolicy, bool) {
+	at := r.field + ".allow." + cn.Target
+	var connected []string
+	for _, o := range r.c.Connections {
+		connected = append(connected, o.Target)
+	}
+	if !slices.Contains(connected, cn.Target) {
+		hint := "add the connection: a limit narrows what a connection gives, and gives nothing itself"
+		if best, near := parse.Nearest(cn.Target, connected); near {
+			hint = fmt.Sprintf("did you mean %q?", best)
+		}
+		r.fail(diag.CodeLimitNotConnected, at, fmt.Sprintf("%q allows something on %q, which %q does not connect to", at, cn.Target, r.c.Name), hint)
+		return nil, nil, false
+	}
+	var given []offer.IdentityPolicy
+	linked := false
+	for _, l := range r.links {
+		if l.Target == cn.Target {
+			linked = true
+			given = append(given, statementsOf(l.Effects)...)
+		}
+	}
+	if !linked {
+		return nil, nil, false // the connection has an error, which is reported
+	}
+
+	t := r.byName[cn.Target]
+	tk, _ := r.lookup(t.Kind)
+	target, off, _ := kind.OfferOf(tk, t.Attrs) // it is connected, so it has an offer
+	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
+		r.fail(diag.CodeLimitTargetCannotNarrow, at,
+			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
+			"remove it: the credentials of a limit then reach nothing there; rdk cannot narrow this kind yet")
+		return nil, nil, false
+	}
+	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)
+	if err != nil {
+		var de *diag.Error
+		if errors.As(err, &de) {
+			r.ds = append(r.ds, de.Diagnostic)
+		} else {
+			r.bug(field, "validating settings: %v", err)
+		}
+		return nil, nil, false
+	}
+	if !r.placeholders(field, off.Settings, settings, values) {
+		return nil, nil, false
+	}
+
+	effects, err := target.Effects(cn.Target, t.Attrs, settings, r.names.primary(cn.Target), r.limiter.Capabilities())
+	if err != nil {
+		r.bug(field, "kind %q failed to compute the effects of a limit on %q: %v", t.Kind, cn.Target, err)
+		return nil, nil, false
+	}
+	for _, e := range effects {
+		if err := e.Valid(); err != nil {
+			r.bug(field, "kind %q returned an invalid effect for a limit on %q: %v", t.Kind, cn.Target, err)
+			return nil, nil, false
+		}
+	}
+	policies := statementsOf(effects)
+	if len(policies) == 0 {
+		r.bug(field, "kind %q allows nothing in a limit on %q", t.Kind, cn.Target)
+		return nil, nil, false
+	}
+	if err := excess(policies, given); err != nil {
+		r.fail(diag.CodeLimitExceedsConnection, field, fmt.Sprintf("%q allows more than the connection to %q gives: %v", field, cn.Target, err),
+			"allow less, or widen the connection; settings that are left out have the same defaults as in a connection")
+		return nil, nil, false
+	}
+	return settings, policies, true
+}
+
+// placeholders checks that each ${name} in the settings is one of the values.
+func (r *limitResolver) placeholders(field string, fields []schema.Field, settings map[string]any, values []offer.LimitValue) bool {
+	var names []string
+	for _, v := range values {
+		names = append(names, v.Name)
+	}
+	ok := true
+	for _, f := range fields {
+		text, _ := settings[f.Name].(string)
+		if !f.InLimit {
+			continue // parse has refused any there
+		}
+		for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
+			if slices.Contains(names, m[1]) {
+				continue
+			}
+			ok = false
+			hint := "the values are " + strings.Join(names, ", ") + ": use one, or add it to values"
+			if best, near := parse.Nearest(m[1], names); near {
+				hint = fmt.Sprintf("did you mean %q?", best)
+			}
+			r.fail(diag.CodeLimitValueUndefined, field+"."+f.Name, fmt.Sprintf("%q uses ${%s}, which is not one of the limit's values", field+"."+f.Name, m[1]), hint)
+		}
+	}
+	return ok
+}
+
+// statement is one statement of a limit's policy. What refers to an output of the target
+// becomes the variable that the connection delivers it in.
+func (r *limitResolver) statement(target string, p offer.IdentityPolicy) (json.RawMessage, error) {
+	var bad error
+	text := func(v offer.Value) string {
+		return v.Render(func(output, suffix string) string {
+			for _, l := range r.links {
+				if l.Target != target {
+					continue
+				}
+				for _, e := range l.Effects {
+					kv, ok := e.Pair()
+					if !ok {
+						continue
+					}
+					if o, s, isRef := kv.Value.Ref(); isRef && o == output && s == "" {
+						key := r.limiter.DeliveredKey(target, kv.Key)
+						r.variables[key] = kv.ValueLength
+						return "${env:" + key + "}" + suffix
+					}
+				}
+			}
+			bad = fmt.Errorf("it refers to the output %q, which the connection does not deliver", output)
+			return ""
+		})
+	}
+	texts := func(values []offer.Value) any {
+		var out []string
+		for _, v := range values {
+			out = append(out, text(v))
+		}
+		return shortList(out)
+	}
+	for _, a := range p.Actions {
+		// A role that is assumed does not keep the limit.
+		if service, _, _ := strings.Cut(a, ":"); covers(service, "sts") {
+			return nil, fmt.Errorf("the action %q could assume a role, which would lose the limit", a)
+		}
+	}
+	out := struct {
+		Effect           string
+		Action, Resource any
+		Condition        map[string]map[string]any `json:",omitempty"`
+	}{Effect: p.Effect, Action: shortList(p.Actions), Resource: texts(p.Resources)}
+	seen := map[string]bool{}
+	for _, c := range p.Conditions {
+		// In one statement IAM would take a second as more values for the first.
+		if id := c.Operator + " " + strings.ToLower(c.Key); seen[id] {
+			return nil, fmt.Errorf("it has two conditions %s on %s", c.Operator, c.Key)
+		} else {
+			seen[id] = true
+		}
+		if out.Condition == nil {
+			out.Condition = map[string]map[string]any{}
+		}
+		if out.Condition[c.Operator] == nil {
+			out.Condition[c.Operator] = map[string]any{}
+		}
+		out.Condition[c.Operator][c.Key] = texts(c.Values)
+	}
+	b, err := plainJSON(out)
+	return b, errors.Join(bad, err)
+}
+
+// shortList is a list as IAM's shorter form has it: a list of one is its item.
+func shortList(in []string) any {
+	if len(in) == 1 {
+		return in[0]
+	}
+	return in
+}
+
+// plainJSON is v without the escapes that JSON for a web page needs, which would make a
+// policy longer.
+func plainJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(b.Bytes()), nil
+}
+
+// statementsOf is the statements for the consumer's role among effects.
+func statementsOf(effects []offer.Effect) []offer.IdentityPolicy {
+	var out []offer.IdentityPolicy
+	for _, e := range effects {
+		if p, ok := e.Policy(); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// excess says what a limit allows that the connection does not, or nil. AWS would refuse it
+// anyway, as the credentials can do only what both allow. But the author thinks otherwise.
+//
+// Each action on each resource has to be within one statement of the connection. It can only
+// err by refusing: a limit whose access is split over two statements, say.
+func excess(limit, connection []offer.IdentityPolicy) error {
+	for _, p := range limit {
+		if p.Effect != "Allow" {
+			continue
+		}
+		for _, action := range p.Actions {
+			var may []offer.IdentityPolicy
+			for _, c := range connection {
+				if c.Effect == "Allow" && slices.ContainsFunc(c.Actions, func(a string) bool { return covers(strings.ToLower(a), strings.ToLower(action)) }) {
+					may = append(may, c)
+				}
+			}
+			if len(may) == 0 {
+				return fmt.Errorf("the connection does not allow %s", action)
+			}
+			for _, resource := range p.Resources {
+				if !slices.ContainsFunc(may, func(c offer.IdentityPolicy) bool {
+					return slices.ContainsFunc(c.Resources, func(r offer.Value) bool { return within(resource, r) }) && conditionsHold(p.Conditions, c.Conditions)
+				}) {
+					return fmt.Errorf("the connection allows %s on less", action)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// within says whether every resource of one value is also of the other.
+func within(narrow, wide offer.Value) bool {
+	if text, ok := wide.Literal(); ok && text == "*" {
+		return true
+	}
+	output, suffix, isRef := narrow.Ref()
+	wideOutput, wideSuffix, wideRef := wide.Ref()
+	if isRef != wideRef || output != wideOutput {
+		return false
+	}
+	if !isRef {
+		suffix, _ = narrow.Literal()
+		wideSuffix, _ = wide.Literal()
+	}
+	return covers(wideSuffix, suffix)
+}
+
+// conditionsHold says whether each of the connection's conditions is among the limit's, with
+// no other values.
+func conditionsHold(limit, connection []offer.Condition) bool {
+	for _, c := range connection {
+		if !slices.ContainsFunc(limit, func(l offer.Condition) bool {
+			if l.Operator != c.Operator || !strings.EqualFold(l.Key, c.Key) {
+				return false
+			}
+			if strings.Contains(c.Operator, "Not") { // there, fewer values allow more
+				return reflect.DeepEqual(l.Values, c.Values)
+			}
+			like := strings.Contains(c.Operator, "Like")
+			return !slices.ContainsFunc(l.Values, func(v offer.Value) bool {
+				return !slices.ContainsFunc(c.Values, func(w offer.Value) bool { return reflect.DeepEqual(v, w) || like && within(v, w) })
+			})
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// covers says whether IAM's pattern matches everything that text does, which can be a
+// pattern, too, or have a caller's value in it. Only a * takes in a * or a value.
+func covers(pattern, text string) bool {
+	const value = '\x00'
+	t := []rune(parse.Placeholder.ReplaceAllString(text, string(value)))
+	// reach[i] says whether the pattern so far matches the first i characters.
+	reach := make([]bool, len(t)+1)
+	reach[0] = true
+	for _, c := range pattern {
+		next := make([]bool, len(t)+1)
+		for i := range next {
+			switch {
+			case c == '*':
+				next[i] = reach[i] || i > 0 && next[i-1]
+			case i > 0 && reach[i-1]:
+				next[i] = t[i-1] == c || c == '?' && t[i-1] != '*' && t[i-1] != value
+			}
+		}
+		reach = next
+	}
+	return reach[len(t)]
+}
