@@ -75,7 +75,8 @@ type Grant struct {
 	// ForAccount says that For must also belong to the deployment's own account,
 	// which its ARN does not name.
 	ForAccount bool
-	// Actions are IAM actions, and Resources what they are allowed on.
+	// Actions are IAM actions, and Resources what they are allowed on. There are no
+	// Resources for a policy that the target's module writes: only it knows them.
 	Actions, Resources []string
 	// Effect is Allow or Deny.
 	Effect string
@@ -522,7 +523,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionTargetNoOffer, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q connects to %q, whose kind %q offers no connections", field, cn.Target, t.Kind),
-			Hint:    "connect to a resource whose kind offers connections, such as s3-bucket",
+			Hint:    "connect to a resource whose kind offers connections, such as s3-bucket or dynamodb-table",
 		})
 	}
 	for _, need := range o.Requires {
@@ -539,7 +540,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
-			Hint:    "keep one; a bucket can have several, and so can a module with access",
+			Hint:    "keep one; a bucket or a table can have several, and so can a module with access",
 		})
 	}
 	return offered{t, off, o}, diag.Diagnostic{}, false
@@ -660,6 +661,9 @@ func PermissionModule(consumer, target string) string {
 func grantOf(r offer.Rendered, consumer string, usersModule bool) (Grant, bool) {
 	if p, ok := r.Policy(); ok {
 		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, Condition: p.Condition, ByRdk: !usersModule}, true
+	}
+	if d, ok := r.Document(); ok {
+		return Grant{Holder: consumer, Actions: d.Actions, Effect: "Allow", ByRdk: !usersModule}, true
 	}
 	if p, ok := r.Permission(); ok {
 		return Grant{Holder: p.Service, Service: true, For: p.Source, ForAccount: p.SourceAccount, Actions: []string{p.Action},

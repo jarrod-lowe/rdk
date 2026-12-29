@@ -393,3 +393,123 @@ func TestTheLengthOfAVariableIsFromItsOwnConnection(t *testing.T) {
 		}
 	}
 }
+
+// withModels adds connections to two targets that every limit lets through, and to one, last,
+// that gives what last says.
+func withModels(k kinds, last ...offer.Effect) kinds {
+	pass := func(actions ...string) offer.Effect {
+		return offer.Document(offer.PolicyDocument{Output: "policy", Actions: actions, Size: 100, InLimits: true})
+	}
+	target := func(name string, out ...offer.Effect) fakeTarget {
+		return fakeTarget{name: name, effects: func(string, map[string]any, []offer.Capability) ([]offer.Effect, error) { return out, nil }}
+	}
+	k["model"] = target("model", pass("m:Use", "m:Ask"))
+	k["other-model"] = target("other-model", pass("m:Use"))
+	k["last"] = target("last", last...)
+	return k
+}
+
+func limitedWithModels(allow ...parse.Connection) []parse.Definition {
+	defs := limited(user("user"), allow...)
+	defs[0].Connections = append(defs[0].Connections, conn("small", nil), conn("big", nil), conn("last", nil))
+	second := defs[0].Limits[0]
+	second.Name = "second"
+	defs[0].Limits = append(defs[0].Limits, second)
+	return append(defs, def("model", "small", "s.yaml"), def("other-model", "big", "b.yaml"), def("last", "last", "l.yaml"))
+}
+
+// What is the same for all callers is in each limit without its name, once and at the end, and
+// everything else is only what the limit says.
+func TestEveryLimitLetsThroughWhatIsNobodys(t *testing.T) {
+	other := offer.Policy("Allow", []string{"m:Tune"}, []offer.Value{offer.Literal("*")})
+	g, ds := resolve(limitedWithModels(folder("${user}/")), withModels(limitKinds(), other).lookup)
+	if len(ds) > 0 {
+		t.Fatalf("%+v", ds)
+	}
+	plain, ds := resolve(limited(user("user"), folder("${user}/")), limitKinds().lookup)
+	if len(ds) > 0 {
+		t.Fatalf("%+v", ds)
+	}
+	n, _ := g.Node("fn")
+	p, _ := plain.Node("fn")
+	if len(p.Limits[0].Through) != 0 {
+		t.Errorf("with no such connection: %+v", p.Limits[0])
+	}
+	want := strings.TrimSuffix(p.Limits[0].Policy, "]}") + `,{"Effect":"Allow","Action":["m:Ask","m:Use"],"Resource":"*"}]}`
+	if len(n.Limits) != 2 {
+		t.Fatalf("%+v", n.Limits)
+	}
+	for _, l := range n.Limits {
+		if l.Policy != want || !slices.Equal(l.Through, []string{"big", "small"}) || len(l.Allow) != 1 || len(l.Variables) != 1 {
+			t.Errorf("%+v\nwant %s", l, want)
+		}
+	}
+}
+
+// It does not make a limit that narrows nothing into one that does, and need not be named.
+func TestWhatALimitLetsThroughIsNotItsOwn(t *testing.T) {
+	k := withModels(limitKinds(), offer.Policy("Allow", []string{"m:Tune"}, []offer.Value{offer.Literal("*")}))
+	_, ds := resolve(limitedWithModels(folder("shared/")), k.lookup)
+	if len(ds) != 2 || ds[0].Code != diag.CodeLimitValueUnused || ds[1].Code != diag.CodeLimitValueUnused {
+		t.Errorf("%+v", ds)
+	}
+	defs := limitedWithModels(folder("${user}/"), conn("small", nil))
+	defs[0].Limits = defs[0].Limits[:1]
+	_, ds = resolve(defs, k.lookup)
+	if d := only(t, ds, diag.CodeLimitTargetCannotNarrow); d.Field != "limits.own.allow.small" || !strings.Contains(d.Summary, "not needed") || !strings.Contains(d.Hint, "keep the connection") {
+		t.Errorf("%+v", d)
+	}
+}
+
+// A limit lets an action through on anything, so another connection that gives it would be in
+// every limit too, and nobody would have said so.
+func TestNothingElseIsLetThroughWithIt(t *testing.T) {
+	statements := func(actions ...string) offer.Effect {
+		return offer.Access([]perm.Statement{{Actions: actions, Resources: []string{"arn:aws:m:::x"}}})
+	}
+	for name, c := range map[string]struct {
+		gives offer.Effect
+		ok    bool
+	}{
+		"a statement":           {offer.Policy("Allow", []string{"m:Use"}, []offer.Value{offer.Literal("x")}), false},
+		"a denial":              {offer.Policy("Deny", []string{"m:Use"}, []offer.Value{offer.Literal("x")}), true},
+		"access":                {statements("sns:Publish", "m:ask"), false},
+		"access, by a wildcard": {statements("m:*"), false},
+		"access to more":        {statements("m:Tune", "n:Use"), true},
+		"a document":            {offer.Document(offer.PolicyDocument{Output: "p", Actions: []string{"m:U*"}, Size: 1}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := withModels(limitKinds(), c.gives)
+			_, ds := resolve(limitedWithModels(folder("${user}/")), k.lookup)
+			if c.ok {
+				if len(ds) > 0 {
+					t.Errorf("%+v", ds)
+				}
+				return
+			}
+			if d := only(t, ds, diag.CodeLimitLetsThrough); d.Field != "connections.last" || !strings.Contains(d.Summary, "big, small") {
+				t.Errorf("%+v", d)
+			}
+			// Without limits, or without a model, there is nothing wrong.
+			defs := limitedWithModels()
+			defs[0].Limits = nil
+			if _, ds := resolve(defs, k.lookup); len(ds) > 0 {
+				t.Errorf("with no limits: %+v", ds)
+			}
+		})
+	}
+}
+
+// Assuming a role loses the limit, however the action gets there.
+func TestNoRoleIsLetThroughALimit(t *testing.T) {
+	k := withModels(limitKinds())
+	k["model"] = fakeTarget{name: "model", effects: func(string, map[string]any, []offer.Capability) ([]offer.Effect, error) {
+		return []offer.Effect{offer.Document(offer.PolicyDocument{Output: "p", Actions: []string{"sts:AssumeRole"}, Size: 1, InLimits: true})}, nil
+	}}
+	defs := limitedWithModels(folder("${user}/"))
+	defs[0].Limits = defs[0].Limits[:1]
+	_, ds := resolve(defs, k.lookup)
+	if d := only(t, ds, diag.CodeInternal); !strings.Contains(d.Summary, "sts:AssumeRole") {
+		t.Errorf("%+v", d)
+	}
+}

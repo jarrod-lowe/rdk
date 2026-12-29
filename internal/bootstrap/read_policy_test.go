@@ -80,6 +80,7 @@ func readCalls() []policyCase {
 		bucket = "s3:ListBucket s3:GetBucketPolicy s3:GetBucketAcl s3:GetBucketCORS s3:GetBucketWebsite s3:GetBucketVersioning s3:GetBucketRequestPayment " +
 			"s3:GetBucketLogging s3:GetBucketTagging s3:GetBucketPublicAccessBlock s3:GetBucketAbac s3:GetBucketObjectLockConfiguration " +
 			"s3:GetAccelerateConfiguration s3:GetEncryptionConfiguration s3:GetLifecycleConfiguration s3:GetReplicationConfiguration s3:ListTagsForResource"
+		table = "dynamodb:DescribeTable dynamodb:DescribeContinuousBackups dynamodb:DescribeTimeToLive dynamodb:ListTagsOfResource"
 	)
 	var out []policyCase
 	for _, own := range []struct{ name, actions, arn, other string }{
@@ -87,6 +88,7 @@ func readCalls() []policyCase {
 		{"function", fn, fnARN + "acme-dev-api", fnARN + "payroll"},
 		{"log group", group, logARN + "/acme/dev/api", logARN + "/aws/lambda/payroll"},
 		{"bucket", bucket, bucketARN + "acme-dev-photos-111111111111-us-east-1-an", bucketARN + "payroll"},
+		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
 	} {
 		out = append(out,
 			policyCase{"its " + own.name, true, own.actions, own.arn, ownTags},
@@ -98,7 +100,14 @@ func readCalls() []policyCase {
 			policyCase{"a " + own.name + " with another name", false, own.actions, own.other, nil},
 			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
 	}
+	const profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
 	return append(out,
+		policyCase{"its model's profile", true, profile, profileARN, ownTags},
+		policyCase{"a profile that is gone", true, profile, profileARN, nil},
+		policyCase{"another project's profile", false, profile, profileARN, otherTags},
+		policyCase{"another environment's profile", false, profile, profileARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"AWS's own profile", false, profile, crossARN, nil},
+		policyCase{"other things in Bedrock", false, "bedrock:GetModelInvocationLoggingConfiguration bedrock:ListInferenceProfiles bedrock:GetGuardrail", "*", ownTags},
 		policyCase{"a role in another path", false, role, roleARN + "teams/acme-dev-api", nil},
 		policyCase{"another project's role with no path, whose name fits", false, role, roleARN + "acme-dev-api", otherTags},
 		policyCase{"looking for log groups", true, "logs:DescribeLogGroups", logARN + "x", nil},
@@ -109,7 +118,7 @@ func readCalls() []policyCase {
 		policyCase{"the state bucket's profile", true, "s3:GetBucketTagging", stateARN, nil},
 		policyCase{"the tracing layer", true, "lambda:GetLayerVersion", "arn:aws:lambda:ap-southeast-2:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4", nil},
 		policyCase{"another layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + acct + "layer:payroll:1", nil},
-		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes dynamodb:DescribeTable ssm:DescribeParameters", "*", ownTags})
+		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes kinesis:DescribeStream ssm:DescribeParameters", "*", ownTags})
 }
 
 // The two roles, each with a policy that allows everything, as a mistake or a

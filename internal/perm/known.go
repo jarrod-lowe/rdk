@@ -12,6 +12,9 @@ import "slices"
 // denial, unless its things can have a policy that lets a role in: those are in
 // roles.yaml, with what every repository's roles could reach.
 //
+// Calling a model is here too, as calling a function is in roles.yaml: it stores nothing, but
+// a deployment has no use for the answer, and each call costs money.
+//
 // It has no action that the provider makes to manage something. Such a one returns
 // contents too at times (the secret of a Cognito client); the spec lists them.
 var contents = map[string][]string{
@@ -19,7 +22,7 @@ var contents = map[string][]string{
 	"amplify":              {"GetArtifactUrl"},
 	"appsync":              {"GraphQL"},
 	"athena":               {"GetQueryResult*", "GetSessionEndpoint"},
-	"bedrock":              {"GetAgentMemory", "GetAnthropicMemor*", "GetAnthropicSession*", "GetDocumentContent", "GetInvocationStep"},
+	"bedrock":              {"GetAgentMemory", "GetAnthropicMemor*", "GetAnthropicSession*", "GetDocumentContent", "GetInvocationStep", "InvokeModel*"},
 	"bedrock-agentcore":    {"GetEvent", "GetMemoryRecord", "GetResourceApiKey", "GetResource*Token", "GetWorkloadAccessToken*", "ListEvents", "ListMemoryRecords"},
 	"cassandra":            {"GetRecords"},
 	"chime":                {"GetChannelMessage", "ListChannelMessages"},

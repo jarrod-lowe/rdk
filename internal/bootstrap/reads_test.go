@@ -60,6 +60,11 @@ func TestWhatPermissionsLetBothRolesRead(t *testing.T) {
 			{"what a command said, and a way in", false, "ssm:GetCommandInvocation ssm:ListCommandInvocations ssm:GetAccessToken", "*", ownTags},
 			{"what no statement writes out", false, "ssm:GetDocument ssm:DescribeSessions ssm:ListCommands", "*", nil},
 		}},
+		{"all of Bedrock", []string{"  - Effect: Allow\n    Action: \"bedrock:*\"\n    Resource: \"arn:aws:bedrock:us-west-2:${account}:*\"\n"}, []policyCase{
+			{"its settings", true, "bedrock:GetGuardrail", "arn:aws:bedrock" + account + "guardrail/g", ownTags},
+			{"a model's answer", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, ownTags},
+			{"the model behind it", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
+		}},
 		{"reads that a statement writes out", []string{machineGrant}, []policyCase{
 			{"in a plan, which checks a machine", true, "states:ValidateStateMachineDefinition", "*", nil},
 			{"a machine", true, "states:DescribeStateMachine states:ListTagsForResource", "arn:aws:states" + account + "stateMachine:acme-dev-x", ownTags},

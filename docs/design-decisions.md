@@ -1472,7 +1472,7 @@ stack has another path or boundary.
 add it there and raise `RolesVersion`; a test compares it with every
 connection. What raw modules declare in `access` (DD-23) goes at its end, in that repository's own
 template, with no new version: the stack lists its ids, and an apply stops while one is missing. The
-boundary is one policy of 6,144 characters, of which rdk's own part is 1,176 at the longest names, and
+boundary is one policy of 6,144 characters, of which rdk's own part is 2,270 at the longest names, and
 `rdk apply` counts it. The boundary leaves out `logs:CreateLogGroup`, so a destroyed Lambda's role
 cannot create its log group again.
 
@@ -1993,7 +1993,8 @@ not stop a bucket's own policy that lets in the whole account, nor the apply rol
 **Decision — the list is by tag where AWS shows it, and by name.** The roles read the settings of this environment's own
 functions, log groups, buckets and roles. "If exists", as a new or deleted thing has no tags to show: then the name
 decides, and Terraform gets "not found" and not "access denied". For a role that is gone IAM leaves out the path, so roles are
-named without it too, for reads. A new kind adds its reads and its names.
+named without it too, for reads. A new kind adds its reads and its names. An `ai-model`'s profile has no name in its ARN, so
+both roles can also read the settings of a profile with neither tag (DD-41).
 
 **Decision — the project's own data is refused too,** as a branch would read it. This environment's state is the one file that is
 not. Both roles are also refused calling a function, assuming a role, and decrypting directly or through Parameter Store or
@@ -2015,7 +2016,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, and 7 since DD-40). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2123,6 +2124,11 @@ gives one person another's data. With this, AWS refuses it.
   code runs, as Go runs package variables before `main`, and hands them to rdk's own code. A client that is made in the usual
   way has none, and does not fall back to anything.
 - **A function without `limits` is as before**, and so are its role and its zip.
+- **What is the same for every caller is in every limit, without its name** (the user's, 2026-12-29). So far that is an `ai-model`
+  (DD-41), as a model holds nothing of one caller's. Its kind says so (`InLimits`), and the limit's policy then has the kind's
+  actions on `*`. That is short, which matters with 2,048 characters, and AWS takes only what the role allows too. To hold that,
+  `rdk apply` refuses another connection of the function that gives one of those actions. The rest of the limit is checked as
+  before: it must still use a value.
 - **The boundary allows the one call, and the role of a function with limits has it.** It can only narrow. `RolesVersion` is 5, as
   a function whose boundary lacks it would refuse every caller.
 
@@ -2135,6 +2141,8 @@ beside the usual ones, which the next change to the code would forget.
 - **The credentials of the role are in the function's process.** Code that means to can find them. This is for mistakes.
 - Whoever may invoke the function directly can send it any token, as nothing in the event proves that an API sent it.
 - CloudTrail records each policy, with the caller's value in it.
+- A policy that a module attaches to the function's role by itself, by its `role_name`, is not one that rdk sees. If it gives leave
+  for another model, the limits of a function that uses an `ai-model` let that through.
 - A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
 - Rows of a table, and values that need a lookup (`from: rows`), come with the kind for tables.
 
@@ -2166,7 +2174,107 @@ environments (DD-9, DD-29).
 - **`rdk explain` lists them** as `variables.<NAME>`, and the generated README lists those that differ. rdk's own two and those from
   connections are not settings, and are not there.
 - **A policy can also give a setting that is on or off**, as a default or in an entry (DD-29, DD-30, DD-36), and not only a number
-  or a word. `false` is a value like any other, and is never taken for none. No kind has such a setting yet.
+  or a word. `false` is a value like any other, and is never taken for none. A table's `deletion_protection` (DD-40) is one.
+
+---
+
+## DD-40 — Rows in a table
+
+**Decision (the user's, 2026-12-29).** `kind: dynamodb-table` is a table that is charged by use, that AWS refuses to delete, and
+that no function can scan. The design is `docs/superpowers/specs/2026-12-29-dynamodb-table-design.md`.
+
+- **Every table has a partition key and a sort key, both text**, `PK` and `SK`, and an attribute that says when a row expires,
+  `ttl`. A definition can give other names. Text is enough, as a number can be written as text that sorts.
+- **On-demand everywhere, also in `prod`** (the user's). A default that costs money all the time would be a surprise. Only a policy
+  makes a table provisioned, and `rdk apply` then warns, with the policy, the environments and the levels, and no prices.
+- **`capacity_policy` names what a policy has under `capacity`**, by DD-36's rule for names. A level counts only for one of the two
+  modes. So an entry needs `read_units` only for the types of environment where its mode is `provisioned`, and a level that
+  counts in no environment that exists is an error (`policy-entry-unused`), as it would do nothing.
+- **The ceilings are 12,000 read and 4,000 write units a second.** A new table can sustain that, and runaway code costs less than
+  with AWS's own limit alone. `unlimited` takes one away.
+- **Deletion protection is on by default, in every environment.** So a definition that is removed, or a key that is renamed, fails
+  the deployment and keeps the rows. To delete a table takes two deployments. The plan in a pull request warns when a table loses its
+  protection, and when one would be deleted or replaced.
+- **The profiles are `read-only` and `read-write`, with no way to scan.** They list actions, and have no PartiQL, as one of its
+  statements can scan. A connection's resource is the table alone, and no index of it.
+- **`rows` holds a connection to partition keys**, whole or with a `*` at the end. AWS's condition for that
+  (`ForAllValues:StringLike` on `dynamodb:LeadingKeys`) also holds for a call that has no key at all, so each statement asks for one
+  as well (`Null`). `rows` is a list, as each row of one batch must fit one statement.
+- **`dynamodbtable.Statements` turns a profile and rows into statements**, apart from connections, for `limits` (DD-37). Until rows
+  can hold a value of the caller, a limit lets nothing of a table through, and `rdk apply` refuses one that names a table.
+- **The apply role has six actions and not `dynamodb:*`:** those that create, change, tag and delete a table. A write can return the row
+  that it replaces, and an export, a restore or a table's own policy would open the rows to others. All of that would get round
+  DD-34. The plan role reads settings and tags.
+- **The boundary allows a role the same eight actions on rows, in this environment's own tables.** It asks for the table's tags to
+  be there, and not only for no others to be, as a table has them from the start. `RolesVersion` is 7.
+- **The tag `Purpose` has the description, in the letters that DynamoDB takes.** What it refuses becomes a space.
+
+**Not chosen.** `prevent_destroy` in Terraform, which cannot be a variable, and which goes with the definition. A key of the
+project's own for the encryption, which costs money and protects from nobody here. Provisioned capacity in `prod` by default.
+
+**Residual risk / still open.**
+
+- **Another name for `expiry` cannot be deployed in one step.** DynamoDB takes no new name while the old one is on, and the AWS
+  provider does not turn it off first. An administrator has to, and the deploy roles cannot.
+- **With both ceilings `unlimited`, each plan may show a change to them that does nothing.** It depends on what AWS answers for a
+  table with none, and a live test has to show it.
+- **Where access control by tag is off for DynamoDB, no table can be made.** It is a setting of each account and region.
+- **None of it has run in AWS.** AWS's own list has the tags of the resource among the conditions of `CreateTable`, as the
+  apply role needs. The live test has to show that they are the new table's.
+- Streams, backups, indexes, auto scaling and rows in `limits` are left for later.
+
+---
+
+## DD-41 — One AI model, and nothing else
+
+**Decision (the user's, 2026-12-29).** `kind: ai-model` is one Bedrock application inference profile, which wraps one model or one
+of AWS's cross-Region profiles. A function lists it in `connections`, and can then use that model and no other.
+
+**Why.** A function that uses Bedrock needs leave for something, and the easy answer is every model there is. A profile is also
+the only thing of a model's that can have tags, so AWS counts what each model costs by project.
+
+- **The definition says a model and, if it is not the environment's own, a Region.** Not an ARN, which would name an account, and
+  no wildcard. A Region is one for all environments, as DD-9 asks. rdk never asks AWS, so a wrong model fails in the deployment.
+- **The model's ID says which of the two it is**, as their ARNs differ. AWS has no rule for that. A known geography at the start
+  (`apac`, `au`, `ca`, `eu`, `global`, `in`, `jp`, `us`, `us-gov`) is a cross-Region profile, and anything else is a model's
+  provider. The number of parts says nothing: `deepseek.v3.2` is a model. The limit of this is a geography that AWS adds later. If
+  a known provider follows it, or it has two letters or fewer, rdk refuses the ID (`model-source-unclear`) and does not guess.
+  Otherwise it is taken for a model, and AWS refuses the ARN.
+- **The module writes the policy**, and the function gets it whole, by the way that a custom module's `access` goes (DD-23). Only AWS
+  knows the Regions of a cross-Region profile, and a condition names the profile's ARN. A statement of an offer can say neither.
+  So `offer.Document` names the output that has the policy, and says which actions are in it and about how long it is. rdk
+  shows the actions, and counts the length towards IAM's limit. It is for this, and not in place of statements, which say more.
+- **The policy has two statements:** the profile, and the model in each Region that AWS reports, only for a call through the profile
+  (`bedrock:InferenceProfileArn`). So the model itself stays closed.
+- **The profile has no description**, as to change one replaces the profile. The definition's is its `Purpose` tag, in the letters
+  that Bedrock takes, which are fewer than S3's.
+- **Another model or Region makes a new profile before the old one goes.** Both have one name for a while, which AWS allows.
+- **Tried in AWS on 29 December 2026**, for a model and for an `au.` profile. The condition's key has the ARN of our own profile in
+  both cases, which AWS does not document. The models that the profile reports are all that the policy needs: nothing for AWS's
+  own profile. A call without the profile, another model, another Region and another environment's profile were all refused.
+- **The apply role makes profiles with the project's tags, and changes only those with them** (`ChangeOwn`). AWS makes up a
+  profile's ARN, so no name holds it, as for a function: the tags alone do. To make one, AWS also asks for leave on the model,
+  which has no tags to ask for (`ProfileModels`). That makes nothing by itself.
+- **The boundary allows a function the project's own profiles, and a model only through a profile of this account's.** A profile
+  without both tags is refused. `RolesVersion` is 6, as older roles can neither make a profile nor let a function use one.
+- **Neither deploy role may call a model.** Nothing of rdk's lets them. A definition's `permissions` could, so the calls are denied
+  when one names `bedrock`, as with the other denials of a service (DD-34).
+- **A function with `limits` (DD-37) uses its models with any limit.** No limit names one, as a model is the same for all callers.
+- **Where data goes is not part of this.** Nothing refuses `global.`, or asks for a reason. That is a requirement of its own.
+
+**Not chosen.** A list of Regions in the definition, which is a copy of AWS's that goes out of date. Leave for the model in every Region
+(`arn:aws:bedrock:*::foundation-model/…`), which is wider than it need be. `access` in a module of the user's, which works, but every
+project would write this policy again.
+
+**Residual risk / still open.**
+
+- **A call through a `global.` profile, and an `apac.` one, has not been tried.** For a global one AWS reports two models, one with
+  no Region in its ARN and one in the Region of the call.
+- **Both deploy roles can read the settings of a profile that has neither tag**, such as one that somebody made by hand: its name,
+  its model and its tags.
+- **Retagging was not tried in AWS.** That the apply role cannot take over a profile, or give its own away, is tested against rdk's
+  model of IAM. That Bedrock shows IAM the tags of a request was measured only for making a profile.
+- AWS can add Regions to a global profile. A profile that was made before keeps its policy until a deployment reads the list again.
 
 ---
 
@@ -2206,5 +2314,6 @@ environments (DD-9, DD-29).
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

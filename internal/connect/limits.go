@@ -35,8 +35,10 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 		return nil, nil, []diag.Diagnostic{limitBug(c, "limits", "kind %q has limits but cannot have them; parse should have rejected this", c.Kind)}
 	}
 	unnamed := false
+	through, more := throughLimits(c, links)
+	ds = append(ds, more...)
 	for _, given := range c.Limits {
-		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn,
+		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn, through: through,
 			field: "limits." + given.Name}
 		limit := r.resolve(given)
 		limits, ds = append(limits, limit), append(ds, r.ds...)
@@ -69,6 +71,55 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 	return limits, needed, ds
 }
 
+// passed is what every limit of a definition lets through whole.
+type passed struct{ targets, actions []string }
+
+// throughLimits finds it among the connections (offer.PolicyDocument.InLimits). A limit allows
+// those actions on anything, which is short, and as AWS takes only what the role allows too,
+// that is what the connections give. So no other connection may give one of the actions: the
+// limits would let that through as well.
+func throughLimits(c parse.Definition, links []Link) (passed, []diag.Diagnostic) {
+	var p passed
+	for _, l := range links {
+		for _, e := range l.Effects {
+			if d, ok := e.Document(); ok && d.InLimits {
+				p.targets, p.actions = append(p.targets, l.Target), append(p.actions, d.Actions...)
+			}
+		}
+	}
+	slices.Sort(p.targets)
+	slices.Sort(p.actions)
+	p.targets, p.actions = slices.Compact(p.targets), slices.Compact(p.actions)
+
+	var ds []diag.Diagnostic
+	reported := map[string]bool{}
+	for _, l := range links {
+		for _, e := range l.Effects {
+			var gives []string
+			if policy, ok := e.Policy(); ok && policy.Effect == "Allow" {
+				gives = policy.Actions
+			}
+			if d, ok := e.Document(); ok && !d.InLimits {
+				gives = d.Actions
+			}
+			statements, _ := e.Access()
+			for _, s := range statements {
+				gives = append(gives, s.Actions...)
+			}
+			for _, a := range p.actions {
+				if reported[l.Target] || !slices.ContainsFunc(gives, func(g string) bool { return covers(strings.ToLower(g), strings.ToLower(a)) }) {
+					continue
+				}
+				reported[l.Target] = true
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitLetsThrough, File: c.File, Field: "connections." + l.Target,
+					Summary: fmt.Sprintf("the connection to %q also gives %s, which every limit of %q lets through for %s, so no limit would hold what it gives", l.Target, a, c.Name, strings.Join(p.targets, ", ")),
+					Hint:    "take that action out of what the connection gives, or give it to another function"})
+			}
+		}
+	}
+	return p, ds
+}
+
 func limitBug(c parse.Definition, field, format string, args ...any) diag.Diagnostic {
 	return diag.Diagnostic{Code: diag.CodeInternal, File: c.File, Field: field, Summary: fmt.Sprintf(format, args...), Hint: "this is an rdk bug: report it"}
 }
@@ -81,6 +132,7 @@ type limitResolver struct {
 	byName  map[string]parse.Definition
 	lookup  func(string) (kind.Kind, bool)
 	names   Names
+	through passed
 
 	field     string
 	variables map[string]offer.Length
@@ -97,7 +149,7 @@ func (r *limitResolver) bug(field, format string, args ...any) {
 
 func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	r.variables = map[string]offer.Length{}
-	out := offer.Limit{Name: given.Name, Description: given.Description, Values: given.Values, Variables: r.variables}
+	out := offer.Limit{Name: given.Name, Description: given.Description, Values: given.Values, Through: r.through.targets, Variables: r.variables}
 	var statements []json.RawMessage
 	whole := true
 	for _, cn := range given.Allow {
@@ -124,6 +176,13 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 				statements = append(statements, text)
 			}
 		}
+	}
+	if len(r.through.actions) > 0 {
+		text, err := r.statement("", offer.IdentityPolicy{Effect: "Allow", Actions: r.through.actions, Resources: []offer.Value{offer.Literal("*")}})
+		if err != nil {
+			r.bug(r.field, "what %s gives cannot be in a limit: %v", strings.Join(r.through.targets, ", "), err)
+		}
+		statements = append(statements, text)
 	}
 	// As written, so that an entry with another error does not also make its values unused.
 	used := map[string]bool{}
@@ -182,13 +241,19 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 		return nil, nil, false // the connection has an error, which is reported
 	}
 
+	if slices.Contains(r.through.targets, cn.Target) {
+		r.fail(diag.CodeLimitTargetCannotNarrow, at,
+			fmt.Sprintf("%q is not needed in a limit: every limit of %q lets the function use it already, the same for all callers", cn.Target, r.c.Name),
+			"remove it from allow, and keep the connection")
+		return nil, nil, false
+	}
 	t := r.byName[cn.Target]
 	tk, _ := r.lookup(t.Kind)
 	target, off, _ := kind.OfferOf(tk, t.Attrs) // it is connected, so it has an offer
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
-			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket can be narrowed")
+			"remove it: the credentials of a limit then reach nothing there; so far only a connection to an s3-bucket can be narrowed. For the rest, use a function without limits")
 		return nil, nil, false
 	}
 	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)

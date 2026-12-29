@@ -1,0 +1,7 @@
+kind: lambda
+name: summarise
+description: Writes a summary of one document
+input: { type: SummariseRequest }
+output: { type: SummariseResult }
+connections:
+  haiku: [{}]

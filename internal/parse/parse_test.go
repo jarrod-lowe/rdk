@@ -81,7 +81,7 @@ func TestUnknownKindListsKnownKinds(t *testing.T) {
 
 func TestTheFirstPartOfAKindSuggestsTheWholeNames(t *testing.T) {
 	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "sizes.yaml": "kind: policy\nname: sizes\ndescription: d\nsizes: {}\n"}), "rdk")
-	errContains(t, err, "sizes.yaml", `unknown kind "policy"; did you mean "policy/lambda"`)
+	errContains(t, err, "sizes.yaml", `unknown kind "policy"; did you mean `, `"policy/lambda"`)
 }
 
 // A near-miss is the common case for an unknown kind, so say the likely fix.

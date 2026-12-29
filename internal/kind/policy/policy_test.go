@@ -128,3 +128,22 @@ func TestAPolicyWithOneBlockThatSaysNothing(t *testing.T) {
 		t.Errorf("got %+v", fe)
 	}
 }
+
+// A setting that counts only beside a value of another one is checked where the environments
+// are known, and an example of one that would do nothing is no example.
+func TestASettingThatDoesNotAlwaysCount(t *testing.T) {
+	table := schema.Kind{Name: "table", Fields: []schema.Field{
+		{Name: "capacity_policy", Type: schema.IdentifierType, Description: "d", Example: "small", Entry: []schema.Field{
+			{Name: "mode", Type: schema.StringType, Choices: []string{"a", "b"}, RdkDefault: "a", Description: "d", Example: "a"},
+			{Name: "top", Type: schema.IntType, RdkDefault: 5, When: &schema.When{Setting: "mode", Is: "a"}, Description: "d", Example: "9"},
+			{Name: "level", Type: schema.IntType, Required: true, When: &schema.When{Setting: "mode", Is: "b"}, Description: "d", Example: "7"},
+		}},
+	}}
+	block, _ := New("policy/table", table).Schema().Field("capacity")
+	if want := "{ mode: { default: a }, top: { default: 9 } }"; block.Item.Example != want {
+		t.Errorf("the example is %s, want %s", block.Item.Example, want)
+	}
+	if len(block.Item.Fields) != 3 || block.Item.Fields[2].Required || block.Item.Fields[2].Item.When != nil {
+		t.Errorf("%+v", block.Item.Fields)
+	}
+}

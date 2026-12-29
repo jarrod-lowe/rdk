@@ -1,0 +1,6 @@
+# One model, in a Region that is not the environment's.
+kind: ai-model
+name: rerank
+description: Puts search results in order, best first
+model: cohere.rerank-v3-5:0
+region: us-west-2

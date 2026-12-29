@@ -160,6 +160,7 @@ type row struct {
 const (
 	gap  = "  "
 	none = "none"
+	dash = "-" // for a setting that does not count
 )
 
 // text is the table: a row for each setting, a column for each environment, and then who
@@ -199,7 +200,7 @@ func (t table) text() string {
 				sources = append(sources, source)
 			}
 			from[source] = append(from[source], t.columns[i].Name)
-			if c[0].Value == nil {
+			if c[0].Value == nil && c[0].Source.Unused == "" {
 				missing = append(missing, t.columns[i].Name)
 			}
 		}
@@ -232,6 +233,9 @@ func (t table) text() string {
 // cell is a value in the table. Without one, rdk apply refuses the environment. A text
 // that the table would hide, break or confuse with that is in quotes.
 func cell(v settings.Value) string {
+	if v.Source.Unused != "" {
+		return dash
+	}
 	if v.Value == nil {
 		return none
 	}
@@ -243,12 +247,15 @@ func cell(v settings.Value) string {
 	return text
 }
 
-// source is where a value came from, in words, and under which key if asked.
+// source is where a value came from, in words, and under which key if asked. For a
+// setting that does not count it is why.
 func (t table) source(s settings.Source, key bool) string {
 	var out string
 	switch {
 	case s == settings.Source{}:
 		return "rdk's own default"
+	case s.Unused != "":
+		return "not used while " + s.Unused
 	case s.Entry != "":
 		out = fmt.Sprintf("%s %q in %s/%s", s.Field, s.Entry, t.dir, s.File)
 	case s.Key != "":
@@ -286,7 +293,10 @@ func (t table) records() []diag.Diagnostic {
 				items = append(items, t.attrs(v))
 			}
 			text := fmt.Sprintf("%s is %s in %s: %s", r.setting, cell(c[0]), e.Name, t.source(c[0].Source, true))
-			if c[0].Value == nil {
+			switch {
+			case c[0].Source.Unused != "":
+				text = fmt.Sprintf("%s in %s: %s", r.setting, e.Name, t.source(c[0].Source, true))
+			case c[0].Value == nil:
 				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, strings.TrimPrefix(t.source(c[0].Source, true), "from "))
 			}
 			if len(lost) > 0 {
@@ -303,7 +313,10 @@ func (t table) records() []diag.Diagnostic {
 func (t table) attrs(v settings.Value) []diag.Attr {
 	var out []diag.Attr
 	switch value := v.Value.(type) {
-	case nil: // an entry with none
+	case nil: // an entry with none, or a setting that does not count
+		if v.Source.Unused != "" {
+			out = append(out, diag.Bool("unused", true))
+		}
 	case int:
 		out = append(out, diag.Int("value", value))
 	case bool:

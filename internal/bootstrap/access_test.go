@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -94,7 +95,7 @@ func TestTheBoundaryHasTheAccess(t *testing.T) {
 			now["Outputs"], old["Outputs"] = nil, nil
 			a, _ := json.Marshal(old)
 			b, _ = json.Marshal(now)
-			if string(a) != string(b) || out["RolesVersion"].(map[string]any)["Value"] != "5" {
+			if string(a) != string(b) || out["RolesVersion"].(map[string]any)["Value"] != strconv.Itoa(RolesVersion) {
 				t.Error("something else in the template changed")
 			}
 		})

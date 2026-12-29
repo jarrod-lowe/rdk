@@ -11,6 +11,44 @@
 
 # Every action of the services that all repositories' roles read with a wildcard. A test fails
 # for one that is not here, by the template and by the list of actions that cfn-lint has.
+dynamodb:BatchGetItem refused
+dynamodb:ConditionCheckItem refused
+dynamodb:DescribeBackup settings
+dynamodb:DescribeBulkOperation settings
+dynamodb:DescribeContinuousBackups settings
+dynamodb:DescribeContributorInsights settings
+dynamodb:DescribeEndpoints settings
+dynamodb:DescribeExport settings
+dynamodb:DescribeGlobalTable settings
+dynamodb:DescribeGlobalTableSettings settings
+dynamodb:DescribeImport settings
+dynamodb:DescribeKinesisStreamingDestination settings
+dynamodb:DescribeLimits settings
+dynamodb:DescribeReservedCapacity settings
+dynamodb:DescribeReservedCapacityOfferings settings
+dynamodb:DescribeStream settings
+dynamodb:DescribeTable settings
+dynamodb:DescribeTableReplicaAutoScaling settings
+dynamodb:DescribeTimeToLive settings
+dynamodb:GetAbacStatus settings
+dynamodb:GetItem refused
+dynamodb:GetRecords refused
+dynamodb:GetResourcePolicy settings
+dynamodb:GetShardIterator settings
+dynamodb:ListBackups settings
+dynamodb:ListBulkOperations settings
+dynamodb:ListContributorInsights settings
+dynamodb:ListExports settings
+dynamodb:ListGlobalTables settings
+dynamodb:ListImports settings
+dynamodb:ListStreams settings
+dynamodb:ListTables settings
+dynamodb:ListTagsOfResource settings
+dynamodb:PartiQLSelect refused
+dynamodb:Query refused
+dynamodb:ReadDataForReplication refused
+dynamodb:Scan refused
+dynamodb:SearchVectors refused
 iam:GetAccessKeyLastUsed settings
 iam:GetAccountAuthorizationDetails open the account's, so no name of this environment's reaches it
 iam:GetAccountEmailAddress settings
@@ -340,7 +378,11 @@ bedrock:GetAnthropicSessionThreadEvents refused
 bedrock:GetAnthropicSessionThreadEventsWithResponseStream refused
 bedrock:GetAnthropicSessionThreads refused
 bedrock:GetDocumentContent refused
+bedrock:GetInferenceProfile settings
 bedrock:GetInvocationStep refused
+bedrock:InvokeModel refused
+bedrock:InvokeModelWithResponseStream refused
+bedrock:ListTagsForResource settings
 bedrock:ValidateFlowDefinition named
 budgets:ViewBudget named
 cassandra:GetRecords refused
@@ -407,15 +449,6 @@ dax:BatchGetItem refused
 dax:GetItem refused
 ds:CheckAlias named
 ds:VerifyTrust named
-dynamodb:BatchGetItem refused
-dynamodb:ConditionCheckItem refused
-dynamodb:GetItem refused
-dynamodb:GetRecords refused
-dynamodb:PartiQLSelect refused
-dynamodb:Query refused
-dynamodb:ReadDataForReplication refused
-dynamodb:Scan refused
-dynamodb:SearchVectors refused
 ebs:GetSnapshotBlock refused
 ec2:DescribeInstanceAttribute open the provider manages the resource with it, and it returns a secret
 ec2:DescribeLaunchTemplateVersions open the provider manages the resource with it, and it returns a secret

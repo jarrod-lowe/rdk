@@ -35,10 +35,12 @@ const previousRdk = "v0.4.10"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
+	"ai-model":  "the kind `ai-model` is new",
 	"defaults":  "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"limits":    "a function's `limits`, and a bucket's `folder`, are new",
 	"retention": "a bucket's `retention_policy`, `storage_policy`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
 	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
+	"table":     "the kinds `dynamodb-table` and `policy/dynamodb-table` are new",
 	"variables": "a function's `variables` are new",
 }
 

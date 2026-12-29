@@ -1,0 +1,10 @@
+kind: lambda
+name: reader
+description: Reads one person's threads
+input: { type: ReadRequest }
+output: { type: ReadResult }
+connections:
+  main:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["LOGIN#*", ACCTS] }
+  sessions: [{ profile: read-only }]

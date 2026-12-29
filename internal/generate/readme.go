@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -76,6 +77,9 @@ func writeLimits(b *strings.Builder, n connect.Node) {
 		b.WriteString(fmt.Sprintf("- %s: %s\n", l.Name, escapeNewlines(escapeMarkdown(l.Description))))
 		for _, e := range l.Allow {
 			b.WriteString(fmt.Sprintf("  - Allows, on %s: %s\n", e.Target, strings.Join(settingItems(e.Settings), ", ")))
+		}
+		if len(l.Through) > 0 {
+			b.WriteString(fmt.Sprintf("  - Allows, as every limit here does, the use of: %s\n", strings.Join(l.Through, ", ")))
 		}
 		for _, v := range l.Values {
 			b.WriteString(fmt.Sprintf("  - %s is %s\n", codeSpan("${"+v.Name+"}"), limitSource(v)))
@@ -192,6 +196,8 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- Lambda functions, with their permissions and URLs\n")
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
+			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
+			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
 			b.WriteString("For another service, such as SQS or EventBridge, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
@@ -203,7 +209,8 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces and the project's buckets. For more, a module's definition declares profiles in\n")
+			b.WriteString("traces, the project's buckets and tables, and models through the project's own Bedrock application\n")
+			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
 			b.WriteString("module writes that role's policy. To give a policy to a function for something that is itself\n")
@@ -251,6 +258,51 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			if p.Definition == d.Name {
 				writeProfile(&b, p, graph)
 			}
+		}
+	}
+	return b.String()
+}
+
+// catalogueSections has a section for each kind that asks for one (kind.Catalogued) and has
+// definitions, by its title.
+func catalogueSections(defs []parse.Definition, graph connect.Graph) string {
+	var kinds []kind.Catalogued
+	of := map[string][]parse.Definition{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if c, ok := k.(kind.Catalogued); ok {
+			if of[d.Kind] == nil {
+				kinds = append(kinds, c)
+			}
+			of[d.Kind] = append(of[d.Kind], d)
+		}
+	}
+	slices.SortFunc(kinds, func(a, b kind.Catalogued) int { return strings.Compare(a.Name(), b.Name()) })
+	var b strings.Builder
+	for _, k := range kinds {
+		title, item, text := k.Catalogue()
+		b.WriteString("\n## " + title + "\n\n" + text + "\n")
+		list := of[k.Name()]
+		slices.SortFunc(list, func(x, y parse.Definition) int { return strings.Compare(x.Name, y.Name) })
+		for _, d := range list {
+			description, _ := d.Attrs["description"].(string)
+			b.WriteString(fmt.Sprintf("\n### %s %s\n\n- Description: %s\n", d.Name, item, escapeNewlines(escapeMarkdown(description))))
+			for _, f := range k.CatalogueItem(d.Attrs) {
+				value := escapeNewlines(escapeMarkdown(f.Value))
+				if f.Code {
+					value = codeSpan(f.Value)
+				}
+				b.WriteString("- " + f.Name + ": " + value + "\n")
+			}
+			node, _ := graph.Node(d.Name)
+			var users []string
+			for _, in := range node.In {
+				users = append(users, codeSpan(in.Consumer))
+			}
+			if len(users) == 0 {
+				users = []string{"nothing"}
+			}
+			b.WriteString("- Connected from: " + strings.Join(slices.Compact(users), ", ") + "\n")
 		}
 	}
 	return b.String()
@@ -520,7 +572,8 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	b.WriteString("value in a definition comes before a default.\n\n")
 	for _, d := range defs {
 		for _, s := range given.All(d.Name) {
-			if listed[about{d.Kind, s.Name}] {
+			used := slices.ContainsFunc(envs, func(e naming.Environment) bool { return s.In[e.Name].Source.Unused == "" })
+			if used && listed[about{d.Kind, s.Name}] {
 				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs)))
 			}
 		}
@@ -566,6 +619,10 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 	var values, sources []string
 	for _, e := range envs {
 		v := s.In[e.Name]
+		if v.Source.Unused != "" {
+			values, sources = append(values, "not used in "+codeSpan(e.Name)), append(sources, v.Source.Unused)
+			continue
+		}
 		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
 		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
@@ -877,7 +934,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables and roles, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

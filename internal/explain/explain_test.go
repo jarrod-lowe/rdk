@@ -332,3 +332,45 @@ func TestAnUnknownNameComesWithTheFilesPassedOver(t *testing.T) {
 		t.Errorf("%v, %+v", err, warnings)
 	}
 }
+
+const (
+	storeTable = "kind: dynamodb-table\nname: api\ndescription: d\ncapacity_policy: steady\n"
+	steady     = "kind: policy/dynamodb-table\nname: tables\ndescription: d\ncapacity:\n  steady:\n    mode: { default: on-demand, prod: provisioned }\n" +
+		"    read_units: { prod: 20 }\n    write_units: { prod: 10 }\ndefaults:\n  deletion_protection: { dev: false }\n"
+)
+
+// A setting that does not count in an environment has no value there, and says why.
+func TestATable(t *testing.T) {
+	files := map[string]string{"api.yaml": storeTable, "tables.yaml": steady, "dev.yaml": dev, "prod.yaml": prod}
+	got, _, err := resource(t, "api", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `                          dev          prod-eu
+capacity.mode             on-demand    provisioned  capacity "steady" in rdk/tables.yaml
+capacity.max_read_units   12000        -            dev: rdk's own default
+                                                    prod-eu: not used while capacity.mode is provisioned
+capacity.max_write_units  4000         -            dev: rdk's own default
+                                                    prod-eu: not used while capacity.mode is provisioned
+capacity.read_units       -            20           dev: not used while capacity.mode is on-demand
+                                                    prod-eu: capacity "steady" in rdk/tables.yaml
+capacity.write_units      -            10           dev: not used while capacity.mode is on-demand
+                                                    prod-eu: capacity "steady" in rdk/tables.yaml
+deletion_protection       false        true         dev: a default in rdk/tables.yaml
+                                                    prod-eu: rdk's own default`
+	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
+		t.Error(diff)
+	}
+	unused := got.Records[6]
+	if want := "capacity.read_units in dev: not used while capacity.mode is on-demand"; unused.Summary != want || !strings.Contains(fmt.Sprint(unused.Attrs), "unused true") || strings.Contains(fmt.Sprint(unused.Attrs), "{value ") {
+		t.Errorf("got  %s\nwant %s\n%v", unused.Summary, want, unused.Attrs)
+	}
+	if want := `capacity.read_units is 20 in prod-eu: capacity "steady" in rdk/tables.yaml, under prod`; got.Records[7].Summary != want {
+		t.Errorf("got  %s\nwant %s", got.Records[7].Summary, want)
+	}
+	// Until there is a prod, nothing uses the levels, and rdk apply refuses the policy.
+	delete(files, "prod.yaml")
+	if _, _, err := resource(t, "api", "", files); err == nil || !strings.Contains(err.Error(), "capacity.steady.read_units") {
+		t.Errorf("%v", err)
+	}
+}

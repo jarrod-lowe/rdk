@@ -182,10 +182,14 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 	for _, d := range defs {
 		node, _ := graph.Node(d.Name)
 		access := map[string][]perm.Statement{}
+		documents := map[string]int{} // the sizes of policies that the target's module writes
 		var others []perm.Out
 		for _, r := range node.Rendered() {
 			if statements, ok := r.Access(); ok {
 				access[r.Source()] = append(access[r.Source()], statements...)
+			}
+			if d, ok := r.Document(); ok {
+				documents[r.Source()] = d.Size
 			}
 			if p, ok := r.Policy(); ok {
 				others = append(others, perm.Out{Actions: p.Actions, Resources: p.Resources, Condition: p.Condition})
@@ -194,9 +198,12 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 		var parts []part
 		total := 0
 		for _, target := range slices.Sorted(maps.Keys(access)) {
-			n, err := perm.InlineSize(access[target])
-			if err != nil {
-				return nil, err
+			n, ok := documents[target]
+			if !ok {
+				var err error
+				if n, err = perm.InlineSize(access[target]); err != nil {
+					return nil, err
+				}
 			}
 			parts, total = append(parts, part{target, d.File, n}), total+n
 		}

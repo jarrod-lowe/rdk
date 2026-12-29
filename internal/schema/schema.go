@@ -190,6 +190,13 @@ type Field struct {
 	// setting has an RdkDefault, for where no entry says anything.
 	Entry []Field
 
+	// When marks a setting of an Entry that counts only where another setting of the same
+	// entry has one value, such as read units only where the mode is provisioned. Such a
+	// setting needs a value only for the types of environment where it counts. If it is
+	// Required, each of those needs one, and it has no RdkDefault. To give it where it counts
+	// in no environment is an error, as it would do nothing.
+	When *When
+
 	// Fields describes the settings of an ObjectType field; ignored for other
 	// types, and a registry test rejects it on them.
 	Fields []Field
@@ -220,6 +227,10 @@ type Field struct {
 	// for values that are case-insensitive where they are used. It has no
 	// effect without Unique.
 	UniqueFold bool
+
+	// NotEmpty, on a ListType field, refuses a list with nothing in it, where that could
+	// be taken for the opposite of leaving the field out.
+	NotEmpty bool
 
 	// MaxItems bounds a ListType field's length; 0 means unbounded.
 	MaxItems int
@@ -258,13 +269,29 @@ type FieldError struct {
 	Hint    string
 }
 
+// When is the setting, and the value of it, for which another setting counts.
+type When struct{ Setting, Is string }
+
+// Fact is one thing that the README says of a definition: see kind.Catalogued.
+type Fact struct {
+	Name, Value string
+	Code        bool // the value is written as code
+}
+
 // Settings is what the settings of one definition come to in one environment, once
 // policies have had their say, for the rules that a kind has for them together.
 type Settings struct {
 	Where string // "in prod", for a message
 	// Values is by SettingName. One that has no value here is absent.
 	Values map[string]any
+	// Origins is where a policy says each value, by SettingName. One that a policy does not
+	// give is absent.
+	Origins map[string]Origin
 }
+
+// Origin is the file of a policy, and the name of the entry in it with a value. The name is
+// empty for a default.
+type Origin struct{ File, Entry string }
 
 // Get is the value of the setting with a path.
 func (s Settings) Get(path ...string) (any, bool) {

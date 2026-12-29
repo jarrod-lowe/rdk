@@ -1,0 +1,5 @@
+# A cross-Region profile of AWS's, in the environment's own Region.
+kind: ai-model
+name: haiku
+description: Writes short summaries
+model: au.anthropic.claude-haiku-4-5-20251001-v1:0

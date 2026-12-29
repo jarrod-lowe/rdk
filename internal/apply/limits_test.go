@@ -3,6 +3,7 @@ package apply
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -167,4 +168,96 @@ func TestLimitsThatAreNotResolvedStopTheApply(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "it has 1 limits, and 0 are resolved") {
 		t.Errorf("%v", err)
 	}
+}
+
+// Nothing can narrow a table's rows for a caller yet (DD-40). Until something can, a limit
+// must not let any of them through, whatever else it lets through.
+func TestLimitsWithATable(t *testing.T) {
+	run := func(allow string) (*repofs.Mem, error) {
+		text := strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  haiku: [{}]\n  main: [{ rows: [\"A#*\"] }]\n", 1) + allow
+		m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML, "rdk/files.yaml": text,
+			"rdk/main.yaml":  "kind: dynamodb-table\nname: main\ndescription: d\n",
+			"rdk/haiku.yaml": "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\n"})
+		_, err := applyLimits(m)
+		return m, err
+	}
+	m, err := run("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, err := m.ReadFile("rdk-managed/lambda/files/limits/limits.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(limits), "bedrock:InvokeModel") || strings.Contains(string(limits), "dynamodb") {
+		t.Errorf("a limit must let the model through, and nothing of the table:\n%s", limits)
+	}
+	main, err := m.ReadFile("rdk-managed/terraform/main.tf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(main), "dynamodb:LeadingKeys") {
+		t.Error("the role itself has no access to the table, so this shows nothing")
+	}
+
+	for _, allow := range []string{"[{}]", "[{ rows: [\"A#1\"] }]", "[{ rows: [\"A#${user}\"] }]"} {
+		_, err := run("      main: " + allow + "\n")
+		wantCodes(t, err, diag.CodeLimitTargetCannotNarrow)
+		if !strings.Contains(err.Error(), `"main" cannot be in a limit`) {
+			t.Error(err)
+		}
+	}
+}
+
+// Every limit of a function that uses a model lets it, and AWS's limit on a policy counts that.
+func TestLimitsWithAModel(t *testing.T) {
+	const model = "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\n"
+	const statement = `,{"Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Resource":"*"}]}`
+	run := func(change func(string) string) (*repofs.Mem, error) {
+		m := limitedRepo(t, map[string]string{"rdk/haiku.yaml": model, "rdk/dev.yaml": devYAML, "rdk/files.yaml": change(limitedYAML)})
+		_, err := applyLimits(m)
+		return m, err
+	}
+	connected := func(text string) string {
+		return strings.Replace(text, "  photos: [{}]\n", "  photos: [{}]\n  haiku: [{}]\n", 1)
+	}
+	m, err := run(connected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, _ := m.ReadFile("rdk-managed/lambda/files/limits/limits.go")
+	readme, _ := m.ReadFile("rdk-managed/README.md")
+	if strings.Count(string(limits), statement) != 1 || !strings.Contains(string(readme), "  - Allows, as every limit here does, the use of: haiku\n") {
+		t.Errorf("%s", limits)
+	}
+	if m, err = run(func(text string) string { return text }); err != nil {
+		t.Fatal(err)
+	}
+	if limits, _ = m.ReadFile("rdk-managed/lambda/files/limits/limits.go"); strings.Contains(string(limits), "bedrock") {
+		t.Error("a function that uses no model has it in its limits")
+	}
+	_, err = run(func(text string) string { return connected(text) + "      haiku: [{}]\n" })
+	wantCodes(t, err, diag.CodeLimitTargetCannotNarrow)
+	if !strings.Contains(err.Error(), "not needed") {
+		t.Error(err)
+	}
+
+	// Two folders that only just fit without the model do not with it.
+	long := func(n int, text string) string {
+		return strings.Replace(text, "        - folder: \"users/${user}\"\n", "        - folder: \"users/${user}\"\n        - folder: \""+strings.Repeat("a", n)+"/${user}\"\n", 1)
+	}
+	longest := func(change func(string) string) int {
+		return sort.Search(198, func(n int) bool {
+			_, err := run(func(s string) string { return change(long(n+1, s)) })
+			return err != nil
+		})
+	}
+	// The folder is in the policy twice.
+	added := len(statement) - len("]}")
+	without, with := longest(func(s string) string { return s }), longest(connected)
+	if without == 198 || with == 0 || without-with < added/2 || without-with > added/2+1 {
+		t.Errorf("a folder of %d characters fits without the model, and of %d with it, which adds %d", without, with, added)
+	}
+	_, err = run(func(s string) string { return connected(long(with+1, s)) })
+	wantCodes(t, err, diag.CodeLimitPolicyTooLarge)
 }

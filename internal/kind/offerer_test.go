@@ -93,10 +93,12 @@ func TestInterfacesAreOptional(t *testing.T) {
 		t.Error("fakeConsumer should be a Consumer")
 	}
 	for name, want := range map[string]struct{ offerer, consumer bool }{
-		"config":    {false, false},
-		"s3-bucket": {true, false},
-		"lambda":    {true, true},
-		"terraform": {false, true},
+		"config":         {false, false},
+		"ai-model":       {true, false},
+		"dynamodb-table": {true, false},
+		"s3-bucket":      {true, false},
+		"lambda":         {true, true},
+		"terraform":      {false, true},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
@@ -212,6 +214,9 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 					}
 					if kv, ok := e.Pair(); ok {
 						vals = append(vals, kv.Value)
+					}
+					if d, ok := e.Document(); ok {
+						vals = append(vals, offer.RefTo(d.Output, ""))
 					}
 					if p, ok := e.Permission(); ok {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's

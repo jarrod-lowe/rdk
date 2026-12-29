@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -234,6 +236,95 @@ func TestS3BucketModule(t *testing.T) {
 	testModule(t, s3bucket.New().ModuleFS(), s3ModuleTests)
 }
 
+// tableModuleTests, likewise. TestATableThroughItsChanges has the rest, with the real
+// provider.
+var tableModuleTests = map[string]string{
+	"defaults.tftest.hcl": tableTest(`description = "Accounts, threads"`, `
+  assert {
+    condition     = aws_dynamodb_table.this.name == "demo-dev-main" && aws_dynamodb_table.this.hash_key == "PK" && aws_dynamodb_table.this.range_key == "SK"
+    error_message = "the name or the keys are not what was asked for"
+  }
+  assert {
+    condition     = toset([for a in aws_dynamodb_table.this.attribute : "${a.name} ${a.type}"]) == toset(["PK S", "SK S"])
+    error_message = "the keys are not text"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.deletion_protection_enabled
+    error_message = "the table can be deleted by mistake"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.billing_mode == "PAY_PER_REQUEST" && one(aws_dynamodb_table.this.on_demand_throughput).max_read_request_units == 12000 && one(aws_dynamodb_table.this.on_demand_throughput).max_write_request_units == 4000
+    error_message = "the table is not on-demand, or has no ceiling"
+  }
+  assert {
+    condition     = one(aws_dynamodb_table.this.ttl).attribute_name == "ttl" && one(aws_dynamodb_table.this.ttl).enabled
+    error_message = "rows do not expire"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == "Accounts threads"
+    error_message = "the tag is ${aws_dynamodb_table.this.tags.Purpose}"
+  }`),
+	"provisioned.tftest.hcl": tableTest(`
+    description         = "Sessions: a/b +1=2 é_.-"
+    deletion_protection = false
+    capacity            = { mode = "provisioned", read_units = 20, write_units = 10, max_read_units = null }`, `
+  assert {
+    condition     = aws_dynamodb_table.this.billing_mode == "PROVISIONED" && aws_dynamodb_table.this.read_capacity == 20 && aws_dynamodb_table.this.write_capacity == 10
+    error_message = "the levels are not what the policy says"
+  }
+  assert {
+    condition     = length(aws_dynamodb_table.this.on_demand_throughput) == 0
+    error_message = "a provisioned table has ceilings, which AWS refuses"
+  }
+  assert {
+    condition     = !aws_dynamodb_table.this.deletion_protection_enabled
+    error_message = "the table is still protected"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == var.description
+    error_message = "a description that AWS takes was changed: ${aws_dynamodb_table.this.tags.Purpose}"
+  }`),
+	"unlimited.tftest.hcl": tableTest(`
+    description = "@,!"
+    capacity    = { max_read_units = "unlimited", max_write_units = "500" }`, `
+  assert {
+    condition     = one(aws_dynamodb_table.this.on_demand_throughput).max_read_request_units == -1 && one(aws_dynamodb_table.this.on_demand_throughput).max_write_request_units == 500
+    error_message = "unlimited is not -1"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == "demo-dev-main"
+    error_message = "with nothing left of a description, the tag is not the table's name: ${aws_dynamodb_table.this.tags.Purpose}"
+  }`),
+	"long.tftest.hcl": tableTest(`description = join("", [for i in range(300) : "é"])`, `
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == join("", [for i in range(256) : "é"])
+    error_message = "the tag is not cut at 256 characters"
+  }`),
+}
+
+func tableTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {}
+
+run "table" {
+  command = plan
+  variables {
+    name          = "demo-dev-main"
+    partition_key = "PK"
+    sort_key      = "SK"
+    expiry        = "ttl"
+    ` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+func TestTableModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, dynamodbtable.New().ModuleFS(), tableModuleTests)
+}
+
 // lambdaModuleTests, likewise. The mocked data sources give text that is no
 // policy, so the ones a real resource checks are given here.
 var lambdaModuleTests = map[string]string{
@@ -327,4 +418,116 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	}
 	initTerraform(t, tf, dir)
 	runTerraform(t, tf, dir, "test", "-no-color")
+}
+
+// aiModelTests, likewise. AWS reports two models here, as for a global profile.
+var aiModelTests = map[string]string{
+	"model.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-southeast-2" }
+  }
+  mock_resource "aws_bedrock_inference_profile" {
+    defaults = {
+      arn    = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+      models = [{ model_arn = "arn:aws-cn:bedrock:us-west-2::foundation-model/x.y" }, { model_arn = "arn:aws-cn:bedrock:::foundation-model/x.y" }]
+    }
+  }
+}
+
+run "model" {
+  variables {
+    name         = "demo-dev-rerank"
+    description  = "Puts results in order, größer first"
+    model        = "cohere.rerank-v3-5:0"
+    cross_region = false
+    region       = "us-west-2"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.model_source[0].copy_from == "arn:aws-cn:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+    error_message = "the profile is not made from the model"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.region == "us-west-2" && output.region == "us-west-2"
+    error_message = "the profile is not in the Region asked for"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.tags == tomap({ Purpose = "Puts results in order gr er first" })
+    error_message = "the tag is not the description, in the letters that Bedrock takes"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.description == null
+    error_message = "the profile has a description, and a change of it would replace the profile"
+  }
+  assert {
+    condition = jsondecode(output.policy).Statement == [
+      {
+        Effect   = "Allow"
+        Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+        Resource = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+        Resource  = ["arn:aws-cn:bedrock:us-west-2::foundation-model/x.y", "arn:aws-cn:bedrock:::foundation-model/x.y"]
+        Condition = { StringEquals = { "bedrock:InferenceProfileArn" = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc" } }
+      },
+    ]
+    error_message = "the policy allows something else than the model through the profile"
+  }
+}
+`,
+	"cross_region.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-southeast-2" }
+  }
+  mock_resource "aws_bedrock_inference_profile" {
+    defaults = {
+      arn    = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+      models = [{ model_arn = "arn:aws-cn:bedrock:us-west-2::foundation-model/x.y" }, { model_arn = "arn:aws-cn:bedrock:::foundation-model/x.y" }]
+    }
+  }
+}
+
+run "cross_region" {
+  variables {
+    name         = "demo-dev-haiku"
+    description  = "!?!"
+    model        = "au.anthropic.claude-haiku-4-5-20251001-v1:0"
+    cross_region = true
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.model_source[0].copy_from == "arn:aws-cn:bedrock:ap-southeast-2:123456789012:inference-profile/au.anthropic.claude-haiku-4-5-20251001-v1:0"
+    error_message = "the profile is not made from the cross-Region one, in the environment's own Region"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.region == "ap-southeast-2" && output.region == "ap-southeast-2"
+    error_message = "the profile is not in the environment's own Region"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.tags["Purpose"] == "demo-dev-haiku"
+    error_message = "with nothing left of the description, the tag is not the name"
+  }
+}
+`,
+}
+
+// TestAIModelModule applies the module with a mocked provider: what the profile is made
+// from, where, and whom its policy lets in.
+func TestAIModelModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, aimodel.New().ModuleFS(), aiModelTests)
 }
