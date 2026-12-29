@@ -369,7 +369,8 @@ list one folder must list with a `Prefix` that starts with it, such as `settings
 
 A function's role has to reach what all of its callers need. With `limits`, the code gets AWS
 credentials that can do only what one call may, by who made it. This is `rdk/my-notes.yaml`, for a
-function behind an HTTP API of API Gateway's, which checks the login token:
+function behind an HTTP API that a module of yours makes, which checks the login token. With rdk's own
+[`http-api`](#let-people-in-with-a-login-token), `input` and `output` go, and each call's method has the argument:
 
 ```yaml
 kind: lambda
@@ -671,7 +672,8 @@ components:
 
 - **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
   A more exact call wins. AWS answers 404 to what is in no call.
-- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call.
+- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
+  [a login token](#let-people-in-with-a-login-token).
   `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
@@ -707,10 +709,40 @@ func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (
 - **`problem.go` has the format of those answers,** which is yours to change. `handler.go` has `New`, for what all calls share.
 - **A call that takes any path,** such as `/v1/{path+}`, gets AWS's request as it came. rdk checks only the caller.
 - **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** each method has one more argument, as `Handle` does there. The values
-  can only come from `caller.role`.
+  come from `caller.role`, or from the token, as in `token.sub`, if the function's calls take login tokens.
 
 `rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
 says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
+
+### Let people in with a login token
+
+A call can ask for a login token of a [`user-pool`](#let-people-log-in) in the same project, with one of the pool's scopes. This is what
+the document then has:
+
+```yaml
+paths:
+  /v1/notes:
+    get:
+      operationId: listNotes
+      x-rdk-function: notes
+      security: [{ login: [api] }]      # one scope, by its name in the pool
+      responses: { "200": { description: The notes } }
+components:
+  securitySchemes:
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
+```
+
+- **AWS checks the token before any code runs:** that this pool issued it to one of its apps, that it has not expired, and that it has the
+  scope. rdk's code in the function checks again. The app sends its access token as `Authorization: Bearer <token>`. An ID token is refused.
+- **`request.Caller` is the login.** `Issuer` and `Subject` together say who it is, and nothing else does. `Client` is the ID of the app.
+  `LoggedInAt` is when the person last really logged in, and renewing a token does not change it. If it is the zero time, the token does
+  not say, so treat it as too long ago.
+- **In a call that takes any path,** `httpapi.LoginOf(request)` gives the same.
+- **A function has one kind of caller.** Put calls for logins and calls for roles in two functions, which can share Go packages. One API can have both.
+- **Another function cannot make such a call,** as it has a role and no login.
+- **Logging out is not instant.** An access token works until it expires, up to 15 minutes later.
+- **A 401 or a 403 can be AWS's own,** with a short body that is not in your format. Let the app go by the status.
+- **If you rename a scope,** people are refused until their app asks for the new one.
 
 ### Who may make which calls
 
@@ -753,7 +785,8 @@ permissions:
 ```
 
 `rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`. A route
-that checks a token (`JWT`), or with a function of yours (`CUSTOM`), needs the same.
+that a function of yours checks (`CUSTOM`) needs the same. One that checks a token (`JWT`) needs no permission, so in Terraform of your own
+make sure that it has a scope: without one, AWS also lets in ID tokens.
 
 - **An administrator approves it,** by running `bootstrap.sh` again. Until then the deployment is refused.
 - **It opens more than one route.** AWS cannot hold it to the route that you mean, so with it the deploy role can open any route of any
@@ -765,8 +798,8 @@ that checks a token (`JWT`), or with a function of yours (`CUSTOM`), needs the s
 
 An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
 somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
-writes it, the status, how long it took, the role and its session, and the address it came from. It never has the path or the query as
-sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
+writes it, the status, how long it took, the role and its session, or the person's ID in the user pool and the app's (`sub` and `client`), and the address it came from.
+It never has a token, nor the path or the query as sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
 
 ```yaml
 kind: policy/http-api
@@ -914,7 +947,8 @@ clients:
 - **People log in on Cognito's own pages**, with their email address and a passkey, or a password and a code from an
   authenticator app. Only an administrator can add someone. No definition can change this.
 - **`scopes` says what a token can be for.** In a token the name has the project's in front, such as `notes/api`. An app
-  can ask for all of them, or only for those in its own `scopes`.
+  can ask for all of them, or only for those in its own `scopes`. A call of an API
+  [asks for one](#let-people-in-with-a-login-token).
 - **`return_to` and `log_out_to` are where the pages may send people.** Each is one list, or a list for each type of
   environment. An address starts with `https://`, or is on the person's own computer, such as `http://localhost:8765/callback`.
 - **No app has a secret.** The app logs in with a code and PKCE.

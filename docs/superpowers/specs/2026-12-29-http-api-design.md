@@ -46,7 +46,7 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 
 - **An API, and its one stage, `$default`**, which deploys each change by itself. The stage waits for the calls, so a new API
   answers nothing before each call has its function.
-- **One integration for each function**, and one route for each call, with `AWS_IAM`.
+- **One integration for each function**, and one route for each call, with `AWS_IAM`. (Since DD-46 also with a login token.)
 - **One permission on each function**, for this API alone. It is for every call of the API, as Lambda's limit on the size of a function's
   policy is soon reached with one for each.
 - **A log group**, with a name by the naming policy, and a policy that takes this API's log and no other's.
@@ -54,7 +54,8 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 The stage has no tags, so rdk's Terraform has a second provider, `aws.untagged`. Only a kind that says so gets it. A module of the
 user's does not.
 
-The log is one line of JSON: `time`, `requestId`, `method`, `route`, `status`, `responseLatency`, `caller` and `sourceIp`.
+The log is one line of JSON: `time`, `requestId`, `method`, `route`, `status`, `responseLatency`, `caller` and `sourceIp`. DD-46 added
+`sub` and `client`.
 `route` is the call as the document has it, such as `GET /threads/{id}`. A test holds the module to that list.
 
 ## The code of a function
@@ -116,14 +117,14 @@ denial out.
 | --- | --- | --- |
 | Both | `apigateway:GET` | `/apis/*` with this project's and environment's tags, or with neither |
 | Apply | `apigateway:POST` | `/apis`, with both tags |
-| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request. A route only with `AWS_IAM` |
+| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request. A route only with `AWS_IAM`, or since DD-46 with `JWT` |
 | Apply | `apigateway:POST`, `PUT`, `DELETE` | `/tags/*`. AWS checks each change on the API as well |
 | Apply | `logs:CreateLogDelivery`, `UpdateLogDelivery`, `DeleteLogDelivery`, `GetLogDelivery`, `ListLogDeliveries` | The account, and only when API Gateway asks |
 | The boundary | `execute-api:Invoke` | `$default` stages of any API of the account and region |
 
 ### Open routes
 
-The deploy role is refused a route with any check but `AWS_IAM`, by `ForAllValues:StringEquals` on `apigateway:Request/RouteAuthorizationType`.
+The deploy role is refused a route with any check but `AWS_IAM` (or `JWT`, since DD-46), by `ForAllValues:StringEquals` on `apigateway:Request/RouteAuthorizationType`.
 The key is not there in a request about anything else, and `ForAllValues` lets that through.
 
 | Tried in AWS | Result |
@@ -191,5 +192,5 @@ The log has what the table says, and no path or query. `caller` has the name of 
 
 ## Left for later
 
-Login tokens (`x-rdk-auth` has room for another check), a role of another repository that may make some calls, a ready-made
+Login tokens (built since, in [DD-46](2026-12-30-login-tokens-design.md)), a role of another repository that may make some calls, a ready-made
 client, REST APIs, domain names, CORS, WebSockets, and calls in a function's `limits`.
