@@ -25,7 +25,9 @@
   },
   "module": {
     "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Everything that the app asks for",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "mail": "${module.mail.function_arn}"
       },
@@ -56,8 +58,10 @@
       "source": "./modules/http-api"
     },
     "mail": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers every call",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"mail\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"mail\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

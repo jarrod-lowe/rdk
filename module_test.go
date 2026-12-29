@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
@@ -363,6 +364,8 @@ run "role" {
     timeout_seconds    = 3
     zip_path           = "function.zip"
     environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:rdk-alarms"
   }
   assert {
     condition     = aws_iam_role.this.path == "/teams/dev/" && aws_iam_role.this.name == "demo-dev-api"
@@ -379,6 +382,48 @@ run "role" {
   assert {
     condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod" })
     error_message = "the function does not know its environment"
+  }
+  assert {
+    condition     = output.log_group_name == "/demo/dev/api"
+    error_message = "the log group is not known to what watches it"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-api-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/Lambda" && aws_cloudwatch_metric_alarm.errors.metric_name == "Errors" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ FunctionName = "demo-dev-api" })
+    error_message = "the alarm is not about the errors of this one"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.comparison_operator == "GreaterThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.errors.threshold == 1 && aws_cloudwatch_metric_alarm.errors.statistic == "Sum" && aws_cloudwatch_metric_alarm.errors.period == 300 && aws_cloudwatch_metric_alarm.errors.evaluation_periods == 1 && aws_cloudwatch_metric_alarm.errors.treat_missing_data == "notBreaching"
+    error_message = "the alarm does not go off for one error in 5 minutes"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.actions_enabled && aws_cloudwatch_metric_alarm.errors.alarm_actions == toset([var.alarm_topic]) && aws_cloudwatch_metric_alarm.errors.ok_actions == toset([var.alarm_topic])
+    error_message = "the alarm does not send when it goes off and when it is over"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "crashed, ran out of time or returned an error to AWS") && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "/demo/dev/api")
+    error_message = "the description does not say what is wrong and where to look"
+  }
+}
+
+run "alarm" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:rdk-alarms"
+    alarm              = { errors = 7, send = false }
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.threshold == 7 && !aws_cloudwatch_metric_alarm.errors.actions_enabled && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "7 ")
+    error_message = "the settings of the alarm are not used"
   }
 }
 `,
@@ -570,6 +615,10 @@ variables {
   name           = "demo-dev-core"
   description    = "d"
   log_group_name = "/rdk/demo/core"
+
+  errors_alarm_name = "demo-dev-core-errors"
+  alarm_topic       = "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"
+
   functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old" }
   routes = {
     "GET /threads"      = { function = "mail", authorization = "AWS_IAM" }
@@ -720,13 +769,34 @@ var httpAPITests = map[string]string{
     condition     = output.url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && output.execution_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
     error_message = "the outputs are not the API's"
   }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-core-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/ApiGateway" && aws_cloudwatch_metric_alarm.errors.metric_name == "5xx" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ ApiId = "abcdefghij" })
+    error_message = "the alarm is not about the errors of this one"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.comparison_operator == "GreaterThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.errors.threshold == 1 && aws_cloudwatch_metric_alarm.errors.statistic == "Sum" && aws_cloudwatch_metric_alarm.errors.period == 300 && aws_cloudwatch_metric_alarm.errors.evaluation_periods == 1 && aws_cloudwatch_metric_alarm.errors.treat_missing_data == "notBreaching"
+    error_message = "the alarm does not go off for one error in 5 minutes"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.actions_enabled && aws_cloudwatch_metric_alarm.errors.alarm_actions == toset([var.alarm_topic]) && aws_cloudwatch_metric_alarm.errors.ok_actions == toset([var.alarm_topic])
+    error_message = "the alarm does not send when it goes off and when it is over"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "The API demo-dev-core gave an answer in the 500s") && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "/rdk/demo/core")
+    error_message = "the description does not say what is wrong and where to look"
+  }
 `),
 	"settings.tftest.hcl": httpAPITest(`
   variables {
     requests_per_second = 7
     burst               = 9
     log_retention_days  = 365
+    alarm               = { errors = 7, send = false }
   }`, `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.threshold == 7 && !aws_cloudwatch_metric_alarm.errors.actions_enabled && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "7 ")
+    error_message = "the settings of the alarm are not used"
+  }
   assert {
     condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365
     error_message = "the settings are not used"
@@ -738,7 +808,12 @@ var httpAPITests = map[string]string{
     requests_per_second = null
     burst               = null
     log_retention_days  = null
+    alarm               = { errors = null, send = null }
   }`, `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.threshold == 1 && aws_cloudwatch_metric_alarm.errors.actions_enabled
+    error_message = "null turns the alarm off"
+  }
   assert {
     condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100 && aws_cloudwatch_log_group.this.retention_in_days == 30
     error_message = "null turns a limit off"
@@ -796,6 +871,10 @@ variables {
   name           = "demo-dev-jobs"
   set_aside_name = "demo-dev-jobs-set-aside"
   description    = "Jobs, that wait"
+
+  set_aside_alarm_name = "demo-dev-jobs-set-aside"
+  waiting_alarm_name   = "demo-dev-jobs-waiting"
+  alarm_topic          = "arn:aws-cn:sns:cn-north-1:123456789012:rdk-alarms"
 }
 
 run "queue" {
@@ -820,7 +899,7 @@ var queueModuleTests = map[string]string{
     error_message = "the queue does not have its name, 14 days and encryption"
   }
   assert {
-    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) == 0
+    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) == 0
     error_message = "a queue without a function and senders has something of theirs"
   }
   assert {
@@ -866,6 +945,49 @@ var queueModuleTests = map[string]string{
     error_message = "the function is not told the waits"
   }
 `),
+	"alarms.tftest.hcl": queueTest(aFunction, `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].alarm_name == "demo-dev-jobs-set-aside" && aws_cloudwatch_metric_alarm.set_aside[0].namespace == "AWS/SQS" && aws_cloudwatch_metric_alarm.set_aside[0].metric_name == "ApproximateNumberOfMessagesVisible" && aws_cloudwatch_metric_alarm.set_aside[0].dimensions == tomap({ QueueName = "demo-dev-jobs-set-aside" }) && aws_cloudwatch_metric_alarm.set_aside[0].threshold == 1
+    error_message = "the alarm is not about one message in the set-aside queue"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.waiting[0].alarm_name == "demo-dev-jobs-waiting" && aws_cloudwatch_metric_alarm.waiting[0].namespace == "AWS/SQS" && aws_cloudwatch_metric_alarm.waiting[0].metric_name == "ApproximateAgeOfOldestMessage" && aws_cloudwatch_metric_alarm.waiting[0].dimensions == tomap({ QueueName = "demo-dev-jobs" }) && aws_cloudwatch_metric_alarm.waiting[0].threshold == 900
+    error_message = "the alarm is not about a message of 15 minutes in the queue"
+  }
+  assert {
+    condition = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] :
+    a.comparison_operator == "GreaterThanOrEqualToThreshold" && a.statistic == "Maximum" && a.period == 60 && a.evaluation_periods == 5 && a.datapoints_to_alarm == 1])
+    error_message = "an alarm does not go off at the first bad minute, or is over before five good ones"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].treat_missing_data == "ignore" && aws_cloudwatch_metric_alarm.waiting[0].treat_missing_data == "notBreaching"
+    error_message = "the alarm for set-aside messages is over when SQS gives no numbers, or the other one is not"
+  }
+  assert {
+    condition = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] :
+    a.actions_enabled && a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic]) && a.insufficient_data_actions == null])
+    error_message = "an alarm does not send when it goes off and when it is over"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.set_aside[0].alarm_description, "demo-dev-jobs has set aside a message") && strcontains(aws_cloudwatch_metric_alarm.waiting[0].alarm_description, "has waited 15 minutes or more in the queue demo-dev-jobs")
+    error_message = "a description does not say what is wrong"
+  }
+`),
+	"alarm_settings.tftest.hcl": queueTest(aFunction+`
+    alarm = { set_aside = 5, oldest_minutes = 60, send = false }`, `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].threshold == 5 && aws_cloudwatch_metric_alarm.waiting[0].threshold == 3600
+    error_message = "the limits are not used"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.set_aside[0].alarm_description, "5 messages or more")
+    error_message = "the description has another number"
+  }
+  assert {
+    condition     = !aws_cloudwatch_metric_alarm.set_aside[0].actions_enabled && !aws_cloudwatch_metric_alarm.waiting[0].actions_enabled
+    error_message = "an alarm sends, and should not"
+  }
+`),
 	"settings.tftest.hcl": queueTest(aFunction+`
     retry               = { waits_seconds = [] }
     max_concurrent      = 7
@@ -889,7 +1011,12 @@ var queueModuleTests = map[string]string{
     retry               = { waits_seconds = null }
     max_concurrent      = null
     messages_per_call   = null
-    deletion_protection = null`, `
+    deletion_protection = null
+    alarm               = { set_aside = null, oldest_minutes = null, send = null }`, `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].threshold == 1 && aws_cloudwatch_metric_alarm.waiting[0].threshold == 900 && aws_cloudwatch_metric_alarm.waiting[0].actions_enabled
+    error_message = "null turns an alarm off"
+  }
   assert {
     condition     = jsondecode(aws_sqs_queue_redrive_policy.this[0].redrive_policy).maxReceiveCount == 5 && one(aws_lambda_event_source_mapping.this[0].scaling_config).maximum_concurrency == 5 && aws_lambda_event_source_mapping.this[0].batch_size == 1
     error_message = "null turns a default off"
@@ -932,6 +1059,101 @@ var queueModuleTests = map[string]string{
 func TestQueueModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, queue.New().ModuleFS(), queueModuleTests)
+}
+
+// alarmsTest is a test of the module of the kind alarms, likewise.
+func alarmsTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {}
+
+run "alarms" {
+  variables {
+    project     = "demo"
+    environment = "dev"
+    alarm_topic = "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"
+    alarm_names = { month = "demo-dev-spending-month", tokens = "demo-dev-spending-tokens", refused = "demo-dev-spending-refused" }
+    logs = {
+      month   = { description = "AI spending so far this month, in US$", function = "enrich", log_group_name = "/demo/dev/enrich", message = "monthly AI spending", field = "cost_usd", highest_over = "2.5", within = "day" }
+      tokens  = { description = "Many tokens.", function = "enrich", log_group_name = "/demo/dev/enrich", message = "used", field = "use.tokens", total_over = 9, within = "hour" }
+      refused = { description = "Many refused sign-ins", function = "api", log_group_name = "/demo/dev/api", message = "sign-in refused", count_over = 0, within = "hour" }
+    }
+` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+var alarmsModuleTests = map[string]string{
+	"alarms.tftest.hcl": alarmsTest("", `
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ ($.msg = \"monthly AI spending\") && ($.cost_usd = *) }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].default_value == "0"
+    error_message = "the filter month finds other lines, or gives another number"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["tokens"].pattern == "{ ($.msg = \"used\") && ($.use.tokens = *) }" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].value == "$.use.tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].name == "demo-dev-spending-tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].default_value == "0"
+    error_message = "the filter tokens finds other lines, or gives another number"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["refused"].pattern == "{ $.msg = \"sign-in refused\" }" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].value == "1" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].name == "demo-dev-spending-refused" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].default_value == "0"
+    error_message = "the filter refused finds other lines, or gives another number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["month"].alarm_name == "demo-dev-spending-month" && aws_cloudwatch_metric_alarm.this["month"].statistic == "Maximum" && aws_cloudwatch_metric_alarm.this["month"].period == 86400 && aws_cloudwatch_metric_alarm.this["month"].evaluation_periods == 1 && aws_cloudwatch_metric_alarm.this["month"].comparison_operator == "GreaterThanThreshold" && aws_cloudwatch_metric_alarm.this["month"].threshold == 2.5 && aws_cloudwatch_metric_alarm.this["month"].treat_missing_data == "notBreaching"
+    error_message = "the alarm month has another limit"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["month"].namespace == "rdk/demo/dev" && aws_cloudwatch_metric_alarm.this["month"].metric_name == "demo-dev-spending-month"
+    error_message = "the alarm month is not about its own number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["month"].alarm_description == "AI spending so far this month, in US$. The highest cost_usd in \"monthly AI spending\", which the function enrich logs, was more than 2.5 in the last 24 hours. See the function's log."
+    error_message = "the description is: ${aws_cloudwatch_metric_alarm.this["month"].alarm_description}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["tokens"].alarm_name == "demo-dev-spending-tokens" && aws_cloudwatch_metric_alarm.this["tokens"].statistic == "Sum" && aws_cloudwatch_metric_alarm.this["tokens"].period == 3600 && aws_cloudwatch_metric_alarm.this["tokens"].evaluation_periods == 1 && aws_cloudwatch_metric_alarm.this["tokens"].comparison_operator == "GreaterThanThreshold" && aws_cloudwatch_metric_alarm.this["tokens"].threshold == 9 && aws_cloudwatch_metric_alarm.this["tokens"].treat_missing_data == "notBreaching"
+    error_message = "the alarm tokens has another limit"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["tokens"].namespace == "rdk/demo/dev" && aws_cloudwatch_metric_alarm.this["tokens"].metric_name == "demo-dev-spending-tokens"
+    error_message = "the alarm tokens is not about its own number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["tokens"].alarm_description == "Many tokens. The total of use.tokens in \"used\", which the function enrich logs, was more than 9 in the last 60 minutes. See the function's log."
+    error_message = "the description is: ${aws_cloudwatch_metric_alarm.this["tokens"].alarm_description}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["refused"].alarm_name == "demo-dev-spending-refused" && aws_cloudwatch_metric_alarm.this["refused"].statistic == "Sum" && aws_cloudwatch_metric_alarm.this["refused"].period == 3600 && aws_cloudwatch_metric_alarm.this["refused"].evaluation_periods == 1 && aws_cloudwatch_metric_alarm.this["refused"].comparison_operator == "GreaterThanThreshold" && aws_cloudwatch_metric_alarm.this["refused"].threshold == 0 && aws_cloudwatch_metric_alarm.this["refused"].treat_missing_data == "notBreaching"
+    error_message = "the alarm refused has another limit"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["refused"].namespace == "rdk/demo/dev" && aws_cloudwatch_metric_alarm.this["refused"].metric_name == "demo-dev-spending-refused"
+    error_message = "the alarm refused is not about its own number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["refused"].alarm_description == "Many refused sign-ins. The function api logged \"sign-in refused\" more than 0 times in the last 60 minutes. See the function's log."
+    error_message = "the description is: ${aws_cloudwatch_metric_alarm.this["refused"].alarm_description}"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["month"].log_group_name == "/demo/dev/enrich" && aws_cloudwatch_log_metric_filter.this["refused"].log_group_name == "/demo/dev/api"
+    error_message = "a filter is on the log of another function"
+  }
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.this : a.actions_enabled && a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic])])
+    error_message = "an alarm does not send when it goes off and when it is over"
+  }
+`),
+	"quiet.tftest.hcl": alarmsTest(`    alarm = { send = false }`, `
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.this : !a.actions_enabled])
+    error_message = "an alarm sends, and should not"
+  }
+`),
+}
+
+func TestAlarmsModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, alarms.New().ModuleFS(), alarmsModuleTests)
 }
 
 // deployTestsModuleTests look at the documents before the provider makes JSON of them, which

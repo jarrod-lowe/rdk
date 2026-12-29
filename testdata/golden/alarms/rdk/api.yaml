@@ -1,0 +1,4 @@
+kind: lambda
+name: api
+description: Answers the app
+alarm_policy: patient

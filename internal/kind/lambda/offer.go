@@ -19,6 +19,9 @@ const (
 	outputRoleARN  = "role_arn"
 	outputRoleName = "role_name"
 
+	// Where the function logs, for what watches the log.
+	outputLogGroup = "log_group_name"
+
 	// s3Services is how every principal of S3 starts: s3.amazonaws.com, a
 	// region's and China's. It needs the account beside the source, because a
 	// bucket's ARN does not hold one, and anyone may take the name of a bucket that
@@ -28,7 +31,7 @@ const (
 
 // Outputs lists what other definitions may refer to.
 func (Kind) Outputs(map[string]any) []string {
-	return []string{outputARN, outputName, outputRoleARN, outputRoleName}
+	return []string{outputARN, outputName, outputLogGroup, outputRoleARN, outputRoleName}
 }
 
 // Offer is what a module that starts the function may ask for (DD-23): that an

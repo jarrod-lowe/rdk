@@ -410,6 +410,7 @@ cloudfront:VerifyDnsConfiguration named
 cloudtrail:GetEventDataStoreData refused
 cloudtrail:GetQueryResults refused
 cloudtrail:LookupEvents refused
+cloudwatch:DescribeAlarms settings
 cloudwatch:GetMetricData open numbers
 cloudwatch:GetMetricStatistics open numbers
 cloudwatch:GetMetricWidgetImage open numbers
@@ -419,6 +420,7 @@ cloudwatch:GetSpaceCredentials refused
 cloudwatch:GetSpaceCredentialsForOrganization refused
 cloudwatch:GetSpaceDataAccess refused
 cloudwatch:GetTelemetryQueryResults refused
+cloudwatch:ListTagsForResource settings
 codeartifact:GetAuthorizationToken refused
 codeartifact:GetPackageVersionAsset refused
 codeartifact:ReadFromRepository refused
@@ -668,6 +670,7 @@ ses:ListMembersOfAddressList refused
 ses:ListSuppressedDestinations refused
 sns:GetEndpointAttributes refused
 sns:GetSubscriptionAttributes open addresses, which the provider needs for a subscription
+sns:GetTopicAttributes settings
 sns:ListEndpointsByPlatformApplication refused
 sns:ListPhoneNumbersOptedOut refused
 sns:ListSubscriptions open addresses, which the provider needs for a subscription

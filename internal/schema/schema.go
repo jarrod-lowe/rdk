@@ -235,6 +235,9 @@ type Field struct {
 	// mapping with a list for each type. That reaches ModuleCall as a list, or a reference
 	// to one.
 	//
+	// It also marks a ScalarType setting of the objects in such a map, such as the limit of an
+	// alarm: one value, or a value for each type. It reaches ModuleCall as text, or a reference.
+	//
 	// It is also for a StringType setting of the objects in a kind's own ListType field, whose
 	// value is then one text, or a text for each type of environment. ModuleCall gets such a
 	// list as a map of the objects, by their place in the list ("0", "1"), so that each value has a

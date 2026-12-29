@@ -76,6 +76,7 @@
       "versions": false
     },
     "importer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "MAIL_BUCKET_ARN": "${module.mail.arn}",
         "MAIL_BUCKET_NAME": "${module.mail.name}",
@@ -84,6 +85,7 @@
       },
       "description": "Adds each email once, and never changes one",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"importer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"importer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"importer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

@@ -115,6 +115,7 @@ type Use struct {
 type UsedBy struct {
 	User, UserKind string
 	Output         string
+	Purpose        string // as in offer.Reference
 	Connected      bool
 }
 
@@ -270,7 +271,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 			u.Connected = connected(nodes[d.Name], u.Resource) || connected(nodes[u.Resource], d.Name)
 			n, t := node(d), node(byName[u.Resource])
 			n.Uses = append(n.Uses, u)
-			t.UsedBy = append(t.UsedBy, UsedBy{User: d.Name, UserKind: d.Kind, Output: u.Output, Connected: u.Connected})
+			t.UsedBy = append(t.UsedBy, UsedBy{User: d.Name, UserKind: d.Kind, Output: u.Output, Purpose: u.Purpose, Connected: u.Connected})
 		}
 	}
 
@@ -334,6 +335,11 @@ func resolveReferences(d parse.Definition, byName map[string]parse.Definition, n
 				hint = fmt.Sprintf("did you mean %q?", best)
 			}
 			bad(diag.CodeReferenceResourceUnknown, fmt.Sprintf("%q refers to %q, which is not a defined resource", ref.Field, ref.Resource), hint)
+			continue
+		}
+		if ref.Kind != "" && t.Kind != ref.Kind {
+			bad(diag.CodeReferenceKind, fmt.Sprintf("%q names %q, which has the kind %s, and it has to be a %s", ref.Field, t.Name, t.Kind, ref.Kind),
+				"name a definition with kind: "+ref.Kind)
 			continue
 		}
 		if known, hint := publishes(t, ref.Output, lookup); !known {

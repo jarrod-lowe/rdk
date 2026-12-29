@@ -58,11 +58,13 @@
       "access_policies": {
         "jobs": "${jsonencode({\"Version\"=\"2012-10-17\",\"Statement\"=[{\"Sid\"=\"AccessSqs05813def\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:GetQueueAttributes\",\"Resource\"=\"${module.jobs.queue_arn}\"},{\"Sid\"=\"AccessSqs11298e43\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:SendMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"},{\"Sid\"=\"AccessSqs1cb77a44\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:DeleteMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"},{\"Sid\"=\"AccessSqs2820d818\",\"Effect\"=\"Allow\",\"Action\"=\"sqs:ReceiveMessage\",\"Resource\"=\"${module.jobs.queue_arn}\"}]})}"
       },
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "JOBS_QUEUE_URL": "${module.jobs.queue_url}"
       },
       "description": "Does the jobs, and adds more",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"worker\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

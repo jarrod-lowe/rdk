@@ -126,9 +126,13 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - queue: `demo-dev-archive`
   - set-aside queue (only made once there is a function): `demo-dev-archive-set-aside`
+  - alarm for set-aside messages (only made once there is a function): `demo-dev-archive-set-aside`
+  - alarm for messages that wait (only made once there is a function): `demo-dev-archive-waiting`
 - prod
   - queue: `demo-prod-archive`
   - set-aside queue (only made once there is a function): `demo-prod-archive-set-aside`
+  - alarm for set-aside messages (only made once there is a function): `demo-prod-archive-set-aside`
+  - alarm for messages that wait (only made once there is a function): `demo-prod-archive-waiting`
 
 ### core-table
 
@@ -151,18 +155,26 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - queue: `demo-dev-index-mail`
   - set-aside queue: `demo-dev-index-mail-set-aside`
+  - alarm for set-aside messages: `demo-dev-index-mail-set-aside`
+  - alarm for messages that wait: `demo-dev-index-mail-waiting`
 - prod
   - queue: `demo-prod-index-mail`
   - set-aside queue: `demo-prod-index-mail-set-aside`
+  - alarm for set-aside messages: `demo-prod-index-mail-set-aside`
+  - alarm for messages that wait: `demo-prod-index-mail-waiting`
 
 ### outbox
 
 - dev
   - queue: `demo-dev-outbox`
   - set-aside queue: `demo-dev-outbox-set-aside`
+  - alarm for set-aside messages: `demo-dev-outbox-set-aside`
+  - alarm for messages that wait: `demo-dev-outbox-waiting`
 - prod
   - queue: `demo-prod-outbox`
   - set-aside queue: `demo-prod-outbox-set-aside`
+  - alarm for set-aside messages: `demo-prod-outbox-set-aside`
+  - alarm for messages that wait: `demo-prod-outbox-waiting`
 
 ### rdk
 
@@ -195,19 +207,25 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-sender`
   - execution role: `demo-dev-sender`
   - log group: `/demo/dev/sender`
+  - alarm for errors: `demo-dev-sender-errors`
 - prod
   - function: `demo-prod-sender`
   - execution role: `demo-prod-sender`
   - log group: `/demo/prod/sender`
+  - alarm for errors: `demo-prod-sender-errors`
 
 ### summarise
 
 - dev
   - queue: `demo-dev-summarise`
   - set-aside queue: `demo-dev-summarise-set-aside`
+  - alarm for set-aside messages: `demo-dev-summarise-set-aside`
+  - alarm for messages that wait: `demo-dev-summarise-waiting`
 - prod
   - queue: `demo-prod-summarise`
   - set-aside queue: `demo-prod-summarise-set-aside`
+  - alarm for set-aside messages: `demo-prod-summarise-set-aside`
+  - alarm for messages that wait: `demo-prod-summarise-waiting`
 
 ### worker
 
@@ -215,10 +233,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-worker`
   - execution role: `demo-dev-worker`
   - log group: `/demo/dev/worker`
+  - alarm for errors: `demo-dev-worker-errors`
 - prod
   - function: `demo-prod-worker`
   - execution role: `demo-prod-worker`
   - log group: `/demo/prod/worker`
+  - alarm for errors: `demo-prod-worker-errors`
 
 ## Settings from policies
 
@@ -240,6 +260,49 @@ in a definition is the same everywhere.
 
 - `index-mail`: `senders[0].rule` is `mail-arrived-test` in `dev`, `mail-arrived` in `prod` (from `rdk/index-mail.yaml`)
 - `index-mail`: `senders[2].role` is `services/mailer-test` in `dev`, `services/mailer` in `prod` (from `rdk/index-mail.yaml`)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
+file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `index-mail`: `alarm.set_aside` is 1 in every environment (rdk's default)
+- `index-mail`: `alarm.oldest_minutes` is 15 in every environment (rdk's default)
+- `outbox`: `alarm.set_aside` is 1 in every environment (rdk's default)
+- `outbox`: `alarm.oldest_minutes` is 15 in every environment (rdk's default)
+- `sender`: `alarm.errors` is 1 in every environment (rdk's default)
+- `summarise`: `alarm.set_aside` is 1 in every environment (rdk's default)
+- `summarise`: `alarm.oldest_minutes` is 15 in every environment (rdk's default)
+- `worker`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -622,7 +685,7 @@ env=<environment>
 
 cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
-jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
+jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
