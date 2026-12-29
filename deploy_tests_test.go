@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
@@ -57,9 +58,9 @@ func TestDeployTestsEndToEnd(t *testing.T) {
 	}
 
 	// An API whose functions are not written yet, and one that lets anybody in.
-	open := false
+	var open atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !open && !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=ASIAFAKE/") {
+		if !open.Load() && !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=ASIAFAKE/") {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = io.WriteString(w, `{"message":"Forbidden"}`)
 			return
@@ -84,7 +85,7 @@ func TestDeployTestsEndToEnd(t *testing.T) {
 	if want := "the tests smoke passed in dev: TestCoreGetStartupAnswers, TestCoreGetStartupRefusesUnsigned, TestCoreGetThreadAnswers, TestCoreGetThreadRefusesUnsigned, TestCoreModifyThreadsRefusesUnsigned. Skipped: TestCoreModifyThreadsAnswers"; err != nil || !strings.Contains(out, want) {
 		t.Errorf("%v\n%s", err, out)
 	}
-	open = true
+	open.Store(true)
 	out, err = run()
 	if want := "found something wrong in dev: TestCoreGetStartupRefusesUnsigned, TestCoreGetThreadRefusesUnsigned, TestCoreModifyThreadsRefusesUnsigned."; err == nil || !strings.Contains(out, want) {
 		t.Errorf("%v\n%s", err, out)
