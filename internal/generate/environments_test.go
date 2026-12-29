@@ -42,10 +42,12 @@ func rdkNames(t *naming.Table, envs ...string) {
 	for _, e := range envs {
 		t.Set(e, "rdk", naming.Item{Input: "plan_role_name", Label: "plan role", Name: "demo-" + e + "-rdk-plan", Order: 0})
 		t.Set(e, "rdk", naming.Item{Input: "apply_role_name", Label: "apply role", Name: "demo-" + e + "-rdk-apply", Order: 1})
-		t.Set(e, "rdk", naming.Item{Input: "stack_name", Label: "bootstrap stack", Name: "demo-" + e + "-rdk-bootstrap", Order: 3})
+		t.Set(e, "rdk", naming.Item{Input: "stack_name", Label: "bootstrap stack", Name: "demo-" + e + "-rdk-bootstrap", Order: 4})
 		// Not the default policy's, so a path built anywhere else shows.
 		t.Set(e, "rdk", naming.Item{Input: "role_boundary_name", Label: "permissions boundary", Name: "limits-" + e, Order: 2})
+		t.Set(e, "rdk", naming.Item{Input: "read_policy_name", Label: "read policy", Name: "reads-" + e, Order: 3})
 		t.Set(e, "rdk", naming.Item{Input: "role_path", Label: "path of the roles it deploys", Name: "/teams/" + e + "/", Order: 100})
+		t.Set(e, "rdk", naming.Item{Input: "parameter_path", Label: "path of its SSM parameters", Name: "/values/" + e + "/", Order: 101})
 	}
 }
 
@@ -122,8 +124,8 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 func TestRolesGetThePolicysPathAndBoundary(t *testing.T) {
 	files := buildFiles(t, namedDefs(envDef("dev", "dev"), envDef("prod", "prod")), tableFor("dev", "prod"))
 	for env, want := range map[string]map[string]any{
-		"dev":  {"path": "/teams/dev/", "boundary": "limits-dev"},
-		"prod": {"path": "/teams/prod/", "boundary": "limits-prod"},
+		"dev":  {"path": "/teams/dev/", "boundary": "limits-dev", "parameter_path": "/values/dev/"},
+		"prod": {"path": "/teams/prod/", "boundary": "limits-prod", "parameter_path": "/values/prod/"},
 	} {
 		got := parseJSON(t, files["rdk-managed/terraform/environments/"+env+".tfvars.json"])["roles"]
 		if diff := cmp.Diff(any(want), got); diff != "" {
@@ -131,7 +133,7 @@ func TestRolesGetThePolicysPathAndBoundary(t *testing.T) {
 		}
 	}
 	v := parseJSON(t, files["rdk-managed/terraform/variables.tf.json"])["variable"].(map[string]any)["roles"].(map[string]any)
-	if _, has := v["default"]; has || v["type"] != "object({path=string,boundary=string})" {
+	if _, has := v["default"]; has || v["type"] != "object({path=string,boundary=string,parameter_path=string})" {
 		t.Errorf("roles variable = %v", v)
 	}
 	mods := parseJSON(t, files["rdk-managed/terraform/main.tf.json"])["module"].(map[string]any)

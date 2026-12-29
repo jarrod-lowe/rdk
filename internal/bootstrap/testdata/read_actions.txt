@@ -1,0 +1,672 @@
+# What rdk knows of the actions that read, one to a line: the action, how it was judged, and why.
+#
+#   settings  returns how a thing is set up.
+#   open      returns more than that, or may, and is let through for the reason given. The spec
+#             (docs/superpowers/specs/2026-12-29-deploy-roles-no-data-design.md) has the main ones.
+#   refused   returns what is stored, or something with which to get in. Neither deploy role may do it.
+#   named     has no Get, List, Describe or BatchGet in front, or is of ssm. Both roles get it when a statement
+#             in permissions writes it out in full.
+#
+# The names and what they return are from AWS's service authorization reference, December 2026.
+
+# Every action of the services that all repositories' roles read with a wildcard. A test fails
+# for one that is not here, by the template and by the list of actions that cfn-lint has.
+iam:GetAccessKeyLastUsed settings
+iam:GetAccountAuthorizationDetails open the account's, so no name of this environment's reaches it
+iam:GetAccountEmailAddress settings
+iam:GetAccountName settings
+iam:GetAccountPasswordPolicy settings
+iam:GetAccountProperties settings
+iam:GetAccountSummary settings
+iam:GetCloudFrontPublicKey settings
+iam:GetContextKeysForCustomPolicy settings
+iam:GetContextKeysForPrincipalPolicy settings
+iam:GetCredentialReport open the account's, so no name of this environment's reaches it
+iam:GetDelegationRequest settings
+iam:GetGroup settings
+iam:GetGroupPolicy settings
+iam:GetHumanReadableSummary settings
+iam:GetInstanceProfile settings
+iam:GetLoginProfile settings
+iam:GetMFADevice settings
+iam:GetOpenIDConnectProvider settings
+iam:GetOrganizationsAccessReport settings
+iam:GetOutboundWebIdentityFederationInfo settings
+iam:GetPolicy settings
+iam:GetPolicyVersion settings
+iam:GetRequestAuthorizationDetails settings
+iam:GetRequestAuthorizationPolicy settings
+iam:GetRole settings
+iam:GetRolePolicy settings
+iam:GetRoleTemplateVersion settings
+iam:GetSAMLProvider settings
+iam:GetSSHPublicKey settings
+iam:GetServerCertificate settings
+iam:GetServiceLastAccessedDetails settings
+iam:GetServiceLastAccessedDetailsWithEntities settings
+iam:GetServiceLinkedRoleDeletionStatus settings
+iam:GetUser settings
+iam:GetUserPolicy settings
+iam:GetWorkloadIdentityProvider settings
+iam:GetWorkloadIdentityProviderDeletionStatus settings
+iam:GetWorkloadIdentityProviderResourcePolicy settings
+iam:GetWorkloadIdentityTemplate settings
+iam:GetWorkloadIdentityTemplateAttestationPolicy settings
+iam:ListAccessKeys settings
+iam:ListAccountAliases settings
+iam:ListAttachedGroupPolicies settings
+iam:ListAttachedRolePolicies settings
+iam:ListAttachedUserPolicies settings
+iam:ListCloudFrontPublicKeys settings
+iam:ListDelegationRequests settings
+iam:ListEntitiesForPolicy settings
+iam:ListGroupPolicies settings
+iam:ListGroups settings
+iam:ListGroupsForUser settings
+iam:ListInstanceProfileTags settings
+iam:ListInstanceProfiles settings
+iam:ListInstanceProfilesForRole settings
+iam:ListMFADeviceTags settings
+iam:ListMFADevices settings
+iam:ListOpenIDConnectProviderTags settings
+iam:ListOpenIDConnectProviders settings
+iam:ListOrganizationsFeatures settings
+iam:ListPolicies settings
+iam:ListPoliciesGrantingServiceAccess settings
+iam:ListPolicyTags settings
+iam:ListPolicyVersions settings
+iam:ListRolePolicies settings
+iam:ListRoleTags settings
+iam:ListRoles settings
+iam:ListSAMLProviderTags settings
+iam:ListSAMLProviders settings
+iam:ListSSHPublicKeys settings
+iam:ListSTSRegionalEndpointsStatus settings
+iam:ListServerCertificateTags settings
+iam:ListServerCertificates settings
+iam:ListServiceSpecificCredentials settings
+iam:ListSigningCertificates settings
+iam:ListUserPolicies settings
+iam:ListUserTags settings
+iam:ListUsers settings
+iam:ListVirtualMFADevices settings
+iam:ListWorkloadIdentityProviderOutboundSigners settings
+iam:ListWorkloadIdentityProviderTags settings
+iam:ListWorkloadIdentityProviders settings
+iam:ListWorkloadIdentityTemplateTags settings
+iam:ListWorkloadIdentityTemplates settings
+lambda:GetAccountSettings settings
+lambda:GetAlias settings
+lambda:GetCapacityProvider settings
+lambda:GetCodeSigningConfig settings
+lambda:GetDurableExecution refused
+lambda:GetDurableExecutionHistory refused
+lambda:GetDurableExecutionJob refused
+lambda:GetDurableExecutionState refused
+lambda:GetEventSourceMapping settings
+lambda:GetFunction open a function's code or its environment, which rdk's own modules read
+lambda:GetFunctionCodeSigningConfig settings
+lambda:GetFunctionConcurrency settings
+lambda:GetFunctionConfiguration open a function's code or its environment, which rdk's own modules read
+lambda:GetFunctionEventInvokeConfig settings
+lambda:GetFunctionRecursionConfig settings
+lambda:GetFunctionScalingConfig settings
+lambda:GetFunctionUrlConfig settings
+lambda:GetLayer settings
+lambda:GetLayerVersion open a function's code or its environment, which rdk's own modules read
+lambda:GetLayerVersionPolicy settings
+lambda:GetMicrovm open a function's code or its environment, which rdk's own modules read
+lambda:GetMicrovmImage settings
+lambda:GetMicrovmImageBuild open a function's code or its environment, which rdk's own modules read
+lambda:GetMicrovmImageVersion settings
+lambda:GetNetworkConnector settings
+lambda:GetPolicy settings
+lambda:GetProvisionedConcurrencyConfig settings
+lambda:GetResourcePolicy settings
+lambda:GetRuntime settings
+lambda:GetRuntimeAlias settings
+lambda:GetRuntimeManagementConfig settings
+lambda:GetRuntimeVersion settings
+lambda:GetWebAccountSettings settings
+lambda:GetWebFunction open a function's code or its environment, which rdk's own modules read
+lambda:GetWebFunctionEndpoint settings
+lambda:GetWebFunctionRevision open a function's code or its environment, which rdk's own modules read
+lambda:ListAliases settings
+lambda:ListCapacityProviders settings
+lambda:ListCodeSigningConfigs settings
+lambda:ListDurableExecutionJobs open names, times and results, not what went in or out
+lambda:ListDurableExecutionsByFunction open names, times and results, not what went in or out
+lambda:ListEventSourceMappings settings
+lambda:ListFunctionEventInvokeConfigs settings
+lambda:ListFunctionUrlConfigs settings
+lambda:ListFunctionVersionsByCapacityProvider settings
+lambda:ListFunctions settings
+lambda:ListFunctionsByCodeSigningConfig settings
+lambda:ListLayerVersions settings
+lambda:ListLayers settings
+lambda:ListManagedMicrovmImageVersions settings
+lambda:ListManagedMicrovmImages settings
+lambda:ListMicrovmImageBuilds settings
+lambda:ListMicrovmImageVersions settings
+lambda:ListMicrovmImages settings
+lambda:ListMicrovms settings
+lambda:ListNetworkConnectorVersions settings
+lambda:ListNetworkConnectors settings
+lambda:ListProvisionedConcurrencyConfigs settings
+lambda:ListRuntimeAliases settings
+lambda:ListRuntimeVersions settings
+lambda:ListRuntimes settings
+lambda:ListTags settings
+lambda:ListVersionsByFunction settings
+lambda:ListWebFunctionEndpoints settings
+lambda:ListWebFunctionRevisions settings
+lambda:ListWebFunctions settings
+logs:DescribeAccountPolicies settings
+logs:DescribeConfigurationTemplates settings
+logs:DescribeDeliveries settings
+logs:DescribeDeliveryDestinations settings
+logs:DescribeDeliverySources settings
+logs:DescribeDestinations settings
+logs:DescribeExportTasks settings
+logs:DescribeFieldIndexes settings
+logs:DescribeImportTaskBatches settings
+logs:DescribeImportTasks settings
+logs:DescribeIndexPolicies settings
+logs:DescribeLogGroups settings
+logs:DescribeLogStreams open names of streams, fields or sources, not events
+logs:DescribeLookupTables settings
+logs:DescribeMetricFilters settings
+logs:DescribeQueries open the text of queries, not their results
+logs:DescribeQueryDefinitions open the text of queries, not their results
+logs:DescribeResourcePolicies settings
+logs:DescribeSubscriptionFilters settings
+logs:GetDataProtectionPolicy settings
+logs:GetDelivery settings
+logs:GetDeliveryDestination settings
+logs:GetDeliveryDestinationPolicy settings
+logs:GetDeliverySource settings
+logs:GetIntegration settings
+logs:GetLogAnomalyDetector settings
+logs:GetLogDelivery settings
+logs:GetLogEvents refused
+logs:GetLogFields open names of streams, fields or sources, not events
+logs:GetLogGroupFields open names of streams, fields or sources, not events
+logs:GetLogRecord refused
+logs:GetLookupTable refused
+logs:GetQueryResults refused
+logs:GetScheduledQuery open the text of queries, not their results
+logs:GetScheduledQueryHistory open names of streams, fields or sources, not events
+logs:GetStorageTierPolicy settings
+logs:GetTransformer settings
+logs:ListAggregateLogGroupSummaries open names of streams, fields or sources, not events
+logs:ListAnomalies refused
+logs:ListEntitiesForLogGroup settings
+logs:ListIntegrations settings
+logs:ListLogAnomalyDetectors settings
+logs:ListLogDeliveries settings
+logs:ListLogGroups settings
+logs:ListLogGroupsForEntity settings
+logs:ListLogGroupsForQuery settings
+logs:ListScheduledQueries settings
+logs:ListSourcesForS3TableIntegration settings
+logs:ListSyslogConfigurations settings
+logs:ListTagsForResource settings
+logs:ListTagsLogGroup settings
+s3:DescribeJob settings
+s3:DescribeMultiRegionAccessPointOperation settings
+s3:GetAccelerateConfiguration settings
+s3:GetAccessGrant settings
+s3:GetAccessGrantsInstance settings
+s3:GetAccessGrantsInstanceForPrefix settings
+s3:GetAccessGrantsInstanceResourcePolicy settings
+s3:GetAccessGrantsLocation settings
+s3:GetAccessPoint settings
+s3:GetAccessPointConfigurationForObjectLambda settings
+s3:GetAccessPointForObjectLambda settings
+s3:GetAccessPointPolicy settings
+s3:GetAccessPointPolicyForObjectLambda settings
+s3:GetAccessPointPolicyStatus settings
+s3:GetAccessPointPolicyStatusForObjectLambda settings
+s3:GetAccountPublicAccessBlock settings
+s3:GetAnalyticsConfiguration settings
+s3:GetBucketAbac settings
+s3:GetBucketAcl settings
+s3:GetBucketCORS settings
+s3:GetBucketDefaultStorageClass settings
+s3:GetBucketLocation settings
+s3:GetBucketLogging settings
+s3:GetBucketMetadataTableConfiguration settings
+s3:GetBucketNotification settings
+s3:GetBucketObjectLockConfiguration settings
+s3:GetBucketOwnershipControls settings
+s3:GetBucketPolicy settings
+s3:GetBucketPolicyStatus settings
+s3:GetBucketPublicAccessBlock settings
+s3:GetBucketRequestPayment settings
+s3:GetBucketTagging settings
+s3:GetBucketVersioning settings
+s3:GetBucketWebsite settings
+s3:GetDataAccess refused
+s3:GetEncryptionConfiguration settings
+s3:GetIncompleteUpload refused
+s3:GetIntelligentTieringConfiguration settings
+s3:GetInventoryConfiguration settings
+s3:GetJobTagging settings
+s3:GetLifecycleConfiguration settings
+s3:GetMetricsConfiguration settings
+s3:GetMultiRegionAccessPoint settings
+s3:GetMultiRegionAccessPointPolicy settings
+s3:GetMultiRegionAccessPointPolicyStatus settings
+s3:GetMultiRegionAccessPointRoutes settings
+s3:GetObject refused
+s3:GetObjectAcl refused
+s3:GetObjectAnnotation refused
+s3:GetObjectAttributes refused
+s3:GetObjectLegalHold refused
+s3:GetObjectRetention refused
+s3:GetObjectTagging refused
+s3:GetObjectTorrent refused
+s3:GetObjectVersion refused
+s3:GetObjectVersionAcl refused
+s3:GetObjectVersionAnnotation refused
+s3:GetObjectVersionAnnotationForReplication refused
+s3:GetObjectVersionAttributes refused
+s3:GetObjectVersionForReplication refused
+s3:GetObjectVersionTagging refused
+s3:GetObjectVersionTorrent refused
+s3:GetReplicationConfiguration settings
+s3:GetStorageLensConfiguration settings
+s3:GetStorageLensConfigurationTagging settings
+s3:GetStorageLensDashboard settings
+s3:GetStorageLensGroup settings
+s3:ListAccessGrants settings
+s3:ListAccessGrantsInstances settings
+s3:ListAccessGrantsLocations settings
+s3:ListAccessPoints settings
+s3:ListAccessPointsForObjectLambda settings
+s3:ListAllMyBuckets settings
+s3:ListBucket open names of files; HeadBucket is s3:ListBucket
+s3:ListBucketMultipartUploads open names of files; HeadBucket is s3:ListBucket
+s3:ListBucketVersions open names of files; HeadBucket is s3:ListBucket
+s3:ListCallerAccessGrants settings
+s3:ListJobs settings
+s3:ListMultiRegionAccessPoints settings
+s3:ListMultipartUploadParts open names of files; HeadBucket is s3:ListBucket
+s3:ListObjectAnnotations open names of files; HeadBucket is s3:ListBucket
+s3:ListObjectVersionAnnotations open names of files; HeadBucket is s3:ListBucket
+s3:ListStorageLensConfigurations settings
+s3:ListStorageLensGroups settings
+s3:ListTagsForResource settings
+
+# Actions of any service that return what is stored, or a way in, or that a plan may need.
+acm:ExportCertificate refused
+acm:GetAcmeExternalAccountBindingCredentials refused
+acm:SearchCertificates named
+amplify:GetArtifactUrl refused
+apigateway:GET open the provider manages the resource with it, and it returns a secret
+appconfig:GetHostedConfigurationVersion open the provider manages the resource with it, and it returns a secret
+appsync:EvaluateCode named
+appsync:EvaluateMappingTemplate named
+appsync:GraphQL refused
+appsync:ListApiKeys open the provider manages the resource with it, and it returns a secret
+athena:GetNamedQuery open the text of a query, not its result
+athena:GetQueryExecution open the text of a query, not its result
+athena:GetQueryResultStream refused
+athena:GetQueryResults refused
+athena:GetQueryResultsStream refused
+athena:GetSessionEndpoint refused
+athena:ListQueryExecutions open names and times of runs
+bedrock-agentcore:GetEvent refused
+bedrock-agentcore:GetMemoryRecord refused
+bedrock-agentcore:GetResourceApiKey refused
+bedrock-agentcore:GetResourceOauth2Token refused
+bedrock-agentcore:GetResourcePaymentToken refused
+bedrock-agentcore:GetWorkloadAccessToken refused
+bedrock-agentcore:GetWorkloadAccessTokenForJWT refused
+bedrock-agentcore:GetWorkloadAccessTokenForUserId refused
+bedrock-agentcore:ListEvents refused
+bedrock-agentcore:ListMemoryRecords refused
+bedrock:GetAgentMemory refused
+bedrock:GetAnthropicMemories refused
+bedrock:GetAnthropicMemory refused
+bedrock:GetAnthropicMemoryStore refused
+bedrock:GetAnthropicMemoryVersion refused
+bedrock:GetAnthropicMemoryVersions refused
+bedrock:GetAnthropicSession refused
+bedrock:GetAnthropicSessionEvents refused
+bedrock:GetAnthropicSessionEventsWithResponseStream refused
+bedrock:GetAnthropicSessionThread refused
+bedrock:GetAnthropicSessionThreadEvents refused
+bedrock:GetAnthropicSessionThreadEventsWithResponseStream refused
+bedrock:GetAnthropicSessionThreads refused
+bedrock:GetDocumentContent refused
+bedrock:GetInvocationStep refused
+bedrock:ValidateFlowDefinition named
+budgets:ViewBudget named
+cassandra:GetRecords refused
+cassandra:Select open how a keyspace's settings are read, and rows too
+chime:GetChannelMessage refused
+chime:ListChannelMessages refused
+cloudfront-keyvaluestore:GetKey open the provider manages the resource with it, and it returns a secret
+cloudfront-keyvaluestore:ListKeys open the provider manages the resource with it, and it returns a secret
+cloudfront:VerifyDnsConfiguration named
+cloudtrail:GetEventDataStoreData refused
+cloudtrail:GetQueryResults refused
+cloudtrail:LookupEvents refused
+cloudwatch:GetMetricData open numbers
+cloudwatch:GetMetricStatistics open numbers
+cloudwatch:GetMetricWidgetImage open numbers
+cloudwatch:GetProfileRecords refused
+cloudwatch:GetRecords refused
+cloudwatch:GetSpaceCredentials refused
+cloudwatch:GetSpaceCredentialsForOrganization refused
+cloudwatch:GetSpaceDataAccess refused
+cloudwatch:GetTelemetryQueryResults refused
+codeartifact:GetAuthorizationToken refused
+codeartifact:GetPackageVersionAsset refused
+codeartifact:ReadFromRepository refused
+codebuild:BatchGetBuilds open the build's settings and environment
+codebuild:BatchGetProjects open the build's settings and environment
+codecommit:GetBlob refused
+codecommit:GetFile refused
+codeconnections:GetConnectionToken refused
+codeconnections:GetIndividualAccessToken refused
+codestar-connections:GetConnectionToken refused
+codestar-connections:GetIndividualAccessToken refused
+cognito-identity:DescribeIdentity refused
+cognito-identity:GetCredentialsForIdentity refused
+cognito-identity:GetOpenIdToken refused
+cognito-identity:GetOpenIdTokenForDeveloperIdentity refused
+cognito-identity:ListIdentities refused
+cognito-idp:AdminGetDevice refused
+cognito-idp:AdminGetUser refused
+cognito-idp:AdminGetUserAuthFactors refused
+cognito-idp:AdminListDevices refused
+cognito-idp:AdminListGroupsForUser refused
+cognito-idp:AdminListUserAuthEvents refused
+cognito-idp:AdminListUserSessions refused
+cognito-idp:DescribeIdentityProvider open the provider manages the resource with it, and it returns a secret
+cognito-idp:DescribeUserPoolClient open the provider manages the resource with it, and it returns a secret
+cognito-idp:GetClientToken refused
+cognito-idp:GetDerivedToken refused
+cognito-idp:GetTokensFromRefreshToken refused
+cognito-idp:ListUserPoolClientSecrets refused
+cognito-idp:ListUserSessions refused
+cognito-idp:ListUsers refused
+cognito-idp:ListUsersInGroup refused
+cognito-sync:ListRecords refused
+connect:GetAttachedFile refused
+connect:GetContactAttributes refused
+connect:GetFederationToken refused
+connect:ListRealtimeContactAnalysisSegments refused
+connect:ListRealtimeContactAnalysisSegmentsV2 refused
+datapipeline:ValidatePipelineDefinition named
+datazone:GetDomainExecutionRoleCredentials refused
+datazone:GetEnvironmentCredentials refused
+dax:BatchGetItem refused
+dax:GetItem refused
+ds:CheckAlias named
+ds:VerifyTrust named
+dynamodb:BatchGetItem refused
+dynamodb:ConditionCheckItem refused
+dynamodb:GetItem refused
+dynamodb:GetRecords refused
+dynamodb:PartiQLSelect refused
+dynamodb:Query refused
+dynamodb:ReadDataForReplication refused
+dynamodb:Scan refused
+dynamodb:SearchVectors refused
+ebs:GetSnapshotBlock refused
+ec2:DescribeInstanceAttribute open the provider manages the resource with it, and it returns a secret
+ec2:DescribeLaunchTemplateVersions open the provider manages the resource with it, and it returns a secret
+ec2:DescribeVpnConnections open the provider manages the resource with it, and it returns a secret
+ec2:GetConsoleOutput refused
+ec2:GetConsoleScreenshot refused
+ec2:GetPasswordData refused
+ec2:SearchLocalGatewayRoutes named
+ec2:SearchTransitGatewayMulticastGroups named
+ec2:SearchTransitGatewayRoutes named
+ec2messages:GetMessages refused
+ecr-public:GetAuthorizationToken refused
+ecr:BatchCheckLayerAvailability named
+ecr:BatchGetImage open an image or a package is code
+ecr:GetAuthorizationToken refused
+ecr:GetDownloadUrlForLayer open an image or a package is code
+ecr:ValidatePullThroughCacheRule named
+elasticbeanstalk:CheckDNSAvailability named
+elasticbeanstalk:ValidateConfigurationSettings named
+elasticmapreduce:GetClusterSessionCredentials refused
+elasticmapreduce:GetOnClusterAppUIPresignedURL refused
+elasticmapreduce:GetPersistentAppUIPresignedURL refused
+elasticmapreduce:GetSessionEndpoint refused
+elastictranscoder:ReadPipeline named
+elastictranscoder:ReadPreset named
+emr-containers:GetManagedEndpointSessionCredentials refused
+emr-serverless:GetSessionEndpoint refused
+es:CompareDomainConfiguration named
+es:ESHttpDelete refused
+es:ESHttpGet refused
+es:ESHttpHead refused
+es:ESHttpPatch refused
+es:ESHttpPost refused
+es:ESHttpPut refused
+events:TestEventPattern named
+execute-api:Invoke refused
+gamelift:GetComputeAccess refused
+gamelift:GetComputeAuthToken refused
+gamelift:ResolveAlias named
+gamelift:ValidateMatchmakingRuleSet named
+geo:BatchGetDevicePosition refused
+geo:DescribeKey open the provider manages the resource with it, and it returns a secret
+geo:GetDevicePosition refused
+geo:GetDevicePositionHistory refused
+geo:ListDevicePositions refused
+glacier:GetJobOutput refused
+glue:BatchGetStageFiles refused
+glue:CheckSchemaVersionValidity named
+glue:GetConnection open the provider manages the resource with it, and it returns a secret
+glue:GetDashboardUrl refused
+glue:GetDataPreviewStatement refused
+glue:GetEntityRecords refused
+glue:GetSessionEndpoint refused
+glue:GetStageFiles refused
+glue:GetStatement refused
+glue:GetSystemLogsForJobRun refused
+glue:GetSystemLogsForSession refused
+glue:QuerySchemaVersionMetadata named
+glue:SearchTables named
+guardduty:GetFindings open what a scan found
+identitystore:DescribeUser refused
+identitystore:ListUsers refused
+inspector2:BatchGetCodeSnippet refused
+inspector2:ListFindings open what a scan found
+iot:GetRetainedMessage refused
+iot:GetThingShadow refused
+iot:ValidateSecurityProfileBehaviors named
+iotanalytics:GetDatasetContent refused
+iotsitewise:BatchGetAssetPropertyValue refused
+iotsitewise:BatchGetAssetPropertyValueHistory refused
+iotsitewise:GetAssetPropertyValue refused
+iotsitewise:GetAssetPropertyValueHistory refused
+ivs:BatchGetStreamKey refused
+ivs:GetStreamKey refused
+kinesis:GetRecords refused
+kinesis:ReceiveDeadLetterQueueRecords refused
+kinesis:ReceiveQueueRecords refused
+kinesis:SubscribeToShard refused
+kinesisvideo:GetClip refused
+kinesisvideo:GetDASHStreamingSessionURL refused
+kinesisvideo:GetHLSStreamingSessionURL refused
+kinesisvideo:GetMedia refused
+kinesisvideo:GetMediaForFragmentList refused
+lakeformation:GetDataAccess refused
+lakeformation:GetTableObjects refused
+lakeformation:GetTemporaryGlueFunctionCredentials refused
+lakeformation:GetTemporaryGluePartitionCredentials refused
+lakeformation:GetTemporaryGlueTableCredentials refused
+lakeformation:GetWorkUnitResults refused
+lakeformation:SearchDatabasesByLFTags named
+lakeformation:SearchTablesByLFTags named
+lambda:CheckpointDurableExecution refused
+lambda:InvokeAsync refused
+lambda:InvokeFunction refused
+lambda:InvokeFunctionUrl refused
+lambda:InvokeWebFunctionEndpoint refused
+lightsail:GetInstanceAccessDetails refused
+lightsail:GetRelationalDatabaseLogEvents refused
+lightsail:GetRelationalDatabaseMasterUserPassword refused
+lightsail:IsVpcPeered named
+logs:FilterLogEvents refused
+logs:GetLogObject refused
+logs:StartLiveTail refused
+logs:StartQuery refused
+logs:TestMetricFilter named
+logs:TestTransformer named
+logs:Unmask refused
+macie2:GetFindings open what a scan found
+macie2:GetSensitiveDataOccurrences refused
+mediastore:GetObject refused
+medical-imaging:GetDICOMBulkdata refused
+medical-imaging:GetDICOMInstance refused
+medical-imaging:GetDICOMInstanceFrames refused
+medical-imaging:GetDICOMInstanceMetadata refused
+medical-imaging:GetDICOMSeriesMetadata refused
+medical-imaging:GetImageFrame refused
+medical-imaging:GetImageSetMetadata refused
+mobiletargeting:GetEndpoint refused
+mobiletargeting:GetInAppMessages refused
+mobiletargeting:GetUserEndpoints refused
+mq:DescribeUser open the provider manages the resource with it, and it returns a secret
+observabilityadmin:ValidateTelemetryPipelineConfiguration named
+omics:GetReadSet refused
+omics:GetReference refused
+opensearch:GetDirectQueryResult refused
+osis:ValidatePipeline named
+profile:BatchGetProfile refused
+profile:GetProfileHistoryRecord refused
+profile:ListProfileObjects refused
+qbusiness:GetDocumentContent refused
+qbusiness:GetMedia refused
+qbusiness:ListMessages refused
+quicksight:GetAnonymousUserEmbedUrl refused
+quicksight:GetDashboardEmbedUrl refused
+quicksight:GetSessionEmbedUrl refused
+rds:DownloadCompleteDBLogFile refused
+rds:DownloadDBLogFilePortion refused
+redshift-data:DescribeStatement open the text of a query, not its result
+redshift-data:GetStatementResult refused
+redshift-serverless:GetCredentials refused
+redshift-serverless:GetIdentityCenterAuthToken refused
+redshift:GetClusterCredentials refused
+redshift:GetClusterCredentialsWithIAM refused
+redshift:GetIdentityCenterAuthToken refused
+resource-groups:SearchResources named
+route53domains:CheckDomainAvailability named
+route53domains:CheckDomainTransferability named
+rum:GetAppMonitorData refused
+s3-object-lambda:GetObject refused
+s3-object-lambda:GetObjectAcl refused
+s3-object-lambda:GetObjectLegalHold refused
+s3-object-lambda:GetObjectRetention refused
+s3-object-lambda:GetObjectTagging refused
+s3-object-lambda:GetObjectVersion refused
+s3-object-lambda:GetObjectVersionAcl refused
+s3-object-lambda:GetObjectVersionTagging refused
+s3-outposts:GetObject refused
+s3-outposts:GetObjectTagging refused
+s3-outposts:GetObjectVersion refused
+s3-outposts:GetObjectVersionForReplication refused
+s3-outposts:GetObjectVersionTagging refused
+s3express:CreateSession refused
+s3tables:GetTableData refused
+s3vectors:GetVectors refused
+s3vectors:ListVectors refused
+s3vectors:QueryVectors refused
+sagemaker:BatchDescribeModelPackage named
+sagemaker:BatchGetRecord refused
+sagemaker:GetRecord refused
+schemas:SearchSchemas named
+sdb:DomainMetadata named
+secretsmanager:BatchGetSecretValue refused
+secretsmanager:GetSecretValue refused
+securityhub:GetFindings open what a scan found
+servicecatalog:SearchProducts named
+servicecatalog:SearchProductsAsAdmin named
+servicecatalog:SearchProvisionedProducts named
+servicediscovery:DiscoverInstances named
+ses:GetArchive refused
+ses:GetArchiveExport refused
+ses:GetArchiveMessage refused
+ses:GetArchiveMessageContent refused
+ses:GetArchiveSearch refused
+ses:GetArchiveSearchResults refused
+ses:GetContact refused
+ses:GetMemberOfAddressList refused
+ses:GetMessageInsights refused
+ses:GetSuppressedDestination refused
+ses:ListContacts refused
+ses:ListMembersOfAddressList refused
+ses:ListSuppressedDestinations refused
+sns:GetEndpointAttributes refused
+sns:GetSubscriptionAttributes open addresses, which the provider needs for a subscription
+sns:ListEndpointsByPlatformApplication refused
+sns:ListPhoneNumbersOptedOut refused
+sns:ListSubscriptions open addresses, which the provider needs for a subscription
+sns:ListSubscriptionsByTopic open addresses, which the provider needs for a subscription
+sqs:ReceiveMessage refused
+ssm:DescribeActivations named
+ssm:DescribeAssociation named
+ssm:DescribeDocument named
+ssm:DescribeDocumentPermission named
+ssm:DescribeMaintenanceWindowTargets named
+ssm:DescribeMaintenanceWindowTasks named
+ssm:DescribeMaintenanceWindows named
+ssm:DescribeParameters named
+ssm:DescribePatchBaselines named
+ssm:DescribePatchGroups named
+ssm:GetAccessToken refused
+ssm:GetAutomationExecution refused
+ssm:GetCommandInvocation refused
+ssm:GetDefaultPatchBaseline named
+ssm:GetDocument named
+ssm:GetMaintenanceWindow named
+ssm:GetMaintenanceWindowTask named
+ssm:GetParameter refused
+ssm:GetParameterHistory refused
+ssm:GetParameters refused
+ssm:GetParametersByPath refused
+ssm:GetPatchBaseline named
+ssm:GetPatchBaselineForPatchGroup named
+ssm:GetResourcePolicies named
+ssm:GetServiceSetting named
+ssm:ListAssociations named
+ssm:ListCommandInvocations refused
+ssm:ListDocuments named
+ssm:ListResourceDataSync named
+ssm:ListTagsForResource named
+states:DescribeExecution refused
+states:GetActivityTask refused
+states:GetExecutionHistory refused
+states:ListExecutions open names and times of runs
+states:RevealSecrets refused
+states:ValidateStateMachineDefinition named
+sts:AssumeRole refused
+swf:GetWorkflowExecutionHistory refused
+textract:GetDocumentAnalysis refused
+textract:GetDocumentInsights refused
+textract:GetDocumentTextDetection refused
+textract:GetExpenseAnalysis refused
+textract:GetLendingAnalysis refused
+textract:GetLendingAnalysisSummary refused
+transcribe:GetMedicalTranscriptionJob refused
+transcribe:GetTranscriptionJob refused
+wafv2:CheckCapacity named
+wafv2:GetSampledRequests refused
+wafv2:ValidateNetworkSecurityManagerRuleConfiguration named
+wafv2:ValidateNetworkSecurityManagerWebACLConfiguration named
+workdocs:GetDocumentVersion refused
+workmailmessageflow:GetRawMessageContent refused
+xray:BatchGetTraceSummaryById refused
+xray:BatchGetTraces refused
+xray:GetTraceSummaries refused
+xray:ListRetrievedTraces refused

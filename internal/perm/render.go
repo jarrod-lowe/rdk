@@ -5,20 +5,23 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/naming"
 )
 
 // Values fill the placeholders in.
-type Values struct{ Project, Environment, Account, Region, Partition, Stack string }
+type Values struct{ Project, Environment, Account, Region, Partition, Stack, ParameterPath string }
 
 // Fill writes the values into a text that Parse has checked.
 func (v Values) Fill(s string) string {
 	return strings.NewReplacer(phPrefix, v.Project+"-"+v.Environment, phProject, v.Project, phEnvironment, v.Environment,
-		phAccount, v.Account, phRegion, v.Region, phPartition, v.Partition, phStack, v.Stack).Replace(s)
+		phAccount, v.Account, phRegion, v.Region, phPartition, v.Partition, phStack, v.Stack, phParameterPath, v.ParameterPath).Replace(s)
 }
 
 // Longest is the values that make the policy as long as it can be, so that a
 // repository's first production account is not where it stops fitting.
-var Longest = Values{Project: strings.Repeat("p", 20), Environment: strings.Repeat("e", 8), Account: strings.Repeat("0", 12), Region: strings.Repeat("r", 14), Partition: "aws-us-gov", Stack: strings.Repeat("s", MaxStackName)}
+var Longest = Values{Project: strings.Repeat("p", 20), Environment: strings.Repeat("e", 8), Account: strings.Repeat("0", 12), Region: strings.Repeat("r", 14), Partition: "aws-us-gov", Stack: strings.Repeat("s", MaxStackName),
+	ParameterPath: "/" + strings.Repeat("a", naming.MaxParameterPathLength-2) + "/"}
 
 // MaxStackName is the longest name of a stack from which CloudFormation makes the
 // policy's name without cutting it, with room to spare: KeepPermissions depends on
@@ -88,7 +91,11 @@ func (o Out) statement(fill func(string) string) object {
 	} else {
 		out = append(out, entry{"Action", one(o.Actions, same)})
 	}
-	out = append(out, entry{"Resource", one(o.Resources, fill)})
+	if o.NotResources != nil {
+		out = append(out, entry{"NotResource", one(o.NotResources, fill)})
+	} else {
+		out = append(out, entry{"Resource", one(o.Resources, fill)})
+	}
 	if len(o.Condition) > 0 {
 		var cond object
 		for _, op := range o.Condition {
@@ -129,7 +136,7 @@ func (o Out) Template(indent string) (string, error) {
 	return indent + "- " + strings.TrimPrefix(b.String(), indent+"  "), nil
 }
 
-var plainKeys = []string{"Sid", "Effect", "Action", "NotAction", "Resource", "Condition"}
+var plainKeys = []string{"Sid", "Effect", "Action", "NotAction", "Resource", "NotResource", "Condition"}
 
 func writeTemplate(b *strings.Builder, indent string, o object) error {
 	for _, e := range o {
@@ -197,6 +204,8 @@ func sub(s string) string {
 			return "${AWS::Partition}"
 		case phStack:
 			return "${AWS::StackName}"
+		case phParameterPath:
+			return "${ParameterPath}"
 		}
 		return "${!" + m[2:]
 	})

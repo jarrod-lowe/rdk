@@ -145,14 +145,18 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - plan role: `demo-dev-rdk-plan`
   - apply role: `demo-dev-rdk-apply`
   - permissions boundary: `demo-dev-rdk-boundary`
+  - read policy: `demo-dev-rdk-read`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
+  - path of its SSM parameters: `/demo/dev/`
 - stage
   - plan role: `demo-stage-rdk-plan`
   - apply role: `demo-stage-rdk-apply`
   - permissions boundary: `demo-stage-rdk-boundary`
+  - read policy: `demo-stage-rdk-read`
   - bootstrap stack: `demo-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/stage/`
+  - path of its SSM parameters: `/demo/stage/`
 
 ### worker
 

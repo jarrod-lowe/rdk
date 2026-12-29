@@ -8,8 +8,9 @@ variable "rdk" {
     environment_type         = string
     role_path                = string
     permissions_boundary_arn = string
+    parameter_path           = string
   })
-  description = "This environment, and the names, IAM path and permissions boundary to use in it."
+  description = "This environment, and the names, paths and permissions boundary to use in it."
 }
 
 variable "bucket" {

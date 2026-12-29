@@ -59,6 +59,7 @@
         "environment_type": "${var.environment.type}",
         "log_group_name": "${replace(replace(var.names[\"copier\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
         "name": "${replace(replace(var.names[\"copier\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
         "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
         "role_path": "${var.roles.path}"
       },

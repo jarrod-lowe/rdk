@@ -1411,7 +1411,7 @@ once some definition has permissions. The statement has this environment's names
 them, and otherwise a place for the ARN.
 
 When the plan role is refused something, the annotation says that `permissions` cannot help, as
-they are for the apply role only. When rdk denies the action, it says that too.
+they are for the apply role only. (Since DD-34 it says to name the service there, or that rdk never allows it.) When rdk denies the action, it says that too.
 
 A refused stage gets its own: "Stages are closed. Use `target` on the API, or open them", with the
 statement that opens them. After a bootstrap, a re-run continues from where it stopped.
@@ -1436,6 +1436,10 @@ If the bootstrap comes first in a removal, the apply cannot destroy the resource
 way. Nothing is lost: bootstrap again from the commit that had the statement, and re-run.
 
 ### Reading: the plan role
+
+**Changed by DD-34** (`2026-12-29-deploy-roles-no-data-design.md`): neither role has `ReadOnlyAccess`. Both may read the
+settings of each service that a statement in `permissions` names, and nothing that is stored, but for a path of the
+project's own plain SSM parameters that a definition opens. What follows was the design until then.
 
 The plan role gets **no additions**. A plan reads every resource that a module has, and
 `ReadOnlyAccess` is expected to cover that for most services, queues, rules and APIs
@@ -2410,7 +2414,7 @@ Ten roles, with two checks each in three environments, would cost 12 cents a run
 - **After an apply to a development environment.** Everything is known, and every
   environment has the same resources (rule 4), so a fault is found before production.
   This is the one to rely on, with the plan as an earlier warning.
-- The plan role's `ReadOnlyAccess` includes the Access Analyzer checks and the simulator.
+- The plan role's `ReadOnlyAccess` includes the Access Analyzer checks and the simulator. (Since DD-34 it has only `ValidatePolicy`.)
 - **The simulator, as measured.** It applies the boundary, whether attached to the role or
   given to it, and agreed with AWS wherever both were tried. It does not look up a
   resource's tags: the test must give them. It cannot act as an AWS service.

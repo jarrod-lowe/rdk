@@ -22,6 +22,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/ghrepo"
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -513,7 +514,13 @@ func modulePathFromRemote(raw string) (string, bool) {
 // projectName turns a directory name into a valid project name: the resource
 // name rule (see schema.ResourceSlug) cut to the config's length cap, so init
 // never seeds a name the config's own validation would reject.
-func projectName(dir string) string { return schema.ResourceSlug(dir, config.MaxNameLen) }
+func projectName(dir string) string {
+	name := schema.ResourceSlug(dir, config.MaxNameLen)
+	if naming.KeptBySSM(name) {
+		return schema.ResourceSlug("project-"+name, config.MaxNameLen)
+	}
+	return name
+}
 
 // seedPlaceholder is the project name in the seed file, which init replaces.
 const seedPlaceholder = "name: my-project"
