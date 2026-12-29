@@ -1,0 +1,174 @@
+# The queue kind
+
+**Status:** approved on 29 December 2026 (DD-44), and not built yet. It builds on policies
+(`2026-12-27-policies-design.md`), connections (`2026-12-21-connections-offers-design.md`), limits
+(`2026-12-29-limited-credentials-design.md`) and what the HTTP API made for kinds that call functions
+(`2026-12-29-http-api-design.md`).
+
+A kind, `queue`, holds messages and gives them to a function one at a time. A message that keeps failing is set aside alone.
+
+## The definition
+
+```yaml
+kind: queue
+name: receive
+description: Emails that ses-mail has handed over
+function: receive
+message: { type: Delivery }
+retry_policy: patient
+senders:
+  - rule: { default: ses-mail-test-to-jmail, prod: ses-mail-prod-to-jmail }
+```
+
+| Field | Default | What it is |
+| --- | --- | --- |
+| `function` | None | The function that handles the messages. Without one, the queue only holds them |
+| `message` | Needed with a function | The Go type of a message, which you write. Messages are JSON |
+| `retry_policy` | The default policy's, below | The name of a set of waits in your policy |
+| `max_concurrent` | 5 | The most copies of the function that this queue runs at once, 2 to 1,000 |
+| `messages_per_call` | 1 | How many messages AWS may send in one call, 1 to 10 |
+| `senders` | None | Rules and roles outside the project that may send |
+| `deletion_protection` | `true` | Whether the deploy is refused when it would delete the queue |
+
+- The function's own definition has no `input` or `output`, as the queue says what they are. Giving them is an error.
+- One function can serve several queues, but not a queue and an HTTP API.
+- Messages can arrive out of order, and sometimes twice. Your code has to cope with both.
+- Messages are encrypted with SQS's own key, which is free.
+
+## The policy: tries and waits
+
+The retry numbers live in a policy, and a queue names the set it wants.
+
+```yaml
+kind: policy/queue
+name: queues
+description: How queues try again
+retries:
+  patient:
+    waits_seconds: { default: [60, 300, 900, 3600] }
+  quick:
+    waits_seconds: { default: [10, 10], prod: [10, 60, 60, 60] }
+defaults:
+  retry: { default: patient }
+  max_concurrent: { default: 2, prod: 5 }
+```
+
+- **The list also sets the number of tries:** one, and then one more after each wait. Four waits make five tries.
+- Each wait is up to 11 hours, because SQS can hide a message for 12 hours at most.
+- **A policy always applies.** The default policy has the numbers in `patient`: 1, 5, 15 and 60 minutes. A policy of yours replaces them.
+- Values can differ by type of environment, as in other policies.
+
+## Your code
+
+rdk calls one method for each message. The method has the queue's name, so a function with two queues has two methods.
+
+```go
+func (h *Handler) Index(ctx context.Context, m queue.Message[IndexJob]) error
+func (h *Handler) Summarise(ctx context.Context, m queue.Message[SummaryJob]) error
+```
+
+- `m.Body` is your type. `m.ID`, `m.SentAt` and `m.Try` say which message it is, when it was sent, and which try this is.
+- `nil` means that the message is done. An error means that it failed. A panic counts as an error.
+- rdk makes each method's file once, and it is then yours. The first version returns an error, so no message is lost before you write it.
+- A message that isn't JSON of your type counts as failed. The log names the field, never what was in it. Fields that your type doesn't know are ignored.
+
+### Whose data a message can reach
+
+`limits:` works as it does for other functions, but for **each message** and not each call:
+
+```yaml
+limits:
+  one-account:
+    description: The account that the message is about
+    values:
+      account: { from: input.account }
+    allow:
+      core-table:
+        - { profile: read-write, rows: ["A#${account}#*"] }
+```
+
+The method then gets the limits as one more argument. If the value is missing or unsafe, the method doesn't run and the message counts as failed. **The value is only as true as whoever sent the message.**
+
+## What happens to a message
+
+| What happens | Result |
+| --- | --- |
+| The method returns `nil` | SQS deletes the message |
+| It returns an error | The message waits for the next time in the list, then is tried again |
+| The function crashes or runs out of time | The message comes back after 6 times the function's timeout, as rdk's code had no chance to set the wait. That is AWS's recommended setting. It counts as a try |
+| The last try fails | SQS moves the message to a second queue, `<name>-set-aside` |
+| Nobody handles it for 14 days | SQS deletes it, from either queue |
+
+- **With one message in a call, nothing can affect the others.** With more, an error still affects only its own message, but a crash or timeout repeats the whole batch.
+- **The 14 days count from when the message was sent.** One that waited 10 days is kept aside for 4.
+- An administrator can send set-aside messages back with SQS's own redrive, in the console or the command line. The README will have the steps.
+- A queue without a function has no set-aside queue, as nothing can fail.
+
+## Who may send
+
+- **A function in the project** connects with `profile: send`. It gets the queue's address in a variable such as `INDEX_QUEUE_URL`, and can't read or delete messages.
+- **Something outside the project** is named under `senders`: an EventBridge rule (`rule:`, with `bus:` if it isn't the default one) or an IAM role (`role:`). Both are in the same account and Region.
+
+A rule that isn't named is refused. A role in the account that already has broad SQS rights, such as an administrator's, can still send. A function that rdk made in another project or environment can't, because its permissions boundary stops it.
+
+The queue's address becomes something that a project can publish (R12), so that `ses-mail` can find it.
+
+## Removing a queue
+
+SQS has no deletion protection of its own, so the deploy role provides it. The role may delete only a queue with the tag `rdk:deletable`.
+
+1. Set `deletion_protection: false`, and deploy. This adds the tag.
+2. Remove the definition, and deploy again. Any messages go with it.
+
+If someone removes or renames the definition without step 1, the deploy fails and both queues stay, with their messages. **The function may already be disconnected by then.** Messages wait until the definition is put back and deployed. The plan in the pull request warns first.
+
+## Permissions
+
+Every environment needs a new bootstrap (`RolesVersion` 11). The change to `roles.yaml` waits until R4, R9 and R12 are merged.
+
+| Role | Gets | Never |
+| --- | --- | --- |
+| Plan role | Reads the settings and tags of the project's queues and triggers | Reads messages |
+| Apply role | Also creates, changes and tags them. Deletes a queue only with the tag | Sends, reads, moves or purges messages. Connects a queue to another project's function |
+| A function that handles a queue | Receives and deletes messages, and changes their wait, on that queue | Sends to it, unless connected |
+| A function that sends | Sends to that queue | Anything else |
+
+**One gap:** the apply role has to be able to set a queue's policy, and AWS can't limit what that policy says. So merged Terraform could open a queue to someone else, and reviewing the pull request is what guards against it.
+
+## Cost
+
+In Sydney, SQS costs US$0.40 for a million requests, after a free million each month. AWS also checks a queue for messages when it is empty. About 650,000 requests a month for each queue with a function (an estimate).
+
+**For jmail that is about US$1.70 a month:** four queues with functions, in test and prod. This assumes that nothing else in the account uses the free million.
+
+## The live test
+
+It needs the owner's approval, with a price. It deploys two environments directly, not through GitHub Actions:
+
+1. One bad message among good ones is set aside after five tries, alone. The test uses short waits.
+2. The waits between tries are those of the policy.
+3. A crash and a timeout repeat only their own message.
+4. A named rule can send, and an unnamed one is refused.
+5. A message for one account is refused another account's rows.
+6. `dev`'s function is refused `prod`'s queue.
+7. Removing the definition fails the deploy and keeps the messages. The two steps delete the queue.
+8. In AWS, both queues keep messages for 14 days, the concurrency limit is set, and the next plan shows no change.
+
+## Left for later
+
+- Delay (R24), pausing (R25), alarms (R15) and events from the table (R20). Each can be added to a queue that exists.
+- Strict order (FIFO queues), an encryption key of your own, and senders in other accounts.
+- A way for code to set a message aside at once, without using up its tries.
+- One function that serves both a queue and something else, such as a schedule. R23 will need to decide this, as jmail's `jobs` wants it.
+
+## Sources
+
+From AWS's documentation, read on 29 December 2026, and not yet tried:
+
+- [Limits on how many run at once](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html)
+- [Failures reported one by one](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html)
+- [Set-aside queues, and how the 14 days count](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)
+- [Waits, and their 12-hour limit](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
+- [Permissions and tags](https://docs.aws.amazon.com/service-authorization/latest/reference/list_sqs.html)
+- [Rules that send to a queue](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-use-resource-based.html)
+- [SQS prices for Sydney](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSQueueService/current/ap-southeast-2/index.json), AWS's price list of 10 December 2026
