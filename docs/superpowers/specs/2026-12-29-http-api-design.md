@@ -1,0 +1,132 @@
+# The HTTP API kind
+
+**Status:** approved on 29 December 2026 (DD-39). The first of its two parts is built, and has not run in AWS: the live test
+below comes next. It builds on policies (`2026-12-27-policies-design.md`) and on connections
+(`2026-12-21-connections-offers-design.md`).
+
+A kind that reads an OpenAPI document and sends each call in it to a function. No call can be open to everybody.
+
+| Part | What it adds |
+| --- | --- |
+| 1 | The kind, reading and checking the document, the lint check, routes, limits, the log, the policy, the roles, and connections |
+| 2 | Typed requests and replies, checks of the data, and a method for each call |
+
+Until the second part, a function behind an API has `input: { aws: APIGatewayV2HTTPRequest }` and
+`output: { aws: APIGatewayV2HTTPResponse }`. Nothing compares a request with the document yet.
+
+## The definition
+
+| Field | Default | What it is |
+| --- | --- | --- |
+| `openapi` | | The document's path from the root of the repository: `.yaml`, `.yml` or `.json` |
+| `requests_per_second` | 50 | What the API takes over time, 1 to 10,000 |
+| `burst` | 100 | What it takes at one moment, 1 to 5,000 |
+| `log_retention_days` | 30 | How long the log is kept, of the numbers that CloudWatch has |
+
+The last three also come from a `policy/http-api`, under `defaults`. It has nothing to choose by name yet.
+
+## The document
+
+It is ordinary OpenAPI, 3.0 or 3.1, with two words of rdk's: `x-rdk-function`, for the whole document, a path or a call, and
+`x-rdk-auth: iam`, on a security scheme. AWS's `{path+}` and `x-amazon-apigateway-any-method` are read too, and any other `x-rdk-*`
+or `x-amazon-*` is refused. An unknown one could be a word that was meant to protect a call.
+
+| Refused | Why |
+| --- | --- |
+| A call with no `security`, with `[]`, or with `{}` as a choice | Anyone could make it |
+| A security scheme that rdk does not know | rdk would have to guess |
+| A variable that is not a whole segment, such as `/labels/{id}:restore` | What AWS makes of it is not documented |
+| A `*` as text in a path | It is a wildcard in an IAM policy |
+| A `$ref` out of the document, or to nothing | One file says it all |
+| A schema that cannot be checked | It would look like a rule that is kept |
+| More than 300 calls | AWS's normal limit |
+| A function with a timeout of more than 30 seconds in any environment | AWS stops waiting then |
+| A function in two APIs | Its code will be made from one document |
+
+## What is made
+
+- **An API, and its one stage, `$default`**, which deploys each change by itself. The stage waits for the calls, so a new API
+  answers nothing before each call has its function.
+- **One integration for each function**, and one route for each call, with `AWS_IAM`.
+- **One permission on each function**, for this API alone. It is for every call of the API, as Lambda's limit on the size of a function's
+  policy is soon reached with one for each.
+- **A log group**, with a name by the naming policy.
+
+The stage has no tags, so rdk's Terraform has a second provider, `aws.untagged`. Only a kind that says so gets it. A module of the
+user's does not.
+
+The log is one line of JSON: `time`, `requestId`, `method`, `route`, `status`, `responseLatency`, `caller` and `sourceIp`.
+`route` is the call as the document has it, such as `GET /threads/{id}`. A test holds the module to that list.
+
+## Who may call
+
+A connection has `calls`, a list of `operationId`s. The function gets `<NAME>_URL`, and a policy for
+`execute-api:Invoke` on each call's ARN, with a `*` for each variable.
+
+A `*` in an ARN matches any text, slashes included. So the policy also has denials:
+
+1. One more segment where a variable takes one, as in `GET/threads/*/*`, unless that would block a call that was named.
+2. Each other call that is still in reach.
+3. `*%2F*` and `*%2f*`, if a named call has a variable of one segment.
+
+A call with any method has seven ARNs, less those of a method that has a call of its own.
+
+`accessTo` finds what is in reach by a search over every path that there can be, one segment at a time, and follows AWS's rule for
+which route a request goes to. If a denial would block a request for a named call, there is no policy that says what was asked, and
+`rdk apply` stops with both names (`connection-calls-overlap`). Two examples, for an API with a call `/{rest+}`:
+
+- `GET /threads/{id}` alone works: anything with one more segment is denied.
+- `GET /threads/{id}` together with `GET /threads/{id}/messages` does not. `GET /threads/a/b` goes to `/{rest+}`, and what would
+  deny it also denies `GET /threads/a/messages`. Name the rest too, or give the two calls to two functions.
+
+A module of the user's gets a policy with a denial as finished JSON, and not as statements, so that its author cannot leave the
+denial out.
+
+## Permissions
+
+| Role | Gets | On |
+| --- | --- | --- |
+| Both | `apigateway:GET` | `/apis/*` with this project's and environment's tags, or with neither |
+| Apply | `apigateway:POST` | `/apis`, with both tags |
+| Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request |
+| Apply | `apigateway:POST`, `PUT`, `DELETE` | `/tags/*`. AWS checks each change on the API as well |
+| Apply | `logs:DescribeResourcePolicies`, `GetLogDelivery`, `ListLogDeliveries` | The account |
+| The boundary | `execute-api:Invoke` | `$default` stages of any API of the account and region |
+
+### What the roles are not given, for the log
+
+AWS [lists these](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) for whoever turns on the log
+of a stage. None can be held to one project. The live test finds which are needed, and the user then decides.
+
+| Action | What it could do to others in the account |
+| --- | --- |
+| `logs:CreateLogDelivery` | Start sending a service's logs somewhere. It adds, and changes nothing that is there |
+| `logs:UpdateLogDelivery` | Change where another project's logs go |
+| `logs:DeleteLogDelivery` | Stop another project's logs |
+| `logs:PutResourcePolicy` | Replace any policy that lets a service write to log groups, so stop its logs, or give a service or another account access to log groups. The worst of these |
+| `logs:CreateLogGroup` on everything | Make log groups with any name. The roles have it for their own names, and the group is there before the stage |
+
+It also lists `logs:GetLogEvents` and `logs:FilterLogEvents`, which read logs. Both roles are denied those (DD-34), and nothing in the
+setting of a log should need them.
+
+## The live test
+
+In an account for tests, with a project name of its own and two environments:
+
+- **The deployment**: an API is made, changed and destroyed by the pipeline's roles. Which log permissions are asked for. Whether AWS judges
+  a stage without tags by its API's. A call moves to another function, and a function is taken out, each in one apply.
+- **The roles** are refused another project's API, a stage on it, and a stage with tags.
+- **An unsigned call** is refused. A function that may make one call gets it, and is refused another, a path below it, and the other
+  environment's API.
+- **The path that IAM compares**: `%2F` in a variable, another escaped character, such as `c%6Funt` for `count`, a slash at the end, and two
+  slashes. **If it is the path as sent, and AWS decodes it for the route, an escape could get round a denial**, and the denials need
+  another form.
+- **`/threads:modify`** as a path, and `/labels/{id}:restore`, which rdk refuses until AWS is seen to take it.
+- **A burst** over the limit gets 429, and whether the limit counts the API or each call.
+- **The log** has what the table says, and no path or query. What `caller` has for a person who signs in.
+- **The check**: a document that is wrong, and one that breaks a rule of vacuum's, each stop the pipeline.
+
+## Left for later
+
+Login tokens (`x-rdk-auth` has room for another check), a role of another repository that may make some calls, a ready-made
+client, REST APIs, domain names, CORS, WebSockets, and calls in a function's `limits`.

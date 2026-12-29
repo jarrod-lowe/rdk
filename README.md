@@ -534,6 +534,90 @@ rdk's roles go by a table's tags, and DynamoDB counts those only where access co
 accounts. Where it is not, the deployment gets `AccessDenied` for `dynamodb:CreateTable`. An administrator turns it on
 in the DynamoDB console, for each region: **Settings**, then **Attribute-based access control**, then **Enable**.
 
+## Give functions an API
+
+An HTTP API of API Gateway's comes from an OpenAPI document, 3.0 or 3.1, in your repository. `rdk/core.yaml` points to it:
+
+```yaml
+kind: http-api
+name: core
+description: Everything that the app asks for
+openapi: api/openapi.yaml
+```
+
+This is `api/openapi.yaml`:
+
+```yaml
+openapi: 3.1.0
+info: { title: Mail, version: "1" }
+x-rdk-function: mail            # answers every call that names no other
+security: [{ aws: [] }]         # for every call that has none of its own
+paths:
+  /v1/threads/{id}:
+    get:
+      operationId: getThread
+      summary: One thread
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
+      responses: { "200": { description: The thread } }
+  /v1/{path+}:
+    x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: old }
+components:
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+```
+
+- **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
+  A more exact call wins. AWS answers 404 to what is in no call.
+- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call.
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
+- **A function belongs to one API,** and answers in 30 seconds or less. For now it has
+  `input: { aws: APIGatewayV2HTTPRequest }` and `output: { aws: APIGatewayV2HTTPResponse }`. AWS does not compare a request
+  with your document, so the function has to check what it is sent.
+- **Mistakes in the document stop `rdk apply`,** with the file and the line. The pipeline also looks for poor style, with
+  [vacuum](https://github.com/daveshanley/vacuum).
+
+### Who may make which calls
+
+A function names the calls that it makes, by their `operationId`, as in `rdk/nightly.yaml`:
+
+```yaml
+kind: lambda
+name: nightly
+description: Labels the threads of the day
+input: { type: NightlyRequest }
+output: { type: NightlyResult }
+connections:
+  core: [{ calls: [getThread] }]
+```
+
+It gets the API's address in `CORE_URL`, and leave to make those calls and no other. It signs its requests with its own role,
+[as for any AWS service](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html), for the service `execute-api`.
+
+- **In a policy of AWS's, a variable also matches a `/`.** So leave for `GET /threads/{id}` would reach
+  `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
+  `rdk apply` stops and says which two are too alike.
+- **A `/` inside a variable's value does not work here,** nor `%2F`.
+- Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
+
+### Floods, and the log
+
+An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
+somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
+writes it, the status, how long it took, the role and its session, and the address it came from. It never has the path or the query as
+sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
+
+```yaml
+kind: policy/http-api
+name: apis
+description: How much an API takes, and how long its log is kept
+defaults:
+  requests_per_second: { default: 10, prod: 50 }
+  burst: { default: 20, prod: 100 }
+  log_retention_days: { default: 7, prod: 30 }
+```
+
+A definition can also set its own number, as `burst: 40`. No value means "no limit".
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of

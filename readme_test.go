@@ -24,12 +24,17 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		// A function's modules, in versions that were tried: the README's go get takes the newest.
 		"go.mod": "module github.com/acme/notes\n\ngo 1.24\n\nrequire (\n\tgithub.com/aws/aws-sdk-go-v2 v1.51.2\n\tgithub.com/aws/aws-sdk-go-v2/config v1.34.3\n\tgithub.com/aws/aws-sdk-go-v2/service/s3 v1.119.3\n)\n",
 	}
+	for _, f := range []string{"mail", "old"} { // the functions of the README's API, which it only describes
+		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\ninput: { aws: APIGatewayV2HTTPRequest }\noutput: { aws: APIGatewayV2HTTPResponse }\n"
+	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
 	declares := regexp.MustCompile(`(?m)^type (\w+) struct`)
 	for _, m := range regexp.MustCompile("(?ms)^( *)```(yaml|go)\n(.*?)^ *```$").FindAllStringSubmatch(string(b), -1) {
 		text := regexp.MustCompile(`(?m)^`+m[1]).ReplaceAllString(m[3], "")
 		var file string
-		if m[2] == "yaml" {
+		if strings.HasPrefix(text, "openapi:") {
+			file = "api/openapi.yaml"
+		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
 			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
@@ -43,8 +48,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 21 {
-		t.Fatalf("found %d files, want 21: the README's examples are not where this test looks", len(files))
+	if len(files) != 27 {
+		t.Fatalf("found %d files, want 27: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)

@@ -2016,7 +2016,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, and 7 since DD-40). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, and 8 since DD-39). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2178,6 +2178,60 @@ environments (DD-9, DD-29).
 
 ---
 
+## DD-39 — An HTTP API
+
+**Decision (the user's, 2026-12-29).** `kind: http-api` makes an API Gateway HTTP API from an OpenAPI document of the user's. Each
+call goes to the function that the document names, and none can be open to everybody. The design is
+`docs/superpowers/specs/2026-12-29-http-api-design.md`. This is its first part: the function still takes AWS's own request. Typed
+requests, and the code that checks them, are the second.
+
+- **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
+  needs the document anyway, so each call is written once. rdk reads it itself (`internal/openapi`), as each mistake needs a line.
+- **No call is open by accident.** `rdk apply` refuses one with no `security`, with `[]` or `{}`, or with a check that it does not
+  know. The Go code that makes the Terraform refuses a call whose check it cannot name, and the module any route without `AWS_IAM`. So
+  a fault in one of them does not open a call.
+- **There is always a throttle and a log.** `policy/http-api` changes the numbers, by type of environment. The least is 1, and
+  nothing says "no limit".
+- **The log has the call as the document writes it**, and never the path, the query or a header as sent, nor the text of an error, which
+  can hold the path. Those can be personal.
+- **A connection names calls** (`calls: [getThread]`). Its policy allows those routes. As `*` in an ARN also matches a `/`, it denies
+  each other call that they reach. rdk finds these by a search through every request that there can be, and not by comparing texts. Where a
+  denial would block a named call too, `rdk apply` stops: IAM cannot say it.
+- **`*%2F*` is denied to a connected function** that has a call with a variable. It is not documented whether IAM sees the path as it
+  was sent or decoded, so an escaped slash could be a way round a denial.
+- **A path in the document has no `*` as text**, as IAM would take it for a wildcard.
+- **A function belongs to one API**, and has a timeout of 30 seconds or less, as AWS stops waiting then.
+- **The stage has no tags**, by a second provider without `default_tags`. AWS judges a stage that is made with tags by those
+  alone, so the role that could make one could put it on another project's API (DD-23). The apply role is refused it, by a
+  condition and not a denial, so that a definition can still ask to open stages.
+- **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
+  their settings. `RolesVersion` is 8.
+- **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
+  what is wrong.
+
+**Not chosen.** Importing the document into API Gateway, which would hand the document's own `x-amazon-*` words to AWS, an open route
+among them. A denial of open routes in the deploy roles, by `apigateway:Request/RouteAuthorizationType`: a module of the user's may
+have a reason for one, and rdk's own have two checks already. One permission for each route on a function, which would reach
+Lambda's limit on a function's policy.
+
+**Residual risk / still open.**
+
+- **None of it has run in AWS.** The spec lists what a live test has to show.
+- **Switching on the log may need permissions for the whole account.** AWS lists `logs:CreateLogDelivery`, `UpdateLogDelivery`,
+  `DeleteLogDelivery`, `PutResourcePolicy` and `CreateLogGroup`. The first four could change another project's logs, so the
+  roles do not have them, and a deployment of an API may fail until it is decided. The spec says what each could do.
+- **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
+  when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
+  calls another project's API, or `prod`'s from `dev` in one account.
+- **A module of the user's may make an open API** without asking in `permissions`, as it can a function's URL. Review guards that.
+- **Whether the throttle counts the whole API or each call** is not clear from AWS's documentation.
+- **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
+  address.
+- Login tokens, domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
+  in `limits` are left for later.
+
+---
+
 ## DD-40 — Rows in a table
 
 **Decision (the user's, 2026-12-29).** `kind: dynamodb-table` is a table that is charged by use, that AWS refuses to delete, and
@@ -2314,6 +2368,7 @@ project would write this policy again.
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
