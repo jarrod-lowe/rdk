@@ -3,6 +3,7 @@ package parse
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -394,7 +395,7 @@ func checkMapKey(file string, f schema.Field, name, key string) error {
 
 // checkMap validates a MapType value: a mapping whose keys follow the
 // resource-name rule (or the field's KeyPattern) and whose every value follows the field's Item rules (a
-// string, a whole number, or an object checked field by field). Entries are named by their
+// string, a whole number, a scalar, or an object checked field by field). Entries are named by their
 // dotted path (environments.dev.region). Keys are visited in sorted order, so
 // identical input always reports the same first problem. A map that declares
 // no usable Item is the kind's mistake, reported as internal.
@@ -409,7 +410,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ObjectType) {
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType) {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeInternal,
 			File:    file,
@@ -432,6 +433,14 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 		}
 		if err := checkMapKey(file, f, it.Name, key); err != nil {
 			return nil, err
+		}
+		if byType, ok := m[key].(map[string]any); ok && f.ByType {
+			values, err := checkByType(file, it, byType)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = values
+			continue
 		}
 		if it.Type == schema.ObjectType {
 			obj, ok := m[key].(map[string]any)
@@ -459,10 +468,35 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			out[key] = n
 			continue
 		}
+		if it.Type == schema.ScalarType {
+			s, err := parseScalar(file, it, m[key])
+			if err != nil {
+				return nil, err
+			}
+			out[key] = s
+			continue
+		}
 		if err := checkString(file, it, m[key]); err != nil {
 			return nil, err
 		}
 		out[key] = m[key]
+	}
+	return out, nil
+}
+
+// checkByType validates an item that is given by type of environment: each value follows
+// the item's rules. The keys are left to internal/settings, which can say what type an
+// environment has if its name is given in place of it.
+func checkByType(file string, item schema.Field, byType map[string]any) (schema.ByType, error) {
+	out := make(schema.ByType, len(byType))
+	for _, typ := range slices.Sorted(maps.Keys(byType)) {
+		it := item
+		it.Name = item.Name + "." + typ
+		v, err := parseScalar(file, it, byType[typ])
+		if err != nil {
+			return nil, err
+		}
+		out[typ] = v
 	}
 	return out, nil
 }

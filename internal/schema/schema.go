@@ -59,11 +59,11 @@ const (
 
 	// MapType is a mapping from names to values that all follow Field.Item's
 	// rules: a value that is a string (StringType, IdentifierType), a whole number
-	// (IntType) or an object (ObjectType, described by Item.Fields). The keys are free, so they
+	// (IntType), either of those or true or false (ScalarType), or an object (ObjectType, described by Item.Fields). The keys are free, so they
 	// are not fields; each must follow the resource-name rule, or the field's own
 	// KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
-	// deployment file. The parsed value is a map[string]any holding strings, ints or
+	// deployment file. The parsed value is a map[string]any holding strings, ints, bools or
 	// map[string]any. Diagnostics name an entry by its dotted path
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
@@ -84,6 +84,24 @@ const (
 type TypeRef struct {
 	AWS  string
 	Type string
+}
+
+// DefaultType is the key of a ByType that holds for each type that is not listed.
+const DefaultType = "default"
+
+// ByType is the parsed form of an item that is given by type of environment (see
+// Field.ByType): the value for each type, or for DefaultType. Which keys there may be,
+// and that every environment has a value, is checked where the environments are known
+// (internal/settings), and not by parse.
+type ByType map[string]any
+
+// In is the value for one type of environment, if there is one.
+func (b ByType) In(typ string) (any, bool) {
+	if v, ok := b[typ]; ok {
+		return v, true
+	}
+	v, ok := b[DefaultType]
+	return v, ok
 }
 
 // Field describes one settable field of a kind.
@@ -165,6 +183,13 @@ type Field struct {
 	// KeyPatternHint saying in words what it accepts. Both or neither.
 	KeyPattern     string
 	KeyPatternHint string
+
+	// ByType marks a kind's own MapType field whose items may each be one value, or a
+	// mapping with a value for each type of environment (DD-38), which parses to a
+	// ByType. It is only for items of ScalarType, and they reach ModuleCall as text: one
+	// that differs between environments as a reference to the variables files. ModuleCall
+	// must have an input with the field's name. A test over the registry checks.
+	ByType bool
 
 	// Unique, on a ListType field, rejects a value that appears twice.
 	Unique bool

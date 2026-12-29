@@ -38,7 +38,7 @@ own file is the user editing with a tool — allowed, but never implicit.
 ## 4. Same graph everywhere
 
 Every environment gets the identical resource graph. Variation is values-only:
-policy, flags, selectors. Idle-but-uniform is cheaper than different.
+policy, flags, selectors, and a function's own variables (DD-38). Idle-but-uniform is cheaper than different.
 *Therefore:* no per-environment resources, no presence conditions, no
 "just this env" exceptions — a flag turning behavior off is the mechanism, even
 when that leaves infrastructure unused. (DD-9)
@@ -94,8 +94,9 @@ inside it, and no rdk behaviour may come to depend on it.
 There is one exception: a raw definition's `permissions` (DD-23). They are IAM policy
 statements, which have to name things by patterns, such as every queue whose name begins with
 this project's. There, and nowhere else, rdk fills in six fixed names, such as `${prefix}`, and
-refuses any other. They are names, not expressions: nothing is computed, and a definition still
-has no value that differs by environment (rule 4).
+refuses any other. They are names, not expressions: nothing is computed. (A value that differs by type of
+environment is no expression either: a function's `variables` may list one for each, and
+nothing else in a definition may. DD-38.)
 
 *Therefore:* when tempted by a DSL, expression language, or template syntax
 inside definitions — stop; computation belongs in a module or a policy, which

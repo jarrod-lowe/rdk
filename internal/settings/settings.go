@@ -54,6 +54,7 @@ type Setting struct {
 type Table struct {
 	byResource map[string][]Setting
 	rules      rules
+	items      map[string][]Item
 }
 
 // Of is what policies give to one definition, sorted by name.
@@ -74,6 +75,7 @@ func (t Table) Varying(env string) map[string]map[string]any {
 			out[resource][s.Name] = s.In[env].Value
 		}
 	}
+	t.addVaryingItems(out, env)
 	return out
 }
 
@@ -84,7 +86,7 @@ func (t Table) Varies() bool {
 			return true
 		}
 	}
-	return false
+	return t.ItemsVary()
 }
 
 // Types are the types of environment, which are the keys in a policy beside policy.Default.
@@ -159,7 +161,9 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	defaults, more := readDefaults(defs, envs)
 	ds = append(ds, more...)
 	r := rules{sizes, defaults}
-	table := Table{byResource: map[string][]Setting{}, rules: r}
+	items, more := readItems(defs, envs)
+	ds = append(ds, more...)
+	table := Table{byResource: map[string][]Setting{}, rules: r, items: items}
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {

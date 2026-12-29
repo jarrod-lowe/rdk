@@ -24,12 +24,16 @@ type fakeConsumer struct {
 	caps     []offer.Capability
 	checkKey func(string) error                                                       // nil accepts every key
 	check    func(attrs map[string]any, effects []offer.Rendered) []schema.FieldError // nil: accepts everything
+	envs     *[]naming.Environment
 }
 
 func (f fakeConsumer) Name() string                     { return f.name }
 func (f fakeConsumer) Schema() schema.Kind              { return schema.Kind{Name: f.name} }
 func (f fakeConsumer) Capabilities() []offer.Capability { return f.caps }
-func (f fakeConsumer) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
+func (f fakeConsumer) CheckReceived(attrs map[string]any, effects []offer.Rendered, envs []naming.Environment) []schema.FieldError {
+	if f.envs != nil {
+		*f.envs = envs
+	}
 	if f.check == nil {
 		return nil
 	}
@@ -686,6 +690,21 @@ func TestCheckReceivedIsCalledForEveryConsumerEvenWithoutConnections(t *testing.
 	}
 }
 
+func TestCheckReceivedGetsEveryEnvironment(t *testing.T) {
+	var got []naming.Environment
+	k := stdKinds()
+	k["consumer"] = fakeConsumer{name: "consumer", caps: both, envs: &got}
+	env := func(name, typ string) parse.Definition {
+		return parse.Definition{Kind: "environment", Name: name, File: name + ".yaml", Attrs: map[string]any{"name": name, "type": typ}}
+	}
+	if _, ds := resolve([]parse.Definition{env("test", "dev"), def("consumer", "bare", "bare.yaml"), env("live", "prod")}, k.lookup); len(ds) != 0 {
+		t.Fatalf("%+v", ds)
+	}
+	if want := []naming.Environment{{Name: "live", Type: "prod"}, {Name: "test", Type: "dev"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestAConsumerWithNoConnectionsCanStillBeFaulted(t *testing.T) {
 	k := checkKinds(func(map[string]any, []offer.Rendered) []schema.FieldError { return tooBig("own variables too big") })
 	_, ds := resolve([]parse.Definition{def("consumer", "bare", "bare.yaml")}, k.lookup)
@@ -803,8 +822,8 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		{"35 short account-local names will exceed", 35, shortName, "will", true},
 		{"19 long account-local names fit", 19, longName, "", true},
 		{"20 long account-local names could exceed", 20, longName, "could", true},
-		{"22 long account-local names could exceed", 22, longName, "could", true},
-		{"23 long account-local names will exceed", 23, longName, "will", true},
+		{"21 long account-local names could exceed", 21, longName, "could", true},
+		{"22 long account-local names will exceed", 22, longName, "will", true},
 		{"39 short names fit", 39, shortName, "", false},
 		{"40 short names could exceed", 40, shortName, "could", false},
 		{"44 short names could exceed", 44, shortName, "could", false},

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -150,7 +151,8 @@ func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
 type Names struct {
 	Table        naming.Table
 	Environments []string
-	project      string // from the definitions
+	project      string // from the definitions, as is envs
+	envs         []naming.Environment
 }
 
 // primary is the target's "name" input in each environment, sorted. An
@@ -199,10 +201,14 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 			pn.project, _ = d.Attrs["name"].(string)
 			continue
 		}
+		if d.Kind == "environment" {
+			pn.envs = append(pn.envs, environment.FromAttrs(d.Attrs))
+		}
 		byName[d.Name] = d
 		names = append(names, d.Name)
 	}
 	sort.Strings(names)
+	slices.SortFunc(pn.envs, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
 
 	consumers := slices.Clone(defs)
 	sort.SliceStable(consumers, func(i, j int) bool { return consumers[i].Name < consumers[j].Name })
@@ -423,9 +429,8 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 
 	{
 		// Clashing keys (see connection-key-collision) are all counted here, so
-		// a size check can over-count next to a collision report. When override
-		// and removal of variables land, de-duplicate by key first, the
-		// explicit choice winning.
+		// a size check can over-count next to a collision report. So can one next
+		// to a collision with the definition's own variables, which the kind reports.
 		var received []offer.Rendered
 		for _, l := range links {
 			for _, r := range l.Rendered {
@@ -442,7 +447,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 		for _, l := range links {
 			unnamed = unnamed || pn.unnamed(l.Target)
 		}
-		for _, fe := range cons.CheckReceived(c.Attrs, received) {
+		for _, fe := range cons.CheckReceived(c.Attrs, received, pn.envs) {
 			if unnamed && fe.Code == diag.CodeEnvironmentSizeUnchecked {
 				continue
 			}

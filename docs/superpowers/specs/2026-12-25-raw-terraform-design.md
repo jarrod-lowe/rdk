@@ -1968,9 +1968,11 @@ Lambda can connect only to a bucket today, whose name and ARN are both known in 
 Once it can connect to a raw module (`access`), the advice is to deploy the rdk upgrade
 first, then add such connections. `docs/errors.md` has both signs of it.
 
-**When a definition can set variables itself** (the future `environment:` field), those count
+**When a definition can set variables itself** (the `variables` field, DD-35), those count
 as some variables: a function that has any needs no `RDK_CONNECTIONS`, whether or not it has
-connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse.
+connections. `RDK_CONNECTIONS` is a reserved name, which that field must refuse. (Since done
+in another way: every function has `RDK_ENVIRONMENT` and `RDK_ENVIRONMENT_TYPE`, so its
+variables are never empty, and `RDK_CONNECTIONS` is gone. DD-38.)
 
 ## 7. A project that is already deployed
 

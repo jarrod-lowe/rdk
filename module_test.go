@@ -152,6 +152,7 @@ run "role" {
     memory_mb          = 128
     timeout_seconds    = 3
     zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
   }
   assert {
     condition     = aws_iam_role.this.path == "/teams/dev/" && aws_iam_role.this.name == "demo-dev-api"
@@ -164,6 +165,10 @@ run "role" {
   assert {
     condition     = aws_lambda_function.this.role == aws_iam_role.this.arn
     error_message = "the function does not use the role"
+  }
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod" })
+    error_message = "the function does not know its environment"
   }
 }
 `,

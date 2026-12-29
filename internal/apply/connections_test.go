@@ -311,3 +311,32 @@ func TestRunRejectsAProjectNameOverTwentyCharacters(t *testing.T) {
 		t.Errorf("message = %v", err)
 	}
 }
+
+// The checks of a function's own variables, from the file to the diagnostic.
+func TestRunChecksAFunctionsVariables(t *testing.T) {
+	for _, c := range []struct{ name, body, code, field string }{
+		{"too short", "variables: { A: x }\n", diag.CodeFieldBadFormat, "variables.A"},
+		{"a dash", "variables: { PAGE-SIZE: 50 }\n", diag.CodeFieldBadFormat, "variables.PAGE-SIZE"},
+		{"a fraction", "variables: { RATE: 1.5 }\n", diag.CodeFieldNotScalar, "variables.RATE"},
+		{"a template", "variables: { URL: \"${x}\" }\n", diag.CodeTemplateSyntax, "variables.URL"},
+		{"reserved", "variables: { AWS_REGION: x }\n", diag.CodeReservedName, "variables.AWS_REGION"},
+		{"a fraction, by type", "variables: { RATE: { default: 1, prod: 1.5 } }\n", diag.CodeFieldNotScalar, "variables.RATE.prod"},
+		{"a template, by type", "variables: { URL: { default: \"${x}\" } }\n", diag.CodeTemplateSyntax, "variables.URL.default"},
+		{"an empty mapping", "variables: { URL: {} }\n", diag.CodeEnvironmentValueMissing, "variables.URL"},
+		{"not a type", "variables: { URL: { default: x, live: y } }\n", diag.CodeEnvironmentTypeUnknown, "variables.URL.live"},
+		{"too large in one type", "variables: { BIG: { default: x, prod: " + strings.Repeat("v", 4094) + " } }\n", diag.CodeEnvironmentTooLarge, "variables"},
+		{"a connection's, by type", "variables: { PHOTOS_BUCKET_NAME: { default: x } }\nconnections:\n  photos: [{}]\n", diag.CodeConnectionKeyCollision, "variables.PHOTOS_BUCKET_NAME"},
+		{"a mapping where there is none", "timeout_seconds: { default: 5 }\n", diag.CodeFieldNotInt, "timeout_seconds"},
+		{"no connections", "variables: { BIG: " + strings.Repeat("v", 4094) + " }\n", diag.CodeEnvironmentTooLarge, "variables"},
+		{"a connection's", "variables: { PHOTOS_BUCKET_NAME: x }\nconnections:\n  photos: [{}]\n", diag.CodeConnectionKeyCollision, "variables.PHOTOS_BUCKET_NAME"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Run(repoOf(t, map[string]string{"go.mod": goModText, "rdk/photos.yaml": photosYAML, "rdk/thumbnailer.yaml": lambdaWith(c.body)}), "v1")
+			wantCodes(t, err, c.code)
+			var de *diag.Error
+			if !errors.As(err, &de) || de.Field != c.field || !strings.HasSuffix(de.File, "thumbnailer.yaml") {
+				t.Errorf("err = %+v, want field %s", err, c.field)
+			}
+		})
+	}
+}

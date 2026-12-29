@@ -156,7 +156,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		if !ok {
 			continue // config and other kinds with no module produce no module block
 		}
-		inputs, err := r.ModuleCall(d.Attrs)
+		inputs, err := r.ModuleCall(withItems(d, given.Items(d.Name)))
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
@@ -234,6 +234,26 @@ func withSettings(d parse.Definition, base map[string]any, given []settings.Sett
 		out[s.Name] = s.Same
 		if s.Same == nil {
 			out[s.Name] = fmt.Sprintf("${var.settings[%q][%q]}", d.Name, s.Name)
+		}
+	}
+	return out
+}
+
+// withItems is d's attributes with the text of each item that may be given by type of
+// environment (schema.Field.ByType) in place of what the definition has, so that a kind
+// sees one value. An item that differs between environments is a reference to the
+// settings variable. d is not modified.
+func withItems(d parse.Definition, items []settings.Item) map[string]any {
+	out := maps.Clone(d.Attrs)
+	byField := map[string]map[string]any{}
+	for _, i := range items {
+		if byField[i.Field] == nil {
+			byField[i.Field] = map[string]any{}
+			out[i.Field] = byField[i.Field]
+		}
+		byField[i.Field][i.Key] = i.Same
+		if i.Same == nil {
+			byField[i.Field][i.Key] = fmt.Sprintf("${var.settings[%q][%q][%q]}", d.Name, i.Field, i.Key)
 		}
 	}
 	return out
@@ -328,7 +348,8 @@ func nameExpression(resource, input string) string {
 // allowed_account_ids that allows the wrong account (or, if it were empty, any).
 // The patterns are RE2, where $ matches only at the end of the text.
 //
-// The settings variable is there only when a setting differs between environments.
+// The settings variable is there only when a setting, or a variable of a function,
+// differs between environments.
 func variablesDoc(given settings.Table) map[string]any {
 	variables := map[string]any{
 		"environment": map[string]any{
@@ -359,10 +380,14 @@ func variablesDoc(given settings.Table) map[string]any {
 		},
 	}
 	if given.Varies() {
+		description := "What the project's policies give to this environment, where it differs between environments: definition, setting, then value."
+		if given.ItemsVary() {
+			description = "What the project's policies and definitions give to this environment, where it differs between environments: definition, setting, then value. Of a function's variables: definition, \"variables\", name, then value."
+		}
 		variables["settings"] = map[string]any{
 			// Not map(map(any)): Terraform would then want all values of one type.
 			"type":        "any",
-			"description": "What the project's policies give to this environment, where it differs between environments: definition, setting, then value.",
+			"description": description,
 		}
 	}
 	return map[string]any{"variable": variables}

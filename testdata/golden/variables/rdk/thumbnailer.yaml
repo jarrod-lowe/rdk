@@ -1,0 +1,9 @@
+kind: lambda
+name: thumbnailer
+description: Makes thumbnails of uploaded images
+input: { type: ResizeRequest }
+output: { type: ResizeResult }
+variables:
+  WIDTH: 200
+connections:
+  photos: [{ profile: read-only }]

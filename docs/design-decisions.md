@@ -1805,7 +1805,8 @@ so they should be short, and like the names in resources. A type is still not a 
 ## DD-29 — Named sizes, in policies
 
 **Decision (the user's, 2026-12-27).** A definition says `size: large`, and a file of `kind: policy` says what `large`
-means in each type of environment. The definition still says nothing about environments (DD-9). The design is
+means in each type of environment. The definition still says nothing about environments (DD-9), but for a function's own
+variables (DD-38). The design is
 `docs/superpowers/specs/2026-12-27-policies-design.md`.
 
 - **A size sets only a function's memory.** A kind marks the settings that a size may set, in its schema (`Sized`).
@@ -1969,6 +1970,54 @@ permissions, and a person has to read the change anyway); overrides in a project
 
 ---
 
+## DD-35 — A function's own variables
+
+**Decision (the user's, 2026-12-29).** `variables` in a `kind: lambda` sets environment variables, by exactly the names that the
+function reads them by: `PAGE_SIZE: 50`. The code uses `os.Getenv`. rdk generates no type for them, and the handler's
+interface is as it was.
+
+- **A value is a string, a whole number, or true or false**, and arrives as text. Terraform's template syntax is refused, as in
+  any string (DD-12).
+- **A name that a connection of the function also gives is an error**, and there is no way to override it. An older note in the
+  design of connections said that the definition's would win. That would leave the function with access to one thing and the name
+  of another.
+- **Lambda's reserved names are refused, and those that start with `RDK_`**, which are rdk's own. `TZ` is allowed, as Lambda lets
+  a function set it. Only a connection cannot give it. Upper and lower case differ, as they do to Lambda.
+- **They count towards Lambda's 4096 bytes**, together with what connections give.
+- **They are not for secrets.** The values are in the repository, in Terraform's state, and in view of whoever can view the
+  function in AWS. The documentation says so. rdk does not guess from a name that a value is secret.
+- **A value is one for every environment, or one for each type of environment**: DD-38, which also replaced the variable
+  `RDK_CONNECTIONS`, that a function with no others had.
+
+---
+
+## DD-38 — A function's variables by type of environment
+
+**Decision (the user's, 2026-12-29).** A value in a function's `variables` (DD-35) is one value, or a mapping by type of
+environment: `PAGE_SIZE: { default: 50, prod: 200 }`. This is the one exception to the rule that a definition says nothing about
+environments (DD-9, DD-29).
+
+- **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
+  function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
+  exist is still the same everywhere.
+- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+  connections or the inputs of `kind: terraform`, whose module can read the type itself.
+- **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
+  says which type it has. Each value follows the rules of DD-35, and may be empty.
+- **Every environment that exists must have a value**, by its type or by `default`, or `rdk apply` refuses and writes nothing.
+  There is no default of rdk's to fall to. A type that no environment has may be left out.
+- **Every function gets `RDK_ENVIRONMENT` and `RDK_ENVIRONMENT_TYPE`**, the environment's name and its type. A function had no way
+  to know them, as for a line in a log. They are always there, so a function's variables are never empty, which matters to the AWS
+  provider. `RDK_CONNECTIONS` was only there for that, and is gone.
+- **The 4096 bytes are counted for each environment**, with rdk's two. The error names those that are over. Before there are
+  environments, each type is counted, with the longest name that an environment can have.
+- **A value whose text is the same everywhere stays a plain value in `main.tf.json`.** One that differs is in the variables files,
+  under the `settings` of DD-29. Both are text, as that is what the function gets, so 50 and `"50"` are the same.
+- **`rdk explain` lists them** as `variables.<NAME>`, and the generated README lists those that differ. rdk's own two and those from
+  connections are not settings, and are not there.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2002,5 +2051,6 @@ permissions, and a person has to read the change anyway); overrides in a project
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
 | — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain` |
+| — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -26,6 +26,7 @@
   "module": {
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 256,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

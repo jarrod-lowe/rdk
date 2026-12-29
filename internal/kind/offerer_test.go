@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -73,7 +74,7 @@ func TestOfferProblemsDetectsGaps(t *testing.T) {
 type fakeConsumer struct{ named }
 
 func (fakeConsumer) Capabilities() []offer.Capability { return []offer.Capability{offer.Principal} }
-func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
 	return nil
 }
 func (fakeConsumer) DeliveredKey(_, key string) string { return key }
