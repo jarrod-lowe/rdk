@@ -809,14 +809,8 @@ inputs:
   the deployment if any route but `/openapi.json` would be open.
 - **A route that checks a token (`JWT`)** needs a scope: without one, AWS also lets in ID tokens.
 - **A route that a function of yours checks (`CUSTOM`)** is refused until the definition asks for it, and an administrator approves that
-  by running `bootstrap.sh` again:
-
-```yaml
-permissions:
-  - Effect: Allow
-    Action: ["apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
-    Resource: ["arn:aws:apigateway:${region}::/apis/*/routes", "arn:aws:apigateway:${region}::/apis/*/routes/*"]
-```
+  by running `bootstrap.sh` again. In `permissions` it is a statement with the actions `apigateway:POST`, `apigateway:PATCH` and
+  `apigateway:DELETE`, on `arn:aws:apigateway:${region}::/apis/*/routes` and `arn:aws:apigateway:${region}::/apis/*/routes/*`.
 
 ### Floods, and the log
 
