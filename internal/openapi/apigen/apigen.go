@@ -15,6 +15,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"maps"
 	"mime"
 	"path"
 	"slices"
@@ -38,8 +39,8 @@ const PackageName = "api"
 
 // GoRequires are the modules that the code needs, beside Go's standard library.
 //
-// The third is what the second needs for its messages, which are not used.
-var GoRequires = []string{"github.com/aws/aws-lambda-go", "github.com/santhosh-tekuri/jsonschema/v6", "golang.org/x/text"}
+// The last is what jsonschema needs for its messages, which are not used.
+var GoRequires = []string{"github.com/aws/aws-lambda-go", "github.com/santhosh-tekuri/jsonschema/v6", "github.com/oapi-codegen/nullable", "golang.org/x/text"}
 
 // File is a file to write. Name has no directory: the caller chooses that.
 type File struct {
@@ -100,14 +101,22 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 		return nil, g.problems.Sorted()
 	}
 	var out []File
+	callsFile := g.callsFile(function, calls)
+	types, err := g.typesFile()
+	if err != nil {
+		return nil, err
+	}
+	if err := g.checkNames(callsFile, types); err != nil {
+		return nil, err
+	}
+	if len(g.problems) > 0 {
+		return nil, g.problems.Sorted()
+	}
 	for _, f := range []struct{ name, body string }{
-		{"calls.go", g.callsFile(function, calls)},
+		{"calls.go", callsFile},
 		{"dispatch.go", g.dispatchFile(calls)},
-		{"types.go", g.typesFile()},
+		{"types.go", types},
 	} {
-		if f.body == "" {
-			continue
-		}
 		b, err := goFile(f.name, f.body, o)
 		if err != nil {
 			return nil, err
@@ -218,11 +227,10 @@ func goFile(name, body string, o Options) ([]byte, error) {
 	if strings.Contains(body, "\n//go:embed "+SchemasName+"\n") {
 		b.WriteString("_ \"embed\"\n")
 	}
-	others := []string{"github.com/aws/aws-lambda-go/events", o.Runtime}
-	slices.Sort(others)
+	others := map[string]string{"github.com/aws/aws-lambda-go/events": "events", o.Runtime: "httpapi", "github.com/oapi-codegen/nullable": "nullable"}
 	b.WriteString("\n")
-	for _, p := range others {
-		if p == o.Runtime && used["httpapi"] || p != o.Runtime && used["events"] {
+	for _, p := range sortedKeys(others) {
+		if used[others[p]] {
 			b.addf("%q\n", p)
 		}
 	}
@@ -243,15 +251,19 @@ func (s *source) addf(format string, args ...any) { s.WriteString(fmt.Sprintf(fo
 func comment(text string) string {
 	var b source
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
-		line = strings.Map(func(c rune) rune {
-			if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' || c == unicode.ReplacementChar || c == '\ufeff' {
-				return ' '
-			}
-			return c
-		}, line)
-		b.WriteString(strings.TrimRight("// "+strings.TrimSpace(line), " ") + "\n")
+		b.WriteString(strings.TrimRight("// "+strings.TrimSpace(plain(line)), " ") + "\n")
 	}
 	return b.String()
+}
+
+// plain is text without what cannot be in Go's source, or what ends a line for some readers.
+func plain(text string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) && c != '\n' || c == '\u2028' || c == '\u2029' || c == unicode.ReplacementChar || c == '\ufeff' {
+			return ' '
+		}
+		return c
+	}, text)
 }
 
 func (g *generator) callsFile(function string, calls []openapi.Call) string {
@@ -288,14 +300,6 @@ func (g *generator) dispatchFile(calls []openapi.Call) string {
 	return b.String()
 }
 
-func (g *generator) typesFile() string {
-	var b source
-	for _, name := range sortedKeys(g.decls) {
-		b.WriteString(g.decls[name] + g.constants(name) + "\n")
-	}
-	return b.String()
-}
-
 func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -326,7 +330,7 @@ func (g *generator) call(c openapi.Call) {
 		return
 	}
 	var code source
-	g.request(c, &code, &route)
+	g.request(c, &route)
 	g.replies(c, &code)
 	g.code[c.GoName], g.routes[c.GoName] = code.String(), route.String()
 }
@@ -338,48 +342,21 @@ func authOf(c openapi.Call) string {
 	return `""` // which the dispatcher refuses
 }
 
-// members collects the fields of a struct, and finds two with the same name.
-type members struct {
-	g     *generator
-	seen  map[string]bool
-	lines source
-}
-
-func (g *generator) members(taken ...string) *members {
-	m := &members{g: g, seen: map[string]bool{}}
-	for _, t := range taken {
-		m.seen[t] = true
-	}
-	return m
-}
-
-func (m *members) add(at openapi.Place, name, line, description string) {
-	if m.seen[name] {
-		m.g.problem(at, fmt.Sprintf("the name becomes %s in Go, and something beside it does too", name), "change one by more than its punctuation")
-		return
-	}
-	m.seen[name] = true
-	if description != "" {
-		m.lines.WriteString(comment(description))
-	}
-	m.lines.WriteString(line + "\n")
-}
-
-func (g *generator) request(c openapi.Call, code, route *source) {
+func (g *generator) request(c openapi.Call, route *source) {
 	name := c.GoName + "Request"
-	g.reserve(name, c.At)
 	var checked fieldsSchema
-	fields := g.members("Caller")
-	fields.lines.WriteString("Caller httpapi.Caller `json:\"-\"`\n")
+	g.reserve(name, c.At)
+	fields := g.fields(name, c.GoName)
+	fields.own(c.At, "Caller", "httpapi.Caller", "")
 	if c.Method == openapi.AnyMethod {
-		fields.add(c.At, "Method", "Method string `json:\"-\"`", "Method is the request's method, such as GET.")
+		fields.own(c.At, "Method", "string", "is the request's method, such as GET.")
 	}
 	if len(c.Parameters) > 0 {
 		route.WriteString("Parameters: []httpapi.Parameter{\n")
 	}
 	for _, p := range c.Parameters {
-		field := g.fieldName(p.At, p.Name)
-		fields.add(p.At, field, field+" "+g.fieldType(p.Schema, p.Required, c.GoName+field), p.Description)
+		field := openapi.GoName(p.Name)
+		fields.add(p.At, p.Name, field, described(p.Schema, p.Description), p.Required)
 		checked.add(field, p.Schema, p.Required)
 		route.addf("{Name: %q, In: %q, Field: %q, Separate: %v},\n", p.Name, p.In, field, p.Separate)
 	}
@@ -390,14 +367,14 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 	if b := c.Body; b != nil {
 		kind, _, _ := mime.ParseMediaType(b.ContentType)
 		if b.Schema == nil {
-			fields.add(b.At, "Body", "Body []byte `json:\"-\"`", cmp.Or(b.Description, "Body is the body as it came, or nil if there is none."))
+			fields.own(b.At, "Body", "[]byte", cmp.Or(b.Description, "is the body as it came, or nil if there is none."))
 			set.WriteString("request.Body = in.Bytes\n")
 			route.addf("Body: &httpapi.Body{ContentType: %q, Bytes: true, Required: %v},\n", kind, b.Required)
 		} else {
-			if !b.Required && g.defaultOf(b.Schema) != "" {
+			if !b.Required && defaultOf(g.doc, b.Schema) != nil {
 				g.problem(b.At, "a body that can be left out cannot have a default", "add required: true, or remove the default")
 			}
-			fields.add(b.At, "Body", "Body "+g.bodyType(b.Schema, b.Required, c.GoName+"Body"), b.Description)
+			fields.add(b.At, "Body", "Body", described(b.Schema, b.Description), b.Required)
 			checked.add("Body", b.Schema, b.Required)
 			limit := ""
 			if n := g.maxBytes(b.Schema); n > 0 {
@@ -411,7 +388,9 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 	if c.Method == openapi.AnyMethod {
 		set.WriteString("request.Method = in.Method\n")
 	}
-	code.addf("// %s is a request to %s, checked against the API's document.\ntype %s struct {\n%s}\n\n", name, c.RouteKey(), name, fields.lines.String())
+	out := fields.schema()
+	describe(out, "is a request to "+c.RouteKey()+", checked against the API's document.")
+	g.types[name] = out
 	route.addf(`Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 var request %s
 if err := in.Decode(&request); err != nil {
@@ -449,17 +428,17 @@ func (g *generator) replies(c openapi.Call, code *source) {
 
 func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *source) {
 	g.reserve(name, r.At)
-	fields := g.members()
+	fields := g.fields(name, name)
 	def := "reply." + c.GoName + statusName(r.Status)
 	var checked fieldsSchema
 	var value source
 	value.addf("Schema: %q,\n", def)
 	switch {
 	case r.Status == "default":
-		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, from 200 to 599.")
+		fields.own(r.At, "Status", "int", "is the status of the answer, from 200 to 599.")
 		value.WriteString("Status: r.Status,\n")
 	case strings.HasSuffix(r.Status, "XX"):
-		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, such as "+r.Status[:1]+"00.")
+		fields.own(r.At, "Status", "int", "is the status of the answer, such as "+r.Status[:1]+"00.")
 		value.addf("Status: r.Status, Range: %s,\n", r.Status[:1])
 	default:
 		value.addf("Status: %s,\n", r.Status)
@@ -468,8 +447,10 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 		value.WriteString("Headers: []httpapi.Header{\n")
 	}
 	for _, h := range r.Headers {
-		field := g.fieldName(h.At, h.Name)
-		fields.add(h.At, field, field+" "+g.bodyType(h.Schema, h.Required, name+field), h.Description)
+		field := openapi.GoName(h.Name)
+		s := described(h.Schema, h.Description)
+		delete(s, "default") // it does not fill in for one that the method left out
+		fields.add(h.At, h.Name, field, s, h.Required)
 		checked.add(field, h.Schema, h.Required)
 		value.addf("{Name: %q, Field: %q, Value: r.%s},\n", h.Name, field, field)
 	}
@@ -477,17 +458,28 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 		value.WriteString("},\n")
 	}
 	if b := r.Body; b != nil && b.Schema == nil {
-		fields.add(b.At, "Body", "Body []byte", "Body is of the type "+b.ContentType+".")
+		fields.own(b.At, "Body", "[]byte", "is of the type "+b.ContentType+".")
 		value.addf("ContentType: %q, Bytes: r.Body,\n", b.ContentType)
 	} else if b != nil {
-		fields.add(b.At, "Body", "Body "+g.bodyType(b.Schema, true, name+"Body"), b.Description)
+		fields.add(b.At, "Body", "Body", described(b.Schema, b.Description), true)
 		checked.add("Body", b.Schema, true)
 		value.addf("ContentType: %q, Body: r.Body,\n", b.ContentType)
 	}
 	g.defs[def] = checked.schema()
-	code.addf("// %s is the answer %s to %s.\n", name, r.Status, c.RouteKey())
-	if r.Description != "" {
-		code.WriteString("//\n" + comment(r.Description))
+	if description := fmt.Sprintf("is the answer %s to %s.\n\n%s", r.Status, c.RouteKey(), r.Description); len(fields.properties) > 0 {
+		out := fields.schema()
+		describe(out, description)
+		g.types[name] = out
+	} else {
+		code.addf("%stype %s struct{}\n\n", comment(name+" "+description), name)
 	}
-	code.addf("type %s struct {\n%s}\n\nfunc (r %s) %s() httpapi.Reply {\nreturn httpapi.Reply{\n%s}\n}\n\n", name, fields.lines.String(), name, replyMethod(c), value.String())
+	code.addf("func (r %s) %s() httpapi.Reply {\nreturn httpapi.Reply{\n%s}\n}\n\n", name, replyMethod(c), value.String())
+}
+
+func described(s object, description string) object {
+	out := maps.Clone(s)
+	if description != "" {
+		out["description"] = description
+	}
+	return out
 }

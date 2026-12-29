@@ -45,7 +45,7 @@ components:
         any: {}
         enum: {type: string, enum: [a, B, "on hold", "+1", "-1", ""]}
         enumNull: {type: [string, 'null'], enum: [a, null]}
-        number2: {type: integer, enum: [1, -1, 9007199254740993]}
+        number2: {type: integer, enum: [1, -1, 9007199254740992]}
         kind: {oneOf: [{const: x, description: The x}, {const: y}]}
         kindNull: {oneOf: [{const: x}, {const: y}, {type: 'null'}]}
         all: {$ref: '#/components/schemas/Both'}

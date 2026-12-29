@@ -4,8 +4,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"time"
 
 	"example.com/m/rdk-managed/httpapi"
 	"github.com/aws/aws-lambda-go/events"
@@ -40,24 +38,9 @@ type Calls interface {
 	httpapi.Problems
 }
 
-// EchoRequest is a request to ANY /echo, checked against the API's document.
-type EchoRequest struct {
-	Caller httpapi.Caller `json:"-"`
-	// Method is the request's method, such as GET.
-	Method string `json:"-"`
-	Body   json.RawMessage
-}
-
 // EchoReply is an answer to ANY /echo: Echo200.
 type EchoReply interface {
 	replyEcho() httpapi.Reply
-}
-
-// Echo200 is the answer 200 to ANY /echo.
-//
-// The same.
-type Echo200 struct {
-	Body json.RawMessage
 }
 
 func (r Echo200) replyEcho() httpapi.Reply {
@@ -68,29 +51,9 @@ func (r Echo200) replyEcho() httpapi.Reply {
 	}
 }
 
-// ListThreadsRequest is a request to GET /threads, checked against the API's document.
-type ListThreadsRequest struct {
-	Caller httpapi.Caller `json:"-"`
-	Label  LabelId
-	Limit  int64
-	// Only threads in one of these states.
-	State      []State
-	After      *time.Time
-	XRequestId *string
-}
-
 // ListThreadsReply is an answer to GET /threads: ListThreads200 or ListThreadsDefault.
 type ListThreadsReply interface {
 	replyListThreads() httpapi.Reply
-}
-
-// ListThreads200 is the answer 200 to GET /threads.
-//
-// One page of threads.
-type ListThreads200 struct {
-	XTotal int64
-	XNext  *string
-	Body   ListThreads200Body
 }
 
 func (r ListThreads200) replyListThreads() httpapi.Reply {
@@ -105,15 +68,6 @@ func (r ListThreads200) replyListThreads() httpapi.Reply {
 	}
 }
 
-// ListThreadsDefault is the answer default to GET /threads.
-//
-// What went wrong.
-type ListThreadsDefault struct {
-	// Status is the status of the answer, from 200 to 599.
-	Status int
-	Body   Problem
-}
-
 func (r ListThreadsDefault) replyListThreads() httpapi.Reply {
 	return httpapi.Reply{
 		Schema:      "reply.ListThreadsDefault",
@@ -122,24 +76,9 @@ func (r ListThreadsDefault) replyListThreads() httpapi.Reply {
 	}
 }
 
-// GetMessageRequest is a request to GET /threads/{thread_id}/messages/{number}, checked against the API's document.
-type GetMessageRequest struct {
-	Caller   httpapi.Caller `json:"-"`
-	ThreadId string
-	Number   int64
-}
-
 // GetMessageReply is an answer to GET /threads/{thread_id}/messages/{number}: GetMessage200 or GetMessage404.
 type GetMessageReply interface {
 	replyGetMessage() httpapi.Reply
-}
-
-// GetMessage200 is the answer 200 to GET /threads/{thread_id}/messages/{number}.
-//
-// The message as it came.
-type GetMessage200 struct {
-	// Body is of the type message/rfc822.
-	Body []byte
 }
 
 func (r GetMessage200) replyGetMessage() httpapi.Reply {
@@ -153,23 +92,13 @@ func (r GetMessage200) replyGetMessage() httpapi.Reply {
 // GetMessage404 is the answer 404 to GET /threads/{thread_id}/messages/{number}.
 //
 // There is none.
-type GetMessage404 struct {
-}
+type GetMessage404 struct{}
 
 func (r GetMessage404) replyGetMessage() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.GetMessage404",
 		Status: 404,
 	}
-}
-
-// PutMessageRequest is a request to PUT /threads/{thread_id}/messages/{number}, checked against the API's document.
-type PutMessageRequest struct {
-	Caller   httpapi.Caller `json:"-"`
-	ThreadId string
-	Number   int64
-	// Body is the body as it came, or nil if there is none.
-	Body []byte `json:"-"`
 }
 
 // PutMessageReply is an answer to PUT /threads/{thread_id}/messages/{number}: PutMessage204.
@@ -180,8 +109,7 @@ type PutMessageReply interface {
 // PutMessage204 is the answer 204 to PUT /threads/{thread_id}/messages/{number}.
 //
 // Stored
-type PutMessage204 struct {
-}
+type PutMessage204 struct{}
 
 func (r PutMessage204) replyPutMessage() httpapi.Reply {
 	return httpapi.Reply{
@@ -190,22 +118,9 @@ func (r PutMessage204) replyPutMessage() httpapi.Reply {
 	}
 }
 
-// ModifyThreadsRequest is a request to POST /threads:modify, checked against the API's document.
-type ModifyThreadsRequest struct {
-	Caller httpapi.Caller `json:"-"`
-	Body   Change
-}
-
 // ModifyThreadsReply is an answer to POST /threads:modify: ModifyThreads200, ModifyThreads409 or ModifyThreads4XX.
 type ModifyThreadsReply interface {
 	replyModifyThreads() httpapi.Reply
-}
-
-// ModifyThreads200 is the answer 200 to POST /threads:modify.
-//
-// How many were changed.
-type ModifyThreads200 struct {
-	Body ModifyThreads200Body
 }
 
 func (r ModifyThreads200) replyModifyThreads() httpapi.Reply {
@@ -219,23 +134,13 @@ func (r ModifyThreads200) replyModifyThreads() httpapi.Reply {
 // ModifyThreads409 is the answer 409 to POST /threads:modify.
 //
 // Another change was first.
-type ModifyThreads409 struct {
-}
+type ModifyThreads409 struct{}
 
 func (r ModifyThreads409) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ModifyThreads409",
 		Status: 409,
 	}
-}
-
-// ModifyThreads4XX is the answer 4XX to POST /threads:modify.
-//
-// What went wrong.
-type ModifyThreads4XX struct {
-	// Status is the status of the answer, such as 400.
-	Status int
-	Body   Problem
 }
 
 func (r ModifyThreads4XX) replyModifyThreads() httpapi.Reply {

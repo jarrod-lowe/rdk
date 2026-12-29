@@ -18,9 +18,12 @@ type Document struct {
 	File    string
 	Version string // of OpenAPI, such as 3.1.0
 	Calls   []Call // by path, then by method
-	// Schemas are those of components/schemas that a call uses, by name. A Schema's Ref
+	// Schemas are those of components/schemas that a call uses, by name. A $ref
 	// leads here, so that schemas can contain each other.
 	Schemas map[string]*Schema
+	// Defaults are all that the document has where a call uses them. Nothing here has checked
+	// that they fit.
+	Defaults []Default
 }
 
 // Functions are the names of the functions that the calls go to, sorted.
@@ -97,7 +100,7 @@ type Parameter struct {
 	Required    bool
 	Description string
 	// Schema is of a text, a number, a boolean, or a list of them.
-	Schema *Schema
+	Schema Object
 	// Separate is true for a list in the query whose values each have their own name=,
 	// and false for one that has them in one value, with commas.
 	Separate bool
@@ -109,7 +112,7 @@ type Body struct {
 	ContentType string
 	// Schema is what a JSON body has to fit. It is nil for any other content type, whose
 	// bytes are taken as they are.
-	Schema      *Schema
+	Schema      Object
 	Required    bool // of a request
 	Description string
 	At          Place
@@ -130,7 +133,7 @@ type Header struct {
 	Name        string
 	Required    bool
 	Description string
-	Schema      *Schema
+	Schema      Object
 	At          Place
 }
 
@@ -166,11 +169,13 @@ type reader struct {
 	found      []finding
 	structural []*node // where the specification's own schema found something
 
-	schemas map[string]*Schema
-	ids     map[string]*node // of the operationIds, by their names in Go
-	inside  []*node          // the inline $refs that are being followed
-	budget  int              // of schemas still to read
-	spent   bool             // the budget was used up, and that has been reported
+	schemas  map[string]*Schema
+	ids      map[string]*node // of the operationIds, by their names in Go
+	inside   []*node          // the inline $refs that are being followed
+	budget   int              // of schemas still to read
+	defaults []Default
+	later    []func() // checks that need every schema to have been read
+	spent    bool     // the budget was used up, and that has been reported
 }
 
 type finding struct {
@@ -232,6 +237,10 @@ func (r *reader) read() *Document {
 	r.structure()
 	r.walk(r.root, objectFields)
 	doc := &Document{File: r.file, Version: version.text, Schemas: r.schemas, Calls: r.calls()}
+	doc.Defaults = r.defaults
+	for _, check := range r.later {
+		check()
+	}
 	r.checkRefCycles()
 	return doc
 }

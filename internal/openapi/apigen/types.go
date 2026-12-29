@@ -1,44 +1,45 @@
 package apigen
 
 import (
+	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
-	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oapi-codegen/oapi-codegen/v2/pkg/codegen"
 
 	"github.com/jarrod-lowe/rdk/internal/openapi"
-	"github.com/jarrod-lowe/rdk/internal/openapi/apigen/httpapi"
 )
 
-// generator collects the code for the calls of one function.
+// generator collects the code for the calls of one function. The library oapi-codegen makes
+// the types, from a document that is written here for it: one with only schemas, where each
+// type that needs a name is one, so that all names are chosen here. The library's own
+// extensions to OpenAPI say the rest.
 type generator struct {
 	doc      *openapi.Document
 	problems openapi.Problems
 
 	names  map[string]openapi.Place // every type, and what it comes from
-	decls  map[string]string        // the types of schemas, by their names in Go
-	enums  map[string]*openapi.Schema
-	holds  map[string][]string // the structs that a struct has inside it, not behind a pointer
-	types  map[string]bool     // the schemas in use, by their names in the document
+	types  object                   // the schemas for the library, by their names in Go
+	refs   map[string]bool          // the document's schemas in use
+	holds  map[string][]string      // the structs that a struct has inside it, not behind a pointer
 	defs   schemas
-	filled []*openapi.Schema // the ones with a default
 	code   map[string]string // the request and replies of a call, by its name in Go
 	routes map[string]string
 }
 
 func newGenerator(doc *openapi.Document) *generator {
-	g := &generator{
-		doc: doc, names: map[string]openapi.Place{}, decls: map[string]string{}, enums: map[string]*openapi.Schema{}, holds: map[string][]string{},
-		types: map[string]bool{}, defs: newSchemas(), code: map[string]string{}, routes: map[string]string{},
+	return &generator{
+		doc: doc, names: map[string]openapi.Place{"Calls": {}, "New": {}}, types: object{}, refs: map[string]bool{}, holds: map[string][]string{},
+		defs: newSchemas(), code: map[string]string{}, routes: map[string]string{},
 	}
-	for _, name := range []string{"Calls", "New"} {
-		g.names[name] = openapi.Place{}
-	}
-	return g
 }
 
 func (g *generator) problem(at openapi.Place, summary, hint string) {
@@ -47,286 +48,289 @@ func (g *generator) problem(at openapi.Place, summary, hint string) {
 
 // reserve takes a name for a type. Two types of one name are an error, and not a name with
 // a number after it: that would change when something else in the document does.
-func (g *generator) reserve(name string, at openapi.Place) bool {
+func (g *generator) reserve(name string, at openapi.Place) {
 	other, taken := g.names[name]
 	if !taken {
 		g.names[name] = at
-		return true
+		return
 	}
 	where := "one that rdk makes"
 	if other.Line > 0 {
 		where = fmt.Sprintf("%s, on line %d", other.Field, other.Line)
 	}
 	g.problem(at, fmt.Sprintf("this becomes the type %s in Go, and so does %s", name, where), "rename one of them")
-	return false
 }
 
-func (g *generator) fieldName(at openapi.Place, name string) string {
-	out := openapi.GoName(name)
-	if out == "" {
-		g.problem(at, fmt.Sprintf("no name in Go can be made of %q", name), "use the letters a to z, and digits")
+// describe adds a comment, if there is one.
+func describe(s object, description any) {
+	if text, ok := description.(string); ok && text != "" {
+		s["description"] = plain(text)
+	}
+}
+
+// define gives a type its name, and refers to it.
+func (g *generator) define(name string, at openapi.Place, s object) object {
+	g.reserve(name, at)
+	g.types[name] = s
+	return object{"$ref": "#/components/schemas/" + name}
+}
+
+// goType is what the library gets for s when it is there and not null. Name is what a new
+// type for it is called.
+func (g *generator) goType(s object, name string, at openapi.Place) object {
+	if ref, ok := s["$ref"].(string); ok {
+		return g.named(strings.TrimPrefix(ref, openapi.DefPrefix))
+	}
+	if either, ok := s["anyOf"].([]any); ok {
+		return g.goType(either[0].(object), name, at)
+	}
+	out := g.shape(s, name, at)
+	if out["enum"] != nil || out["properties"] != nil {
+		describe(out, s["description"])
+		return g.define(name, at, out)
 	}
 	return out
 }
 
-// base is what s stands for.
-func (g *generator) base(s *openapi.Schema) *openapi.Schema {
-	for s.Ref != "" {
-		s = g.doc.Schemas[s.Ref]
-	}
-	return s
-}
-
-func (g *generator) nullable(s *openapi.Schema) bool {
-	for !s.Nullable && s.Ref != "" {
-		s = g.doc.Schemas[s.Ref]
-	}
-	return s.Nullable
-}
-
-func (g *generator) defaultOf(s *openapi.Schema) string {
-	for s.Default == "" && s.Ref != "" {
-		s = g.doc.Schemas[s.Ref]
-	}
-	return s.Default
-}
-
-// hasNil reports whether the Go type of s has a nil of its own, and so needs no pointer.
-func (g *generator) hasNil(s *openapi.Schema) bool {
-	b := g.base(s)
-	return b.Type == openapi.TypeAny || b.Type == openapi.TypeArray || b.Type == openapi.TypeMap || b.Format == "byte"
-}
-
-// fieldType is the Go type of a field that can be missing, null or both. A default fills
-// in for one that is missing.
-func (g *generator) fieldType(s *openapi.Schema, required bool, name string) string {
-	return g.presence(s, required || g.defaultOf(s) != "", name)
-}
-
-// bodyType is fieldType where a default does not count.
-func (g *generator) bodyType(s *openapi.Schema, required bool, name string) string {
-	return g.presence(s, required, name)
-}
-
-func (g *generator) presence(s *openapi.Schema, there bool, name string) string {
-	t := g.goType(s, name)
-	null := g.nullable(s) && g.base(s).Type != openapi.TypeAny
-	switch {
-	case !there && null:
-		return "httpapi.Optional[" + t + "]"
-	case (!there || null) && !g.hasNil(s):
-		return "*" + t
-	}
-	return t
-}
-
-// goType is the Go type of s when it is there and not null. Name is what a new type for it
-// is called.
-func (g *generator) goType(s *openapi.Schema, name string) string {
-	g.checkDefault(s)
-	if s.Ref != "" {
-		return g.named(s.Ref)
-	}
-	switch {
-	case s.Type == openapi.TypeObject:
-		g.structType(s, name)
-		return name
-	case len(s.Enum) > 0 && s.Type != openapi.TypeBoolean:
-		g.enumType(s, name)
-		return name
-	}
-	return g.plainType(s, name)
-}
-
-// plainType is the Go type of a schema that needs no name of its own.
-func (g *generator) plainType(s *openapi.Schema, name string) string {
-	switch s.Type {
-	case openapi.TypeString:
-		switch s.Format {
-		case "date-time":
-			return "time.Time"
-		case "byte":
-			return "[]byte"
+// named is goType for a schema that has a name in the document.
+func (g *generator) named(ref string) object {
+	name, s := openapi.GoName(ref), g.doc.Schemas[ref]
+	if !g.refs[ref] {
+		g.refs[ref] = true // before what is in it, as it can contain itself
+		g.defs[schemaDef+ref] = checked(s.JSON)
+		if name == "" {
+			g.problem(s.At, fmt.Sprintf("no name in Go can be made of the schema %q", ref), "use the letters a to z, and digits")
+			name = "Schema"
 		}
-		return "string"
-	case openapi.TypeInteger:
-		if s.Format == "int32" {
-			return "int32"
+		g.reserve(name, s.At)
+		var out object
+		if s.JSON["$ref"] != nil || s.JSON["anyOf"] != nil {
+			out = g.goType(s.JSON, name, s.At)
+			g.holds[name] = append(g.holds[name], strings.TrimPrefix(out["$ref"].(string), "#/components/schemas/"))
+		} else {
+			out = g.shape(s.JSON, name, s.At)
 		}
-		return "int64"
-	case openapi.TypeNumber:
-		if s.Format == "float" {
-			return "float32"
-		}
-		return "float64"
-	case openapi.TypeBoolean:
-		return "bool"
-	case openapi.TypeArray:
-		return "[]" + g.bodyType(s.Items, true, name+"Item")
-	case openapi.TypeMap:
-		return "map[string]" + g.bodyType(s.Items, true, name+"Value")
+		out = maps.Clone(out)
+		describe(out, s.JSON["description"])
+		g.types[name] = out
 	}
-	return "json.RawMessage"
+	return object{"$ref": "#/components/schemas/" + name}
 }
 
-// named is the Go type of a schema that has a name in the document.
-func (g *generator) named(ref string) string {
-	name := openapi.GoName(ref)
-	if g.types[ref] {
-		return name
-	}
-	s := g.doc.Schemas[ref]
-	g.types[ref] = true // before what is in it, as it can contain itself
-	g.defs[schemaDef+ref] = jsonSchema(s)
-	if name == "" {
-		g.problem(s.At, fmt.Sprintf("no name in Go can be made of the schema %q", ref), "use the letters a to z, and digits")
-		name = "Schema"
-	}
-	g.checkDefault(s)
-	switch {
-	case s.Ref != "":
-		if g.reserve(name, s.At) {
-			to := g.named(s.Ref)
-			g.holds[name] = append(g.holds[name], to)
-			g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s = %s\n", name, to)
+// anything is any JSON, as it came: a type of Go would round its large numbers.
+var anything = object{"x-go-type": "json.RawMessage", "x-go-type-skip-optional-pointer": true}
+
+// shape is goType for a schema that is no reference, without a name for it.
+func (g *generator) shape(s object, name string, at openapi.Place) object {
+	kind := openapi.TypeOf(s)
+	out := object{"type": kind}
+	switch kind {
+	case "":
+		return maps.Clone(anything)
+	case "array":
+		out["items"] = g.item(s["items"].(object), name+"Item", at)
+	case "object":
+		if more, ok := s["additionalProperties"].(object); ok {
+			out["additionalProperties"] = g.item(more, name+"Value", at)
+			return out
 		}
-	case s.Type == openapi.TypeObject:
-		g.structType(s, name)
-	case len(s.Enum) > 0 && s.Type != openapi.TypeBoolean:
-		g.enumType(s, name)
+		properties, _ := s["properties"].(object)
+		if len(properties) == 0 {
+			return object{"x-go-type": "struct{}"}
+		}
+		f := g.fields(name, name)
+		required, _ := s["required"].([]any)
+		for _, p := range sortedKeys(properties) {
+			f.add(at, p, openapi.GoName(p), properties[p].(object), slices.Contains(required, any(p)))
+		}
+		return f.schema()
 	default:
-		if g.reserve(name, s.At) {
-			equals := ""
-			// A new type would lose the methods that read and write these in JSON.
-			if s.Format == "date-time" || s.Type == openapi.TypeAny {
-				equals = "= "
-			}
-			g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s %s%s\n", name, equals, g.plainType(s, name))
+		if f := s["format"]; f == "date-time" || f == "byte" || f == "int32" || f == "float" {
+			out["format"] = f // the other ones are plain texts and numbers in Go
 		}
-	}
-	return name
-}
-
-// about is the comment of a type.
-func (g *generator) about(name string, s *openapi.Schema) string {
-	out := fmt.Sprintf("// %s is %s in the API's document.\n", name, s.At.Field)
-	for _, text := range []string{s.Title, s.Description} {
-		if text != "" {
-			out += "//\n" + comment(text)
+		if values, ok := s["enum"].([]any); ok && kind != "boolean" {
+			values = slices.DeleteFunc(slices.Clone(values), func(v any) bool { return v == nil })
+			out["enum"] = values
+			if kind == "integer" {
+				var names []string
+				for _, v := range values { // the library's own are such as N1e06
+					f, _ := v.(json.Number).Float64()
+					names = append(names, strings.Replace("N"+strconv.FormatInt(int64(f), 10), "N-", "Minus", 1))
+				}
+				out["x-enum-varnames"] = names
+			}
 		}
 	}
 	return out
 }
 
-// jsonName is what encoding/json takes as the name in a tag.
-var jsonName = regexp.MustCompile(`^[A-Za-z0-9!#$%&()*+./:;<=>?@^_{|}~ \[\]-]+$`)
-
-func (g *generator) structType(s *openapi.Schema, name string) {
-	if !g.reserve(name, s.At) {
-		return
+// item is goType for what is in a list or a map, which can be null.
+func (g *generator) item(s object, name string, at openapi.Place) object {
+	out := g.goType(s, name, at)
+	if _, null := openapi.Base(g.doc.Schemas, s); null {
+		return openapi.Nullable(out)
 	}
-	fields := g.members()
-	for _, p := range s.Properties {
-		at := p.Schema.At
-		field := g.fieldName(at, p.Name)
-		if !jsonName.MatchString(p.Name) {
-			g.problem(at, fmt.Sprintf("Go cannot read a field with the name %q", p.Name), "leave out quotes, commas and backslashes")
-			continue
-		}
-		t := g.fieldType(p.Schema, p.Required, name+field)
-		if g.base(p.Schema).Type == openapi.TypeObject && !strings.HasPrefix(t, "*") && !strings.HasPrefix(t, "httpapi.") {
-			g.holds[name] = append(g.holds[name], t)
-		}
-		options := ""
-		if !p.Required && g.defaultOf(p.Schema) == "" {
-			options = ",omitzero"
-		}
-		fields.add(at, field, fmt.Sprintf("%s %s `json:\"%s%s\"`", field, t, p.Name, options), p.Schema.Description)
-	}
-	g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s struct {\n%s}\n", name, fields.lines.String())
+	return out
 }
 
-func (g *generator) enumType(s *openapi.Schema, name string) {
-	if !g.reserve(name, s.At) {
-		return
-	}
-	bare := *s
-	bare.Enum = nil
-	g.enums[name] = s
-	g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s %s\n", name, g.plainType(&bare, name))
+// structFields are the fields of a struct.
+type structFields struct {
+	g          *generator
+	name       string // of the struct
+	inner      string // what the types inside it are named after
+	names      map[string]bool
+	properties object
+	required   []string
 }
 
-// signed is a number with a sign, which would otherwise be lost in a name.
-var signed = regexp.MustCompile(`^[+-][0-9]`)
-
-// constants are those of the values of an enum. A value whose name another thing has, or
-// that has no name, gets a comment in place of a constant: it can be written as it is.
-func (g *generator) constants(name string) string {
-	s := g.enums[name]
-	if s == nil {
-		return ""
-	}
-	var b source
-	b.addf("\n// The values of %s.\nconst (\n", name)
-	for _, v := range s.Enum {
-		value := strconv.Quote(v.Value)
-		if s.Type == openapi.TypeInteger {
-			value = v.Value
-		}
-		word := signed.ReplaceAllStringFunc(v.Value, func(sign string) string {
-			return map[string]string{"-": "minus ", "+": "plus "}[sign[:1]] + sign[1:]
-		})
-		constant := name + strings.TrimPrefix(openapi.GoName("a "+word), "A")
-		if v.Description != "" {
-			b.WriteString(comment(v.Description))
-		}
-		if _, taken := g.names[constant]; taken || constant == name || openapi.GoName(word) == "" {
-			b.addf("// %s has no constant: its name would be empty, or that of another. Write it as it is.\n", value)
-			continue
-		}
-		g.names[constant] = s.At
-		b.addf("%s %s = %s\n", constant, name, value)
-	}
-	b.WriteString(")\n")
-	return b.String()
+// fields begins a struct. A request names its inner types after its call. The names in its
+// JSON are those in Go, as in the schema that package httpapi has for it.
+func (g *generator) fields(name, inner string) *structFields {
+	return &structFields{g: g, name: name, inner: inner, names: map[string]bool{}, properties: object{}}
 }
 
-// checkDefault notes a default, for checkDefaults.
-func (g *generator) checkDefault(s *openapi.Schema) {
-	if s.Default == "" {
-		return
+// add adds a field. In Go, one that is always there and never null is of its type; one that
+// can be missing or null, but not both, is a pointer; and one that can be both is a
+// nullable.Nullable. Lists, maps and bytes have a nil of their own in place of a pointer. A
+// default fills in for one that is missing.
+func (f *structFields) add(at openapi.Place, name, goName string, s object, required bool) {
+	base, null := openapi.Base(f.g.doc.Schemas, s)
+	there := required || defaultOf(f.g.doc, s) != nil
+	out := maps.Clone(f.g.goType(s, f.inner+goName, at))
+	if ref, ok := out["$ref"].(string); ok && there && !null && openapi.TypeOf(base) == "object" {
+		f.g.holds[f.name] = append(f.g.holds[f.name], strings.TrimPrefix(ref, "#/components/schemas/"))
 	}
-	of := g.base(s).Type
-	empty := s.Default == "[]" || s.Default == "{}" && of == openapi.TypeMap || s.Default == "null"
-	if slices.Contains([]openapi.Type{openapi.TypeObject, openapi.TypeMap, openapi.TypeArray, openapi.TypeAny}, of) && !empty {
-		g.problem(s.At, "rdk fills in a default only if it is a text, a number, a boolean, or an empty list or map", "remove the default, and set it in the function")
-		return
+	if !there && null {
+		out = openapi.Nullable(out)
 	}
-	g.filled = append(g.filled, s)
+	describe(out, s["description"])
+	out["x-omitempty"] = false // which would also leave out an empty list
+	out["x-omitzero"] = !there
+	f.put(at, name, goName, out, there && !null)
 }
 
-// checkDefaults checks that each default fits its own schema, as nothing does later. It
-// compiles all the schemas for that, so ones that do not compile never get to a project.
-func (g *generator) checkDefaults() error {
-	all := maps.Clone(g.defs)
-	for i, s := range g.filled {
-		all[fmt.Sprintf("default.%d", i)] = jsonSchema(s)
+// put adds a field that is in the library's form.
+func (f *structFields) put(at openapi.Place, name, goName string, s object, required bool) {
+	if goName == "" {
+		f.g.problem(at, fmt.Sprintf("no name in Go can be made of %q", name), "use the letters a to z, and digits")
 	}
-	raw, err := all.file()
+	if f.names[goName] {
+		f.g.problem(at, fmt.Sprintf("the name %q becomes %s in Go, and something beside it does too", name, goName), "change one by more than its punctuation")
+	}
+	f.names[goName] = true
+	s["x-go-name"] = goName
+	key := name
+	if f.inner != f.name {
+		key = goName
+	}
+	f.properties[key] = s
+	if required {
+		f.required = append(f.required, key)
+	}
+}
+
+// own adds a field of a type in Go that is not in the JSON.
+func (f *structFields) own(at openapi.Place, name, goType, description string) {
+	f.put(at, name, name, object{"x-go-type": goType, "x-go-json-ignore": true, "x-go-type-skip-optional-pointer": true, "description": plain(description)}, true)
+}
+
+func (f *structFields) schema() object {
+	return object{"type": "object", "properties": f.properties, "required": f.required}
+}
+
+func defaultOf(doc *openapi.Document, s object) any {
+	for range len(doc.Schemas) + 1 {
+		if s["default"] != nil {
+			return s["default"]
+		}
+		if either, ok := s["anyOf"].([]any); ok {
+			s = either[0].(object)
+		}
+		ref, ok := s["$ref"].(string)
+		if !ok {
+			break
+		}
+		s = doc.Schemas[strings.TrimPrefix(ref, openapi.DefPrefix)].JSON
+	}
+	return nil
+}
+
+// codegenMutex is there as the library keeps what it is doing in variables of its package.
+var codegenMutex sync.Mutex
+
+// typesFile is the code of the types, without its imports.
+func (g *generator) typesFile() (string, error) {
+	raw, err := json.Marshal(object{
+		"openapi": "3.1.0", "info": object{"title": "", "version": ""}, "paths": object{},
+		"components": object{"schemas": g.types},
+	})
 	if err != nil {
-		return err
+		return "", fmt.Errorf("apigen: write the types: %w", err)
 	}
-	compiled, err := httpapi.Compile(raw)
+	doc, err := openapi3.NewLoader().LoadFromData(raw) // which reads no other files
 	if err != nil {
-		return fmt.Errorf("apigen: %w", err)
+		return "", fmt.Errorf("apigen: read the types: %w", err)
 	}
-	for i, s := range g.filled {
-		value, err := jsonschema.UnmarshalJSON(strings.NewReader(s.Default))
+	to := func(name string) codegen.FormatMapping {
+		return codegen.FormatMapping{Default: codegen.SimpleTypeSpec{Type: name}}
+	}
+	codegenMutex.Lock()
+	defer codegenMutex.Unlock()
+	out, err := codegen.Generate(doc, codegen.Configuration{
+		PackageName:   PackageName,
+		Generate:      codegen.GenerateOptions{Models: true},
+		Compatibility: codegen.CompatibilityOptions{SchemaMergingBehavior: codegen.SchemaMergingV3, AlwaysPrefixEnumValues: true},
+		OutputOptions: codegen.OutputOptions{
+			SkipFmt:   true, // goFile does that, and does not look around for imports
+			SkipPrune: true, SkipEnumValidate: true, NullableType: true, PreferSkipOptionalPointerOnContainerTypes: true,
+			TypeMapping: &codegen.TypeMapping{Integer: to("int64"), Number: to("float64")},
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("apigen: make the types: %w", err)
+	}
+	// Before the end of the imports is only what goFile writes itself.
+	_, body, ok := strings.Cut(out, "\n)\n")
+	if !ok {
+		return "", fmt.Errorf("apigen: the types have no imports")
+	}
+	return body, nil
+}
+
+// checkNames finds constants that have the name of something else. The library makes those
+// of an enum's values, and makes them different only from each other.
+func (g *generator) checkNames(files ...string) error {
+	seen := map[string]bool{"Calls": true, "New": true}
+	for _, src := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), "", "package "+PackageName+"\n"+src, parser.SkipObjectResolution)
 		if err != nil {
-			return fmt.Errorf("apigen: the default of %s: %w", s.At.Field, err)
+			return fmt.Errorf("apigen: read the types: %w", err)
 		}
-		if compiled[fmt.Sprintf("default.%d", i)].Validate(value) != nil {
-			g.problem(s.At, "the default does not fit its own schema", "correct the default, or the schema")
+		for _, d := range file.Decls {
+			decl, ok := d.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range decl.Specs {
+				switch spec := spec.(type) {
+				case *ast.TypeSpec:
+					if _, planned := g.names[spec.Name.Name]; !planned {
+						return fmt.Errorf("apigen: the library made the type %s, which is not in the plan", spec.Name.Name)
+					}
+					seen[spec.Name.Name] = true
+				case *ast.ValueSpec:
+					name, of := spec.Names[0].Name, spec.Type.(*ast.Ident).Name
+					if _, taken := g.names[name]; taken || seen[name] {
+						g.problem(g.names[of], fmt.Sprintf("a value of this becomes the constant %s in Go, and something else has that name", name), "rename one of them")
+					}
+					seen[name] = true
+				}
+			}
+		}
+	}
+	for name := range g.names {
+		if !seen[name] {
+			return fmt.Errorf("apigen: the library did not make the type %s", name)
 		}
 	}
 	return nil

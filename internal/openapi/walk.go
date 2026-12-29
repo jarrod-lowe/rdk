@@ -100,6 +100,10 @@ func (r *reader) checkExtension(owner, ext *node) {
 			}
 			r.report(ext, RuleExtension, fmt.Sprintf("rdk has no field %q", ext.key), "did you mean "+near+"?")
 		}
+	case strings.HasPrefix(name, "x-go-"), strings.HasPrefix(name, "x-oapi-codegen-"):
+		// The library that makes the types would follow these, and x-go-type can put any
+		// type and import into the code.
+		r.report(ext, RuleExtension, fmt.Sprintf("rdk does not follow %s: it chooses the names and types in Go itself", ext.key), "remove it")
 	case strings.HasPrefix(name, "x-amazon-"):
 		// AWS would act on these if it ever read the document. One of them,
 		// x-amazon-apigateway-auth, can even open a call to anyone.

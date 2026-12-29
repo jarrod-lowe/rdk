@@ -337,19 +337,20 @@ func (r *reader) parameter(n *node) (Parameter, bool) {
 		r.reportShape(n, "the parameter has no schema")
 		return p, false
 	}
-	p.Schema = r.schema(n.get("schema"))
-	if p.Schema == nil {
+	if p.Schema = r.schema(n.get("schema")); p.Schema == nil {
 		return p, false
 	}
-	s := r.base(p.Schema)
-	list := s != nil && s.Type == TypeArray
+	s, null := Base(r.schemas, p.Schema)
+	list := TypeOf(s) == typeArray
 	if list {
 		if p.In == InPath {
 			return refuse(n.get("schema"), "rdk does not read a list in the path", "use the query, or the body")
 		}
-		s = r.base(s.Items)
+		var nullItem bool
+		s, nullItem = Base(r.schemas, s["items"].(Object))
+		null = null || nullItem
 	}
-	if !r.isPlain(s) || r.nullable(p.Schema) || list && r.nullable(r.base(p.Schema).Items) {
+	if !isPlain(s) || null {
 		return refuse(n.get("schema"), "a parameter has to be a text, a number or a boolean, or a list of them, and cannot be null", "move it to the body")
 	}
 	p.Separate = list && p.In == InQuery && r.flag(n, "explode", true)
@@ -528,7 +529,7 @@ func (r *reader) headers(response *node) []Header {
 		if h.Schema == nil {
 			continue
 		}
-		if !r.isPlain(r.base(h.Schema)) || r.nullable(h.Schema) {
+		if s, null := Base(r.schemas, h.Schema); !isPlain(s) || null {
 			r.reportOnce(n.get("schema"), RuleUnsupported, "a header of a reply has to be a text, a number or a boolean", "change the schema")
 			continue
 		}

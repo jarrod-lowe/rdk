@@ -3,6 +3,7 @@ package apigen
 import (
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	_ "github.com/oapi-codegen/nullable" // the code needs it, so rdk's go.mod has its version
 
 	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/ownmod"
@@ -233,7 +235,7 @@ components:
         both: {type: [array, 'null'], items: {}}
         ratio: {type: number, format: float, minimum: -1.5e30}
         big: {type: integer, minimum: -9223372036854775808, maximum: 9223372036854775807}
-        flags: {type: string, enum: ["\\Seen", "+1", "-1", "2fa", "a\nb"]}
+        flags: {type: string, enum: ["\\Seen", "+1", "-1", "2fa", "{{.}}*/", "\u2028func x() {}", "É"]}
     When: {type: string, format: date-time}
     Also: {$ref: '#/components/schemas/Bytes'}
     Bytes: {type: string, format: byte}
@@ -250,13 +252,72 @@ func TestAwkwardDocumentsCompile(t *testing.T) {
 	goRun(t, newModule(t, files), "vet", "./...")
 	types := files["rdk-managed/api/mail/types.go"]
 	for _, want := range []string{
-		"TreeFlagsSeen ", "TreeFlagsPlus1 ", "TreeFlagsMinus1 ", "TreeFlags2fa ", "*float32 ", "httpapi.Optional[[]json.RawMessage]", "[][]*TreeListsItemItem ",
-		"type When = time.Time\n", "type Also = Bytes\n", "// //go:embed x\n",
+		"TreeFlagsSeen ", "TreeFlagsPlus1 ", "TreeFlagsMinus1 ", "TreeFlagsN2fa ", "*float32 ", "nullable.Nullable[[]json.RawMessage]", "[][]nullable.Nullable[TreeListsItemItem] ",
+		"type When = time.Time\n", "type Also = Bytes\n", "// Tree //go:embed x\n",
 	} {
 		if !strings.Contains(types, want) {
 			t.Errorf("types.go has no %q:\n%s", want, types)
 		}
 	}
+}
+
+// Every text of a document that gets into the code, with what could end a comment, a text
+// in quotes or a tag, or run in a template.
+func TestTextsStayTexts(t *testing.T) {
+	const evil = `*/ \\n\nfunc init() { panic(1) }\r\n//go:embed x\u2028\u0000\ufeff ` + "`" + ` {{.}} \" + \" ${x}\n//go:build ignore`
+	raw := strings.ReplaceAll(`openapi: 3.1.0
+info: {title: "EVIL", description: "EVIL", version: "EVIL"}
+x-rdk-function: mail
+x-other: "EVIL"
+security: [{aws: []}]
+paths:
+  /a:
+    post:
+      operationId: doIt
+      summary: "EVIL"
+      description: "EVIL"
+      parameters: [{name: p, in: query, description: "EVIL", schema: {type: string, title: "EVIL", default: "EVIL"}}]
+      requestBody: {required: true, description: "EVIL", content: {application/json: {schema: {$ref: '#/components/schemas/S'}}}}
+      responses: {'200': {description: "EVIL", headers: {X-A: {description: "EVIL", schema: {type: string}}}, content: {text/plain: {}}}, '204': {description: "EVIL"}}
+components:
+  securitySchemes: {aws: {type: http, scheme: x, description: "EVIL", x-rdk-auth: iam}}
+  schemas:
+    S:
+      title: "EVIL"
+      description: "EVIL"
+      type: object
+      properties:
+        a: {description: "EVIL", type: string, default: "EVIL", examples: ["EVIL"]}
+        b: {description: "EVIL", type: string, enum: ["*/ func init() {}", "{{.}}", '\"', "a\\"]}
+        c: {description: "EVIL", oneOf: [{const: x, title: "EVIL", description: "EVIL"}]}
+        d: {description: "EVIL", type: object, additionalProperties: {type: array, items: {description: "EVIL", type: object, properties: {'a*/{{.}}': {type: string}}}}}
+        e: {description: "EVIL", $ref: '#/components/schemas/E'}
+    E: {description: "EVIL", type: string}
+`, "EVIL", evil)
+	raw = strings.Replace(raw, `, '\"'`, "", 1)
+	doc := parse(t, raw)
+	files := generate(t, doc)
+	for name, content := range files {
+		if strings.HasPrefix(name, "rdk-managed/httpapi/") || !strings.HasSuffix(name, ".go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, content, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, content)
+		}
+		for _, d := range file.Decls {
+			if f, ok := d.(*ast.FuncDecl); ok && f.Name.Name == "init" {
+				t.Errorf("%s has a function of the document's", name)
+			}
+		}
+		for line := range strings.Lines(content) {
+			if directive := strings.TrimSpace(line); strings.HasPrefix(directive, "//go:") && directive != "//go:embed schemas.json" {
+				t.Errorf("%s has the instruction %q", name, directive)
+			}
+		}
+	}
+	files["handlers/mail/handler.go"] = "package mail\n\ntype Handler struct{}\n"
+	goRun(t, newModule(t, files), "vet", "./...")
 }
 
 func document(schemas string) string {
@@ -288,20 +349,26 @@ func TestWhatHasNoTypeIsAnError(t *testing.T) {
 		"a comma in a name":        {document("S: {type: object, properties: {'a,b': {type: string}}}"), 14, "Go cannot read a field"},
 		"a schema named as a type": {document("S: {type: object, properties: {a: {$ref: '#/components/schemas/DoItRequest'}}}\n    DoItRequest: {type: string}"), 15, "becomes the type DoItRequest"},
 		"a schema named Calls":     {document("S: {type: object, properties: {a: {$ref: '#/components/schemas/calls'}}}\n    calls: {type: string}"), 15, "one that rdk makes"},
-		"an inner type's name":     {document("S: {type: object, properties: {a: {type: object, additionalProperties: false}, b: {$ref: '#/components/schemas/SA'}}}\n    SA: {type: string}"), 15, "becomes the type SA"},
+		"an inner type's name":     {document("S: {type: object, properties: {a: {type: object, properties: {x: {type: string}}}, b: {$ref: '#/components/schemas/SA'}}}\n    SA: {type: string}"), 15, "becomes the type SA"},
 		"without end":              {document("S: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
 		"without end, further on":  {document("S: {type: object, required: [t], properties: {t: {$ref: '#/components/schemas/T'}}}\n    T: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
 		"a wrong default":          {document("S: {type: object, properties: {a: {type: integer, maximum: 5, default: 6}}}"), 14, "does not fit its own schema"},
 		"a large default":          {document("S: {type: object, properties: {a: {type: object, default: {b: 1}}}}"), 14, "rdk fills in a default only"},
+		"two constants":            {document("S: {type: object, properties: {a: {$ref: '#/components/schemas/K'}, b: {$ref: '#/components/schemas/KOn'}}}\n    K: {type: string, enum: ['on']}\n    KOn: {type: string}"), 15, "becomes the constant KOn"},
+		"constants of two types":   {document("S: {type: object, properties: {a: {$ref: '#/components/schemas/K'}, b: {$ref: '#/components/schemas/KOn'}}}\n    K: {type: string, enum: [on a]}\n    KOn: {type: string, enum: [a]}"), 0, "becomes the constant KOnA"},
+		"a type of the user's":     {document("S: {type: string, x-go-type: os.File, x-go-type-import: {path: os}}"), 14, "rdk does not follow x-go-type"},
 		"a call named Problem":     {strings.Replace(good, "doIt", "problem", 1), 7, "a method that rdk needs"},
 		"a parameter named body":   {strings.Replace(good, "      requestBody:", "      parameters: [{name: body, in: query, schema: {type: string}}]\n      requestBody:", 1), 10, "becomes Body in Go"},
 		"a parameter named caller": {strings.Replace(good, "      requestBody:", "      parameters: [{name: caller, in: query, schema: {type: string}}]\n      requestBody:", 1), 9, "becomes Caller in Go"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Package(parse(t, c.doc), "mail", options)
+			doc, err := openapi.Parse([]byte(c.doc), "api.yaml")
+			if err == nil {
+				_, err = Package(doc, "mail", options)
+			}
 			problems, ok := err.(openapi.Problems) //nolint:errorlint // it has to be exactly this
 			if !ok || !slices.ContainsFunc(problems, func(p openapi.Problem) bool {
-				return p.Line == c.line && p.File == "api.yaml" && p.Hint != "" && strings.Contains(p.Summary, c.want)
+				return (c.line == 0 || p.Line == c.line) && p.File == "api.yaml" && p.Hint != "" && strings.Contains(p.Summary, c.want)
 			}) {
 				t.Errorf("want %q in line %d, got %v", c.want, c.line, err)
 			}

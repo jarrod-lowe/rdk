@@ -2,76 +2,105 @@ package openapi
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
-// Type is what a value is.
-type Type string
+// Object is a JSON object. A schema is one, in JSON Schema 2020-12 but for its formats, which
+// are OpenAPI's. It has only what rdk can check and can make a type in Go for, as reading a
+// document refuses every other keyword, and only these forms:
+//
+//   - a reference, with DefPrefix and a name of Document.Schemas
+//   - an anyOf of a reference and null
+//   - a type, or a type and null, with the keywords for it. An object has either
+//     additionalProperties with a schema, or fields of its own. What an allOf puts together
+//     is one object here, and a choice of fixed values is an enum
+//   - none of these, for anything that JSON has
+type Object = map[string]any
 
-const (
-	TypeAny     Type = "any" // anything that JSON has
-	TypeString  Type = "string"
-	TypeInteger Type = "integer"
-	TypeNumber  Type = "number"
-	TypeBoolean Type = "boolean"
-	TypeArray   Type = "array"
-	TypeObject  Type = "object" // with the fields of Properties
-	TypeMap     Type = "map"    // an object whose names the caller chooses; Items is of its values
-)
+// DefPrefix begins the $ref to a schema with a name.
+const DefPrefix = "#/$defs/schema."
 
-// Schema is what a value has to fit. The fields are what a type in Go is made from; the
-// rest, which only a check of the value needs, is in Keywords. Reading a document refuses
-// every keyword that rdk cannot check, or give a type in Go.
+// Schema is a schema with its place.
 type Schema struct {
-	// Ref is the name of a schema of Document.Schemas. If it is set, only Nullable, Default
-	// and the texts count here, and the rest is there.
-	Ref string
-
-	Type        Type
-	Nullable    bool
-	Title       string
-	Description string
-
-	Format string // "" or one of Formats
-	// Enum is the values allowed: a text as it is, and any other value in JSON.
-	Enum       []EnumValue
-	Items      *Schema    // of an array or a map
-	Properties []Property // in the document's order
-
-	// Keywords are the limits of the value, such as maxLength, as JSON Schema 2020-12 has
-	// them. OpenAPI 3.0's own forms are converted.
-	Keywords map[string]any
-
-	// Default is the value, in JSON, that a value has if it is not there, or "".
-	Default string
-
-	At Place
+	JSON Object
+	At   Place
 }
 
-// EnumValue is one of the values allowed.
-type EnumValue struct {
-	Value       string
-	Description string
+// Default is a default that some schema has.
+type Default struct {
+	Schema // that it has to fit
+	Value  any
 }
 
-// Property is a field of an object.
-type Property struct {
-	Name     string
-	Required bool
-	Schema   *Schema
+// Base is the schema that s stands for, with its references followed, and whether the value
+// can be null. It is nil if that schema has a mistake.
+func Base(schemas map[string]*Schema, s Object) (of Object, nullable bool) {
+	for range len(schemas) + 1 {
+		if either, ok := s["anyOf"].([]any); ok {
+			s, nullable = either[0].(Object), true
+		}
+		ref, ok := s["$ref"].(string)
+		if !ok {
+			_, null := s["type"].([]any)
+			return s, nullable || null
+		}
+		target := schemas[strings.TrimPrefix(ref, DefPrefix)]
+		if target == nil {
+			return nil, nullable
+		}
+		s = target.JSON
+	}
+	return nil, nullable
 }
 
-// Formats are the formats that rdk checks, by the type that each is of. One that it does
+// TypeOf is the type of a schema that Base has returned, without null, or "" for any.
+func TypeOf(s Object) string {
+	if both, ok := s["type"].([]any); ok {
+		return both[0].(string)
+	}
+	t, _ := s["type"].(string)
+	return t
+}
+
+// Nullable is s, or null.
+func Nullable(s Object) Object {
+	out := maps.Clone(s)
+	switch {
+	case s["$ref"] != nil:
+		delete(out, "$ref")
+		out["anyOf"] = []any{Object{"$ref": s["$ref"]}, Object{"type": "null"}}
+	case s["type"] != nil:
+		out["type"] = []any{TypeOf(s), "null"}
+		if values, ok := s["enum"].([]any); ok && !slices.Contains(values, nil) {
+			out["enum"] = append(slices.Clone(values), nil)
+		}
+	}
+	return out
+}
+
+// The types of values in JSON.
+const (
+	typeString  = "string"
+	typeInteger = "integer"
+	typeNumber  = "number"
+	typeBoolean = "boolean"
+	typeArray   = "array"
+	typeObject  = "object"
+)
+
+// Formats are the formats that rdk checks, by the type that each is for. One that it does
 // not know is refused, and not taken for a note as JSON Schema does.
-var Formats = map[string]Type{
-	"date-time": TypeString, "date": TypeString, "uuid": TypeString, "email": TypeString, "uri": TypeString,
-	"ipv4": TypeString, "ipv6": TypeString, "byte": TypeString, "password": TypeString,
-	"int32": TypeInteger, "int64": TypeInteger, "float": TypeNumber, "double": TypeNumber,
+var Formats = map[string]string{
+	"date-time": typeString, "date": typeString, "uuid": typeString, "email": typeString, "uri": typeString,
+	"ipv4": typeString, "ipv6": typeString, "byte": typeString, "password": typeString,
+	"int32": typeInteger, "int64": typeInteger, "float": typeNumber, "double": typeNumber,
 }
 
 // maxSchemas is how many schemas rdk reads for one document. Schemas that refer to each
@@ -112,21 +141,21 @@ var instead = map[string]string{
 
 // known are the keywords that rdk follows, and the types that each is for. The ones with
 // none are for every type.
-var known = map[string][]Type{
+var known = map[string][]string{
 	"type": nil, "nullable": nil, "enum": nil, "const": nil, "default": nil, "format": nil,
 	"allOf": nil, "oneOf": nil, "anyOf": nil, "$defs": nil,
-	"minLength": {TypeString}, "maxLength": {TypeString}, "pattern": {TypeString},
-	"minimum": {TypeInteger, TypeNumber}, "maximum": {TypeInteger, TypeNumber},
-	"exclusiveMinimum": {TypeInteger, TypeNumber}, "exclusiveMaximum": {TypeInteger, TypeNumber},
-	"multipleOf": {TypeInteger, TypeNumber},
-	"items":      {TypeArray}, "minItems": {TypeArray}, "maxItems": {TypeArray}, "uniqueItems": {TypeArray},
-	"properties": {TypeObject}, "required": {TypeObject}, "additionalProperties": {TypeObject},
-	"minProperties": {TypeObject}, "maxProperties": {TypeObject},
+	"minLength": {typeString}, "maxLength": {typeString}, "pattern": {typeString},
+	"minimum": {typeInteger, typeNumber}, "maximum": {typeInteger, typeNumber},
+	"exclusiveMinimum": {typeInteger, typeNumber}, "exclusiveMaximum": {typeInteger, typeNumber},
+	"multipleOf": {typeInteger, typeNumber},
+	"items":      {typeArray}, "minItems": {typeArray}, "maxItems": {typeArray}, "uniqueItems": {typeArray},
+	"properties": {typeObject}, "required": {typeObject}, "additionalProperties": {typeObject},
+	"minProperties": {typeObject}, "maxProperties": {typeObject},
 }
 
 // schema reads the schema at n. It returns nil if something is wrong with it, which it
 // has reported.
-func (r *reader) schema(n *node) *Schema {
+func (r *reader) schema(n *node) Object {
 	if r.budget--; r.budget < 0 {
 		if !r.spent {
 			r.report(n, RuleUnsupported, fmt.Sprintf("the calls use more than %d schemas, with those that each $ref stands for", maxSchemas), "split the API into several documents")
@@ -136,7 +165,7 @@ func (r *reader) schema(n *node) *Schema {
 	}
 	if n.is(boolNode) {
 		if n.truth {
-			return &Schema{Type: TypeAny, At: place(n)}
+			return Object{}
 		}
 		r.reportOnce(n, RuleUnsupported, "nothing fits the schema false", "remove the part that has it")
 		return nil
@@ -149,7 +178,7 @@ func (r *reader) schema(n *node) *Schema {
 		return r.schemaRef(n, ref)
 	}
 
-	refuse := func(at *node, summary, hint string) *Schema {
+	refuse := func(at *node, summary, hint string) Object {
 		r.reportOnce(at, RuleUnsupported, summary, hint)
 		return nil
 	}
@@ -176,10 +205,20 @@ func (r *reader) schema(n *node) *Schema {
 		return nil
 	}
 
-	s := &Schema{Title: n.textOf("title"), Description: n.textOf("description"), At: place(n)}
-	if d := n.get("default"); d != nil {
-		s.Default = d.json()
+	s := Object{}
+	if d := n.textOf("title") + "\n\n" + n.textOf("description"); strings.TrimSpace(d) != "" {
+		s["description"] = strings.TrimSpace(d)
 	}
+	out := r.shape(n, s)
+	if d := n.get("default"); d != nil && out != nil {
+		out["default"] = d.value()
+		r.defaults = append(r.defaults, Default{Schema{out, place(n)}, d.value()})
+	}
+	return out
+}
+
+// shape adds to s what n says of the value.
+func (r *reader) shape(n *node, s Object) Object {
 	for _, key := range []string{"allOf", "oneOf", "anyOf"} {
 		if n.get(key) != nil {
 			return r.composed(n, key, s)
@@ -189,7 +228,7 @@ func (r *reader) schema(n *node) *Schema {
 }
 
 // schemaRef reads a schema that is a $ref.
-func (r *reader) schemaRef(n, ref *node) *Schema {
+func (r *reader) schemaRef(n, ref *node) Object {
 	target, found := r.target(ref)
 	if !found {
 		return nil // walk has reported it
@@ -201,9 +240,15 @@ func (r *reader) schemaRef(n, ref *node) *Schema {
 				r.reportOnce(target, RuleStructure, fmt.Sprintf("the name %q is not allowed here", name), "use letters, digits, dots, dashes and underscores")
 			}
 			r.schemas[name] = nil // so that a schema that contains itself ends here
-			r.schemas[name] = r.schema(target)
+			if s := r.schema(target); s != nil {
+				r.schemas[name] = &Schema{s, place(target)}
+			}
 		}
-		return &Schema{Ref: name, Description: n.textOf("description"), At: place(n)}
+		out := Object{"$ref": DefPrefix + name}
+		if d := n.textOf("description"); d != "" {
+			out["description"] = d
+		}
+		return out
 	}
 	if slices.Contains(r.inside, target) {
 		r.reportOnce(target, RuleUnsupported, "the schema contains itself, and has no name", "move it to components.schemas")
@@ -218,54 +263,27 @@ var componentName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // checkRefCycles finds schemas that are only another name of each other.
 func (r *reader) checkRefCycles() {
-	schemas := r.root.get("components").get("schemas")
-	for name, s := range r.schemas {
-		for range len(r.schemas) + 1 {
-			if s == nil || s.Ref == "" {
-				break
-			}
-			if s.Ref == name {
-				r.report(schemas.get(name), RuleReference, "this $ref leads back to itself", "write the schema out")
-				break
-			}
-			s = r.schemas[s.Ref]
+	if len(r.found) > 0 {
+		return // a schema with a mistake looks the same
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.schemas)) {
+		if s, _ := Base(r.schemas, Object{"$ref": DefPrefix + name}); s == nil {
+			r.report(r.root.get("components").get("schemas").get(name), RuleReference, "this $ref leads back to itself", "write the schema out")
 		}
 	}
-}
-
-// base is the schema that s stands for, with its Ref followed. It is nil if that has a
-// mistake, which has been reported.
-func (r *reader) base(s *Schema) *Schema {
-	for range len(r.schemas) + 1 {
-		if s == nil || s.Ref == "" {
-			return s
-		}
-		s = r.schemas[s.Ref]
-	}
-	return nil
-}
-
-func (r *reader) nullable(s *Schema) bool {
-	for range len(r.schemas) + 1 {
-		if s == nil || s.Nullable || s.Ref == "" {
-			break
-		}
-		s = r.schemas[s.Ref]
-	}
-	return s != nil && s.Nullable
 }
 
 // isPlain reports whether s is a text, a number or a boolean. A schema with a mistake is
 // too, so that nothing more is said of it.
-func (r *reader) isPlain(s *Schema) bool {
-	return s == nil || slices.Contains([]Type{TypeString, TypeInteger, TypeNumber, TypeBoolean}, s.Type)
+func isPlain(s Object) bool {
+	return s == nil || slices.Contains([]string{typeString, typeInteger, typeNumber, typeBoolean}, TypeOf(s))
 }
 
 // composed reads a schema with allOf, oneOf or anyOf. Of all that these can say, three
 // things have a type in Go: an object made of several, a choice of fixed values, and a
 // schema or null.
-func (r *reader) composed(n *node, key string, s *Schema) *Schema {
-	refuse := func(at *node, summary, hint string) *Schema {
+func (r *reader) composed(n *node, key string, s Object) Object {
+	refuse := func(at *node, summary, hint string) Object {
 		r.reportOnce(at, RuleUnsupported, summary, hint)
 		return nil
 	}
@@ -287,17 +305,20 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 	}
 
 	if merges {
-		s.Type, s.Nullable = TypeObject, nullable
 		merged := &merge{r: r, required: map[string]*node{}}
 		if !merged.add(n) || !merged.finish(s) {
 			return nil
+		}
+		s["type"] = typeObject
+		if nullable {
+			return Nullable(s)
 		}
 		return s
 	}
 	if key == "allOf" {
 		inner := r.schema(list.items[0])
 		t := n.get("type")
-		if b := r.base(inner); t != nil && b != nil && !(t.is(stringNode) && (t.text == string(b.Type) || t.text == "object" && b.Type == TypeMap)) {
+		if b, _ := Base(r.schemas, inner); t != nil && b != nil && (!t.is(stringNode) || t.text != TypeOf(b)) {
 			return refuse(t, "the part of the allOf is of another type than this", "remove type here")
 		}
 		return wrap(inner, s, nullable)
@@ -312,18 +333,18 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 		}
 		branches = append(branches, b)
 	}
-	if values, ok := r.choice(branches); ok && len(branches) > 0 {
-		first := branches[0].get("const")
-		s.Enum, s.Nullable, s.Type = values, nullable, typeOf(first)
-		for _, b := range branches {
-			if typeOf(b.get("const")) != s.Type {
-				return refuse(b, "the values are of more than one type", "make them all texts, or all integers")
-			}
-		}
-		if t := n.textOf("type"); t != "" && t != string(s.Type) {
+	if values, ok := choice(branches); ok && len(branches) > 0 {
+		s["type"], s["enum"] = typeOf(values.items[0]), values.value()
+		if t := n.textOf("type"); t != "" && t != s["type"] {
 			return refuse(n.get("type"), "the values are of another type than this", "correct the type")
 		}
-		return r.checkEnum(list, s)
+		if !r.checkEnum(values, s) {
+			return nil
+		}
+		if nullable {
+			return Nullable(s)
+		}
+		return s
 	}
 	if len(branches) == 1 && n.get("type") == nil {
 		return wrap(r.schema(branches[0]), s, nullable)
@@ -332,17 +353,14 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 }
 
 // wrap is inner with what the schema around it says.
-func wrap(inner, outer *Schema, nullable bool) *Schema {
+func wrap(inner, outer Object, nullable bool) Object {
 	if inner == nil {
 		return nil
 	}
-	inner.Nullable = inner.Nullable || nullable
-	if outer.Description != "" {
-		inner.Description = outer.Description
+	if nullable {
+		inner = Nullable(inner)
 	}
-	if outer.Default != "" {
-		inner.Default = outer.Default
-	}
+	maps.Copy(inner, outer)
 	return inner
 }
 
@@ -357,9 +375,9 @@ func isNull(n *node) bool {
 		e.is(listNode) && len(e.items) == 1 && e.items[0].is(nullNode)
 }
 
-// choice is the values of branches that each have only a const and texts.
-func (r *reader) choice(branches []*node) ([]EnumValue, bool) {
-	var out []EnumValue
+// choice is the values of branches that each have only a const and texts, as a list.
+func choice(branches []*node) (*node, bool) {
+	out := &node{kind: listNode}
 	for _, b := range branches {
 		c := b.get("const")
 		if c == nil || c.kind != stringNode && c.kind != numberNode {
@@ -367,40 +385,36 @@ func (r *reader) choice(branches []*node) ([]EnumValue, bool) {
 		}
 		for _, item := range b.items {
 			if item.key != "const" && !notes[item.key] && !strings.HasPrefix(item.key, "x-") &&
-				(item.key != "type" || item.text != string(typeOf(c))) {
+				(item.key != "type" || item.text != typeOf(c)) {
 				return nil, false
 			}
 		}
-		description := b.textOf("description")
-		if description == "" {
-			description = b.textOf("title")
-		}
-		out = append(out, EnumValue{c.text, description})
+		out.items = append(out.items, c)
 	}
 	return out, true
 }
 
 // typeOf is the type of a fixed value.
-func typeOf(n *node) Type {
+func typeOf(n *node) string {
 	switch {
 	case n.is(stringNode):
-		return TypeString
+		return typeString
 	case n.is(boolNode):
-		return TypeBoolean
+		return typeBoolean
 	case n.is(numberNode):
 		if _, ok := integer(n); ok {
-			return TypeInteger
+			return typeInteger
 		}
-		return TypeNumber
+		return typeNumber
 	}
-	return TypeAny
+	return ""
 }
 
 // merge puts the objects of an allOf together into one.
 type merge struct {
 	r          *reader
-	properties []Property
-	names      map[string]bool
+	properties Object
+	names      map[string]string // the fields' names, by what they are in Go
 	required   map[string]*node
 	order      []string // of required
 	parts      []*node
@@ -441,12 +455,7 @@ func (m *merge) add(n *node) bool {
 		case item.key == "properties":
 			ok = m.addProperties(item) && ok
 		case item.key == "required" && item.is(listNode):
-			for _, name := range item.items {
-				if _, there := m.required[name.text]; !there {
-					m.order = append(m.order, name.text)
-				}
-				m.required[name.text] = name
-			}
+			m.addRequired(item)
 		case item.key == "additionalProperties" && item.is(boolNode) && item.truth:
 		case item.key == "additionalProperties":
 			// Each part of an allOf is checked by itself, so this refuses the other parts' fields.
@@ -470,57 +479,72 @@ func (m *merge) addProperties(list *node) bool {
 	}
 	ok := true
 	for _, item := range list.items {
-		if m.names[item.key] {
-			m.r.reportOnce(item, RuleUnsupported, fmt.Sprintf("two parts of the allOf have the field %q", item.key), "keep it in one of them")
-			ok = false
+		field := GoName(item.key)
+		other, taken := m.names[field]
+		var summary, hint string
+		switch {
+		case taken && other == item.key:
+			summary, hint = fmt.Sprintf("two parts of the allOf have the field %q", item.key), "keep it in one of them"
+		case field == "":
+			summary, hint = fmt.Sprintf("no name in Go can be made of %q", item.key), "use the letters a to z, and digits"
+		case !jsonName.MatchString(item.key):
+			summary, hint = fmt.Sprintf("Go cannot read a field with the name %q", item.key), "leave out quotes, commas and backslashes"
+		case taken:
+			summary, hint = fmt.Sprintf("the name becomes %s in Go, and that of the field %q beside it does too", field, other), "change one by more than its punctuation"
+		}
+		s := m.r.schema(item)
+		if ok = ok && s != nil && summary == ""; summary != "" {
+			m.r.reportOnce(item, RuleName, summary, hint)
 			continue
 		}
 		if m.names == nil {
-			m.names = map[string]bool{}
+			m.names, m.properties = map[string]string{}, Object{}
 		}
-		m.names[item.key] = true
-		s := m.r.schema(item)
-		ok = ok && s != nil
-		m.properties = append(m.properties, Property{Name: item.key, Schema: s})
+		m.names[field], m.properties[item.key] = item.key, s
 	}
 	return ok
 }
 
-func (m *merge) finish(s *Schema) bool {
-	s.Properties = m.properties
-	return m.r.setRequired(s, m.order, m.required)
-}
+// jsonName is what encoding/json takes as the name in a tag.
+var jsonName = regexp.MustCompile(`^[A-Za-z0-9!#$%&()*+./:;<=>?@^_{|}~ \[\]-]+$`)
 
-func (r *reader) setRequired(s *Schema, order []string, at map[string]*node) bool {
+// finish puts the fields into s.
+func (m *merge) finish(s Object) bool {
 	ok := true
-	for _, name := range order {
-		i := slices.IndexFunc(s.Properties, func(p Property) bool { return p.Name == name })
-		if i < 0 {
-			r.reportOnce(at[name], RuleUnsupported, fmt.Sprintf("the field %q is required, and properties does not have it", name), "add it to properties, or correct the name")
+	var required []any
+	for _, name := range m.order {
+		if _, there := m.properties[name]; !there {
+			m.r.reportOnce(m.required[name], RuleUnsupported, fmt.Sprintf("the field %q is required, and properties does not have it", name), "add it to properties, or correct the name")
 			ok = false
 			continue
 		}
-		s.Properties[i].Required = true
+		required = append(required, name)
+	}
+	if m.properties != nil {
+		s["properties"] = m.properties
+	}
+	if required != nil {
+		s["required"] = required
 	}
 	return ok
 }
 
 // simple reads a schema with no allOf, oneOf or anyOf.
-func (r *reader) simple(n *node, s *Schema) *Schema {
-	refuse := func(at *node, summary, hint string) *Schema {
+func (r *reader) simple(n *node, s Object) Object {
+	refuse := func(at *node, summary, hint string) Object {
 		r.reportOnce(at, RuleUnsupported, summary, hint)
 		return nil
 	}
-	s.Nullable = !r.v31 && r.flag(n, "nullable", false)
+	kind, nullable := "", !r.v31 && r.flag(n, "nullable", false)
 	typed := n.get("type")
 	switch {
 	case typed.is(stringNode):
-		s.Type = Type(typed.text)
+		kind = typed.text
 	case typed.is(listNode) && r.v31:
 		var types []string
 		for _, t := range typed.items {
 			if t.text == "null" {
-				s.Nullable = true
+				nullable = true
 				continue
 			}
 			types = append(types, t.text)
@@ -528,7 +552,7 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 		if len(types) != 1 {
 			return refuse(typed, "rdk makes no type for a value of several types", "keep one, and 'null' if you need it")
 		}
-		s.Type = Type(types[0])
+		kind = types[0]
 	case typed != nil:
 		r.reportShape(typed, "type has to be text")
 		return nil
@@ -538,10 +562,10 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 			values = n.get("enum").items
 		}
 		for _, v := range values {
-			if !v.is(nullNode) && s.Type == "" {
-				s.Type = typeOf(v)
+			if !v.is(nullNode) && kind == "" {
+				kind = typeOf(v)
 			}
-			s.Nullable = s.Nullable || v.is(nullNode)
+			nullable = nullable || v.is(nullNode)
 		}
 	default:
 		for _, item := range n.items {
@@ -549,11 +573,10 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 				return refuse(n, fmt.Sprintf("the schema has %q and no type, so it lets every other type through", item.key), "add type")
 			}
 		}
-		s.Type = TypeAny
 		return s
 	}
-	if !slices.Contains([]Type{TypeString, TypeInteger, TypeNumber, TypeBoolean, TypeArray, TypeObject}, s.Type) {
-		if s.Type == "null" {
+	if !slices.Contains([]string{typeString, typeInteger, typeNumber, typeBoolean, typeArray, typeObject}, kind) {
+		if kind == "null" {
 			return refuse(n, "rdk makes no type for a value that can only be null", "remove it")
 		}
 		r.reportShape(n, "type has to be string, integer, number, boolean, array or object")
@@ -562,8 +585,8 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 
 	ok := true
 	for _, item := range n.items {
-		if types := known[item.key]; types != nil && !slices.Contains(types, s.Type) {
-			refuse(item, fmt.Sprintf("%s says nothing about a value of type %s", item.key, s.Type), "remove it, or correct the type")
+		if types := known[item.key]; types != nil && !slices.Contains(types, kind) {
+			refuse(item, fmt.Sprintf("%s says nothing about a value of type %s", item.key, kind), "remove it, or correct the type")
 			ok = false
 		}
 	}
@@ -572,9 +595,9 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 			r.reportShape(f, "format has to be text")
 			return nil
 		}
-		s.Format = f.text
-		if of, there := Formats[f.text]; !there || of != s.Type {
-			refuse(f, fmt.Sprintf("rdk does not check the format %q of a value of type %s", f.text, s.Type), "use pattern, or say it in the description; rdk knows "+formatsOf(s.Type))
+		s["format"] = f.text
+		if of, there := Formats[f.text]; !there || of != kind {
+			refuse(f, fmt.Sprintf("rdk does not check the format %q of a value of type %s", f.text, kind), "use pattern, or say it in the description; rdk knows "+formatsOf(kind))
 			ok = false
 		}
 	}
@@ -582,25 +605,46 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 		return nil
 	}
 
-	switch s.Type {
-	case TypeArray:
-		s.Items = &Schema{Type: TypeAny, At: s.At}
+	s["type"] = kind
+	switch kind {
+	case typeArray:
+		s["items"] = Object{}
 		if items := n.get("items"); items != nil {
-			if s.Items = r.schema(items); s.Items == nil {
+			inner := r.schema(items)
+			if inner == nil {
 				return nil
 			}
+			s["items"] = inner
 		}
 		// To compare lists and objects with each other takes a time that grows with the square
 		// of their number, and a caller chooses that.
-		if s.Keywords["uniqueItems"] != nil && !r.isPlain(r.base(s.Items)) {
-			return refuse(n.get("uniqueItems"), "rdk compares only texts, numbers and booleans with each other", "remove uniqueItems, and check it in the function")
+		if s["uniqueItems"] != nil {
+			r.later = append(r.later, func() {
+				if of, _ := Base(r.schemas, s["items"].(Object)); !isPlain(of) {
+					refuse(n.get("uniqueItems"), "rdk compares only texts, numbers and booleans with each other", "remove uniqueItems, and check it in the function")
+				}
+			})
 		}
-	case TypeObject:
+	case typeObject:
 		if !r.object(n, s) {
 			return nil
 		}
 	}
+	if !r.enum(n, s, nullable) {
+		return nil
+	}
+	if nullable {
+		return Nullable(s)
+	}
+	return s
+}
 
+// enum reads the fixed values of a schema that has a type.
+func (r *reader) enum(n *node, s Object, nullable bool) bool {
+	refuse := func(at *node, summary, hint string) bool {
+		r.reportOnce(at, RuleUnsupported, summary, hint)
+		return false
+	}
 	list := n.get("enum")
 	if c := n.get("const"); c != nil {
 		if list != nil {
@@ -609,67 +653,76 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 		list = &node{kind: listNode, parent: c.parent, key: c.key, line: c.line, items: []*node{c}}
 	}
 	if list == nil {
-		return s
+		return true
 	}
 	if !list.is(listNode) {
 		r.reportShape(list, "enum has to be a list")
-		return nil
+		return false
 	}
-	hasNull := false
+	values := &node{kind: listNode}
 	for _, v := range list.items {
-		switch {
-		case v.is(nullNode):
-			hasNull = true
+		if v.is(nullNode) {
 			continue
-		case typeOf(v) != s.Type:
-			return refuse(v, fmt.Sprintf("the value is not of type %s", s.Type), "correct the value or the type")
-		case v.is(boolNode):
-			s.Enum = append(s.Enum, EnumValue{Value: strconv.FormatBool(v.truth)})
-		default:
-			s.Enum = append(s.Enum, EnumValue{Value: v.text})
 		}
+		if typeOf(v) != s["type"] {
+			return refuse(v, fmt.Sprintf("the value is not of type %s", s["type"]), "correct the value or the type")
+		}
+		values.items = append(values.items, v)
 	}
-	if s.Nullable && !hasNull {
+	if nullable && len(values.items) == len(list.items) {
 		return refuse(list, "the value can be null by its type, and not by its enum, so null would be refused", "add null to enum, or remove it from the type")
 	}
-	return r.checkEnum(list, s)
+	s["enum"] = values.value()
+	values.parent, values.key, values.line = list.parent, list.key, list.line
+	return r.checkEnum(values, s)
 }
 
-func (r *reader) checkEnum(at *node, s *Schema) *Schema {
-	refuse := func(summary, hint string) *Schema {
+func (r *reader) checkEnum(list *node, s Object) bool {
+	refuse := func(at *node, summary, hint string) bool {
+		if at.parent == nil {
+			at = at.items[0] // a list that choice has made
+		}
 		r.reportOnce(at, RuleUnsupported, summary, hint)
-		return nil
+		return false
 	}
-	if s.Type != TypeString && s.Type != TypeInteger && s.Type != TypeBoolean {
-		return refuse("rdk takes fixed values only of texts, integers and booleans", "use one of those types")
+	kind := s["type"]
+	if len(list.items) == 0 {
+		return refuse(list, "no value is allowed but null", "add a value")
 	}
-	if s.Type == TypeInteger && len(s.Enum) > maxIntegers {
-		return refuse(fmt.Sprintf("more than %d integers are allowed, and to compare a long list with each of them takes too long", maxIntegers), "use minimum and maximum, or texts")
+	if kind != typeString && kind != typeInteger && kind != typeBoolean {
+		return refuse(list, "rdk takes fixed values only of texts, integers and booleans", "use one of those types")
 	}
-	if len(s.Enum) == 0 {
-		return refuse("no value is allowed but null", "add a value")
+	if kind == typeInteger && len(list.items) > maxIntegers {
+		return refuse(list, fmt.Sprintf("more than %d integers are allowed, and to compare a long list with each of them takes too long", maxIntegers), "use minimum and maximum, or texts")
 	}
-	if s.Format != "" && s.Format != "password" && s.Format != "int32" && s.Format != "int64" {
-		return refuse("the schema has both a format and fixed values", "remove the format")
+	if f := s["format"]; f != nil && f != "password" && f != "int32" && f != "int64" {
+		return refuse(list, "the schema has both a format and fixed values", "remove the format")
 	}
 	seen := map[string]bool{}
-	for i, v := range s.Enum {
-		if s.Type == TypeInteger {
-			n, ok := integer(&node{kind: numberNode, text: v.Value})
-			if !ok {
-				return refuse(fmt.Sprintf("%s is not an integer that rdk can hold", v.Value), "correct the value")
-			}
-			s.Enum[i].Value = strconv.FormatInt(n, 10)
+	for _, v := range list.items {
+		value := v.json()
+		switch i, whole := integer(v); {
+		case typeOf(v) != kind:
+			return refuse(v, "the values are of more than one type", "make them all texts, or all integers")
+		case whole && (i > maxExact || i < -maxExact):
+			return refuse(v, "a fixed value of more than 53 bits is rounded on its way to Go", "use texts")
+		case whole:
+			value = strconv.FormatInt(i, 10)
+		case kind == typeString && strings.ContainsFunc(v.text, func(c rune) bool { return c == '"' || c == '`' || unicode.IsControl(c) }):
+			return refuse(v, "rdk makes no constant in Go of a text with quotes or control characters", "use pattern")
 		}
-		if seen[s.Enum[i].Value] {
-			return refuse(fmt.Sprintf("the value %q is there twice", v.Value), "remove one of them")
+		if seen[value] {
+			return refuse(v, fmt.Sprintf("the value %s is there twice", value), "remove one of them")
 		}
-		seen[s.Enum[i].Value] = true
+		seen[value] = true
 	}
-	return s
+	return true
 }
 
-func formatsOf(t Type) string {
+// maxExact is the largest integer that a float64 holds, like each one below it.
+const maxExact = 1 << 53
+
+func formatsOf(t string) string {
 	var out []string
 	for f, of := range Formats {
 		if of == t {
@@ -683,7 +736,7 @@ func formatsOf(t Type) string {
 	return strings.Join(out, ", ")
 }
 
-func (r *reader) object(n *node, s *Schema) bool {
+func (r *reader) object(n *node, s Object) bool {
 	properties, more := n.get("properties"), n.get("additionalProperties")
 	if properties != nil && !properties.is(mapNode) {
 		r.reportShape(properties, "properties has to be a mapping")
@@ -691,45 +744,45 @@ func (r *reader) object(n *node, s *Schema) bool {
 	}
 	closed := more.is(boolNode) && !more.truth
 	if closed {
-		s.limit("additionalProperties", false)
+		s["additionalProperties"] = false
 	}
 	if len(properties.keys()) == 0 && !closed {
-		s.Type, s.Items = TypeMap, &Schema{Type: TypeAny, At: s.At}
+		s["additionalProperties"] = Object{}
 		if more.is(mapNode) {
-			if s.Items = r.schema(more); s.Items == nil {
+			inner := r.schema(more)
+			if inner == nil {
 				return false
 			}
+			s["additionalProperties"] = inner
 		}
 	} else if more.is(mapNode) && len(more.items) > 0 {
 		r.reportOnce(more, RuleUnsupported, "rdk makes no type for an object that has both fields of its own and others with a schema", "put the others in a field, such as extra, that has only additionalProperties")
 		return false
 	}
-	m := &merge{r: r}
-	ok := true
-	if properties != nil {
-		ok = m.addProperties(properties)
+	m := &merge{r: r, required: map[string]*node{}}
+	ok := properties == nil || m.addProperties(properties)
+	if required := n.get("required"); required != nil {
+		if !required.is(listNode) {
+			r.reportShape(required, "required has to be a list of names")
+			return false
+		}
+		m.addRequired(required)
 	}
-	s.Properties = m.properties
-	required := n.get("required")
-	if required == nil {
-		return ok
+	return m.finish(s) && ok
+}
+
+func (m *merge) addRequired(list *node) {
+	for _, name := range list.items {
+		if _, there := m.required[name.text]; !there {
+			m.order = append(m.order, name.text)
+			m.required[name.text] = name
+		}
 	}
-	if !required.is(listNode) {
-		r.reportShape(required, "required has to be a list of names")
-		return false
-	}
-	var order []string
-	at := map[string]*node{}
-	for _, name := range required.items {
-		order = append(order, name.text)
-		at[name.text] = name
-	}
-	return r.setRequired(s, order, at) && ok
 }
 
 // keywords reads the limits of a value. What they mean is for the check to know, and that
 // they are of the right form is in the specification's own schema.
-func (r *reader) keywords(n *node, s *Schema) bool {
+func (r *reader) keywords(n *node, s Object) bool {
 	before := len(r.found)
 	for _, item := range n.items {
 		switch item.key {
@@ -737,15 +790,15 @@ func (r *reader) keywords(n *node, s *Schema) bool {
 			if i, ok := integer(item); !ok || i < 0 || i > math.MaxInt32 {
 				r.reportShape(item, item.key+" has to be a whole number from 0 to 2147483647")
 			}
-			s.limit(item.key, item.value())
+			s[item.key] = item.value()
 		case "pattern":
 			if _, err := regexp.Compile(item.text); err != nil || !item.is(stringNode) {
 				r.reportOnce(item, RuleUnsupported, "rdk cannot check this pattern: Go's regular expressions have no lookahead, no references back, and no more than 1000 repeats", "write it without those")
 			}
-			s.limit(item.key, item.text)
+			s[item.key] = item.text
 		case "uniqueItems":
 			if r.flag(n, item.key, false) {
-				s.limit(item.key, true)
+				s[item.key] = true
 			}
 		case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf":
 			if !r.v31 && item.is(boolNode) && strings.HasPrefix(item.key, "exclusive") {
@@ -755,17 +808,10 @@ func (r *reader) keywords(n *node, s *Schema) bool {
 			if exclusive := map[string]string{"minimum": "exclusiveMinimum", "maximum": "exclusiveMaximum"}[key]; !r.v31 && exclusive != "" && r.flag(n, exclusive, false) {
 				key = exclusive
 			}
-			s.limit(key, item.value())
+			s[key] = item.value()
 		}
 	}
 	return len(r.found) == before
-}
-
-func (s *Schema) limit(key string, value any) {
-	if s.Keywords == nil {
-		s.Keywords = map[string]any{}
-	}
-	s.Keywords[key] = value
 }
 
 // integer is the value of a number that is whole and that an int64 can hold.

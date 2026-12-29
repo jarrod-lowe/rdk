@@ -151,20 +151,24 @@ components:
 	if diff := cmp.Diff([]string{"dropper", "labels", "mail"}, d.Functions()); diff != "" {
 		t.Error(diff)
 	}
-	if d.Calls[2].Parameters[1].Schema.Keywords["maximum"] != json.Number("5") {
+	if d.Calls[2].Parameters[1].Schema["maximum"] != json.Number("5") {
 		t.Error("the operation's parameter does not replace the path's")
 	}
 	if len(d.Schemas) != 2 || d.Schemas["Unused"] != nil {
 		t.Errorf("schemas = %v, want the two that are used", d.Schemas)
 	}
-	change := d.Schemas["Change"]
-	if change.Type != TypeObject || !change.Properties[0].Required || change.Properties[0].Schema.Items.Ref != "Label" ||
-		!change.Properties[1].Schema.Nullable || change.Properties[1].Schema.Description != "A note" {
-		t.Errorf("Change = %+v", change)
+	change := Object{
+		"type": "object", "required": []any{"add"}, "properties": Object{
+			"add":  Object{"type": "array", "items": Object{"$ref": DefPrefix + "Label"}},
+			"note": Object{"type": []any{"string", "null"}, "description": "A note"},
+		},
+	}
+	if diff := cmp.Diff(change, d.Schemas["Change"].JSON); diff != "" {
+		t.Error(diff)
 	}
 	modify := d.Calls[3]
-	if modify.Body == nil || !modify.Body.Required || modify.Body.Schema.Ref != "Change" || modify.Description != "Change threads" ||
-		modify.Replies[0].Headers[0].Name != "X-Count" || modify.Replies[0].Body.Schema.Items.Ref != "Label" {
+	if modify.Body == nil || !modify.Body.Required || modify.Body.Schema["$ref"] != DefPrefix+"Change" || modify.Description != "Change threads" ||
+		modify.Replies[0].Headers[0].Name != "X-Count" || modify.Replies[0].Body.Schema["type"] != "array" {
 		t.Errorf("modify = %+v", modify)
 	}
 }
@@ -392,7 +396,7 @@ func TestProblems(t *testing.T) {
 		"enum of others":       {schema("3.1.0", "{type: string, enum: [a, 1]}"), RuleUnsupported, 10, "not of type string"},
 		"enum twice":           {schema("3.1.0", "{type: integer, enum: [1, 1.0]}"), RuleUnsupported, 10, "there twice"},
 		"allOf with a type":    {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: string}]}"), RuleUnsupported, 10, "in an allOf"},
-		"a field twice":        {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, properties: {o: {type: integer}}}]}"), RuleUnsupported, 0, "two parts"},
+		"a field twice":        {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, properties: {o: {type: integer}}}]}"), RuleName, 0, "two parts"},
 		"closed in allOf":      {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, additionalProperties: false}]}"), RuleUnsupported, 10, "refuses the fields"},
 		"allOf of itself":      {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/S'}, {type: object}]}"), RuleUnsupported, 10, "part of itself"},
 		"objects compared":     {schema("3.1.0", "{type: array, uniqueItems: true, items: {type: object}}"), RuleUnsupported, 10, "compares only"},
@@ -401,6 +405,9 @@ func TestProblems(t *testing.T) {
 		"true for a limit":     {schema("3.0.3", "{type: number, minimum: true}"), RuleStructure, 10, "minimum"},
 		"a multiple of 0":      {schema("3.1.0", "{type: number, multipleOf: 0.0}"), RuleStructure, 10, "multipleOf"},
 		"a negative one":       {schema("3.1.0", "{type: number, multipleOf: -1}"), RuleStructure, 10, "multipleOf"},
+		"a large value":        {schema("3.1.0", "{type: integer, enum: [9007199254740993]}"), RuleUnsupported, 10, "53 bits"},
+		"quotes in a value":    {schema("3.1.0", "{type: string, enum: ['a\"']}"), RuleUnsupported, 10, "quotes"},
+		"a type in Go":         {schema("3.1.0", "{type: string, x-go-type: os.File}"), RuleExtension, 10, "x-go-type"},
 		"a wrong value":        {schema("3.1.0", "{type: string, maxLength: -1}"), RuleStructure, 10, "maxLength"},
 		"false":                {schema("3.1.0", "{type: object, properties: {a: false}}"), RuleUnsupported, 10, "schema false"},
 	} {
@@ -455,34 +462,33 @@ paths:
 }
 
 func TestSchemas(t *testing.T) {
-	type limits = map[string]any
 	for name, c := range map[string]struct {
 		version, schema string
-		want            Schema
+		want            Object
 	}{
-		"anything":            {"3.1.0", "{}", Schema{Type: TypeAny}},
-		"true":                {"3.1.0", "true", Schema{Type: TypeAny}},
-		"a map":               {"3.0.3", "{type: object, additionalProperties: {type: integer}}", Schema{Type: TypeMap, Items: &Schema{Type: TypeInteger}}},
-		"a free object":       {"3.0.3", "{type: object}", Schema{Type: TypeMap, Items: &Schema{Type: TypeAny}}},
-		"an empty object":     {"3.0.3", "{type: object, additionalProperties: false}", Schema{Type: TypeObject, Keywords: limits{"additionalProperties": false}}},
-		"nullable":            {"3.0.3", "{type: string, nullable: true}", Schema{Type: TypeString, Nullable: true}},
-		"nullable by type":    {"3.1.0", "{type: [string, 'null']}", Schema{Type: TypeString, Nullable: true}},
-		"nullable by anyOf":   {"3.1.0", "{anyOf: [{$ref: '#/components/schemas/Text'}, {type: 'null'}]}", Schema{Ref: "Text", Nullable: true}},
-		"nullable by allOf":   {"3.0.3", "{nullable: true, allOf: [{$ref: '#/components/schemas/Text'}]}", Schema{Ref: "Text", Nullable: true}},
-		"exclusive in 3.0":    {"3.0.3", "{type: integer, minimum: 0, exclusiveMinimum: true, maximum: 5}", Schema{Type: TypeInteger, Keywords: limits{"exclusiveMinimum": json.Number("0"), "maximum": json.Number("5")}}},
-		"exclusive in 3.1":    {"3.1.0", "{type: integer, exclusiveMinimum: 0, minimum: -3, exclusiveMaximum: 6}", Schema{Type: TypeInteger, Keywords: limits{"exclusiveMinimum": json.Number("0"), "minimum": json.Number("-3"), "exclusiveMaximum": json.Number("6")}}},
-		"of a number":         {"3.1.0", "{type: number, exclusiveMinimum: 0.5}", Schema{Type: TypeNumber, Keywords: limits{"exclusiveMinimum": json.Number("0.5")}}},
-		"an enum":             {"3.0.3", "{type: string, nullable: true, enum: [a, null]}", Schema{Type: TypeString, Nullable: true, Enum: []EnumValue{{"a", ""}}}},
-		"a const":             {"3.1.0", "{const: 1.0}", Schema{Type: TypeInteger, Enum: []EnumValue{{"1", ""}}}},
-		"consts":              {"3.1.0", "{oneOf: [{const: a, title: The A}, {const: b}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", "The A"}, {"b", ""}}}},
-		"allOf":               {"3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}], required: [o]}", Schema{Type: TypeObject, Properties: []Property{{"o", true, &Schema{Type: TypeString}}}}},
-		"a default":           {"3.1.0", "{type: integer, default: 5}", Schema{Type: TypeInteger, Default: "5"}},
-		"an inner ref":        {"3.1.0", "{$ref: '#/components/schemas/Other/properties/o'}", Schema{Type: TypeString}},
-		"readOnly that isn't": {"3.0.3", "{type: string, readOnly: false}", Schema{Type: TypeString}},
+		"anything":            {"3.1.0", "{}", Object{}},
+		"true":                {"3.1.0", "true", Object{}},
+		"a map":               {"3.0.3", "{type: object, additionalProperties: {type: integer}}", Object{"type": "object", "additionalProperties": Object{"type": "integer"}}},
+		"a free object":       {"3.0.3", "{type: object}", Object{"type": "object", "additionalProperties": Object{}}},
+		"an empty object":     {"3.0.3", "{type: object, additionalProperties: false}", Object{"type": "object", "additionalProperties": false}},
+		"nullable":            {"3.0.3", "{type: string, nullable: true}", Object{"type": []any{"string", "null"}}},
+		"nullable by type":    {"3.1.0", "{type: [string, 'null']}", Object{"type": []any{"string", "null"}}},
+		"nullable by anyOf":   {"3.1.0", "{anyOf: [{$ref: '#/components/schemas/Text'}, {type: 'null'}]}", Object{"anyOf": []any{Object{"$ref": DefPrefix + "Text"}, Object{"type": "null"}}}},
+		"nullable by allOf":   {"3.0.3", "{nullable: true, allOf: [{$ref: '#/components/schemas/Text'}]}", Object{"anyOf": []any{Object{"$ref": DefPrefix + "Text"}, Object{"type": "null"}}}},
+		"exclusive in 3.0":    {"3.0.3", "{type: integer, minimum: 0, exclusiveMinimum: true, maximum: 5}", Object{"type": "integer", "exclusiveMinimum": json.Number("0"), "maximum": json.Number("5")}},
+		"exclusive in 3.1":    {"3.1.0", "{type: integer, exclusiveMinimum: 0, minimum: -3, exclusiveMaximum: 6}", Object{"type": "integer", "exclusiveMinimum": json.Number("0"), "minimum": json.Number("-3"), "exclusiveMaximum": json.Number("6")}},
+		"of a number":         {"3.1.0", "{type: number, exclusiveMinimum: 0.5}", Object{"type": "number", "exclusiveMinimum": json.Number("0.5")}},
+		"an enum":             {"3.0.3", "{type: string, nullable: true, enum: [a, null]}", Object{"type": []any{"string", "null"}, "enum": []any{"a", nil}}},
+		"a const":             {"3.1.0", "{const: 1.0}", Object{"type": "integer", "enum": []any{json.Number("1")}}},
+		"consts":              {"3.1.0", "{oneOf: [{const: a, title: The A}, {const: b}]}", Object{"type": "string", "enum": []any{"a", "b"}}},
+		"allOf":               {"3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}], required: [o]}", Object{"type": "object", "required": []any{"o"}, "properties": Object{"o": Object{"type": "string"}}}},
+		"a default":           {"3.1.0", "{type: integer, default: 5}", Object{"type": "integer", "default": json.Number("5")}},
+		"an inner ref":        {"3.1.0", "{$ref: '#/components/schemas/Other/properties/o'}", Object{"type": "string"}},
+		"readOnly that isn't": {"3.0.3", "{type: string, readOnly: false}", Object{"type": "string"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := mustParse(t, schema(c.version, c.schema)).Schemas["S"]
-			if diff := cmp.Diff(&c.want, got, cmp.FilterPath(func(p cmp.Path) bool { return p.Last().String() == ".At" }, cmp.Ignore())); diff != "" {
+			if diff := cmp.Diff(c.want, got.JSON); diff != "" {
 				t.Error(diff)
 			}
 			if got.At.Line == 0 {
@@ -495,8 +501,13 @@ func TestSchemas(t *testing.T) {
 // A schema may contain itself, if it has a name.
 func TestARecursiveSchema(t *testing.T) {
 	d := mustParse(t, schema("3.1.0", "{type: object, properties: {children: {type: array, items: {$ref: '#/components/schemas/S'}}}}"))
-	if d.Schemas["S"].Properties[0].Schema.Items.Ref != "S" {
-		t.Errorf("S = %+v", d.Schemas["S"])
+	want := Object{"type": "object", "properties": Object{"children": Object{"type": "array", "items": Object{"$ref": DefPrefix + "S"}}}}
+	if diff := cmp.Diff(want, d.Schemas["S"].JSON); diff != "" {
+		t.Error(diff)
+	}
+	got := problems(t, schema("3.1.0", "{type: array, uniqueItems: true, items: {$ref: '#/components/schemas/S'}}"), "api.yaml")
+	if len(got) != 1 || !strings.Contains(got[0].Summary, "compares only") {
+		t.Errorf("a list of itself: %v", got)
 	}
 }
 

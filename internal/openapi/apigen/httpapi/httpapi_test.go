@@ -358,24 +358,6 @@ func TestReplies(t *testing.T) {
 	}
 }
 
-func TestOptional(t *testing.T) {
-	type change struct {
-		Note Optional[string] `json:"note,omitzero"`
-	}
-	for text, want := range map[string]change{`{}`: {}, `{"note":null}`: {Null[string]()}, `{"note":"a"}`: {Some("a")}} {
-		var got change
-		if err := json.Unmarshal([]byte(text), &got); err != nil {
-			t.Fatal(err)
-		}
-		if got.Note.Present != want.Note.Present || (got.Note.Value == nil) != (want.Note.Value == nil) {
-			t.Errorf("%s: %+v", text, got)
-		}
-		if b, _ := json.Marshal(want); string(b) != text {
-			t.Errorf("%s becomes %s", text, b)
-		}
-	}
-}
-
 // Whatever a caller sends, the dispatcher answers, and shows nothing of a panic.
 func FuzzHandle(f *testing.F) {
 	const schemas = `"reply": {"type":"object"}, "request": {"type":"object","properties":{"P":{"type":"integer","minimum":-9223372036854775808,"maximum":9223372036854775807},"Body":{
