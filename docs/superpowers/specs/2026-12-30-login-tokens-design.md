@@ -1,6 +1,6 @@
 # R11: login tokens on the HTTP API (DD-46)
 
-**Status:** approved on 30 December 2026, and built. [The live test](#the-live-test) in AWS is still to come. It builds on the `http-api` kind (DD-39), the `user-pool` kind (DD-42) and a function's `limits` (DD-37).
+**Status:** approved on 30 December 2026, and built. [The live test](#the-live-test) in AWS passed the same day. It builds on the `http-api` kind (DD-39), the `user-pool` kind (DD-42) and a function's `limits` (DD-37).
 
 A call in an `http-api` can ask for a login token from the project's own user pool, with one named scope. AWS refuses anything else before any code runs, and the function is told whose token it is.
 
@@ -58,8 +58,7 @@ There is one JWT authorizer, for the pool. Each call for logins names it, with i
 | What comes | The answer |
 | --- | --- |
 | No token, one that has expired, or one of another pool or environment | 401 |
-| An ID token | Refused, as it has no scope |
-| An access token without the scope | 403 |
+| An ID token, or an access token without the scope | 403 |
 
 **rdk's code in the function checks again:** that it is an access token, that it has the call's scope, and that it has an issuer and a `sub`. So a route that lost its check still answers 403. The full name of the scope is in the generated code, as it is the same in every environment.
 
@@ -83,11 +82,11 @@ There is one JWT authorizer, for the pool. Each call for logins names it, with i
 
 ## The log
 
-It gains `sub` and `client`, kept as long as the rest, which is 30 days by default. They are empty for a role's calls. The token is never in the log, nor is the reason for a refusal, which only the caller sees.
+It gains `sub` and `client`, kept as long as the rest, which is 30 days by default. They are `-` for a role's calls, and for a call that was refused. The token is never in the log, nor is the reason for a refusal, which only the caller sees.
 
 ## Permissions
 
-- The deploy role may make routes with `JWT` as well as with `AWS_IAM`. That is one more word, so the inline policies go from 9,626 to 9,634 of 10,240 characters.
+- The deploy role may make routes with `JWT` as well as with `AWS_IAM`. That is one more word, so the inline policies go from 7,224 to 7,232 of 10,240 characters.
 - **AWS cannot check a route's scope or issuer there.** rdk's own APIs always have the right ones. Terraform of a project's own could make a route for tokens with no scope, and that is its author's to get right, as DD-39 decided for open routes.
 - An open route still needs an administrator's approval. (Not since [DD-48](2026-12-30-external-apis-design.md).)
 - `RolesVersion` is 12, so each environment needs a new bootstrap.
@@ -96,19 +95,23 @@ It gains `sub` and `client`, kept as long as the rest, which is 30 days by defau
 
 - **Signing out is not instant.** A token works until it expires, which is up to 15 minutes.
 - **The 401 and 403 are AWS's own**, with its own short body. An app should go by the status.
-- **The first call after a quiet time can be slower**, as AWS fetches the pool's keys. The live test measures it.
+- **AWS fetches the pool's keys**, and keeps them for up to two hours. After five quiet minutes the first call was no slower. A longer time was not measured.
+- **A change of who may make a call takes AWS some seconds.** For about 15 seconds after the deployment, some answers were of the old check and some of the new. Nobody got in who should not.
 - **A new name for a scope locks people out** until the apps ask for the new one.
 
 ## The live test
 
-Planned, and not run yet: a project of its own, `dev` and `prod`, in an account for tests.
+It ran on 30 December 2026 in an account for tests, as the project `r11a1230` with `dev` and `prod`. A copy of the real apply role deployed `dev`. All of these passed:
 
-1. The authorizer works with the pool's newer form of issuer.
-2. A real login gets in, and the function has the right person and the time of the login.
-3. Refused: no token, an expired one, an ID token, one without the scope, and `dev`'s token on `prod`.
-4. A function with `limits` reaches only the person's own rows and files.
-5. A copy of the real deploy role makes, changes and deletes all of it, and is still refused an open route. (Since [DD-48](2026-12-30-external-apis-design.md) it may make one.)
-6. A call goes from a role to a login and back, and each next plan is empty.
+1. **The newer form of issuer works**, with the pool and the authorizer made in one deployment. The next plan is empty.
+2. **A real login in a browser gets in**, and the function has the token's issuer, `sub`, app and time of the login. Renewing the token leaves that time as it was.
+3. **Refused with 401:** no token, an expired one, one that somebody changed, and `dev`'s token on `prod`. **Refused with 403:** an ID token, a token with another scope or none, and any token on a call for roles.
+4. **A function with `limits`** reached the person's own files and rows, and was refused all others.
+5. **The copy of the apply role** made, changed and deleted all of it. It was refused each open or `CUSTOM` route, and everything in `prod`. (Since [DD-48](2026-12-30-external-apis-design.md) it may make an open one.)
+6. **A call went from a role to a login and back**, twice. AWS cleared the scope and the authorizer, and each next plan was empty. Meanwhile no call got in without a right to.
+7. **The log** has `sub` and `client` for a login and `caller` for a role, and no token, path or email address.
+
+Not tested: the pipeline in GitHub, the real bootstrap, a signed-in person's calls while a call changes, and a quiet time longer than five minutes.
 
 ## Left for later
 

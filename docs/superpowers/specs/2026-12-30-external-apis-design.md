@@ -37,7 +37,7 @@ Every `http-api` gets one more route, `GET /openapi.json`, which rdk adds and an
 
 - **Anyone can read it, without signing in.** A client's developer may have no AWS access at all. Every other call still needs a role or a login.
 - **It is redacted.** Every `x-*` key is removed, so it doesn't name your functions or user pools. Descriptions and examples stay in, so don't put secrets in them.
-- **It is standard OpenAPI.** A call that takes any method is written out once for each method, with an `operationId` for each, such as `otherGet` and `otherPost`. The one thing left that isn't standard is AWS's `{path+}`, for a variable that takes the rest of a path. OpenAPI has no form for that.
+- **It is standard OpenAPI.** A call that takes any method is written out once for each method, with an `operationId` for each, such as `otherGet` and `otherPost`. The one thing left that isn't standard is AWS's `{path+}`, for a variable that takes the rest of a path. OpenAPI has no form for that. A link (`links`) to a call that takes any method is refused, as it could mean any of them.
 - **It has its own request limit**, 1 a second with bursts of 10, so that a flood of requests for it can't use up the API's own limit.
 - **No new function is made.** rdk's own code answers it in the function that has the document's first call, before any of your code runs.
 - **The path is reserved.** `rdk apply` refuses a document that has its own call there.
@@ -123,7 +123,7 @@ To run these tests from a laptop, your own AWS login has to be allowed to make t
 - A project's own Terraform could open a route without an administrator's approval. Today it needs one. The review of the pull request is then the only check.
 
 It needs `RolesVersion` 14 and another `bootstrap.sh` in each environment. (13 is kept for another change.) The apply role's inline policies go
-from 9,634 to 9,641 of 10,240 characters. `CUSTOM` is still refused.
+from 7,232 to 7,239 of 10,240 characters. `CUSTOM` is still refused.
 
 ## Limits
 

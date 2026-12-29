@@ -47,7 +47,7 @@ func sampleDeployment() depDoc {
 			StateBucket:  "rdk-terraform-state-" + account + "-" + region + "-an",
 			StackParameters: map[string]string{
 				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
-				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read", "ParameterPath": "/acme/" + name + "/",
+				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read", "DeployPolicyName": "acme-" + name + "-rdk-deploy", "ParameterPath": "/acme/" + name + "/",
 				"PublishedPath": "/published/" + name + "/", "ProjectPublishedPath": "/published/" + name + "/acme/",
 				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",
 				"StateBucket": "rdk-terraform-state-" + account + "-" + region + "-an",

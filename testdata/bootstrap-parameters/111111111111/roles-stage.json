@@ -8,6 +8,10 @@
     "ParameterValue": "acme-stage-rdk-boundary"
   },
   {
+    "ParameterKey": "DeployPolicyName",
+    "ParameterValue": "acme-stage-rdk-deploy"
+  },
+  {
     "ParameterKey": "Environment",
     "ParameterValue": "stage"
   },

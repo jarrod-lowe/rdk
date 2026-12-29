@@ -152,7 +152,7 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, stack, parameters, published, projectPublished string }
+type fill struct{ project, env, path, boundary, read, deploy, stack, parameters, published, projectPublished string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -162,7 +162,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/"}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/"}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -177,7 +177,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	text := strings.NewReplacer(
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
-		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
+		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
 		"${PublishedPath}", f.published, "${ProjectPublishedPath}", f.projectPublished,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
@@ -196,11 +196,14 @@ func applyStatements(t *testing.T, f fill) []map[string]any {
 	return roleStatements(t, rolesDoc(t), "ApplyRole", f)
 }
 
-// roleStatements is every statement of one deploy role: of its inline policies, and of
-// the policy that both have.
+// roleStatements is every statement of one deploy role: of its inline policies, of the
+// managed one that only the apply role has, and of the policy that both have.
 func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
 	out := append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
+	if role == "ApplyRole" {
+		out = append(out, deployStatements(t, template, f)...)
+	}
 	if resources := template["Resources"].(map[string]any); role == "ApplyRole" && resources[perm.PolicyName] != nil {
 		var doc struct{ Statement []map[string]any }
 		filled(t, template, "Resources."+perm.PolicyName+".Properties.PolicyDocument", f, &doc)
@@ -216,6 +219,14 @@ func readStatements(t *testing.T, template map[string]any, f fill) []map[string]
 	var doc struct{ Statement []map[string]any }
 	filled(t, template, "Resources.ReadPolicy.Properties.PolicyDocument", f, &doc)
 	return append(doc.Statement, publishedStatements(t, template, "PlanRole", f)...)
+}
+
+// deployStatements is every statement of DeployPolicy, which only the apply role has.
+func deployStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
+	t.Helper()
+	var doc struct{ Statement []map[string]any }
+	filled(t, template, "Resources.DeployPolicy.Properties.PolicyDocument", f, &doc)
+	return doc.Statement
 }
 
 // publishedStatements is a role's inline policy for what projects publish for each other.
@@ -769,7 +780,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"reading its own roles", true, "iam:GetRole iam:ListRolePolicies iam:GenerateServiceLastAccessedDetails iam:SimulatePrincipalPolicy", roleARN + "acme-dev-rdk-apply", none},
 		{"reading the boundary policy", true, "iam:GetPolicy iam:GetPolicyVersion", boundary, none},
 		{"the policy of what it may read", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-read", own},
-		{"taking that from either role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", own},
+		{"the policy of what its services need", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-deploy", merge(own, send)},
+		{"taking that from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-deploy"}})},
+		{"giving that to the plan role", false, "iam:AttachRolePolicy", roleARN + "acme-dev-rdk-plan", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-deploy"}})},
+		{"reading that policy", true, "iam:GetPolicy iam:GetPolicyVersion", policyARN + "acme-dev-rdk-deploy", none},
+		{"taking what it may read from either role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", own},
 		{"reading a queue", true, "sqs:GetQueueAttributes sqs:GetQueueUrl sqs:ListQueues sqs:ListQueueTags", "*", own},
 		{"becoming the plan role", false, "sts:AssumeRole", roleARN + "acme-dev-rdk-plan", none},
 		{"the OIDC provider", false, "iam:DeleteOpenIDConnectProvider iam:AddClientIDToOpenIDConnectProvider iam:GetOpenIDConnectProvider", oidcARN, none},
@@ -833,10 +848,11 @@ func TestEveryActionIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	// But for what both roles have, which TestEveryActionOfTheReadPolicyIsTested has.
-	inline := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
-	statements := append(slices.Clone(inline), readStatements(t, rolesDoc(t), f)...) // the same maps
+	own := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
+	own = append(own, deployStatements(t, rolesDoc(t), f)...)
+	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
-	everyActionMatters(t, inline, func() bool {
+	everyActionMatters(t, own, func() bool {
 		for _, c := range cases {
 			for _, r := range c.requests() {
 				if allow, deny := verdict(t, statements, r); (allow && !deny) != c.allowed {
@@ -995,7 +1011,11 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"CloudControl":  "AWS has no condition for these, and judges what each does to a pool by itself",
 	}
 	seen := map[string]bool{}
-	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk") {
+	var managed []map[string]any
+	for _, s := range at(t, rolesDoc(t), "Resources.DeployPolicy.Properties.PolicyDocument.Statement").([]any) {
+		managed = append(managed, s.(map[string]any))
+	}
+	for _, s := range append(managed, statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk")...) {
 		sid, _ := s["Sid"].(string)
 		if s["Effect"] != "Allow" {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
@@ -1055,7 +1075,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1071,7 +1091,7 @@ func size(t *testing.T, statements []map[string]any) int {
 }
 
 // IAM counts a role's inline policies together, without whitespace, and takes
-// no more than 10,240 characters.
+// no more than 10,240 characters. A managed policy has 6,144 of its own.
 func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Parallel()
 	total := size(t, inlineStatements(t, rolesDoc(t), "ApplyRole", longest()))
@@ -1087,15 +1107,22 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// and Cloud Control's three. Published addresses (DD-43) took it to 8,806: 213 are to write
 	// them, and the rest is what both roles have, which is here to leave the read policy's room to
 	// what definitions add. Queues (DD-44) took it to 9,626: a queue goes only with a tag that says
-	// so, which is a statement, and so is whose function an event source mapping may feed. Login
-	// tokens (DD-46) took it to 9,634, and the open route (DD-48) to 9,641.)
-	if total > 9700 {
+	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
+	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46) took it to 7,232,
+	// and the open route (DD-48) to 7,239.)
+	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
-	// Without its comments it went from 43,288 bytes to 26,769, and with queues it was 31,508.
-	// The rest of the 51,200 is for what the
-	// definitions add: their permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 32000 {
+	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there.
+	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
+	t.Logf("deploy policy %d", managed)
+	if managed > 3200 {
+		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
+	}
+	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
+	// DeployPolicy it is 32,138. The rest of the 51,200 is for what the definitions add: their
+	// permissions, their access, and who asks for each.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 33000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1108,7 +1135,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 14, "6f0e7be9def7ad27324e3d4a2542695b8d76302b7da38f5843a526e9bccab5c6"
+	const version, hash = 14, "fecc00b9bd1c0ee28402d5ac8bab4feabd82a4a3b749042d8b19466fffadfc15"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1418,7 +1445,7 @@ func TestBoundaryFits(t *testing.T) {
 func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
-	f.path, f.boundary = "/teams/blue/dev/of.acme/", "limits-of-dev"
+	f.path, f.boundary, f.deploy = "/teams/blue/dev/of.acme/", "limits-of-dev", "deploys-dev"
 	statements := applyStatements(t, f)
 	k := keys{
 		"aws:RequestTag/rdk:project": {"acme"}, "aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:project", "rdk:environment"},
@@ -1439,9 +1466,10 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 			}
 		}
 	}
-	guard := request{action: "iam:CreatePolicyVersion", resource: policyARN + "limits-of-dev"}
-	if _, deny := verdict(t, statements, guard); !deny {
-		t.Error("a new version of the boundary is not denied")
+	for _, name := range []string{"limits-of-dev", "deploys-dev"} {
+		if _, deny := verdict(t, statements, request{action: "iam:CreatePolicyVersion", resource: policyARN + name}); !deny {
+			t.Errorf("a new version of the policy %s is not denied", name)
+		}
 	}
 }
 
@@ -1449,11 +1477,11 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 // rdk's own roles and policy are not in the path.
 func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") {
+	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") {
 		t.Error("roles.yaml builds the default policy's path or a policy's name")
 	}
 	doc := rolesDoc(t)
-	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy"} {
+	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy"} {
 		if p, ok := at(t, doc, "Resources."+res+".Properties").(map[string]any)["Path"]; ok {
 			t.Errorf("%s has the path %v; without one it cannot be inside any RolePath", res, p)
 		}
@@ -1463,6 +1491,9 @@ func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	}
 	if got := at(t, doc, "Resources.ReadPolicy.Properties.ManagedPolicyName"); got != "ReadPolicyName" {
 		t.Errorf("the read policy's name is %v, want the parameter", got)
+	}
+	if got := at(t, doc, "Resources.DeployPolicy.Properties.ManagedPolicyName"); got != "DeployPolicyName" {
+		t.Errorf("the deploy policy's name is %v, want the parameter", got)
 	}
 }
 
@@ -1498,8 +1529,9 @@ func TestThePathPatternMatchesTheCheck(t *testing.T) {
 func TestThePoliciesDescriptionsNeverChange(t *testing.T) {
 	t.Parallel()
 	for resource, deployed := range map[string]string{
-		"Boundary":   "The most that any role rdk deploys in this environment may do.",
-		"ReadPolicy": "What the plan and apply roles of this environment may read, and what they never may.",
+		"Boundary":     "The most that any role rdk deploys in this environment may do.",
+		"ReadPolicy":   "What the plan and apply roles of this environment may read, and what they never may.",
+		"DeployPolicy": "The rest of what the apply role of this environment may do, beside its inline policies.",
 	} {
 		if got := at(t, rolesDoc(t), "Resources."+resource+".Properties.Description"); got != deployed {
 			t.Errorf("%s's Description is %q; it can never be anything but %q", resource, got, deployed)
@@ -1535,5 +1567,20 @@ func TestTheBoundaryIsDeletedBeforeTheRoles(t *testing.T) {
 	t.Parallel()
 	if got := list(at(t, rolesDoc(t), "Resources.Boundary.DependsOn")); !slices.Equal(got, []string{"PlanRole", "ApplyRole"}) {
 		t.Errorf("the boundary depends on %v, want PlanRole and ApplyRole", got)
+	}
+}
+
+// The role attaches DeployPolicy (TestRolesTrust), so CloudFormation makes it first and deletes
+// it last. If it named the role too, or waited for it, each would wait for the other.
+func TestTheDeployPolicyDoesNotWaitForTheRole(t *testing.T) {
+	t.Parallel()
+	policy := at(t, rolesDoc(t), "Resources.DeployPolicy").(map[string]any)
+	for _, field := range []string{"Roles", "Users", "Groups"} {
+		if policy["Properties"].(map[string]any)[field] != nil {
+			t.Errorf("the policy attaches itself to %s", field)
+		}
+	}
+	if policy["DependsOn"] != nil {
+		t.Errorf("the policy depends on %v", policy["DependsOn"])
 	}
 }

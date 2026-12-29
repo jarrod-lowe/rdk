@@ -285,6 +285,9 @@ func TestWhatCannotBePublished(t *testing.T) {
 		"that path, by a $ref":    {document("3.1.0", secure, "  /openapi.json: {$ref: '#/components/pathItems/A'}", "  pathItems: {A: {get: "+op("a")+"}}"), RuleReserved, 9, "answers GET /openapi.json itself"},
 		"a $ref to an extension":  {document("3.1.0", secure, "  /a: {get: "+op("a", "parameters: [{$ref: '#/components/x-p/P'}]")+"}", "  x-p: {P: {name: p, in: query, schema: {type: string}}}"), RuleReference, 7, "has no x- keys, and without them"},
 		"a $ref to any method":    {document("3.1.0", secure, "  /a: "+any("a")+"\n  /b: {get: "+op("b", "responses: {'200': {$ref: '#/paths/~1a/x-amazon-apigateway-any-method/responses/204'}}")+"}", ""), RuleReference, 8, "has no x- keys, and without them"},
+		"a link to any method":    {document("3.1.0", secure, "  /a: "+any("other")+"\n  /b: {get: "+op("b", "responses: {'200': {description: d, links: {next: {operationId: other}}}}")+"}", ""), RuleReference, 8, `the link is to "other"`},
+		"a link to it by path":    {document("3.1.0", secure, "  /a: "+any("other")+"\n  /b: {get: "+op("b", "responses: {'200': {description: d, links: {next: {operationRef: '#/paths/~1a/x-amazon-apigateway-any-method'}}}}")+"}", ""), RuleReference, 8, "a call with any method"},
+		"a shared link to it":     {document("3.1.0", secure, "  /a: "+any("other"), "  links: {next: {operationId: other}}"), RuleReference, 9, `the link is to "other"`},
 		"too much of it":          {document("3.1.0", secure, "  /a: {x-amazon-apigateway-any-method: "+op("a", "description: "+large)+", parameters: [{name: b, in: query, schema: {type: string}, description: "+large+large+"}]}", ""), RuleUnsupported, 1, "larger than 2 MiB"},
 	} {
 		got := problems(t, c.doc, "api.yaml")
@@ -298,6 +301,7 @@ func TestWhatCannotBePublished(t *testing.T) {
 		"another method on that path": document("3.1.0", secure, "  /openapi.json: {post: "+op("a")+"}", ""),
 		"a call that takes the rest":  document("3.1.0", secure, "  /{rest+}: "+any("a"), ""),
 		"a variable there":            document("3.1.0", secure, "  /{name}: {get: "+op("a", "parameters: ["+parameter("name", "path", "{type: string}", "required: true")+"]")+"}", ""),
+		"a link to one method":        document("3.1.0", secure, "  /a: {x-amazon-apigateway-any-method: "+op("other")+", get: "+op("one")+"}\n  /b: {get: "+op("b", "responses: {'200': {description: d, links: {next: {operationId: one}}}}")+"}", ""),
 		// Its own GET is there, so the other has no otherGet.
 		"a method that is not made": document("3.1.0", secure, "  /a: {x-amazon-apigateway-any-method: "+op("other")+", get: "+op("otherGet")+"}", ""),
 	} {

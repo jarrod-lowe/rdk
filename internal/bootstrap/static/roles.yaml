@@ -78,6 +78,11 @@ Parameters:
     Description: The name of the policy of what both roles may read and never may, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  DeployPolicyName:
+    Type: String
+    Description: The name of the policy with the rest of what the apply role may do, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
 
 Resources:
   # What the two roles below may read, and what neither may, whatever else allows
@@ -392,6 +397,122 @@ Resources:
         - Key: rdk:environment
           Value: !Ref Environment
 
+  # The rest of what the apply role may do: what one service alone needs, for which the
+  # role's inline policies have no room. It is as if it were written there, and KeepRdk
+  # stops the role from changing or detaching it. Only Allows are here: the denials are in
+  # guard-rdk. The role attaches it (and not the other way round), so CloudFormation makes it
+  # before the role and deletes it after.
+  DeployPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref DeployPolicyName
+      # Never edit the description, for the reason that Boundary's has.
+      Description: The rest of what the apply role of this environment may do, beside its inline policies.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # SQS has no protection from deletion, so this is it (DD-44): a queue goes only
+          # once a deployment has given it this tag, which rdk's module does for a definition
+          # with deletion_protection: false.
+          - Sid: DeleteOwnQueues
+            Effect: Allow
+            Action: sqs:DeleteQueue
+            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+          # What a new profile is for, which AWS checks as well as the profile itself.
+          # These are AWS's own, and have no tags to ask for. It makes nothing alone:
+          # ChangeOwn still has to allow the profile.
+          - Sid: ProfileModels
+            Effect: Allow
+            Action: bedrock:CreateInferenceProfile
+            Resource:
+              - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
+          # A user pool and what is in it, by its tags (DD-42), and nothing about users.
+          # Making one needs TagResource too, and AWS counts its tags then (measured). To ask
+          # for none would let this role take over any untagged pool.
+          - Sid: ChangeOwnPools
+            Effect: Allow
+            Action:
+              - cognito-idp:CreateManagedLoginBranding
+              - cognito-idp:CreateResourceServer
+              - cognito-idp:CreateUserPoolClient
+              - cognito-idp:CreateUserPoolDomain
+              - cognito-idp:DeleteManagedLoginBranding
+              - cognito-idp:DeleteResourceServer
+              - cognito-idp:DeleteUserPool
+              - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:SetUserPoolClientSessionConfiguration
+              - cognito-idp:SetUserPoolMfaConfig
+              - cognito-idp:SetUserPoolSessionConfiguration
+              - cognito-idp:TagResource
+              - cognito-idp:UntagResource
+              - cognito-idp:UpdateManagedLoginBranding
+              - cognito-idp:UpdateResourceServer
+              - cognito-idp:UpdateUserPool
+              - cognito-idp:UpdateUserPoolClient
+              - cognito-idp:UpdateUserPoolDomain
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # AWS has no resource for this one, so the request must have the tags.
+          - Sid: CreatePools
+            Effect: Allow
+            Action: cognito-idp:CreateUserPool
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          # The Cloud Control API makes the pools. AWS has no resource and no condition
+          # for it. It gives nothing alone, as AWS judges what it does by this role's own
+          # permissions (measured). (A type from outside AWS, if an administrator activated
+          # one, can have a role of its own.)
+          - Sid: CloudControl
+            Effect: Allow
+            Action:
+              - cloudformation:CreateResource
+              - cloudformation:DeleteResource
+              - cloudformation:UpdateResource
+            Resource: "*"
+          # S3 does not count a new bucket's tags, so this asks for them in the
+          # request. Creating with tags also needs s3:TagResource, which is below.
+          - Sid: CreateBuckets
+            Effect: Allow
+            Action: s3:CreateBucket
+            Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # S3 ignores a bucket's tags until PutBucketAbac turns them on, and again once
+          # Terraform turns them off to delete it. Then only the name holds these. Tagging
+          # is here because a bucket left like that (a delete that failed) can need a new
+          # Purpose, which the provider sends alone, before it turns the tags on.
+          # guard-rdk still refuses a wrong project or environment tag.
+          - Sid: UntaggedBuckets
+            Effect: Allow
+            Action:
+              - s3:DeleteBucket
+              - s3:PutBucketAbac
+              - s3:PutBucketPublicAccessBlock
+              - s3:TagResource
+            Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
   # role can, create the kinds of resource rdk has, with this project's and environment's
@@ -416,11 +537,12 @@ Resources:
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
       ManagedPolicyArns:
         - !Ref ReadPolicy
+        - !Ref DeployPolicy
       # IAM takes 10,240 characters for these policies together, so each says a thing
-      # once. A new kind needs more than an action and an ARN in ChangeOwn if its service
-      # does not count a new resource's tags, as S3 does not, or does not show IAM the tags
-      # in a request, as Route 53 does not for hosted zones. Check both in its list of
-      # actions and condition keys.
+      # once. A new kind's actions and ARN go in ChangeOwn. It needs more than that if its
+      # service does not count a new resource's tags, as S3 does not, or does not show IAM the
+      # tags in a request, as Route 53 does not for hosted zones. Check both in its list of
+      # actions and condition keys. A statement for that one service goes in DeployPolicy.
       Policies:
         - PolicyName: deploy-rdk
           PolicyDocument:
@@ -497,18 +619,6 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              # SQS has no protection from deletion, so this is it (DD-44): a queue goes only
-              # once a deployment has given it this tag, which rdk's module does for a definition
-              # with deletion_protection: false.
-              - Sid: DeleteOwnQueues
-                Effect: Allow
-                Action: sqs:DeleteQueue
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                    aws:ResourceTag/rdk:deletable: "true"
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
               # tags (measured), and its stage too, as that has no tags (measured).
               # But AWS judges a stage that is made with tags by its own
@@ -570,95 +680,6 @@ Resources:
                 Condition:
                   ForAnyValue:StringEquals:
                     aws:CalledVia: apigateway.amazonaws.com
-              # What a new profile is for, which AWS checks as well as the profile itself.
-              # These are AWS's own, and have no tags to ask for. It makes nothing alone:
-              # ChangeOwn still has to allow the profile.
-              - Sid: ProfileModels
-                Effect: Allow
-                Action: bedrock:CreateInferenceProfile
-                Resource:
-                  - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
-                  - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
-              # A user pool and what is in it, by its tags (DD-42), and nothing about users.
-              # Making one needs TagResource too, and AWS counts its tags then (measured). To ask
-              # for none would let this role take over any untagged pool.
-              - Sid: ChangeOwnPools
-                Effect: Allow
-                Action:
-                  - cognito-idp:CreateManagedLoginBranding
-                  - cognito-idp:CreateResourceServer
-                  - cognito-idp:CreateUserPoolClient
-                  - cognito-idp:CreateUserPoolDomain
-                  - cognito-idp:DeleteManagedLoginBranding
-                  - cognito-idp:DeleteResourceServer
-                  - cognito-idp:DeleteUserPool
-                  - cognito-idp:DeleteUserPoolClient
-                  - cognito-idp:DeleteUserPoolDomain
-                  - cognito-idp:SetUserPoolClientSessionConfiguration
-                  - cognito-idp:SetUserPoolMfaConfig
-                  - cognito-idp:SetUserPoolSessionConfiguration
-                  - cognito-idp:TagResource
-                  - cognito-idp:UntagResource
-                  - cognito-idp:UpdateManagedLoginBranding
-                  - cognito-idp:UpdateResourceServer
-                  - cognito-idp:UpdateUserPool
-                  - cognito-idp:UpdateUserPoolClient
-                  - cognito-idp:UpdateUserPoolDomain
-                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              # AWS has no resource for this one, so the request must have the tags.
-              - Sid: CreatePools
-                Effect: Allow
-                Action: cognito-idp:CreateUserPool
-                Resource: "*"
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/rdk:project: !Sub ${Project}
-                    aws:RequestTag/rdk:environment: !Sub ${Environment}
-              # The Cloud Control API makes the pools. AWS has no resource and no condition
-              # for it. It gives nothing alone, as AWS judges what it does by this role's own
-              # permissions (measured). (A type from outside AWS, if an administrator activated
-              # one, can have a role of its own.)
-              - Sid: CloudControl
-                Effect: Allow
-                Action:
-                  - cloudformation:CreateResource
-                  - cloudformation:DeleteResource
-                  - cloudformation:UpdateResource
-                Resource: "*"
-              # S3 does not count a new bucket's tags, so this asks for them in the
-              # request. Creating with tags also needs s3:TagResource, which is below.
-              - Sid: CreateBuckets
-                Effect: Allow
-                Action: s3:CreateBucket
-                Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/rdk:project: !Sub ${Project}
-                    aws:RequestTag/rdk:environment: !Sub ${Environment}
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              # S3 ignores a bucket's tags until PutBucketAbac turns them on, and again once
-              # Terraform turns them off to delete it. Then only the name holds these. Tagging
-              # is here because a bucket left like that (a delete that failed) can need a new
-              # Purpose, which the provider sends alone, before it turns the tags on.
-              # guard-rdk still refuses a wrong project or environment tag.
-              - Sid: UntaggedBuckets
-                Effect: Allow
-                Action:
-                  - s3:DeleteBucket
-                  - s3:PutBucketAbac
-                  - s3:PutBucketPublicAccessBlock
-                  - s3:TagResource
-                Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # The roles that rdk's modules create, all in one IAM path that no other
               # environment's holds or is held by. The plan and apply roles are not in it, but
               # carry the tags; guard-rdk protects them. A role can be created, and changed,
@@ -723,7 +744,8 @@ Resources:
               # project's or environment's state, by the role's tags. These two roles:
               # changing their tags or permissions would undo that policy, or this one.
               # The boundary and ReadPolicy: a new version would undo the limits of every role
-              # that has them. The stacks: they define all of these, and the pipeline deploys none.
+              # that has them. DeployPolicy: one could allow this role anything. The stacks: they
+              # define all of these, and the pipeline deploys none.
               - Sid: KeepRdk
                 Effect: Deny
                 NotAction:
@@ -746,6 +768,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               # Every roles stack in the account trusts the OIDC provider. A role's
               # boundary is set when it is created, and nothing needs to set it again,

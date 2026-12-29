@@ -1181,7 +1181,7 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 func stackDoc(status, repositoryID, hash string, params map[string]string) string {
 	p := map[string]string{
 		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
-		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "ParameterPath": "/acme/dev/",
+		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "DeployPolicyName": "acme-dev-rdk-deploy", "ParameterPath": "/acme/dev/",
 		"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/acme/",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
