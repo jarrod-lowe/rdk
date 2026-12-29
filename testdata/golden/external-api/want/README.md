@@ -174,6 +174,7 @@ Another project makes these, under the names that this project's naming policy g
   - apply role: `demo-dev-rdk-apply`
   - permissions boundary: `demo-dev-rdk-boundary`
   - read policy: `demo-dev-rdk-read`
+  - deploy policy: `demo-dev-rdk-deploy`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -184,6 +185,7 @@ Another project makes these, under the names that this project's naming policy g
   - apply role: `demo-prod-rdk-apply`
   - permissions boundary: `demo-prod-rdk-boundary`
   - read policy: `demo-prod-rdk-read`
+  - deploy policy: `demo-prod-rdk-deploy`
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
