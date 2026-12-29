@@ -15,6 +15,7 @@ import (
 type depEnv struct {
 	Account      string   `json:"account"`
 	AccountName  string   `json:"account_name"`
+	AlarmTopic   string   `json:"alarm_topic"`
 	ApplyRoleARN string   `json:"apply_role_arn"`
 	PlanRoleARN  string   `json:"plan_role_arn"`
 	Region       string   `json:"region"`
@@ -42,6 +43,7 @@ func sampleDeployment() depDoc {
 		}
 		return depEnv{
 			Account: account, AccountName: accountName, Region: region, Reviewers: reviewers,
+			AlarmTopic:   "arn:aws:sns:" + region + ":" + account + ":rdk-alarms",
 			PlanRoleARN:  "arn:aws:iam::" + account + ":role/acme-" + name + "-rdk-plan",
 			ApplyRoleARN: "arn:aws:iam::" + account + ":role/acme-" + name + "-rdk-apply",
 			StateBucket:  "rdk-terraform-state-" + account + "-" + region + "-an",

@@ -52,7 +52,7 @@ func TestTerraformMakesThePolicyOfAccess(t *testing.T) {
 	root, err := json.Marshal(map[string]any{
 		"variable": map[string]any{
 			"environment": map[string]any{"default": map[string]string{"name": "dev"}},
-			"deployment":  map[string]any{"default": map[string]string{"account": "111122223333", "region": "eu-west-1"}},
+			"deployment":  map[string]any{"default": map[string]string{"account": "111122223333", "region": "eu-west-1", "alarm_topic": "arn:aws:sns:eu-west-1:111122223333:rdk-alarms"}},
 		},
 		"module": map[string]any{"my-table": map[string]string{"source": "./table"}},
 		"output": map[string]any{"policy": map[string]string{"value": "${" + expression + "}"}},

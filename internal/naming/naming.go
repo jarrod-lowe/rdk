@@ -37,6 +37,10 @@ const RegionPlaceholder = "{region}"
 // that measurement.
 const MaxRegionLength = 14
 
+// AlarmTopic is the name of the SNS topic that bootstrap.sh makes in each account and region, for
+// the alarms of every rdk project there. No naming policy chooses it, as projects share it.
+const AlarmTopic = "rdk-alarms"
+
 // standInAccount is any 12-digit number: an AWS account number is always
 // twelve digits, so a name measured with these is the length it will really
 // have, whichever account it is deployed to.

@@ -817,7 +817,7 @@ func deploySection(envs []naming.Environment) string {
 	b.WriteString("env=<environment>\n\n")
 	b.WriteString("cd \"$(git rev-parse --show-toplevel)/rdk-managed/terraform\"\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
-	b.WriteString("jq -e --arg e \"$env\" '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \"$deployment\" >\"$vars\"\n")
+	b.WriteString("jq -e --arg e \"$env\" '{deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic}}' \"$deployment\" >\"$vars\"\n")
 	b.WriteString("terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \\\n")
 	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")
 	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")

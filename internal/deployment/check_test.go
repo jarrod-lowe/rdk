@@ -185,3 +185,25 @@ func TestCheckNeedsTheIDsOnceTheFileListsAnythingToDeploy(t *testing.T) {
 		t.Error("only the repository id was given, and nothing was said")
 	}
 }
+
+// An alarm can only send to a topic in its own region and partition. The account may differ.
+func TestCheckHoldsTheAlarmTopicToTheRegion(t *testing.T) {
+	const field = "environments.dev.alarm_topic"
+	for topic, bad := range map[string]bool{
+		"": false,
+		"arn:aws:sns:ap-southeast-2:111111111111:on-call":    false,
+		"arn:aws:sns:ap-southeast-2:999999999999:on-call":    false,
+		"arn:aws:sns:us-east-1:111111111111:on-call":         true,
+		"arn:aws-cn:sns:ap-southeast-2:111111111111:on-call": true,
+	} {
+		f := File{File: "f.yaml", RepositoryID: "1", OwnerID: "2", Accounts: map[string]string{"main": "111111111111"},
+			Environments: map[string]Environment{"dev": {Region: "ap-southeast-2", AlarmTopic: topic}}}
+		got := Check(f, View{Environments: []ViewEnvironment{{Name: "dev", Account: "main"}}})
+		if !bad && len(got) != 0 {
+			t.Errorf("%q: %v", topic, codes(got))
+		}
+		if bad && (len(got) != 1 || got[0].Code != diag.CodeDeploymentAlarmTopicRegion || got[0].Field != field || got[0].File != "f.yaml") {
+			t.Errorf("%q: %v", topic, got)
+		}
+	}
+}

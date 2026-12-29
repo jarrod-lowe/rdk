@@ -262,3 +262,23 @@ func TestLoadAcceptsAFileWithoutTheGitHubBlock(t *testing.T) {
 		t.Errorf("ids = %q / %q, want none", f.RepositoryID, f.OwnerID)
 	}
 }
+
+func TestLoadAlarmTopic(t *testing.T) {
+	load := func(topic string) ([]File, error) {
+		files, _, err := Load(memWith(t, map[string]string{"github.com/acme/a.yaml": "environments:\n  dev: {region: ap-southeast-2, alarm_topic: \"" + topic + "\"}\n"}), dir)
+		return files, err
+	}
+	const topic = "arn:aws:sns:ap-southeast-2:111111111111:on-call"
+	files, err := load(topic)
+	if err != nil || files[0].Environments["dev"].AlarmTopic != topic {
+		t.Errorf("files = %v, %v", files, err)
+	}
+	for _, bad := range []string{
+		topic + ".fifo", topic + ":0a1b2c3d", "on-call", "arn:aws:sqs:ap-southeast-2:111111111111:on-call",
+		"arn:aws:sns:ap-southeast-2:1111:on-call", "arn:aws:sns:ap-southeast-2:111111111111:${x}",
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+}

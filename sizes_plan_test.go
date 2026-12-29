@@ -70,7 +70,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				"rdk/dev.yaml":               "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: a\n",
 				"rdk/prod.yaml":              "kind: environment\nname: prod\ndescription: d\ntype: prod\naccount: a\n",
 				".rdk/build/thumbnailer.zip": "not really a zip",
-				"deployment.json":            `{"deployment": {"account": "123456789012", "region": "ap-southeast-2"}}`,
+				"deployment.json":            `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}`,
 			})
 			store, err := repofs.New(work)
 			if err != nil {
