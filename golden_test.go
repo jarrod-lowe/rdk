@@ -455,9 +455,11 @@ func TestTerraformValidate(t *testing.T) {
 			// the skeleton: the skeleton's variables must fit the call as they are.
 			if filled := filepath.Join("testdata", "golden", c.Name(), "filled"); dirExists(filled) {
 				copyDir(t, filled, work)
-				cmd := exec.Command(tf, "fmt", "-check", "-diff", "-recursive", filepath.Join(work, "terraform"))
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Errorf("the skeleton is not formatted: %v\n%s", err, out)
+				if skeleton := filepath.Join(work, "terraform"); dirExists(skeleton) { // filled/ can be Go alone
+					cmd := exec.Command(tf, "fmt", "-check", "-diff", "-recursive", skeleton)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Errorf("the skeleton is not formatted: %v\n%s", err, out)
+					}
 				}
 			}
 			// Finding (terraform 1.x, checked by hand): validate does not need

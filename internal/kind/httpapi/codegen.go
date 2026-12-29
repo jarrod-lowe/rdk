@@ -38,8 +38,8 @@ func checkTypes(doc *openapi.Document) (openapi.Problems, error) {
 	return all.Sorted(), nil
 }
 
-// GoRequires lists the modules that the code needs, at the versions of rdk's own go.mod.
-func (Kind) GoRequires() []emit.GoRequire {
+// CallGoRequires lists the modules that the code needs, at the versions of rdk's own go.mod.
+func (Kind) CallGoRequires() []emit.GoRequire {
 	var out []emit.GoRequire
 	for _, p := range apigen.GoRequires {
 		out = append(out, emit.GoRequire{Path: p, Version: ownmod.Version(p)})
@@ -47,11 +47,14 @@ func (Kind) GoRequires() []emit.GoRequire {
 	return out
 }
 
-// Generate makes the Go code for each function that the document names: its types, checks
+// GenerateCalls makes the Go code for one function that a document names: its types, checks
 // and dispatcher, and once, a file for each call in the user's own package. The type Handler
 // and the function's main are the lambda kind's.
-func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error {
-	doc, err := documentOf(attrs)
+func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Context, out emit.Emitter) error {
+	if len(callers) != 1 {
+		return fmt.Errorf("http-api: %d APIs call the function %q, and it can belong to one", len(callers), function)
+	}
+	doc, err := documentOf(callers[0])
 	if err != nil {
 		return err
 	}
@@ -68,27 +71,25 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		}
 	}
 	managed := func(dir string) string { return path.Join(ctx.ModulePath, "rdk-managed", dir) }
-	for _, function := range doc.Functions() {
-		o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Handler: strings.ReplaceAll(function, "-", "")}
-		if ctx.Limited[function] {
-			o.Limits, o.LimitsRuntime = managed("lambda/"+function+"/limits"), managed("lambdalimits")
+	o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Handler: strings.ReplaceAll(function, "-", "")}
+	if ctx.Limited[function] {
+		o.Limits, o.LimitsRuntime = managed("lambda/"+function+"/limits"), managed("lambdalimits")
+	}
+	files, err := apigen.Package(doc, function, o)
+	if err != nil {
+		return fmt.Errorf("http-api: %w", err)
+	}
+	for _, f := range files {
+		if err := out.Managed(path.Join(packageOf(function), f.Name), f.Content); err != nil {
+			return err
 		}
-		files, err := apigen.Package(doc, function, o)
-		if err != nil {
-			return fmt.Errorf("http-api: %w", err)
-		}
-		for _, f := range files {
-			if err := out.Managed(path.Join(packageOf(function), f.Name), f.Content); err != nil {
-				return err
-			}
-		}
-		if files, err = apigen.Seeds(doc, function, o); err != nil {
-			return fmt.Errorf("http-api: %w", err)
-		}
-		for _, f := range files {
-			if err := out.Seed(path.Join("handlers", function, f.Name), f.Content); err != nil {
-				return err
-			}
+	}
+	if files, err = apigen.Seeds(doc, function, o); err != nil {
+		return fmt.Errorf("http-api: %w", err)
+	}
+	for _, f := range files {
+		if err := out.Seed(path.Join("handlers", function, f.Name), f.Content); err != nil {
+			return err
 		}
 	}
 	return nil

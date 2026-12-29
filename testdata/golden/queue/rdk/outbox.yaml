@@ -1,0 +1,6 @@
+kind: queue
+name: outbox
+description: Emails that wait to be sent
+function: sender
+message: { type: Email }
+deletion_protection: false

@@ -363,10 +363,12 @@ One roles stack for each environment:
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It reads the same settings, reads and writes its environment's
   state, and can:
-  - create Lambda functions, log groups, S3 buckets and DynamoDB tables, only with the tags
+  - create Lambda functions, log groups, S3 buckets, DynamoDB tables and SQS queues, only with the tags
     `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`demo-<environment>-*`,
     and `/demo/<environment>/*` for log groups);
+  - give a queue to a function by an event source mapping, only with those tags, and only to a
+    function of this environment;
   - create Bedrock application inference profiles, each for one model, in any
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
@@ -389,7 +391,8 @@ One roles stack for each environment:
     the environment's IAM path and with its permissions boundary:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary;
+    boundary. A queue can be deleted only if it also has the tag `rdk:deletable`, which rdk
+    gives it when its definition has `deletion_protection: false`;
   - pass such roles to Lambda, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
@@ -397,9 +400,9 @@ One roles stack for each environment:
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
-  groups, buckets, tables and roles, and the names of every log group in the account.
+  groups, buckets, tables, queues and roles, and the names of every log group in the account.
   What shows another project's or environment's tags is refused. They can read the
-  settings of a Bedrock application inference profile and of an HTTP API by the tags
+  settings of a Bedrock application inference profile, an HTTP API and an event source mapping by the tags
   alone, so also of one with neither tag. Neither role can call a model or an API.
   They can read the settings of a user pool only if it has both tags, and the names
   and login addresses of every pool in the account and region.
@@ -420,7 +423,7 @@ One roles stack for each environment:
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, and call HTTP APIs. It cannot use this environment's state bucket. The
+  but never scan one, send, receive and delete messages in its queues, and call HTTP APIs. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
@@ -446,6 +449,10 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - Cloud Control uses the roles' own permissions for AWS's types of resource. A type
   from outside AWS can have a role of its own. If an administrator has activated such a
   type in the account, the apply role can use it.
+- The apply role can set the policy of a queue, and AWS cannot limit what that says. Merged
+  Terraform could let someone else send to a queue or read it.
+- If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
+  delete every queue of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
@@ -569,6 +576,9 @@ parameter is `not set` did nothing: run these lines first.
    ```sh
    aws dynamodb update-table --region <region> --table-name <table> --no-deletion-protection-enabled
    ```
+
+   **Let the queues go** in the same way, with all their messages: `deletion_protection: false`
+   in each `queue`. The apply role deletes no queue without the tag that this gives it.
 
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -14,11 +15,12 @@ import (
 )
 
 // Variable is one value that a definition may give by type of environment
-// (schema.Field.ByType): one of a function's variables (DD-38), or a list of addresses of
-// a pool's client (DD-42). No policy has a say in it. A function's are text, as that is how
-// they reach the module: 50 and "50" are the same. A list is a []string.
+// (schema.Field.ByType): one of a function's variables (DD-38), a list of addresses of a
+// pool's client (DD-42), or a name in one item of a list, such as a sender of a queue
+// (DD-44). No policy has a say in it. All but a list are text, as that is how they reach the
+// module: 50 and "50" are the same. A list is a []string.
 type Variable struct {
-	Setting // its Path is such as variables, PAGE_SIZE, or clients, web, return_to
+	Setting // its Path is such as variables, PAGE_SIZE, or clients, web, return_to, or senders, 0, rule
 	file    string
 	byType  schema.ByType
 }
@@ -38,17 +40,24 @@ func (v Variable) For(typ string) Value {
 	return out
 }
 
-// OfFunction reports whether it is one of a function's variables.
-func (v Variable) OfFunction() bool { return len(v.Path) == 2 }
+// IsText reports whether it is a text, and not a list.
+func (v Variable) IsText() bool {
+	for _, value := range v.byType {
+		if _, list := value.([]string); list {
+			return false
+		}
+	}
+	return true
+}
 
-// Variables is every one that a definition has, sorted by name in the order of the
-// kind's fields, whether or not it is given by type.
+// Variables is every one that a definition has, sorted by name, or as in a list, in
+// the order of the kind's fields, whether or not it is given by type.
 func (t Table) Variables(resource string) []Variable { return t.variables[resource] }
 
-// VariablesVary reports whether any variable of a function differs between environments.
+// VariablesVary reports whether any that is a text differs between environments.
 func (t Table) VariablesVary() bool {
 	for _, variables := range t.variables {
-		if slices.ContainsFunc(variables, func(v Variable) bool { return v.Same == nil && v.OfFunction() }) {
+		if slices.ContainsFunc(variables, func(v Variable) bool { return v.Same == nil && v.IsText() }) {
 			return true
 		}
 	}
@@ -68,11 +77,11 @@ func readVariables(defs []parse.Definition, envs []naming.Environment) (map[stri
 		for _, g := range givenByType(k.Schema().Fields, d.Attrs) {
 			values, byType := g.value.(schema.ByType)
 			if byType {
-				ds = append(ds, checkVariable(d.File, schema.SettingName(g.path...), values, envs)...)
+				ds = append(ds, checkVariable(d.File, g.name, values, envs)...)
 			} else {
 				values = schema.ByType{schema.DefaultType: g.value}
 			}
-			out[d.Name] = append(out[d.Name], newVariable(d.File, g.path, values, envs))
+			out[d.Name] = append(out[d.Name], newVariable(d.File, g.name, g.path, values, envs))
 		}
 	}
 	return out, ds
@@ -81,27 +90,40 @@ func readVariables(defs []parse.Definition, envs []naming.Environment) (map[stri
 // given is one value of a definition that may be by type, and where it is.
 type given struct {
 	path  []string
+	name  string // as a message has it
 	value any
 }
 
-// givenByType is each of them that a definition has: the items of a map, or the lists in
-// the objects of a map. A test over the registry checks that there are no others.
+// givenByType is each of them that a definition has: the items of a map, the lists in the
+// objects of a map, or the texts in the objects of a list. A test over the registry checks
+// that there are no others.
 func givenByType(fields []schema.Field, attrs map[string]any) []given {
 	var out []given
 	for _, f := range fields {
-		if f.Type != schema.MapType || f.Item == nil {
+		if f.Item == nil {
 			continue
+		}
+		list, _ := attrs[f.Name].([]map[string]any)
+		for i, item := range list {
+			for _, inner := range f.Item.Fields {
+				if value, ok := item[inner.Name]; ok && inner.ByType {
+					out = append(out, given{[]string{f.Name, strconv.Itoa(i), inner.Name}, fmt.Sprintf("%s[%d].%s", f.Name, i, inner.Name), value})
+				}
+			}
 		}
 		entries, _ := attrs[f.Name].(map[string]any)
 		for _, key := range slices.Sorted(maps.Keys(entries)) {
+			add := func(value any, path ...string) {
+				out = append(out, given{path, schema.SettingName(path...), value})
+			}
 			if f.ByType {
-				out = append(out, given{[]string{f.Name, key}, entries[key]})
+				add(entries[key], f.Name, key)
 				continue
 			}
 			entry, _ := entries[key].(map[string]any)
 			for _, inner := range f.Item.Fields {
 				if value, ok := entry[inner.Name]; ok && inner.ByType {
-					out = append(out, given{[]string{f.Name, key, inner.Name}, value})
+					add(value, f.Name, key, inner.Name)
 				}
 			}
 		}
@@ -121,8 +143,8 @@ func checkVariable(file, field string, values schema.ByType, envs []naming.Envir
 
 // newVariable is one variable in every environment. With no environment yet, it is the
 // same everywhere if only one value is given.
-func newVariable(file string, path []string, byType schema.ByType, envs []naming.Environment) Variable {
-	out := Variable{Setting: Setting{Path: path, Name: schema.SettingName(path...), In: map[string]Value{}},
+func newVariable(file, name string, path []string, byType schema.ByType, envs []naming.Environment) Variable {
+	out := Variable{Setting: Setting{Path: path, Name: name, In: map[string]Value{}},
 		file: file, byType: byType}
 	var values []any
 	for _, e := range envs {

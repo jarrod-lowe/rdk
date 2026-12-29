@@ -96,6 +96,7 @@ func readCalls() []policyCase {
 		{"log group", group, logARN + "/acme/dev/api", logARN + "/aws/lambda/payroll"},
 		{"bucket", bucket, bucketARN + "acme-dev-photos-111111111111-us-east-1-an", bucketARN + "payroll"},
 		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
+		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
 	} {
 		out = append(out,
 			policyCase{"its " + own.name, true, own.actions, own.arn, ownTags},
@@ -131,6 +132,12 @@ func readCalls() []policyCase {
 		policyCase{"which user pools and addresses there are", true, "cognito-idp:ListUserPools cognito-idp:DescribeUserPoolDomain", "*", nil},
 		policyCase{"a thing by Cloud Control, which reads it as this role", true, "cloudformation:DescribeType cloudformation:GetResource cloudformation:GetResourceRequestStatus", "*", nil},
 		policyCase{"what others asked of Cloud Control", false, "cloudformation:ListResourceRequests cloudformation:ListResources cloudformation:BatchDescribeTypeConfigurations", "*", nil},
+		policyCase{"what gives a queue to its function", true, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, ownTags},
+		policyCase{"one of those that has no tags", true, "lambda:GetEventSourceMapping", feedARN, nil},
+		// AWS checks a read of one that is gone on "*", and not on its ARN (measured, DD-44).
+		policyCase{"one of those that is gone", true, "lambda:GetEventSourceMapping", noARN, nil},
+		policyCase{"another project's", false, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, otherTags},
+		policyCase{"another environment's", false, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 		policyCase{"its API", true, "apigateway:GET", apiARN, ownTags},
 		policyCase{"what is in its API", true, "apigateway:GET", apiARN + "/stages/$default", ownTags},
 		policyCase{"an API that is gone", true, "apigateway:GET", apiARN, nil},

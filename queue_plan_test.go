@@ -1,0 +1,263 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/kind/queue"
+)
+
+// fakeQueues keeps queues, the policies of roles, and the mappings of functions in memory. It
+// refuses what AWS's documentation says that AWS does, where the order of the changes matters.
+type fakeQueues struct {
+	mu       sync.Mutex
+	queues   map[string]jsonMap // the attributes, by name
+	tags     map[string]jsonMap
+	policies map[string]string // by role and name
+	mappings map[string]jsonMap
+	used     map[string]bool // each action, which the deploy roles need as well
+	calls    []string        // each change
+	other    []string        // requests it does not know
+}
+
+const fakeQueueARN = "arn:aws:sqs:ap-southeast-2:123456789012:"
+
+func (f *fakeQueues) seen() (calls, other []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	calls, f.calls = f.calls, nil
+	return calls, slices.Clone(f.other)
+}
+
+func (f *fakeQueues) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	body, _ := io.ReadAll(r.Body)
+	if _, action, ok := strings.Cut(r.Header.Get("X-Amz-Target"), "AmazonSQS."); ok {
+		var in jsonMap
+		if err := json.Unmarshal(body, &in); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.note("sqs", action, string(body))
+		out, code := f.sqs(action, in)
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		if code != "" {
+			w.Header().Set("X-Amzn-Query-Error", code+";Sender")
+			w.WriteHeader(http.StatusBadRequest)
+			out = jsonMap{"__type": "com.amazonaws.sqs#" + code[strings.LastIndexByte(code, '.')+1:], "message": code}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	if strings.Contains(r.URL.Path, "/event-source-mappings") || strings.Contains(r.URL.Path, "/tags/") {
+		status, out := f.lambda(r, body)
+		w.Header().Set("Content-Type", "application/json")
+		if status == http.StatusNotFound {
+			w.Header().Set("X-Amzn-Errortype", "ResourceNotFoundException")
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	form, _ := url.ParseQuery(string(body))
+	w.Header().Set("Content-Type", "text/xml")
+	key := form.Get("RoleName") + "/" + form.Get("PolicyName")
+	action := form.Get("Action")
+	result := ""
+	switch action {
+	case "GetCallerIdentity":
+		_, _ = w.Write([]byte(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>
+<Arn>arn:aws:iam::123456789012:user/x</Arn><UserId>x</UserId><Account>123456789012</Account>
+</GetCallerIdentityResult></GetCallerIdentityResponse>`))
+		return
+	case "GetUser": // the provider's first way to find the account, which a role is refused
+		w.WriteHeader(http.StatusForbidden)
+		return
+	case "PutRolePolicy":
+		f.policies[key] = form.Get("PolicyDocument")
+	case "DeleteRolePolicy":
+		delete(f.policies, key)
+	case "GetRolePolicy":
+		document, there := f.policies[key]
+		if !there {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`<ErrorResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><Error><Type>Sender</Type><Code>NoSuchEntity</Code><Message>x</Message></Error></ErrorResponse>`))
+			return
+		}
+		result = fmt.Sprintf(`<GetRolePolicyResult><RoleName>%s</RoleName><PolicyName>%s</PolicyName><PolicyDocument>%s</PolicyDocument></GetRolePolicyResult>`,
+			form.Get("RoleName"), form.Get("PolicyName"), url.QueryEscape(document))
+	default:
+		f.other = append(f.other, r.Method+" "+r.URL.Path+" "+action)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	f.note("iam", action, key)
+	_, _ = fmt.Fprintf(w, `<%[1]sResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/">%[2]s</%[1]sResponse>`, action, result)
+}
+
+func (f *fakeQueues) note(service, action, said string) {
+	f.used[service+":"+action] = true
+	if !strings.HasPrefix(action, "Get") && !strings.HasPrefix(action, "List") {
+		f.calls = append(f.calls, action+" "+said)
+	}
+}
+
+func (f *fakeQueues) sqs(action string, in jsonMap) (jsonMap, string) {
+	name, _ := in["QueueName"].(string)
+	if at, ok := in["QueueUrl"].(string); ok {
+		name = at[strings.LastIndexByte(at, '/')+1:]
+	}
+	q, there := f.queues[name]
+	if !there && action != "CreateQueue" {
+		return nil, "AWS.SimpleQueueService.NonExistentQueue"
+	}
+	change, _ := in["Attributes"].(jsonMap)
+	switch action {
+	case "CreateQueue", "SetQueueAttributes":
+		if text, _ := change["RedrivePolicy"].(string); text != "" {
+			var redrive struct {
+				DeadLetterTargetArn string `json:"deadLetterTargetArn"`
+			}
+			_ = json.Unmarshal([]byte(text), &redrive)
+			target := f.queues[strings.TrimPrefix(redrive.DeadLetterTargetArn, fakeQueueARN)]
+			allow, _ := target["RedriveAllowPolicy"].(string)
+			if target == nil || !strings.Contains(allow, `"`+fakeQueueARN+name+`"`) {
+				return nil, "InvalidParameterValue"
+			}
+		}
+		if !there {
+			q = jsonMap{"QueueArn": fakeQueueARN + name, "VisibilityTimeout": "30", "DelaySeconds": "0", "MaximumMessageSize": "262144", "ReceiveMessageWaitTimeSeconds": "0"}
+			f.queues[name], f.tags[name] = q, jsonMap{}
+			if tags, ok := in["tags"].(jsonMap); ok {
+				f.tags[name] = tags
+			}
+		}
+		for k, v := range change {
+			if q[k] = v; v == "" {
+				delete(q, k)
+			}
+		}
+		return jsonMap{"QueueUrl": "https://sqs.ap-southeast-2.amazonaws.com/123456789012/" + name}, ""
+	case "GetQueueAttributes":
+		return jsonMap{"Attributes": q}, ""
+	case "ListQueueTags":
+		return jsonMap{"Tags": f.tags[name]}, ""
+	case "TagQueue":
+		maps.Copy(f.tags[name], in["Tags"].(jsonMap))
+		return jsonMap{}, ""
+	case "UntagQueue":
+		for _, k := range in["TagKeys"].([]any) {
+			delete(f.tags[name], k.(string))
+		}
+		return jsonMap{}, ""
+	case "DeleteQueue":
+		if f.tags[name]["rdk:deletable"] != "true" {
+			return nil, "AccessDenied" // as the apply role would be
+		}
+		delete(f.queues, name)
+		return jsonMap{}, ""
+	}
+	f.other = append(f.other, action)
+	return nil, "UnsupportedOperation"
+}
+
+func (f *fakeQueues) lambda(r *http.Request, body []byte) (int, jsonMap) {
+	id := strings.Trim(r.URL.Path[strings.LastIndexByte(strings.TrimRight(r.URL.Path, "/"), '/'):], "/")
+	mapping, there := f.mappings[id]
+	if strings.Contains(r.URL.Path, "/tags/") {
+		f.note("lambda", "ListTags", "")
+		return http.StatusOK, jsonMap{"Tags": jsonMap{}}
+	}
+	action := map[string]string{http.MethodPost: "CreateEventSourceMapping", http.MethodGet: "GetEventSourceMapping", http.MethodPut: "UpdateEventSourceMapping", http.MethodDelete: "DeleteEventSourceMapping"}[r.Method]
+	f.note("lambda", action, string(body))
+	if r.Method != http.MethodPost && !there {
+		return http.StatusNotFound, jsonMap{"Message": "not found"}
+	}
+	switch r.Method {
+	case http.MethodPost:
+		if len(f.policies) == 0 {
+			return http.StatusBadRequest, jsonMap{"Message": "The function execution role does not have permissions to call ReceiveMessage on SQS"}
+		}
+		id = "11111111-2222-3333-4444-555555555555"
+		mapping = jsonMap{"UUID": id, "State": "Enabled", "EventSourceMappingArn": "arn:aws:lambda:ap-southeast-2:123456789012:event-source-mapping:" + id}
+		f.mappings[id] = mapping
+	case http.MethodDelete:
+		delete(f.mappings, id)
+		return http.StatusAccepted, mapping
+	case http.MethodGet:
+		return http.StatusOK, mapping
+	}
+	var in jsonMap
+	_ = json.Unmarshal(body, &in)
+	maps.Copy(mapping, in)
+	mapping["FunctionArn"] = in["FunctionName"]
+	return http.StatusAccepted, mapping
+}
+
+// A queue that gets a function, and loses it again. What only the real provider and an order
+// of changes can show: the redrive policy goes with the function, no change replaces the
+// queue, and nothing is left to change after an apply.
+func TestAQueueThroughItsChanges(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("the provider waits for SQS to settle")
+	}
+	tf := terraformBinary(t)
+	fake := &fakeQueues{queues: map[string]jsonMap{}, tags: map[string]jsonMap{}, policies: map[string]string{}, mappings: map[string]jsonMap{}, used: map[string]bool{}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "queue"), queue.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	const function = `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
+	steps := []struct {
+		name, inputs string
+		want         []string // in the changes that AWS got
+		summary      string
+	}{
+		{"alone, with a sender", `, "senders": {"0": {"rule": "arrived"}}`, []string{`"SqsManagedSseEnabled":"true"`, `rule/arrived`}, "2 added, 0 changed, 0 destroyed"},
+		{"a function", function + `, "deletion_protection": false`, []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`}, "5 added, 1 changed, 1 destroyed"},
+		{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`}, "0 added, 1 changed, 5 destroyed"},
+	}
+	for i, s := range steps {
+		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
+"provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
+"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "description": "Jobs"%s}}}`, s.inputs)})
+		if i == 0 {
+			initTerraform(t, tf, dir)
+		}
+		out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
+		calls, other := fake.seen()
+		if err != nil || len(other) > 0 {
+			t.Fatalf("%s: %v\n%s\n%v\nnot known here: %v", s.name, err, out, calls, other)
+		}
+		for _, want := range s.want {
+			if !strings.Contains(strings.Join(calls, "\n"), want) {
+				t.Errorf("%s: want %s in %v", s.name, want, calls)
+			}
+		}
+		if !strings.Contains(out, s.summary) {
+			t.Errorf("%s: want %s:\n%s", s.name, s.summary, out)
+		}
+		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
+			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
+		}
+	}
+	if left := fake.queues["demo-dev-jobs"]; len(fake.queues) != 1 || left["RedrivePolicy"] != nil {
+		t.Errorf("without a function there is still %v", fake.queues)
+	}
+	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(fake.used)))
+}

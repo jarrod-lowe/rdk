@@ -47,6 +47,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"variables":           "a function's `variables` are new",
 	"http-api":            "the kinds `http-api` and `policy/http-api` are new",
 	"user-pool":           "the kinds `user-pool` and `policy/user-pool` are new",
+	"queue":               "the kinds `queue` and `policy/queue` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

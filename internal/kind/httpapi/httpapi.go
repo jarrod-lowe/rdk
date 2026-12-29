@@ -215,6 +215,7 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 	for _, name := range doc.Functions() {
 		i := slices.IndexFunc(doc.Calls, func(c openapi.Call) bool { return c.Function == name })
 		out = append(out, schema.FunctionUse{Function: name, File: file, Line: doc.Calls[i].At.Line, Field: doc.Calls[i].At.Field,
+			Unknown: diag.CodeAPIFunctionUnknown, Stated: diag.CodeAPIFunctionTypes,
 			Input: "APIGatewayV2HTTPRequest", Output: "APIGatewayV2HTTPResponse", Package: packageOf(name),
 			LimitsFrom: limitsFrom, MaxTimeoutSeconds: maxTimeoutSeconds})
 	}

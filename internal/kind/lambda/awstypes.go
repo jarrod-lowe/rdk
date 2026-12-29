@@ -28,7 +28,13 @@ var awsTypes = []struct {
 	{"SQSEvent", AWSTypeInfo{eventsImport, "events.SQSEvent"}},
 }
 
-// AWSTypeNames returns the known AWS type names, sorted. The slice is fresh.
+// callerTypes are those that only a definition which calls a function can ask for
+// (schema.FunctionUse), as an author has no use for them.
+var callerTypes = map[string]AWSTypeInfo{
+	"SQSEventResponse": {eventsImport, "events.SQSEventResponse"},
+}
+
+// AWSTypeNames returns the AWS types that a definition can name, sorted. The slice is fresh.
 func AWSTypeNames() []string {
 	names := make([]string, len(awsTypes))
 	for i, t := range awsTypes {
@@ -43,5 +49,6 @@ func AWSType(name string) (AWSTypeInfo, bool) {
 	if i < len(awsTypes) && awsTypes[i].name == name {
 		return awsTypes[i].info, true
 	}
-	return AWSTypeInfo{}, false
+	info, ok := callerTypes[name]
+	return info, ok
 }

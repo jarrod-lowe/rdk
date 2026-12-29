@@ -79,10 +79,10 @@ func (Kind) Schema() schema.Kind {
 				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
 				Example:     "Makes thumbnails of uploaded images"},
 			{Name: "input", Type: schema.TypeRefType, Choices: choices,
-				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. A function that answers an http-api has neither this nor output, as the API's document says what it gets; any other has to have both.",
+				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. A function that answers an http-api or handles a queue has neither this nor output, as those say what it gets; any other has to have both.",
 				Example:     "{ type: ResizeRequest }"},
 			{Name: "output", Type: schema.TypeRefType, Choices: choices,
-				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. As for input, a function that answers an http-api has none.",
+				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. As for input, a function that answers an http-api or handles a queue has none.",
 				Example:     "{ aws: APIGatewayV2HTTPResponse }"},
 			{Name: "size_policy", Type: schema.IdentifierType,
 				Description: "How much memory the function gets, by a name that a policy of yours defines. The policy can give each type of environment its own number, where memory_mb is the same everywhere. A function has one or the other.",
@@ -227,21 +227,8 @@ func validateTypes(attrs map[string]any) *schema.FieldError {
 		if t == "" {
 			continue
 		}
-		if !isASCII(t) {
-			return &schema.FieldError{
-				Code:    diag.CodeBadTypeRef,
-				Field:   f.field,
-				Summary: fmt.Sprintf("field %q names type %q, which is not plain ASCII", f.field, t),
-				Hint:    "rename the type using only ASCII letters and digits, e.g. ResizeRequest",
-			}
-		}
-		if reservedIdents[t] {
-			return &schema.FieldError{
-				Code:    diag.CodeBadTypeRef,
-				Field:   f.field,
-				Summary: fmt.Sprintf("field %q names type %q, which the seeded handler.go already declares", f.field, t),
-				Hint:    "rename the type, e.g. ResizeRequest; Handler and New are reserved",
-			}
+		if fe := CheckOwnType(f.field, t); fe != nil {
+			return fe
 		}
 	}
 	if in.Type != "" && out.Type != "" && in.Type != out.Type && SnakeCase(in.Type) == SnakeCase(out.Type) {
@@ -250,6 +237,28 @@ func validateTypes(attrs map[string]any) *schema.FieldError {
 			Field:   "output",
 			Summary: fmt.Sprintf("input type %q and output type %q would both be seeded into %s", in.Type, out.Type, TypeFileName(in.Type)),
 			Hint:    "rename one of them so the two differ in more than capitalisation",
+		}
+	}
+	return nil
+}
+
+// CheckOwnType rejects a type of the user's that a field names, if its file would not be
+// portable or the seeded handler.go already has the name.
+func CheckOwnType(field, name string) *schema.FieldError {
+	if !isASCII(name) {
+		return &schema.FieldError{
+			Code:    diag.CodeBadTypeRef,
+			Field:   field,
+			Summary: fmt.Sprintf("field %q names type %q, which is not plain ASCII", field, name),
+			Hint:    "rename the type using only ASCII letters and digits, e.g. ResizeRequest",
+		}
+	}
+	if reservedIdents[name] {
+		return &schema.FieldError{
+			Code:    diag.CodeBadTypeRef,
+			Field:   field,
+			Summary: fmt.Sprintf("field %q names type %q, which the seeded handler.go already declares", field, name),
+			Hint:    "rename the type, e.g. ResizeRequest; Handler and New are reserved",
 		}
 	}
 	return nil
@@ -333,7 +342,22 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		}
 		inputs["variables"] = values
 	}
+	told := map[string]any{}
+	for _, c := range callersOf(attrs) {
+		if c.Tells != "" {
+			told[c.Name] = "${module." + c.Name + "." + c.Tells + "}"
+		}
+	}
+	if len(told) > 0 {
+		inputs["callers"] = told
+	}
 	return inputs, nil
+}
+
+// callersOf is the definitions that call the function (schema.CalledBy).
+func callersOf(attrs map[string]any) []schema.Caller {
+	callers, _ := attrs[schema.CalledBy].([]schema.Caller)
+	return callers
 }
 
 // Capabilities lists what a Lambda can receive from a connection: policies on
@@ -358,10 +382,18 @@ type place struct {
 // may have, so that the first environment is not the first to fail.
 func placesOf(attrs map[string]any, envs []naming.Environment) []place {
 	var out []place
+	told := 0 // what the function's callers tell it, at the least
+	for _, c := range callersOf(attrs) {
+		told += c.TellsBytes
+	}
 	add := func(name, typ string, length offer.Length) {
-		out = append(out, place{name, typ, append(ownEnvironment(attrs, typ),
+		pairs := append(ownEnvironment(attrs, typ),
 			offer.RenderedPair{Key: environmentVariable, Value: name, ValueLength: length, Source: rdkVariables},
-			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables})})
+			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables})
+		if told > 0 {
+			pairs = append(pairs, offer.RenderedPair{Key: schema.CallersVariable, ValueLength: offer.AtLeast(told), Source: rdkVariables})
+		}
+		out = append(out, place{name, typ, pairs})
 	}
 	for _, e := range envs {
 		add(e.Name, e.Type, offer.Exactly(len(e.Name)))
@@ -655,8 +687,8 @@ func (Kind) DeliveredKey(target, key string) string {
 // letters, digits and dashes, so a key is normally fine (dashes become
 // underscores); what remains is the names Lambda reserves, such as a target
 // called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME. TZ is refused as well: a
-// connection has no business changing the function's time zone. So are the two variables
-// that rdk gives every function: the module would put rdk's in place of a connection's. The
+// connection has no business changing the function's time zone. So are the
+// variables that rdk itself gives functions: the module would put rdk's in place of a connection's. The
 // output `type` of a target called rdk-environment has such a key. Others that start with
 // RDK_ are allowed, as a target may be called rdk-photos.
 func (Kind) CheckKey(key string) error {
@@ -666,8 +698,8 @@ func (Kind) CheckKey(key string) error {
 	if key == "TZ" {
 		return fmt.Errorf("%q is the function's time zone (reserved for the definition's own variables)", key)
 	}
-	if key == environmentVariable || key == environmentTypeVariable {
-		return fmt.Errorf("%q is reserved by rdk, which gives it to every function", key)
+	if key == environmentVariable || key == environmentTypeVariable || key == schema.CallersVariable {
+		return fmt.Errorf("%q is reserved by rdk, which gives it to functions", key)
 	}
 	return reservedByLambda(key)
 }
@@ -687,7 +719,7 @@ func reservedByLambda(key string) error {
 
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
-var moduleCallInputs = []string{"description", "environment", "log_retention_days", "memory_mb", "timeout_seconds", "variables", "zip_path"}
+var moduleCallInputs = []string{"callers", "description", "environment", "log_retention_days", "memory_mb", "timeout_seconds", "variables", "zip_path"}
 
 // ownEnvironment is the environment variables the definition itself sets in environments
 // of one type, by name. One with no value there is left out: rdk apply refuses it.

@@ -1,0 +1,15 @@
+kind: lambda
+name: worker
+description: Indexes and summarises emails
+timeout_seconds: 60
+connections:
+  core-table: [{}]
+  outbox: [{ profile: send }]
+limits:
+  one-account:
+    description: The account that the message is about
+    values:
+      account: { from: input.account }
+    allow:
+      core-table:
+        - { profile: read-write, rows: ["A#${account}#*"] }

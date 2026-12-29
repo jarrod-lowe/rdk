@@ -50,7 +50,7 @@ func (a readAction) service() string { return strings.SplitN(a.name, ":", 2)[0] 
 var readVerb = regexp.MustCompile(`(?i)^(batchget|describe|get|list)`)
 
 // allOf are the services whose every reading action is in the list.
-var allOf = []string{"dynamodb", "iam", "lambda", "logs", "s3"}
+var allOf = []string{"dynamodb", "iam", "lambda", "logs", "s3", "sqs"}
 
 // The policy, by the list and not by what its own denial says: what returns contents is
 // refused to both roles, also where a definition has the whole service, and what a
@@ -171,7 +171,7 @@ func TestNoReadingActionIsMissing(t *testing.T) {
 				}
 			}
 		}
-		if n < 10 {
+		if n < 5 { // SQS has 6, the fewest of these services
 			t.Errorf("cfn-lint names %d reading actions of %s: %.300s", n, svc, findings[0].Message)
 		}
 	}

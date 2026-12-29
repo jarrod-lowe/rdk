@@ -378,10 +378,10 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 
 ## Published addresses: what is left
 
-A project publishes the addresses of its APIs, user pools and own modules, and others read them (DD-43). Not done:
+A project publishes the addresses of its APIs, queues, user pools and own modules, and others read them (DD-43). Not done:
 
 - **A test in AWS**, with two projects that each have `test` and `prod`.
-- **Queues and event buses as targets** (R14 and R18). A kind joins by saying what its definitions can publish (`kind.AddressSource`).
+- **Event buses as targets** (R18). A kind joins by saying what its definitions can publish (`kind.AddressSource`).
 - **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
 - **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
 - **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
@@ -398,24 +398,23 @@ review of the pull request is what guards this.
 already reads the plan as JSON for its comment. It would print the role's address and nothing of the policy, and say so if
 the trust is not known yet. It finds mistakes, and does not stop anyone: a branch can change the pipeline too.
 
-## Queues: what was learned, for an example or a kind
+## Queues: what is left
 
-**Why.** A queue in custom Terraform works like anything else there, and rdk knows nothing of it. These are the things
-that its author must get right. They belong in an example in the README, and would be what a kind for queues does by itself, if one comes.
-From AWS's documentation, unless it says otherwise.
+`kind: queue` (DD-44) does most of what this section had learned: the visibility timeout, failures one by one, and a second queue for
+what keeps failing. Not done:
 
-- **Visibility timeout:** 6 times the function's timeout, plus the batch window. A mapping is refused if the queue's is
-  under the function's.
-- **Partial failures:** with `ReportBatchItemFailures` on the mapping, and `events.SQSEventResponse` from the function,
-  only the messages that failed come back. Without the setting the report is ignored, and the whole batch is deleted. An empty or
-  misspelt report can count as a success, or as a failure of the whole batch.
-- **A queue for failures**, with a `maxReceiveCount` of 5 or more. Without one, a message that always fails returns until it
-  expires, four days by default.
-- **Batches** over 10 need a window of at least 1 second.
-- **FIFO:** batches of at most 10, no window, and the function must stop at the first failure.
+- **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
+  deletion, but the function is disconnected first (measured).
+- **Delay (R24), pausing (R25), alarms (R15), and events from the table (R20).**
+- **A function that serves a queue and something else**, such as a schedule (R23).
+- **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.
-- **To replace or rename one without loss:** a second queue beside it, the senders moved over, wait until the first is empty and
+
+For a queue in custom Terraform, or a change to the kind:
+
+- **Batches** over 10 need a window of at least 1 second.
+- **To replace or rename a queue without loss:** a second queue beside it, the senders moved over, wait until the first is empty and
   look at its queue for failures, then remove it.
 - **The provider** retries a mapping for ten minutes when the role may not read yet (read in its source, not measured).
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said

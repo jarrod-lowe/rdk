@@ -2022,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, and 10 since DD-43). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, and 11 since DD-44). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2455,7 +2455,7 @@ goes wrong when something is replaced. To read the other's Terraform state inste
 
 - **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
   definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
-  they are a contract. An API has `url` and `arn`. A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
+  they are a contract. An API has `url` and `arn`, and so has a queue (DD-44). A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
   or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
   hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
 - **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
@@ -2507,6 +2507,49 @@ would let `dev` call `prod`.
 
 ---
 
+## DD-44 — Work that waits in a queue
+
+**Decision (the user's, 2026-12-29).** `kind: queue` is an SQS queue that gives its messages to a function, one at a time. A message
+that keeps failing is set aside alone. The design is `docs/superpowers/specs/2026-12-29-queue-design.md`.
+
+- **The queue names the function**, as an API does. One function can serve several queues, but not a queue and an API. How a kind
+  calls a function is now in one place for both kinds (`kind.FunctionCaller`).
+- **The numbers for trying again are in a policy** (`policy/queue`), and a queue names a set of waits. A policy always applies: the default
+  one waits 1, 5, 15 and 60 minutes. The list also sets the number of tries.
+- **rdk's code sets the wait after each failure**, as SQS has only one wait for a queue. After a crash or a timeout it cannot, so the
+  message comes back after 6 times the function's timeout.
+- **One message in a call by default.** Only then can a crash not affect another message.
+- **The method for a new queue returns an error**, so no message is lost before it is written.
+- **The log never has what is in a message.** The user's own errors and panics are logged as they are, and the seeded file warns of that.
+- **`limits` count for each message** (DD-37), with values from the message. They are as true as whoever sent it.
+- **The access for the wait is not in the credentials of a method with limits.** rdk's code uses it apart from those.
+- **Senders outside the project are named**, as rules and roles. The queue's policy lets in only those, but a role with broad rights gets in anyway (below).
+- **`rdk:deletable` is the protection**, as SQS has none. The apply role can delete a queue only with that tag, which
+  `deletion_protection: false` adds. The set-aside queue has the same tag.
+- **The pull request's plan warns** when a queue is deleted or replaced, or loses its protection.
+- **A project can publish a queue's `url` and `arn`** (DD-43). A rule of EventBridge's needs the ARN.
+- **`RolesVersion` is 11.** The apply role may make, change and tag the project's queues, and the triggers of its own functions only. It may not send,
+  receive, move or purge messages. The boundary lets functions use the environment's own queues only. The apply role's inline policies are now at 9,626 of
+  AWS's 10,240 characters at the longest names, so the next kind has little room there. A
+  repository's own `access` has 3,341 characters left in the boundary, where it had 3,727. What both roles may read is at 5,136 of 6,144.
+- **Both roles may look for a trigger that is gone** (`ReadGoneMappings`). Terraform does that after it deletes one, and AWS checks it on `*`. Without
+  this, no queue with a function could be deleted, and every later plan failed. The live test showed it. One that has another project's or
+  environment's tags is refused.
+
+**Not chosen.** Retry numbers in the queue's own definition. SQS's single wait for all tries. A queue that takes `input` from the function's definition,
+as two queues of one function have different messages. A check that stops the plan, as for user pools: it is in the backlog.
+
+**Residual risk / still open.**
+
+- **The live test passed on 2026-12-29**, and the design has what it showed. Not tested: the real 14 days, the default waits, and the limit on
+  how many run at once under load.
+- **AWS cannot limit what a queue's policy says.** Merged Terraform could open a queue to someone else, and the review guards against it.
+- **A module of the user's that may delete any queue of the project** can do so without the tag. The bootstrap's README says so.
+- **A role with broad rights to SQS can send** without being named, such as an administrator's.
+- **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2544,6 +2587,7 @@ would let `dev` call `prod`.
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
+| — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |

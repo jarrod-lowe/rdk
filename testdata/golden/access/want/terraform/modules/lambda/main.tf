@@ -22,6 +22,8 @@ locals {
     var.adot_layer_arn,
     "arn:aws:lambda:${data.aws_region.current.region}:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4",
   )
+
+  callers = length(var.callers) > 0 ? { RDK_CALLERS = jsonencode(var.callers) } : {}
 }
 
 resource "aws_cloudwatch_log_group" "this" {
@@ -142,7 +144,7 @@ resource "aws_lambda_function" "this" {
   # apply succeeded, or it failed if anything else about the function changed. From one
   # variable to others there is no such trouble. No name is in two of these: rdk refuses that.
   environment {
-    variables = merge(var.variables, var.connection_values, { RDK_ENVIRONMENT = var.environment.name, RDK_ENVIRONMENT_TYPE = var.environment.type })
+    variables = merge(var.variables, var.connection_values, { RDK_ENVIRONMENT = var.environment.name, RDK_ENVIRONMENT_TYPE = var.environment.type }, local.callers)
   }
 
   # The log group must exist first, or Lambda creates its own unmanaged one

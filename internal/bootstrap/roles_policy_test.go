@@ -273,6 +273,11 @@ const (
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
+	// feedARN is an event source mapping, whose ARN has only an id.
+	feedARN = "arn:aws:lambda:us-east-1:111111111111:event-source-mapping:x"
+	// noARN is where AWS checks a call on nothing in particular, which only "*" matches.
+	noARN = "nothing in particular"
 	// publishedARN is what projects publish for each other in every environment (DD-43).
 	publishedARN = "arn:aws:ssm:us-east-1:111111111111:parameter/published/"
 
@@ -311,6 +316,7 @@ type policyCase struct {
 
 // requests is the case's calls. "*" stands for a resource of the action's own
 // service, in own names.
+// Where on is "*", a call gets something of the project's, but noARN is IAM's own "*".
 func (c policyCase) requests() []request {
 	resourceFor := map[string]string{"lambda": fnARN + "acme-dev-api", "logs": logARN + "/acme/dev/api", "s3": bucketARN + "acme-dev-photos", "dynamodb": tableARN + "acme-dev-main", "iam": ownRole + "acme-dev-api"}
 	var out []request
@@ -321,6 +327,8 @@ func (c policyCase) requests() []request {
 			if r.resource = resourceFor[service]; r.resource == "" {
 				r.resource = "arn:aws:" + service + ":us-east-1:111111111111:thing/acme-dev-x"
 			}
+		} else if c.on == noARN {
+			r.resource = "*"
 		}
 		out = append(out, r)
 	}
@@ -375,6 +383,13 @@ const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResour
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
 const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
 
+// queueChanges is what the apply role may do to a queue that is there, but for its tags and for
+// deleting it.
+const queueChanges = "sqs:SetQueueAttributes"
+
+// messages is every action that sends, shows, moves or deletes what is in a queue.
+const messages = "sqs:SendMessage sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:PurgeQueue sqs:StartMessageMoveTask sqs:CancelMessageMoveTask"
+
 // changeRole is every action that changes a role, but for its tags and boundary.
 const changeRole = "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole"
 
@@ -404,6 +419,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	wrong := keys{"iam:PermissionsBoundary": {"arn:aws:iam::aws:policy/AdministratorAccess"}}
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
+	deletable := keys{"aws:ResourceTag/rdk:deletable": {"true"}}
+	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
 	none := keys{}
 	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
 	checkedBy := func(types ...string) keys { return keys{"apigateway:Request/RouteAuthorizationType": types} }
@@ -427,6 +444,15 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change an address", true, "ssm:PutParameter ssm:DeleteParameter", publishedARN + "dev/acme/api/url", own},
 		{"change an address's description tag", true, "ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", merge(own, purpose)},
 		{"take a tag off an address", true, "ssm:RemoveTagsFromResource", publishedARN + "dev/acme/api/url", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		// AWS counts the tags in the request for a new queue and a new mapping (measured, for DD-23).
+		{"create a queue", true, "sqs:CreateQueue sqs:TagQueue", queueARN + "acme-dev-jobs-set-aside", made},
+		{"change a queue", true, queueChanges, queueARN + "acme-dev-jobs", own},
+		{"say that a queue may go", true, "sqs:TagQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
+		{"take that back", true, "sqs:UntagQueue", queueARN + "acme-dev-jobs", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
+		{"delete a queue that may go", true, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, deletable)},
+		{"give a queue to its function", true, "lambda:CreateEventSourceMapping lambda:TagResource", feedARN, merge(made, toOurs)},
+		{"change how its function gets messages", true, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toOurs)},
+		{"take a queue from its function", true, "lambda:DeleteEventSourceMapping", feedARN, merge(own, toOurs)},
 		{"change a table's description tag", true, "dynamodb:TagResource", tableARN + "acme-dev-main", merge(own, purpose)},
 		{"create a role", true, "iam:CreateRole iam:TagRole", ownRole + "acme-dev-api", merge(made, bounded)},
 		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole", ownRole + "acme-dev-api", merge(own, bounded)},
@@ -678,6 +704,25 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change another project's table whose name overlaps", false, tableChanges, tableARN + "acme-dev-x-main", other},
 		{"change another environment's table", false, tableChanges, tableARN + "acme-prod-main", sibling},
 
+		// Queues: the settings and never the messages. One goes only once it says that it may.
+		{"touch the messages of a queue", false, messages, queueARN + "acme-dev-jobs", merge(own, deletable)},
+		{"delete a queue that does not say it may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", own},
+		{"delete a queue that says it may not", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
+		{"delete another project's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-x-jobs", merge(other, deletable)},
+		{"delete another environment's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(sibling, deletable)},
+		{"delete a queue by its tags alone", false, "sqs:DeleteQueue " + queueChanges, queueARN + "payroll", merge(own, deletable)},
+		{"let someone into a queue, by a call that rdk does not use", false, "sqs:AddPermission sqs:RemovePermission", queueARN + "acme-dev-jobs", own},
+		{"create a queue untagged", false, "sqs:CreateQueue", queueARN + "acme-dev-jobs", none},
+		{"create a queue with another name", false, "sqs:CreateQueue sqs:TagQueue", queueARN + "acme-prod-jobs", made},
+		{"change an untagged queue", false, queueChanges, queueARN + "acme-dev-jobs", none},
+		{"take an untagged queue", false, "sqs:TagQueue", queueARN + "acme-dev-jobs", send},
+		{"change another project's queue whose name overlaps", false, queueChanges + " sqs:TagQueue sqs:UntagQueue", queueARN + "acme-dev-x-jobs", other},
+		{"give a queue to another environment's function", false, "lambda:CreateEventSourceMapping", feedARN, merge(made, toTheirs)},
+		{"move a queue to another environment's function", false, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toTheirs)},
+		{"give a queue to a function that is not named", false, "lambda:CreateEventSourceMapping", feedARN, made},
+		{"feed its function untagged", false, "lambda:CreateEventSourceMapping", feedARN, toOurs},
+		{"change another project's mapping", false, "lambda:UpdateEventSourceMapping lambda:DeleteEventSourceMapping", feedARN, merge(other, toOurs)},
+
 		{"publish an address untagged", false, "ssm:PutParameter", publishedARN + "dev/acme/api/url", none},
 		{"change an address that is not tagged", false, addressChanges, publishedARN + "dev/acme/api/url", none},
 		{"take one that is not tagged", false, "ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", send},
@@ -695,6 +740,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change what is not one resource of its own", false, "lambda:CreateEventSourceMapping lambda:PublishLayerVersion logs:PutResourcePolicy", "arn:aws:any:us-east-1:111111111111:thing/x", merge(own, send)},
 	}
 	guardCases = []policyCase{
+		{"feeding another environment's function, whatever allows it", false, "lambda:CreateEventSourceMapping lambda:UpdateEventSourceMapping", feedARN, merge(made, toTheirs)},
+		{"feeding its own", true, "lambda:CreateEventSourceMapping lambda:UpdateEventSourceMapping", feedARN, merge(made, toOurs)},
 		{"its own roles", false, changeRole + " iam:CreateRole iam:PassRole iam:PutRolePermissionsBoundary iam:TagRole", roleARN + "acme-dev-rdk-apply", merge(own, send)},
 		{"the plan role", false, changeRole, roleARN + "acme-dev-rdk-plan", own},
 		// No action with these verbs is on a role today.
@@ -958,7 +1005,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 				continue // that a tag is not there: this limits further, and compares nothing
 			}
 			for key, v := range block.(map[string]any) {
-				if _, tag, ok := strings.Cut(key, "Tag/"); ok {
+				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues asks for that beside them
 					both[tag]++
 					if want := map[string]string{TagProject: "${Project}", TagEnvironment: "${Environment}"}[tag]; v != want {
 						t.Errorf("%s compares %s with %v, want %s", sid, key, v, want)
@@ -1028,13 +1075,14 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// pools (DD-42) took it to 7,920: 20 actions, each written out so that none is about users,
 	// and Cloud Control's three. Published addresses (DD-43) took it to 8,806: 213 are to write
 	// them, and the rest is what both roles have, which is here to leave the read policy's room to
-	// what definitions add.)
-	if total > 8900 {
+	// what definitions add. Queues (DD-44) took it to 9,626: a queue goes only with a tag that says
+	// so, which is a statement, and so is whose function an event source mapping may feed.)
+	if total > 9700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
-	// Without its comments it went from 43,288 bytes to 26,769. The rest of the 51,200 is for what the
+	// Without its comments it went from 43,288 bytes to 26,769, and with queues it is 31,508. The rest of the 51,200 is for what the
 	// definitions add: their permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 30000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 32000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1047,7 +1095,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 10, "95b92536aa0f4977cf59ce34f7adbd8261b9ab9d46c00fbad468213060c24af2"
+	const version, hash = 11, "3ba868a318e030ee45bb3b0130d8a3999840c1aecb22983395b7b1ce9694d74a"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1068,6 +1116,7 @@ func boundaryCases() []policyCase {
 	sibling := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}
 	none := keys{}
 	const objects = "s3:GetObject s3:PutObject s3:DeleteObject s3:AbortMultipartUpload"
+	const handle = "sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:GetQueueAttributes sqs:SendMessage"
 	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
@@ -1077,6 +1126,15 @@ func boundaryCases() []policyCase {
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
 		{"use the rows of its tables", true, rows, tableARN + "acme-dev-main", own},
+
+		{"handle its queues' messages, and send some", true, handle, queueARN + "acme-dev-jobs", own},
+		{"use a queue with no tags", false, handle, queueARN + "acme-dev-jobs", none},
+		{"use a queue with one of the tags", false, handle, queueARN + "acme-dev-jobs", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"use a queue with the other tag", false, handle, queueARN + "acme-dev-jobs", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"use another project's queue whose name overlaps", false, handle, queueARN + "acme-dev-x-jobs", other},
+		{"use another environment's queue", false, handle, queueARN + "acme-prod-jobs", sibling},
+		{"use a queue with another name, by its tags alone", false, handle, queueARN + "payroll", own},
+		{"change a queue, empty it, or move its messages", false, "sqs:SetQueueAttributes sqs:DeleteQueue sqs:TagQueue sqs:PurgeQueue sqs:StartMessageMoveTask sqs:AddPermission", queueARN + "acme-dev-jobs", own},
 
 		{"scan a table, or use PartiQL, which can", false, "dynamodb:Scan dynamodb:PartiQLSelect dynamodb:PartiQLInsert dynamodb:PartiQLUpdate dynamodb:PartiQLDelete", tableARN + "acme-dev-main", own},
 		{"read a table's stream", false, "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream", tableARN + "acme-dev-main/stream/2026", own},
@@ -1181,9 +1239,10 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN}
-	// A table's tags count from the start, and a new bucket's do not yet.
-	tags := map[string]keys{"dynamodb-table": {"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "queue": queueARN + "acme-dev-photos"}
+	// A table's and a queue's tags count from the start, and a new bucket's do not yet.
+	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
+	tags := map[string]keys{"dynamodb-table": own, "queue": own}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
 		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},

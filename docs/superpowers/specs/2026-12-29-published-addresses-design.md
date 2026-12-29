@@ -1,6 +1,6 @@
 # Published addresses
 
-**Status:** approved on 29 December 2026 (DD-43). The two kinds and the deploy roles' permissions are built, with an `http-api`, a
+**Status:** approved on 29 December 2026 (DD-43). The two kinds and the deploy roles' permissions are built, with an `http-api`, a `queue`, a
 `user-pool` or a module of the user's as the target. Nothing has run in AWS yet: see [the order of the work](#the-order-of-the-work).
 
 A project publishes the addresses of its entry points, and another project in the same AWS account reads them. Nobody copies a URL, or an ARN
@@ -39,7 +39,8 @@ addresses:
 | --- | --- |
 | `http-api` (R4) | `url`, and `arn`, which is how the ARN of each call starts |
 | `user-pool` (R9) | `issuer`, `login-url`, and `<client>-client-id` for each client in its definition. Not the pool's ID, its ARN or its scopes |
-| A queue or an event bus (R14, R18) | To be set with them |
+| `queue` (R14, DD-44) | `url`, and `arn`, which a rule of EventBridge needs. Whoever sends also has to be in its `senders` |
+| An event bus (R18) | To be set with it |
 | `terraform` | The outputs that `values` names |
 | A bucket, table, function or AI model | Refused: these are not entry points for other repositories |
 

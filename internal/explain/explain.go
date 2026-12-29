@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -237,12 +238,12 @@ func (t table) text() string {
 	return strings.Join(lines, "\n")
 }
 
-// plain is a value as text. A list has only addresses, which have no spaces in them.
+// plain is a value as text. A list of texts has only addresses, which have no spaces in them.
 func plain(v any) string {
 	if list, ok := v.([]string); ok {
 		return strings.Join(list, " ")
 	}
-	return fmt.Sprint(v)
+	return schema.ValueText(v)
 }
 
 // cell is a value in the table. Without one, rdk apply refuses the environment. A text
@@ -304,7 +305,7 @@ func (t table) records() []diag.Diagnostic {
 			var lost []string
 			items := [][]diag.Attr{}
 			for _, v := range c[1:] {
-				lost = append(lost, fmt.Sprintf("%v (%s)", v.Value, t.source(v.Source, true)))
+				lost = append(lost, fmt.Sprintf("%s (%s)", plain(v.Value), t.source(v.Source, true)))
 				items = append(items, t.attrs(v))
 			}
 			text := fmt.Sprintf("%s is %s in %s: %s", r.setting, cell(c[0]), e.Name, t.source(c[0].Source, true))
