@@ -71,8 +71,8 @@ func TestModifyThreads(t *testing.T) {
 	r.Body = `{"ids":["a","b"],"action":"add","note":null,"raw":"aGk=","options":{"extra":{"x":[1]}}}`
 	out, last, _ := send(t, r)
 	got := last.(api.ModifyThreadsRequest).Body
-	if out.StatusCode != 200 || out.Body != `{"changed":2}` || got.Action != api.ChangeActionAdd || got.Priority != api.ChangePriorityN0 ||
-		!got.Note.IsNull() || got.Score != nil || string(got.Raw) != "hi" || !got.Options.Quiet || string(got.Options.Extra) != `{"x":[1]}` {
+	if out.StatusCode != 200 || out.Body != `{"changed":2}` || got.Action != api.ChangeActionAdd || got.Priority != api.ChangePriority0 ||
+		!got.Note.Present || got.Note.Value != nil || got.Score != nil || string(got.Raw) != "hi" || !got.Options.Quiet || string(got.Options.Extra) != `{"x":[1]}` {
 		t.Errorf("answer %+v, request %+v", out, got)
 	}
 	for id, want := range map[string]int{"conflict": 409, "wrong-range": 500, "error": 500, "panic": 500, "nothing": 500, "nil-pointer": 500} {

@@ -7,188 +7,95 @@ import (
 	"time"
 
 	"example.com/m/rdk-managed/httpapi"
-	"github.com/oapi-codegen/nullable"
 )
 
-// Defines values for ChangeAction.
+// Address is components.schemas.Address in the API's document.
+type Address struct {
+	Email string                   `json:"email"`
+	Name  httpapi.Optional[string] `json:"name,omitzero"`
+}
+
+// Change is components.schemas.Change in the API's document.
+type Change struct {
+	Ids      []string                 `json:"ids"`
+	Action   ChangeAction             `json:"action"`
+	Priority ChangePriority           `json:"priority"`
+	Note     httpapi.Optional[string] `json:"note,omitzero"`
+	Score    *float64                 `json:"score,omitzero"`
+	Raw      []byte                   `json:"raw,omitzero"`
+	Options  *ChangeOptions           `json:"options,omitzero"`
+}
+
+// ChangeAction is components.schemas.Change.properties.action in the API's document.
+type ChangeAction string
+
+// The values of ChangeAction.
 const (
 	ChangeActionAdd    ChangeAction = "add"
 	ChangeActionRemove ChangeAction = "remove"
 )
 
-// Defines values for ChangePriority.
-const (
-	ChangePriorityMinus1 ChangePriority = -1
-	ChangePriorityN0     ChangePriority = 0
-	ChangePriorityN1     ChangePriority = 1
-)
-
-// Defines values for State.
-const (
-	StateEmpty   State = ""
-	StateOnHold  State = "on hold"
-	StateOnHold1 State = "On Hold"
-	StateOpen    State = "open"
-)
-
-// Address defines model for Address.
-type Address struct {
-	Email string                    `json:"email"`
-	Name  nullable.Nullable[string] `json:"name,omitzero"`
-}
-
-// Change defines model for Change.
-type Change struct {
-	Action   ChangeAction              `json:"action"`
-	Ids      []string                  `json:"ids"`
-	Note     nullable.Nullable[string] `json:"note,omitzero"`
-	Options  *ChangeOptions            `json:"options,omitzero"`
-	Priority ChangePriority            `json:"priority"`
-	Raw      []byte                    `json:"raw,omitzero"`
-	Score    *float64                  `json:"score,omitzero"`
-}
-
-// ChangeAction defines model for ChangeAction.
-type ChangeAction string
-
-// ChangeOptions defines model for ChangeOptions.
+// ChangeOptions is components.schemas.Change.properties.options in the API's document.
 type ChangeOptions struct {
-	Extra json.RawMessage `json:"extra,omitzero"`
 	Quiet bool            `json:"quiet"`
+	Extra json.RawMessage `json:"extra,omitzero"`
 }
 
-// ChangePriority defines model for ChangePriority.
+// ChangePriority is components.schemas.Change.properties.priority in the API's document.
 type ChangePriority int64
 
-// Echo200 is the answer 200 to ANY /echo.
+// The values of ChangePriority.
+const (
+	ChangePriorityMinus1 ChangePriority = -1
+	ChangePriority0      ChangePriority = 0
+	ChangePriority1      ChangePriority = 1
+)
+
+// LabelId is components.schemas.LabelId in the API's document.
 //
-// The same.
-type Echo200 struct {
-	Body json.RawMessage `json:"Body"`
-}
+// The id of a label.
+type LabelId string
 
-// EchoRequest is a request to ANY /echo, checked against the API's document.
-type EchoRequest struct {
-	Body   json.RawMessage `json:"Body,omitzero"`
-	Caller httpapi.Caller  `json:"-"`
-
-	// Method is the request's method, such as GET.
-	Method string `json:"-"`
-}
-
-// GetMessage200 is the answer 200 to GET /threads/{thread_id}/messages/{number}.
-//
-// The message as it came.
-type GetMessage200 struct {
-	// Body is of the type message/rfc822.
-	Body []byte `json:"-"`
-}
-
-// GetMessageRequest is a request to GET /threads/{thread_id}/messages/{number}, checked against the API's document.
-type GetMessageRequest struct {
-	Caller   httpapi.Caller `json:"-"`
-	Number   int64          `json:"Number"`
-	ThreadId string         `json:"ThreadId"`
-}
-
-// LabelId The id of a label.
-type LabelId = string
-
-// ListThreads200 is the answer 200 to GET /threads.
-//
-// One page of threads.
-type ListThreads200 struct {
-	Body   ListThreads200Body `json:"Body"`
-	XNext  *string            `json:"X-Next,omitzero"`
-	XTotal int64              `json:"X-Total"`
-}
-
-// ListThreads200Body defines model for ListThreads200Body.
+// ListThreads200Body is paths["/threads"].get.responses["200"].content["application/json"].schema in the API's document.
 type ListThreads200Body struct {
 	Threads []Thread `json:"threads"`
 }
 
-// ListThreadsDefault is the answer default to GET /threads.
-//
-// What went wrong.
-type ListThreadsDefault struct {
-	Body Problem `json:"Body"`
-
-	// Status is the status of the answer, from 200 to 599.
-	Status int `json:"-"`
-}
-
-// ListThreadsRequest is a request to GET /threads, checked against the API's document.
-type ListThreadsRequest struct {
-	After  *time.Time     `json:"After,omitzero"`
-	Caller httpapi.Caller `json:"-"`
-
-	// Label The id of a label.
-	Label LabelId `json:"Label"`
-	Limit int64   `json:"Limit"`
-
-	// State Only threads in one of these states.
-	State      []State `json:"State,omitzero"`
-	XRequestId *string `json:"XRequestId,omitzero"`
-}
-
-// ModifyThreads200 is the answer 200 to POST /threads:modify.
-//
-// How many were changed.
-type ModifyThreads200 struct {
-	Body ModifyThreads200Body `json:"Body"`
-}
-
-// ModifyThreads200Body defines model for ModifyThreads200Body.
+// ModifyThreads200Body is paths["/threads:modify"].post.responses["200"].content["application/json"].schema in the API's document.
 type ModifyThreads200Body struct {
 	Changed int32 `json:"changed"`
 }
 
-// ModifyThreads4XX is the answer 4XX to POST /threads:modify.
-//
-// What went wrong.
-type ModifyThreads4XX struct {
-	Body Problem `json:"Body"`
-
-	// Status is the status of the answer, such as 400.
-	Status int `json:"-"`
-}
-
-// ModifyThreadsRequest is a request to POST /threads:modify, checked against the API's document.
-type ModifyThreadsRequest struct {
-	Body   Change         `json:"Body"`
-	Caller httpapi.Caller `json:"-"`
-}
-
-// Problem defines model for Problem.
+// Problem is components.schemas.Problem in the API's document.
 type Problem struct {
 	Code int64   `json:"code"`
 	Text *string `json:"text,omitzero"`
 }
 
-// PutMessageRequest is a request to PUT /threads/{thread_id}/messages/{number}, checked against the API's document.
-type PutMessageRequest struct {
-	// Body is the body as it came, or nil if there is none.
-	Body     []byte         `json:"-"`
-	Caller   httpapi.Caller `json:"-"`
-	Number   int64          `json:"Number"`
-	ThreadId string         `json:"ThreadId"`
-}
-
-// State What a thread waits for.
+// State is components.schemas.State in the API's document.
+//
+// What a thread waits for.
 type State string
 
-// Thread defines model for Thread.
-type Thread struct {
-	Archived *time.Time       `json:"archived"`
-	Counts   map[string]int64 `json:"counts,omitzero"`
-	From     Address          `json:"from"`
-	Id       string           `json:"id"`
-	Labels   []LabelId        `json:"labels"`
-	Parent   *Thread          `json:"parent,omitzero"`
-	Replies  []Thread         `json:"replies,omitzero"`
+// The values of State.
+const (
+	// Someone has to answer.
+	StateOpen   State = "open"
+	StateOnHold State = "on hold"
 
-	// State What a thread waits for.
-	State *State    `json:"state,omitzero"`
-	To    []Address `json:"to,omitzero"`
+// "On Hold" has no constant: its name would be empty, or that of another. Write it as it is.
+// "" has no constant: its name would be empty, or that of another. Write it as it is.
+)
+
+// Thread is components.schemas.Thread in the API's document.
+type Thread struct {
+	Id       string           `json:"id"`
+	From     Address          `json:"from"`
+	To       []Address        `json:"to,omitzero"`
+	Labels   []LabelId        `json:"labels"`
+	Archived *time.Time       `json:"archived"`
+	State    *State           `json:"state,omitzero"`
+	Replies  []Thread         `json:"replies,omitzero"`
+	Parent   *Thread          `json:"parent,omitzero"`
+	Counts   map[string]int64 `json:"counts,omitzero"`
 }

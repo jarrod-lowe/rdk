@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	"github.com/aws/aws-lambda-go/events"
-	"github.com/oapi-codegen/nullable"
 
 	api "example.com/m/rdk-managed/api/mail"
 	"example.com/m/rdk-managed/httpapi"
@@ -25,7 +24,7 @@ func (h *Handler) ListThreads(_ context.Context, request api.ListThreadsRequest)
 	}
 	next, state := "n1", api.StateOpen
 	threads := []api.Thread{{
-		Id: "t1", From: api.Address{Email: "a@example.com", Name: nullable.NewNullNullable[string]()}, State: &state,
+		Id: "t1", From: api.Address{Email: "a@example.com", Name: httpapi.Null[string]()}, State: &state,
 		Replies: []api.Thread{}, Parent: &api.Thread{Id: "t0", From: api.Address{Email: "b@example.com"}},
 	}}
 	return api.ListThreads200{XTotal: 1, XNext: &next, Body: api.ListThreads200Body{Threads: threads}}, nil
