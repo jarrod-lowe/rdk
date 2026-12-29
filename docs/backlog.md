@@ -266,34 +266,45 @@ of which rdk has. Policies, for how often they run in each type of environment.
 
 ## Canary deployments
 
-**Why.** A deployment replaces a function's code for every caller at once. A fault that the tests did not find then reaches
-everyone, and the way back is another commit and another deployment.
+**Why.** A deployment changes everything for every caller at once. A fault that the tests did not find then reaches everyone,
+and the way back is another commit and another deployment.
 
-**What it does.** A new version gets a small part of the real calls first. If it does well for a while, it gets the rest. If
-not, all calls go back to the old version, with nobody having to act.
+**What it does.** A change gets a small part of the real use first. If it does well for a while, it gets the rest. If not, all
+use goes back to what was there before, with nobody having to act. This is for whatever a deployment changes, and not only
+for functions.
 
-**What it touches.**
+**What it touches.** Every kind, each of which would say how it can be changed little by little, or that it cannot. What AWS
+offers differs:
 
-- **The `lambda` module.** Everything calls the function's latest code today. Lambda can split calls between two
-  published versions behind an alias, so rdk would have to publish versions and make an alias.
-- **Everything that calls a function,** which would have to call the alias: APIs, later queues and schedules, the permissions
-  for each, and raw Terraform that is given a function's ARN. API Gateway's own canary releases are for REST APIs only,
-  and rdk makes HTTP APIs.
-- **The pipeline,** which would wait for the result, and Terraform, which must not see the moving split as a change to undo.
-  AWS CodeDeploy can move the calls and go back when an alarm goes off. It would need permissions in the roles stack.
-- **An alarm** that says that the new version is bad, which in-prod testing needs too.
+- **Functions:** Lambda can split calls between two published versions behind an alias. Everything calls the latest code
+  today, so all that calls a function would have to call the alias: APIs, later queues and schedules, the permissions for each,
+  and raw Terraform that is given a function's ARN.
+- **HTTP APIs:** routes, their checks of the caller and their settings change at once. API Gateway's own canary releases are
+  for REST APIs only, and rdk makes HTTP APIs. It would take two APIs, or two stages, and something in front that splits the calls.
+- **Web sites,** if rdk gets a kind for them: CloudFront can send a share of the visitors to a second, staging distribution.
+- **Queues, schedules and events:** nothing splits these by itself, except through the alias of the function that they call.
+- **Tables, buckets and user pools:** there is one, and it holds data. It cannot be split, so a change has to suit the old and
+  the new code together.
+- **Roles and permissions:** both versions of a function have the same role. To try a narrower one on a few calls takes a second function.
+- **Raw Terraform:** rdk cannot see inside, so the module's author would have to say how, or that it is not covered.
+
+It also touches the pipeline, which would wait for the result, and Terraform, which must not see the moving split as a change
+to undo. An alarm has to say that the change is bad, which in-prod testing needs too.
 
 **Open questions.**
 
-- What does the moving: CodeDeploy, or the pipeline itself, which would pay for GitHub minutes while it waits.
-- How a fault is seen with little traffic. A tenth of a few calls an hour shows nothing, and Lambda's split is by chance. The
-  tests above could supply calls, if they can be sent to the new version.
-- What goes back. Only a function's code and settings are in a version. Its role is shared by both, and tables, routes and
-  the rest change at once, so the old code must work with them, and with what the new code has written.
-- Several functions that change together: whether an old one may meet a new one.
+- Whether each resource moves by itself, or a whole deployment does: a second copy of what can be copied, with one split at the
+  front. The second keeps an API and its functions in step, and costs more to build.
+- Which kinds come first, and how `rdk apply` or the plan says that a change is one that reaches everyone at once.
+- What does the moving. AWS CodeDeploy can do it for functions, and goes back when an alarm goes off, but not for the
+  other kinds here. The pipeline could do it for all, and would pay for GitHub minutes while it waits.
+- How a fault is seen with little traffic. A tenth of a few calls an hour shows nothing. The tests above could supply calls, if
+  they can be sent to the new version.
+- Whether a person stays with the old or the new from one call to the next. Lambda picks by chance for each call.
+- What going back does about data that the new code has written.
 - Whether it happens in every environment, as DD-9 suggests, with the share and the wait from a policy. In `dev` a wait slows
   every deployment.
-- When the tests after a deploy run: on the new version before it gets any calls, or after it has them all.
+- When the tests after a deploy run: on the new version before it gets any use, or after it has it all.
 - What the repository says after going back. `main` then has code that is not what runs, and the next deployment
   must not bring the fault back unseen.
 
