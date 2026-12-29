@@ -1,0 +1,550 @@
+{
+  "components": {
+    "responses": {
+      "Problem": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "What went wrong."
+      }
+    },
+    "schemas": {
+      "Address": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "format": "email",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 50,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "Change": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "note": {
+            "maxLength": 10,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "properties": {
+              "extra": true,
+              "quiet": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "priority": {
+            "default": 0,
+            "enum": [
+              -1,
+              0,
+              1
+            ],
+            "type": "integer"
+          },
+          "raw": {
+            "format": "byte",
+            "type": "string"
+          },
+          "score": {
+            "exclusiveMaximum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "ids",
+          "action"
+        ],
+        "type": "object"
+      },
+      "LabelId": {
+        "description": "The id of a label.",
+        "maxLength": 20,
+        "minLength": 1,
+        "type": "string"
+      },
+      "Problem": {
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "State": {
+        "description": "What a thread waits for.",
+        "oneOf": [
+          {
+            "const": "open",
+            "description": "Someone has to answer."
+          },
+          {
+            "const": "on hold"
+          },
+          {
+            "const": "On Hold"
+          },
+          {
+            "const": ""
+          }
+        ]
+      },
+      "Thread": {
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelId"
+            },
+            "type": "array"
+          },
+          "parent": {
+            "$ref": "#/components/schemas/Thread"
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/Thread"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "to": {
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "from",
+          "labels",
+          "archived"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Mail",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/echo": {
+      "delete": {
+        "operationId": "echoDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      },
+      "get": {
+        "operationId": "echoGet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      },
+      "head": {
+        "operationId": "echoHead",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      },
+      "options": {
+        "operationId": "echoOptions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      },
+      "patch": {
+        "operationId": "echoPatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      },
+      "post": {
+        "operationId": "echoPost",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      },
+      "put": {
+        "operationId": "echoPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The same."
+          }
+        }
+      }
+    },
+    "/elsewhere": {
+      "get": {
+        "operationId": "elsewhere",
+        "responses": {
+          "204": {
+            "description": "Nothing"
+          }
+        }
+      }
+    },
+    "/files/{path+}": {
+      "get": {
+        "operationId": "files",
+        "responses": {
+          "200": {
+            "description": "A file."
+          }
+        }
+      }
+    },
+    "/threads": {
+      "get": {
+        "operationId": "listThreads",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "label",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LabelId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only threads in one of these states.",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/State"
+              },
+              "maxItems": 2,
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Request-Id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "threads": {
+                      "items": {
+                        "$ref": "#/components/schemas/Thread"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "threads"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of threads.",
+            "headers": {
+              "X-Next": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Total": {
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "The threads with a label"
+      }
+    },
+    "/threads/{thread_id}/messages/{number}": {
+      "get": {
+        "operationId": "getMessage",
+        "responses": {
+          "200": {
+            "content": {
+              "message/rfc822": {}
+            },
+            "description": "The message as it came."
+          },
+          "404": {
+            "description": "There is none."
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "thread_id",
+          "required": true,
+          "schema": {
+            "pattern": "^[a-z0-9]+$",
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "number",
+          "required": true,
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putMessage",
+        "requestBody": {
+          "content": {
+            "message/rfc822": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          }
+        }
+      }
+    },
+    "/threads:modify": {
+      "post": {
+        "description": "Change several threads at once.\ngo:generate is only a word here, and so is time.\n",
+        "operationId": "modifyThreads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "changed": {
+                      "format": "int32",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "changed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "How many were changed."
+          },
+          "409": {
+            "description": "Another change was first."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}
