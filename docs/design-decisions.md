@@ -2224,6 +2224,8 @@ call goes to the function that the document names, and none can be open to every
   nothing.
 - **rdk makes the types itself** (`internal/openapi/apigen`), and leaves the checks to a library for JSON Schema. What it cannot check it
   refuses, as a rule that is skipped looks like one that is kept.
+- **A number is a `float64` in Go, also with `format: float`,** and is rounded to one before the check. Rounding afterwards could take it
+  over a limit: as a `float32`, `1e-100` became 0, which `exclusiveMinimum: 0` refuses.
 - **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
   `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
 - **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value, as no token is checked. A caller whom they
@@ -2235,8 +2237,9 @@ call goes to the function that the document names, and none can be open to every
   condition and not a denial, so that a definition can still ask to open stages.
 - **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
   their settings. `RolesVersion` is 8.
-- **The deploy role can make or change a route only with `AWS_IAM`** (the user's, after the live test: nobody is to be insecure by
-  accident). It is a condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
+- **The deploy role can make or change a route only with `AWS_IAM`.** The user's rule is that nobody is insecure by mistake through rdk's
+  own kinds, and that Terraform of a project's own is its author's to get right. So this is more than the rule asks for. It is a
+  condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
   of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
   an open route in `permissions`, which an administrator approves. `rdk explain` and the README say how.
 - **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
@@ -2426,8 +2429,9 @@ until it has the fields.
 
 **Residual risk / still open.**
 
-- **The roles are not tried in AWS yet.** A live test has to show that Cloud Control uses the role's own permissions, that the tags of a new
-  pool count while it is made and straight after, and that the list of calls is complete.
+- **A live test passed on 30 December 2026**, in two environments, with copies of the deploy roles. It showed that Cloud Control uses the
+  role's own permissions, that the tags of a new pool count while it is made, and that the list of calls is complete. The pipeline
+  in GitHub was not part of it.
 - **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
   through Cloud Control.
 - **`rdk apply` says nothing of a new name for the pool**, as it does not know the old one. The pull request's plan fails. For a new

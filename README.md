@@ -936,8 +936,9 @@ All customers of AWS in a Region share these addresses, so the deployment fails 
 browser. The page for adding a passkey reuses a login in the browser. Whoever uses that browser next could add a passkey
 of their own, and get in later from anywhere. rdk cannot do this for the app.
 
-To add a passkey, a person logs in, opens the pool's page for it, and is then logged out of the page. The first login
-is always with the password that the administrator gave them, and they set up an authenticator app then.
+The first login is always with the password that the administrator gave. The person then sets up an authenticator app,
+and Cognito offers to save a passkey. To add another one later, they log in, the app opens the pool's page for it, and
+then logs them out of the page.
 
 A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
 `passkey_addresses`, as it has the outputs of anything else. None of them is secret.
