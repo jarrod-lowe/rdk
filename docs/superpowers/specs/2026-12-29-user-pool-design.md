@@ -112,7 +112,7 @@ Cognito now has a backup too. Since 18 November 2026, [users, passwords, MFA set
 | Both, and apply for changes | Use the Cloud Control API | Everything, as AWS has no narrower choice. It adds no reach if it uses the role's own permissions, which the live test has to show |
 | A function | Nothing |  |
 
-- **A project's own Terraform is the remaining gap.** If it names `cognito-idp` in `permissions` and makes a client with a secret, any branch can read that secret, from AWS or from Terraform's state. rdk will deny reading other projects' pools, and will warn about this case.
+- **A project's own Terraform is the remaining gap.** If it names `cognito-idp` in `permissions` and makes a client with a secret, any branch can read that secret, from AWS or from Terraform's state. The tags refuse reading another rdk project's pools, as for every service (DD-34), and `rdk apply` warns about this case.
 - This is `RolesVersion` 9, so each environment needs a new bootstrap.
 
 ## What others get from it

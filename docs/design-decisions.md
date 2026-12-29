@@ -2022,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, and 8 since DD-39). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, and 9 since DD-42). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2391,11 +2391,23 @@ those settings.
 - **`rdk apply` warns when a module's `permissions` name `cognito-idp`** (`permission-cognito-secret`). Such a module can make a client with a
   secret, which any branch could then read.
 
+- **The deploy roles hold a pool by its two tags alone**, as its ARN has only an id. Both roles read the settings of a pool that shows
+  both tags, and one that shows none is refused, as an app's settings can hold a secret. The apply role makes a pool only with both tags in
+  the request. It may do nothing with users, and neither role may read the secret of another service that logs people in.
+- **`RolesVersion` is 9**, so an administrator has to bootstrap again. Both roles may use the Cloud Control API on everything, the plan role only
+  to read, as AWS has no narrower choice. It uses the permissions of the role that asks, so it should add nothing.
+- **A project's own Terraform cannot read another rdk project's pool.** If it names `cognito-idp`, both roles get that service's reads, and the
+  tags refuse what is another project's, as for every service (DD-34). A pool with no tags can still be read.
+
 **Not chosen.** Settings for the password, MFA or the token's time, as each would be a way to weaken a login. The provider's own resource for the pool,
 until it has the fields.
 
 **Residual risk / still open.**
 
+- **The roles are not tried in AWS yet.** A live test has to show that Cloud Control uses the role's own permissions, that the tags of a new
+  pool count while it is made and straight after, and that the list of calls is complete.
+- **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
+  through Cloud Control.
 - **`rdk apply` says nothing of a new name for the pool or the environment**, as it does not know the old one. The pull request's plan
   fails.
 - **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last

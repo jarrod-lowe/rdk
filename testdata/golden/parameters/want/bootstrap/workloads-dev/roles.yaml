@@ -143,6 +143,38 @@ Resources:
               - access-analyzer:ValidatePolicy
               - logs:DescribeLogGroups
             Resource: "*"
+          # A user pool's ARN has only an id, and an app's settings can hold a secret (rdk's
+          # own have none). So a pool that does not show both tags is refused (DD-42).
+          - Sid: ReadOwnPools
+            Effect: Allow
+            Action:
+              - cognito-idp:DescribeManagedLoginBranding
+              - cognito-idp:DescribeManagedLoginBrandingByClient
+              - cognito-idp:DescribeResourceServer
+              - cognito-idp:DescribeUserPool
+              - cognito-idp:DescribeUserPoolClient
+              - cognito-idp:GetUserPoolClientSessionConfiguration
+              - cognito-idp:GetUserPoolMfaConfig
+              - cognito-idp:GetUserPoolSessionConfiguration
+              - cognito-idp:ListTagsForResource
+              - cognito-idp:ListUserPoolClients
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # AWS has no resource and no tags for these. They show every pool's name and
+          # address. The first three are the Cloud Control API's, which makes pools. It reads
+          # with the caller's permissions, so gives nothing alone: a live test has to show it.
+          - Sid: ReadForPools
+            Effect: Allow
+            Action:
+              - cloudformation:DescribeType
+              - cloudformation:GetResource
+              - cloudformation:GetResourceRequestStatus
+              - cognito-idp:DescribeUserPoolDomain
+              - cognito-idp:ListUserPools
+            Resource: "*"
           # What the pipeline's bootstrap check reads: this stack, and the state
           # bucket's profile. The stack is by name, as a call that gives a name may be
           # checked with * for the id.
@@ -468,6 +500,57 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
+              # A user pool and what is in it, by the pool's tags (DD-42), and nothing about
+              # users. Making a pool with tags needs TagResource too. A live test has to show
+              # that AWS counts those tags as the pool's: if not, making one is refused here.
+              # To allow it without them would let this role take over any untagged pool.
+              - Sid: ChangeOwnPools
+                Effect: Allow
+                Action:
+                  - cognito-idp:CreateManagedLoginBranding
+                  - cognito-idp:CreateResourceServer
+                  - cognito-idp:CreateUserPoolClient
+                  - cognito-idp:CreateUserPoolDomain
+                  - cognito-idp:DeleteManagedLoginBranding
+                  - cognito-idp:DeleteResourceServer
+                  - cognito-idp:DeleteUserPool
+                  - cognito-idp:DeleteUserPoolClient
+                  - cognito-idp:DeleteUserPoolDomain
+                  - cognito-idp:SetUserPoolClientSessionConfiguration
+                  - cognito-idp:SetUserPoolMfaConfig
+                  - cognito-idp:SetUserPoolSessionConfiguration
+                  - cognito-idp:TagResource
+                  - cognito-idp:UntagResource
+                  - cognito-idp:UpdateManagedLoginBranding
+                  - cognito-idp:UpdateResourceServer
+                  - cognito-idp:UpdateUserPool
+                  - cognito-idp:UpdateUserPoolClient
+                  - cognito-idp:UpdateUserPoolDomain
+                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # AWS has no resource for this one, so the request must have the tags.
+              - Sid: CreatePools
+                Effect: Allow
+                Action: cognito-idp:CreateUserPool
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
+              # The Cloud Control API makes the pools. AWS has no resource and no condition
+              # for these. They give nothing alone, as AWS judges what each does by this
+              # role's own permissions: a live test has to show it. (But a type from outside
+              # AWS, which an administrator activated, can have a role of its own.)
+              - Sid: CloudControl
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateResource
+                  - cloudformation:DeleteResource
+                  - cloudformation:UpdateResource
+                Resource: "*"
               # S3 does not count a new bucket's tags, so this asks for them in the
               # request. Creating with tags also needs s3:TagResource, which is below.
               - Sid: CreateBuckets
@@ -812,7 +895,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "8"
+    Value: "9"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -825,13 +908,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "a55ec522169852c8016a9d747535e3d763e3df7472853192ed313b0eb1ae7ce5"
+    Value: "cf2cdc6f10b7f6a53327631fa987482900d02bbb042e919b7d2a7599889294e9"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: ea7da921496ae4476ee2359a173e3e763b1a4a0808ecae854794e666c6ff2626
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "3ef34c7a40138e5d25fa85950178c4fd3cfef4a1ea1b4357a8383cf2fc6838ea"
+    Value: "c1f9a07e8f6414d6daaa48586a3645c6a21a6e73835ca074c2330994b4d34027"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

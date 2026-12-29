@@ -563,6 +563,11 @@ One roles stack for each environment:
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
     them no name to hold them to either. The stage of an API is made without tags, as AWS
     would judge one that has them by those alone, on whichever API it is;
+  - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
+    login pages and the address. AWS gives them no name to hold them to either. It
+    cannot add, change or log in a user;
+  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
+    each change by what this role may do itself, so this adds nothing to this list;
   - read the account's settings for where AWS sends logs, which AWS asks for when a
     stage gets a log. It cannot change them;
   - create IAM roles, only with those tags, with a name like a function's, in
@@ -582,6 +587,8 @@ One roles stack for each environment:
   What shows another project's or environment's tags is refused. They can read the
   settings of a Bedrock application inference profile and of an HTTP API by the tags
   alone, so also of one with neither tag. Neither role can call a model or an API.
+  They can read the settings of a user pool only if it has both tags, and the names
+  and login addresses of every pool in the account and region.
   They can also make every BatchGet, Describe, Get and List call of the services
   that the definitions ask for, listed under "What this repository's own Terraform
   may do". That is settings, and whatever else those calls return, unless rdk
@@ -626,6 +633,9 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - The denial is a list. A call that returns contents and is not in it is open only if
   a definition asks for its service. Some are left out because Terraform needs them,
   and return a secret with the settings: the secret of a Cognito client, or an API key.
+- Cloud Control uses the roles' own permissions for AWS's types of resource. A type
+  from outside AWS can have a role of its own. If an administrator has activated such a
+  type in the account, the apply role can use it.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits

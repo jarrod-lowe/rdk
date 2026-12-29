@@ -254,6 +254,10 @@ const (
 	profileARN = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
 	modelARN   = "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
 	crossARN   = "arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.example.model-v1:0"
+
+	// A user pool's ARN has only an id too, and the account. For making one, AWS has none.
+	poolARN  = "arn:aws:cognito-idp:us-east-1:111111111111:userpool/us-east-1_AbCdEfGhI"
+	poolsARN = "arn:aws:cognito-idp:us-east-1:111111111111:*"
 )
 
 // ownRole is where acme's dev execution roles are, and boundary the policy that
@@ -327,6 +331,14 @@ func verdict(t *testing.T, statements []map[string]any, r request) (allow, deny 
 	}
 	return allow, deny
 }
+
+// poolChanges is what the apply role may do to a user pool that is there, but for its tags.
+const poolChanges = "cognito-idp:UpdateUserPool cognito-idp:DeleteUserPool cognito-idp:SetUserPoolMfaConfig " +
+	"cognito-idp:SetUserPoolSessionConfiguration cognito-idp:SetUserPoolClientSessionConfiguration " +
+	"cognito-idp:CreateUserPoolDomain cognito-idp:UpdateUserPoolDomain cognito-idp:DeleteUserPoolDomain " +
+	"cognito-idp:CreateResourceServer cognito-idp:UpdateResourceServer cognito-idp:DeleteResourceServer " +
+	"cognito-idp:CreateUserPoolClient cognito-idp:UpdateUserPoolClient cognito-idp:DeleteUserPoolClient " +
+	"cognito-idp:CreateManagedLoginBranding cognito-idp:UpdateManagedLoginBranding cognito-idp:DeleteManagedLoginBranding"
 
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
 const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
@@ -418,6 +430,38 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"call a model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
 		{"call the model behind it", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
 		{"make other things in Bedrock", false, "bedrock:CreateGuardrail bedrock:CreateProvisionedModelThroughput bedrock:PutModelInvocationLoggingConfiguration", profileARN, merge(own, send)},
+
+		// A user pool, which only its tags hold, and what is in it, which has none of its own.
+		// The pool is made and changed by the Cloud Control API, which says nothing of the pool.
+		{"ask Cloud Control for a change", true, "cloudformation:CreateResource cloudformation:UpdateResource cloudformation:DeleteResource", "*", none},
+		{"make a pool", true, "cognito-idp:CreateUserPool", poolsARN, send},
+		{"tag it, which AWS checks too", true, "cognito-idp:TagResource", poolARN, made},
+		{"change a pool", true, poolChanges, poolARN, own},
+		{"change a pool, and send its tags again", true, "cognito-idp:UpdateUserPool", poolARN, made},
+		{"change the description of a pool", true, "cognito-idp:TagResource", poolARN, merge(own, purpose)},
+		{"remove some other tag of a pool", true, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"make a pool untagged", false, "cognito-idp:CreateUserPool", poolsARN, none},
+		{"make a pool with only one tag", false, "cognito-idp:CreateUserPool cognito-idp:TagResource", poolsARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"make a pool with only the other tag", false, "cognito-idp:CreateUserPool cognito-idp:TagResource", poolsARN, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"make a pool for another project", false, "cognito-idp:CreateUserPool", poolsARN, tags("RequestTag", "other", "dev")},
+		{"make a pool for another environment", false, "cognito-idp:CreateUserPool", poolsARN, tags("RequestTag", "acme", "prod")},
+		{"change an untagged pool", false, poolChanges, poolARN, none},
+		{"change a pool with only one of the tags", false, poolChanges, poolARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"change a pool with only the other tag", false, poolChanges, poolARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"change another project's pool", false, poolChanges, poolARN, other},
+		{"change another environment's pool", false, poolChanges, poolARN, sibling},
+		{"take an untagged pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, send},
+		{"tag an untagged pool with something else", false, "cognito-idp:TagResource cognito-idp:UntagResource", poolARN, purpose},
+		{"take another project's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(other, send)},
+		{"take another environment's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(sibling, send)},
+		{"give its pool to another project", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(own, tags("RequestTag", "other", "dev"))},
+		{"give its pool to another environment", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(own, tags("RequestTag", "acme", "prod"))},
+		{"take the project tag off its pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"take the environment tag off its pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:environment"}})},
+		{"add, change or log in a user of its pool", false, "cognito-idp:AdminCreateUser cognito-idp:AdminSetUserPassword cognito-idp:AdminUpdateUserAttributes cognito-idp:AdminDeleteUser cognito-idp:AdminInitiateAuth cognito-idp:AdminAddUserToGroup cognito-idp:CreateUserImportJob", poolARN, own},
+		{"let another service log people in to its pool, or run code in it", false, "cognito-idp:CreateIdentityProvider cognito-idp:DescribeIdentityProvider cognito-idp:AddCustomAttributes cognito-idp:AddUserPoolClientSecret cognito-idp:SetRiskConfiguration cognito-idp:SetLogDeliveryConfiguration", poolARN, own},
+		{"make a login for AWS itself", false, "cognito-identity:CreateIdentityPool cognito-identity:SetIdentityPoolRoles", "*", made},
+		{"make other things with CloudFormation", false, "cloudformation:CreateStack cloudformation:CreateStackSet cloudformation:RegisterType cloudformation:ActivateType cloudformation:SetTypeConfiguration cloudformation:CancelResourceRequest cloudformation:ListResourceRequests cloudformation:ListResources", "*", merge(own, send)},
 
 		// An HTTP API, which only its tags hold, and what is in it, which has none of its own.
 		{"create an API", true, "apigateway:POST", apisARN, send},
@@ -621,6 +665,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		// As S3 shows it: the keys, but no aws:RequestTag.
 		{"tagging an object with them", true, "s3:PutObject s3:PutObjectTagging", bucketARN + "acme-dev-photos/a", merge(own, keys{"aws:TagKeys": {"rdk:project", "rdk:environment"}})},
 		{"other tags", true, "dynamodb:TagResource dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"a wrong project tag on a user pool", false, "cognito-idp:CreateUserPool cognito-idp:UpdateUserPool cognito-idp:TagResource", poolARN, merge(own, tags("RequestTag", "other", "dev"))},
+		{"removing a tag of a user pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
 		{"the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:PutBucketAbac s3:TagResource", stateARN, own},
 		{"its state's old versions", false, "s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
 		// Terraform lists the bucket to find its workspaces, and the bootstrap
@@ -819,6 +865,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"ReadLogDeliveries": "reads settings that are the account's, and changes nothing",
 		"State":             "exact keys in the state bucket, which carries no project's tags",
 		"NoState":           "exact key in the state bucket",
+		"CloudControl":      "AWS has no condition for these, and judges what each does to a pool by itself",
 		"Unlock":            "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
@@ -828,7 +875,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && sid != "ReadLogDeliveries" {
+			if r == "*" && !slices.Contains([]string{"ReadLogDeliveries", "CloudControl", "CreatePools"}, sid) {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -909,8 +956,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for. Tables
 	// (DD-40) took it to 5,679, with six actions and not one: dynamodb:* would let the role
 	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,392: what
-	// is in an API, its tags, and what AWS asks about logs, each has to be a statement.)
-	if total > 6400 {
+	// is in an API, its tags, and what AWS asks about logs, each has to be a statement. User
+	// pools (DD-42) took it to 7,712: 20 actions, each written out so that none is about users,
+	// and Cloud Control's three.)
+	if total > 7750 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -926,7 +975,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 8, "3ef34c7a40138e5d25fa85950178c4fd3cfef4a1ea1b4357a8383cf2fc6838ea"
+	const version, hash = 9, "c1f9a07e8f6414d6daaa48586a3645c6a21a6e73835ca074c2330994b4d34027"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1001,6 +1050,7 @@ func boundaryCases() []policyCase {
 		{"change identities", false, "iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:PassRole iam:DeleteRolePermissionsBoundary iam:CreatePolicyVersion iam:CreateUser iam:CreateAccessKey", "*", own},
 		{"become another role", false, "sts:AssumeRole sts:TagSession sts:SetSourceIdentity", roleARN + "admin", none},
 		{"change or call functions", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:InvokeFunction", "*", own},
+		{"use a user pool, or change one by Cloud Control", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:ListUsers cognito-idp:AdminInitiateAuth cognito-idp:AdminCreateUser cognito-idp:UpdateUserPool cloudformation:GetResource cloudformation:UpdateResource", poolARN, own},
 		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue kinesis:GetRecords kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
 	}
 }
