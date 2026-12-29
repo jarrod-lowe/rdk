@@ -1,7 +1,6 @@
 package openapi
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -25,11 +24,12 @@ const (
 	TypeMap     Type = "map"    // an object whose names the caller chooses; Items is of its values
 )
 
-// Schema is what a value has to fit. It has only what rdk can both check and give a type
-// in Go, as reading a document refuses every other keyword.
+// Schema is what a value has to fit. The fields are what a type in Go is made from; the
+// rest, which only a check of the value needs, is in Keywords. Reading a document refuses
+// every keyword that rdk cannot check, or give a type in Go.
 type Schema struct {
-	// Ref is the name of a schema of Document.Schemas. If it is set, only Nullable and
-	// the texts count here, and the rest is there.
+	// Ref is the name of a schema of Document.Schemas. If it is set, only Nullable, Default
+	// and the texts count here, and the rest is there.
 	Ref string
 
 	Type        Type
@@ -37,36 +37,20 @@ type Schema struct {
 	Title       string
 	Description string
 
-	// Format is "" or one of Formats.
-	Format string
+	Format string // "" or one of Formats
 	// Enum is the values allowed: a text as it is, and any other value in JSON.
-	Enum      []EnumValue
-	MinLength *int // in characters
-	MaxLength *int
-	Pattern   string // a regular expression of Go's, which has no lookahead and no \1
-
-	Min, Max *int64 // of an integer, both allowed
-	Multiple int64  // of an integer; 0 if there is none
-
-	MinNumber, MaxNumber *Bound // of a number
-
-	Items              *Schema // of an array or a map
-	MinItems, MaxItems *int    // of an array, or the fields of an object or a map
-	Unique             bool
-
+	Enum       []EnumValue
+	Items      *Schema    // of an array or a map
 	Properties []Property // in the document's order
-	Closed     bool       // other fields are refused, and not only left out
+
+	// Keywords are the limits of the value, such as maxLength, as JSON Schema 2020-12 has
+	// them. OpenAPI 3.0's own forms are converted.
+	Keywords map[string]any
 
 	// Default is the value, in JSON, that a value has if it is not there, or "".
 	Default string
 
 	At Place
-}
-
-// Bound is a limit of a number.
-type Bound struct {
-	Value     float64
-	Exclusive bool // the limit itself is not allowed
 }
 
 // EnumValue is one of the values allowed.
@@ -93,6 +77,10 @@ var Formats = map[string]Type{
 // maxSchemas is how many schemas rdk reads for one document. Schemas that refer to each
 // other can stand for far more than are written.
 const maxSchemas = 20000
+
+// maxIntegers is how many values an enum of integers has. The check makes two exact
+// fractions for each comparison, so 20000 values with this enum take most of a second.
+const maxIntegers = 50
 
 // instead says what to do in place of a keyword that rdk does not follow.
 var instead = map[string]string{
@@ -130,7 +118,7 @@ var known = map[string][]Type{
 	"minLength": {TypeString}, "maxLength": {TypeString}, "pattern": {TypeString},
 	"minimum": {TypeInteger, TypeNumber}, "maximum": {TypeInteger, TypeNumber},
 	"exclusiveMinimum": {TypeInteger, TypeNumber}, "exclusiveMaximum": {TypeInteger, TypeNumber},
-	"multipleOf": {TypeInteger},
+	"multipleOf": {TypeInteger, TypeNumber},
 	"items":      {TypeArray}, "minItems": {TypeArray}, "maxItems": {TypeArray}, "uniqueItems": {TypeArray},
 	"properties": {TypeObject}, "required": {TypeObject}, "additionalProperties": {TypeObject},
 	"minProperties": {TypeObject}, "maxProperties": {TypeObject},
@@ -575,11 +563,7 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 	ok := true
 	for _, item := range n.items {
 		if types := known[item.key]; types != nil && !slices.Contains(types, s.Type) {
-			hint := "remove it, or correct the type"
-			if item.key == "multipleOf" && s.Type == TypeNumber {
-				hint = "use type: integer: a fraction such as 0.1 has no exact value, so the check would sometimes be wrong"
-			}
-			refuse(item, fmt.Sprintf("%s says nothing about a value of type %s", item.key, s.Type), hint)
+			refuse(item, fmt.Sprintf("%s says nothing about a value of type %s", item.key, s.Type), "remove it, or correct the type")
 			ok = false
 		}
 	}
@@ -594,39 +578,22 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 			ok = false
 		}
 	}
-	if !ok {
+	if !ok || !r.keywords(n, s) {
 		return nil
 	}
 
 	switch s.Type {
-	case TypeString:
-		s.MinLength, s.MaxLength = r.count(n, "minLength"), r.count(n, "maxLength")
-		if !r.inOrder(n, s.MinLength, s.MaxLength, "minLength") {
-			return nil
-		}
-		if p := n.get("pattern"); p != nil {
-			s.Pattern = p.text
-			if _, err := regexp.Compile(p.text); err != nil || !p.is(stringNode) {
-				return refuse(p, "rdk cannot check this pattern: Go's regular expressions have no lookahead, no references back, and no more than 1000 repeats", "write it without those")
-			}
-		}
-	case TypeInteger:
-		if !r.integerLimits(n, s) {
-			return nil
-		}
-	case TypeNumber:
-		s.MinNumber, s.MaxNumber = r.numberLimit(n, "minimum", "exclusiveMinimum", 1), r.numberLimit(n, "maximum", "exclusiveMaximum", -1)
 	case TypeArray:
-		s.Unique = r.flag(n, "uniqueItems", false)
-		s.MinItems, s.MaxItems = r.count(n, "minItems"), r.count(n, "maxItems")
-		if !r.inOrder(n, s.MinItems, s.MaxItems, "minItems") {
-			return nil
-		}
 		s.Items = &Schema{Type: TypeAny, At: s.At}
 		if items := n.get("items"); items != nil {
 			if s.Items = r.schema(items); s.Items == nil {
 				return nil
 			}
+		}
+		// To compare lists and objects with each other takes a time that grows with the square
+		// of their number, and a caller chooses that.
+		if s.Keywords["uniqueItems"] != nil && !r.isPlain(r.base(s.Items)) {
+			return refuse(n.get("uniqueItems"), "rdk compares only texts, numbers and booleans with each other", "remove uniqueItems, and check it in the function")
 		}
 	case TypeObject:
 		if !r.object(n, s) {
@@ -676,6 +643,9 @@ func (r *reader) checkEnum(at *node, s *Schema) *Schema {
 	if s.Type != TypeString && s.Type != TypeInteger && s.Type != TypeBoolean {
 		return refuse("rdk takes fixed values only of texts, integers and booleans", "use one of those types")
 	}
+	if s.Type == TypeInteger && len(s.Enum) > maxIntegers {
+		return refuse(fmt.Sprintf("more than %d integers are allowed, and to compare a long list with each of them takes too long", maxIntegers), "use minimum and maximum, or texts")
+	}
 	if len(s.Enum) == 0 {
 		return refuse("no value is allowed but null", "add a value")
 	}
@@ -714,17 +684,16 @@ func formatsOf(t Type) string {
 }
 
 func (r *reader) object(n *node, s *Schema) bool {
-	s.MinItems, s.MaxItems = r.count(n, "minProperties"), r.count(n, "maxProperties")
-	if !r.inOrder(n, s.MinItems, s.MaxItems, "minProperties") {
-		return false
-	}
 	properties, more := n.get("properties"), n.get("additionalProperties")
 	if properties != nil && !properties.is(mapNode) {
 		r.reportShape(properties, "properties has to be a mapping")
 		return false
 	}
-	s.Closed = more.is(boolNode) && !more.truth
-	if len(properties.keys()) == 0 && !s.Closed {
+	closed := more.is(boolNode) && !more.truth
+	if closed {
+		s.limit("additionalProperties", false)
+	}
+	if len(properties.keys()) == 0 && !closed {
 		s.Type, s.Items = TypeMap, &Schema{Type: TypeAny, At: s.At}
 		if more.is(mapNode) {
 			if s.Items = r.schema(more); s.Items == nil {
@@ -758,27 +727,45 @@ func (r *reader) object(n *node, s *Schema) bool {
 	return r.setRequired(s, order, at) && ok
 }
 
-// count is a keyword that is a number of things.
-func (r *reader) count(n *node, key string) *int {
-	v := n.get(key)
-	if v == nil {
-		return nil
+// keywords reads the limits of a value. What they mean is for the check to know, and that
+// they are of the right form is in the specification's own schema.
+func (r *reader) keywords(n *node, s *Schema) bool {
+	before := len(r.found)
+	for _, item := range n.items {
+		switch item.key {
+		case "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties":
+			if i, ok := integer(item); !ok || i < 0 || i > math.MaxInt32 {
+				r.reportShape(item, item.key+" has to be a whole number from 0 to 2147483647")
+			}
+			s.limit(item.key, item.value())
+		case "pattern":
+			if _, err := regexp.Compile(item.text); err != nil || !item.is(stringNode) {
+				r.reportOnce(item, RuleUnsupported, "rdk cannot check this pattern: Go's regular expressions have no lookahead, no references back, and no more than 1000 repeats", "write it without those")
+			}
+			s.limit(item.key, item.text)
+		case "uniqueItems":
+			if r.flag(n, item.key, false) {
+				s.limit(item.key, true)
+			}
+		case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf":
+			if !r.v31 && item.is(boolNode) && strings.HasPrefix(item.key, "exclusive") {
+				continue // 3.0 has a boolean here, which is read with the limit itself
+			}
+			key := item.key
+			if exclusive := map[string]string{"minimum": "exclusiveMinimum", "maximum": "exclusiveMaximum"}[key]; !r.v31 && exclusive != "" && r.flag(n, exclusive, false) {
+				key = exclusive
+			}
+			s.limit(key, item.value())
+		}
 	}
-	i, ok := integer(v)
-	if !ok || i < 0 || i > math.MaxInt32 {
-		r.reportShape(v, key+" has to be a whole number from 0 to 2147483647")
-		return nil
-	}
-	c := int(i)
-	return &c
+	return len(r.found) == before
 }
 
-func (r *reader) inOrder(n *node, low, high *int, key string) bool {
-	if low == nil || high == nil || *low <= *high {
-		return true
+func (s *Schema) limit(key string, value any) {
+	if s.Keywords == nil {
+		s.Keywords = map[string]any{}
 	}
-	r.reportOnce(n.get(key), RuleUnsupported, "nothing fits: the lowest number allowed is above the highest", "correct one of them")
-	return false
+	s.Keywords[key] = value
 }
 
 // integer is the value of a number that is whole and that an int64 can hold.
@@ -798,77 +785,4 @@ func integer(n *node) (int64, bool) {
 		return 0, false
 	}
 	return rat.Num().Int64(), true
-}
-
-// limitsOf are the values of a limit and of its exclusive form, which 3.0 writes as a
-// boolean and 3.1 as a number of its own.
-func (r *reader) limitsOf(n *node, key, exclusiveKey string) (limit, exclusive *node) {
-	limit, exclusive = n.get(key), n.get(exclusiveKey)
-	if !r.v31 && exclusive != nil {
-		if r.flag(n, exclusiveKey, false) {
-			return nil, limit
-		}
-		return limit, nil
-	}
-	return limit, exclusive
-}
-
-func (r *reader) integerLimits(n *node, s *Schema) bool {
-	refuse := func(at *node) bool {
-		r.reportOnce(at, RuleUnsupported, "the limit of an integer has to be a whole number of at most 64 bits", "round it")
-		return false
-	}
-	low, lowOut := r.limitsOf(n, "minimum", "exclusiveMinimum")
-	high, highOut := r.limitsOf(n, "maximum", "exclusiveMaximum")
-	for _, l := range []struct {
-		at   *node
-		step int64 // from the limit to the first value allowed
-		to   **int64
-		sign int64 // 1 if the higher of two limits counts
-	}{{low, 0, &s.Min, 1}, {lowOut, 1, &s.Min, 1}, {high, 0, &s.Max, -1}, {highOut, -1, &s.Max, -1}} {
-		if l.at == nil {
-			continue
-		}
-		i, ok := integer(l.at)
-		if !ok || l.step == 1 && i == math.MaxInt64 || l.step == -1 && i == math.MinInt64 {
-			return refuse(l.at)
-		}
-		i += l.step
-		if *l.to == nil || l.sign == 1 && i > **l.to || l.sign == -1 && i < **l.to {
-			*l.to = &i
-		}
-	}
-	if s.Min != nil && s.Max != nil && *s.Min > *s.Max {
-		r.reportOnce(n, RuleUnsupported, "nothing fits: the lowest number allowed is above the highest", "correct one of them")
-		return false
-	}
-	if m := n.get("multipleOf"); m != nil {
-		i, ok := integer(m)
-		if !ok || i < 1 {
-			r.reportOnce(m, RuleUnsupported, "multipleOf of an integer has to be a whole number above 0", "correct the value")
-			return false
-		}
-		s.Multiple = i
-	}
-	return true
-}
-
-// numberLimit is the stricter of a limit and its exclusive form.
-func (r *reader) numberLimit(n *node, key, exclusiveKey string, sign float64) *Bound {
-	limit, exclusive := r.limitsOf(n, key, exclusiveKey)
-	var out *Bound
-	for i, at := range []*node{limit, exclusive} {
-		if at == nil {
-			continue
-		}
-		f, err := json.Number(at.text).Float64()
-		if !at.is(numberNode) || err != nil {
-			r.reportShape(at, "the limit has to be a number")
-			continue
-		}
-		if out == nil || (f-out.Value)*sign >= 0 {
-			out = &Bound{Value: f, Exclusive: i == 1}
-		}
-	}
-	return out
 }

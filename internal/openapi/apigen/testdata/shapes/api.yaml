@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info: {title: Every shape that has a type in Go, version: "1"}
+x-rdk-function: shapes
+security: [{aws: []}]
+paths:
+  /shapes:
+    post:
+      operationId: echo
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Shape'}}}}
+      responses:
+        '200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Shape'}}}}
+components:
+  schemas:
+    Shape:
+      type: object
+      required: [must, mustNull, mustList, mustObject]
+      properties:
+        must: {type: string}
+        mustNull: {type: [string, 'null']}
+        mustList: {type: array, items: {type: integer}}
+        mustObject: {$ref: '#/components/schemas/Other'}
+        may: {type: string}
+        mayNull: {type: [string, 'null']}
+        mayRefNull: {anyOf: [{$ref: '#/components/schemas/Other'}, {type: 'null'}]}
+        mayObject: {$ref: '#/components/schemas/Other'}
+        mayList: {type: array, items: {type: [string, 'null']}, maxItems: 3, uniqueItems: true}
+        mayListNull: {type: [array, 'null'], items: {$ref: '#/components/schemas/Other'}}
+        inline: {type: object, additionalProperties: false, properties: {deep: {type: object, required: [x], properties: {x: {type: boolean}}}}}
+        long: {type: integer}
+        long64: {type: integer, format: int64, minimum: 0}
+        short: {type: integer, format: int32}
+        number: {type: number}
+        float: {type: number, format: float}
+        flag: {type: [boolean, 'null']}
+        date: {type: string, format: date}
+        time: {type: string, format: date-time}
+        timeNull: {type: [string, 'null'], format: date-time}
+        uuid: {type: string, format: uuid}
+        email: {type: string, format: email}
+        bytes: {type: string, format: byte}
+        bytesNull: {type: [string, 'null'], format: byte}
+        map: {type: object, additionalProperties: {type: integer}}
+        mapNull: {type: object, additionalProperties: {type: [number, 'null']}}
+        mapOf: {type: object, additionalProperties: {$ref: '#/components/schemas/Other'}}
+        any: {}
+        enum: {type: string, enum: [a, B, "on hold", "+1", "-1", ""]}
+        enumNull: {type: [string, 'null'], enum: [a, null]}
+        number2: {type: integer, enum: [1, -1, 9007199254740993]}
+        kind: {oneOf: [{const: x, description: The x}, {const: y}]}
+        kindNull: {oneOf: [{const: x}, {const: y}, {type: 'null'}]}
+        all: {$ref: '#/components/schemas/Both'}
+        default: {type: string, default: 'a "text"'}
+        defaultInt: {type: integer, default: 7.0}
+        defaultNull: {type: [string, 'null'], default: a}
+        defaultList: {type: array, items: {type: string}, default: []}
+        defaultEnum: {type: string, enum: [p, q], default: q}
+        fooBar: {type: string}
+        foobar: {type: integer}
+        fooBAR: {type: boolean}
+        tree: {$ref: '#/components/schemas/Tree'}
+        trees: {type: array, items: {$ref: '#/components/schemas/Tree'}}
+        a-b.c/d~e: {type: string}
+    Other:
+      type: object
+      required: [ids]
+      properties:
+        ids: {type: array, items: {type: string, minLength: 1}}
+        note: {type: [string, 'null'], default: null}
+    Both:
+      description: An object made of two.
+      allOf:
+        - {$ref: '#/components/schemas/Other'}
+        - {type: object, required: [more], properties: {more: {type: integer, multipleOf: 2}}}
+    Tree:
+      type: object
+      properties:
+        value: {type: integer}
+        left: {$ref: '#/components/schemas/Tree'}
+        right: {anyOf: [{$ref: '#/components/schemas/Tree'}, {type: 'null'}]}
+        children: {type: array, items: {$ref: '#/components/schemas/Tree'}}
+  securitySchemes:
+    aws: {type: http, scheme: x, x-rdk-auth: iam}

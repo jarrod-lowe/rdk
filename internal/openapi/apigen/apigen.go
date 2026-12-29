@@ -23,7 +23,6 @@ import (
 	"unicode"
 
 	"github.com/jarrod-lowe/rdk/internal/openapi"
-	"github.com/jarrod-lowe/rdk/internal/openapi/apigen/httpapi"
 )
 
 //go:embed httpapi/*.go
@@ -38,7 +37,9 @@ var templates = template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 const PackageName = "api"
 
 // GoRequires are the modules that the code needs, beside Go's standard library.
-var GoRequires = []string{"github.com/aws/aws-lambda-go"}
+//
+// The third is what the second needs for its messages, which are not used.
+var GoRequires = []string{"github.com/aws/aws-lambda-go", "github.com/santhosh-tekuri/jsonschema/v6", "golang.org/x/text"}
 
 // File is a file to write. Name has no directory: the caller chooses that.
 type File struct {
@@ -78,7 +79,7 @@ func Runtime() ([]File, error) {
 
 // Package makes the package for the calls of one function. It has the types of the
 // schemas, a request and the replies of each call, the interface Calls that the user's
-// Handler satisfies, and New, which makes the dispatcher of a Handler. An error in the
+// Handler satisfies, New, which makes the dispatcher of a Handler, and the schemas. An error in the
 // document is openapi.Problems.
 func Package(doc *openapi.Document, function string, o Options) ([]File, error) {
 	calls := callsOf(doc, function)
@@ -90,6 +91,11 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 		g.call(c)
 	}
 	g.checkRecursion()
+	if len(g.problems) == 0 {
+		if err := g.checkDefaults(); err != nil {
+			return nil, err
+		}
+	}
 	if len(g.problems) > 0 {
 		return nil, g.problems.Sorted()
 	}
@@ -108,7 +114,11 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 		}
 		out = append(out, File{f.name, b})
 	}
-	return out, nil
+	raw, err := g.defs.file()
+	if err != nil {
+		return nil, err
+	}
+	return append(out, File{SchemasName, raw}), nil
 }
 
 // Seeds makes the files that a project gets once, for the package with the user's
@@ -200,10 +210,13 @@ func goFile(name, body string, o Options) ([]byte, error) {
 	})
 	var b source
 	b.WriteString(head + "import (\n")
-	for _, p := range []string{"context", "encoding/json", "errors", "regexp", "time"} {
+	for _, p := range []string{"context", "encoding/json", "errors", "time"} {
 		if used[path.Base(p)] {
 			b.addf("%q\n", p)
 		}
+	}
+	if strings.Contains(body, "\n//go:embed "+SchemasName+"\n") {
+		b.WriteString("_ \"embed\"\n")
 	}
 	others := []string{"github.com/aws/aws-lambda-go/events", o.Runtime}
 	slices.Sort(others)
@@ -266,18 +279,12 @@ func (g *generator) callsFile(function string, calls []openapi.Call) string {
 func (g *generator) dispatchFile(calls []openapi.Call) string {
 	var b source
 	b.WriteString("// New makes the dispatcher that answers the function's requests with the methods of calls.\n")
-	b.WriteString("func New(calls Calls) *httpapi.Dispatcher {\nreturn httpapi.New(calls, types, map[string]httpapi.Route{\n")
+	b.WriteString("// An error is a mistake in rdk, as rdk has compiled the same schemas.\n")
+	b.WriteString("func New(calls Calls) (*httpapi.Dispatcher, error) {\nreturn httpapi.New(calls, schemas, map[string]httpapi.Route{\n")
 	for _, c := range calls {
 		b.WriteString(g.routes[c.GoName])
 	}
-	b.WriteString("})\n}\n\n// types are the schemas that have a name in the API's document.\nvar types = httpapi.Types{\n")
-	for _, name := range sortedKeys(g.types) {
-		b.addf("%q: %s,\n", name, strings.TrimPrefix(literal(g.types[name]), "&httpapi.Schema"))
-	}
-	b.WriteString("}\n\n")
-	for _, name := range sortedKeys(g.vars) {
-		b.addf("var %s = %s\n\n", name, literal(g.vars[name]))
-	}
+	b.addf("})\n}\n\n// schemas are what the requests and replies have to fit.\n//\n//go:embed %s\nvar schemas []byte\n", SchemasName)
 	return b.String()
 }
 
@@ -361,6 +368,7 @@ func (m *members) add(at openapi.Place, name, line, description string) {
 func (g *generator) request(c openapi.Call, code, route *source) {
 	name := c.GoName + "Request"
 	g.reserve(name, c.At)
+	var checked fieldsSchema
 	fields := g.members("Caller")
 	fields.lines.WriteString("Caller httpapi.Caller `json:\"-\"`\n")
 	if c.Method == openapi.AnyMethod {
@@ -372,7 +380,8 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 	for _, p := range c.Parameters {
 		field := g.fieldName(p.At, p.Name)
 		fields.add(p.At, field, field+" "+g.fieldType(p.Schema, p.Required, c.GoName+field), p.Description)
-		route.addf("{Name: %q, In: %q, Field: %q, Separate: %v, Required: %v, Schema: %s},\n", p.Name, p.In, field, p.Separate, p.Required, literal(runtimeSchema(p.Schema)))
+		checked.add(field, p.Schema, p.Required)
+		route.addf("{Name: %q, In: %q, Field: %q, Separate: %v},\n", p.Name, p.In, field, p.Separate)
 	}
 	if len(c.Parameters) > 0 {
 		route.WriteString("},\n")
@@ -383,15 +392,22 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 		if b.Schema == nil {
 			fields.add(b.At, "Body", "Body []byte `json:\"-\"`", cmp.Or(b.Description, "Body is the body as it came, or nil if there is none."))
 			set.WriteString("request.Body = in.Bytes\n")
-			route.addf("Body: &httpapi.Body{ContentType: %q, Required: %v},\n", kind, b.Required)
+			route.addf("Body: &httpapi.Body{ContentType: %q, Bytes: true, Required: %v},\n", kind, b.Required)
 		} else {
 			if !b.Required && g.defaultOf(b.Schema) != "" {
 				g.problem(b.At, "a body that can be left out cannot have a default", "add required: true, or remove the default")
 			}
 			fields.add(b.At, "Body", "Body "+g.bodyType(b.Schema, b.Required, c.GoName+"Body"), b.Description)
-			route.addf("Body: &httpapi.Body{ContentType: %q, Required: %v, Schema: %s},\n", kind, b.Required, literal(runtimeSchema(b.Schema)))
+			checked.add("Body", b.Schema, b.Required)
+			limit := ""
+			if n := g.maxBytes(b.Schema); n > 0 {
+				limit = fmt.Sprintf(", MaxBytes: %d", n)
+			}
+			route.addf("Body: &httpapi.Body{ContentType: %q%s},\n", kind, limit)
 		}
 	}
+	g.defs["request."+c.GoName] = checked.schema()
+	route.addf("Request: %q,\n", "request."+c.GoName)
 	if c.Method == openapi.AnyMethod {
 		set.WriteString("request.Method = in.Method\n")
 	}
@@ -434,7 +450,10 @@ func (g *generator) replies(c openapi.Call, code *source) {
 func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *source) {
 	g.reserve(name, r.At)
 	fields := g.members()
+	def := "reply." + c.GoName + statusName(r.Status)
+	var checked fieldsSchema
 	var value source
+	value.addf("Schema: %q,\n", def)
 	switch {
 	case r.Status == "default":
 		fields.add(r.At, "Status", "Status int", "Status is the status of the answer, from 200 to 599.")
@@ -451,7 +470,8 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 	for _, h := range r.Headers {
 		field := g.fieldName(h.At, h.Name)
 		fields.add(h.At, field, field+" "+g.bodyType(h.Schema, h.Required, name+field), h.Description)
-		value.addf("{Name: %q, Value: r.%s, Schema: %s},\n", h.Name, field, g.variable(name+field, h.Schema))
+		checked.add(field, h.Schema, h.Required)
+		value.addf("{Name: %q, Field: %q, Value: r.%s},\n", h.Name, field, field)
 	}
 	if len(r.Headers) > 0 {
 		value.WriteString("},\n")
@@ -461,79 +481,13 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 		value.addf("ContentType: %q, Bytes: r.Body,\n", b.ContentType)
 	} else if b != nil {
 		fields.add(b.At, "Body", "Body "+g.bodyType(b.Schema, true, name+"Body"), b.Description)
-		value.addf("ContentType: %q, Body: r.Body, Schema: %s,\n", b.ContentType, g.variable(name+"Body", b.Schema))
+		checked.add("Body", b.Schema, true)
+		value.addf("ContentType: %q, Body: r.Body,\n", b.ContentType)
 	}
+	g.defs[def] = checked.schema()
 	code.addf("// %s is the answer %s to %s.\n", name, r.Status, c.RouteKey())
 	if r.Description != "" {
 		code.WriteString("//\n" + comment(r.Description))
 	}
 	code.addf("type %s struct {\n%s}\n\nfunc (r %s) %s() httpapi.Reply {\nreturn httpapi.Reply{\n%s}\n}\n\n", name, fields.lines.String(), name, replyMethod(c), value.String())
-}
-
-// variable keeps a schema in a variable of the package, so that its patterns are compiled once.
-func (g *generator) variable(name string, s *openapi.Schema) string {
-	name = "schema" + name
-	g.vars[name] = runtimeSchema(s)
-	return name
-}
-
-// literal is a schema as Go code.
-func literal(s *httpapi.Schema) string {
-	var b source
-	b.WriteString("&httpapi.Schema{")
-	set := func(there bool, format string, args ...any) {
-		if there {
-			b.addf(format+", ", args...)
-		}
-	}
-	set(s.Ref != "", "Ref: %q", s.Ref)
-	set(s.Type != "", "Type: %s", typeConstants[s.Type])
-	set(s.Nullable, "Nullable: true")
-	set(s.Format != "", "Format: %q", s.Format)
-	set(len(s.Enum) > 0, "Enum: %#v", s.Enum)
-	setPointer(&b, "MinLength", s.MinLength)
-	setPointer(&b, "MaxLength", s.MaxLength)
-	if s.Pattern != nil {
-		set(true, "Pattern: regexp.MustCompile(%q)", s.Pattern.String())
-	}
-	if s.Min != nil {
-		set(true, "Min: httpapi.Ptr(int64(%d))", *s.Min)
-	}
-	if s.Max != nil {
-		set(true, "Max: httpapi.Ptr(int64(%d))", *s.Max)
-	}
-	set(s.Multiple != 0, "Multiple: %d", s.Multiple)
-	if s.MinNumber != nil {
-		set(true, "MinNumber: &httpapi.Bound{Value: %v, Exclusive: %v}", s.MinNumber.Value, s.MinNumber.Exclusive)
-	}
-	if s.MaxNumber != nil {
-		set(true, "MaxNumber: &httpapi.Bound{Value: %v, Exclusive: %v}", s.MaxNumber.Value, s.MaxNumber.Exclusive)
-	}
-	setPointer(&b, "MinItems", s.MinItems)
-	setPointer(&b, "MaxItems", s.MaxItems)
-	set(s.Unique, "Unique: true")
-	set(s.Closed, "Closed: true")
-	set(s.Default != "", "Default: %q", s.Default)
-	if s.Items != nil {
-		set(true, "Items: %s", literal(s.Items))
-	}
-	if len(s.Properties) > 0 {
-		b.WriteString("Properties: []httpapi.Property{\n")
-		for _, p := range s.Properties {
-			b.addf("{Name: %q, Required: %v, Schema: %s},\n", p.Name, p.Required, literal(p.Schema))
-		}
-		b.WriteString("}, ")
-	}
-	return strings.TrimSuffix(b.String(), ", ") + "}"
-}
-
-func setPointer(b *source, name string, n *int) {
-	if n != nil {
-		b.addf("%s: httpapi.Ptr(%d), ", name, *n)
-	}
-}
-
-var typeConstants = map[httpapi.Type]string{
-	httpapi.Any: "httpapi.Any", httpapi.String: "httpapi.String", httpapi.Integer: "httpapi.Integer", httpapi.Number: "httpapi.Number",
-	httpapi.Boolean: "httpapi.Boolean", httpapi.Array: "httpapi.Array", httpapi.Object: "httpapi.Object", httpapi.Map: "httpapi.Map",
 }

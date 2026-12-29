@@ -4,19 +4,21 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"errors"
-	"regexp"
 
 	"example.com/m/rdk-managed/httpapi"
 )
 
 // New makes the dispatcher that answers the function's requests with the methods of calls.
-func New(calls Calls) *httpapi.Dispatcher {
-	return httpapi.New(calls, types, map[string]httpapi.Route{
+// An error is a mistake in rdk, as rdk has compiled the same schemas.
+func New(calls Calls) (*httpapi.Dispatcher, error) {
+	return httpapi.New(calls, schemas, map[string]httpapi.Route{
 		"ANY /echo": {
-			Name: "echo",
-			Auth: httpapi.IAM,
-			Body: &httpapi.Body{ContentType: "application/json", Required: false, Schema: &httpapi.Schema{Type: httpapi.Any}},
+			Name:    "echo",
+			Auth:    httpapi.IAM,
+			Body:    &httpapi.Body{ContentType: "application/json"},
+			Request: "request.Echo",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 				var request EchoRequest
 				if err := in.Decode(&request); err != nil {
@@ -43,12 +45,13 @@ func New(calls Calls) *httpapi.Dispatcher {
 			Name: "listThreads",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "label", In: "query", Field: "Label", Separate: false, Required: true, Schema: &httpapi.Schema{Ref: "LabelId"}},
-				{Name: "limit", In: "query", Field: "Limit", Separate: false, Required: false, Schema: &httpapi.Schema{Type: httpapi.Integer, Min: httpapi.Ptr(int64(1)), Max: httpapi.Ptr(int64(100)), Default: "50"}},
-				{Name: "state", In: "query", Field: "State", Separate: true, Required: false, Schema: &httpapi.Schema{Type: httpapi.Array, MaxItems: httpapi.Ptr(2), Items: &httpapi.Schema{Ref: "State"}}},
-				{Name: "after", In: "query", Field: "After", Separate: false, Required: false, Schema: &httpapi.Schema{Type: httpapi.String, Format: "date-time"}},
-				{Name: "X-Request-Id", In: "header", Field: "XRequestId", Separate: false, Required: false, Schema: &httpapi.Schema{Type: httpapi.String, Format: "uuid"}},
+				{Name: "label", In: "query", Field: "Label", Separate: false},
+				{Name: "limit", In: "query", Field: "Limit", Separate: false},
+				{Name: "state", In: "query", Field: "State", Separate: true},
+				{Name: "after", In: "query", Field: "After", Separate: false},
+				{Name: "X-Request-Id", In: "header", Field: "XRequestId", Separate: false},
 			},
+			Request: "request.ListThreads",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 				var request ListThreadsRequest
 				if err := in.Decode(&request); err != nil {
@@ -69,9 +72,10 @@ func New(calls Calls) *httpapi.Dispatcher {
 			Name: "getMessage",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "thread_id", In: "path", Field: "ThreadId", Separate: false, Required: true, Schema: &httpapi.Schema{Type: httpapi.String, Pattern: regexp.MustCompile("^[a-z0-9]+$")}},
-				{Name: "number", In: "path", Field: "Number", Separate: false, Required: true, Schema: &httpapi.Schema{Type: httpapi.Integer, Min: httpapi.Ptr(int64(0))}},
+				{Name: "thread_id", In: "path", Field: "ThreadId", Separate: false},
+				{Name: "number", In: "path", Field: "Number", Separate: false},
 			},
+			Request: "request.GetMessage",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 				var request GetMessageRequest
 				if err := in.Decode(&request); err != nil {
@@ -92,10 +96,11 @@ func New(calls Calls) *httpapi.Dispatcher {
 			Name: "putMessage",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "thread_id", In: "path", Field: "ThreadId", Separate: false, Required: true, Schema: &httpapi.Schema{Type: httpapi.String, Pattern: regexp.MustCompile("^[a-z0-9]+$")}},
-				{Name: "number", In: "path", Field: "Number", Separate: false, Required: true, Schema: &httpapi.Schema{Type: httpapi.Integer, Min: httpapi.Ptr(int64(0))}},
+				{Name: "thread_id", In: "path", Field: "ThreadId", Separate: false},
+				{Name: "number", In: "path", Field: "Number", Separate: false},
 			},
-			Body: &httpapi.Body{ContentType: "message/rfc822", Required: false},
+			Body:    &httpapi.Body{ContentType: "message/rfc822", Bytes: true, Required: false},
+			Request: "request.PutMessage",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 				var request PutMessageRequest
 				if err := in.Decode(&request); err != nil {
@@ -114,9 +119,10 @@ func New(calls Calls) *httpapi.Dispatcher {
 			},
 		},
 		"POST /threads:modify": {
-			Name: "modifyThreads",
-			Auth: httpapi.IAM,
-			Body: &httpapi.Body{ContentType: "application/json", Required: true, Schema: &httpapi.Schema{Ref: "Change"}},
+			Name:    "modifyThreads",
+			Auth:    httpapi.IAM,
+			Body:    &httpapi.Body{ContentType: "application/json"},
+			Request: "request.ModifyThreads",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 				var request ModifyThreadsRequest
 				if err := in.Decode(&request); err != nil {
@@ -136,57 +142,7 @@ func New(calls Calls) *httpapi.Dispatcher {
 	})
 }
 
-// types are the schemas that have a name in the API's document.
-var types = httpapi.Types{
-	"Address": {Type: httpapi.Object, Closed: true, Properties: []httpapi.Property{
-		{Name: "email", Required: true, Schema: &httpapi.Schema{Type: httpapi.String, Format: "email"}},
-		{Name: "name", Required: false, Schema: &httpapi.Schema{Type: httpapi.String, Nullable: true, MaxLength: httpapi.Ptr(50)}},
-	}},
-	"Change": {Type: httpapi.Object, Closed: true, Properties: []httpapi.Property{
-		{Name: "ids", Required: true, Schema: &httpapi.Schema{Type: httpapi.Array, MinItems: httpapi.Ptr(1), MaxItems: httpapi.Ptr(3), Unique: true, Items: &httpapi.Schema{Type: httpapi.String}}},
-		{Name: "action", Required: true, Schema: &httpapi.Schema{Type: httpapi.String, Enum: []string{"add", "remove"}}},
-		{Name: "priority", Required: false, Schema: &httpapi.Schema{Type: httpapi.Integer, Enum: []string{"-1", "0", "1"}, Default: "0"}},
-		{Name: "note", Required: false, Schema: &httpapi.Schema{Type: httpapi.String, Nullable: true, MaxLength: httpapi.Ptr(10)}},
-		{Name: "score", Required: false, Schema: &httpapi.Schema{Type: httpapi.Number, MaxNumber: &httpapi.Bound{Value: 1, Exclusive: true}}},
-		{Name: "raw", Required: false, Schema: &httpapi.Schema{Type: httpapi.String, Format: "byte"}},
-		{Name: "options", Required: false, Schema: &httpapi.Schema{Type: httpapi.Object, Properties: []httpapi.Property{
-			{Name: "quiet", Required: false, Schema: &httpapi.Schema{Type: httpapi.Boolean, Default: "true"}},
-			{Name: "extra", Required: false, Schema: &httpapi.Schema{Type: httpapi.Any}},
-		}}},
-	}},
-	"LabelId": {Type: httpapi.String, MinLength: httpapi.Ptr(1), MaxLength: httpapi.Ptr(20)},
-	"Problem": {Type: httpapi.Object, Properties: []httpapi.Property{
-		{Name: "code", Required: true, Schema: &httpapi.Schema{Type: httpapi.Integer}},
-		{Name: "text", Required: false, Schema: &httpapi.Schema{Type: httpapi.String}},
-	}},
-	"State": {Type: httpapi.String, Enum: []string{"open", "on hold", "On Hold", ""}},
-	"Thread": {Type: httpapi.Object, Properties: []httpapi.Property{
-		{Name: "id", Required: true, Schema: &httpapi.Schema{Type: httpapi.String}},
-		{Name: "from", Required: true, Schema: &httpapi.Schema{Ref: "Address"}},
-		{Name: "to", Required: false, Schema: &httpapi.Schema{Type: httpapi.Array, Items: &httpapi.Schema{Ref: "Address"}}},
-		{Name: "labels", Required: true, Schema: &httpapi.Schema{Type: httpapi.Array, Items: &httpapi.Schema{Ref: "LabelId"}}},
-		{Name: "archived", Required: true, Schema: &httpapi.Schema{Type: httpapi.String, Nullable: true, Format: "date-time"}},
-		{Name: "state", Required: false, Schema: &httpapi.Schema{Ref: "State"}},
-		{Name: "replies", Required: false, Schema: &httpapi.Schema{Type: httpapi.Array, Items: &httpapi.Schema{Ref: "Thread"}}},
-		{Name: "parent", Required: false, Schema: &httpapi.Schema{Ref: "Thread"}},
-		{Name: "counts", Required: false, Schema: &httpapi.Schema{Type: httpapi.Map, Items: &httpapi.Schema{Type: httpapi.Integer}}},
-	}},
-}
-
-var schemaEcho200Body = &httpapi.Schema{Type: httpapi.Any}
-
-var schemaListThreads200Body = &httpapi.Schema{Type: httpapi.Object, Properties: []httpapi.Property{
-	{Name: "threads", Required: true, Schema: &httpapi.Schema{Type: httpapi.Array, Items: &httpapi.Schema{Ref: "Thread"}}},
-}}
-
-var schemaListThreads200XNext = &httpapi.Schema{Type: httpapi.String}
-
-var schemaListThreads200XTotal = &httpapi.Schema{Type: httpapi.Integer}
-
-var schemaListThreadsDefaultBody = &httpapi.Schema{Ref: "Problem"}
-
-var schemaModifyThreads200Body = &httpapi.Schema{Type: httpapi.Object, Properties: []httpapi.Property{
-	{Name: "changed", Required: true, Schema: &httpapi.Schema{Type: httpapi.Integer, Format: "int32"}},
-}}
-
-var schemaModifyThreads4XXBody = &httpapi.Schema{Ref: "Problem"}
+// schemas are what the requests and replies have to fit.
+//
+//go:embed schemas.json
+var schemas []byte

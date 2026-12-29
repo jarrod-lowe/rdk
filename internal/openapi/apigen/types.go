@@ -2,10 +2,13 @@ package apigen
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/openapi/apigen/httpapi"
@@ -19,10 +22,10 @@ type generator struct {
 	names  map[string]openapi.Place // every type, and what it comes from
 	decls  map[string]string        // the types of schemas, by their names in Go
 	enums  map[string]*openapi.Schema
-	holds  map[string][]string        // the structs that a struct has inside it, not behind a pointer
-	types  map[string]*httpapi.Schema // the ones in use, by their names in the document
-	all    httpapi.Types              // every one, to check the defaults with
-	vars   map[string]*httpapi.Schema
+	holds  map[string][]string // the structs that a struct has inside it, not behind a pointer
+	types  map[string]bool     // the schemas in use, by their names in the document
+	defs   schemas
+	filled []*openapi.Schema // the ones with a default
 	code   map[string]string // the request and replies of a call, by its name in Go
 	routes map[string]string
 }
@@ -30,7 +33,7 @@ type generator struct {
 func newGenerator(doc *openapi.Document) *generator {
 	g := &generator{
 		doc: doc, names: map[string]openapi.Place{}, decls: map[string]string{}, enums: map[string]*openapi.Schema{}, holds: map[string][]string{},
-		types: map[string]*httpapi.Schema{}, vars: map[string]*httpapi.Schema{}, code: map[string]string{}, routes: map[string]string{},
+		types: map[string]bool{}, defs: newSchemas(), code: map[string]string{}, routes: map[string]string{},
 	}
 	for _, name := range []string{"Calls", "New"} {
 		g.names[name] = openapi.Place{}
@@ -169,11 +172,12 @@ func (g *generator) plainType(s *openapi.Schema, name string) string {
 // named is the Go type of a schema that has a name in the document.
 func (g *generator) named(ref string) string {
 	name := openapi.GoName(ref)
-	if _, done := g.types[ref]; done {
+	if g.types[ref] {
 		return name
 	}
 	s := g.doc.Schemas[ref]
-	g.types[ref] = nil // so that a schema that contains itself ends here
+	g.types[ref] = true // before what is in it, as it can contain itself
+	g.defs[schemaDef+ref] = jsonSchema(s)
 	if name == "" {
 		g.problem(s.At, fmt.Sprintf("no name in Go can be made of the schema %q", ref), "use the letters a to z, and digits")
 		name = "Schema"
@@ -200,7 +204,6 @@ func (g *generator) named(ref string) string {
 			g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s %s%s\n", name, equals, g.plainType(s, name))
 		}
 	}
-	g.types[ref] = runtimeSchema(s)
 	return name
 }
 
@@ -288,7 +291,7 @@ func (g *generator) constants(name string) string {
 	return b.String()
 }
 
-// checkDefault checks that a default fits its own schema, as nothing does later.
+// checkDefault notes a default, for checkDefaults.
 func (g *generator) checkDefault(s *openapi.Schema) {
 	if s.Default == "" {
 		return
@@ -299,15 +302,34 @@ func (g *generator) checkDefault(s *openapi.Schema) {
 		g.problem(s.At, "rdk fills in a default only if it is a text, a number, a boolean, or an empty list or map", "remove the default, and set it in the function")
 		return
 	}
-	if g.all == nil {
-		g.all = httpapi.Types{}
-		for name, named := range g.doc.Schemas {
-			g.all[name] = runtimeSchema(named)
+	g.filled = append(g.filled, s)
+}
+
+// checkDefaults checks that each default fits its own schema, as nothing does later. It
+// compiles all the schemas for that, so ones that do not compile never get to a project.
+func (g *generator) checkDefaults() error {
+	all := maps.Clone(g.defs)
+	for i, s := range g.filled {
+		all[fmt.Sprintf("default.%d", i)] = jsonSchema(s)
+	}
+	raw, err := all.file()
+	if err != nil {
+		return err
+	}
+	compiled, err := httpapi.Compile(raw)
+	if err != nil {
+		return fmt.Errorf("apigen: %w", err)
+	}
+	for i, s := range g.filled {
+		value, err := jsonschema.UnmarshalJSON(strings.NewReader(s.Default))
+		if err != nil {
+			return fmt.Errorf("apigen: the default of %s: %w", s.At.Field, err)
+		}
+		if compiled[fmt.Sprintf("default.%d", i)].Validate(value) != nil {
+			g.problem(s.At, "the default does not fit its own schema", "correct the default, or the schema")
 		}
 	}
-	if wrong := g.all.Check(runtimeSchema(s), []byte(s.Default)); len(wrong) > 0 {
-		g.problem(s.At, "the default does not fit its own schema: it "+strings.Join(wrong, "; "), "correct the default, or the schema")
-	}
+	return nil
 }
 
 // checkRecursion finds structs that would contain themselves. Go cannot have one, and no
@@ -331,33 +353,4 @@ func (g *generator) checkRecursion() {
 	for _, name := range sortedKeys(g.holds) {
 		visit(name)
 	}
-}
-
-// runtimeSchema is s as the project's code has it. Reading the document has refused what
-// it cannot hold.
-func runtimeSchema(s *openapi.Schema) *httpapi.Schema {
-	if s == nil {
-		return nil
-	}
-	out := &httpapi.Schema{
-		Ref: s.Ref, Type: httpapi.Type(s.Type), Nullable: s.Nullable, Format: s.Format, MinLength: s.MinLength, MaxLength: s.MaxLength,
-		Min: s.Min, Max: s.Max, Multiple: s.Multiple, Items: runtimeSchema(s.Items), MinItems: s.MinItems, MaxItems: s.MaxItems,
-		Unique: s.Unique, Closed: s.Closed, Default: s.Default,
-	}
-	for _, v := range s.Enum {
-		out.Enum = append(out.Enum, v.Value)
-	}
-	if s.Pattern != "" {
-		out.Pattern = regexp.MustCompile(s.Pattern)
-	}
-	if b := s.MinNumber; b != nil {
-		out.MinNumber = &httpapi.Bound{Value: b.Value, Exclusive: b.Exclusive}
-	}
-	if b := s.MaxNumber; b != nil {
-		out.MaxNumber = &httpapi.Bound{Value: b.Value, Exclusive: b.Exclusive}
-	}
-	for _, p := range s.Properties {
-		out.Properties = append(out.Properties, httpapi.Property{Name: p.Name, Required: p.Required, Schema: runtimeSchema(p.Schema)})
-	}
-	return out
 }

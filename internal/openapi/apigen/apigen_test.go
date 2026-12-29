@@ -45,12 +45,17 @@ func readMail(t *testing.T) *openapi.Document {
 
 // generate is everything for the function mail, by path in its project.
 func generate(t *testing.T, doc *openapi.Document) map[string]string {
+	return generateFor(t, doc, "mail")
+}
+
+func generateFor(t *testing.T, doc *openapi.Document, function string) map[string]string {
 	t.Helper()
+	options := Options{Runtime: options.Runtime, API: "example.com/m/rdk-managed/api/" + function, Handler: function}
 	out := map[string]string{}
 	for dir, f := range map[string]func() ([]File, error){
-		"rdk-managed/httpapi/":  Runtime,
-		"rdk-managed/api/mail/": func() ([]File, error) { return Package(doc, "mail", options) },
-		"handlers/mail/":        func() ([]File, error) { return Seeds(doc, "mail", options) },
+		"rdk-managed/httpapi/":              Runtime,
+		"rdk-managed/api/" + function + "/": func() ([]File, error) { return Package(doc, function, options) },
+		"handlers/" + function + "/":        func() ([]File, error) { return Seeds(doc, function, options) },
 	} {
 		files, err := f()
 		if err != nil {
@@ -118,8 +123,8 @@ func TestTheSameDocumentGivesTheSameBytes(t *testing.T) {
 	}
 }
 
-// goRun runs go in a module made by the test, without the network: the only module that
-// the code needs is one of rdk's own.
+// goRun runs go in a module made by the test, without the network: the modules that
+// the code needs are all rdk's own too.
 func goRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("go", args...)
@@ -166,6 +171,28 @@ func TestTheGeneratedCodeAnswersRequests(t *testing.T) {
 		}
 		files["handlers/mail/"+name] = string(b)
 	}
+	dir := newModule(t, files)
+	goRun(t, dir, "vet", "./...")
+	goRun(t, dir, "test", "./...")
+}
+
+// Whatever passes the check fits the types, and comes out as it went in. The test that
+// makes the values, and testdata/shapes/api.yaml, have every shape that has a type.
+func TestWhatPassesTheCheckFitsTheTypes(t *testing.T) {
+	raw, err := os.ReadFile("testdata/shapes/api.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	test, err := os.ReadFile("testdata/shapes/user/shapes_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := generateFor(t, parse(t, string(raw)), "shapes")
+	problem := files["handlers/shapes/problem.go"]
+	files["handlers/shapes/problem_test.go"] = problem // beside Handler, which the test has
+	delete(files, "handlers/shapes/problem.go")
+	delete(files, "handlers/shapes/echo_call.go")
+	files["handlers/shapes/shapes_test.go"] = string(test)
 	dir := newModule(t, files)
 	goRun(t, dir, "vet", "./...")
 	goRun(t, dir, "test", "./...")
@@ -264,7 +291,7 @@ func TestWhatHasNoTypeIsAnError(t *testing.T) {
 		"an inner type's name":     {document("S: {type: object, properties: {a: {type: object, additionalProperties: false}, b: {$ref: '#/components/schemas/SA'}}}\n    SA: {type: string}"), 15, "becomes the type SA"},
 		"without end":              {document("S: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
 		"without end, further on":  {document("S: {type: object, required: [t], properties: {t: {$ref: '#/components/schemas/T'}}}\n    T: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
-		"a wrong default":          {document("S: {type: object, properties: {a: {type: integer, maximum: 5, default: 6}}}"), 14, "must be at most 5"},
+		"a wrong default":          {document("S: {type: object, properties: {a: {type: integer, maximum: 5, default: 6}}}"), 14, "does not fit its own schema"},
 		"a large default":          {document("S: {type: object, properties: {a: {type: object, default: {b: 1}}}}"), 14, "rdk fills in a default only"},
 		"a call named Problem":     {strings.Replace(good, "doIt", "problem", 1), 7, "a method that rdk needs"},
 		"a parameter named body":   {strings.Replace(good, "      requestBody:", "      parameters: [{name: body, in: query, schema: {type: string}}]\n      requestBody:", 1), 10, "becomes Body in Go"},
@@ -285,6 +312,16 @@ func TestWhatHasNoTypeIsAnError(t *testing.T) {
 	}
 	if _, err := Package(parse(t, good), "other", options); err == nil {
 		t.Error("a function without a call gets a package")
+	}
+}
+
+// A pattern can take Go far longer than a second for a body of 6 MB.
+func TestALargePatternMakesTheBodySmaller(t *testing.T) {
+	for pattern, want := range map[string]int{"^[a-z]+$": 0, "^(a|b)*c$": 0, "[a-z]{1000}!": 100_000_000 / 1003} {
+		doc := parse(t, document("S: {type: object, properties: {s: {$ref: '#/components/schemas/S'}, a: {type: array, items: {type: string, pattern: '"+pattern+"'}}}}"))
+		if got := newGenerator(doc).maxBytes(doc.Calls[0].Body.Schema); got != want {
+			t.Errorf("%s: %d, want %d", pattern, got, want)
+		}
 	}
 }
 
@@ -315,7 +352,7 @@ func TestRuntimeIsItsOwnSourceWithoutTests(t *testing.T) {
 		// Each module here is one more in every project.
 		for _, i := range parsed.Imports {
 			p := strings.Trim(i.Path.Value, `"`)
-			if strings.Contains(strings.Split(p, "/")[0], ".") && !slices.ContainsFunc(GoRequires, func(m string) bool { return strings.HasPrefix(p, m+"/") }) {
+			if strings.Contains(strings.Split(p, "/")[0], ".") && !slices.ContainsFunc(GoRequires, func(m string) bool { return strings.HasPrefix(p+"/", m+"/") }) {
 				t.Errorf("%s imports %s, which GoRequires does not have", f.Name, p)
 			}
 		}

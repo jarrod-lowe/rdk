@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -150,7 +151,7 @@ components:
 	if diff := cmp.Diff([]string{"dropper", "labels", "mail"}, d.Functions()); diff != "" {
 		t.Error(diff)
 	}
-	if limit := d.Calls[2].Parameters[1].Schema.Max; limit == nil || *limit != 5 {
+	if d.Calls[2].Parameters[1].Schema.Keywords["maximum"] != json.Number("5") {
 		t.Error("the operation's parameter does not replace the path's")
 	}
 	if len(d.Schemas) != 2 || d.Schemas["Unused"] != nil {
@@ -374,32 +375,34 @@ func TestProblems(t *testing.T) {
 		"a list in the path": {path("/{id}", parameter("id", "path", "{type: array, items: {type: string}}", "required: true")), RuleUnsupported, 7, "a list in the path"},
 		"a parameter twice":  {path("/a", parameter("a", "query", "{type: string}"), parameter("a", "query", "{type: string}")), RuleOperation, 7, "there twice"},
 
-		"oneOf":             {schema("3.1.0", "{oneOf: [{type: string}, {type: integer}]}"), RuleUnsupported, 10, "choice between schemas"},
-		"not":               {schema("3.1.0", "{type: string, not: {const: a}}"), RuleUnsupported, 10, `"not"`},
-		"a wrong keyword":   {schema("3.1.0", "{type: string, maxLenght: 5}"), RuleUnsupported, 10, `"maxLenght"`},
-		"nullable in 3.1":   {schema("3.1.0", "{type: string, nullable: true}"), RuleUnsupported, 10, `"nullable"`},
-		"readOnly":          {schema("3.1.0", "{type: object, properties: {a: {type: string, readOnly: true}}}"), RuleUnsupported, 10, `"readOnly"`},
-		"an unknown format": {schema("3.1.0", "{type: string, format: hostname}"), RuleUnsupported, 10, `format "hostname"`},
-		"a format of texts": {schema("3.1.0", "{type: integer, format: uuid}"), RuleUnsupported, 10, `format "uuid"`},
-		"a wrong limit":     {schema("3.1.0", "{type: integer, maxLength: 5}"), RuleUnsupported, 10, "says nothing"},
-		"no type":           {schema("3.1.0", "{properties: {a: {type: string}}}"), RuleUnsupported, 10, "no type"},
-		"two types":         {schema("3.1.0", "{type: [string, integer]}"), RuleUnsupported, 10, "several types"},
-		"lookahead":         {schema("3.1.0", "{type: string, pattern: '(?=a)'}"), RuleUnsupported, 10, "regular expressions"},
-		"required unknown":  {schema("3.1.0", "{type: object, required: [b], properties: {a: {type: string}}}"), RuleUnsupported, 10, `"b" is required`},
-		"fields and others": {schema("3.1.0", "{type: object, properties: {a: {type: string}}, additionalProperties: {type: string}}"), RuleUnsupported, 10, "others with a schema"},
-		"nothing fits":      {schema("3.1.0", "{type: integer, exclusiveMinimum: 5, maximum: 5}"), RuleUnsupported, 10, "nothing fits"},
-		"no length fits":    {schema("3.1.0", "{type: string, minLength: 5, maxLength: 4}"), RuleUnsupported, 10, "nothing fits"},
-		"half":              {schema("3.1.0", "{type: integer, minimum: 0.5}"), RuleUnsupported, 10, "whole number"},
-		"a fraction":        {schema("3.1.0", "{type: number, multipleOf: 0.1}"), RuleUnsupported, 10, "multipleOf"},
-		"enum without null": {schema("3.0.3", "{type: string, nullable: true, enum: [a]}"), RuleUnsupported, 10, "null would be refused"},
-		"enum of others":    {schema("3.1.0", "{type: string, enum: [a, 1]}"), RuleUnsupported, 10, "not of type string"},
-		"enum twice":        {schema("3.1.0", "{type: integer, enum: [1, 1.0]}"), RuleUnsupported, 10, "there twice"},
-		"allOf with a type": {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: string}]}"), RuleUnsupported, 10, "in an allOf"},
-		"a field twice":     {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, properties: {o: {type: integer}}}]}"), RuleUnsupported, 0, "two parts"},
-		"closed in allOf":   {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, additionalProperties: false}]}"), RuleUnsupported, 10, "refuses the fields"},
-		"allOf of itself":   {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/S'}, {type: object}]}"), RuleUnsupported, 10, "part of itself"},
-		"a wrong value":     {schema("3.1.0", "{type: string, maxLength: -1}"), RuleStructure, 10, "maxLength"},
-		"false":             {schema("3.1.0", "{type: object, properties: {a: false}}"), RuleUnsupported, 10, "schema false"},
+		"oneOf":                {schema("3.1.0", "{oneOf: [{type: string}, {type: integer}]}"), RuleUnsupported, 10, "choice between schemas"},
+		"not":                  {schema("3.1.0", "{type: string, not: {const: a}}"), RuleUnsupported, 10, `"not"`},
+		"a wrong keyword":      {schema("3.1.0", "{type: string, maxLenght: 5}"), RuleUnsupported, 10, `"maxLenght"`},
+		"nullable in 3.1":      {schema("3.1.0", "{type: string, nullable: true}"), RuleUnsupported, 10, `"nullable"`},
+		"readOnly":             {schema("3.1.0", "{type: object, properties: {a: {type: string, readOnly: true}}}"), RuleUnsupported, 10, `"readOnly"`},
+		"an unknown format":    {schema("3.1.0", "{type: string, format: hostname}"), RuleUnsupported, 10, `format "hostname"`},
+		"a format of texts":    {schema("3.1.0", "{type: integer, format: uuid}"), RuleUnsupported, 10, `format "uuid"`},
+		"a wrong limit":        {schema("3.1.0", "{type: integer, maxLength: 5}"), RuleUnsupported, 10, "says nothing"},
+		"no type":              {schema("3.1.0", "{properties: {a: {type: string}}}"), RuleUnsupported, 10, "no type"},
+		"two types":            {schema("3.1.0", "{type: [string, integer]}"), RuleUnsupported, 10, "several types"},
+		"lookahead":            {schema("3.1.0", "{type: string, pattern: '(?=a)'}"), RuleUnsupported, 10, "regular expressions"},
+		"required unknown":     {schema("3.1.0", "{type: object, required: [b], properties: {a: {type: string}}}"), RuleUnsupported, 10, `"b" is required`},
+		"fields and others":    {schema("3.1.0", "{type: object, properties: {a: {type: string}}, additionalProperties: {type: string}}"), RuleUnsupported, 10, "others with a schema"},
+		"enum without null":    {schema("3.0.3", "{type: string, nullable: true, enum: [a]}"), RuleUnsupported, 10, "null would be refused"},
+		"enum of others":       {schema("3.1.0", "{type: string, enum: [a, 1]}"), RuleUnsupported, 10, "not of type string"},
+		"enum twice":           {schema("3.1.0", "{type: integer, enum: [1, 1.0]}"), RuleUnsupported, 10, "there twice"},
+		"allOf with a type":    {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: string}]}"), RuleUnsupported, 10, "in an allOf"},
+		"a field twice":        {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, properties: {o: {type: integer}}}]}"), RuleUnsupported, 0, "two parts"},
+		"closed in allOf":      {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, additionalProperties: false}]}"), RuleUnsupported, 10, "refuses the fields"},
+		"allOf of itself":      {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/S'}, {type: object}]}"), RuleUnsupported, 10, "part of itself"},
+		"objects compared":     {schema("3.1.0", "{type: array, uniqueItems: true, items: {type: object}}"), RuleUnsupported, 10, "compares only"},
+		"many integers":        {schema("3.1.0", "{type: integer, enum: ["+strings.Repeat("1, ", 50)+"1]}"), RuleUnsupported, 10, "more than 50 integers"},
+		"a wrong limit's type": {schema("3.1.0", "{type: number, minimum: '1'}"), RuleStructure, 10, "minimum"},
+		"true for a limit":     {schema("3.0.3", "{type: number, minimum: true}"), RuleStructure, 10, "minimum"},
+		"a multiple of 0":      {schema("3.1.0", "{type: number, multipleOf: 0.0}"), RuleStructure, 10, "multipleOf"},
+		"a negative one":       {schema("3.1.0", "{type: number, multipleOf: -1}"), RuleStructure, 10, "multipleOf"},
+		"a wrong value":        {schema("3.1.0", "{type: string, maxLength: -1}"), RuleStructure, 10, "maxLength"},
+		"false":                {schema("3.1.0", "{type: object, properties: {a: false}}"), RuleUnsupported, 10, "schema false"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := problems(t, c.doc, "api.yaml")
@@ -452,7 +455,7 @@ paths:
 }
 
 func TestSchemas(t *testing.T) {
-	five, one := int64(5), int64(1)
+	type limits = map[string]any
 	for name, c := range map[string]struct {
 		version, schema string
 		want            Schema
@@ -461,14 +464,14 @@ func TestSchemas(t *testing.T) {
 		"true":                {"3.1.0", "true", Schema{Type: TypeAny}},
 		"a map":               {"3.0.3", "{type: object, additionalProperties: {type: integer}}", Schema{Type: TypeMap, Items: &Schema{Type: TypeInteger}}},
 		"a free object":       {"3.0.3", "{type: object}", Schema{Type: TypeMap, Items: &Schema{Type: TypeAny}}},
-		"an empty object":     {"3.0.3", "{type: object, additionalProperties: false}", Schema{Type: TypeObject, Closed: true}},
+		"an empty object":     {"3.0.3", "{type: object, additionalProperties: false}", Schema{Type: TypeObject, Keywords: limits{"additionalProperties": false}}},
 		"nullable":            {"3.0.3", "{type: string, nullable: true}", Schema{Type: TypeString, Nullable: true}},
 		"nullable by type":    {"3.1.0", "{type: [string, 'null']}", Schema{Type: TypeString, Nullable: true}},
 		"nullable by anyOf":   {"3.1.0", "{anyOf: [{$ref: '#/components/schemas/Text'}, {type: 'null'}]}", Schema{Ref: "Text", Nullable: true}},
 		"nullable by allOf":   {"3.0.3", "{nullable: true, allOf: [{$ref: '#/components/schemas/Text'}]}", Schema{Ref: "Text", Nullable: true}},
-		"exclusive in 3.0":    {"3.0.3", "{type: integer, minimum: 0, exclusiveMinimum: true, maximum: 5}", Schema{Type: TypeInteger, Min: &one, Max: &five}},
-		"exclusive in 3.1":    {"3.1.0", "{type: integer, exclusiveMinimum: 0, minimum: -3, exclusiveMaximum: 6}", Schema{Type: TypeInteger, Min: &one, Max: &five}},
-		"of a number":         {"3.1.0", "{type: number, exclusiveMinimum: 0.5}", Schema{Type: TypeNumber, MinNumber: &Bound{0.5, true}}},
+		"exclusive in 3.0":    {"3.0.3", "{type: integer, minimum: 0, exclusiveMinimum: true, maximum: 5}", Schema{Type: TypeInteger, Keywords: limits{"exclusiveMinimum": json.Number("0"), "maximum": json.Number("5")}}},
+		"exclusive in 3.1":    {"3.1.0", "{type: integer, exclusiveMinimum: 0, minimum: -3, exclusiveMaximum: 6}", Schema{Type: TypeInteger, Keywords: limits{"exclusiveMinimum": json.Number("0"), "minimum": json.Number("-3"), "exclusiveMaximum": json.Number("6")}}},
+		"of a number":         {"3.1.0", "{type: number, exclusiveMinimum: 0.5}", Schema{Type: TypeNumber, Keywords: limits{"exclusiveMinimum": json.Number("0.5")}}},
 		"an enum":             {"3.0.3", "{type: string, nullable: true, enum: [a, null]}", Schema{Type: TypeString, Nullable: true, Enum: []EnumValue{{"a", ""}}}},
 		"a const":             {"3.1.0", "{const: 1.0}", Schema{Type: TypeInteger, Enum: []EnumValue{{"1", ""}}}},
 		"consts":              {"3.1.0", "{oneOf: [{const: a, title: The A}, {const: b}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", "The A"}, {"b", ""}}}},

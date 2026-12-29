@@ -33,7 +33,11 @@ func send(t *testing.T, r events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HT
 	var log bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
 	h := &Handler{}
-	out, err := api.New(h).Handle(context.Background(), r)
+	d, err := api.New(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.Handle(context.Background(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,9 +93,9 @@ func TestRefusedRequests(t *testing.T) {
 		path             map[string]string
 		want             []string // the names of the values that are wrong
 	}{
-		"query":        {"GET /threads", "limit=secret&state=secret&after=secret", "", nil, []string{"label", "limit", "state/0", "after"}},
-		"path":         {"GET /threads/{thread_id}/messages/{number}", "", "", map[string]string{"thread_id": "SECRET", "number": "-1"}, []string{"thread_id", "number"}},
-		"body":         {"POST /threads:modify", "", `{"ids":["secret","secret"],"action":"secret","note":"secret secret","score":1,"options":5}`, nil, []string{"/ids", "/action", "/note", "/score", "/options"}},
+		"query":        {"GET /threads", "limit=secret&state=secret&after=secret", "", nil, []string{"after", "label", "limit", "state/0"}},
+		"path":         {"GET /threads/{thread_id}/messages/{number}", "", "", map[string]string{"thread_id": "SECRET", "number": "-1"}, []string{"number", "thread_id"}},
+		"body":         {"POST /threads:modify", "", `{"ids":["secret","secret"],"action":"secret","note":"secret secret","score":1,"options":5}`, nil, []string{"/action", "/ids", "/note", "/options", "/score"}},
 		"more fields":  {"POST /threads:modify", "", `{"ids":["a"],"action":"add","secret":1}`, nil, []string{""}},
 		"too many":     {"POST /threads:modify", "", `{"ids":["a","b","c","d"],"action":"add"}`, nil, []string{"/ids"}},
 		"no JSON":      {"POST /threads:modify", "", `secret`, nil, nil},

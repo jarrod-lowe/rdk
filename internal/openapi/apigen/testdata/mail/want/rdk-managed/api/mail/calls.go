@@ -62,8 +62,9 @@ type Echo200 struct {
 
 func (r Echo200) replyEcho() httpapi.Reply {
 	return httpapi.Reply{
+		Schema:      "reply.Echo200",
 		Status:      200,
-		ContentType: "application/json", Body: r.Body, Schema: schemaEcho200Body,
+		ContentType: "application/json", Body: r.Body,
 	}
 }
 
@@ -94,12 +95,13 @@ type ListThreads200 struct {
 
 func (r ListThreads200) replyListThreads() httpapi.Reply {
 	return httpapi.Reply{
+		Schema: "reply.ListThreads200",
 		Status: 200,
 		Headers: []httpapi.Header{
-			{Name: "X-Total", Value: r.XTotal, Schema: schemaListThreads200XTotal},
-			{Name: "X-Next", Value: r.XNext, Schema: schemaListThreads200XNext},
+			{Name: "X-Total", Field: "XTotal", Value: r.XTotal},
+			{Name: "X-Next", Field: "XNext", Value: r.XNext},
 		},
-		ContentType: "application/json", Body: r.Body, Schema: schemaListThreads200Body,
+		ContentType: "application/json", Body: r.Body,
 	}
 }
 
@@ -114,8 +116,9 @@ type ListThreadsDefault struct {
 
 func (r ListThreadsDefault) replyListThreads() httpapi.Reply {
 	return httpapi.Reply{
+		Schema:      "reply.ListThreadsDefault",
 		Status:      r.Status,
-		ContentType: "application/json", Body: r.Body, Schema: schemaListThreadsDefaultBody,
+		ContentType: "application/json", Body: r.Body,
 	}
 }
 
@@ -141,6 +144,7 @@ type GetMessage200 struct {
 
 func (r GetMessage200) replyGetMessage() httpapi.Reply {
 	return httpapi.Reply{
+		Schema:      "reply.GetMessage200",
 		Status:      200,
 		ContentType: "message/rfc822", Bytes: r.Body,
 	}
@@ -154,6 +158,7 @@ type GetMessage404 struct {
 
 func (r GetMessage404) replyGetMessage() httpapi.Reply {
 	return httpapi.Reply{
+		Schema: "reply.GetMessage404",
 		Status: 404,
 	}
 }
@@ -180,6 +185,7 @@ type PutMessage204 struct {
 
 func (r PutMessage204) replyPutMessage() httpapi.Reply {
 	return httpapi.Reply{
+		Schema: "reply.PutMessage204",
 		Status: 204,
 	}
 }
@@ -204,8 +210,9 @@ type ModifyThreads200 struct {
 
 func (r ModifyThreads200) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
+		Schema:      "reply.ModifyThreads200",
 		Status:      200,
-		ContentType: "application/json", Body: r.Body, Schema: schemaModifyThreads200Body,
+		ContentType: "application/json", Body: r.Body,
 	}
 }
 
@@ -217,6 +224,7 @@ type ModifyThreads409 struct {
 
 func (r ModifyThreads409) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
+		Schema: "reply.ModifyThreads409",
 		Status: 409,
 	}
 }
@@ -232,7 +240,8 @@ type ModifyThreads4XX struct {
 
 func (r ModifyThreads4XX) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
+		Schema: "reply.ModifyThreads4XX",
 		Status: r.Status, Range: 4,
-		ContentType: "application/json", Body: r.Body, Schema: schemaModifyThreads4XXBody,
+		ContentType: "application/json", Body: r.Body,
 	}
 }

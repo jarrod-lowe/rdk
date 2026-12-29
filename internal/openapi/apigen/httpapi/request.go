@@ -1,15 +1,18 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mime"
 	"net/url"
-	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aws/aws-lambda-go/events"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // maxBody is the largest body that is read, in bytes. Lambda takes no larger request.
@@ -19,18 +22,18 @@ const maxBody = 6 << 20
 type Parameter struct {
 	Name  string
 	In    string // path, query or header
-	Field string // of the request's struct in Go
+	Field string // of the request's struct in Go, and of the schema of the request
 	// Separate is true for a list whose values each have their own name=.
 	Separate bool
-	Required bool
-	Schema   *Schema
 }
 
-// Body is what a call takes as its body.
+// Body is what a call takes as its body. The schema of the request says whether it has to
+// be there, and what it is; its field there is Body.
 type Body struct {
 	ContentType string // without its parameters
-	Required    bool
-	Schema      *Schema // nil if the method gets the bytes
+	Bytes       bool   // the method gets the body as it came
+	Required    bool   // of Bytes, which the schema does not have
+	MaxBytes    int    // if it is lower than Lambda's own limit; else 0
 }
 
 // Input is a request that has been checked.
@@ -39,11 +42,11 @@ type Input struct {
 	Method string
 	Bytes  []byte // the body, if it is not JSON; nil if there is none
 
-	values map[string]any // by the field in Go
+	values any // the fields of the request's struct
 }
 
-// Decode fills in the request's struct. What it returns is a mistake in rdk, as every
-// value has been checked, and the error's own text could have a value in it.
+// Decode fills in the request's struct, from the same values that were checked. What it
+// returns is a mistake in rdk, and the error's own text could have a value in it.
 func (in *Input) Decode(request any) error {
 	b, err := json.Marshal(in.values)
 	if err == nil {
@@ -63,37 +66,56 @@ type refusedError struct {
 
 func (e *refusedError) Error() string { return e.detail }
 
+// read puts a request together as one object, with a field for each parameter and one for
+// the body, and checks it against the schema that the call has for that.
 func (d *Dispatcher) read(route Route, request events.APIGatewayV2HTTPRequest) (*Input, error) {
-	in := &Input{Method: request.RequestContext.HTTP.Method, values: map[string]any{}}
+	in := &Input{Method: request.RequestContext.HTTP.Method}
+	schema := d.schemas[route.Request]
+	if schema == nil {
+		return nil, errors.New("rdk: the request has no schema")
+	}
 	query, err := queryOf(request)
 	if err != nil {
 		return nil, err
 	}
-	c := &checker{types: d.types}
+	values, places := map[string]any{}, map[string]FieldDetail{"Body": {In: "body"}}
+	var wrong []FieldDetail
 	for _, p := range route.Parameters {
-		c.in, c.path = p.In, []step{{name: p.Name}}
-		texts, there := textsOf(p, d.types.follow(p.Schema).Type == Array, query, request)
-		if !there {
-			if value, ok := c.missing(p.Schema, p.Required); ok {
-				in.values[p.Field] = value
+		place := FieldDetail{In: p.In, Name: p.Name}
+		places[p.Field] = place
+		of, _ := inner(schema.Properties[p.Field])
+		texts, there := textsOf(p, isType(of, "array"), query, request)
+		switch {
+		case !there:
+		case !utf8.ValidString(strings.Join(texts, "")):
+			place.Detail = "must be text in UTF-8"
+			wrong = append(wrong, place)
+		case isType(of, "array"):
+			list := make([]any, len(texts))
+			item, _ := inner(of.Items2020)
+			for i, text := range texts {
+				list[i] = fromText(item, text)
 			}
-			continue
+			values[p.Field] = list
+		case len(texts) > 1:
+			place.Detail = "must be there once"
+			wrong = append(wrong, place)
+		default:
+			values[p.Field] = fromText(of, texts[0])
 		}
-		value, ok := c.fromText(p, texts)
-		if !ok {
-			continue
-		}
-		in.values[p.Field] = c.check(p.Schema, value)
+	}
+	if len(wrong) > 0 {
+		return nil, &refusedError{"Some values cannot be read.", wrong}
 	}
 	if route.Body != nil {
-		c.in, c.path = "body", nil
-		if err := c.readBody(in, route.Body, request); err != nil {
+		if err := readBody(in, values, route.Body, request); err != nil {
 			return nil, err
 		}
 	}
-	if len(c.found) > 0 {
-		return nil, &refusedError{"Some values are not what the API's document says.", c.found}
+	if err := schema.Validate(values); err != nil {
+		return nil, &refusedError{"Some values are not what the API's document says.", explain(schema, err, places)}
 	}
+	in.values = fit(schema, values)
 	return in, nil
 }
 
@@ -147,60 +169,21 @@ func textsOf(p Parameter, list bool, query url.Values, request events.APIGateway
 	}
 }
 
-var integerText = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
-
-// fromText makes a value of JSON of a parameter's texts. It reports what cannot be one.
-func (c *checker) fromText(p Parameter, texts []string) (any, bool) {
-	schema := c.types.follow(p.Schema)
-	if schema.Type != Array {
-		if len(texts) != 1 {
-			c.report("must be there once")
-			return nil, false
-		}
-		return c.scalar(schema, texts[0])
+// fromText is a parameter's text as the type that its schema has. What is no number or
+// boolean stays text, so that the check refuses it.
+func fromText(s *jsonschema.Schema, text string) any {
+	if isType(s, "string") {
+		return text
 	}
-	out := make([]any, len(texts))
-	item := c.types.follow(schema.Items)
-	for i, text := range texts {
-		c.push(step{index: i})
-		value, ok := c.scalar(item, text)
-		c.pop()
-		if !ok {
-			return nil, false
-		}
-		out[i] = value
+	if value, why := parseJSON([]byte(text)); why == "" && fmt.Sprint(value) == text {
+		return value
 	}
-	return out, true
+	return text
 }
 
-func (c *checker) scalar(schema *Schema, text string) (any, bool) {
-	switch schema.Type {
-	case Boolean:
-		if text == "true" || text == "false" {
-			return text == "true", true
-		}
-	case Integer:
-		if integerText.MatchString(text) {
-			return json.Number(text), true
-		}
-	case Number:
-		// What JSON takes for a number, and not NaN, 0x1 or 1_000.
-		if text != "" && strings.Trim(text, "0123456789+-.eE") == "" && json.Valid([]byte(text)) {
-			return json.Number(text), true
-		}
-	default:
-		if validText(text) {
-			return text, true
-		}
-		c.report("must be text in UTF-8")
-		return nil, false
-	}
-	c.report(mustBe(schema.Type))
-	return nil, false
-}
-
-func (c *checker) readBody(in *Input, body *Body, request events.APIGatewayV2HTTPRequest) error {
-	if len(request.Body) > base64.StdEncoding.EncodedLen(maxBody) {
+func readBody(in *Input, values map[string]any, body *Body, request events.APIGatewayV2HTTPRequest) error {
+	limit := cmp.Or(body.MaxBytes, maxBody)
+	if len(request.Body) > base64.StdEncoding.EncodedLen(limit) {
 		return &refusedError{detail: "The body is too large."}
 	}
 	raw := []byte(request.Body)
@@ -210,11 +193,11 @@ func (c *checker) readBody(in *Input, body *Body, request events.APIGatewayV2HTT
 			return &refusedError{detail: "The body cannot be read."}
 		}
 	}
-	if len(raw) > maxBody {
+	if len(raw) > limit {
 		return &refusedError{detail: "The body is too large."}
 	}
 	if len(raw) == 0 {
-		if body.Required {
+		if body.Bytes && body.Required {
 			return &refusedError{detail: "The body is missing."}
 		}
 		return nil
@@ -229,7 +212,7 @@ func (c *checker) readBody(in *Input, body *Body, request events.APIGatewayV2HTT
 	if charset := params["charset"]; err != nil || kind != body.ContentType || charset != "" && !strings.EqualFold(charset, "utf-8") {
 		return &refusedError{detail: "The header Content-Type must be " + body.ContentType + "."}
 	}
-	if body.Schema == nil {
+	if body.Bytes {
 		in.Bytes = raw
 		return nil
 	}
@@ -237,6 +220,6 @@ func (c *checker) readBody(in *Input, body *Body, request events.APIGatewayV2HTT
 	if why != "" {
 		return &refusedError{detail: "The body " + why + "."}
 	}
-	in.values["Body"] = c.check(body.Schema, value)
+	values["Body"] = value
 	return nil
 }

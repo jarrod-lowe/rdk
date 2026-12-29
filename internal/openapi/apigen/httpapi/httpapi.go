@@ -11,6 +11,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -18,10 +19,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"runtime/debug"
 	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // ErrNotImplemented is what a method returns that is not written yet. The caller gets the
@@ -65,6 +68,7 @@ type Route struct {
 	// Auth count beside it, and nothing but the caller is checked.
 	Raw func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error)
 
+	Request    string // the name of the request's schema
 	Parameters []Parameter
 	Body       *Body // nil if the call takes none
 	Call       func(context.Context, *Input) (Reply, error)
@@ -73,13 +77,18 @@ type Route struct {
 // Dispatcher answers the requests of one function.
 type Dispatcher struct {
 	routes   map[string]Route // by the routeKey of API Gateway, such as GET /labels/{id}
-	types    Types
+	schemas  Schemas
 	problems Problems
 }
 
-// New makes a Dispatcher. The generated code calls it.
-func New(problems Problems, types Types, routes map[string]Route) *Dispatcher {
-	return &Dispatcher{routes, types, problems}
+// New makes a Dispatcher. The generated code calls it, once for each cold start, so schemas
+// that do not compile stop the function there, and not at a request.
+func New(problems Problems, schemas []byte, routes map[string]Route) (*Dispatcher, error) {
+	compiled, err := Compile(schemas)
+	if err != nil {
+		return nil, err
+	}
+	return &Dispatcher{routes, compiled, problems}, nil
 }
 
 // Handle answers one request. The error is always nil, as Lambda would show its text to
@@ -171,20 +180,20 @@ func (d *Dispatcher) problem(ctx context.Context, p Problem) (response events.AP
 // Reply is a method's answer, as the generated code hands it over.
 type Reply struct {
 	Status  int
-	Range   int // the first digit that Status has to have, if the document leaves the rest open; 0 for any
-	Headers []Header
-	// ContentType is "" if there is no body. The body is Bytes if Schema is nil.
+	Range   int      // the first digit that Status has to have, if the document leaves the rest open; 0 for any
+	Schema  string   // the name of the reply's schema, with a field for each header and Body
+	Headers []Header // of the document
+	// ContentType is "" if there is no body. The body is Bytes if Body is nil.
 	ContentType string
 	Body        any
 	Bytes       []byte
-	Schema      *Schema
 }
 
 // Header is a header of a Reply. A nil pointer in Value is a header that is not there.
 type Header struct {
-	Name   string
-	Value  any
-	Schema *Schema
+	Name  string
+	Field string // of the reply's struct in Go, and of its schema
+	Value any
 }
 
 func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (events.APIGatewayV2HTTPResponse, error) {
@@ -192,59 +201,63 @@ func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (ev
 	if reply.Status < 200 || reply.Status > 599 || reply.Range != 0 && reply.Status/100 != reply.Range {
 		return out, fmt.Errorf("the reply has the status %d, which the API's document does not allow there", reply.Status)
 	}
+	schema := d.schemas[reply.Schema]
+	if schema == nil {
+		return out, errors.New("rdk: the reply has no schema")
+	}
+	fields, places := map[string]any{}, map[string]FieldDetail{"Body": {In: "body"}}
 	for _, h := range reply.Headers {
-		value, there, err := headerText(h.Value)
-		if err != nil {
-			return out, fmt.Errorf("the reply's header %s: %w", h.Name, err)
+		places[h.Field] = FieldDetail{In: "header", Name: h.Name}
+		if v := reflect.ValueOf(h.Value); v.Kind() != reflect.Pointer || !v.IsNil() {
+			fields[h.Field] = h.Value
 		}
-		if there {
-			out.Headers[strings.ToLower(h.Name)] = value
+	}
+	if reply.Body != nil {
+		fields["Body"] = reply.Body
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return out, fmt.Errorf("the reply cannot be JSON: %w", err)
+	}
+	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return out, errors.New("rdk: the reply cannot be read again")
+	}
+	value = fit(schema, value)
+	if err := schema.Validate(value); err != nil {
+		// It is sent all the same: a value that was stored before a rule was added to the
+		// document would otherwise make the call fail for good.
+		slog.ErrorContext(ctx, "the reply is not what the API's document says", "call", route.Name, "status", reply.Status, "fields", explain(schema, err, places))
+	}
+	sent, _ := value.(map[string]any)
+	for _, h := range reply.Headers {
+		if v, there := sent[h.Field]; there {
+			if out.Headers[strings.ToLower(h.Name)], err = headerText(v); err != nil {
+				return out, fmt.Errorf("the reply's header %s: %w", h.Name, err)
+			}
 		}
 	}
 	if reply.ContentType == "" {
 		return out, nil
 	}
 	out.Headers["content-type"] = reply.ContentType
-	if reply.Schema == nil {
+	if reply.Body == nil {
 		out.Body, out.IsBase64Encoded = base64.StdEncoding.EncodeToString(reply.Bytes), true
 		return out, nil
 	}
-	body, err := json.Marshal(reply.Body)
-	if err != nil {
-		return out, fmt.Errorf("the reply cannot be JSON: %w", err)
+	if raw, err = json.Marshal(sent["Body"]); err != nil {
+		return out, errors.New("rdk: the reply cannot be written again")
 	}
-	body, wrong, err := d.types.reply(reply.Schema, body)
-	if err != nil {
-		return out, err
-	}
-	if len(wrong) > 0 {
-		// It is sent all the same: a value that was stored before a rule was added to the
-		// document would otherwise make the call fail for good.
-		slog.ErrorContext(ctx, "the reply is not what the API's document says", "call", route.Name, "status", reply.Status, "fields", wrong)
-	}
-	out.Body = string(body)
+	out.Body = string(raw)
 	return out, nil
 }
 
-// headerText is a value as a header has it.
-func headerText(value any) (text string, there bool, err error) {
-	b, err := json.Marshal(value)
-	if err != nil {
-		return "", false, errors.New("it cannot be text")
-	}
-	if string(b) == "null" {
-		return "", false, nil
-	}
-	if b[0] == '"' {
-		if err := json.Unmarshal(b, &text); err != nil {
-			return "", false, errors.New("it cannot be text")
-		}
-	} else {
-		text = string(b)
-	}
+// headerText is a text, number or boolean as a header has it.
+func headerText(value any) (string, error) {
+	text := fmt.Sprint(value)
 	// A line break would let what is in the value become a header of its own.
 	if strings.ContainsFunc(text, func(c rune) bool { return c < ' ' && c != '\t' || c == 0x7f }) {
-		return "", false, errors.New("it has a line break or another control character")
+		return "", errors.New("it has a line break or another control character")
 	}
-	return text, true, nil
+	return text, nil
 }
