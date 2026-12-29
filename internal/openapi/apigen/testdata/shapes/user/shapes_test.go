@@ -209,12 +209,13 @@ func TestWhatPassesFitsItsTypeAndComesOutTheSame(t *testing.T) {
 		}
 		r.Body = string(b)
 		out, _ := d.Handle(context.Background(), r)
-		if out.StatusCode == 200 && same(want, read(out.Body)) {
+		// No header of the reply is set, so none may be there.
+		if out.StatusCode == 200 && len(out.Headers) == 1 && same(want, read(out.Body)) {
 			continue
 		}
 		if wrong++; wrong <= 5 {
 			w, _ := json.Marshal(want)
-			t.Errorf("status %d\nin   %s\nwant %s\ngot  %s", out.StatusCode, b, w, out.Body)
+			t.Errorf("status %d, headers %v\nin   %s\nwant %s\ngot  %s", out.StatusCode, out.Headers, b, w, out.Body)
 		}
 	}
 	if wrong > 0 {

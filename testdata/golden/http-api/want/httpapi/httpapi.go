@@ -204,7 +204,7 @@ type Reply struct {
 	Bytes       []byte
 }
 
-// Header is a header of a Reply. A nil pointer in Value is a header that is not there.
+// Header is a header of a Reply. If Value is nil, of any type, the header is not there.
 type Header struct {
 	Name  string
 	Field string // of the reply's struct in Go, and of its schema
@@ -223,7 +223,7 @@ func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (ev
 	fields, places := map[string]any{}, map[string]FieldDetail{"Body": {In: "body"}}
 	for _, h := range reply.Headers {
 		places[h.Field] = FieldDetail{In: "header", Name: h.Name}
-		if v := reflect.ValueOf(h.Value); v.Kind() != reflect.Pointer || !v.IsNil() {
+		if !isNil(h.Value) {
 			fields[h.Field] = h.Value
 		}
 	}
@@ -265,6 +265,19 @@ func (d *Dispatcher) response(ctx context.Context, route Route, reply Reply) (ev
 	}
 	out.Body = string(raw)
 	return out, nil
+}
+
+// isNil reports whether a value is a nil of any type. Not only pointers have one: the type
+// of an optional header with the format byte is []byte.
+func isNil(value any) bool {
+	switch v := reflect.ValueOf(value); v.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // headerText is a text, number or boolean as a header has it.

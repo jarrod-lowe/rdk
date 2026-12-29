@@ -8,9 +8,21 @@ paths:
       operationId: echo
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Shape'}}}}
       responses:
-        '200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Shape'}}}}
+        '200':
+          description: The same
+          headers:
+            X-Text: {schema: {type: string}}
+            X-Enum: {schema: {type: string, enum: [a]}}
+            X-Time: {schema: {type: string, format: date-time}}
+            X-Integer: {schema: {type: integer}}
+            X-Number: {schema: {type: number}}
+            X-Flag: {schema: {type: boolean}}
+            X-Bytes: {schema: {type: string, format: byte}}
+            X-Named: {schema: {$ref: '#/components/schemas/Bytes'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Shape'}}}
 components:
   schemas:
+    Bytes: {type: string, format: byte}
     Shape:
       type: object
       required: [must, mustNull, mustList, mustObject]

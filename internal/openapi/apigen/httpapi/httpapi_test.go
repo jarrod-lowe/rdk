@@ -414,6 +414,35 @@ func TestReplies(t *testing.T) {
 	}
 }
 
+// Some types of Go have a nil of their own, so an optional header of theirs is no pointer.
+func TestAHeaderThatIsNotSetIsNotSent(t *testing.T) {
+	type named []byte
+	for name, c := range map[string]struct {
+		value any
+		want  string
+		there bool
+	}{
+		"bytes":           {[]byte("hi"), "aGk=", true},
+		"empty bytes":     {[]byte{}, "", true},
+		"no bytes":        {[]byte(nil), "", false},
+		"no named bytes":  {named(nil), "", false},
+		"no list":         {[]string(nil), "", false},
+		"no map":          {map[string]string(nil), "", false},
+		"no JSON":         {json.RawMessage(nil), "", false},
+		"nothing":         {nil, "", false},
+		"an unset number": {(*int)(nil), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reply := Reply{Status: 200, Schema: "reply", Headers: []Header{{"X-A", "XA", c.value}}}
+			schemas := `"request": {"type":"object"}, "reply": {"type":"object","properties":{"XA":{"type":"string","contentEncoding":"base64"}}}`
+			got, log := handle(t, project{}, schemas, Route{Auth: IAM, Call: func(context.Context, *Input) (Reply, error) { return reply, nil }}, signed("GET /a"))
+			if text, there := got.Headers["x-a"]; got.StatusCode != 200 || text != c.want || there != c.there || log != "" {
+				t.Errorf("%+v, log %s", got, log)
+			}
+		})
+	}
+}
+
 func TestOptional(t *testing.T) {
 	type change struct {
 		Note Optional[string] `json:"note,omitzero"`
