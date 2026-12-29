@@ -190,7 +190,7 @@ func TestCheckReceived(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := ""
-			for _, e := range New().CheckReceived(attrs(tc.inputs, nil), received(t, tc.target, bucketEffects()...)) {
+			for _, e := range New().CheckReceived(attrs(tc.inputs, nil), received(t, tc.target, bucketEffects()...), nil) {
 				got += e.Code + " " + e.Field
 			}
 			if got != tc.want {

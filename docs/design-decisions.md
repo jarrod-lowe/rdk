@@ -1814,8 +1814,9 @@ so they should be short, and like the names in resources. A type is still not a 
 ## DD-29 — Named sizes, in policies
 
 **Decision (the user's, 2026-12-27).** A definition says `size_policy: large`, and a file of `kind: policy/lambda` says what `large`
-means in each type of environment. The definition still says nothing about environments (DD-9). The design is
-`docs/superpowers/specs/2026-12-27-policies-design.md`. (The kind was plain `policy`, with a level for `lambda`, until DD-36.)
+means in each type of environment. The definition still says nothing about environments (DD-9), but for a function's own
+variables (DD-38). The design is `docs/superpowers/specs/2026-12-27-policies-design.md`. (The kind was plain `policy`, with
+a level for `lambda`, until DD-36.)
 
 - **A size sets only a function's memory.** A kind marks the settings that a size may set, in its schema (`Sized`).
 - **Every project names and defines its own sizes, and none is built in.** So an upgrade of rdk cannot change what `large`
@@ -2052,10 +2053,8 @@ interface is as it was.
 - **They count towards Lambda's 4096 bytes**, together with what connections give.
 - **They are not for secrets.** The values are in the repository, in Terraform's state, and in view of whoever can view the
   function in AWS. The documentation says so. rdk does not guess from a name that a value is secret.
-- **A value is the same in every environment.** Values by environment are a later step, for which a value can become a mapping,
-  which is refused today.
-- **A function with neither variables nor connections has `RDK_CONNECTIONS`**, as before, and nothing changes for it. With any of
-  its own it does not: that variable is only there so that there is always one.
+- **A value is one for every environment, or one for each type of environment**: DD-38, which also replaced the variable
+  `RDK_CONNECTIONS`, that a function with no others had.
 
 ---
 
@@ -2098,6 +2097,36 @@ or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-desig
 
 ---
 
+## DD-38 — A function's variables by type of environment
+
+**Decision (the user's, 2026-12-29).** A value in a function's `variables` (DD-35) is one value, or a mapping by type of
+environment: `PAGE_SIZE: { default: 50, prod: 200 }`. This is the one exception to the rule that a definition says nothing about
+environments (DD-9, DD-29).
+
+- **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
+  function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
+  exist is still the same everywhere.
+- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+  connections or the inputs of `kind: terraform`, whose module can read the type itself.
+- **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
+  says which type it has. Each value follows the rules of DD-35, and may be empty.
+- **Every environment that exists must have a value**, by its type or by `default`, or `rdk apply` refuses and writes nothing.
+  There is no default of rdk's to fall to. A type that no environment has may be left out.
+- **Every function gets `RDK_ENVIRONMENT` and `RDK_ENVIRONMENT_TYPE`**, the environment's name and its type. A function had no way
+  to know them, as for a line in a log. They are always there, so a function's variables are never empty, which matters to the AWS
+  provider. `RDK_CONNECTIONS` was only there for that, and is gone. A connection whose value would
+  have one of the two names is refused.
+- **The 4096 bytes are counted for each environment**, with rdk's two. The error names those that are over. Before there are
+  environments, each type is counted, with the longest name that an environment can have.
+- **A value whose text is the same everywhere stays a plain value in `main.tf.json`.** One that differs is in the variables files,
+  under the `settings` of DD-29. Both are text, as that is what the function gets, so 50 and `"50"` are the same.
+- **`rdk explain` lists them** as `variables.<NAME>`, and the generated README lists those that differ. rdk's own two and those from
+  connections are not settings, and are not there.
+- **A policy can also give a setting that is on or off**, as a default or in an entry (DD-29, DD-30, DD-36), and not only a number
+  or a word. `false` is a value like any other, and is never taken for none. No kind has such a setting yet.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2131,6 +2160,7 @@ or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-desig
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
 | — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets |
+| — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

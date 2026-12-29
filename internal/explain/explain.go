@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -52,6 +53,13 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		r := row{setting: s.Name}
 		for _, e := range t.columns {
 			r.cells = append(r.cells, resolved.Why(d, s, e.Type))
+		}
+		t.rows = append(t.rows, r)
+	}
+	for _, v := range resolved.Variables(d.Name) { // a definition's own, which nothing is behind
+		r := row{setting: v.Name}
+		for _, e := range t.columns {
+			r.cells = append(r.cells, []settings.Value{v.For(e.Type)})
 		}
 		t.rows = append(t.rows, r)
 	}
@@ -149,7 +157,10 @@ type row struct {
 	cells   [][]settings.Value // for each column, what gives a value: the first holds
 }
 
-const gap = "  "
+const (
+	gap  = "  "
+	none = "none"
+)
 
 // text is the table: a row for each setting, a column for each environment, and then who
 // says so. If that differs between environments, there is a line for each.
@@ -180,7 +191,7 @@ func (t table) text() string {
 		line := pad(r.setting, first)
 		var sources []string
 		from := map[string][]string{} // source -> the names of its columns
-		var none []string
+		var missing []string
 		for i, c := range r.cells {
 			line += pad(cell(c[0]), width)
 			source := t.source(c[0].Source, t.one)
@@ -189,7 +200,7 @@ func (t table) text() string {
 			}
 			from[source] = append(from[source], t.columns[i].Name)
 			if c[0].Value == nil {
-				none = append(none, t.columns[i].Name)
+				missing = append(missing, t.columns[i].Name)
 			}
 		}
 		for i, source := range sources {
@@ -202,8 +213,8 @@ func (t table) text() string {
 			}
 			lines = append(lines, line+says)
 		}
-		if len(none) > 0 {
-			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(none)))
+		if len(missing) > 0 {
+			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(missing)))
 		}
 	}
 	if t.byType {
@@ -218,12 +229,18 @@ func (t table) text() string {
 	return strings.Join(lines, "\n")
 }
 
-// cell is a value in the table. Without one, rdk apply refuses the environment.
+// cell is a value in the table. Without one, rdk apply refuses the environment. A text
+// that the table would hide, break or confuse with that is in quotes.
 func cell(v settings.Value) string {
 	if v.Value == nil {
-		return "none"
+		return none
 	}
-	return fmt.Sprint(v.Value)
+	text := fmt.Sprint(v.Value)
+	quoted := strconv.Quote(text)
+	if text == "" || text == none || strings.TrimSpace(text) != text || len(quoted) != len(text)+len(`""`) {
+		return quoted
+	}
+	return text
 }
 
 // source is where a value came from, in words, and under which key if asked.
@@ -268,9 +285,9 @@ func (t table) records() []diag.Diagnostic {
 				lost = append(lost, fmt.Sprintf("%v (%s)", v.Value, t.source(v.Source, true)))
 				items = append(items, t.attrs(v))
 			}
-			text := fmt.Sprintf("%s is %v in %s: %s", r.setting, c[0].Value, e.Name, t.source(c[0].Source, true))
+			text := fmt.Sprintf("%s is %s in %s: %s", r.setting, cell(c[0]), e.Name, t.source(c[0].Source, true))
 			if c[0].Value == nil {
-				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, t.source(c[0].Source, true))
+				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, strings.TrimPrefix(t.source(c[0].Source, true), "from "))
 			}
 			if len(lost) > 0 {
 				text += ", in place of " + settings.And(lost)
@@ -289,6 +306,8 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 	case nil: // an entry with none
 	case int:
 		out = append(out, diag.Int("value", value))
+	case bool:
+		out = append(out, diag.Bool("value", value))
 	default:
 		out = append(out, diag.Str("value", fmt.Sprint(value)))
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -447,6 +448,74 @@ func TestMessagesAboutEntries(t *testing.T) {
 	}
 }
 
+// A setting that is on or off, from a size, another entry or a default: false is a value,
+// and never taken for none. No kind has one that a policy gives yet, so the setting is made
+// up, and in a policy of a kind that there is.
+func TestOnAndOff(t *testing.T) {
+	const name = "protected"
+	field := schema.Field{Name: name, Type: schema.BoolType, Sized: true, RdkDefault: true}
+	own := item{path: []string{name}, field: field}
+	inEntry := item{path: []string{"retention", name}, field: field, entry: "retention"}
+	size := func(v values) []parse.Definition {
+		return []parse.Definition{{Kind: "policy/lambda", File: "p.yaml", Attrs: m{"sizes": m{"open": m{name: v}}}}}
+	}
+	entry := func(v values) []parse.Definition {
+		return []parse.Definition{files("p.yaml", m{"retention": m{"open": m{name: v}}})}
+	}
+	byDefault := func(v values) []parse.Definition {
+		return []parse.Definition{defaults("p.yaml", map[string]values{name: v})}
+	}
+	sized, plain, kept := function("f", m{"size_policy": "open"}), function("f", m{}), bucketDef("f", m{"retention_policy": "open"})
+	envs := []naming.Environment{{Name: "dev", Type: "dev"}, {Name: "live", Type: "prod"}}
+	for title, tt := range map[string]struct {
+		d         parse.Definition
+		i         item
+		policies  []parse.Definition
+		dev, live any
+		same      any
+		given     bool
+	}{
+		"off in a size":                  {sized, own, size(values{"default": false}), false, false, false, true},
+		"off for one type, in a size":    {sized, own, size(values{"default": true, "dev": false}), false, true, nil, true},
+		"off in an entry":                {kept, inEntry, entry(values{"default": false}), false, false, false, true},
+		"off for one type, in an entry":  {kept, inEntry, entry(values{"default": false, "prod": true}), false, true, nil, true},
+		"off by default":                 {plain, own, byDefault(values{"default": false}), false, false, false, true},
+		"off by default for one type":    {plain, own, byDefault(values{"dev": false}), false, true, nil, true},
+		"off in the size, on by default": {sized, own, append(size(values{"default": false}), byDefault(values{"default": true})...), false, false, false, true},
+		"off in the definition":          {function("f", m{name: false}), own, byDefault(values{"default": true}), false, false, false, false},
+		"nothing said":                   {plain, own, nil, true, true, true, false},
+	} {
+		t.Run(title, func(t *testing.T) {
+			entries, ds := readEntries(tt.policies, envs)
+			byDefault, more := readDefaults(tt.policies, envs)
+			if len(ds)+len(more) > 0 {
+				t.Fatalf("%+v %+v", ds, more)
+			}
+			r := rules{entries, byDefault}
+			s := r.setting(tt.d, tt.i, envs)
+			if s.In["dev"].Value != tt.dev || s.In["live"].Value != tt.live || s.Same != tt.same || s.given != tt.given {
+				t.Errorf("%+v", s)
+			}
+			table := Table{byResource: map[string][]Setting{"f": {s}}, rules: r}
+			for _, e := range envs {
+				if why := table.Why(tt.d, s, e.Type); why[0] != s.In[e.Name] {
+					t.Errorf("Why says %+v first in %s", why, e.Name)
+				}
+				want := map[string]map[string]any{}
+				if tt.same == nil {
+					want["f"] = m{s.Name: s.In[e.Name].Value}
+				}
+				if diff := cmp.Diff(want, table.Varying(e.Name)); diff != "" {
+					t.Errorf("the variables file of %s: %s", e.Name, diff)
+				}
+			}
+			if table.Varies() != (tt.same == nil) || (len(table.Of("f")) > 0) != tt.given {
+				t.Errorf("Varies() = %v, Of() = %+v", table.Varies(), table.Of("f"))
+			}
+		})
+	}
+}
+
 func TestASizeWithNoValueIsRefusedWithoutEnvironments(t *testing.T) {
 	_, ds := Resolve([]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {}})})
 	if len(ds) != 1 || ds[0].Code != diag.CodeSizeIncomplete {
@@ -521,12 +590,16 @@ func TestKindsWithDefaults(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s has a default for %s and no module", k.Name(), f.Name)
 			}
-			given, err := m.ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: 12345})
+			var value any = 12345
+			if f.Type == schema.BoolType {
+				value = f.RdkDefault != true // the other one
+			}
+			given, err := m.ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: value})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if given[f.Name] != 12345 {
-				t.Errorf("%s: %s: the module gets %v, want the definition's 12345", k.Name(), f.Name, given[f.Name])
+			if given[f.Name] != value {
+				t.Errorf("%s: %s: the module gets %v, want the definition's %v", k.Name(), f.Name, given[f.Name], value)
 			}
 			left, err := m.ModuleCall(map[string]any{"name": "x", "description": "x"})
 			if err != nil {

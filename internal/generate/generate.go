@@ -88,7 +88,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 

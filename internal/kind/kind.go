@@ -235,8 +235,10 @@ type Consumer interface {
 	// capped as a whole, so its own variables share the quota with connection
 	// values) and returns what is wrong: errors, and warnings for what it cannot
 	// check (a code for which diag.IsWarning holds). Nil means all is well.
-	// Every code must be registered (diag.Known), as for Validate.
-	CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError
+	// Every code must be registered (diag.Known), as for Validate. envs is every
+	// environment, sorted by name, since a value may differ between them
+	// (schema.Field.ByType).
+	CheckReceived(attrs map[string]any, effects []offer.Rendered, envs []naming.Environment) []schema.FieldError
 	// DeliveredKey is the name this kind receives a value by. key is the
 	// offer's, such as bucket_name, and says nothing of the target: a kind that
 	// puts every connection's values in one place adds the target's name (a

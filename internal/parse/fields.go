@@ -32,6 +32,20 @@ func showValue(v any) string {
 	return fmt.Sprintf("%s %v", yamlType(v), v)
 }
 
+// checkBool validates a BoolType value. The key is what stands before it in the file.
+func checkBool(file string, f schema.Field, key string, v any) error {
+	if _, ok := v.(bool); ok {
+		return nil
+	}
+	return diag.New(diag.Diagnostic{
+		Code:    diag.CodeFieldNotBool,
+		File:    file,
+		Field:   f.Name,
+		Summary: fmt.Sprintf("field %q must be true or false, got %s", f.Name, showValue(v)),
+		Hint:    fmt.Sprintf("write %[1]s: true or %[1]s: false, without quotes", key),
+	})
+}
+
 // parseIntOrWord is parseInt, and takes the field's words too, as they are.
 func parseIntOrWord(file string, f schema.Field, v any) (any, error) {
 	if s, ok := v.(string); ok && slices.Contains(f.Words, s) {

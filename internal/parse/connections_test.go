@@ -10,6 +10,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -25,7 +26,7 @@ func (fakeConsumer) Schema() schema.Kind {
 	}}
 }
 func (fakeConsumer) Capabilities() []offer.Capability { return nil }
-func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
 	return nil
 }
 func (fakeConsumer) DeliveredKey(_, key string) string { return key }
@@ -376,6 +377,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		} else if f.PatternHint != "" {
 			bad("has a PatternHint but no Pattern")
 		}
+		if f.ByType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
+			bad("ByType applies only to a map of scalars, not %q", f.Type)
+		}
 		if f.RejectNumber && f.Type != schema.StringType {
 			bad("RejectNumber applies only to StringType, not %q", f.Type)
 		}
@@ -390,8 +394,8 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		switch {
 		case f.Type == schema.ListType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType)):
 			bad("is a list whose Item is missing or not a string type")
-		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
-			bad("is a map whose Item is missing or not a string, number, scalar or object type")
+		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
+			bad("is a map whose Item is missing or not a string, number, bool, scalar or object type")
 		case f.Type != schema.ListType && f.Type != schema.MapType && f.Item != nil:
 			bad("has an Item but type %q is neither a list nor a map", f.Type)
 		case f.Type == schema.MapType:

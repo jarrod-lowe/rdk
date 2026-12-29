@@ -5,6 +5,7 @@
 package lambda
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"go/token"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -98,12 +100,12 @@ func (Kind) Schema() schema.Kind {
 				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
 			{Name: "variables", Type: schema.MapType,
-				Description: "Environment variables of the function's own, by the names that it reads them by. They are the same in every environment. Not for secrets: the values are in this repository and in Terraform's state, and whoever can view the function in AWS sees them.",
-				Example:     "{ PAGE_SIZE: 50, LOG_BODIES: false }",
-				KeyPattern:  envKeyPattern.String(), KeyPatternHint: "a letter, and then one or more letters, digits or underscores",
+				Description: "Environment variables of the function's own, by the names that it reads them by. Each is one value for every environment, or a mapping by type of environment: dev, stage, prod, or default for each type that is not listed. Not for secrets: the values are in this repository and in Terraform's state, and whoever can view the function in AWS sees them.",
+				Example:     "{ PAGE_SIZE: { default: 50, prod: 200 }, LOG_BODIES: false }", ByType: true,
+				KeyPattern: envKeyPattern.String(), KeyPatternHint: "a letter, and then one or more letters, digits or underscores",
 				Item: &schema.Field{Type: schema.ScalarType,
 					Description: "A string, a whole number, or true or false. The function gets it as text. Quote a number that starts with 0, or that has a fraction.",
-					Example:     "50"}},
+					Example:     "50, or { default: 50, prod: 200 }"}},
 		},
 	}
 }
@@ -162,25 +164,32 @@ func validate(attrs map[string]any) *schema.FieldError {
 	return validateTypes(attrs)
 }
 
-// rdkEnvPrefix starts the names of rdk's own variables, such as RDK_CONNECTIONS in the
+// rdkEnvPrefix starts the names of rdk's own variables, such as RDK_ENVIRONMENT in the
 // module.
 const rdkEnvPrefix = "RDK_"
+
+// The variables that every function gets (DD-38). The module sets them by these names.
+const (
+	environmentVariable     = rdkEnvPrefix + "ENVIRONMENT"
+	environmentTypeVariable = rdkEnvPrefix + "ENVIRONMENT_TYPE"
+)
 
 // validateVariables refuses the names of `variables` that the function cannot have. Their
 // grammar is the field's KeyPattern. The case counts, as it does to Lambda: aws_region is
 // an ordinary name.
 func validateVariables(attrs map[string]any) *schema.FieldError {
-	for _, p := range ownEnvironment(attrs) {
+	own, _ := attrs["variables"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(own)) {
 		why := ""
-		if err := reservedByLambda(p.Key); err != nil {
+		if err := reservedByLambda(name); err != nil {
 			why = err.Error()
-		} else if strings.HasPrefix(p.Key, rdkEnvPrefix) {
-			why = fmt.Sprintf("%q is reserved by rdk (reserved %s* prefix)", p.Key, rdkEnvPrefix)
+		} else if strings.HasPrefix(name, rdkEnvPrefix) {
+			why = fmt.Sprintf("%q is reserved by rdk (reserved %s* prefix)", name, rdkEnvPrefix)
 		}
 		if why != "" {
 			return &schema.FieldError{
 				Code:    diag.CodeReservedName,
-				Field:   "variables." + p.Key,
+				Field:   "variables." + name,
 				Summary: "the function cannot have this variable: " + why,
 				Hint:    "rename it, here and in the function's code",
 			}
@@ -293,7 +302,9 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // (DD-12 forbids them in user strings, not in rdk's own output); the build
 // step writes the zip there, two levels up from the generated terraform/
 // directory. path.module, not path.root, so it still points at the same place
-// when that directory is itself used as a child module. It returns a fresh map.
+// when that directory is itself used as a child module. The environment is the root's
+// own variable. An item of variables must be one value: what differs between environments
+// is a reference by now (schema.Field.ByType). It returns a fresh map.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	// The logical name, not the physical one: the zip is written by the build
 	// step, which knows nothing of environments.
@@ -302,6 +313,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		"description":     attrs["description"],
 		"memory_mb":       defaultMemoryMB,
 		"timeout_seconds": defaultTimeoutSeconds,
+		"environment":     "${var.environment}",
 		"zip_path":        "${path.module}/../../.rdk/build/" + name + ".zip",
 	}
 	if v, ok := attrs["memory_mb"]; ok {
@@ -314,10 +326,13 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if v, ok := attrs["log_retention_days"]; ok {
 		inputs["log_retention_days"] = v
 	}
-	if own := ownEnvironment(attrs); len(own) > 0 {
+	if own, _ := attrs["variables"].(map[string]any); len(own) > 0 {
 		values := make(map[string]string, len(own))
-		for _, p := range own {
-			values[p.Key] = p.Value
+		for name, v := range own {
+			if _, byType := v.(schema.ByType); byType {
+				return nil, fmt.Errorf("internal error: the variable %q still has a value for each type of environment", name)
+			}
+			values[name] = fmt.Sprint(v) // a string, an int or a bool: see schema.ScalarType
 		}
 		inputs["variables"] = values
 	}
@@ -334,33 +349,80 @@ func (Kind) Capabilities() []offer.Capability {
 // together (keys plus values).
 const maxEnvironmentBytes = 4096
 
+// place is one environment that the function will be in, with all its variables there.
+type place struct {
+	name  string // empty if there are no environments yet
+	typ   string
+	pairs []offer.RenderedPair
+}
+
+// placesOf is every environment, each with the function's own variables and rdk's there.
+// While there are none it is one of each type, whose name can have any length that a name
+// may have, so that the first environment is not the first to fail.
+func placesOf(attrs map[string]any, envs []naming.Environment) []place {
+	var out []place
+	add := func(name, typ string, length offer.Length) {
+		out = append(out, place{name, typ, append(ownEnvironment(attrs, typ),
+			offer.RenderedPair{Key: environmentVariable, Value: name, ValueLength: length, Source: rdkVariables},
+			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables})})
+	}
+	for _, e := range envs {
+		add(e.Name, e.Type, offer.Exactly(len(e.Name)))
+	}
+	if len(envs) == 0 {
+		for _, typ := range []string{naming.TypeDev, naming.TypeStage, naming.TypeProd} {
+			add("", typ, offer.Between(1, environment.MaxNameLen))
+		}
+	}
+	return out
+}
+
+// inPlaces says where, in words that follow a sentence: " in the environments dev and prod".
+func inPlaces(places []place) string {
+	var names []string
+	what := " in the environment"
+	for _, p := range places {
+		if p.name == "" {
+			what = " in an environment of the type"
+			names = append(names, p.typ)
+		} else {
+			names = append(names, p.name)
+		}
+	}
+	last := len(names) - 1
+	if last == 0 {
+		return what + " " + names[0]
+	}
+	if places[0].name == "" {
+		return what + " " + strings.Join(names[:last], ", ") + " or " + names[last]
+	}
+	return what + "s " + strings.Join(names[:last], ", ") + " and " + names[last]
+}
+
 // CheckReceived checks that no connection delivers a variable that the definition sets
-// itself, and Lambda's whole environment against its 4 KB quota.
+// itself, and Lambda's whole environment against its 4 KB quota, in each of envs.
 //
-// The environment is the variables the definition itself sets (ownEnvironment)
-// plus the key-value pairs connections deliver, so both draw on one quota.
+// The environment is the variables the definition itself sets (ownEnvironment), the two
+// that rdk always gives, and the key-value pairs connections deliver, so all draw on one quota.
 // Lambda documents the limit as the total size of all environment variables
 // and does not say whether the "=" between name and value counts; we count
 // name bytes plus value bytes, the documented reading, with no separator.
-func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
-	pairs := ownEnvironment(attrs)
-	var sources []string
-	seen := map[string]bool{}
-	own := map[string]bool{}
-	for _, p := range pairs {
-		own[p.Key] = true
-	}
+func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered, envs []naming.Environment) []schema.FieldError {
+	own, _ := attrs["variables"].(map[string]any)
+	vary := slices.ContainsFunc(slices.Collect(maps.Values(own)), func(v any) bool { _, byType := v.(schema.ByType); return byType })
+	reported := map[string]bool{}
 	field, hint := "variables", "shorten or remove some of the variables"
 	var found []schema.FieldError
+	var received []offer.RenderedPair
 	for _, r := range effects {
 		p, ok := r.Pair()
 		if !ok {
 			continue
 		}
-		pairs = append(pairs, p)
+		received = append(received, p)
 		field, hint = "connections", "remove connections or variables, starting with the largest"
-		if own[p.Key] {
-			own[p.Key] = false // reported once, however many entries give it
+		if _, clash := own[p.Key]; clash && !reported[p.Key] {
+			reported[p.Key] = true // once, however many entries give it
 			found = append(found, schema.FieldError{
 				Code:    diag.CodeConnectionKeyCollision,
 				Field:   "variables." + p.Key,
@@ -369,38 +431,57 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 			})
 		}
 	}
-	for _, p := range pairs {
-		if !seen[p.Source] {
-			seen[p.Source] = true
-			sources = append(sources, p.Source)
+
+	places := placesOf(attrs, envs)
+	var over, unchecked []place
+	for i := range places {
+		p := &places[i]
+		p.pairs = append(p.pairs, received...)
+		size := offer.EnvironmentSize(p.pairs)
+		switch {
+		case size.Min > maxEnvironmentBytes || size.MaxKnown && size.Max > maxEnvironmentBytes:
+			over = append(over, *p)
+		case !size.MaxKnown && likely(p.pairs) > maxEnvironmentBytes:
+			unchecked = append(unchecked, *p)
 		}
 	}
-	total := offer.EnvironmentSize(pairs)
-
-	overBy := func(verb string, bytes string) []schema.FieldError {
-		return append(found, schema.FieldError{
-			Code:  diag.CodeEnvironmentTooLarge,
-			Field: field,
-			Summary: fmt.Sprintf("the Lambda's environment %s exceed Lambda's %d byte limit on all environment variables together (%s); bytes by source, largest first: %s",
-				verb, maxEnvironmentBytes, bytes, contributions(pairs, sources)),
-			Hint: hint,
-		})
+	bad := over
+	if len(bad) == 0 {
+		bad = unchecked
 	}
-	switch {
-	case total.Min > maxEnvironmentBytes:
-		return overBy("will", fmt.Sprintf("it needs at least %d bytes", total.Min))
-	case total.MaxKnown && total.Max > maxEnvironmentBytes:
-		return overBy("could", "between "+rangeText(total.Min, total.Max)+" bytes")
-	case !total.MaxKnown && likely(pairs) > maxEnvironmentBytes:
+	if len(bad) == 0 {
+		return found
+	}
+	// One report, with the numbers of the largest: the rest are nearly the same.
+	worst := slices.MaxFunc(bad, func(a, b place) int { return cmp.Compare(likely(a.pairs), likely(b.pairs)) })
+	total := offer.EnvironmentSize(worst.pairs)
+	where, there := "", ""
+	if vary || len(bad) < len(places) { // else it says nothing to name them all
+		where = inPlaces(bad)
+		if len(bad) > 1 {
+			there = inPlaces([]place{worst})
+		}
+	}
+	if len(over) == 0 {
 		return append(found, schema.FieldError{
 			Code:  diag.CodeEnvironmentSizeUnchecked,
 			Field: "connections",
-			Summary: fmt.Sprintf("the Lambda's environment is at least %d bytes and cannot be checked against Lambda's %d byte limit, because the longest value is unknown for: %s",
-				total.Min, maxEnvironmentBytes, strings.Join(total.Unknown, ", ")),
+			Summary: fmt.Sprintf("the Lambda's environment is at least %d bytes%s and cannot be checked against Lambda's %d byte limit, because the longest value is unknown for: %s",
+				total.Min, cmp.Or(there, where), maxEnvironmentBytes, strings.Join(total.Unknown, ", ")),
 			Hint: "nothing to do unless the deployment fails for size; a connection whose target can state a maximum length lets rdk check it",
 		})
 	}
-	return found
+	verb, bytes := "will", fmt.Sprintf("it needs at least %d bytes", total.Min)
+	if total.Min <= maxEnvironmentBytes {
+		verb, bytes = "could", "between "+rangeText(total.Min, total.Max)+" bytes"
+	}
+	return append(found, schema.FieldError{
+		Code:  diag.CodeEnvironmentTooLarge,
+		Field: field,
+		Summary: fmt.Sprintf("the Lambda's environment %s exceed Lambda's %d byte limit on all environment variables together%s (%s%s); bytes by source, largest first: %s",
+			verb, maxEnvironmentBytes, where, bytes, there, contributions(worst.pairs)),
+		Hint: hint,
+	})
 }
 
 // roomForUnknown is what a value whose longest is not known is taken to need. An ARN,
@@ -425,6 +506,9 @@ func likely(pairs []offer.RenderedPair) int {
 // ownVariables names the definition's own variables in size reports.
 const ownVariables = "the definition's own variables"
 
+// rdkVariables names, in the same reports, the variables that every function gets.
+const rdkVariables = "rdk's own variables"
+
 // rangeText is "n" for equal bounds and "min–max" otherwise.
 func rangeText(min, max int) string {
 	if min == max {
@@ -435,7 +519,13 @@ func rangeText(min, max int) string {
 
 // contributions lists each source's share of pairs, largest first (by its
 // maximum, or its minimum where the maximum is unknown), ties by name.
-func contributions(pairs []offer.RenderedPair, sources []string) string {
+func contributions(pairs []offer.RenderedPair) string {
+	var sources []string
+	for _, p := range pairs {
+		if !slices.Contains(sources, p.Source) {
+			sources = append(sources, p.Source)
+		}
+	}
 	type line struct {
 		who  string
 		size offer.Size
@@ -568,13 +658,19 @@ func (Kind) DeliveredKey(target, key string) string {
 // letters, digits and dashes, so a key is normally fine (dashes become
 // underscores); what remains is the names Lambda reserves, such as a target
 // called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME. TZ is refused as well: a
-// connection has no business changing the function's time zone.
+// connection has no business changing the function's time zone. So are the two variables
+// that rdk gives every function: the module would put rdk's in place of a connection's. The
+// output `type` of a target called rdk-environment has such a key. Others that start with
+// RDK_ are allowed, as a target may be called rdk-photos.
 func (Kind) CheckKey(key string) error {
 	if !envKeyPattern.MatchString(key) {
 		return fmt.Errorf("%q is not a valid Lambda environment variable name (grammar: a letter, then at least one letter, digit or underscore, ASCII only)", key)
 	}
 	if key == "TZ" {
 		return fmt.Errorf("%q is the function's time zone (reserved for the definition's own variables)", key)
+	}
+	if key == environmentVariable || key == environmentTypeVariable {
+		return fmt.Errorf("%q is reserved by rdk, which gives it to every function", key)
 	}
 	return reservedByLambda(key)
 }
@@ -594,14 +690,21 @@ func reservedByLambda(key string) error {
 
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
-var moduleCallInputs = []string{"description", "log_retention_days", "memory_mb", "timeout_seconds", "variables", "zip_path"}
+var moduleCallInputs = []string{"description", "environment", "log_retention_days", "memory_mb", "timeout_seconds", "variables", "zip_path"}
 
-// ownEnvironment is the environment variables the definition itself sets, by name.
-func ownEnvironment(attrs map[string]any) []offer.RenderedPair {
+// ownEnvironment is the environment variables the definition itself sets in environments
+// of one type, by name. One with no value there is left out: rdk apply refuses it.
+func ownEnvironment(attrs map[string]any, typ string) []offer.RenderedPair {
 	own, _ := attrs["variables"].(map[string]any)
 	var out []offer.RenderedPair
 	for _, name := range slices.Sorted(maps.Keys(own)) {
-		value := fmt.Sprint(own[name]) // a string, an int or a bool: see schema.ScalarType
+		v := own[name]
+		if byType, ok := v.(schema.ByType); ok {
+			if v, ok = byType.In(typ); !ok {
+				continue
+			}
+		}
+		value := fmt.Sprint(v) // a string, an int or a bool: see schema.ScalarType
 		out = append(out, offer.RenderedPair{Key: name, Value: value, ValueLength: offer.Exactly(len(value)), Source: ownVariables})
 	}
 	return out

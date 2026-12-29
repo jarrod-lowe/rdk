@@ -147,6 +147,7 @@ module "function" {
   memory_mb          = 128
   timeout_seconds    = 3
   zip_path           = "function.zip"
+  environment        = { name = "live", type = "prod" }
   variables          = var.own
   connection_values  = merge({ for n in var.names : n => terraform_data.source.output }, length(var.names) > 0 || var.known ? { KNOWN = "known" } : {})
 }
@@ -200,21 +201,35 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 		"terraform.tfstate": lambdaState(registry, deployedFunction{"function", "r", "/", "b", "/g", map[string]any{}})})
 	initTerraform(t, tf, dir)
 
-	// The module as it was: a function that it deployed must not be changed for nothing.
+	// The module as it was, by the start of the test's name: a function that it deployed
+	// must be updated once, in place, and have its variables at once.
 	module := filepath.Join("lambda", "main.tf")
 	now, err := os.ReadFile(filepath.Join(dir, module))
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := regexp.MustCompile(`(?m)^  environment \{\n.*\n  \}\n`).ReplaceAllString(string(now), `  dynamic "environment" {
+	before := map[string]string{}
+	for from, block := range map[string]string{
+		"upgrade from none": `  dynamic "environment" {
     for_each = length(var.connection_values) > 0 ? [var.connection_values] : []
     content {
       variables = environment.value
     }
   }
-`)
-	if before == string(now) {
-		t.Fatal("the module has no environment block to replace")
+`,
+		"upgrade from v0.3.9": `  environment {
+    variables = length(var.connection_values) > 0 ? var.connection_values : { RDK_CONNECTIONS = "none" }
+  }
+`,
+		"upgrade from own": `  environment {
+    variables = length(var.variables) + length(var.connection_values) > 0 ? merge(var.variables, var.connection_values) : { RDK_CONNECTIONS = "none" }
+  }
+`,
+	} {
+		before[from] = regexp.MustCompile(`(?m)^  environment \{\n.*\n  \}\n`).ReplaceAllLiteralString(string(now), block)
+		if before[from] == string(now) {
+			t.Fatal("the module has no environment block to replace")
+		}
 	}
 
 	type step struct {
@@ -222,52 +237,72 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 		vars []string
 		want string // the change to the function, if any
 	}
-	const none = `{"RDK_CONNECTIONS":"none"}`
+	const (
+		rdk  = `"RDK_ENVIRONMENT":"live","RDK_ENVIRONMENT_TYPE":"prod"}`
+		none = `{` + rdk // no others
+		old  = `{"RDK_CONNECTIONS":"none"}`
+	)
 	for name, steps := range map[string][]step{
 		"later": {
 			{"no connection", nil, "create " + none},
-			{"the first", []string{`-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known"}`},
-			{"others", []string{`-var=text=two`, `-var=names=["B","C"]`}, `update {"B":"two","C":"two","KNOWN":"known"}`},
+			{"the first", []string{`-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known",` + rdk},
+			{"others", []string{`-var=text=two`, `-var=names=["B","C"]`}, `update {"B":"two","C":"two","KNOWN":"known",` + rdk},
 			{"the last is removed", []string{`-var=text=two`}, "update " + none},
-			{"the first, with another change", []string{`-var=text=three`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"three","KNOWN":"known"}`},
+			{"the first, with another change", []string{`-var=text=three`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"three","KNOWN":"known",` + rdk},
 		},
 		// What the definition itself sets is always known.
 		"own variables": {
-			{"only those", []string{`-var=own={"OWN":"1"}`}, `create {"OWN":"1"}`},
-			{"the first connection", []string{`-var=own={"OWN":"1"}`, `-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known","OWN":"1"}`},
-			{"an own one changes", []string{`-var=own={"OWN":"2"}`, `-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known","OWN":"2"}`},
-			{"the last connection is removed", []string{`-var=own={"OWN":"2"}`, `-var=text=one`}, `update {"OWN":"2"}`},
-			{"the first connection, with another change", []string{`-var=own={"OWN":"2"}`, `-var=text=two`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"two","KNOWN":"known","OWN":"2"}`},
+			{"only those", []string{`-var=own={"OWN":"1"}`}, `create {"OWN":"1",` + rdk},
+			{"the first connection", []string{`-var=own={"OWN":"1"}`, `-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known","OWN":"1",` + rdk},
+			{"an own one changes", []string{`-var=own={"OWN":"2"}`, `-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known","OWN":"2",` + rdk},
+			{"the last connection is removed", []string{`-var=own={"OWN":"2"}`, `-var=text=one`}, `update {"OWN":"2",` + rdk},
+			{"the first connection, with another change", []string{`-var=own={"OWN":"2"}`, `-var=text=two`, `-var=names=["A"]`, `-var=description=e`}, `update {"A":"two","KNOWN":"known","OWN":"2",` + rdk},
 			{"none at all", []string{`-var=text=two`, `-var=description=e`}, "update " + none},
-			{"the first own one", []string{`-var=own={"OWN":"3"}`, `-var=text=two`, `-var=description=e`}, `update {"OWN":"3"}`},
+			{"the first own one", []string{`-var=own={"OWN":"3"}`, `-var=text=two`, `-var=description=e`}, `update {"OWN":"3",` + rdk},
 		},
 		"from the start": {
-			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known",` + rdk},
 		},
-		// From here, the first step is with the old module.
-		"upgrade, connected": {
+		// From here, the first step is with an old module.
+		"upgrade from none, connected": {
 			{"old", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
-			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, ""},
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`}, `update {"A":"one","KNOWN":"known",` + rdk},
 		},
-		"upgrade, connected, with the first own one": {
-			{"old", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
-			{"new", []string{`-var=text=one`, `-var=names=["A"]`, `-var=own={"OWN":"1"}`}, `update {"A":"one","KNOWN":"known","OWN":"1"}`},
-		},
-		"upgrade, no connection": {
+		"upgrade from none, no connection": {
 			{"old", nil, "create null"},
 			{"new", nil, "update " + none},
 		},
-		"upgrade with the first, all known": { // as a bucket's are
+		"upgrade from none, with the first": { // which is known, as a bucket's are
 			{"old", nil, "create null"},
-			{"new", []string{`-var=known=true`}, `update {"KNOWN":"known"}`},
+			{"new", []string{`-var=known=true`}, `update {"KNOWN":"known",` + rdk},
+		},
+		"upgrade from v0.3.9, no connection": {
+			{"old", nil, "create " + old},
+			{"new", nil, "update " + none},
+		},
+		"upgrade from v0.3.9, with the first, and another change": {
+			{"old", nil, "create " + old},
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`, `-var=own={"OWN":"1"}`, `-var=description=e`}, `update {"A":"one","KNOWN":"known","OWN":"1",` + rdk},
+		},
+		"upgrade from v0.3.9, connected, with the first own one": {
+			{"old", []string{`-var=text=one`, `-var=names=["A"]`}, `create {"A":"one","KNOWN":"known"}`},
+			{"new", []string{`-var=text=one`, `-var=names=["A"]`, `-var=own={"OWN":"1"}`}, `update {"A":"one","KNOWN":"known","OWN":"1",` + rdk},
+		},
+		"upgrade from own": {
+			{"old", []string{`-var=own={"OWN":"1"}`}, `create {"OWN":"1"}`},
+			{"new", []string{`-var=own={"OWN":"1"}`}, `update {"OWN":"1",` + rdk},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := cloneTerraform(t, dir)
-			upgrade := strings.HasPrefix(name, "upgrade")
+			from, _, _ := strings.Cut(name, ",")
+			was, upgrade := before[from]
+			if upgrade != strings.HasPrefix(name, "upgrade") {
+				t.Fatalf("there is no old module for %q", from)
+			}
 			if upgrade {
-				writeFiles(t, dir, map[string]string{module: before})
+				writeFiles(t, dir, map[string]string{module: was})
 			}
 			var want []string
 			api := &fakeFunctions{functions: map[string]map[string]any{}}

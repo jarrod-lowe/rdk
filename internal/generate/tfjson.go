@@ -156,7 +156,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		if !ok {
 			continue // config and other kinds with no module produce no module block
 		}
-		inputs, err := r.ModuleCall(d.Attrs)
+		inputs, err := r.ModuleCall(withVariables(d, given.Variables(d.Name)))
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
@@ -251,6 +251,19 @@ func withSettings(d parse.Definition, base map[string]any, given []settings.Sett
 	return out
 }
 
+// withVariables is d's attributes with the text of each item that may be given by type of
+// environment (schema.Field.ByType) in place of what the definition has, so that a kind
+// sees one value. As in withSettings, one that differs is a reference. d is not modified.
+func withVariables(d parse.Definition, variables []settings.Variable) map[string]any {
+	attrs := maps.Clone(d.Attrs)
+	given := make([]settings.Setting, len(variables))
+	for i, v := range variables {
+		given[i] = v.Setting
+		delete(attrs, v.Path[0]) // so that withSettings makes a new map, and not in d's
+	}
+	return withSettings(d, attrs, given)
+}
+
 // roleInputs are the inputs of a module that creates IAM roles, whatever its
 // kind: the path the naming policy chose for the environment, and the boundary
 // (DD-22). Both are in the environment's variables file.
@@ -340,7 +353,8 @@ func nameExpression(resource, input string) string {
 // allowed_account_ids that allows the wrong account (or, if it were empty, any).
 // The patterns are RE2, where $ matches only at the end of the text.
 //
-// The settings variable is there only when a setting differs between environments.
+// The settings variable is there only when a setting, or a variable of a function,
+// differs between environments.
 func variablesDoc(given settings.Table) map[string]any {
 	variables := map[string]any{
 		"environment": map[string]any{
@@ -371,10 +385,14 @@ func variablesDoc(given settings.Table) map[string]any {
 		},
 	}
 	if given.Varies() {
+		description := "What the project's policies give to this environment, where it differs between environments: definition, setting, then value."
+		if given.VariablesVary() {
+			description = "What the project's policies and definitions give to this environment, where it differs between environments: definition, setting, then value."
+		}
 		variables["settings"] = map[string]any{
 			// Not map(map(any)): Terraform would then want all values of one type.
 			"type":        "any",
-			"description": "What the project's policies give to this environment, where it differs between environments: definition, setting, then value.",
+			"description": description,
 		}
 	}
 	return map[string]any{"variable": variables}

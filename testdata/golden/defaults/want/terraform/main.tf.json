@@ -26,6 +26,7 @@
   "module": {
     "auditor": {
       "description": "Keeps a record of every change",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"auditor\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_retention_days": 731,
       "memory_mb": "${var.settings[\"auditor\"][\"memory_mb\"]}",
@@ -39,6 +40,7 @@
     },
     "labeller": {
       "description": "Labels images",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"labeller\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_retention_days": "${var.settings[\"labeller\"][\"log_retention_days\"]}",
       "memory_mb": "${var.settings[\"labeller\"][\"memory_mb\"]}",
@@ -52,6 +54,7 @@
     },
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_retention_days": "${var.settings[\"thumbnailer\"][\"log_retention_days\"]}",
       "memory_mb": "${var.settings[\"thumbnailer\"][\"memory_mb\"]}",

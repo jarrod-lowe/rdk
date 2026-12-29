@@ -404,7 +404,7 @@ func (Kind) DeliveredKey(target, key string) string {
 func (Kind) CheckKey(string) error { return nil }
 
 // CheckReceived checks that each connection can have its input.
-func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
+func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered, _ []naming.Environment) []schema.FieldError {
 	inputs, _ := attrs["inputs"].(map[string]any)
 	var out []schema.FieldError
 	for _, target := range targets(effects) {

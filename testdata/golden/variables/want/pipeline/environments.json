@@ -1,0 +1,43 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "1006d1bb445306acfe3558aff259a2517000b0189fba79bb665149a762bc6b1c",
+      "roles_version": 4,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/"
+    },
+    {
+      "name": "prod-eu",
+      "type": "prod",
+      "account_name": "workloads-prod",
+      "state_key": "demo/prod-eu/terraform.tfstate",
+      "stack": "demo-prod-eu-rdk-bootstrap",
+      "roles_template_sha256": "1006d1bb445306acfe3558aff259a2517000b0189fba79bb665149a762bc6b1c",
+      "roles_version": 4,
+      "plan_role": "demo-prod-eu-rdk-plan",
+      "apply_role": "demo-prod-eu-rdk-apply",
+      "role_path": "/rdk/demo/prod-eu/",
+      "role_boundary": "demo-prod-eu-rdk-boundary",
+      "parameter_path": "/demo/prod-eu/"
+    }
+  ],
+  "all": [
+    "dev",
+    "prod-eu"
+  ],
+  "first_wave": [
+    "dev"
+  ],
+  "production": [
+    "prod-eu"
+  ]
+}

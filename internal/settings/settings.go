@@ -73,6 +73,7 @@ type Setting struct {
 type Table struct {
 	byResource map[string][]Setting
 	rules      rules
+	variables  map[string][]Variable
 }
 
 // Of is what policies give to one definition, sorted by name. The rest is the same in
@@ -92,15 +93,12 @@ func (t Table) Of(resource string) []Setting {
 // definition, in the order of the kind's fields.
 func (t Table) All(resource string) []Setting { return t.byResource[resource] }
 
-// Varying is each value in one environment of the settings that differ between
-// environments, by definition and setting. The rest are the same everywhere.
+// Varying is each value in one environment of the settings and variables that differ
+// between environments, by definition and by the name of the setting. The rest are the same everywhere.
 func (t Table) Varying(env string) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for resource := range t.byResource {
-		for _, s := range t.Of(resource) {
-			if s.Same != nil {
-				continue
-			}
+		for _, s := range t.varying(resource) {
 			if out[resource] == nil {
 				out[resource] = map[string]any{}
 			}
@@ -110,10 +108,20 @@ func (t Table) Varying(env string) map[string]map[string]any {
 	return out
 }
 
-// Varies reports whether any setting differs between environments.
+// varying is the settings and variables of one definition that differ between
+// environments.
+func (t Table) varying(resource string) []Setting {
+	all := t.Of(resource)
+	for _, v := range t.variables[resource] {
+		all = append(all, v.Setting)
+	}
+	return slices.DeleteFunc(all, func(s Setting) bool { return s.Same != nil })
+}
+
+// Varies reports whether any setting or variable differs between environments.
 func (t Table) Varies() bool {
 	for resource := range t.byResource {
-		if slices.ContainsFunc(t.Of(resource), func(s Setting) bool { return s.Same == nil }) {
+		if len(t.varying(resource)) > 0 {
 			return true
 		}
 	}
@@ -379,9 +387,12 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	ds = append(ds, more...)
 	r := rules{entries, defaults}
 	ds = append(ds, r.checkDefaults(defs)...)
-	table := Table{byResource: map[string][]Setting{}, rules: r}
+	variables, more := readVariables(defs, envs)
+	ds = append(ds, more...)
+	table := Table{byResource: map[string][]Setting{}, rules: r, variables: variables}
 	for _, d := range defs {
 		ds = append(ds, r.checkAsked(d)...)
+		table.byResource[d.Name] = nil // there, even if it has only variables
 		for _, i := range itemsOf(d) {
 			table.byResource[d.Name] = append(table.byResource[d.Name], r.setting(d, i, envs))
 		}
