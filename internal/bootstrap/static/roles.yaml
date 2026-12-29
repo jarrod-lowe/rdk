@@ -486,8 +486,8 @@ Resources:
                   - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
               # A user pool and what is in it, by its tags (DD-42), and nothing about users.
-              # Making one needs TagResource too. A live test has to show that AWS counts its
-              # tags then. To ask for none would let this role take over any untagged pool.
+              # Making one needs TagResource too, and AWS counts its tags then (measured). To ask
+              # for none would let this role take over any untagged pool.
               - Sid: ChangeOwnPools
                 Effect: Allow
                 Action:
@@ -526,8 +526,8 @@ Resources:
                     aws:RequestTag/rdk:environment: !Sub ${Environment}
               # The Cloud Control API makes the pools. AWS has no resource and no condition
               # for it. It gives nothing alone, as AWS judges what it does by this role's own
-              # permissions: a live test has to show it. (A type from outside AWS, if an
-              # administrator activated one, can have a role of its own.)
+              # permissions (measured). (A type from outside AWS, if an administrator activated
+              # one, can have a role of its own.)
               - Sid: CloudControl
                 Effect: Allow
                 Action:
