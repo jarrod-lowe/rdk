@@ -412,6 +412,24 @@ func (s *FileSet) OutsideFiles() map[string][]byte {
 	return out
 }
 
+// ManagedFiles returns a copy of what will be in the managed directory, by path in it.
+func (s *FileSet) ManagedFiles() map[string][]byte {
+	out := map[string][]byte{}
+	for _, p := range s.sortedPaths() {
+		out[p] = bytes.Clone(s.managedBytes(p))
+	}
+	return out
+}
+
+// Seeds returns a copy of the files that Seed added, by repo-relative path.
+func (s *FileSet) Seeds() map[string][]byte {
+	out := map[string][]byte{}
+	for _, p := range s.sortedSeeds() {
+		out[p] = bytes.Clone(s.seedBytes(p))
+	}
+	return out
+}
+
 // ManagedLen reports the number of entries inside the managed dir, which is
 // what an apply says it wrote there.
 func (s *FileSet) ManagedLen() int { return len(s.sortedPaths()) }

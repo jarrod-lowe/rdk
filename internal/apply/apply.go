@@ -282,6 +282,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
 	}
 
+	warnings = append(warnings, checkHandlers(store, set, defs, gctx.ModulePath)...)
+
 	// Before anything is published: replacing the managed dir would delete
 	// state that Terraform left there.
 	if err := stateInManagedDir(store); err != nil {
