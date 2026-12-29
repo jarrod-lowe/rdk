@@ -235,7 +235,7 @@ variable "report" {
 | Target | Attributes |
 |---|---|
 | `lambda` | `function_arn`, `function_name` |
-| `s3-bucket` | `bucket_name`, `bucket_arn`, `policy_statements` |
+| `s3-bucket` | `bucket_name`, `bucket_arn`, and `policy_statements`, or `policy_json` if any statement has a condition (DD-36) |
 | `terraform` | the outputs in the profile's `values` (none may be called `policy_json` or `policy_statements`), and `policy_json` if it has statements |
 
 - The module declares the attributes it uses. Terraform drops the rest, so rdk can
@@ -418,7 +418,7 @@ will use, so it never adds the condition by itself, and gives no warning if it i
   connects to, by the module's name, and puts each in the role as it is. There is nothing to translate, so no key can
   be dropped on the way. (By name and not in a list, so that removing one connection does not replace another's policy.)
 - **A raw module** gets the same document as `policy_json`, beside the values: `policy = var.news.policy_json`.
-  (Buckets keep `policy_statements`.) If it leaves the document out, its role has no right.
+  (Buckets keep `policy_statements`, but for one with a condition: DD-36.) If it leaves the document out, its role has no right.
 - One statement for each action, whose `Sid` is the id of the boundary's entry (*Taking access away*). If two
   profiles of a module that a function connects to have the same id, their resources are joined.
 - IAM's `${aws:...}` is written `$${aws:...}` in the generated Terraform.

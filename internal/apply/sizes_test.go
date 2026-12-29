@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -65,4 +66,30 @@ func TestApplyRefusesLogRetentionThatCloudWatchDoesNotHave(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A warning about a bucket's settings does not stop the apply, and an error does.
+func TestApplySaysWhatABucketsSettingsComeTo(t *testing.T) {
+	files := func(retention string) map[string]string {
+		return map[string]string{
+			"rdk/dev.yaml": devYAML,
+			"rdk/files.yaml": "kind: policy/s3-bucket\nname: files\ndescription: d\nretention:\n  day: { remove_after_days: { default: 1 } }\n" +
+				"  week: { remove_after_days: { default: 7 } }\nstorage:\n  archive: { class: { default: glacier-instant } }\n",
+			"rdk/photos.yaml": photosYAML + "storage: archive\nretention: day\nfolders:\n  a: { retention: " + retention + " }\n",
+		}
+	}
+	m := repoOf(t, files("day"))
+	res, err := Run(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := warningsOf(res, diag.CodeGlacierRemovedEarly); len(got) != 1 {
+		t.Errorf("warnings = %v", got)
+	}
+	photos := moduleInputs(t, m.ReadFile, "photos")
+	if got := fmt.Sprint(photos["retention"], photos["storage"], photos["folders"]); got != "map[remove_after_days:1] map[class:glacier-instant] map[a:map[remove_after_days:1]]" {
+		t.Errorf("the module gets %s", got)
+	}
+	_, err = Run(repoOf(t, files("week")), "v")
+	wantCodes(t, err, diag.CodeFolderKeepsLonger)
 }

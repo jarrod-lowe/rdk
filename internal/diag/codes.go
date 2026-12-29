@@ -119,6 +119,7 @@ const (
 	CodePolicyEntryIncomplete       = "policy-entry-incomplete"
 	CodePolicyEntryDuplicate        = "policy-entry-duplicate"
 	CodeFolderKeepsLonger           = "folder-keeps-longer"
+	CodeGlacierRemovedEarly         = "glacier-removed-early"
 	CodeResourceUnknown             = "resource-unknown"
 	CodeEnvironmentUnknown          = "environment-unknown"
 	CodeExplained                   = "explained"
@@ -196,7 +197,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
@@ -219,6 +220,7 @@ var warnings = map[string]bool{
 	CodeDeploymentMissingForOrigin: true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true,
+	CodeGlacierRemovedEarly: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

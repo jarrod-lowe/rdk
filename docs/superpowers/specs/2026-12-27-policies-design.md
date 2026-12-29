@@ -84,7 +84,7 @@ with that kind's own settings. A kind says which of its settings a size may set.
 accepts `size`.
 
 **A bucket has nothing to size.** S3 takes what it is given, so `size` in an `s3-bucket` is refused, like any unknown
-field. Custom Terraform has no sizes either, as rdk cannot see what a module would do with one. A module can read
+field. (It has names for how long files are kept, and where, since DD-36: `2026-12-29-bucket-retention-design.md`.) Custom Terraform has no sizes either, as rdk cannot see what a module would do with one. A module can read
 `var.rdk.environment_type`, and choose for itself.
 
 ### Messages

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -110,7 +111,7 @@ func TestABucketThatIsDeployedOnlyGetsMore(t *testing.T) {
 		"terraform.tfstate": regexp.MustCompile("PROVIDER").ReplaceAllString(deployedBucket, provider),
 	})
 	initTerraform(t, tf, dir)
-	out, err := terraformOutput(terraformCommand(tf, dir, "plan", "-refresh=false", "-input=false", "-no-color"))
+	out, err := terraformOutput(terraformCommand(tf, dir, "plan", "-refresh=false", "-input=false", "-no-color", "-out=p.tfplan"))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -121,5 +122,20 @@ func TestABucketThatIsDeployedOnlyGetsMore(t *testing.T) {
 		if !strings.Contains(out, "# module.photos."+r+" will be created") {
 			t.Errorf("no %s:\n%s", r, out)
 		}
+	}
+
+	// The pull request says that old versions will not stay for ever, from the plan as
+	// Terraform writes it, and says nothing else of the kind.
+	plan, err := terraformOutput(terraformCommand(tf, dir, "show", "-json", "p.tfplan"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, plan)
+	}
+	writeFiles(t, dir, map[string]string{"plan.json": plan})
+	comment, err := exec.Command("bash", "internal/pipeline/static/scripts/plan-summary.sh", "dev", "false", filepath.Join(dir, "plan.json")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, comment)
+	}
+	if want := "`module.photos.aws_s3_bucket_lifecycle_configuration.this` (old versions from for ever to 30 days)."; !strings.Contains(string(comment), want) || strings.Count(string(comment), "**Warning:**") != 1 {
+		t.Errorf("want one warning, with %s\n%s", want, comment)
 	}
 }

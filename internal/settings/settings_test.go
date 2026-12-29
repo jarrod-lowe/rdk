@@ -351,6 +351,58 @@ func TestAFolderThatKeepsFilesLongerIsRefused(t *testing.T) {
 	}
 }
 
+// AWS charges for 90 days in Glacier Instant Retrieval, however short a file's life is.
+func TestFilesThatLeaveGlacierEarlyGetAWarning(t *testing.T) {
+	envs := []parse.Definition{env("dev", "dev"), env("prod", "prod")}
+	policy := files("files.yaml", m{
+		"retention": m{
+			"days-59":   m{days: m{"default": 59}},
+			"days-60":   m{days: m{"default": 60}},
+			"days-89":   m{days: m{"default": 89}},
+			"dev-only":  m{days: m{"default": "never", "dev": 3}, versions: m{"default": 1}},
+			"prod-only": m{days: m{"default": "never", "prod": 3}, versions: m{"default": 1}},
+			"old-stay":  m{days: m{"default": 3}, versions: m{"default": "never"}},
+		},
+		"storage": m{"archive": m{"class": m{"default": "glacier-instant"}}, "tiers": m{"class": m{"default": "intelligent-tiering"}}},
+	})
+	const (
+		text = "files go to glacier-instant on the first day and are gone %s; AWS charges for at least 90 days there"
+		hint = "keep them longer, or use intelligent-tiering, which has no such charge"
+	)
+	for name, tt := range map[string]struct {
+		attrs m
+		envs  []parse.Definition
+		want  []string // field, and when they are gone
+	}{
+		"kept for ever":                 {m{"storage": "archive"}, envs, nil},
+		"with the time as old versions": {m{"storage": "archive", "retention": "days-60"}, envs, nil},
+		"even so":                       {m{"storage": "archive", "retention": "days-59"}, envs, []string{"retention: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
+		"without versions":              {m{"storage": "archive", "retention": "days-89", "versions": false}, envs, []string{"retention: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
+		"old versions stay":             {m{"storage": "archive", "retention": "old-stay"}, envs, nil},
+		"in one environment":            {m{"storage": "archive", "retention": "prod-only"}, envs, []string{"retention: " + strings.Replace(text, "%s", "4 days after they were written in prod", 1)}},
+		"with no environments":          {m{"storage": "archive", "retention": "dev-only"}, nil, []string{"retention: " + strings.Replace(text, "%s", "4 days after they were written in an environment of type dev", 1)}},
+		"in the other storage":          {m{"storage": "tiers", "retention": "days-59"}, envs, nil},
+		"a folder": {m{"storage": "archive", "folders": m{"a": m{"retention": "days-59"}}}, envs,
+			[]string{"folders.a.retention: " + strings.Replace(strings.Replace(text, "%s", "89 days after they were written in dev", 1), "files", "files in the folder a", 1)}},
+		"a folder like the rest": {m{"storage": "archive", "retention": "days-59", "folders": m{"a": m{"retention": "days-59"}}}, envs,
+			[]string{"retention: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, ds := Resolve(append(slices.Clone(tt.envs), policy, bucketDef("photos", tt.attrs)))
+			var got []string
+			for _, d := range ds {
+				got = append(got, d.Field+": "+d.Summary)
+				if d.Code != diag.CodeGlacierRemovedEarly || !diag.IsWarning(d.Code) || d.File != "photos.yaml" || d.Hint != hint {
+					t.Errorf("%+v", d)
+				}
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
 func TestMessagesAboutEntries(t *testing.T) {
 	envs := []parse.Definition{env("dev", "dev"), env("prod-eu", "prod")}
 	keep := func(file string) parse.Definition {

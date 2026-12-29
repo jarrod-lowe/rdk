@@ -115,6 +115,54 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 			}
 		}
 	}
+	return append(out, removedEarly(attrs, names, in)...)
+}
+
+// glacierDays is what AWS charges for, at the least, for a file that has been in Glacier
+// Instant Retrieval.
+const glacierDays = 90
+
+// removedEarly warns of files that go to Glacier Instant Retrieval and are gone before
+// AWS stops charging for them. With versions, a file that is removed is an old version
+// first, and is still charged for as it was.
+func removedEarly(attrs map[string]any, folders []string, in []schema.Settings) []schema.FieldError {
+	life := func(v schema.Settings, path ...string) int {
+		at := func(setting string) int {
+			d, _ := v.Get(append(slices.Clone(path), setting)...)
+			return days(d)
+		}
+		total := at(removeAfter)
+		if on, _ := v.Get(versionsField); on == true && total < math.MaxInt {
+			old := at(removeVersions)
+			if old == math.MaxInt {
+				return old
+			}
+			total += old
+		}
+		return total
+	}
+	var out []schema.FieldError
+	warn := func(field, what string, skip func(v schema.Settings, n int) bool, path ...string) {
+		for _, v := range in {
+			n := life(v, path...)
+			if c, _ := v.Get(storageField, class); c != glacierInstant || n >= glacierDays || skip(v, n) {
+				continue
+			}
+			out = append(out, schema.FieldError{Code: diag.CodeGlacierRemovedEarly, Field: field,
+				Summary: fmt.Sprintf("%s go to %s on the first day and are gone %d days after they were written %s; AWS charges for at least %d days there", what, glacierInstant, n, v.Where, glacierDays),
+				Hint:    "keep them longer, or use " + intelligentTiering + ", which has no such charge"})
+			return
+		}
+	}
+	field := storageField
+	if _, ok := attrs[retentionField]; ok {
+		field = retentionField
+	}
+	warn(field, "files", func(schema.Settings, int) bool { return false }, retentionField)
+	for _, f := range folders {
+		warn(strings.Join([]string{foldersField, f, retentionField}, "."), "files in the folder "+f,
+			func(v schema.Settings, n int) bool { return n == life(v, retentionField) }, foldersField, f)
+	}
 	return out
 }
 
