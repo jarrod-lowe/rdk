@@ -94,7 +94,7 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 					t.Fatalf("git %v: %v\n%s", args, err, out)
 				}
 			}
-			for _, tool := range []string{"actionlint", "betterleaks", "golangci-lint", "rumdl", "shellcheck", "shfmt", "terraform", "tflint", "tflint-ruleset-aws", "trivy", "zizmor"} {
+			for _, tool := range []string{"actionlint", "betterleaks", "golangci-lint", "rumdl", "shellcheck", "shfmt", "terraform", "tflint", "tflint-ruleset-aws", "trivy", "vacuum", "zizmor"} {
 				if out, err := run("rdk-managed/pipeline/install-tool.sh", tool); err != nil {
 					noTool(t, tool, []byte(out))
 				}

@@ -99,6 +99,9 @@ type Spec struct {
 	// Checks are the standard code checks that the definitions' kinds ask for. Add puts
 	// the project's own beside them.
 	Checks []codecheck.Name
+	// OpenAPI is the OpenAPI documents of the repository's APIs, for the check of that name,
+	// by their paths from its root.
+	OpenAPI []string
 }
 
 // Permission is one statement that the deployed roles must have, by its id in the
@@ -127,6 +130,9 @@ func ImplementedChecks() []codecheck.Name {
 // checks for what git tracks (read_checks in lib.sh), which rdk apply does not know.
 type checksDocument struct {
 	Checks []codecheck.Name `json:"checks"`
+	// OpenAPI is left out when there are none, so that nothing changes for a repository
+	// without an API.
+	OpenAPI []string `json:"openapi,omitempty"`
 }
 
 // Add writes the pipeline into set: the workflows (outside the managed dir) and
@@ -155,7 +161,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return fmt.Errorf("pipeline: a kind asks for the code check %q, which has no script", n)
 		}
 	}
-	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks}); err != nil {
+	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI}); err != nil {
 		return err
 	}
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {

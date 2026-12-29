@@ -373,3 +373,39 @@ func TestRealToolInstalledTwiceAtOnce(t *testing.T) {
 		t.Errorf("there is %v, want one", left)
 	}
 }
+
+// rdk's own rules take what rdk adds to OpenAPI, and still find mistakes.
+func TestRealOpenAPI(t *testing.T) {
+	t.Parallel()
+	needTools(t, "vacuum")
+	good := openAPIDocument(t)
+	s := realRepo(t, nil)
+	const file = "api/openapi.yaml"
+	s.commit(map[string]string{file: good, "rdk-managed/pipeline/checks.json": `{"checks": ["openapi"], "openapi": ["api/openapi.yaml"]}`})
+	s.wants("openapi", true, "using rdk's settings", "1 OpenAPI documents are correct")
+	for rule, change := range map[string][2]string{
+		"required-fields-defined":         {"required: [ids]", "required: [idz]"},
+		"oas3-valid-schema-example":       {"example: a", "example: 3"},
+		"oas3-schema":                     {"operationId: getThread", "operationIdx: getThread"},
+		"oas3-operation-security-defined": {"security: [{ aws: [] }]", "security: [{ gcp: [] }]"},
+	} {
+		if !strings.Contains(good, change[0]) {
+			t.Fatalf("the document has no %q", change[0])
+		}
+		s.commit(map[string]string{file: strings.Replace(good, change[0], change[1], 1)})
+		s.wants("openapi", false, rule, "openapi.yaml:", "x-lint-ignore")
+	}
+	s.commit(map[string]string{file: strings.Replace(good, "required: [ids]", "x-lint-ignore: required-fields-defined\n      required: [idz]", 1)})
+	s.wants("openapi", true)
+	s.commit(map[string]string{file: strings.Replace(good, "required: [ids]", "required: [idz]", 1), ".vacuum.yaml": "extends: [[vacuum:oas, off]]\nrules: { oas3-schema: error }\n"})
+	s.wants("openapi", true, "own settings, .vacuum.yaml")
+}
+
+func openAPIDocument(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

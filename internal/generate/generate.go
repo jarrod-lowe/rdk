@@ -160,7 +160,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	pipe.Checks = codeChecks(defs)
+	pipe.Checks, pipe.OpenAPI = codeChecks(defs), openAPIDocuments(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}

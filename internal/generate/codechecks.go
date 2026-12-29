@@ -23,6 +23,21 @@ func codeChecks(defs []parse.Definition) []codecheck.Name {
 	return codecheck.Union(asked...)
 }
 
+// openAPIDocuments is the paths of the OpenAPI documents that definitions name, sorted.
+func openAPIDocuments(defs []parse.Definition) []string {
+	var out []string
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		r, ok := k.(kind.DocumentReader)
+		if c, checks := k.(kind.CodeChecker); ok && checks && slices.Contains(c.CodeChecks(), codecheck.OpenAPI) {
+			file, _ := r.DocumentPath(d.Attrs)
+			out = append(out, file)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // checkDescriptions says in the README what each check does, and what it needs on a
 // laptop. A test holds it to the list of checks.
 var checkDescriptions = map[codecheck.Name]string{
@@ -31,6 +46,7 @@ var checkDescriptions = map[codecheck.Name]string{
 	codecheck.GoVuln:    "the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.",
 	codecheck.Hook:      "your own, `hooks/check`. Until you write one it does nothing.",
 	codecheck.Markdown:  "rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.",
+	codecheck.OpenAPI:   "vacuum finds no mistakes in the OpenAPI documents of your APIs. `rdk apply` has checked by then that rdk and AWS can do what they say. Your rules: `.vacuum.yaml`, or Spectral's `.spectral.yaml`. To accept a finding: `x-lint-ignore: <rule>` in the part of the document that it is about, and the reason in a comment above that.",
 	codecheck.Secrets:   "betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.",
 	codecheck.Shell:     "shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.",
 	codecheck.Terraform: "the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.",

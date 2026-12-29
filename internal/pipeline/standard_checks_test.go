@@ -72,9 +72,10 @@ func (s *sandbox) callsOf(tool string) string {
 var everySort = map[string]string{
 	"README.md": "# x\n", "x.sh": "#!/bin/sh\n", "go.mod": "module example.com/x\n",
 	"terraform/m/main.tf": "", "rdk-managed/terraform/main.tf.json": "{}",
+	"api/openapi.yaml": "", "rdk-managed/pipeline/checks.json": `{"checks": ["openapi"], "openapi": ["api/openapi.yaml"]}`,
 }
 
-var downloadedChecks = []codecheck.Name{codecheck.GoLint, codecheck.Markdown, codecheck.Secrets, codecheck.Shell, codecheck.Terraform, codecheck.Workflows}
+var downloadedChecks = []codecheck.Name{codecheck.GoLint, codecheck.Markdown, codecheck.OpenAPI, codecheck.Secrets, codecheck.Shell, codecheck.Terraform, codecheck.Workflows}
 
 func TestACheckWhoseToolCannotRunFails(t *testing.T) {
 	t.Parallel()
@@ -101,6 +102,7 @@ func TestEveryToolOfACheckCounts(t *testing.T) {
 	}{
 		{codecheck.GoLint, "golangci-lint", "//nolint:<linter> // <reason>"},
 		{codecheck.Markdown, "rumdl", "rumdl-disable-next-line"},
+		{codecheck.OpenAPI, "vacuum", ".vacuum.yaml"},
 		{codecheck.Secrets, "betterleaks", ".betterleaksignore"},
 		{codecheck.Shell, "shellcheck", "# shellcheck disable="},
 		{codecheck.Shell, "shfmt", "# shellcheck disable="},
@@ -128,6 +130,7 @@ func TestChecksPassWhenThereIsNothingToLookAt(t *testing.T) {
 	for check, says := range map[codecheck.Name]string{
 		codecheck.GoLint: "no go.mod is tracked", codecheck.GoVuln: "no go.mod is tracked",
 		codecheck.Markdown: "git tracks no Markdown files", codecheck.Shell: "git tracks no shell scripts",
+		codecheck.OpenAPI:   "this repository has no API",
 		codecheck.Terraform: "there is no terraform directory", codecheck.Workflows: "git tracks nothing in .github",
 	} {
 		// What there is, is where they do not look, or not tracked.
@@ -206,6 +209,8 @@ func TestTheRepositorysOwnSettingsWin(t *testing.T) {
 		{codecheck.GoLint, ".golangci.toml", "golangci-lint", "--config @/.golangci.toml ", "rdk-managed"},
 		{codecheck.Markdown, ".rumdl.toml", "rumdl", " --config .rumdl.toml ", "--disable"},
 		{codecheck.Markdown, ".markdownlint.json", "rumdl", " --config .markdownlint.json ", "--isolated"},
+		{codecheck.OpenAPI, ".vacuum.yaml", "vacuum", " --ruleset @/.vacuum.yaml ", "rdk-managed"},
+		{codecheck.OpenAPI, ".spectral.yaml", "vacuum", " --ruleset @/.spectral.yaml ", "rdk-managed"},
 		{codecheck.Secrets, ".betterleaks.toml", "betterleaks", " --config .betterleaks.toml", "\x00"},
 		{codecheck.Secrets, ".gitleaks.toml", "betterleaks", " --config .gitleaks.toml", "\x00"},
 		{codecheck.Shell, ".shellcheckrc", "shellcheck", " --color=never -- ", "--norc"},
@@ -235,6 +240,7 @@ func TestSettingsInTheEnvironmentAreNotUsed(t *testing.T) {
 	t.Parallel()
 	for check, names := range map[codecheck.Name][]string{
 		codecheck.GoLint: {"GOLANGCI_LINT_CACHE"}, codecheck.Markdown: {"RUMDL_CONFIG"},
+		codecheck.OpenAPI: {"VACUUM_RULESET", "VACUUM_SKIP_CHECK"},
 		codecheck.Secrets: {"BETTERLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"}, codecheck.Shell: {"SHELLCHECK_OPTS"},
 		codecheck.Terraform: {"TF_CLI_ARGS_validate", "TF_VAR_x", "TF_WORKSPACE", "TFLINT_CONFIG_FILE", "TRIVY_SEVERITY"},
 		codecheck.Workflows: {"ZIZMOR_MIN_SEVERITY", "GH_TOKEN", "GITHUB_TOKEN", "SHELLCHECK_OPTS"},
@@ -683,5 +689,25 @@ func TestCachesOfTheChecks(t *testing.T) {
 	// Downloaded tools are checked every time, and not kept.
 	if p := paths[0].(string); strings.Count(p, "rdk-tools") != 1 || !strings.Contains(p, "/rdk-tools/govulncheck-*") {
 		t.Errorf("paths = %s", p)
+	}
+}
+
+// --- openapi ---
+
+func TestOpenAPILooksAtTheDocumentsOfTheAPIs(t *testing.T) {
+	t.Parallel()
+	const list = "rdk-managed/pipeline/checks.json"
+	s := fakeChecks(t, map[string]string{"api/a.yaml": "", "api/b.json": "", "api/of-nobody.yaml": "", "vacuum.conf.yaml": "errors: true",
+		list: `{"checks": ["openapi"], "openapi": ["api/a.yaml", "api/b.json"]}`})
+	code, out := s.run("code-checks.sh", "openapi")
+	got := regexp.MustCompile(`--config \S+/options.yaml`).ReplaceAllString(s.callsOf("vacuum"), "--config OPTIONS")
+	if want := "vacuum lint --config OPTIONS --ruleset " + s.repo + "/rdk-managed/pipeline/config/vacuum.yml --remote=false --no-update-check --no-banner --no-style --no-clip --details --min-score 0 -- ./api/a.yaml ./api/b.json"; code != 0 || got != want {
+		t.Errorf("exit %d, and vacuum was asked\n%s\nwant\n%s\n%s", code, got, want, out)
+	}
+	for name, content := range map[string]string{"no such file": `{"checks": [], "openapi": ["api/c.yaml"]}`, "not a list": `{"checks": [], "openapi": "api/a.yaml"}`, "damaged": "<<<<"} {
+		s.write(list, content)
+		if code, out := s.run("code-checks.sh", "openapi"); code == 0 || !strings.Contains(out, "run rdk apply") {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
 	}
 }
