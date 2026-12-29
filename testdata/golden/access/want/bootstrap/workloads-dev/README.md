@@ -675,8 +675,9 @@ One roles stack for each environment:
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
     them no name to hold them to either. The stage of an API is made without tags, as AWS
     would judge one that has them by those alone, on whichever API it is;
-  - read the account's settings for where AWS sends logs, which AWS asks for when a
-    stage gets a log. It cannot change them;
+  - make, change, delete and read the account's settings for where AWS sends logs, only
+    when API Gateway asks with this role's credentials. It does that when a stage that has
+    a log is made, changed or deleted, and the role may do that only to its own APIs;
   - create IAM roles, only with those tags, with a name like a function's, in
     the environment's IAM path and with its permissions boundary:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
