@@ -234,6 +234,7 @@ clears `.rdk/old` on its own, so nothing needs saying once that happens.
 | `permission-key-may-be-missing` | A condition key applies to several actions, or to a wildcard, and AWS sends most keys only with some actions. The others are then never allowed. | Put the actions that send the key in a statement of their own. AWS's service authorization reference lists the keys of each action. |
 | `permission-no-limit` | A condition's value is one that every value fits: `*` with a `Like` operator, an ARN of only `*`, or an address range that ends in `/0`. | Write what the value must be like, or remove the key. |
 | `permission-name-written-out` | A statement has this project's prefix for one environment, such as `acme-dev-`, written out. It is the same text in every environment, so production's deployment would reach development's things. | Write `${prefix}-`. |
+| `permission-cognito-secret` | A statement of `permissions` is for Cognito user pools (`cognito-idp`). If the module makes a client with a secret, any branch can read that secret, from AWS or from Terraform's state. | Nothing, if no client has a secret. Set `generate_secret` to `false`, or use `kind: user-pool`, whose clients have none. Make a client that needs a secret outside rdk. |
 
 ## Results
 

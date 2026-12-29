@@ -2352,6 +2352,48 @@ project would write this policy again.
 
 ---
 
+## DD-42 — Who can log in
+
+**Decision (the user's, 2026-12-29).** `kind: user-pool` is an Amazon Cognito user pool with every security setting fixed, so that
+no project can weaken its login by accident. The design is `docs/superpowers/specs/2026-12-29-user-pool-design.md`, with the list of
+those settings.
+
+- **A definition says who an app is, and never how a login works:** the scopes, the apps and their addresses, how many days a login
+  lasts, and deletion protection. The last two can come from `policy/user-pool`.
+- **No app has a secret.** A command and a web page could not keep one, and any branch can read what Terraform's state holds.
+- **`return_to` and `log_out_to` can be by type of environment**, which widens DD-38 to a list in an entry of a map. The keys, the check
+  that every environment has a value, and `rdk explain` are the same. The generated README has them with the pool.
+- **`log_out_to` is required.** Cognito's page for adding a passkey reuses a browser's login, so each app has to log out of the page
+  after every login. rdk cannot make an app do it, but it makes sure that each one can.
+- **The pool is made with the Cloud Control API**, by the AWS provider's general resource. The provider's own has no fields for passkeys
+  that count as MFA, or for the issuer, and two resources would undo each other. Session tracking is made in the same way. The provider's default tags
+  do not reach such a resource, so the module adds them.
+- **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
+  `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
+  have one address in a Region, so the check for equal names goes over accounts.
+- **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
+- **A second pool of the same name stops the deployment**, with its ID and what to do. A deployment that fails halfway can leave one. The check is on the
+  login address, so our own pool is there by then, and the next deployment uses it.
+- **A plan warns** when a pool is deleted or replaced, when it loses its protection, and when a login address goes, as every passkey
+  goes with that.
+- **`rdk apply` warns when a module's `permissions` name `cognito-idp`** (`permission-cognito-secret`). Such a module can make a client with a
+  secret, which any branch could then read.
+
+**Not chosen.** Settings for the password, MFA or the token's time, as each would be a way to weaken a login. The provider's own resource for the pool,
+until it has the fields.
+
+**Residual risk / still open.**
+
+- **A new name for the pool or the environment is not refused by `rdk apply`.** DD-27 covers the project's name alone. The plan warns
+  that the login address goes.
+- **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
+  one that it sent, and not with AWS. The apps, scopes and address are compared.
+- **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and
+  this is its own default.
+- **An app that does not log out of the page** leaves the way in that is described above.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2390,5 +2432,6 @@ project would write this policy again.
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

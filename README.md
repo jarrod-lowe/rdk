@@ -656,6 +656,88 @@ defaults:
 
 A definition can also set its own number, as `burst: 40`. No value means "no limit".
 
+## Let people log in
+
+`rdk/people.yaml` makes a user pool of Amazon Cognito's, with the apps that people log in to:
+
+```yaml
+kind: user-pool
+name: people
+description: Everyone who can use the notes
+scopes:
+  api: Read and change your own notes
+clients:
+  cli:
+    description: The command
+    return_to: [http://localhost:8765/callback]
+    log_out_to: [http://localhost:8765/done]
+  web:
+    description: The web app
+    return_to:
+      default: [https://test.example.com/callback]
+      prod: [https://notes.example.com/callback]
+    log_out_to:
+      default: [https://test.example.com/]
+      prod: [https://notes.example.com/]
+```
+
+- **People log in on Cognito's own pages**, with their email address and a passkey, or a password and a code from an
+  authenticator app. Only an administrator can add someone. No definition can change this.
+- **`scopes` says what a token can be for.** In a token the name has the project's in front, such as `notes/api`. An app
+  can ask for all of them, or only for those in its own `scopes`.
+- **`return_to` and `log_out_to` are where the pages may send people.** Each is one list, or a list for each type of
+  environment. An address starts with `https://`, or is on the person's own computer, such as `http://localhost:8765/callback`.
+- **No app has a secret.** The app logs in with a code and PKCE.
+- **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
+- **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
+  project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
+  every passkey is useless.
+
+Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
+All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
+
+### What each app has to do
+
+**Log out of Cognito's page as soon as the app has its tokens.** The app opens the pool's logout address in the same
+browser. The page for adding a passkey reuses a login in the browser. Whoever uses that browser next could add a passkey
+of their own, and get in later from anywhere. rdk cannot do this for the app.
+
+To add a passkey, a person logs in, opens the pool's page for it, and is then logged out of the page. The first login
+is always with the password that the administrator gave them, and they set up an authenticator app then.
+
+A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
+`passkey_addresses`, as it has the outputs of anything else. None of them is secret.
+
+### How long a login lasts
+
+Someone stays logged in for 30 days. That counts from the login, and using the app does not extend it. A policy can give another number by
+type of environment, as in `rdk/logins.yaml`:
+
+```yaml
+kind: policy/user-pool
+name: logins
+description: How long a login lasts
+defaults:
+  login_days: { default: 7, prod: 30 }
+```
+
+A pool can also say `login_days` itself.
+
+### Delete a user pool
+
+AWS refuses to delete a pool that has deletion protection, which every pool has. To delete one with all its users:
+
+1. Set `deletion_protection: false` in its definition, and deploy.
+2. Remove the definition, and deploy again.
+
+The plan in the pull request warns of both. **Do not start with the second step.** AWS would keep the pool, but the apps
+and the login address could be gone by then, and nobody could log in.
+
+### If there is a second pool
+
+A deployment that fails while it makes a pool can leave one behind that rdk does not know of. The next deployment then
+stops, and gives the ID of the other pool. Check in the Cognito console that it has no users, delete it, and deploy again.
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
