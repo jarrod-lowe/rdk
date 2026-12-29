@@ -423,9 +423,8 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 
 	{
 		// Clashing keys (see connection-key-collision) are all counted here, so
-		// a size check can over-count next to a collision report. When override
-		// and removal of variables land, de-duplicate by key first, the
-		// explicit choice winning.
+		// a size check can over-count next to a collision report. So can one next
+		// to a collision with the definition's own variables, which the kind reports.
 		var received []offer.Rendered
 		for _, l := range links {
 			for _, r := range l.Rendered {

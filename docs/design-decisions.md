@@ -2033,6 +2033,29 @@ in rdk of the read calls of every service. A key on a statement for the plan rol
 
 ---
 
+## DD-35 — A function's own variables
+
+**Decision (the user's, 2026-12-29).** `variables` in a `kind: lambda` sets environment variables, by exactly the names that the
+function reads them by: `PAGE_SIZE: 50`. The code uses `os.Getenv`. rdk generates no type for them, and the handler's
+interface is as it was.
+
+- **A value is a string, a whole number, or true or false**, and arrives as text. Terraform's template syntax is refused, as in
+  any string (DD-12).
+- **A name that a connection of the function also gives is an error**, and there is no way to override it. An older note in the
+  design of connections said that the definition's would win. That would leave the function with access to one thing and the name
+  of another.
+- **Lambda's reserved names are refused, and those that start with `RDK_`**, which are rdk's own. `TZ` is allowed, as Lambda lets
+  a function set it. Only a connection cannot give it. Upper and lower case differ, as they do to Lambda.
+- **They count towards Lambda's 4096 bytes**, together with what connections give.
+- **They are not for secrets.** The values are in the repository, in Terraform's state, and in view of whoever can view the
+  function in AWS. The documentation says so. rdk does not guess from a name that a value is secret.
+- **A value is the same in every environment.** Values by environment are a later step, for which a value can become a mapping,
+  which is refused today.
+- **A function with neither variables nor connections has `RDK_CONNECTIONS`**, as before, and nothing changes for it. With any of
+  its own it does not: that variable is only there so that there is always one.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"go/token"
 	"io/fs"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -92,6 +94,13 @@ func (Kind) Schema() schema.Kind {
 			{Name: "log_retention_days", Type: schema.IntType, IntChoices: logRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
+			{Name: "variables", Type: schema.MapType,
+				Description: "Environment variables of the function's own, by the names that it reads them by. They are the same in every environment. Not for secrets: the values are in this repository and in Terraform's state, and whoever can view the function in AWS sees them.",
+				Example:     "{ PAGE_SIZE: 50, LOG_BODIES: false }",
+				KeyPattern:  envKeyPattern.String(), KeyPatternHint: "a letter, and then one or more letters, digits or underscores",
+				Item: &schema.Field{Type: schema.ScalarType,
+					Description: "A string, a whole number, or true or false. The function gets it as text. Quote a number that starts with 0, or that has a fraction.",
+					Example:     "50"}},
 		},
 	}
 }
@@ -144,7 +153,37 @@ func validate(attrs map[string]any) *schema.FieldError {
 	if fe := validateName(attrs); fe != nil {
 		return fe
 	}
+	if fe := validateVariables(attrs); fe != nil {
+		return fe
+	}
 	return validateTypes(attrs)
+}
+
+// rdkEnvPrefix starts the names of rdk's own variables, such as RDK_CONNECTIONS in the
+// module.
+const rdkEnvPrefix = "RDK_"
+
+// validateVariables refuses the names of `variables` that the function cannot have. Their
+// grammar is the field's KeyPattern. The case counts, as it does to Lambda: aws_region is
+// an ordinary name.
+func validateVariables(attrs map[string]any) *schema.FieldError {
+	for _, p := range ownEnvironment(attrs) {
+		why := ""
+		if err := reservedByLambda(p.Key); err != nil {
+			why = err.Error()
+		} else if strings.HasPrefix(p.Key, rdkEnvPrefix) {
+			why = fmt.Sprintf("%q is reserved by rdk (reserved %s* prefix)", p.Key, rdkEnvPrefix)
+		}
+		if why != "" {
+			return &schema.FieldError{
+				Code:    diag.CodeReservedName,
+				Field:   "variables." + p.Key,
+				Summary: "the function cannot have this variable: " + why,
+				Hint:    "rename it, here and in the function's code",
+			}
+		}
+	}
+	return nil
 }
 
 func validateName(attrs map[string]any) *schema.FieldError {
@@ -272,6 +311,13 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if v, ok := attrs["log_retention_days"]; ok {
 		inputs["log_retention_days"] = v
 	}
+	if own := ownEnvironment(attrs); len(own) > 0 {
+		values := make(map[string]string, len(own))
+		for _, p := range own {
+			values[p.Key] = p.Value
+		}
+		inputs["variables"] = values
+	}
 	return inputs, nil
 }
 
@@ -285,7 +331,8 @@ func (Kind) Capabilities() []offer.Capability {
 // together (keys plus values).
 const maxEnvironmentBytes = 4096
 
-// CheckReceived checks Lambda's whole environment against its 4 KB quota.
+// CheckReceived checks that no connection delivers a variable that the definition sets
+// itself, and Lambda's whole environment against its 4 KB quota.
 //
 // The environment is the variables the definition itself sets (ownEnvironment)
 // plus the key-value pairs connections deliver, so both draw on one quota.
@@ -296,12 +343,27 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 	pairs := ownEnvironment(attrs)
 	var sources []string
 	seen := map[string]bool{}
-	for i := range pairs {
-		pairs[i].Source = ownVariables
+	own := map[string]bool{}
+	for _, p := range pairs {
+		own[p.Key] = true
 	}
+	field, hint := "variables", "shorten or remove some of the variables"
+	var found []schema.FieldError
 	for _, r := range effects {
-		if p, ok := r.Pair(); ok {
-			pairs = append(pairs, p)
+		p, ok := r.Pair()
+		if !ok {
+			continue
+		}
+		pairs = append(pairs, p)
+		field, hint = "connections", "remove connections or variables, starting with the largest"
+		if own[p.Key] {
+			own[p.Key] = false // reported once, however many entries give it
+			found = append(found, schema.FieldError{
+				Code:    diag.CodeConnectionKeyCollision,
+				Field:   "variables." + p.Key,
+				Summary: fmt.Sprintf("the variable %q is also given by the connection to %q", p.Key, p.Source),
+				Hint:    "rename or remove the variable; a connection's cannot be replaced",
+			})
 		}
 	}
 	for _, p := range pairs {
@@ -312,15 +374,14 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 	}
 	total := offer.EnvironmentSize(pairs)
 
-	hint := "remove connections or variables, starting with the largest"
 	overBy := func(verb string, bytes string) []schema.FieldError {
-		return []schema.FieldError{{
+		return append(found, schema.FieldError{
 			Code:  diag.CodeEnvironmentTooLarge,
-			Field: "connections",
+			Field: field,
 			Summary: fmt.Sprintf("the Lambda's environment %s exceed Lambda's %d byte limit on all environment variables together (%s); bytes by source, largest first: %s",
 				verb, maxEnvironmentBytes, bytes, contributions(pairs, sources)),
 			Hint: hint,
-		}}
+		})
 	}
 	switch {
 	case total.Min > maxEnvironmentBytes:
@@ -328,15 +389,15 @@ func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []sche
 	case total.MaxKnown && total.Max > maxEnvironmentBytes:
 		return overBy("could", "between "+rangeText(total.Min, total.Max)+" bytes")
 	case !total.MaxKnown && likely(pairs) > maxEnvironmentBytes:
-		return []schema.FieldError{{
+		return append(found, schema.FieldError{
 			Code:  diag.CodeEnvironmentSizeUnchecked,
 			Field: "connections",
 			Summary: fmt.Sprintf("the Lambda's environment is at least %d bytes and cannot be checked against Lambda's %d byte limit, because the longest value is unknown for: %s",
 				total.Min, maxEnvironmentBytes, strings.Join(total.Unknown, ", ")),
 			Hint: "nothing to do unless the deployment fails for size; a connection whose target can state a maximum length lets rdk check it",
-		}}
+		})
 	}
-	return nil
+	return found
 }
 
 // roomForUnknown is what a value whose longest is not known is taken to need. An ARN,
@@ -473,15 +534,14 @@ var envKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]+$`)
 // variables" tables of
 // https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html.
 // Setting a reserved one fails at deploy time. TZ is documented as
-// overridable; it is kept off the list of allowed keys because a connection
-// has no business changing the function's time zone. The _-prefixed ones can
+// overridable, so a definition may set it (but see CheckKey). The _-prefixed ones can
 // never match the grammar and are listed for completeness.
 var (
 	reservedEnvKeys = map[string]bool{
 		"_HANDLER": true, "_X_AMZN_TRACE_ID": true,
 		"AWS_REGION": true, "AWS_DEFAULT_REGION": true, "AWS_EXECUTION_ENV": true,
 		"AWS_ACCESS_KEY": true, "AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_SESSION_TOKEN": true,
-		"LAMBDA_TASK_ROOT": true, "LAMBDA_RUNTIME_DIR": true, "TZ": true,
+		"LAMBDA_TASK_ROOT": true, "LAMBDA_RUNTIME_DIR": true,
 	}
 	reservedEnvPrefixes = []string{"AWS_LAMBDA_", "AWS_XRAY_"}
 )
@@ -496,11 +556,20 @@ func (Kind) DeliveredKey(target, key string) string {
 // A generated key includes a target's name. Resource names are lowercase ASCII
 // letters, digits and dashes, so a key is normally fine (dashes become
 // underscores); what remains is the names Lambda reserves, such as a target
-// called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME.
+// called aws-lambda-x, which gives AWS_LAMBDA_X_BUCKET_NAME. TZ is refused as well: a
+// connection has no business changing the function's time zone.
 func (Kind) CheckKey(key string) error {
 	if !envKeyPattern.MatchString(key) {
 		return fmt.Errorf("%q is not a valid Lambda environment variable name (grammar: a letter, then at least one letter, digit or underscore, ASCII only)", key)
 	}
+	if key == "TZ" {
+		return fmt.Errorf("%q is the function's time zone (reserved for the definition's own variables)", key)
+	}
+	return reservedByLambda(key)
+}
+
+// reservedByLambda reports why nobody may set the variable key, or nil.
+func reservedByLambda(key string) error {
 	if reservedEnvKeys[key] {
 		return fmt.Errorf("%q is reserved by Lambda (reserved name)", key)
 	}
@@ -514,12 +583,15 @@ func (Kind) CheckKey(key string) error {
 
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
-var moduleCallInputs = []string{"description", "log_retention_days", "memory_mb", "timeout_seconds", "zip_path"}
+var moduleCallInputs = []string{"description", "log_retention_days", "memory_mb", "timeout_seconds", "variables", "zip_path"}
 
-// ownEnvironment is the environment variables the definition itself sets.
-//
-// It is empty today: the definition has no way to set variables yet. When an
-// `environment:` field lands (with the ability to remove or overwrite a
-// connection's variable) it plugs in here, and CheckReceived counts it with
-// the connection values, which share the same quota.
-func ownEnvironment(attrs map[string]any) []offer.RenderedPair { return nil }
+// ownEnvironment is the environment variables the definition itself sets, by name.
+func ownEnvironment(attrs map[string]any) []offer.RenderedPair {
+	own, _ := attrs["variables"].(map[string]any)
+	var out []offer.RenderedPair
+	for _, name := range slices.Sorted(maps.Keys(own)) {
+		value := fmt.Sprint(own[name]) // a string, an int or a bool: see schema.ScalarType
+		out = append(out, offer.RenderedPair{Key: name, Value: value, ValueLength: offer.Exactly(len(value)), Source: ownVariables})
+	}
+	return out
+}
