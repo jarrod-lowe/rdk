@@ -1,0 +1,8 @@
+kind: lambda
+name: search
+description: Finds documents, and says what is in them
+input: { type: SearchRequest }
+output: { type: SearchResult }
+connections:
+  rerank: [{}]
+  haiku: [{}]

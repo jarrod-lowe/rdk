@@ -1,0 +1,86 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "haiku": {
+      "cross_region": true,
+      "description": "Writes short summaries",
+      "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "name": "${replace(replace(var.names[\"haiku\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/ai-model"
+    },
+    "rerank": {
+      "cross_region": false,
+      "description": "Puts search results in order, best first",
+      "model": "cohere.rerank-v3-5:0",
+      "name": "${replace(replace(var.names[\"rerank\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "region": "us-west-2",
+      "source": "./modules/ai-model"
+    },
+    "search": {
+      "access_policies": {
+        "haiku": "${module.haiku.policy}",
+        "rerank": "${module.rerank.policy}"
+      },
+      "connection_values": {
+        "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
+        "HAIKU_REGION": "${module.haiku.region}",
+        "RERANK_PROFILE_ARN": "${module.rerank.arn}",
+        "RERANK_REGION": "${module.rerank.region}"
+      },
+      "description": "Finds documents, and says what is in them",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"search\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"search\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"search\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/search.zip"
+    },
+    "summarise": {
+      "access_policies": {
+        "haiku": "${module.haiku.policy}"
+      },
+      "connection_values": {
+        "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
+        "HAIKU_REGION": "${module.haiku.region}"
+      },
+      "description": "Writes a summary of one document",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"summarise\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"summarise\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"summarise\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/summarise.zip"
+    }
+  }
+}

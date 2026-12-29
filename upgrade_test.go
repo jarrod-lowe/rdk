@@ -36,6 +36,7 @@ const previousRdk = "v0.4.10"
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
 	"defaults":  "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
+	"ai-model":  "the kind `ai-model` is new",
 	"limits":    "a function's `limits`, and a bucket's `folder`, are new",
 	"retention": "a bucket's `retention`, `storage`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
 	"sizes":     "`kind: policy` is now `policy/lambda`, with no level for `lambda`",
