@@ -9,3 +9,5 @@
   A deployment cannot delete a queue until you have deployed `deletion_protection: false`. The plan in the pull request warns of queues that would go, and of protection that is turned off.
 
   The roles now also let a module of your own make queues with the project's names and tags, and triggers for the project's functions, without `permissions`.
+
+  rdk's part of the permissions boundary is 386 characters longer, and its part of what both deploy roles may read 179 longer. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.
