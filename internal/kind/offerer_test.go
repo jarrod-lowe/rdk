@@ -269,8 +269,19 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 			continue
 		}
 		sources[k.Name()] = true
-		attrs := map[string]any{"name": "x"}
+		attrs := map[string]any{"name": "x", "clients": map[string]any{"web": nil, "phone-app": nil}}
 		p := s.Publishable(attrs)
+		var values []string
+		for _, v := range p.Values {
+			values = append(values, v.Name+"="+v.Ref().Render(func(output, _ string) string { return output }))
+		}
+		// These are contracts with the projects that read them, so a change breaks those.
+		if want := map[string][]string{
+			"http-api":  {"arn=execution_arn", "url=url"},
+			"user-pool": {"issuer=issuer", "login-url=login_url", `phone-app-client-id=client_ids["phone-app"]`, `web-client-id=client_ids["web"]`},
+		}[k.Name()]; !slices.Equal(values, want) {
+			t.Errorf("%s publishes %q, want %q", k.Name(), values, want)
+		}
 		if p.Chosen && len(p.Values) > 0 {
 			t.Errorf("%s has values, and lets the definition choose them", k.Name())
 		}
@@ -281,7 +292,7 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		}
 	}
 	// A bucket, a table, a function or a model is not an entry point for other projects (DD-43).
-	if len(sources) != 1 || !sources["terraform"] {
+	if len(sources) != 3 || !sources["terraform"] || !sources["http-api"] || !sources["user-pool"] {
 		t.Errorf("the kinds that can be published are %v", sources)
 	}
 }

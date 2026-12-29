@@ -44,13 +44,6 @@ func (f *fakeParameters) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, action, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
-	if action == "" { // STS
-		w.Header().Set("Content-Type", "text/xml")
-		_, _ = w.Write([]byte(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>
-<Arn>arn:aws:iam::123456789012:user/x</Arn><UserId>x</UserId><Account>123456789012</Account>
-</GetCallerIdentityResult></GetCallerIdentityResponse>`))
-		return
-	}
 	var in jsonMap
 	body, _ := io.ReadAll(r.Body)
 	if err := json.Unmarshal(body, &in); err != nil {
@@ -225,19 +218,27 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 	}
 	t.Parallel()
 	fake := &fakeParameters{parameters: map[string]jsonMap{}}
-	server := httptest.NewServer(fake)
+	pools := newFakePools()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if service, _, _ := strings.Cut(r.Header.Get("X-Amz-Target"), "."); service == "AmazonSSM" {
+			fake.ServeHTTP(w, r)
+			return
+		}
+		pools.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	// Terraform prints a long message on several lines.
 	oneLine := func(out string) string { return strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ") }
 
 	reader := newDeployedProject(t, tf, server.URL, "demo", map[string]string{
-		"rdk/mail.yaml": "kind: external-addresses\nname: mail\ndescription: Emails\nproject: mail-core\naddresses:\n  raw-email: [url, arn]\n  login: [issuer]\n",
+		"rdk/mail.yaml": "kind: external-addresses\nname: mail\ndescription: Emails\nproject: mail-core\naddresses:\n  raw-email: [url, arn]\n  login: [issuer]\n  people: [web-client-id]\n",
 		"rdk/page.yaml": "kind: terraform\nname: page\ndescription: Shows what it got\noutputs:\n  got: { description: What it got }\nconnections:\n  mail: [{}]\n",
 		"terraform/page/outputs.tf": `output "got" {
-  value       = "url=${var.mail.raw_email_url} arn=${var.mail.raw_email_arn} issuer=${var.mail.login_issuer}"
+  value       = "url=${var.mail.raw_email_url} arn=${var.mail.raw_email_arn} issuer=${var.mail.login_issuer} client=${var.mail.people_web_client_id}"
   description = "What it got"
 }`})
-	const url, arn, issuer = "/published/dev/mail-core/raw-email/url", "/published/dev/mail-core/raw-email/arn", "/published/dev/mail-core/login/issuer"
+	const at = "/published/dev/mail-core/"
+	const url, arn, issuer, clientID = at + "raw-email/url", at + "raw-email/arn", at + "login/issuer", at + "people/web-client-id"
 	const about = "The project mail-core does not publish these here yet:"
 	deploys := func(step, script, got string, missing ...string) {
 		t.Helper()
@@ -261,15 +262,17 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 			t.Errorf("%s: want %s:\n%s", step, got, out)
 		}
 	}
-	deploys("nothing there, plan", "plan.sh", "", issuer, arn, url)
-	deploys("nothing there, apply", "apply.sh", "url= arn= issuer=", issuer, arn, url)
+	deploys("nothing there, plan", "plan.sh", "", issuer, clientID, arn, url)
+	deploys("nothing there, apply", "apply.sh", "url= arn= issuer= client=", issuer, clientID, arn, url)
 
 	module := func(endpoint string) string {
 		return "output \"endpoint_url\" {\n  value = " + endpoint + "\n}\noutput \"function_arn\" {\n  value = \"arn:aws:lambda:ap-southeast-2:123456789012:function:x\"\n}\n"
 	}
 	core := newDeployedProject(t, tf, server.URL, "mail-core", map[string]string{
-		"rdk/raw-email.yaml":             "kind: terraform\nname: raw-email\ndescription: One email\noutputs:\n  endpoint_url: { description: Where }\n  function_arn: { description: Which }\n",
-		"rdk/entry-points.yaml":          "kind: published-addresses\nname: entry-points\ndescription: Where\naddresses:\n  raw-email: { target: raw-email, values: { url: endpoint_url, arn: function_arn } }\n",
+		"rdk/raw-email.yaml":    "kind: terraform\nname: raw-email\ndescription: One email\noutputs:\n  endpoint_url: { description: Where }\n  function_arn: { description: Which }\n",
+		"rdk/entry-points.yaml": "kind: published-addresses\nname: entry-points\ndescription: Where\naddresses:\n  raw-email: { target: raw-email, values: { url: endpoint_url, arn: function_arn } }\n  people: { target: people }\n",
+		"rdk/people.yaml": "kind: user-pool\nname: people\ndescription: Everyone\nscopes: { api: Read your mail }\nclients:\n  web:\n    description: The app\n" +
+			"    return_to: [https://app.example/callback]\n    log_out_to: [https://app.example/]\n    scopes: [api]\n",
 		"terraform/raw-email/outputs.tf": module(`""`),
 	})
 	if out, err := core.run(t, "apply.sh"); err == nil || !strings.Contains(oneLine(out), "The address raw-email/url has to be 1 to 512 characters") {
@@ -281,16 +284,28 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 	}
 	fake.mu.Lock()
 	p := fake.parameters[url]
-	if tags, _ := p["Tags"].(jsonMap); p["Type"] != "String" || p["Value"] != "https://mail.example/" || tags["rdk:project"] != "mail-core" || tags["rdk:environment"] != "dev" || len(fake.parameters) != 2 {
+	if tags, _ := p["Tags"].(jsonMap); p["Type"] != "String" || p["Value"] != "https://mail.example/" || tags["rdk:project"] != "mail-core" || tags["rdk:environment"] != "dev" || len(fake.parameters) != 5 {
 		t.Errorf("published %+v", fake.parameters)
 	}
+	// What rdk's own kinds publish has no values to choose, and comes out of the module's outputs.
+	id := slices.Collect(maps.Keys(pools.clients))
+	if len(id) != 1 {
+		t.Fatalf("the clients are %v", id)
+	}
+	for name, want := range map[string]string{"issuer": "https://issuer-cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_pool1",
+		"login-url": "https://mail-core-dev-people.auth.ap-southeast-2.amazoncognito.com", "web-client-id": id[0]} {
+		if got := fake.parameters[at+"people/"+name]; got["Value"] != want {
+			t.Errorf("people/%s is %+v, want %s", name, got, want)
+		}
+	}
 	fake.mu.Unlock()
+	client := " client=" + id[0]
 
 	const got = "url=https://mail.example/ arn=arn:aws:lambda:ap-southeast-2:123456789012:function:x"
-	deploys("one address there", "", got+" issuer=", issuer)
+	deploys("one address there", "", got+" issuer="+client, issuer)
 	fake.set(issuer, "String", "https://login.example") // as a repository without rdk would
 	fake.set("/published/dev/mail-core/other/secret", "SecureString", "x")
-	deploys("all there", "", got+" issuer=https://login.example")
+	deploys("all there", "", got+" issuer=https://login.example"+client)
 
 	for step, c := range map[string]struct{ kind, value, says string }{
 		"encrypted": {"SecureString", "AQICAHh", "These of the project mail-core are not: " + issuer + " (SecureString)"},
@@ -304,10 +319,13 @@ func TestAddressesFromOneProjectToAnother(t *testing.T) {
 	}
 	fake.set(issuer, "String", strings.Repeat("x", 512))
 	fake.remove(url)
-	deploys("one gone, and one as long as can be", "", "url= arn=arn:aws:lambda:ap-southeast-2:123456789012:function:x issuer="+strings.Repeat("x", 512), url)
+	deploys("one gone, and one as long as can be", "", "url= arn=arn:aws:lambda:ap-southeast-2:123456789012:function:x issuer="+strings.Repeat("x", 512)+client, url)
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
+	if _, other := pools.seen(); len(other) > 0 {
+		t.Errorf("the pools' fake was asked for %v", other)
+	}
 	if len(fake.other) > 0 {
 		t.Errorf("the provider asked for %v, which the deploy roles may lack too", fake.other)
 	}

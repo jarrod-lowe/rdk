@@ -127,6 +127,24 @@ The project's name is in all of them, and AWS cannot rename anything. So `rdk ap
 to change it, or an environment's account, region or state prefix, after the first apply. If
 nothing is deployed yet, run `rdk apply --allow-renames`.
 
+### entry-points
+
+- dev
+  - login/cli-client-id: `/published/dev/demo/login/cli-client-id`
+  - login/issuer: `/published/dev/demo/login/issuer`
+  - login/login-url: `/published/dev/demo/login/login-url`
+  - login/web-client-id: `/published/dev/demo/login/web-client-id`
+- prod
+  - login/cli-client-id: `/published/prod/demo/login/cli-client-id`
+  - login/issuer: `/published/prod/demo/login/issuer`
+  - login/login-url: `/published/prod/demo/login/login-url`
+  - login/web-client-id: `/published/prod/demo/login/web-client-id`
+- stage
+  - login/cli-client-id: `/published/stage/demo/login/cli-client-id`
+  - login/issuer: `/published/stage/demo/login/issuer`
+  - login/login-url: `/published/stage/demo/login/login-url`
+  - login/web-client-id: `/published/stage/demo/login/web-client-id`
+
 ### people
 
 - dev
@@ -555,6 +573,17 @@ When it is done, go back to where you were:
 cd -
 ```
 
+## Addresses for other projects
+
+Each environment publishes these in SSM Parameter Store, as plain text. Every project of
+rdk's in the same AWS account may read them in its environment with the same name. That lets
+it find them, and not call them.
+
+### entry-points addresses
+
+- Description: What other projects need to log people in
+- Address login: of people
+
 ## User pools
 
 People log in on Amazon Cognito's own pages, with their email address and a passkey, or a password and
@@ -578,3 +607,23 @@ own, and get in later from anywhere.
 - Client `web` goes back to, in environments of the type prod: `https://notes.example.com/callback`
 - Client `web` after logging out, goes to, in environments of any other type: `https://test.example.com/`
 - Client `web` after logging out, goes to, in environments of the type prod: `https://notes.example.com/`
+
+## Connections
+
+### entry-points (published-addresses)
+
+Publishes for other projects:
+
+- `login/cli-client-id`, from people (user-pool)
+- `login/issuer`, from people (user-pool)
+- `login/login-url`, from people (user-pool)
+- `login/web-client-id`, from people (user-pool)
+
+### people (user-pool)
+
+Published for other projects:
+
+- `login/cli-client-id`, by entry-points
+- `login/issuer`, by entry-points
+- `login/login-url`, by entry-points
+- `login/web-client-id`, by entry-points

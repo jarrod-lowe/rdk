@@ -24,6 +24,27 @@
     }
   },
   "module": {
+    "entry-points": {
+      "parameters": {
+        "login/cli-client-id": {
+          "name": "${var.names[\"entry-points\"][\"login/cli-client-id\"]}",
+          "value": "${module.people.client_ids[\"cli\"]}"
+        },
+        "login/issuer": {
+          "name": "${var.names[\"entry-points\"][\"login/issuer\"]}",
+          "value": "${module.people.issuer}"
+        },
+        "login/login-url": {
+          "name": "${var.names[\"entry-points\"][\"login/login-url\"]}",
+          "value": "${module.people.login_url}"
+        },
+        "login/web-client-id": {
+          "name": "${var.names[\"entry-points\"][\"login/web-client-id\"]}",
+          "value": "${module.people.client_ids[\"web\"]}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    },
     "people": {
       "clients": {
         "cli": {

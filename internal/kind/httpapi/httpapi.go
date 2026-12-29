@@ -273,6 +273,12 @@ const (
 // Outputs lists what other definitions may refer to. Neither gives any access.
 func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputURL} }
 
+// Publishable is where the API is, and what the ARN of each call starts with, for a policy. Another
+// project still needs leave to make a call (DD-43).
+func (Kind) Publishable(map[string]any) offer.Publishable {
+	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
+}
+
 const callsSetting = "calls"
 
 // Offer is the leave to make some of the API's calls, and its address.
