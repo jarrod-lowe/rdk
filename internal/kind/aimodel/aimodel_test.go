@@ -111,28 +111,16 @@ func TestModuleCall(t *testing.T) {
 	}
 }
 
-// Another model has another name, as its profile is made while the old one is there.
-func TestTheNameIsTheModels(t *testing.T) {
-	env := naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"}
-	suffixes := map[string]bool{}
-	for _, model := range []string{rerank, haiku} {
-		needs, err := New().NameNeeds(map[string]any{"model": model}, env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(needs) != 1 || needs[0].Input != New().NameInputs()[0] || needs[0].Shape.MaxLength != 64 {
-			t.Errorf("%+v", needs)
-		}
-		if err := needs[0].Shape.Valid(); err != nil {
-			t.Error(err)
-		}
-		if !regexp.MustCompile(`^-[0-9a-f]{8}$`).MatchString(needs[0].Suffix) {
-			t.Errorf("suffix %q", needs[0].Suffix)
-		}
-		suffixes[needs[0].Suffix] = true
+func TestNameNeeds(t *testing.T) {
+	needs, err := New().NameNeeds(map[string]any{"model": rerank}, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(suffixes) != 2 {
-		t.Errorf("two models have the names %v", suffixes)
+	if len(needs) != 1 || needs[0].Input != New().NameInputs()[0] || needs[0].Shape.Style != naming.Flat || needs[0].Shape.MaxLength != 64 {
+		t.Errorf("%+v", needs)
+	}
+	if err := needs[0].Shape.Valid(); err != nil {
+		t.Error(err)
 	}
 }
 

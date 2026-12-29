@@ -2190,8 +2190,10 @@ the only thing of a model's that can have tags, so AWS counts what each model co
   (`bedrock:InferenceProfileArn`). So the model itself stays closed.
 - **The profile has no description**, as to change one replaces the profile. The definition's is its `Purpose` tag, in the letters
   that Bedrock takes, which are fewer than S3's.
-- **Another model or Region makes a new profile before the old one goes.** The name ends with a mark of the model, as AWS does not say
-  whether two profiles may have one name.
+- **Another model or Region makes a new profile before the old one goes.** Both have one name for a while, which AWS allows.
+- **Tried in AWS on 29 December 2026**, for a model and for an `au.` profile. The condition's key has the ARN of our own profile in
+  both cases, which AWS does not document. The models that the profile reports are all that the policy needs: nothing for AWS's
+  own profile. A call without the profile, another model, another Region and another environment's profile were all refused.
 - **Where data goes is not part of this.** Nothing refuses `global.`, or asks for a reason. That is a requirement of its own.
 
 **Not chosen.** A list of Regions in the definition, which is a copy of AWS's that goes out of date. Leave for the model in every Region
@@ -2200,8 +2202,8 @@ project would write this policy again.
 
 **Residual risk / still open.**
 
-- **Which ARN the condition's key has is not documented** for a profile that wraps a cross-Region one: this profile's or AWS's. The
-  module takes it to be this profile's. It is in one place there, to change if a test in AWS says so.
+- **A call through a `global.` profile, and an `apac.` one, has not been tried.** For a global one AWS reports two models, one with
+  no Region in its ARN and one in the Region of the call.
 - **The permissions boundary and the deploy roles do not have Bedrock yet.** Until they do, no profile can be made and no function
   may use one. `TestBoundaryAllowsWhatConnectionsGrant` fails until then.
 - **A function with `limits` (DD-37) cannot use a model.** Its code has only the credentials of its limits, and no limit can name a
@@ -2246,6 +2248,6 @@ project would write this policy again.
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
-| — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: which ARN the condition sees for a cross-Region profile |
+| — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -3,9 +3,7 @@
 package aimodel
 
 import (
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"fmt"
 	"io/fs"
 
@@ -94,21 +92,16 @@ func (Kind) NameInputs() []string { return []string{"name"} }
 // NameNeeds is the profile's name. Bedrock takes 64 letters, digits, spaces, _ and -, with
 // no two of the last three together, which Flat keeps to.
 //
-// The name ends with a mark of the model. Another model needs another profile, which is made
-// while the old one is there, and AWS does not say whether two may have one name: its
-// documentation has only an error for a "conflict".
-//
-// The namespace has no region, though the profile does, as the definition may choose one.
-// That can only ask for more than AWS does.
-func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
+// AWS lets two profiles have one name (tried in December 2026), so another model's profile can
+// be made while the old one is there. The namespace is for people: two definitions with one
+// name could not be told apart in a bill. It has no region, as a definition may choose one.
+func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
 	ns, err := naming.AWS("bedrock-application-inference-profile", env.Account)
 	if err != nil {
 		return nil, err
 	}
-	model, _ := attrs[modelField].(string)
-	mark := sha256.Sum256([]byte(model))
 	return []naming.Need{{
-		Input: "name", Label: "inference profile", Namespace: ns, Suffix: "-" + hex.EncodeToString(mark[:4]),
+		Input: "name", Label: "inference profile", Namespace: ns,
 		Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64},
 	}}, nil
 }

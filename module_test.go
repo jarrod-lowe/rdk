@@ -353,7 +353,7 @@ mock_provider "aws" {
 
 run "model" {
   variables {
-    name         = "demo-dev-rerank-0a1b2c3d"
+    name         = "demo-dev-rerank"
     description  = "Puts results in order, größer first"
     model        = "cohere.rerank-v3-5:0"
     cross_region = false
@@ -414,7 +414,7 @@ mock_provider "aws" {
 
 run "cross_region" {
   variables {
-    name         = "demo-dev-haiku-0a1b2c3d"
+    name         = "demo-dev-haiku"
     description  = "!?!"
     model        = "au.anthropic.claude-haiku-4-5-20251001-v1:0"
     cross_region = true
@@ -428,7 +428,7 @@ run "cross_region" {
     error_message = "the profile is not in the environment's own Region"
   }
   assert {
-    condition     = aws_bedrock_inference_profile.this.tags["Purpose"] == "demo-dev-haiku-0a1b2c3d"
+    condition     = aws_bedrock_inference_profile.this.tags["Purpose"] == "demo-dev-haiku"
     error_message = "with nothing left of the description, the tag is not the name"
   }
 }

@@ -44,7 +44,7 @@ resource "aws_bedrock_inference_profile" "this" {
     Purpose = local.purpose
   }
 
-  # Its users get the new profile before the old one goes.
+  # Its users get the new profile before the old one goes. Two may have one name.
   lifecycle {
     create_before_destroy = true
   }
@@ -57,9 +57,8 @@ locals {
   # that the profile may send it to. This holds the second to calls through this profile: the
   # model alone stays closed.
   #
-  # AWS does not say which ARN the key has when this profile wraps a cross-Region one: this
-  # profile's or the other's. This is the one place to change if it is the other's, which is
-  # local.source_arn.
+  # The key has this profile's ARN when the profile wraps a cross-Region one, too, and not
+  # that one's (tried in AWS with an au. profile, December 2026: it is not documented).
   through_this_profile = {
     StringEquals = { "bedrock:InferenceProfileArn" = aws_bedrock_inference_profile.this.arn }
   }

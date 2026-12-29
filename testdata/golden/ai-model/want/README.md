@@ -118,7 +118,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 ### haiku
 
 - dev
-  - inference profile: `demo-dev-haiku-5e06ec1a`
+  - inference profile: `demo-dev-haiku`
 
 ### rdk
 
@@ -134,7 +134,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 ### rerank
 
 - dev
-  - inference profile: `demo-dev-rerank-7e45b33d`
+  - inference profile: `demo-dev-rerank`
 
 ### search
 
