@@ -1,6 +1,7 @@
 package apigen
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -327,6 +328,14 @@ func (g *generator) checkDefaults() error {
 		value, err := jsonschema.UnmarshalJSON(strings.NewReader(s.Default))
 		if err != nil {
 			return fmt.Errorf("apigen: the default of %s: %w", s.At.Field, err)
+		}
+		// As package httpapi does with a number that is sent.
+		if n, ok := value.(json.Number); ok && g.base(s).Type == openapi.TypeNumber {
+			f, err := n.Float64()
+			if err != nil {
+				return fmt.Errorf("apigen: the default of %s: %w", s.At.Field, err)
+			}
+			value = json.Number(strconv.FormatFloat(f, 'g', -1, 64))
 		}
 		if compiled[fmt.Sprintf("default.%d", i)].Validate(value) != nil {
 			g.problem(s.At, "the default does not fit its own schema", "correct the default, or the schema")

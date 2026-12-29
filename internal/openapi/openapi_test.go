@@ -382,6 +382,7 @@ func TestProblems(t *testing.T) {
 		"const outside type":   {schema("3.1.0", "{anyOf: [{type: string}, {type: integer, const: null}]}"), RuleUnsupported, 10, "a choice between schemas"},
 		"enum outside type":    {schema("3.1.0", "{anyOf: [{type: string}, {type: integer, enum: [null]}]}"), RuleUnsupported, 10, "a choice between schemas"},
 		"null outside enum":    {schema("3.1.0", "{anyOf: [{type: string}, {type: 'null', enum: [a]}]}"), RuleUnsupported, 10, "a choice between schemas"},
+		"allOf without a type": {schema("3.1.0", "{allOf: [{}, {properties: {a: {type: string}}}]}"), RuleUnsupported, 10, "no part of the allOf has a type"},
 		"type without null":    {schema("3.1.0", "{type: string, oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "leaves null out"},
 		"types of a choice":    {schema("3.1.0", "{type: [string, 'null'], oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "another type"},
 		"allOf without null":   {schema("3.1.0", "{type: string, allOf: [{type: [string, 'null']}]}"), RuleUnsupported, 10, "leaves null out"},
