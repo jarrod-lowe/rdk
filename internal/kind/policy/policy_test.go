@@ -88,7 +88,7 @@ func TestADefaultWithNoValueIsRefused(t *testing.T) {
 
 // bucket has fields that name an entry of a policy, and no sizes.
 var bucket = schema.Kind{Name: "bucket", Fields: []schema.Field{
-	{Name: "retention", Type: schema.IdentifierType, Description: "d", Example: "keep", Entry: []schema.Field{
+	{Name: "retention_policy", Type: schema.IdentifierType, Description: "d", Example: "keep", Entry: []schema.Field{
 		{Name: "files", Type: schema.IntType, Words: []string{"never"}, RdkDefault: "never", Description: "d", Example: "90"},
 		{Name: "versions", Type: schema.IntType, RdkDefault: 30, Description: "d", Example: "30"},
 	}},

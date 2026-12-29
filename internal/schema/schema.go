@@ -169,8 +169,8 @@ type Field struct {
 	// present; kinds that default in their own code simply leave it nil.
 	Default any
 
-	// Sized marks a setting that a size gives: `size: large` in a definition, with a
-	// policy to say what large means (DD-29). The kind must also have a field `size`, and
+	// Sized marks a setting that a size gives: `size_policy: large` in a definition, with a
+	// policy to say what large means (DD-29). The kind must also have a field `size_policy`, and
 	// its ModuleCall an input with the setting's name. A test over the registry checks.
 	Sized bool
 
@@ -184,9 +184,9 @@ type Field struct {
 	// Parse does not apply it, so that it can be told from what a definition says.
 	OwnDefault any
 
-	// Entry marks an IdentifierType field whose value is the name of an entry in a policy
+	// Entry marks an IdentifierType field, named with PolicySuffix, whose value is the name of an entry in a policy
 	// (DD-36), and describes the settings that the entry gives. The policy has a block of
-	// such entries with the field's name, and its `defaults` can name one of them. Each
+	// such entries, named as EntryBlock says, and its `defaults` can name one of them. Each
 	// setting has an RdkDefault, for where no entry says anything.
 	Entry []Field
 
@@ -271,6 +271,18 @@ func (s Settings) Get(path ...string) (any, bool) {
 	v, ok := s.Values[SettingName(path...)]
 	return v, ok
 }
+
+// PolicySuffix ends the name of each field whose value is a name that a policy defines, so
+// that a definition shows which of its fields those are. The policy, and all that
+// is said of the values, have the name without it.
+const PolicySuffix = "_policy"
+
+// PolicyField is the field with which a definition asks for what a policy has under block.
+func PolicyField(block string) string { return block + PolicySuffix }
+
+// EntryBlock is the name that a policy has for what f asks for: retention for the field
+// retention_policy.
+func (f Field) EntryBlock() string { return strings.TrimSuffix(f.Name, PolicySuffix) }
 
 // SettingName is the name of a setting that is inside others, such as
 // folders.mail.remove_after_days.

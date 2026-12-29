@@ -47,14 +47,16 @@ defaults:
 kind: s3-bucket
 name: originals
 description: Original mail and its parts
-retention: keep
+retention_policy: keep
 folders:
-  purges: { retention: ninety-days }
+  purges: { retention_policy: ninety-days }
 ```
 
 Each kind of resource has a kind of policy of its own, and says which it accepts. What was `kind: policy` had only settings for
 functions, so it is `policy/lambda`, without the level for `lambda`. No project outside rdk's tests used it, so there is no
 code to migrate one.
+
+A field that names what a policy has ends in `_policy`, in a definition of any kind. So a function's `size` is now `size_policy`.
 
 - **Values go by type of environment,** as sizes do: `dev`, `stage`, `prod` or `default`. An entry with no value for a type in use
   is refused.
