@@ -151,10 +151,10 @@ assume() {
     sleep 15
   done
   rm -f -- "$work/token"
-  AWS_ACCESS_KEY_ID=$(jq -er '.Credentials.AccessKeyId' <<<"$credentials") &&
-    AWS_SECRET_ACCESS_KEY=$(jq -er '.Credentials.SecretAccessKey' <<<"$credentials") &&
-    AWS_SESSION_TOKEN=$(jq -er '.Credentials.SessionToken' <<<"$credentials") ||
-    stop "AWS gave no credentials for the role of the tests $1"
+  local nothing="AWS gave no credentials for the role of the tests $1"
+  AWS_ACCESS_KEY_ID=$(jq -er '.Credentials.AccessKeyId' <<<"$credentials") || stop "$nothing"
+  AWS_SECRET_ACCESS_KEY=$(jq -er '.Credentials.SecretAccessKey' <<<"$credentials") || stop "$nothing"
+  AWS_SESSION_TOKEN=$(jq -er '.Credentials.SessionToken' <<<"$credentials") || stop "$nothing"
   printf '::add-mask::%s\n' "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN"
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
   export AWS_REGION=$region
