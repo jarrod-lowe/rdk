@@ -2231,8 +2231,9 @@ call goes to the function that the document names, and none can be open to every
   condition and not a denial, so that a definition can still ask to open stages.
 - **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
   their settings. `RolesVersion` is 8.
-- **The deploy role can make or change a route only with `AWS_IAM`** (the user's, after the live test: nobody is to be insecure by
-  accident). It is a condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
+- **The deploy role can make or change a route only with `AWS_IAM`.** The user's rule is that nobody is insecure by mistake through rdk's
+  own kinds, and that Terraform of a project's own is its author's to get right. So this is more than the rule asks for. It is a
+  condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
   of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
   an open route in `permissions`, which an administrator approves. `rdk explain` and the README say how.
 - **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
