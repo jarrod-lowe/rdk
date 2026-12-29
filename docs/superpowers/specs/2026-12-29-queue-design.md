@@ -1,6 +1,6 @@
 # The queue kind
 
-**Status:** approved on 29 December 2026 (DD-44), and built, but not tried in AWS yet. It builds on policies
+**Status:** approved on 29 December 2026 (DD-44), and built. The live test below passed the same day. It builds on policies
 (`2026-12-27-policies-design.md`), connections (`2026-12-21-connections-offers-design.md`), limits
 (`2026-12-29-limited-credentials-design.md`) and what the HTTP API made for kinds that call functions
 (`2026-12-29-http-api-design.md`).
@@ -125,7 +125,7 @@ SQS has no deletion protection of its own, so the deploy role provides it. The r
 1. Set `deletion_protection: false`, and deploy. This adds the tag.
 2. Remove the definition, and deploy again. Any messages go with it.
 
-If someone removes or renames the definition without step 1, the deploy fails and both queues stay, with their messages. **The function may already be disconnected by then.** Messages wait until the definition is put back and deployed. The plan in the pull request warns first.
+If someone removes or renames the definition without step 1, the deploy fails and both queues stay, with their messages. **The function is already disconnected by then.** Messages wait until the definition is put back and deployed. The plan in the pull request warns first.
 
 **Taking `function` away from a queue** deletes its set-aside queue, so it needs step 1 first too.
 
@@ -171,16 +171,31 @@ In Sydney, SQS costs US$0.40 for a million requests, after a free million each m
 
 ## The live test
 
-It needs the owner's approval, with a price. It deploys two environments directly, not through GitHub Actions:
+Two environments in one account on 29 December 2026, with made-up messages, short waits and a timeout of 5 seconds. Terraform ran as the
+real deploy roles, from a computer and not through GitHub Actions. It cost about US$0.33, almost all of it AWS Config's records.
 
-1. One bad message among good ones is set aside after five tries, alone. The test uses short waits.
-2. The waits between tries are those of the policy.
-3. A crash and a timeout repeat only their own message.
-4. A named rule can send, and an unnamed one is refused.
-5. A message for one account is refused another account's rows.
-6. `dev`'s function is refused `prod`'s queue.
-7. Removing the definition fails the deploy and keeps the messages. The two steps delete the queue.
-8. In AWS, both queues keep messages for 14 days, the concurrency limit is set, and the next plan shows no change.
+1. **One bad message among good ones was set aside alone** after five tries, with one message in a call and with up to five. The good ones were
+   done at the first try.
+2. **The waits were the policy's**, and differed between `dev` and `prod`: at most 1.7 seconds late. A message was set aside
+   about a second after its last try.
+3. **A crash and a timeout repeated only their own message**, 30 seconds later, with one message in a call. A panic counted as an error.
+   With more in a call, a crash repeated another message too, which was then done.
+4. **A named rule and a named role could send.** A rule and a role that were not named were refused.
+5. **A message for one account was refused another account's rows.** Without the field, or with a `*` in it, the method did not run. The waits
+   were still set.
+6. **`dev`'s function was refused `prod`'s queue**, also with a policy that allowed everything in SQS: the boundary stopped it. The
+   deploy roles were refused messages, `prod`'s queues and functions, names and tags of others, and deleting without the tag.
+7. **Removing the definition failed the deployment, and both queues kept their messages.** The function was disconnected first. With the definition
+   back, the waiting messages were handled. The two steps deleted both queues.
+8. **Both queues keep messages for 14 days**, are encrypted, and have the tags. The concurrency limit was set, and the next plan had no change.
+9. **Set-aside messages were sent back** as the README says. They had new IDs and all their tries.
+10. **The logs had nothing of what was in a message.**
+
+**It found one fault:** the deploy roles could not look for a trigger that was gone, so no queue with a function could be deleted (`ReadGoneMappings`,
+above). With that, the environment that was stuck went on by itself, and a trigger deleted by hand was made again.
+
+Not tested: a real 14 days, the default waits of up to an hour, `max_concurrent` under load, a rule on a bus that is not the default one, and a
+sender in EventBridge that found the queue by its published address.
 
 ## Left for later
 
@@ -191,7 +206,7 @@ It needs the owner's approval, with a price. It deploys two environments directl
 
 ## Sources
 
-From AWS's documentation, read on 29 December 2026, and not yet tried:
+From AWS's documentation, read on 29 December 2026:
 
 - [Limits on how many run at once](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html)
 - [Failures reported one by one](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html)

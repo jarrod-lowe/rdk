@@ -333,9 +333,8 @@ the trust is not known yet. It finds mistakes, and does not stop anyone: a branc
 `kind: queue` (DD-44) does most of what this section had learned: the visibility timeout, failures one by one, and a second queue for
 what keeps failing. Not done:
 
-- **The live test.** The design lists what it has to show. Nothing of the kind has run in AWS yet.
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
-  deletion, and the function may be disconnected first.
+  deletion, but the function is disconnected first (measured).
 - **Delay (R24), pausing (R25), alarms (R15), and events from the table (R20).**
 - **A function that serves a queue and something else**, such as a schedule (R23).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.

@@ -2537,12 +2537,12 @@ as two queues of one function have different messages. A check that stops the pl
 
 **Residual risk / still open.**
 
-- **Nothing has run in AWS yet.** A live test has to show that the tags count while a queue and its trigger are made, that a rule can send,
-  and what the design lists.
+- **The live test passed on 2026-12-29**, and the design has what it showed. Not tested: the real 14 days, the default waits, and the limit on
+  how many run at once under load.
 - **AWS cannot limit what a queue's policy says.** Merged Terraform could open a queue to someone else, and the review guards against it.
 - **A module of the user's that may delete any queue of the project** can do so without the tag. The bootstrap's README says so.
 - **A role with broad rights to SQS can send** without being named, such as an administrator's.
-- **If a protected queue's definition is removed**, the deployment fails, and may already have disconnected the function.
+- **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
 
 ---
 
@@ -2583,7 +2583,7 @@ as two queues of one function have different messages. A check that stops the pl
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
-| — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: not tried in AWS, and SQS deletes everything after 14 days |
+| — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
