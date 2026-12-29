@@ -1,7 +1,7 @@
 # The HTTP API kind
 
-**Status:** approved on 29 December 2026 (DD-39). Both of its parts are built, and have not run in AWS: the live test
-below comes next. It builds on policies (`2026-12-27-policies-design.md`) and on connections
+**Status:** approved on 29 December 2026 (DD-39). Both of its parts are built, and ran in AWS in the live test
+below. It builds on policies (`2026-12-27-policies-design.md`) and on connections
 (`2026-12-21-connections-offers-design.md`).
 
 A kind that reads an OpenAPI document and sends each call in it to a function. No call can be open to everybody.
@@ -32,7 +32,7 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 | --- | --- |
 | A call with no `security`, with `[]`, or with `{}` as a choice | Anyone could make it |
 | A security scheme that rdk does not know | rdk would have to guess |
-| A variable that is not a whole segment, such as `/labels/{id}:restore` | What AWS makes of it is not documented |
+| A variable that is not a whole segment, such as `/labels/{id}:restore` | AWS refuses it too |
 | A `*` as text in a path | It is a wildcard in an IAM policy |
 | A `$ref` out of the document, or to nothing | One file says it all |
 | A schema that cannot be checked | It would look like a rule that is kept |
@@ -155,23 +155,25 @@ AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-a
 
 ## The live test
 
-In an account for tests, with a project name of its own and two environments:
+On 29 December 2026, in an account for tests, with a project of its own, `dev` and `prod`, and the roles from the project's own template.
 
-- **The deployment**: an API is made, changed and destroyed by the pipeline's roles. Which log permissions are asked for. Whether AWS judges
-  a stage without tags by its API's. A call moves to another function, and a function is taken out, each in one apply.
-- **The roles** are refused another project's API, a stage on it, and a stage with tags.
-- **An unsigned call** is refused. A function that may make one call gets it, and is refused another, a path below it, and the other
-  environment's API.
-- **The path that IAM compares**: `%2F` in a variable, another escaped character, such as `c%6Funt` for `count`, a slash at the end, and two
-  slashes. **If it is the path as sent, and AWS decodes it for the route, an escape could get round a denial**, and the denials need
-  another form.
-- **`/threads:modify`** as a path, and `/labels/{id}:restore`, which rdk refuses until AWS is seen to take it.
-- **A burst** over the limit gets 429, and whether the limit counts the API or each call.
-- **The log** has what the table says, and no path or query. What `caller` has for a person who signs in.
-- **A request that does not fit the document** gets a 400 in the project's own format, and the method does not run. A list in a query with
-  an escaped comma, `tags=a%2Cb&tags=c`, arrives as two values, `a,b` and `c`, which needs `rawQueryString` to be as it was sent.
-- **How long a cold function takes to start**, with the checks and without, and how long a later request takes.
-- **The check**: a document that is wrong, and one that breaks a rule of vacuum's, each stop the pipeline.
+| What was asked | What AWS showed |
+| --- | --- |
+| Do the pipeline's roles make, change and destroy an API? | Yes, and each plan after it is empty. A call moved to another function, and a function was taken out, each in one apply |
+| What does a user of the API see while a call moves? | For a second or two, a 404 or a 500, as the route and the functions do not change at one moment |
+| Which permissions does the log need? | Five, see [above](#for-the-log) |
+| Does AWS judge a stage without tags by its API's? | Yes. The roles were refused each change of `prod`'s API, of another project's, of one without tags, and of `prod`'s stage |
+| Is an unsigned call refused? | Yes, with a 403. A path that is no call is a 404 |
+| Is a function held to its calls? | Yes: refused another call that its path matches, a path below, another method, and the other environment's API |
+| Can another way to write a path get round a denial? | No, of 30 tried. AWS decodes the path and joins double slashes before it picks the route, `%2F` included, and IAM refused each that reached a call that was denied |
+| Does AWS take `/threads:modify`? | Yes. It refuses `/labels/{id}:restore`, as rdk does |
+| What does the throttle count? | The whole API. At 5 a second, about 60 of 200 requests in 10 seconds got through, to one call or over four. The rest got a 429 |
+| Is a wrong request refused as the document says? | Yes, with a 400 in the project's own format, and the method does not run. The value is in no log |
+| Does an escaped comma stay in its value? | Yes, `tags=a%2Cb&tags=c` is two values, also when AWS's signer for Go sends it |
+| How long does a function take to start? | Without the checks 0.41 seconds, with them 0.38, and 0.44 with sixty schemas in one body (medians of ten). A later request takes 9 to 18 ms |
+| Do `limits` hold for a function behind an API? | Yes, on a bucket's folder and on a table's rows |
+
+The log has what the table says, and no path or query. `caller` has the name of the session of who signs in.
 
 ## Left for later
 

@@ -395,8 +395,8 @@ Resources:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
-              # tags (measured). Its stage has no tags, and should be the same: a live test
-              # has to show it. But AWS judges a stage that is made with tags by its own
+              # tags (measured), and its stage too, as that has no tags (measured).
+              # But AWS judges a stage that is made with tags by its own
               # (measured), so this role could put one on another project's API. "Null" refuses a
               # request with rdk's tags. A definition can still ask for such stages, with a
               # reason that an administrator approves (internal/perm/stages.go), which is
@@ -774,4 +774,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "2e9043eb626dfafed85ea94c3e9ee8ffc5c7712b2ff47b7025136be40c0114ba"
+    Value: "14f2a0b046820ed268acd3675875315194e041bbc129aa0600e92502bd7372fe"
