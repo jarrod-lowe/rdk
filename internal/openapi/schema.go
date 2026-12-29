@@ -300,14 +300,18 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 		if b := r.base(inner); t != nil && b != nil && !(t.is(stringNode) && (t.text == string(b.Type) || t.text == "object" && b.Type == TypeMap)) {
 			return refuse(t, "the part of the allOf is of another type than this", "remove type here")
 		}
+		if t != nil && !nullable && r.nullable(inner) {
+			return refuse(t, "the part of the allOf can be null, and this type leaves null out", "remove type here if null is allowed, or else use a part that cannot be null")
+		}
 		return wrap(inner, s, nullable)
 	}
 
 	// A branch of only null says that the rest can be null.
 	var branches []*node
+	nullBranch := false
 	for _, b := range list.items {
 		if isNull(b) {
-			nullable = true
+			nullable, nullBranch = true, true
 			continue
 		}
 		branches = append(branches, b)
@@ -320,8 +324,10 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 				return refuse(b, "the values are of more than one type", "make them all texts, or all integers")
 			}
 		}
-		if t := n.textOf("type"); t != "" && t != string(s.Type) {
-			return refuse(n.get("type"), "the values are of another type than this", "correct the type")
+		if t := n.get("type"); t != nil && (!t.is(stringNode) || t.text != string(s.Type)) {
+			return refuse(t, "the values are of another type than this", "remove type here, as the values say it")
+		} else if t != nil && nullBranch {
+			return refuse(t, "one choice is null, and this type leaves null out", "remove type here if null is allowed, or else the choice")
 		}
 		return r.checkEnum(list, s)
 	}

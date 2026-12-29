@@ -377,6 +377,9 @@ func TestProblems(t *testing.T) {
 		"a list in the path":  {path("/{id}", parameter("id", "path", "{type: array, items: {type: string}}", "required: true")), RuleUnsupported, 7, "a list in the path"},
 		"a parameter twice":   {path("/a", parameter("a", "query", "{type: string}"), parameter("a", "query", "{type: string}")), RuleOperation, 7, "there twice"},
 
+		"type without null":    {schema("3.1.0", "{type: string, oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "leaves null out"},
+		"types of a choice":    {schema("3.1.0", "{type: [string, 'null'], oneOf: [{const: a}, {type: 'null'}]}"), RuleUnsupported, 10, "another type"},
+		"allOf without null":   {schema("3.1.0", "{type: string, allOf: [{type: [string, 'null']}]}"), RuleUnsupported, 10, "leaves null out"},
 		"oneOf":                {schema("3.1.0", "{oneOf: [{type: string}, {type: integer}]}"), RuleUnsupported, 10, "choice between schemas"},
 		"not":                  {schema("3.1.0", "{type: string, not: {const: a}}"), RuleUnsupported, 10, `"not"`},
 		"a wrong keyword":      {schema("3.1.0", "{type: string, maxLenght: 5}"), RuleUnsupported, 10, `"maxLenght"`},
@@ -478,6 +481,7 @@ func TestSchemas(t *testing.T) {
 		"of a number":         {"3.1.0", "{type: number, exclusiveMinimum: 0.5}", Schema{Type: TypeNumber, Keywords: limits{"exclusiveMinimum": json.Number("0.5")}}},
 		"an enum":             {"3.0.3", "{type: string, nullable: true, enum: [a, null]}", Schema{Type: TypeString, Nullable: true, Enum: []EnumValue{{"a", ""}}}},
 		"a const":             {"3.1.0", "{const: 1.0}", Schema{Type: TypeInteger, Enum: []EnumValue{{"1", ""}}}},
+		"typed consts":        {"3.1.0", "{type: string, oneOf: [{const: a}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", ""}}}},
 		"consts":              {"3.1.0", "{oneOf: [{const: a, title: The A}, {const: b}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", "The A"}, {"b", ""}}}},
 		"allOf":               {"3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}], required: [o]}", Schema{Type: TypeObject, Properties: []Property{{"o", true, &Schema{Type: TypeString}}}}},
 		"a default":           {"3.1.0", "{type: integer, default: 5}", Schema{Type: TypeInteger, Default: "5"}},
