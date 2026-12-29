@@ -662,8 +662,11 @@ model's ID.
   only where the call is made. Bedrock's documentation of each model has its IDs and Regions.
 - **rdk does not ask AWS about the model.** If it does not exist, or is not in that Region, the
   deployment fails.
+- **Some providers want something from the account first**, such as Anthropic's form about what you use its models
+  for. rdk does not check. Without it the deployment works, and calls fail with a 404 that says so.
 - **AWS counts the cost by the project's tags**, as for all else that rdk makes.
-- **Another `model` or `region` makes a new profile**, and then removes the old one.
+- **Another `model` or `region` makes a new profile**, and then removes the old one. AWS can refuse calls
+  for some seconds, and now and then for some minutes, so let the function try again.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 

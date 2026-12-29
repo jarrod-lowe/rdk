@@ -2262,9 +2262,17 @@ the only thing of a model's that can have tags, so AWS counts what each model co
 - **The profile has no description**, as to change one replaces the profile. The definition's is its `Purpose` tag, in the letters
   that Bedrock takes, which are fewer than S3's.
 - **Another model or Region makes a new profile before the old one goes.** Both have one name for a while, which AWS allows.
+  Calls can still be refused for a time, as the function's policy changes with the profile, and IAM takes a while to use a new
+  one. In the live test that was 6 to 7 seconds after a change. After three changes in 4 minutes, some calls were refused for
+  about 9 minutes. A policy that has both profiles for a while would need two deployments, so the function has to try again.
 - **Tried in AWS on 29 December 2026**, for a model and for an `au.` profile. The condition's key has the ARN of our own profile in
   both cases, which AWS does not document. The models that the profile reports are all that the policy needs: nothing for AWS's
-  own profile. A call without the profile, another model, another Region and another environment's profile were all refused.
+  own profile. A call without the profile, another model, another Region and another environment's profile were all refused. What
+  rdk generates was then tried in the same way, with the deploy roles, `limits` and streaming, and with a model in Sydney. A
+  Claude model answered through an `au.` profile in the first trial. In the second, AWS wanted Anthropic's form first (a 404),
+  which comes after the check of permissions.
+- **The apply role cannot give a profile away, or take one over.** AWS shows IAM the tags of the request, for making, tagging and
+  untagging, so each try was refused.
 - **The apply role makes profiles with the project's tags, and changes only those with them** (`ChangeOwn`). AWS makes up a
   profile's ARN, so no name holds it, as for a function: the tags alone do. To make one, AWS also asks for leave on the model,
   which has no tags to ask for (`ProfileModels`). That makes nothing by itself.
@@ -2284,9 +2292,7 @@ project would write this policy again.
 - **A call through a `global.` profile, and an `apac.` one, has not been tried.** For a global one AWS reports two models, one with
   no Region in its ARN and one in the Region of the call.
 - **Both deploy roles can read the settings of a profile that has neither tag**, such as one that somebody made by hand: its name,
-  its model and its tags.
-- **Retagging was not tried in AWS.** That the apply role cannot take over a profile, or give its own away, is tested against rdk's
-  model of IAM. That Bedrock shows IAM the tags of a request was measured only for making a profile.
+  its model and its tags. So they can for one that has only one of the tags, with this environment's value.
 - AWS can add Regions to a global profile. A profile that was made before keeps its policy until a deployment reads the list again.
 
 ---
