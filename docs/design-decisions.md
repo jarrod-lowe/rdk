@@ -2119,6 +2119,9 @@ gives one person another's data. With this, AWS refuses it.
   use. rdk's code reads those rows for each call, before the user's code runs, and by a partition key that has one of the values
   above in it. The handler names an id, and gets credentials only if it is in those rows. They are never kept for another call, so
   an id that is taken away is refused from the next call on. An expired row does not count, although DynamoDB can keep it for days.
+- **No limit of that function may write those rows**, or the code could add an id to the caller's own. `rdk apply` compares the
+  partition keys as patterns, with each `${...}` as `*`, so it can refuse too much and never too little. The connection may
+  still write them, as the code does not get the role's credentials.
 - **The code for that is a file of its own, which other projects do not get**, as it needs the client of DynamoDB. It is in the
   package that hides the role's credentials, as nothing may hand them out. The role needs nothing new: its connection has to
   allow the query, and `rdk apply` checks that.
@@ -2152,7 +2155,6 @@ beside the usual ones, which the next change to the code would forget.
   for another model, the limits of a function that uses an `ai-model` let that through.
 - A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
 - **With `from: rows`, a mistake can still open the wrong one of the caller's own accounts.** The code chooses among them.
-- A limit that can write the rows with the ids lets a caller add ids to them. rdk does not look for that.
 - `from: rows` has not run in AWS.
 
 ---

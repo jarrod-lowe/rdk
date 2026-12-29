@@ -68,6 +68,8 @@ upload must say that the file is new, as for a connection.
 - A policy that could be over 2,048 characters, which is AWS's limit.
 
 - A value with `from: rows` whose `in` is no table that the function connects to, or whose rows its connections do not let it read.
+- In a function with such a value, a limit that could write the rows with the ids, whichever limit it is. Each `${...}` counts as
+  any text.
 
 ## Ids from the caller's own rows
 
@@ -154,8 +156,7 @@ A limit's policy never has `sts:AssumeRole`. A role that is assumed does not kee
 
 - **Code that means to get round it.** The role's credentials are in the same process. This is for mistakes.
 - **A person's other accounts.** With `from: rows`, a mistake can open the wrong one of the caller's own.
-- **A caller who can write the rows with the ids.** They can add one. So let no limit write those rows, and keep that for a function that
-  checks what it adds.
+- **Another function that writes the rows with the ids.** It has to check what it adds.
 - **Whoever may invoke the function directly.** They can send an event with any token in it.
 - **Reading the ids in CloudTrail,** which records each call to STS with its policy.
 

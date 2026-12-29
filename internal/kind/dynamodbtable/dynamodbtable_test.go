@@ -165,7 +165,7 @@ func TestRowTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	connection[0].Actions = []string{"dynamodb:Query"}
-	if want := (offer.RowTable{PartitionKey: "P", SortKey: "S", Expiry: "e", Name: "name", Needs: connection}); !reflect.DeepEqual(got, want) {
+	if want := (offer.RowTable{PartitionKey: "P", SortKey: "S", Expiry: "e", Name: "name", Needs: connection, Writes: writes}); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v, want %+v", got, want)
 	}
 	if !slices.Contains(New().Outputs(nil), got.Name) {

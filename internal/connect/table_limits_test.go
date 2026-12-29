@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -115,7 +116,7 @@ func ids(in, partition string) []offer.LimitValue {
 
 func TestWhereACallersIDsAre(t *testing.T) {
 	const login = "LOGIN#${token.sub}"
-	account := entries{rowsOf("A#${account}#*")}
+	account := entries{{"profile": "read-only", "rows": []any{"A#${account}#*"}}}
 	for name, c := range map[string]struct {
 		in, partition     string
 		connected         entries
@@ -149,7 +150,7 @@ func TestWhereACallersIDsAre(t *testing.T) {
 				t.Fatalf("%+v", ds)
 			}
 			r := l.Values[0].Rows
-			r.Table.Needs = nil
+			r.Table.Needs, r.Table.Writes = nil, nil
 			if want := (offer.RowTable{PartitionKey: "Part", SortKey: "Sort", Expiry: "gone", Name: "name"}); r.Variable != "MAIN_TABLE_NAME" || !reflect.DeepEqual(r.Table, want) {
 				t.Errorf("%+v", r)
 			}
@@ -161,4 +162,87 @@ func TestWhereACallersIDsAre(t *testing.T) {
 	// A connection with an error of its own is reported once.
 	_, ds := ofTable(t, ids("main", login), entries{{"profile": "x"}}, account)
 	only(t, ds, diag.CodeFieldNotInChoices)
+}
+
+// No limit of the function, whichever has the value, may write the rows that say what a caller has.
+func TestNoLimitWritesTheRowsWithTheIDs(t *testing.T) {
+	entry := func(profile string, rows ...any) map[string]any {
+		out := map[string]any{"profile": profile}
+		if len(rows) > 0 {
+			out["rows"] = rows
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		entry   map[string]any
+		target  string
+		refused bool
+	}{
+		"other rows":           {entry("read-write", "A#${account}#*"), "main", false},
+		"the same rows":        {entry("read-write", "LOGIN#${token}"), "main", true},
+		"rows of the issuer":   {entry("read-write", "LOGIN#${iss}#*"), "main", true},
+		"one login":            {entry("read-write", "LOGIN#i#ann"), "main", true},
+		"a short start":        {entry("read-write", "L*"), "main", true},
+		"a start of its own":   {entry("read-write", "LOGOUT#*"), "main", false},
+		"too short a key":      {entry("read-write", "LOGIN#"), "main", false},
+		"one of two rows":      {entry("read-write", "A#1", "LOGIN#*"), "main", true},
+		"the whole table":      {entry("read-write"), "main", true},
+		"the default":          {map[string]any{}, "main", true},
+		"to read the rows":     {entry("read-only", "LOGIN#*"), "main", false},
+		"to read all":          {entry("read-only"), "main", false},
+		"all of another table": {entry("read-write"), "other", false},
+	} {
+		for _, second := range []bool{false, true} { // in the limit with the value, or in another
+			t.Run(fmt.Sprint(name, second), func(t *testing.T) {
+				fn := def("lambda", "fn", "fn.yaml", conn("main", nil), conn("other", nil))
+				fn.Attrs["input"], fn.Attrs["output"] = schema.TypeRef{AWS: "APIGatewayV2HTTPRequest"}, schema.TypeRef{AWS: "APIGatewayV2HTTPResponse"}
+				// Each value is used, whatever the entry is, by one that only reads.
+				uses := entry("read-only", "U#${account}#${token}#${iss}")
+				values := append(ids("main", "LOGIN#${token.iss}#${token.sub}"), user("token", "iss")...)
+				values[0].Rows.Values = append(values[0].Rows.Values, offer.LimitValue{Name: "token.iss", Source: offer.FromToken, Detail: "iss"})
+				first := parse.Limit{Name: "one", Description: "d", Values: values, Allow: entriesOf("main", entries{uses})}
+				other := parse.Limit{Name: "two", Description: "d", Values: user("account", "token", "iss"), Allow: entriesOf("main", entries{uses})}
+				at := &first
+				if second {
+					at = &other
+				}
+				more := conn(c.target, c.entry)
+				if c.target == "main" {
+					more.Entry = 1
+				}
+				at.Allow = append(at.Allow, more)
+				fn.Limits = []parse.Limit{first, other}
+				_, ds := Resolve([]parse.Definition{fn, def("dynamodb-table", "main", "t.yaml"), def("dynamodb-table", "other", "o.yaml")}, Names{})
+				ds = slicesWithout(ds, diag.CodeLimitPolicyUnchecked)
+				if !c.refused {
+					if len(ds) > 0 {
+						t.Errorf("%+v", ds)
+					}
+					return
+				}
+				d := only(t, ds, diag.CodeLimitRowsWritable)
+				if d.Field != "limits."+at.Name+".allow.main[1]" || !strings.Contains(d.Summary, `"limits.one.values.account"`) || !strings.Contains(d.Hint, "read-only") {
+					t.Errorf("%+v", d)
+				}
+			})
+		}
+	}
+	// Without a value from rows, a limit may write them all.
+	if _, ds := ofTable(t, user("user"), entries{{}}, entries{{}, rowsOf("LOGIN#${user}")}); len(ds) > 0 {
+		t.Errorf("%+v", ds)
+	}
+}
+
+func TestOverlap(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"", "", true}, {"a", "a", true}, {"a", "b", false}, {"a", "ab", false}, {"*", "", true}, {"a*", "*b", true}, {"a*c", "ab", false},
+		{"a*x", "ab*", true}, {"a?", "ab", true}, {"a?", "a", false}, {"${u}#a", "b#${v}", true}, {"${u}#a", "b#c", false}, {"*a*", "b", false},
+	} {
+		if overlap(c.a, c.b) != c.want || overlap(c.b, c.a) != c.want {
+			t.Errorf("overlap(%q, %q) is not %v both ways", c.a, c.b, c.want)
+		}
+	}
 }

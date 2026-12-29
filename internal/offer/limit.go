@@ -52,6 +52,8 @@ type RowTable struct {
 	Name string
 	// Needs is what the query has to be allowed.
 	Needs []IdentityPolicy
+	// Writes is the actions that can add or change a row, and so an id.
+	Writes []string
 }
 
 // HasRows says whether any of the values is one of the caller's ids in a table.

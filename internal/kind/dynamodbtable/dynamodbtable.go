@@ -256,7 +256,7 @@ func heldTo(rows ...string) []perm.Operator {
 
 // RowTable says how a function with limits finds the ids of a caller (kind.RowKeeper).
 func (Kind) RowTable(attrs map[string]any, partition string) offer.RowTable {
-	t := offer.RowTable{Name: "name", Needs: []offer.IdentityPolicy{{
+	t := offer.RowTable{Name: "name", Writes: slices.Clone(writeActions), Needs: []offer.IdentityPolicy{{
 		Effect: "Allow", Actions: []string{"dynamodb:Query"}, Resources: []offer.Value{offer.RefTo("arn", "")}, Condition: heldTo(partition),
 	}}}
 	t.PartitionKey, _ = attrs[partitionKeyField].(string)

@@ -584,8 +584,8 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
   one is missing or unsafe, the caller gets a 403, as for any other value.
 - **`sort` is how the sort key starts, and then the value.** Put a character such as `#` before the value. rdk skips a row whose
   id could not be used safely, such as `ACCT#1#NOTE`.
-- **The function needs a connection that can read those rows**, here `LOGIN#*`. Do not let a limit write them: the caller could then
-  add an account to their own list.
+- **The function needs a connection that can read those rows**, here `LOGIN#*`. `rdk apply` refuses a limit of the
+  function that could write them, as a mistake could then add an account to the caller's list.
 - **An expired row does not count**, even while DynamoDB still has it.
 - **It costs a read for each call**, and a little time. A caller can have 1,000 ids. With more, the call fails.
 - A limit can have one value from rows, and others beside it. Limits that use the same rows read them once.

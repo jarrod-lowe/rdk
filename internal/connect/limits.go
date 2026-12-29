@@ -37,15 +37,17 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 	unnamed := false
 	through, more := throughLimits(c, links)
 	ds = append(ds, more...)
+	var allowed []allowedEntry
 	for _, given := range c.Limits {
 		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn, through: through,
 			field: "limits." + given.Name}
 		limit := r.resolve(given)
-		limits, ds = append(limits, limit), append(ds, r.ds...)
+		limits, ds, allowed = append(limits, limit), append(ds, r.ds...), append(allowed, r.allowed...)
 		for _, e := range limit.Allow {
 			unnamed = unnamed || pn.unnamed(e.Target)
 		}
 	}
+	ds = append(ds, writableRows(c, limits, allowed)...)
 	for _, fe := range limiter.CheckLimits(c.Attrs, limits) {
 		if unnamed && fe.Code == diag.CodeLimitPolicyUnchecked {
 			continue // the error for the name is enough
@@ -69,6 +71,97 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 		needed = append(needed, r)
 	}
 	return limits, needed, ds
+}
+
+// allowedEntry is what one entry of a limit's allow lets through.
+type allowedEntry struct {
+	field, target string
+	policies      []offer.IdentityPolicy
+}
+
+// writableRows refuses each entry of any limit that could write the rows in which a value from
+// rows finds a caller's ids. The code could else add an id to the caller's own.
+func writableRows(c parse.Definition, limits []offer.Limit, allowed []allowedEntry) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	for _, e := range allowed {
+		field := writableFrom(limits, e)
+		if field == "" {
+			continue
+		}
+		ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitRowsWritable, File: c.File, Field: e.field,
+			Summary: fmt.Sprintf("%q could write the rows that say which ids a caller has for %q, so the function could add one", e.field, field),
+			Hint:    "make that entry read-only, hold it to other rows, or write those rows in another function"})
+	}
+	return ds
+}
+
+// writableFrom is the first value from rows whose rows the entry could write, or "".
+func writableFrom(limits []offer.Limit, e allowedEntry) string {
+	for _, l := range limits {
+		for _, v := range l.Values {
+			if v.Source != offer.FromRows || v.Rows.In != e.target {
+				continue
+			}
+			for _, p := range e.policies {
+				writes := p.Effect == "Allow" && slices.ContainsFunc(p.Actions, func(a string) bool {
+					return slices.ContainsFunc(v.Rows.Table.Writes, func(w string) bool { return covers(strings.ToLower(a), strings.ToLower(w)) })
+				})
+				if writes && slices.ContainsFunc(v.Rows.Table.Needs, func(n offer.IdentityPolicy) bool { return !apart(p.Condition, n.Condition) }) {
+					return "limits." + l.Name + ".values." + v.Name
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// apart says whether no call can meet both conditions: they have the same test of the same key,
+// with no value in common. It can only err by saying no.
+func apart(a, b []perm.Operator) bool {
+	for _, one := range a {
+		if strings.Contains(one.Name, "Not") {
+			continue
+		}
+		for _, other := range b {
+			if one.Name != other.Name {
+				continue
+			}
+			for _, k := range one.Keys {
+				for _, o := range other.Keys {
+					if strings.EqualFold(k.Name, o.Name) && !slices.ContainsFunc(k.Values, func(v string) bool {
+						return slices.ContainsFunc(o.Values, func(w string) bool { return overlap(v, w) })
+					}) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// overlap says whether some text could match both patterns. A caller's value counts as a *.
+func overlap(a, b string) bool {
+	x, y := []rune(parse.Placeholder.ReplaceAllString(a, "*")), []rune(parse.Placeholder.ReplaceAllString(b, "*"))
+	// next[j] says whether the rest of x after i, and of y from j, overlap.
+	next := make([]bool, len(y)+1)
+	for i := len(x); i >= 0; i-- {
+		row := make([]bool, len(y)+1)
+		for j := len(y); j >= 0; j-- {
+			switch {
+			case i == len(x) && j == len(y):
+				row[j] = true
+			case i < len(x) && x[i] == '*':
+				row[j] = next[j] || j < len(y) && row[j+1]
+			case j < len(y) && y[j] == '*':
+				row[j] = row[j+1] || i < len(x) && next[j]
+			case i < len(x) && j < len(y):
+				row[j] = next[j+1] && (x[i] == y[j] || x[i] == '?' || y[j] == '?')
+			}
+		}
+		next = row
+	}
+	return next[0]
 }
 
 // passed is what every limit of a definition lets through whole.
@@ -136,6 +229,7 @@ type limitResolver struct {
 
 	field     string
 	variables map[string]offer.Length
+	allowed   []allowedEntry
 	ds        []diag.Diagnostic
 }
 
@@ -171,6 +265,7 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 			r.fail(diag.CodeConnectionMultiple, field, fmt.Sprintf("%q allows the same as an entry before it", field), "remove one of them")
 			continue
 		}
+		r.allowed = append(r.allowed, allowedEntry{field, cn.Target, policies})
 		out.Allow = append(out.Allow, offer.LimitEntry{Target: cn.Target, Settings: settings})
 		for _, p := range policies {
 			text, err := r.statement(cn.Target, p)
