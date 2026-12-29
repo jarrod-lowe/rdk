@@ -35,8 +35,8 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 	}
 	const (
 		function = "kind: lambda\nname: thumbnailer\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
-		policy   = "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: %s }\n"
-		house    = "kind: policy\nname: house\ndescription: d\ndefaults:\n  lambda:\n    log_retention_days: %s\n"
+		policy   = "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: %s }\n"
+		house    = "kind: policy/lambda\nname: house\ndescription: d\ndefaults:\n  log_retention_days: %s\n"
 	)
 	steps := []struct {
 		name, setting, size, logs string

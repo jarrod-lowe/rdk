@@ -27,7 +27,7 @@
       "type": "object({path=string,boundary=string})"
     },
     "settings": {
-      "description": "What the project's policies and definitions give to this environment, where it differs between environments: definition, setting, then value. Of a function's variables: definition, \"variables\", name, then value.",
+      "description": "What the project's policies and definitions give to this environment, where it differs between environments: definition, setting, then value.",
       "type": "any"
     }
   }

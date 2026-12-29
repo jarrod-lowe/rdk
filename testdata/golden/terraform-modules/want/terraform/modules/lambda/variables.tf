@@ -63,6 +63,11 @@ variable "policy_statements" {
     effect    = string
     actions   = list(string)
     resources = list(string)
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
   }))
   default     = []
   description = "IAM policy statements granted to the function's role by its connections; empty means no extra policy."

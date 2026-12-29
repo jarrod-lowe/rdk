@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ func withVariable(value any) parse.Definition {
 	return function("list-notes", map[string]any{"variables": map[string]any{"PAGE_SIZE": value}})
 }
 
-func TestItems(t *testing.T) {
+func TestVariables(t *testing.T) {
 	type byType = schema.ByType
 	envs := []parse.Definition{env("test", "dev"), env("prod-eu", "prod"), env("prod-us", "prod")}
 	for name, tt := range map[string]struct {
@@ -42,12 +43,12 @@ func TestItems(t *testing.T) {
 			if len(ds) > 0 {
 				t.Fatalf("%+v", ds)
 			}
-			items := table.Items("list-notes")
-			if len(items) != 1 || items[0].Name != "variables.PAGE_SIZE" || items[0].Field != "variables" || items[0].Key != "PAGE_SIZE" {
-				t.Fatalf("%+v", items)
+			variables := table.Variables("list-notes")
+			if len(variables) != 1 || variables[0].Name != "variables.PAGE_SIZE" || !slices.Equal(variables[0].Path, []string{"variables", "PAGE_SIZE"}) {
+				t.Fatalf("%+v", variables)
 			}
 			in := map[string]any{}
-			for e, v := range items[0].In {
+			for e, v := range variables[0].In {
 				in[e] = v.Value
 				if v.Source != (Source{File: "list-notes.yaml"}) {
 					t.Errorf("the source in %s is %+v", e, v.Source)
@@ -56,17 +57,17 @@ func TestItems(t *testing.T) {
 			if diff := cmp.Diff(tt.in, in); diff != "" {
 				t.Error(diff)
 			}
-			if items[0].Same != tt.same {
-				t.Errorf("same everywhere: %#v, want %#v", items[0].Same, tt.same)
+			if variables[0].Same != tt.same {
+				t.Errorf("same everywhere: %#v, want %#v", variables[0].Same, tt.same)
 			}
 			// Only what differs is in the variables files.
-			if got := table.Varies(); got != (tt.same == nil) || got != table.ItemsVary() {
-				t.Errorf("Varies() = %v, ItemsVary() = %v", got, table.ItemsVary())
+			if got := table.Varies(); got != (tt.same == nil) || got != table.VariablesVary() {
+				t.Errorf("Varies() = %v, VariablesVary() = %v", got, table.VariablesVary())
 			}
 			for e, want := range tt.in {
 				values := map[string]map[string]any{}
 				if tt.same == nil {
-					values["list-notes"] = map[string]any{"variables": map[string]any{"PAGE_SIZE": want}}
+					values["list-notes"] = map[string]any{"variables.PAGE_SIZE": want}
 				}
 				if diff := cmp.Diff(values, table.Varying(e)); diff != "" {
 					t.Errorf("in %s: %s", e, diff)
@@ -77,19 +78,19 @@ func TestItems(t *testing.T) {
 }
 
 // What a policy gives and what a definition gives are side by side in one variables file.
-func TestItemsAreBesideWhatPoliciesGive(t *testing.T) {
+func TestVariablesAreBesideWhatPoliciesGive(t *testing.T) {
 	d := function("f", map[string]any{"size": "large", "variables": map[string]any{"A_A": schema.ByType{"dev": 1, "prod": 2}, "B_B": schema.ByType{"dev": 3, "prod": 4}}})
 	table, ds := Resolve([]parse.Definition{d, sizes("sizes.yaml", map[string]values{"large": {"default": 384, "prod": 512}}), env("dev", "dev"), env("prod", "prod")})
 	if len(ds) > 0 {
 		t.Fatalf("%+v", ds)
 	}
-	want := map[string]map[string]any{"f": {"memory_mb": 512, "variables": map[string]any{"A_A": "2", "B_B": "4"}}}
+	want := map[string]map[string]any{"f": {"memory_mb": 512, "variables.A_A": "2", "variables.B_B": "4"}}
 	if diff := cmp.Diff(want, table.Varying("prod")); diff != "" {
 		t.Error(diff)
 	}
 }
 
-func TestItemsThatAreWrong(t *testing.T) {
+func TestVariablesThatAreWrong(t *testing.T) {
 	type byType = schema.ByType
 	const field = "variables.PAGE_SIZE"
 	for name, tt := range map[string]struct {
@@ -120,7 +121,7 @@ func TestItemsThatAreWrong(t *testing.T) {
 	}
 }
 
-// The module of a kind with items by type must take them, as text, in an input with the
+// The module of a kind with variables by type must take them, as text, in an input with the
 // field's name. Only a kind's own field may be one, as nothing else is looked at here.
 func TestKindsWithItemsByType(t *testing.T) {
 	if schema.DefaultType != policy.Default {
@@ -149,7 +150,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			found++
 			m, ok := k.(kind.Module)
 			if !ok {
-				t.Fatalf("%s has items by type in %s and no module", k.Name(), f.Name)
+				t.Fatalf("%s has variables by type in %s and no module", k.Name(), f.Name)
 			}
 			const reference = "${a reference}"
 			inputs, err := m.ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: map[string]any{"KEY": reference}})
@@ -165,6 +166,6 @@ func TestKindsWithItemsByType(t *testing.T) {
 		}
 	}
 	if found == 0 {
-		t.Error("no kind has items by type, so this tested nothing")
+		t.Error("no kind has variables by type, so this tested nothing")
 	}
 }

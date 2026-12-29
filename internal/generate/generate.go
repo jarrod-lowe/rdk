@@ -83,8 +83,8 @@ type Context = emit.Context
 func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, names naming.Table, ctx Context) (*repofs.FileSet, error) {
 	envs := environmentsOf(defs)
 	given, ds := settings.Resolve(defs)
-	if len(ds) > 0 { // apply has refused them
-		return nil, fmt.Errorf("%s: internal error: %s", ds[0].File, ds[0].Summary)
+	if wrong, _ := connect.Split(ds); len(wrong) > 0 { // apply has refused them
+		return nil, fmt.Errorf("%s: internal error: %s", wrong[0].File, wrong[0].Summary)
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)

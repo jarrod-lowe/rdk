@@ -277,7 +277,12 @@ func TestFieldProblemsDetectsIncoherence(t *testing.T) {
 		"bool default that is a string": {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Default: "true"},
 		"choices on bool":               {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Choices: []string{"true"}},
 		"choices on int":                {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Choices: []string{"1"}},
-		"named connections":             {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
+		"words on a string":             {Name: "a", Type: schema.StringType, Description: "d", Example: "e", Words: []string{"never"}},
+		"entry on a string": {Name: "a", Type: schema.StringType, Description: "d", Example: "e",
+			Entry: []schema.Field{{Name: "b", Type: schema.IntType, RdkDefault: 1}}},
+		"entry without rdk's own value": {Name: "a", Type: schema.IdentifierType, Description: "d", Example: "e",
+			Entry: []schema.Field{{Name: "b", Type: schema.IntType}}},
+		"named connections": {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
 	}
 	for name, f := range bad {
 		if got := fieldProblems("fake", []schema.Field{f}); len(got) != 1 {
@@ -347,6 +352,18 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if len(f.IntChoices) > 0 && f.Type != schema.IntType {
 			bad("has IntChoices but type %q does not use them", f.Type)
 		}
+		if len(f.Words) > 0 && f.Type != schema.IntType {
+			bad("has Words but type %q does not use them", f.Type)
+		}
+		if len(f.Entry) > 0 && f.Type != schema.IdentifierType {
+			bad("has an Entry, whose name is an identifier, and not of type %q", f.Type)
+		}
+		for _, e := range f.Entry {
+			if e.RdkDefault == nil {
+				bad("its entry's %s has no RdkDefault, for where no entry says anything", e.Name)
+			}
+		}
+		out = append(out, fieldProblems(owner+": field "+f.Name, f.Entry)...)
 		if f.Pattern != "" {
 			if _, err := regexp.Compile(f.Pattern); err != nil {
 				bad("pattern does not compile: %v", err)
@@ -377,8 +394,8 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		switch {
 		case f.Type == schema.ListType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType)):
 			bad("is a list whose Item is missing or not a string type")
-		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
-			bad("is a map whose Item is missing or not a string, number, scalar or object type")
+		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
+			bad("is a map whose Item is missing or not a string, number, bool, scalar or object type")
 		case f.Type != schema.ListType && f.Type != schema.MapType && f.Item != nil:
 			bad("has an Item but type %q is neither a list nor a map", f.Type)
 		case f.Type == schema.MapType:

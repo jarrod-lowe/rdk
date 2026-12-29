@@ -1,0 +1,1 @@
+- **A policy is now for one kind of resource.** In each file with `kind: policy`, write `kind: policy/lambda`, and remove the line `lambda:` under `sizes` and `defaults`, so that what was below it moves up a level. `rdk apply` says which files. An upgrade with that edit changes nothing that is deployed for functions.

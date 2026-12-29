@@ -57,6 +57,13 @@ type UserModule interface {
 	OutputDescriptions(attrs map[string]any) map[string]string
 }
 
+// Governed is an optional capability of a Module: the kinds of policy that it accepts,
+// such as policy/lambda (DD-36). Only those have a say in its definitions.
+type Governed interface {
+	Module
+	Policies() []string
+}
+
 // Publisher is an optional capability of a Module: outputs that other
 // definitions may refer to (DD-12). Not every output of the module is one: those
 // listed are a contract, and a test checks that the module has them.

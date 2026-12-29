@@ -25,7 +25,7 @@ Two problems surfaced before any code was written:
 | Who defines what a connection means | The **target's kind**. It publishes an **offer**: the settings a consumer may give, with their documentation, and the effects those settings produce. There is no global catalogue of connection types. |
 | Which side declares the connection | Always the **consumer**, the resource that uses the target. One rule, so readers always know where to look. |
 | The YAML shape | `connections:` maps a target's name to a **list** of entries, each entry being settings from the target's offer. |
-| More than one entry per target | Allowed by the shape, rejected for now with a clear error. The list exists so that, for example, read on one prefix and write on another can be added later without a breaking change. |
+| More than one entry per target | Allowed by the shape, rejected at first with a clear error. The list exists so that, for example, read on one prefix and write on another can be added later without a breaking change. (Since done for buckets, with `folder`: DD-36.) |
 | Where effects land | On either end. An entry is metadata that the two kinds turn into actions on their own side. |
 | What a consumer can receive | Declared by the consumer's kind as **capabilities**. The offer produces effects only through capabilities the consumer has. |
 | Values passed to the consumer | A capability named **key-value data**: short string pairs. How a kind delivers them is its own business: a Lambda turns them into environment variables. |
@@ -218,7 +218,7 @@ by name, and golden-tested. It answers "what shapes this Lambda's IAM?" until
 
 ## Out of scope
 
-- `prefix` and other S3 settings, and several entries per target.
+- `prefix` and other S3 settings, and several entries per target. (Since done as `folder`: DD-36.)
 - A cross-field validation hook for offers (kinds have one); add it with the
   first offer whose settings interact.
 - Triggers and other non-IAM effects.

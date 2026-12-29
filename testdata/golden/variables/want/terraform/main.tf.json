@@ -38,7 +38,7 @@
       "variables": {
         "GREETING": "Kia ora",
         "LOG_BODIES": "false",
-        "PAGE_SIZE": "${var.settings[\"api\"][\"variables\"][\"PAGE_SIZE\"]}",
+        "PAGE_SIZE": "${var.settings[\"api\"][\"variables.PAGE_SIZE\"]}",
         "RETRIES": "3"
       },
       "zip_path": "${path.module}/../../.rdk/build/api.zip"

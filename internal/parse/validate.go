@@ -185,20 +185,14 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		// added later cannot pass through unvalidated.
 		switch f.Type {
 		case schema.IntType:
-			n, err := parseInt(file, f, v)
+			n, err := parseIntOrWord(file, f, v)
 			if err != nil {
 				return nil, err
 			}
 			attrs[orig] = n
 		case schema.BoolType:
-			if _, ok := v.(bool); !ok {
-				return nil, diag.New(diag.Diagnostic{
-					Code:    diag.CodeFieldNotBool,
-					File:    file,
-					Field:   f.Name,
-					Summary: fmt.Sprintf("field %q must be true or false, got %s", f.Name, showValue(v)),
-					Hint:    fmt.Sprintf("write %[1]s: true or %[1]s: false, without quotes", orig),
-				})
+			if err := checkBool(file, f, orig, v); err != nil {
+				return nil, err
 			}
 		case schema.ScalarType:
 			s, err := parseScalar(file, f, v)
@@ -410,7 +404,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType) {
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType) {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeInternal,
 			File:    file,
@@ -461,11 +455,18 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			continue
 		}
 		if it.Type == schema.IntType {
-			n, err := parseInt(file, it, m[key])
+			n, err := parseIntOrWord(file, it, m[key])
 			if err != nil {
 				return nil, err
 			}
 			out[key] = n
+			continue
+		}
+		if it.Type == schema.BoolType {
+			if err := checkBool(file, it, key, m[key]); err != nil {
+				return nil, err
+			}
+			out[key] = m[key]
 			continue
 		}
 		if it.Type == schema.ScalarType {

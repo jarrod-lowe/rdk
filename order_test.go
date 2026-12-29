@@ -312,9 +312,16 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	// function.
 	files["raw-a.yaml"] = rawYAML("raw-a", "inputs:\n  other: { ref: raw-b.rule_arn }\n  bucket: { ref: uploads.name }\n  days: { value: 14 }\n"+rawInvokes)
 	files["raw-b.yaml"] = rawYAML("raw-b", "inputs:\n  other: { ref: raw-a.rule_arn }\n"+rawInvokes)
+	// What a bucket keeps is from two policies, one of which names what the other has.
+	files["logs.yaml"] = bucketYAML("logs") + "retention: week\nfolders:\n  b/c: { retention: day }\n  b: { retention: day }\n  a: { retention: day }\n"
+	files["keeps.yaml"] = "kind: policy/s3-bucket\nname: keeps\ndescription: d\nretention:\n  week: { remove_after_days: { default: 7, prod: 8 } }\n  day: { remove_after_days: { default: 1 } }\n"
+	files["also.yaml"] = "kind: policy/s3-bucket\nname: also\ndescription: d\nstorage:\n  archive: { class: { default: glacier-instant } }\ndefaults:\n  retention: { prod: week }\n  storage: { stage: archive }\n"
 	defs := parseSet(t, files)
 
 	want := assertOrderIndependent(t, defs, true)
+	if vars := want.files["rdk-managed/terraform/environments/prod.tfvars.json"]; !strings.Contains(vars, `"retention.remove_after_days": 8`) || !strings.Contains(vars, `"storage.class": "intelligent-tiering"`) {
+		t.Errorf("what the policies say of buckets is not in the result:\n%s", vars)
+	}
 	if main := want.files["rdk-managed/terraform/main.tf.json"]; !strings.Contains(main, "rdk_invoke_raw-a_ingest") || !strings.Contains(main, "rdk_invoke_raw-b_ingest") || want.files["terraform/raw-a/main.tf"] == "" {
 		t.Error("the modules of the user's are not in the result")
 	}
