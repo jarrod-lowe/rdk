@@ -239,7 +239,7 @@ connections grant goes there.
 **When it is full**, the services move to customer managed policies: 6,144
 characters each, 20 to a role, and not counted with the inline ones. The apply role
 must not be able to change those, so each would be in `KeepRdk` beside the
-boundary, which costs one ARN. That is not needed yet, so it is not built.
+boundary, which costs one ARN. (Built on 2026-12-30, as `DeployPolicy`: see DD-22.)
 
 **What was not done, as it would allow more or refuse less:** the state's two objects
 are not `terraform.tfstate*`; both tags are not in one `StringNotEquals`, which
