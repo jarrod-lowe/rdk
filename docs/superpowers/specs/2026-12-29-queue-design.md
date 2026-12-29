@@ -1,6 +1,6 @@
 # The queue kind
 
-**Status:** approved on 29 December 2026 (DD-44), and not built yet. It builds on policies
+**Status:** approved on 29 December 2026 (DD-44), and built, but not tried in AWS yet. It builds on policies
 (`2026-12-27-policies-design.md`), connections (`2026-12-21-connections-offers-design.md`), limits
 (`2026-12-29-limited-credentials-design.md`) and what the HTTP API made for kinds that call functions
 (`2026-12-29-http-api-design.md`).
@@ -11,7 +11,7 @@ A kind, `queue`, holds messages and gives them to a function one at a time. A me
 
 ```yaml
 kind: queue
-name: receive
+name: received
 description: Emails that ses-mail has handed over
 function: receive
 message: { type: Delivery }
@@ -54,13 +54,15 @@ defaults:
 ```
 
 - **The list also sets the number of tries:** one, and then one more after each wait. Four waits make five tries.
-- Each wait is up to 11 hours, because SQS can hide a message for 12 hours at most.
+- Each wait is up to 11 hours, because SQS can hide a message for 12 hours at most. There are 30 waits at most, as more could pass
+  14 days. No waits (`[]`) means one try.
 - **A policy always applies.** The default policy has the numbers in `patient`: 1, 5, 15 and 60 minutes. A policy of yours replaces them.
 - Values can differ by type of environment, as in other policies.
 
 ## Your code
 
 rdk calls one method for each message. The method has the queue's name, so a function with two queues has two methods.
+A queue and its function have different names, as all definitions do.
 
 ```go
 func (h *Handler) Index(ctx context.Context, m queue.Message[IndexJob]) error
@@ -101,7 +103,9 @@ The method then gets the limits as one more argument. If the value is missing or
 
 - **With one message in a call, nothing can affect the others.** With more, an error still affects only its own message, but a crash or timeout repeats the whole batch.
 - **The 14 days count from when the message was sent.** One that waited 10 days is kept aside for 4.
-- An administrator can send set-aside messages back with SQS's own redrive, in the console or the command line. The README will have the steps.
+- An administrator can send set-aside messages back with SQS's own redrive, in the console or the command line. The README has the steps. SQS sees
+  them as new messages, so each has a new ID, all its tries, and 14 days again.
+- **A message is set aside a while after its last try**, once SQS stops hiding it: 6 times the function's timeout after that try began.
 - A queue without a function has no set-aside queue, as nothing can fail.
 
 ## Who may send
@@ -111,7 +115,7 @@ The method then gets the limits as one more argument. If the value is missing or
 
 A rule that isn't named is refused. A role in the account that already has broad SQS rights, such as an administrator's, can still send. A function that rdk made in another project or environment can't, because its permissions boundary stops it.
 
-The queue's address becomes something that a project can publish (R12), so that `ses-mail` can find it.
+A project can publish a queue's `url` and `arn` (DD-43), so that `ses-mail` can find it. A rule needs the ARN.
 
 ## Removing a queue
 
@@ -122,9 +126,11 @@ SQS has no deletion protection of its own, so the deploy role provides it. The r
 
 If someone removes or renames the definition without step 1, the deploy fails and both queues stay, with their messages. **The function may already be disconnected by then.** Messages wait until the definition is put back and deployed. The plan in the pull request warns first.
 
+**Taking `function` away from a queue** deletes its set-aside queue, so it needs step 1 first too.
+
 ## Permissions
 
-Every environment needs a new bootstrap (`RolesVersion` 11). The change to `roles.yaml` waits until R4, R9 and R12 are merged.
+Every environment needs a new bootstrap (`RolesVersion` 11).
 
 | Role | Gets | Never |
 | --- | --- | --- |
@@ -133,7 +139,26 @@ Every environment needs a new bootstrap (`RolesVersion` 11). The change to `role
 | A function that handles a queue | Receives and deletes messages, and changes their wait, on that queue | Sends to it, unless connected |
 | A function that sends | Sends to that queue | Anything else |
 
-**One gap:** the apply role has to be able to set a queue's policy, and AWS can't limit what that policy says. So merged Terraform could open a queue to someone else, and reviewing the pull request is what guards against it.
+"The project's queues" are those with this project's and environment's name and both tags. The statements are in
+`internal/bootstrap/static/roles.yaml`:
+
+- **`ReadOwnSettings`** has `sqs:Get*` and `sqs:List*`, and covers triggers for Lambda's reads.
+- **`ChangeOwn`** has `sqs:CreateQueue`, `sqs:SetQueueAttributes`, `sqs:TagQueue` and `sqs:UntagQueue`, and covers triggers for Lambda's changes.
+- **`DeleteOwnQueues`** has `sqs:DeleteQueue`, and also wants the tag `rdk:deletable`.
+- **`OwnMappingsOnly`** denies making or changing a trigger for a function outside the environment.
+- **`UseOwnQueues`**, in the boundary, has what functions may do: send, receive, delete, change the wait, and read the settings.
+
+AWS limits how long the policies may be. At the longest names that rdk allows:
+
+| Policy | Characters | Before | AWS's limit |
+| --- | --- | --- | --- |
+| The apply role's inline policies | 9,542 | 8,722 | 10,240 |
+| What both deploy roles may read | 4,900 | 4,721 | 6,144 |
+| The boundary of functions | 2,803 | 2,417 | 6,144 |
+
+**The first gap:** the apply role has to be able to set a queue's policy, and AWS can't limit what that policy says. So merged Terraform could open a queue to someone else, and reviewing the pull request is what guards against it.
+
+**The second:** if a module of your own is given `sqs:DeleteQueue` or `sqs:*` on the project's names, the tag no longer protects any queue.
 
 ## Cost
 
