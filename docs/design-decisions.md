@@ -2182,8 +2182,7 @@ environments (DD-9, DD-29).
 
 **Decision (the user's, 2026-12-29).** `kind: http-api` makes an API Gateway HTTP API from an OpenAPI document of the user's. Each
 call goes to the function that the document names, and none can be open to everybody. The design is
-`docs/superpowers/specs/2026-12-29-http-api-design.md`. This is its first part: the function still takes AWS's own request. Typed
-requests, and the code that checks them, are the second.
+`docs/superpowers/specs/2026-12-29-http-api-design.md`.
 
 - **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
   needs the document anyway, so each call is written once. rdk reads it itself (`internal/openapi`), as each mistake needs a line.
@@ -2201,6 +2200,19 @@ requests, and the code that checks them, are the second.
   was sent or decoded, so an escaped slash could be a way round a denial.
 - **A path in the document has no `*` as text**, as IAM would take it for a wildcard.
 - **A function belongs to one API**, and has a timeout of 30 seconds or less, as AWS stops waiting then.
+- **What a function takes and returns is the API's to say.** Its definition has no `input` or `output`, and one beside an API is an
+  error, as the two could differ. The user writes a method for each call, with types from the document. rdk makes each method's file once,
+  and all that is between them and Lambda on every apply: AWS compares no request with the document, so the generated code does.
+- **A wrong request gets a 400 that names the field and never the value**, and so does the log. An error or a panic is a 500 that says
+  nothing.
+- **rdk makes the types itself** (`internal/openapi/apigen`), and leaves the checks to a library for JSON Schema. What it cannot check it
+  refuses, as a rule that is skipped looks like one that is kept.
+- **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
+  `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
+- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value, as no token is checked. A caller whom they
+  refuse gets a 403 before the request is read.
+- **A kind that calls functions says so in one place**, `kind.FunctionCaller`. The function's types, its main, its timeout and its limits
+  follow from that, for the kinds that come later.
 - **The stage has no tags**, by a second provider without `default_tags`. AWS judges a stage that is made with tags by those
   alone, so the role that could make one could put it on another project's API (DD-23). The apply role is refused it, by a
   condition and not a denial, so that a definition can still ask to open stages.

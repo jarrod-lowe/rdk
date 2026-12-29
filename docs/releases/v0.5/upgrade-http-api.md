@@ -2,6 +2,8 @@
 
   A new kind of file, `kind: http-api`, points to an OpenAPI document in your repository, and sends each call in it to a function. No call can be open to everybody: AWS lets in only what is signed by a role that may make that call. There is always a limit on requests, and a log. Another new kind, `policy/http-api`, can change the numbers by type of environment.
 
+  You write one Go method for each call, with types that rdk makes from the document. rdk checks each request before your method gets it, and a wrong one gets a 400 that names the field and never shows the value. A function behind an API has no `input` or `output` of its own, and may have `limits`. If a call is renamed or removed, your files stay, and `rdk apply` says what to do with them. A project with an API needs two more Go modules, which `rdk apply` names.
+
   A function that connects to an API names the calls that it may make, and can make no other. The README has examples.
 
   A new code check, `openapi`, looks at the documents of projects that have an API. A module of your own that connects to an API gets its access as one finished policy.

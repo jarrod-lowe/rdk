@@ -1,6 +1,6 @@
 # The HTTP API kind
 
-**Status:** approved on 29 December 2026 (DD-39). The first of its two parts is built, and has not run in AWS: the live test
+**Status:** approved on 29 December 2026 (DD-39). Both of its parts are built, and have not run in AWS: the live test
 below comes next. It builds on policies (`2026-12-27-policies-design.md`) and on connections
 (`2026-12-21-connections-offers-design.md`).
 
@@ -10,9 +10,6 @@ A kind that reads an OpenAPI document and sends each call in it to a function. N
 | --- | --- |
 | 1 | The kind, reading and checking the document, the lint check, routes, limits, the log, the policy, the roles, and connections |
 | 2 | Typed requests and replies, checks of the data, and a method for each call |
-
-Until the second part, a function behind an API has `input: { aws: APIGatewayV2HTTPRequest }` and
-`output: { aws: APIGatewayV2HTTPResponse }`. Nothing compares a request with the document yet.
 
 ## The definition
 
@@ -41,7 +38,8 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 | A schema that cannot be checked | It would look like a rule that is kept |
 | More than 300 calls | AWS's normal limit |
 | A function with a timeout of more than 30 seconds in any environment | AWS stops waiting then |
-| A function in two APIs | Its code will be made from one document |
+| A function in two APIs | Its code is made from one document |
+| `input` or `output` in the definition of a function that a call names | The document says it |
 
 ## What is made
 
@@ -57,6 +55,31 @@ user's does not.
 
 The log is one line of JSON: `time`, `requestId`, `method`, `route`, `status`, `responseLatency`, `caller` and `sourceIp`.
 `route` is the call as the document has it, such as `GET /threads/{id}`. A test holds the module to that list.
+
+## The code of a function
+
+| Files | Whose | What is in them |
+| --- | --- | --- |
+| `rdk-managed/httpapi/` | rdk's | The same for each API: it finds the call, checks the caller and the request, and makes the answer |
+| `rdk-managed/api/<function>/` | rdk's | The function's types, the schemas, the interface `Calls`, and `New`, which makes a dispatcher of it |
+| `rdk-managed/lambda/<function>/main.go` | rdk's | Calls the user's `New`, and gives the result to the dispatcher |
+| `handlers/<function>/handler.go` | The user's | `Handler` and `New` |
+| `handlers/<function>/<call>_call.go` | The user's | The call's method, which answers 501 until it is written |
+| `handlers/<function>/problem.go` | The user's | The format of an answer that no method gave |
+
+rdk makes each of the user's files once. Later:
+
+| What changes | What happens |
+| --- | --- |
+| A call is added | It gets a file. Not if `Handler` has the method already, in a file with another name |
+| A call is renamed | The new name gets a file. The old one stays, does not compile, and `rdk apply` says to move its code |
+| A call is removed | Its file stays, does not compile, and `rdk apply` says to delete it. A method of a call for any path does compile, so there the warning is all |
+| A function starts to answer an API | The calls get files beside `handler.go`. `rdk apply` says that `Handle` is never called now |
+| A function stops answering one | `rdk apply` first asks for `input` and `output`, then says which files to delete, and that `Handle` is needed |
+| `limits` are added or removed | Every method gets or loses an argument. The compiler names each one |
+
+A kind that calls functions implements `kind.FunctionCaller`. For each function it says what AWS sends and gets back, which package makes a
+handler of the user's methods, how long it waits, and where a limit can take a value from. rdk does the rest for any such kind.
 
 ## Who may call
 
@@ -124,6 +147,9 @@ In an account for tests, with a project name of its own and two environments:
 - **`/threads:modify`** as a path, and `/labels/{id}:restore`, which rdk refuses until AWS is seen to take it.
 - **A burst** over the limit gets 429, and whether the limit counts the API or each call.
 - **The log** has what the table says, and no path or query. What `caller` has for a person who signs in.
+- **A request that does not fit the document** gets a 400 in the project's own format, and the method does not run. A list in a query with
+  an escaped comma, `a%2Cb,c`, arrives as two values, which needs `rawQueryString` to be as it was sent.
+- **How long a cold function takes to start**, with the checks and without, and how long a later request takes.
 - **The check**: a document that is wrong, and one that breaks a rule of vacuum's, each stop the pipeline.
 
 ## Left for later
