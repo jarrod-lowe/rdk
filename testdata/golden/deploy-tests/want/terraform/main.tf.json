@@ -26,6 +26,7 @@
   "module": {
     "core": {
       "description": "Everything that the app asks for",
+      "document_function": "mail",
       "functions": {
         "mail": "${module.mail.function_arn}"
       },

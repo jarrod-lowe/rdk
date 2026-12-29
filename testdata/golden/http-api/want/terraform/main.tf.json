@@ -27,6 +27,7 @@
     "core": {
       "burst": 40,
       "description": "Everything that the app asks for",
+      "document_function": "mail",
       "functions": {
         "labels": "${module.labels.function_arn}",
         "mail": "${module.mail.function_arn}"
@@ -53,6 +54,10 @@
           "function": "mail"
         },
         "GET /v1/threads/{id}": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        },
+        "POST /v1/messages/{type}": {
           "authorization": "AWS_IAM",
           "function": "mail"
         },
@@ -143,6 +148,33 @@
         }
       },
       "source": "./modules/published-addresses"
+    },
+    "sender": {
+      "connection_values": {
+        "CORE_URL": "${module.core.url}"
+      },
+      "description": "Sends the messages that go by email",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"sender\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"sender\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/POST/v1/messages/email"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"sender\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/sender.zip"
     }
   }
 }

@@ -138,6 +138,26 @@ func TestACallThatIsAddedGetsAFileOfItsOwn(t *testing.T) {
 	}
 }
 
+// The role can send only the value that a connection's where names, so rdk's code sends it.
+func TestAValueForAVariable(t *testing.T) {
+	to := api(t, "core", everySort, "getThread")
+	to.Settings["where"] = map[string]any{"id": "email"}
+	out := generated(t, "smoke", to)
+	if seed := out.seeds["deploy-tests/smoke/core_get_thread_call_test.go"]; strings.Count(seed, `"email"`) != 2 || strings.Contains(seed, `"a1"`) {
+		t.Errorf("the tests do not send the value:\n%s", seed)
+	}
+	calls := out.managed["deploy-tests/smoke/calls.go"]
+	for _, want := range []string{"if request.Id == \"\" {\n\t\trequest.Id = \"email\"\n\t}", "The role can send no other."} {
+		if !strings.Contains(strings.ReplaceAll(calls, "ID", "Id"), want) {
+			t.Errorf("no %q in:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "request.Color ==") {
+		t.Error("a variable without a value has one")
+	}
+	compiles(t, out)
+}
+
 const awkward = `
   /a/{query}/example: {get: {operationId: unsigned, parameters: [{name: query, in: path, required: true, schema: {type: string}}], responses: {"200": {description: d}}}}
   /b: {get: {operationId: startup, responses: {"200": {description: d}}}}

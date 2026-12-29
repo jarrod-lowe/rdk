@@ -229,6 +229,21 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - path of the addresses that projects publish for each other: `/published/stage/`
   - path of the addresses that it publishes: `/published/stage/demo/`
 
+### sender
+
+- dev
+  - function: `demo-dev-sender`
+  - execution role: `demo-dev-sender`
+  - log group: `/demo/dev/sender`
+- prod
+  - function: `demo-prod-sender`
+  - execution role: `demo-prod-sender`
+  - log group: `/demo/prod/sender`
+- stage
+  - function: `demo-stage-sender`
+  - execution role: `demo-stage-sender`
+  - log group: `/demo/stage/sender`
+
 ## Settings from policies
 
 A policy in `rdk/` says what a size, or another name that a definition asks for,
@@ -639,20 +654,23 @@ cd -
 Each call goes to one function, and AWS lets in only a request that is signed by a role which may
 make that call. A person's or another project's role needs a policy that says so, with the action
 `execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person
-instead, with an access token of the user pool that has the scope. The log says for each request when,
-which call, the answer's status, how long it took, the role and its session, or the ID of the person and
-of the app, and the address it came from. It has no path or query as sent, and no token.
+instead, with an access token of the user pool that has the scope. Only `GET /openapi.json` is open to
+anyone: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`
+has too. The log says for each request when, which call, the answer's status, how long it took, the role
+and its session, or the ID of the person and of the app, and the address it came from. It has no path or
+query as sent, and no token.
 
 ### core API
 
 - Description: Everything that the app asks for
 - OpenAPI document: `api/openapi.yaml`
 - Call: `listLabels, GET /v1/labels, to labels`
+- Call: `prepareMessage, POST /v1/messages/{type}, to mail`
 - Call: `listThreads, GET /v1/threads, to mail`
 - Call: `countThreads, GET /v1/threads/count, to mail`
 - Call: `getThread, GET /v1/threads/{id}, to mail`
 - Call: `modifyThreads, POST /v1/threads:modify, to mail`
-- Connected from: `nightly`
+- Connected from: `nightly`, `sender`
 
 ## Addresses for other projects
 
@@ -673,6 +691,8 @@ Connected from:
 
 - nightly (lambda)
   - Settings: `calls: ["getThread","modifyThreads"]`
+- sender (lambda)
+  - Settings: `calls: ["prepareMessage"]`, `where: {"type":"email"}`
 
 Published for other projects:
 
@@ -692,4 +712,12 @@ Connects to:
 
 - core (http-api)
   - Settings: `calls: ["getThread","modifyThreads"]`
+  - Receives: `CORE_URL`
+
+### sender (lambda)
+
+Connects to:
+
+- core (http-api)
+  - Settings: `calls: ["prepareMessage"]`, `where: {"type":"email"}`
   - Receives: `CORE_URL`

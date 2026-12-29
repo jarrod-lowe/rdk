@@ -69,6 +69,7 @@ func TestAMistakeInTheDocument(t *testing.T) {
 		"no security":     {strings.Replace(good, "security: [{ aws: [] }]\n", "", 1), diag.CodeAPICallOpen, 7},
 		"an API key":      {strings.Replace(good, "type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam", "type: apiKey, in: header, name: x", 1), diag.CodeAPICallOpen, 5},
 		"a path":          {strings.Replace(good, "/b:", "/b/:", 1), diag.CodeAPIPath, 11},
+		"a reserved path": {strings.Replace(good, "/b:", "/openapi.json:\n    get: { operationId: own, responses: { \"200\": { description: d } } }", 1), diag.CodeAPIPathReserved, 12},
 		"an operation":    {strings.Replace(good, "operationId: one", "operationId: list", 1), diag.CodeAPIOperation, 13},
 		"unsupported":     {good + body("{ not: { type: string } }"), diag.CodeAPIUnsupported, 15},
 		"no scope":        {strings.Replace(logins, "login: [api]", "login: []", 1), diag.CodeAPICallToken, 16},
@@ -148,7 +149,7 @@ func TestModuleCall(t *testing.T) {
 	attrs["burst"], attrs["limits_policy"] = 7, "x"
 	got, err := New().ModuleCall(attrs)
 	route := func(f string) map[string]any { return map[string]any{"function": f, "authorization": "AWS_IAM"} }
-	want := map[string]any{"description": "d", "burst": 7,
+	want := map[string]any{"description": "d", "burst": 7, "document_function": "fn",
 		"functions": map[string]any{"fn": "${module.fn.function_arn}", "old": "${module.old.function_arn}"},
 		"routes":    map[string]any{"GET /a": route("fn"), "GET /a/{id}": route("fn"), "ANY /{path+}": route("old")}}
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -158,7 +159,7 @@ func TestModuleCall(t *testing.T) {
 	logins := read(t, documentText("list GET /a", "one GET /b login", "two GET /c login"))
 	got, err = New().ModuleCall(logins)
 	login := map[string]any{"function": "me", "authorization": "JWT", "pool": "people", "scope": `${module.people.scopes["api"]}`}
-	want = map[string]any{"description": "d",
+	want = map[string]any{"description": "d", "document_function": "fn",
 		"functions": map[string]any{"fn": "${module.fn.function_arn}", "me": "${module.me.function_arn}"},
 		"routes":    map[string]any{"GET /a": route("fn"), "GET /b": login, "GET /c": login},
 		"pools":     map[string]any{"people": map[string]any{"issuer": "${module.people.issuer}", "client_ids": "${module.people.client_ids}"}}}
@@ -181,9 +182,12 @@ func TestModuleCall(t *testing.T) {
 	unknown := *doc
 	unknown.Calls = slices.Clone(doc.Calls)
 	unknown.Calls[1].Auth.Check = ""
+	unpublished, nobody := *doc, *doc
+	unpublished.Published, nobody.PublishedBy = nil, ""
 	twice := *doc
 	twice.Calls = append(slices.Clone(doc.Calls), doc.Calls[0])
-	for name, d := range map[string]any{"none": nil, "no calls": &openapi.Document{}, "no check": &unknown, "a call twice": &twice} {
+	for name, d := range map[string]any{"none": nil, "no calls": &openapi.Document{}, "no check": &unknown, "a call twice": &twice,
+		"nothing to publish": &unpublished, "nobody to publish it": &nobody} {
 		if in, err := New().ModuleCall(map[string]any{document: d}); err == nil {
 			t.Errorf("%s: %v", name, in)
 		}
@@ -305,6 +309,81 @@ func TestAConnection(t *testing.T) {
 	}
 	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...)); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
 		t.Errorf("%+v", fe)
+	}
+}
+
+// A value for a variable has to fit every call that is named, so that none is left without a
+// limit that somebody thinks is there.
+func TestAConnectionWithAValue(t *testing.T) {
+	attrs := read(t, documentText("prepare POST /messages/{type}", "one GET /messages/{type}/{id}", "list GET /messages", "file GET /files/{path+}", "sms GET /kinds/sms", "kind GET /kinds/{type}"))
+	for name, tt := range map[string]struct {
+		calls                []string
+		where                map[string]any
+		code, field, summary string
+	}{
+		"good":                  {[]string{"prepare", "one"}, map[string]any{"type": "email"}, "", "", ""},
+		"two values":            {[]string{"one"}, map[string]any{"type": "email", "id": "a-1._~B"}, "", "", ""},
+		"not in the path":       {[]string{"prepare"}, map[string]any{"kind": "email"}, diag.CodeConnectionWhereVariable, "where.kind", `"prepare" does not have`},
+		"only in one path":      {[]string{"prepare", "list"}, map[string]any{"type": "email"}, diag.CodeConnectionWhereVariable, "where.type", `"list" does not have`},
+		"the rest of a path":    {[]string{"file"}, map[string]any{"path": "a"}, diag.CodeConnectionWhereVariable, "where.path", `the rest of the path in the call "file"`},
+		"nothing":               {[]string{"prepare"}, map[string]any{}, diag.CodeEmptyField, "where", "is empty"},
+		"goes to another call":  {[]string{"kind"}, map[string]any{"type": "sms"}, diag.CodeConnectionCallsOverlap, "where", `goes to the call "sms"`},
+		"a wildcard":            {[]string{"prepare"}, map[string]any{"type": "e*"}, diag.CodeFieldBadFormat, "where.type", "not one plain part"},
+		"what cannot be a text": {[]string{"prepare"}, map[string]any{"type": 1}, diag.CodeFieldBadFormat, "where.type", "not one plain part"},
+	} {
+		settings := map[string]any{callsSetting: tt.calls, whereSetting: tt.where}
+		fe := New().CheckConnection("core", attrs, settings)
+		_, err := New().Effects("core", attrs, settings, nil, nil)
+		if (err == nil) != (tt.code == "") {
+			t.Errorf("%s: the effects have the error %v", name, err)
+		}
+		if tt.code == "" {
+			if fe != nil {
+				t.Errorf("%s: %+v", name, fe)
+			}
+			continue
+		}
+		if fe == nil || fe.Code != tt.code || fe.Field != tt.field || !strings.Contains(fe.Summary, tt.summary) || fe.Hint == "" {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+	for calls, tt := range map[string]struct{ value, summary string }{
+		"a GET /{type}":              {"openapi.json", "GET /openapi.json, which rdk adds"},
+		"a GET /{id}/{type}/{rest+}": {"email", `the call "a" with other values`},
+	} {
+		fe := New().CheckConnection("core", read(t, documentText(calls)), map[string]any{callsSetting: []string{"a"}, whereSetting: map[string]any{"type": tt.value}})
+		if fe == nil || fe.Code != diag.CodeConnectionCallsOverlap || fe.Field != "where" || !strings.Contains(fe.Summary, tt.summary) || fe.Hint == "" {
+			t.Errorf("%s: %+v", calls, fe)
+		}
+	}
+	effects, err := New().Effects("core", attrs, map[string]any{callsSetting: []string{"prepare"}, whereSetting: map[string]any{"type": "email"}}, nil, nil)
+	if err != nil || len(effects) != 1 {
+		t.Fatalf("%+v, %v", effects, err)
+	}
+	r, err := effects[0].Render(func(_, suffix string) string { return "arn" + suffix })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := r.Policy(); !ok || p.Effect != "Allow" || !slices.Equal(p.Resources, []string{"arn/$default/POST/messages/email"}) {
+		t.Errorf("%+v", p)
+	}
+}
+
+func TestWhatAValueCanBe(t *testing.T) {
+	var where schema.Field
+	for _, f := range New().Offer().Settings {
+		if f.Name == whereSetting {
+			where = f
+		}
+	}
+	pattern := regexp.MustCompile(where.Item.Pattern)
+	for value, want := range map[string]bool{
+		"email": true, "Email-2": true, "a.b": true, "a_b~c": true, "...": false, "..a": true, "-": true, "123": true,
+		"": false, ".": false, "..": false, "a/b": false, "*": false, "e?": false, "${aws:x}": false, "a b": false, "a%2Fb": false, "a+b": false, "a:b": false, "é": false, "email\n": false, "{type}": false, "a\"b": false,
+	} {
+		if pattern.MatchString(value) != want {
+			t.Errorf("%q: %v", value, !want)
+		}
 	}
 }
 

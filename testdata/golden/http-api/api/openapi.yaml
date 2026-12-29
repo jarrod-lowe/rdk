@@ -28,6 +28,12 @@ paths:
       summary: One thread
       parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
       responses: { "200": { description: The thread } }
+  /v1/messages/{type}:
+    post:
+      operationId: prepareMessage
+      summary: Write a message of one type
+      parameters: [{ name: type, in: path, required: true, schema: { type: string, enum: [email, push] } }]
+      responses: { "204": { description: Done } }
   /v1/labels:
     get:
       operationId: listLabels

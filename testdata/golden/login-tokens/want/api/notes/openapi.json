@@ -1,0 +1,114 @@
+{
+  "components": {
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      },
+      "login": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Notes",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/accounts/{id}": {
+      "delete": {
+        "operationId": "closeAccount",
+        "parameters": [
+          {
+            "example": "a1",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Closed"
+          }
+        },
+        "security": [
+          {
+            "login": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Close an account"
+      }
+    },
+    "/v1/files/{path+}": {
+      "delete": {
+        "operationId": "filesDelete",
+        "summary": "Your own files"
+      },
+      "get": {
+        "operationId": "filesGet",
+        "summary": "Your own files"
+      },
+      "head": {
+        "operationId": "filesHead",
+        "summary": "Your own files"
+      },
+      "options": {
+        "operationId": "filesOptions",
+        "summary": "Your own files"
+      },
+      "patch": {
+        "operationId": "filesPatch",
+        "summary": "Your own files"
+      },
+      "post": {
+        "operationId": "filesPost",
+        "summary": "Your own files"
+      },
+      "put": {
+        "operationId": "filesPut",
+        "summary": "Your own files"
+      }
+    },
+    "/v1/notes": {
+      "get": {
+        "operationId": "listNotes",
+        "responses": {
+          "200": {
+            "description": "The notes"
+          }
+        },
+        "summary": "Your own notes"
+      }
+    },
+    "/v1/notes/count": {
+      "get": {
+        "operationId": "countNotes",
+        "responses": {
+          "200": {
+            "description": "The number"
+          }
+        },
+        "security": [
+          {
+            "aws": []
+          }
+        ],
+        "summary": "How many notes there are"
+      }
+    }
+  },
+  "security": [
+    {
+      "login": [
+        "api"
+      ]
+    }
+  ]
+}

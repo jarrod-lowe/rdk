@@ -14,6 +14,29 @@ import (
 // An error is a mistake in rdk, as rdk has compiled the same schemas.
 func New(calls Calls) (*httpapi.Dispatcher, error) {
 	return httpapi.New(calls, schemas, map[string]httpapi.Route{
+		"POST /v1/messages/{type}": {
+			Name: "prepareMessage",
+			Auth: httpapi.IAM,
+			Parameters: []httpapi.Parameter{
+				{Name: "type", In: "path", Field: "Type"},
+			},
+			Request: "request.PrepareMessage",
+			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
+				var request PrepareMessageRequest
+				if err := in.Decode(&request); err != nil {
+					return httpapi.Reply{}, err
+				}
+				request.Caller = in.Caller
+				reply, err := calls.PrepareMessage(ctx, request)
+				if err != nil {
+					return httpapi.Reply{}, err
+				}
+				if reply == nil {
+					return httpapi.Reply{}, errors.New("the method returned neither a reply nor an error")
+				}
+				return reply.replyPrepareMessage(), nil
+			},
+		},
 		"GET /v1/threads": {
 			Name: "listThreads",
 			Auth: httpapi.IAM,
@@ -101,6 +124,11 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 				return reply.replyModifyThreads(), nil
 			},
 		},
+		// Anyone can read this, before any check and any method.
+		"GET /openapi.json": {
+			Name:     "openapi.json",
+			Document: document,
+		},
 	}, nil)
 }
 
@@ -108,3 +136,8 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 //
 //go:embed schemas.json
 var schemas []byte
+
+// document is what the API publishes: its calls, and nothing of how rdk makes them.
+//
+//go:embed openapi.json
+var document []byte

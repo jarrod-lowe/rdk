@@ -39,6 +39,7 @@
     },
     "core": {
       "description": "The notes, for people and for the nightly job",
+      "document_function": "notes",
       "functions": {
         "accounts": "${module.accounts.function_arn}",
         "notes": "${module.notes.function_arn}",

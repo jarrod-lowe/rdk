@@ -82,8 +82,9 @@ type callData struct {
 	ContentType string // of the body; "" if the call takes none
 }
 
-// variable is one of the path's.
-type variable struct{ Name, Field, Sample string }
+// variable is one of the path's. Fixed is the one value that the connection's where lets it have,
+// or "".
+type variable struct{ Name, Field, Sample, Fixed string }
 
 // valueOf is a value that a request has to have.
 type valueOf struct{ Name, Sample string }
@@ -177,7 +178,7 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 		}
 		methods := taken{"unsigned": true, "withoutretry": true} // the client's own
 		for _, call := range calls {
-			c := describeCall(call, doc)
+			c := describeCall(call, doc, httpapi.Where(ctx.Connected[i].Settings))
 			c.apiData, c.Definition = api, d
 			c.Method, c.Base = methods.take(call.GoName, ""), names.take(api.Func+call.GoName, "", "Request")
 			api.Calls = append(api.Calls, c)
@@ -209,7 +210,7 @@ func (t taken) take(name string, endings ...string) string {
 	}
 }
 
-func describeCall(call openapi.Call, doc *openapi.Document) *callData {
+func describeCall(call openapi.Call, doc *openapi.Document, where map[string]string) *callData {
 	c := &callData{Name: call.OperationID, Verb: call.Method, Path: call.Path, Route: call.RouteKey(), Description: call.Description}
 	c.Reads = call.Method == "GET" || call.Method == "HEAD"
 	if call.Method == openapi.AnyMethod {
@@ -235,6 +236,9 @@ func describeCall(call openapi.Call, doc *openapi.Document) *callData {
 		v := variable{Name: name, Field: fields.take(field, ""), Sample: madeUp(doc, nil)}
 		if i := slices.IndexFunc(call.Parameters, func(p openapi.Parameter) bool { return p.In == openapi.InPath && p.Name == name }); i >= 0 {
 			v.Sample = sample(doc, call.Parameters[i])
+		}
+		if fixed, ok := where[name]; ok {
+			v.Sample, v.Fixed = fixed, fixed // AWS refuses a request with another
 		}
 		c.Variables = append(c.Variables, v)
 	}

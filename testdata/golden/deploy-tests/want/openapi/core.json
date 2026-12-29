@@ -1,0 +1,84 @@
+{
+  "components": {
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Core",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/startup": {
+      "get": {
+        "operationId": "getStartup",
+        "responses": {
+          "200": {
+            "description": "Done"
+          }
+        },
+        "summary": "What the app needs when it starts"
+      }
+    },
+    "/threads/{id}": {
+      "get": {
+        "operationId": "getThread",
+        "parameters": [
+          {
+            "example": "18f",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread"
+          }
+        }
+      }
+    },
+    "/threads/{id}/secret": {
+      "get": {
+        "operationId": "getSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nobody asks for this in a test"
+          }
+        }
+      }
+    },
+    "/threads:modify": {
+      "post": {
+        "operationId": "modifyThreads",
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}

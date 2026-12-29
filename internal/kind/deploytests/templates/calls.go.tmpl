@@ -34,7 +34,12 @@ func (c {{.Client}}) WithoutRetry() {{.Client}} { return {{.Client}}{c.client.Wi
 // {{.Request}} is a request for {{.Name}}.
 type {{.Request}} struct {
 {{- range .Variables}}
+{{- if .Fixed}}
+	// {{.Field}} is {{"{"}}{{.Name}}{{"}"}} in the path, and {{printf "%q" .Fixed}} if it is empty. The role can send no other.
+	{{.Field}} string
+{{- else}}
 	{{.Field}} string // {{"{"}}{{.Name}}{{"}"}} in the path
+{{- end}}
 {{- end}}
 	Query  url.Values
 	Header http.Header
@@ -60,6 +65,11 @@ func (c {{$api.Client}}) {{.Method}}(request {{.Request}}) *deploytest.Reply {
 		request.Method = {{printf "%q" .Verb}}
 	}
 {{- end}}
+{{- range .Variables}}{{if .Fixed}}
+	if request.{{.Field}} == "" {
+		request.{{.Field}} = {{printf "%q" .Fixed}}
+	}
+{{- end}}{{end}}
 	return c.client.Send(deploytest.Request{
 		Call:   {{printf "%q" .Name}},
 		Method: {{if .Any}}request.Method{{else}}{{printf "%q" .Verb}}{{end}},

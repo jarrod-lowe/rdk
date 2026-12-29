@@ -1,0 +1,150 @@
+{
+  "components": {
+    "schemas": {
+      "Change": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Mail",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/labels": {
+      "get": {
+        "operationId": "listLabels",
+        "responses": {
+          "200": {
+            "description": "The labels"
+          }
+        },
+        "summary": "Every label"
+      }
+    },
+    "/v1/messages/{type}": {
+      "post": {
+        "operationId": "prepareMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "email",
+                "push"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        },
+        "summary": "Write a message of one type"
+      }
+    },
+    "/v1/threads": {
+      "get": {
+        "operationId": "listThreads",
+        "parameters": [
+          {
+            "example": 20,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The threads"
+          }
+        },
+        "summary": "The newest threads"
+      }
+    },
+    "/v1/threads/count": {
+      "get": {
+        "operationId": "countThreads",
+        "responses": {
+          "200": {
+            "description": "The number"
+          }
+        },
+        "summary": "How many threads there are"
+      }
+    },
+    "/v1/threads/{id}": {
+      "get": {
+        "operationId": "getThread",
+        "parameters": [
+          {
+            "example": "a1",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread"
+          }
+        },
+        "summary": "One thread"
+      }
+    },
+    "/v1/threads:modify": {
+      "post": {
+        "operationId": "modifyThreads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        },
+        "summary": "Label threads"
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}

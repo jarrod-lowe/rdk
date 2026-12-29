@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -242,10 +243,17 @@ func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller li
 		event("GET /threads", "null", "tags=secret", "reader"),
 		event("GET /threads/{id}", `{"id": "1"}`, "", "reader"),
 		event("GET /threads", "null", "", ""),
-		event("GET /files/{name}", `{"name": "1"}`, "", "reader"))
+		event("GET /files/{name}", `{"name": "1"}`, "", "reader"),
+		event("GET /openapi.json", "null", "", ""))
 	check(answers, []want{
 		{200, `{"names":["a,b","c","reader"]}`}, {400, `"in":"query","name":"tags/0"`}, {501, "not implemented"}, {403, "not allowed"}, {404, "no such call"},
+		{200, `"operationId": "listThreads"`},
 	})
+	published, err := os.ReadFile(filepath.Join(work, "rdk-managed/openapi/web.json"))
+	var given struct{ Body string }
+	if err != nil || json.Unmarshal([]byte(answers[5]), &given) != nil || given.Body != string(published) || strings.Contains(given.Body, "x-") {
+		t.Errorf("%v: anyone gets %s, and the file is\n%s", err, answers[5], published)
+	}
 
 	bin = t.TempDir()
 	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/launcher")
@@ -287,6 +295,19 @@ func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller li
 	})
 	if len(asked) != 1 || !strings.Contains(asked[0], "demo-dev-uploads/people/person-1/") {
 		t.Errorf("AWS was asked %q", asked)
+	}
+
+	// If that function has the first call, it answers with the document, and still asks AWS nothing.
+	writeFiles(t, work, map[string]string{"api/openapi.yaml": strings.Replace(apiProject["api/openapi.yaml"], "paths:\n", `paths:
+  /first:
+    get: { operationId: getFirst, x-rdk-function: me, security: [{ login: [api] }], responses: { "204": { description: d } } }
+`, 1)})
+	run()
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "function"), "./rdk-managed/lambda/me")
+	answers, asked = runFunction(t, bin, nil, event("GET /openapi.json", "null", "", ""), event("GET /first", "null", "", ""))
+	check(answers, []want{{200, `"operationId": "getFirst"`}, {403, "not allowed"}})
+	if len(asked) > 0 {
+		t.Errorf("AWS was asked %q for the document", asked)
 	}
 
 	// With a call taken away, the compiler refuses the method that is left, as rdk said.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -65,13 +66,11 @@ func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.Op
 
 // ExplainNote says who gets in, as no setting does.
 func (Kind) ExplainNote() string {
-	return "Every call needs a caller that AWS has checked, and no setting changes that: a role that signs the request (`x-rdk-auth: iam`), or a person with a login token\n" +
-		"of a user pool in this project, for one scope (`x-rdk-auth: token`). The deploy role is refused a route without such a check.\n" +
-		"A route that is open on purpose is made by a module of your own (kind: terraform), which asks for it in `permissions`:\n" +
-		"  - Effect: Allow\n" +
-		"    Action: [\"apigateway:POST\", \"apigateway:PATCH\", \"apigateway:DELETE\"]\n" +
-		"    Resource: [\"arn:aws:apigateway:${region}::/apis/*/routes\", \"arn:aws:apigateway:${region}::/apis/*/routes/*\"]\n" +
-		"An administrator approves it. It then lets the deploy role open any route of any API of this project, in every environment."
+	return "Every call in your document needs a caller that AWS has checked, and no setting changes that: a role that signs the request (`x-rdk-auth: iam`), or a person\n" +
+		"with a login token of a user pool in this project, for one scope (`x-rdk-auth: token`). `rdk apply` and the API's Terraform module both refuse any other.\n" +
+		"rdk adds one call that anyone can make, GET " + openapi.PublishedPath + ". It answers with your document without its x- keys, so put no secrets in the descriptions and examples.\n" +
+		"Another route that is open on purpose is made by a module of your own (kind: terraform), and needs no `permissions`. The deploy role may make open routes, as AWS\n" +
+		"cannot limit that to a path, so only the review of the pull request guards those."
 }
 
 func intp(n int) *int { return &n }
@@ -150,6 +149,7 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleToken:       diag.CodeAPICallToken,
 	openapi.RuleCallers:     diag.CodeFunctionCallersMixed,
 	openapi.RulePath:        diag.CodeAPIPath,
+	openapi.RuleReserved:    diag.CodeAPIPathReserved,
 	openapi.RuleOperation:   diag.CodeAPIOperation,
 	openapi.RuleUnsupported: diag.CodeAPIUnsupported,
 	openapi.RuleName:        diag.CodeAPIName,
@@ -265,6 +265,9 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if doc.PublishedBy == "" || len(doc.Published) == 0 {
+		return nil, errors.New("http-api: there is no document to publish")
+	}
 	functions, routes, pools := map[string]any{}, map[string]any{}, map[string]any{}
 	for _, name := range doc.Functions() {
 		functions[name] = "${module." + name + ".function_arn}"
@@ -282,7 +285,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}"}
 		}
 	}
-	inputs := map[string]any{"description": attrs["description"], "functions": functions, "routes": routes}
+	inputs := map[string]any{"description": attrs["description"], "functions": functions, "routes": routes, "document_function": doc.PublishedBy}
 	if len(pools) > 0 {
 		inputs["pools"] = pools
 	}
@@ -328,7 +331,18 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
 }
 
-const callsSetting = "calls"
+const (
+	callsSetting = "calls"
+	whereSetting = "where"
+
+	// maxValue is over any ID that is made, and keeps a policy short.
+	maxValue = 128
+)
+
+// plainValue is a text that is one segment of a path, that means only itself in an IAM policy,
+// and that is the same in an address: no *, ?, $ or slash, no escape, and not . or .., which a
+// client takes out.
+var plainValue = regexp.MustCompile(`^[A-Za-z0-9._~-]*[A-Za-z0-9_~-][A-Za-z0-9._~-]*$`)
 
 // ValueURL is the offer's name for the API's address.
 const ValueURL = "url"
@@ -336,13 +350,19 @@ const ValueURL = "url"
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
-		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none.",
+		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none. With where, only the calls with one value of a variable in the path, such as one type of notification.",
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
 			{Name: callsSetting, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
 				Description: "The calls, by the operationId that each has in the API's OpenAPI document.",
 				Example:     "[listThreads, modifyThreads]",
 				Item:        &schema.Field{Type: schema.StringType, Description: "The operationId of one call.", Example: "listThreads"}},
+			{Name: whereSetting, Type: schema.MapType,
+				Description: "The one value that a variable in the calls' paths may have, by the variable's name: AWS refuses a request with another. Every call that is named must have the variable. The default is any value.",
+				Example:     "{ type: email }",
+				KeyPattern:  `^[A-Za-z0-9._-]+$`, KeyPatternHint: "the name of a variable in a path, without its braces",
+				Item: &schema.Field{Type: schema.StringType, MaxLen: maxValue, Pattern: plainValue.String(), PatternHint: "one part of a path: letters, digits and - . _ ~ only, and not only dots",
+					Description: "The value.", Example: "email"}},
 		},
 	}
 }
@@ -355,6 +375,41 @@ func (Kind) Edge(_, _ map[string]any) offer.Edge {
 func asked(settings map[string]any) []string {
 	calls, _ := settings[callsSetting].([]string)
 	return calls
+}
+
+// Where is the values that a connection with these settings gives to variables of its calls'
+// paths, by the variable's name.
+func Where(settings map[string]any) map[string]string {
+	given, _ := settings[whereSetting].(map[string]any)
+	out := make(map[string]string, len(given))
+	for name, v := range given {
+		out[name], _ = v.(string) // "" is not a value: see misfitOf
+	}
+	return out
+}
+
+// misfit is a value in where that one of the calls cannot have.
+type misfit struct {
+	variable, call string
+	rest           bool // the variable takes the rest of the path
+	value          bool // it is the value that is wrong, whatever the call
+}
+
+// misfitOf is the first of where, by name, that does not fit every call that is asked for.
+func misfitOf(calls []openapi.Call, asked []string, where map[string]string) *misfit {
+	for _, name := range slices.Sorted(maps.Keys(where)) {
+		if !plainValue.MatchString(where[name]) {
+			return &misfit{variable: name, value: true}
+		}
+		for _, c := range calls {
+			parts := strings.Split(c.Path, "/")
+			if !slices.Contains(asked, c.OperationID) || slices.Contains(parts, "{"+name+"}") {
+				continue
+			}
+			return &misfit{variable: name, call: c.OperationID, rest: slices.Contains(parts, "{"+name+"+}")}
+		}
+	}
+	return nil
 }
 
 // NamedCalls is the calls that a connection with these settings may make, in the document's
@@ -406,7 +461,28 @@ func (Kind) CheckConnection(target string, attrs, settings map[string]any) *sche
 				Hint:    may}
 		}
 	}
-	leave, stopped := accessTo(doc.Calls, calls)
+	where := Where(settings)
+	if _, given := settings[whereSetting]; given && len(where) == 0 {
+		return &schema.FieldError{Code: diag.CodeEmptyField, Field: whereSetting, Summary: "is empty", Hint: "give a variable its value, such as { type: email }, or remove it: without it a variable can have any value"}
+	}
+	if m := misfitOf(doc.Calls, calls, where); m != nil {
+		return m.problem(file)
+	}
+	leave, stopped := accessTo(doc.Calls, calls, where)
+	if stopped != nil && stopped.never {
+		other := fmt.Sprintf("the call %q", stopped.other)
+		if stopped.other == "" {
+			other = "GET " + openapi.PublishedPath + ", which rdk adds"
+		}
+		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: whereSetting,
+			Summary: fmt.Sprintf("leaves nothing of the call %q, as every request with these values goes to %s", stopped.call, other),
+			Hint:    "a path with that text in it comes before one with a variable; name the other call instead if a role can make it, or give another value"}
+	}
+	if stopped != nil && stopped.other == stopped.call {
+		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: whereSetting,
+			Summary: fmt.Sprintf("would also allow the call %q with other values, as AWS compares paths by pattern, and denying those would block some requests that are asked for", stopped.call),
+			Hint:    fmt.Sprintf("remove %q if any value is fine; or change the path in %s, so that no other variable is before this one", whereSetting, file)}
+	}
 	if stopped != nil {
 		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: callsSetting,
 			Summary: fmt.Sprintf("would also allow the call %q of %q, as AWS compares paths by pattern, and denying it would block some requests for %q", stopped.other, target, stopped.call),
@@ -418,6 +494,22 @@ func (Kind) CheckConnection(target string, attrs, settings map[string]any) *sche
 			Hint:    "name fewer calls, or give a part of them to another function; one call that takes any method counts as seven"}
 	}
 	return nil
+}
+
+// problem says what is wrong with the setting.
+func (m misfit) problem(file string) *schema.FieldError {
+	field := whereSetting + "." + m.variable
+	switch {
+	case m.value:
+		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: "is not one plain part of a path", Hint: "use letters, digits and - . _ ~ only, and not only dots"}
+	case m.rest:
+		return &schema.FieldError{Code: diag.CodeConnectionWhereVariable, Field: field,
+			Summary: fmt.Sprintf("is for a variable that takes the rest of the path in the call %q, and only one that takes a single part can have a fixed value", m.call),
+			Hint:    "remove it, or give the API a call with a path of its own for this, in " + file}
+	}
+	return &schema.FieldError{Code: diag.CodeConnectionWhereVariable, Field: field,
+		Summary: fmt.Sprintf("is for a variable that the path of the call %q does not have, so that call would not be limited", m.call),
+		Hint:    "correct the name to one in the paths in " + file + ", or name only calls that have it"}
 }
 
 // size is about how many characters the policy has, with the longest ARN of an API.
@@ -442,7 +534,14 @@ func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, c
 			return nil, fmt.Errorf("http-api: the call %q of %q takes a login token, which no role has", c.OperationID, target)
 		}
 	}
-	may, stopped := accessTo(doc.Calls, calls)
+	where := Where(settings)
+	if _, given := settings[whereSetting]; given && len(where) == 0 {
+		return nil, fmt.Errorf("http-api: %q of the connection to %q could not be read", whereSetting, target)
+	}
+	if m := misfitOf(doc.Calls, calls, where); m != nil {
+		return nil, fmt.Errorf("http-api: the value of %q does not fit the calls %v of %q", m.variable, calls, target)
+	}
+	may, stopped := accessTo(doc.Calls, calls, where)
 	if stopped != nil {
 		return nil, fmt.Errorf("http-api: the calls %v of %q cannot be told from %q", calls, target, stopped.other)
 	}
@@ -478,9 +577,11 @@ func (Kind) Catalogue() (title, item, text string) {
 	return "APIs", "API", "Each call goes to one function, and AWS lets in only a request that is signed by a role which may\n" +
 		"make that call. A person's or another project's role needs a policy that says so, with the action\n" +
 		"`execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person\n" +
-		"instead, with an access token of the user pool that has the scope. The log says for each request when,\n" +
-		"which call, the answer's status, how long it took, the role and its session, or the ID of the person and\n" +
-		"of the app, and the address it came from. It has no path or query as sent, and no token."
+		"instead, with an access token of the user pool that has the scope. Only `GET /openapi.json` is open to\n" +
+		"anyone: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`\n" +
+		"has too. The log says for each request when, which call, the answer's status, how long it took, the role\n" +
+		"and its session, or the ID of the person and of the app, and the address it came from. It has no path or\n" +
+		"query as sent, and no token."
 }
 
 // CatalogueItem is what the README says of one API.

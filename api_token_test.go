@@ -108,8 +108,8 @@ func (f *fakeAPIs) seen() (calls, other []string) {
 }
 
 // A call can go from a role to a login token and back, and to another pool, and functions can
-// come and go with that: AWS never refuses a change for what a route still uses, and nothing
-// is left to change after each.
+// come and go with that, also the one that has the API's document: AWS never refuses a change
+// for what a route still uses, and nothing is left to change after each.
 func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 	t.Parallel()
 	fake := &fakeAPIs{parts: map[string]map[string]jsonMap{"apis": {}, "integrations": {}, "authorizers": {}, "routes": {}}}
@@ -149,13 +149,14 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 	for _, s := range []struct {
 		name                     string
 		functions, routes, pools jsonMap
+		document                 string // the function that has it
 	}{
-		{"roles", arn("a", "b"), jsonMap{"GET /a": role("a"), "GET /b": role("b")}, jsonMap{}},
-		{"one goes to a login", arn("a", "b"), jsonMap{"GET /a": person("a", "people"), "GET /b": role("b")}, pool("people")},
-		{"another pool", arn("a", "b"), jsonMap{"GET /a": person("a", "others"), "GET /b": role("b")}, pool("others")},
-		{"back to a role, and to another function", arn("b"), jsonMap{"GET /a": role("b"), "GET /b": role("b")}, jsonMap{}},
-		{"a login again", arn("a", "b"), jsonMap{"GET /a": person("a", "people"), "GET /b": role("b")}, pool("people")},
-		{"the call goes", arn("b"), jsonMap{"GET /b": role("b")}, jsonMap{}},
+		{"roles", arn("a", "b"), jsonMap{"GET /a": role("a"), "GET /b": role("b")}, jsonMap{}, "a"},
+		{"one goes to a login", arn("a", "b"), jsonMap{"GET /a": person("a", "people"), "GET /b": role("b")}, pool("people"), "a"},
+		{"another pool", arn("a", "b"), jsonMap{"GET /a": person("a", "others"), "GET /b": role("b")}, pool("others"), "a"},
+		{"back to a role, and to another function", arn("b"), jsonMap{"GET /a": role("b"), "GET /b": role("b")}, jsonMap{}, "b"},
+		{"a login again", arn("a", "b"), jsonMap{"GET /a": person("a", "people"), "GET /b": role("b")}, pool("people"), "a"},
+		{"the call goes", arn("b"), jsonMap{"GET /b": role("b")}, jsonMap{}, "b"},
 	} {
 		b, err := json.Marshal(jsonMap{
 			"terraform": jsonMap{"required_providers": jsonMap{"aws": jsonMap{"source": "hashicorp/aws", "version": "6.75.0"}}},
@@ -164,7 +165,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 				{"alias": "untagged", "region": "ap-southeast-2", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "skip_requesting_account_id": true, "max_retries": 1},
 			}},
 			"module": jsonMap{"api": jsonMap{"source": "./api", "providers": jsonMap{"aws": "aws", "aws.untagged": "aws.untagged"}, "name": "demo-dev-api", "description": "d", "log_group_name": "l",
-				"functions": s.functions, "routes": s.routes, "pools": s.pools}},
+				"functions": s.functions, "routes": s.routes, "pools": s.pools, "document_function": s.document}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -183,7 +184,17 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 		if out, err := terraformAt(server.URL, tf, dir, "plan", "-detailed-exitcode", "-input=false", "-no-color"); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
+		open := 0
 		for _, r := range fake.parts["routes"] {
+			if r["routeKey"] == "GET /openapi.json" {
+				target, _ := r["target"].(string)
+				integration := fake.parts["integrations"][strings.TrimPrefix(target, "integrations/")]
+				if r["authorizationType"] != "NONE" || integration["integrationUri"] != s.functions[s.document] {
+					t.Errorf("%s: the document is %v, from %v", s.name, r, integration)
+				}
+				open++
+				continue
+			}
 			want, _ := s.routes[r["routeKey"].(string)].(jsonMap)
 			scopes, _ := r["authorizationScopes"].([]any)
 			authorizer, _ := r["authorizerId"].(string)
@@ -191,7 +202,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 				t.Errorf("%s: a call is %v, want %v", s.name, r, want)
 			}
 		}
-		if len(fake.parts["routes"]) != len(s.routes) || len(fake.parts["authorizers"]) != len(s.pools) || len(fake.parts["integrations"]) != len(s.functions) {
+		if open != 1 || len(fake.parts["routes"]) != len(s.routes)+1 || len(fake.parts["authorizers"]) != len(s.pools) || len(fake.parts["integrations"]) != len(s.functions) {
 			t.Errorf("%s: something is missing or left over: %v", s.name, fake.parts)
 		}
 	}
