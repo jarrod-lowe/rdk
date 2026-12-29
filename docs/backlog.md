@@ -238,6 +238,22 @@ the same thing. Also:
 - Whether a shared source can hold more than policies, such as the schema for traces above.
 - How a pipeline gets to read a source that is private.
 
+## Where alarms go, as a matter of policy
+
+**Why.** An organisation usually has one place that alarms should go to. If each repository says where for itself, a new one can
+get it wrong or leave it out, and a change of place means a change in all of them.
+
+**What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
+
+**What it touches.** The alarms of R15 (DD-47), which are being designed. It waits for the external policies above, as a
+policy that each repository has to copy would not solve this.
+
+**Open questions.**
+
+- Whether a repository may choose another place, or only the organisation may.
+- How a policy names the place. It can differ by account and by type of environment, and its address holds an account's number, which
+  policies do not have today.
+
 ## In-prod testing: tests that run all the time
 
 **Why.** The tests after a deploy, which are being built as DD-45, run once, when something changed. Much breaks when nothing
