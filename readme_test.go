@@ -43,8 +43,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 23 {
-		t.Fatalf("found %d files, want 23: the README's examples are not where this test looks", len(files))
+	if len(files) != 26 {
+		t.Fatalf("found %d files, want 26: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)

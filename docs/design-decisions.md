@@ -2297,6 +2297,54 @@ project would write this policy again.
 
 ---
 
+## DD-43 — Addresses that projects publish for each other
+
+**Decision (the user's, 2026-12-29).** A project can publish the addresses of its entry points, and any rdk project in the same AWS
+account can read those of its environment with the same name. `kind: published-addresses` and `kind: external-addresses` do it,
+through SSM Parameter Store. The whole design is in `superpowers/specs/2026-12-29-published-addresses-design.md`.
+
+**Why.** Two repositories that use each other otherwise copy URLs and ARNs by hand, which puts account numbers in definitions and
+goes wrong when something is replaced. To read the other's Terraform state instead would show all that is in it.
+
+- **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
+  definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
+  they are a contract. For now only a module of the user's is a target, and there the publishing definition names the outputs, as rdk cannot see what they
+  hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
+- **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
+  address can move to another file. No two definitions publish the same one, and no two read the same project.
+- **Two kinds and not one**, as they share no field but the name and description.
+- **The naming policy decides where they are.** The default is `/published/<env>/<project>/<address>/<value>`. The environment comes
+  first, in a path that holds nothing else, because whoever may look in a path sees all that is below it. The policy gives three
+  answers: the environment's path (what its projects may read), the project's part (what it may write) and each name. rdk checks them:
+  a name is inside its project's path, no environment's path holds another's or the project's own parameters, and another project gets another path. The answers
+  cannot depend on the account or region, which rdk does not pass.
+- **The reader asks its own policy for the other project's names**, so both need the same one. If they differ, the address looks as if
+  it is missing, and the warning has the name that was looked for.
+- **No project can be called `published`**, as its own parameters would be where every project reads.
+- **What is missing is a warning, and an empty value.** So two projects can be deployed in any order, and removed too. The lookup is
+  one of a path, as Terraform stops if it asks for one parameter that is not there. A `check` block names each one
+  missing, and a test runs the pipeline's own scripts to see that this reaches the job's log.
+- **What is there and cannot be an address stops the deployment:** another type than `String`, or over 512 characters. The message names
+  the parameter, and never has its value. The publisher refuses an empty value too, and one of over 512.
+- **The values are shown in plans.** They are not secret, and a changed address should be seen in a review.
+- **A connection gives the addresses only.** Leave to call something is for R16. The size of an address is not known before the deployment,
+  so rdk warns if a function's variables may be too large, and does not refuse.
+
+**Not chosen.** Reading the other project's Terraform state, which has far more in it than addresses. An approval for each reader, which would
+be work for something that is not secret. `/<project>/<env>/`, where the project's own parameters are: a reader would see those too. One parameter
+with all the addresses as JSON, which a repository without rdk could not write a part of. An error for a missing address, which would make
+the order of deployments matter, and two projects that use each other could never start. A choice of environment for the reader, which
+would let `dev` call `prod`.
+
+**Residual risk / still open.**
+
+- **A false address.** An administrator, or a project with permissions that someone approved, could write one in another project's path.
+- **A module's output may hold something that is no address.** The review of the pull request is the only check.
+- **A reader has an old address until it is deployed again.**
+- **One account only.** Projects in two accounts cannot read each other's.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2333,6 +2381,7 @@ project would write this policy again.
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

@@ -306,6 +306,16 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 - **`access` refuses `apigateway:PUT` on `/tags/*`**, and says that rdk adds it. That is so for the deploy role only. A function that
   makes a tagged stage of a REST API needs it, and has to ask for `Resource: "*"` with a reason.
 
+## Published addresses: what is left
+
+A project publishes the addresses of its own modules, and others read them (DD-43). Not done:
+
+- **Other kinds as targets.** A kind joins by saying what its definitions can publish (`kind.AddressSource`).
+- **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
+- **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
+- **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
+  the results of its checks, so the comment could list them.
+
 ## Roles that someone outside the account may use
 
 **Why.** A raw module can make an IAM role, and the apply role can hold it only to the path, the names and the
