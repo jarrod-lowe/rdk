@@ -9,7 +9,7 @@ plans every pull request and deploys when it is merged.
 rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS itself:
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. The code in
-`handlers/`, `hooks/` and `terraform/` is yours.
+`handlers/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
 
@@ -780,6 +780,61 @@ defaults:
 
 A definition can also set its own number, as `burst: 40`. No value means "no limit".
 
+## Test what was deployed
+
+Tests of the code run before a deployment. These run after it, against the API itself, so they also find what is wrong
+between the parts: a permission, a route, a setting. `rdk/smoke.yaml` names the calls that they make:
+
+```yaml
+kind: deploy-tests
+name: smoke
+description: Checks that the API answers after each deployment
+connections:
+  core: [{ calls: [getThread] }]
+```
+
+`rdk apply` writes a file with working tests for each call, once, and then that file is yours. This is the start of
+`core_get_thread_call_test.go`, in `deploy-tests/smoke/`, after a check of the answer was added:
+
+```go
+package smoke_test
+
+import (
+	"testing"
+
+	"github.com/acme/notes/rdk-managed/deploy-tests/smoke"
+)
+
+func TestCoreGetThreadAnswers(t *testing.T) {
+	reply := smoke.Core(t).GetThread(smoke.CoreGetThreadRequest{Id: "a1"})
+	reply.Answered()
+	var thread struct{ Subject string }
+	if reply.JSON(&thread); thread.Subject == "" {
+		t.Error("the thread has no subject")
+	}
+}
+```
+
+- **The pipeline runs them after it has deployed each environment.** If they fail in `dev` or `stage`, production is not deployed. In
+  production a failure undoes nothing, and marks the run as failed.
+- **The tests that rdk writes** check two things of each call: a signed request reaches the function and does not make it fail, and AWS refuses
+  one that is not signed. A call that is not written yet, and answers 501, passes.
+- **The test of a call that can change something is skipped** until you say what it sends.
+- **To keep a test out of production,** or out of any other type of environment, ask for the type:
+  `if deploytest.EnvironmentType(t) == deploytest.Prod { t.Skip("this test writes") }`. The package is
+  `rdk-managed/deploytest`.
+- **They may make the calls that you name and no others,** with a role of their own. No other branch, repository or job can use it.
+- **Another call gets a file of its own,** and your other files stay as they are. If you no longer name a call, `rdk apply` says which
+  file to delete. For no tests of a call, leave only the `package` line in its file.
+- **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
+  production, where that is allowed.
+
+They run from your own computer too, against what is deployed now, with your own AWS login:
+
+```sh
+rdk-managed/pipeline/deploy-tests.sh dev
+```
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
@@ -834,6 +889,9 @@ AI agent included, can approve.
 The run says what went wrong, and in which definition. What was already made stays, and if it
 was `dev` or `stage`, production is not started. Correct it in a new pull request, and merge
 that: the deployment carries on from there.
+
+If only [the tests](#test-what-was-deployed) failed, and what they found was not the code, such as a service that was
+down, choose **Re-run failed jobs**: that runs the tests again, and then goes on to production.
 
 ## Upgrade
 
