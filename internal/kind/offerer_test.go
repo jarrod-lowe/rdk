@@ -97,6 +97,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"ai-model":       {true, false},
 		"dynamodb-table": {true, false},
 		"http-api":       {true, false},
+		"queue":          {true, false},
 		"s3-bucket":      {true, false},
 		"lambda":         {true, true},
 		"terraform":      {false, true},

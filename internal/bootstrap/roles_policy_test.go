@@ -246,6 +246,7 @@ const (
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
 
 	// A profile is in the model's region, and AWS makes up the end of its ARN.
 	// So does an API's, and there is no account in it. callARN is how that of a call starts.
@@ -1068,7 +1069,7 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "queue": queueARN + "acme-dev-photos"}
 	// A table's tags count from the start, and a new bucket's do not yet.
 	tags := map[string]keys{"dynamodb-table": {"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.

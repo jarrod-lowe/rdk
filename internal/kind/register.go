@@ -8,6 +8,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -24,6 +25,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	lambda.New(),
 	s3bucket.New(),
 	dynamodbtable.New(),
+	queue.New(),
 	rawterraform.New(),
 )...)
 

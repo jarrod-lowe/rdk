@@ -1,0 +1,193 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "archive": {
+      "description": "Emails that another system fetches, one day",
+      "name": "${replace(replace(var.names[\"archive\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"archive\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue"
+    },
+    "core-table": {
+      "description": "Accounts and their mail",
+      "expiry": "ttl",
+      "name": "${replace(replace(var.names[\"core-table\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "index-mail": {
+      "description": "Emails that wait to be indexed",
+      "function_arn": "${module.worker.function_arn}",
+      "function_role_name": "${module.worker.role_name}",
+      "function_timeout_seconds": "${module.worker.timeout_seconds}",
+      "max_concurrent": "${var.settings[\"index-mail\"][\"max_concurrent\"]}",
+      "name": "${replace(replace(var.names[\"index-mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retry": {
+        "waits_seconds": "${var.settings[\"index-mail\"][\"retry.waits_seconds\"]}"
+      },
+      "senders": {
+        "0": {
+          "rule": "${var.settings[\"index-mail\"][\"senders[0].rule\"]}"
+        },
+        "1": {
+          "bus": "mail/imports",
+          "rule": "imported"
+        },
+        "2": {
+          "role": "${var.settings[\"index-mail\"][\"senders[2].role\"]}"
+        }
+      },
+      "set_aside_name": "${replace(replace(var.names[\"index-mail\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue"
+    },
+    "outbox": {
+      "deletion_protection": false,
+      "description": "Emails that wait to be sent",
+      "function_arn": "${module.sender.function_arn}",
+      "function_role_name": "${module.sender.role_name}",
+      "function_timeout_seconds": "${module.sender.timeout_seconds}",
+      "max_concurrent": "${var.settings[\"outbox\"][\"max_concurrent\"]}",
+      "name": "${replace(replace(var.names[\"outbox\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retry": {
+        "waits_seconds": [
+          60,
+          300,
+          900,
+          3600
+        ]
+      },
+      "set_aside_name": "${replace(replace(var.names[\"outbox\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue"
+    },
+    "sender": {
+      "callers": {
+        "outbox": "${module.outbox.for_function}"
+      },
+      "connection_values": {
+        "OUTBOX_QUEUE_URL": "${module.outbox.url}"
+      },
+      "description": "Sends emails, and puts the later parts of a long list back",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"sender\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"sender\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "sqs:SendMessage"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.outbox.arn}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"sender\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/sender.zip"
+    },
+    "summarise": {
+      "description": "Emails that wait for a summary",
+      "function_arn": "${module.worker.function_arn}",
+      "function_role_name": "${module.worker.role_name}",
+      "function_timeout_seconds": "${module.worker.timeout_seconds}",
+      "max_concurrent": "${var.settings[\"summarise\"][\"max_concurrent\"]}",
+      "messages_per_call": 5,
+      "name": "${replace(replace(var.names[\"summarise\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retry": {
+        "waits_seconds": [
+          60,
+          300,
+          900,
+          3600
+        ]
+      },
+      "set_aside_name": "${replace(replace(var.names[\"summarise\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue"
+    },
+    "worker": {
+      "callers": {
+        "index-mail": "${module.index-mail.for_function}",
+        "summarise": "${module.summarise.for_function}"
+      },
+      "connection_values": {
+        "CORE_TABLE_TABLE_ARN": "${module.core-table.arn}",
+        "CORE_TABLE_TABLE_NAME": "${module.core-table.name}",
+        "OUTBOX_QUEUE_URL": "${module.outbox.url}"
+      },
+      "description": "Indexes and summarises emails",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:BatchWriteItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core-table.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sqs:SendMessage"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.outbox.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"worker\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 60,
+      "zip_path": "${path.module}/../../.rdk/build/worker.zip"
+    }
+  }
+}
