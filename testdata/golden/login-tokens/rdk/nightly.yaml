@@ -1,0 +1,8 @@
+kind: lambda
+name: nightly
+description: Counts the notes of the day
+input: { type: NightlyRequest }
+output: { type: NightlyResult }
+connections:
+  core:
+    - { calls: [countNotes] }

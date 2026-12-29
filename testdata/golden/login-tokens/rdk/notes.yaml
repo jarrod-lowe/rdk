@@ -1,0 +1,9 @@
+kind: lambda
+name: notes
+description: Answers the calls of people who are logged in
+connections: { uploads: [{}] }
+limits:
+  own-files:
+    description: The files of the person who is logged in
+    values: { person: { from: token.sub } }
+    allow: { uploads: [{ folder: "people/${person}" }] }
