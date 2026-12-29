@@ -10,6 +10,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -25,7 +26,7 @@ func (fakeConsumer) Schema() schema.Kind {
 	}}
 }
 func (fakeConsumer) Capabilities() []offer.Capability { return nil }
-func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered) []schema.FieldError {
+func (fakeConsumer) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
 	return nil
 }
 func (fakeConsumer) DeliveredKey(_, key string) string { return key }
@@ -219,7 +220,7 @@ func TestUnknownFieldListsConnections(t *testing.T) {
 	fn := "kind: lambda\nname: x\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
 	for text, want := range map[string]bool{fn + "colour: red\n": true, fn + "connections: {}\ncolour: red\n": true, "kind: s3-bucket\nname: x\ndescription: d\ncolour: red\n": false} {
 		_, _, err := Dir(memWith(t, map[string]string{"config.yaml": goodConfig, "x.yaml": text}), "rdk")
-		if d := diagOf(t, err); d.Code != diag.CodeUnknownField || strings.HasSuffix(d.Hint, ", connections") != want {
+		if d := diagOf(t, err); d.Code != diag.CodeUnknownField || strings.HasSuffix(d.Hint, ", connections, limits") != want {
 			t.Errorf("%s\n%v, hint %q", text, err, d.Hint)
 		}
 	}
@@ -276,7 +277,12 @@ func TestFieldProblemsDetectsIncoherence(t *testing.T) {
 		"bool default that is a string": {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Default: "true"},
 		"choices on bool":               {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Choices: []string{"true"}},
 		"choices on int":                {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Choices: []string{"1"}},
-		"named connections":             {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
+		"words on a string":             {Name: "a", Type: schema.StringType, Description: "d", Example: "e", Words: []string{"never"}},
+		"entry on a string": {Name: "a", Type: schema.StringType, Description: "d", Example: "e",
+			Entry: []schema.Field{{Name: "b", Type: schema.IntType, RdkDefault: 1}}},
+		"entry without rdk's own value": {Name: "a", Type: schema.IdentifierType, Description: "d", Example: "e",
+			Entry: []schema.Field{{Name: "b", Type: schema.IntType}}},
+		"named connections": {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
 	}
 	for name, f := range bad {
 		if got := fieldProblems("fake", []schema.Field{f}); len(got) != 1 {
@@ -346,6 +352,18 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if len(f.IntChoices) > 0 && f.Type != schema.IntType {
 			bad("has IntChoices but type %q does not use them", f.Type)
 		}
+		if len(f.Words) > 0 && f.Type != schema.IntType {
+			bad("has Words but type %q does not use them", f.Type)
+		}
+		if len(f.Entry) > 0 && f.Type != schema.IdentifierType {
+			bad("has an Entry, whose name is an identifier, and not of type %q", f.Type)
+		}
+		for _, e := range f.Entry {
+			if e.RdkDefault == nil {
+				bad("its entry's %s has no RdkDefault, for where no entry says anything", e.Name)
+			}
+		}
+		out = append(out, fieldProblems(owner+": field "+f.Name, f.Entry)...)
 		if f.Pattern != "" {
 			if _, err := regexp.Compile(f.Pattern); err != nil {
 				bad("pattern does not compile: %v", err)
@@ -358,6 +376,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			}
 		} else if f.PatternHint != "" {
 			bad("has a PatternHint but no Pattern")
+		}
+		if f.ByType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
+			bad("ByType applies only to a map of scalars, not %q", f.Type)
 		}
 		if f.RejectNumber && f.Type != schema.StringType {
 			bad("RejectNumber applies only to StringType, not %q", f.Type)
@@ -373,8 +394,8 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		switch {
 		case f.Type == schema.ListType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType)):
 			bad("is a list whose Item is missing or not a string type")
-		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
-			bad("is a map whose Item is missing or not a string, number, scalar or object type")
+		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
+			bad("is a map whose Item is missing or not a string, number, bool, scalar or object type")
 		case f.Type != schema.ListType && f.Type != schema.MapType && f.Item != nil:
 			bad("has an Item but type %q is neither a list nor a map", f.Type)
 		case f.Type == schema.MapType:

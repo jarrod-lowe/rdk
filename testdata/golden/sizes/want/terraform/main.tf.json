@@ -26,6 +26,7 @@
   "module": {
     "labeller": {
       "description": "Labels images",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"labeller\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 256,
       "name": "${replace(replace(var.names[\"labeller\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -38,6 +39,7 @@
     },
     "reporter": {
       "description": "Reports what was made",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"reporter\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 1024,
       "name": "${replace(replace(var.names[\"reporter\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -50,6 +52,7 @@
     },
     "sweeper": {
       "description": "Removes old thumbnails",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"sweeper\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"sweeper\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -62,6 +65,7 @@
     },
     "thumbnailer": {
       "description": "Makes thumbnails of uploaded images",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": "${var.settings[\"thumbnailer\"][\"memory_mb\"]}",
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

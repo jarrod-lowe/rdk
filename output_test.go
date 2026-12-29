@@ -39,11 +39,13 @@ func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
 		// The logger is the exception: it is what everything else routes through.
 		// So is lambdaruntime: it is not rdk's CLI but the code rdk ships into
 		// the user's Lambda, where stdout is the log stream CloudWatch reads.
+		// So is lambdalimits, which has to log a failure before lambdaruntime starts.
 		// And buildtool: a standalone program rdk ships into the user's repo,
 		// whose own stdout and stderr are its user interface.
 		// And testkit, which only tests use.
 		if q := filepath.ToSlash(p); strings.HasPrefix(q, "internal/logger/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/lambdaruntime/") ||
+			strings.HasPrefix(q, "internal/kind/lambda/lambdalimits/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/buildtool/") ||
 			strings.HasPrefix(q, "internal/testkit/") {
 			return nil

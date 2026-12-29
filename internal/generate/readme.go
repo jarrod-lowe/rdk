@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
-	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -53,6 +52,7 @@ func connectionsSection(g connect.Graph) string {
 				writeGrants(&b, l)
 			}
 		}
+		writeLimits(&b, n)
 		if len(n.In) > 0 {
 			b.WriteString("\nConnected from:\n\n")
 			for _, in := range n.In {
@@ -63,6 +63,35 @@ func connectionsSection(g connect.Graph) string {
 		writeReferences(&b, n)
 	}
 	return b.String()
+}
+
+// writeLimits says what one caller may do through the connections above.
+func writeLimits(b *strings.Builder, n connect.Node) {
+	if len(n.Limits) == 0 {
+		return
+	}
+	b.WriteString("\nLimits. The function's code gets AWS credentials only by these, for the caller of each\n")
+	b.WriteString("invocation, and never those of its role, which can do all of the above:\n\n")
+	for _, l := range n.Limits {
+		b.WriteString(fmt.Sprintf("- %s: %s\n", l.Name, escapeNewlines(escapeMarkdown(l.Description))))
+		for _, e := range l.Allow {
+			b.WriteString(fmt.Sprintf("  - Allows, on %s: %s\n", e.Target, strings.Join(settingItems(e.Settings), ", ")))
+		}
+		for _, v := range l.Values {
+			b.WriteString(fmt.Sprintf("  - %s is %s\n", codeSpan("${"+v.Name+"}"), limitSource(v)))
+		}
+	}
+}
+
+// limitSource says where a value of the caller comes from.
+func limitSource(v offer.LimitValue) string {
+	switch v.Source {
+	case offer.FromToken:
+		return "the claim " + codeSpan(v.Detail) + " of the login token, which the API has checked"
+	case offer.FromCaller:
+		return "the name of the AWS role that signed the request"
+	}
+	return "the field " + codeSpan(v.Detail) + " of the function's input, as its caller sends it"
 }
 
 // writeGrants says which permissions a connection makes that the consumer's kind
@@ -90,7 +119,7 @@ func writeGrants(b *strings.Builder, l connect.Link) {
 			}
 			b.WriteString(fmt.Sprintf("  - %s: %s on %s%s\n", who, strings.Join(actions, ", "), resourceList(g.Resources), withCondition(len(g.Condition) > 0)))
 		case !g.ByRdk:
-			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s\n", strings.Join(actions, ", ")))
+			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s%s\n", strings.Join(actions, ", "), withCondition(len(g.Condition) > 0)))
 		}
 	}
 }
@@ -246,18 +275,17 @@ func writeProfile(b *strings.Builder, p perm.Profile, graph connect.Graph) {
 
 // writeSettings writes the settings as `key: value` code spans, sorted by key.
 func writeSettings(b *strings.Builder, settings map[string]any) {
-	keys := make([]string, 0, len(settings))
-	for k := range settings {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	items := make([]string, 0, len(keys))
-	for _, k := range keys {
-		items = append(items, codeSpan(k+": "+settingText(settings[k])))
-	}
-	if len(items) > 0 {
+	if items := settingItems(settings); len(items) > 0 {
 		b.WriteString(fmt.Sprintf("  - Settings: %s\n", strings.Join(items, ", ")))
 	}
+}
+
+func settingItems(settings map[string]any) []string {
+	var items []string
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		items = append(items, codeSpan(k+": "+settingText(settings[k])))
+	}
+	return items
 }
 
 // settingText renders a setting value deterministically.
@@ -487,27 +515,46 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
 	var b strings.Builder
 	b.WriteString("\n## Settings from policies\n\n")
-	b.WriteString("A `kind: policy` in `rdk/` says what a size means in each type of environment, and what\n")
-	b.WriteString("holds where a definition says nothing. A value in a definition comes before a default.\n\n")
+	b.WriteString("A policy in `rdk/` says what a size, or another name that a definition asks for,\n")
+	b.WriteString("means in each type of environment, and what holds where a definition says nothing. A\n")
+	b.WriteString("value in a definition comes before a default.\n\n")
 	for _, d := range defs {
-		k, ok := kind.Lookup(d.Kind)
-		if !ok {
-			continue
+		for _, s := range given.All(d.Name) {
+			if listed[about{d.Kind, s.Name}] {
+				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs)))
+			}
 		}
-		for _, f := range k.Schema().Fields {
-			if !listed[about{d.Kind, f.Name}] {
+	}
+	return b.String()
+}
+
+// variablesSection is the README's list of the variables of functions that differ between
+// environments. The rest are in main.tf.json as they are. With none, or no environments,
+// there is no section.
+func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
+	if len(envs) == 0 || !given.VariablesVary() {
+		return ""
+	}
+	defs = slices.Clone(defs)
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var b strings.Builder
+	b.WriteString("\n## Variables that differ between environments\n\n")
+	b.WriteString("A definition gives each of these a value for each type of environment. Any other variable\n")
+	b.WriteString("in a definition is the same everywhere.\n\n")
+	for _, d := range defs {
+		for _, v := range given.Variables(d.Name) {
+			if v.Same != nil {
 				continue
 			}
-			i := slices.IndexFunc(given.Of(d.Name), func(s settings.Setting) bool { return s.Name == f.Name })
-			var says string
-			if i >= 0 {
-				says = policyText(given.Of(d.Name)[i], envs)
-			} else if own, ok := d.Attrs[f.Name]; ok {
-				says = fmt.Sprintf("%v in every environment (from %s)", own, codeSpan("rdk/"+d.File))
-			} else {
-				says = fmt.Sprintf("%v in every environment (rdk's default)", f.RdkDefault)
+			var values []string
+			for _, e := range envs {
+				text := "empty"
+				if value := settingText(v.In[e.Name].Value); value != "" {
+					text = codeSpan(value)
+				}
+				values = append(values, text+" in "+codeSpan(e.Name))
 			}
-			b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(f.Name), says))
+			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(v.Path[1]), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
 		}
 	}
 	return b.String()
@@ -520,11 +567,21 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 	for _, e := range envs {
 		v := s.In[e.Name]
 		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
+		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
-		if v.Source.Size != "" {
-			source = "size " + codeSpan(v.Source.Size) + ", from " + codeSpan("rdk/"+v.Source.File)
-		} else if v.Source.File != "" {
-			source = "a default, from " + codeSpan("rdk/"+v.Source.File)
+		switch {
+		case v.Source.Entry != "":
+			source = v.Source.Field + " " + codeSpan(v.Source.Entry) + ", from " + file
+			if v.Source.Chosen != "" {
+				source += ", by a default"
+			}
+			if v.Source.Chosen != "" && v.Source.Chosen != v.Source.File {
+				source += " in " + codeSpan("rdk/"+v.Source.Chosen)
+			}
+		case v.Source.Key != "":
+			source = "a default, from " + file
+		case v.Source.File != "":
+			source = "from " + file
 		}
 		sources = append(sources, source)
 	}

@@ -57,6 +57,13 @@ type UserModule interface {
 	OutputDescriptions(attrs map[string]any) map[string]string
 }
 
+// Governed is an optional capability of a Module: the kinds of policy that it accepts,
+// such as policy/lambda (DD-36). Only those have a say in its definitions.
+type Governed interface {
+	Module
+	Policies() []string
+}
+
 // Publisher is an optional capability of a Module: outputs that other
 // definitions may refer to (DD-12). Not every output of the module is one: those
 // listed are a contract, and a test checks that the module has them.
@@ -228,8 +235,10 @@ type Consumer interface {
 	// capped as a whole, so its own variables share the quota with connection
 	// values) and returns what is wrong: errors, and warnings for what it cannot
 	// check (a code for which diag.IsWarning holds). Nil means all is well.
-	// Every code must be registered (diag.Known), as for Validate.
-	CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError
+	// Every code must be registered (diag.Known), as for Validate. envs is every
+	// environment, sorted by name, since a value may differ between them
+	// (schema.Field.ByType).
+	CheckReceived(attrs map[string]any, effects []offer.Rendered, envs []naming.Environment) []schema.FieldError
 	// DeliveredKey is the name this kind receives a value by. key is the
 	// offer's, such as bucket_name, and says nothing of the target: a kind that
 	// puts every connection's values in one place adds the target's name (a
@@ -244,6 +253,24 @@ type Consumer interface {
 	// module inputs. It returns an error if an input clashes with one
 	// ModuleCall already sets. Each effect's Source is its target.
 	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
+}
+
+// Limiter is an optional capability of a Consumer that is also a GoRequirer: its definitions
+// may have `limits:`, which narrow what one caller may do through its connections (DD-37).
+// Generate gets them in its Context.
+type Limiter interface {
+	Consumer
+	GoRequirer
+	// CheckLimits checks a definition's limits, as far as they do not depend on the targets,
+	// which the resolver has checked. Its results are as CheckReceived's.
+	CheckLimits(attrs map[string]any, limits []offer.Limit) []schema.FieldError
+	// LimitPolicies is what the role of a definition with limits has to be allowed, besides
+	// what its connections give. No other role gets it. The permissions boundary has to
+	// allow it too, which a test checks.
+	LimitPolicies() []offer.IdentityPolicy
+	// LimitGoRequires is the modules that the code of a definition with limits needs, besides
+	// GoRequires. A project without limits is not asked for them.
+	LimitGoRequires() []emit.GoRequire
 }
 
 // buildRegistry indexes kinds by name, rejecting a duplicate name as a

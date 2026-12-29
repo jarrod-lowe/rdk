@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -35,7 +36,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if err != nil {
 		return Explanation{}, warnings, err
 	}
-	d, k, err := find(defs, dir, name)
+	d, err := find(defs, dir, name)
 	if err != nil {
 		return Explanation{}, warnings, err
 	}
@@ -43,18 +44,22 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if t.columns, t.byType, err = columns(defs, dir, env); err != nil {
 		return Explanation{}, warnings, err
 	}
-	// With any size or default that rdk apply refuses, no value is certain.
+	// With anything in a policy that rdk apply refuses, no value is certain.
 	resolved, wrong := settings.Resolve(defs)
 	if err := connect.Error(wrong); err != nil {
 		return Explanation{}, warnings, err
 	}
-	for _, f := range k.Schema().Fields {
-		if f.RdkDefault == nil {
-			continue
-		}
-		r := row{setting: f.Name}
+	for _, s := range resolved.All(d.Name) {
+		r := row{setting: s.Name}
 		for _, e := range t.columns {
-			r.cells = append(r.cells, resolved.Why(d, f, e.Type))
+			r.cells = append(r.cells, resolved.Why(d, s, e.Type))
+		}
+		t.rows = append(t.rows, r)
+	}
+	for _, v := range resolved.Variables(d.Name) { // a definition's own, which nothing is behind
+		r := row{setting: v.Name}
+		for _, e := range t.columns {
+			r.cells = append(r.cells, []settings.Value{v.For(e.Type)})
 		}
 		t.rows = append(t.rows, r)
 	}
@@ -68,21 +73,21 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 }
 
 // find is the definition of a resource, or an error that lists all there are.
-func find(defs []parse.Definition, dir, name string) (parse.Definition, kind.Kind, error) {
+func find(defs []parse.Definition, dir, name string) (parse.Definition, error) {
 	var known []string
 	summary := ""
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if _, ok := k.(kind.Module); ok {
 			if d.Name == name {
-				return d, k, nil
+				return d, nil
 			}
 			known = append(known, d.Name)
 		} else if d.Name == name {
 			summary = fmt.Sprintf("%q is not a resource: its kind is %s (%s/%s)", name, d.Kind, dir, d.File)
 		}
 	}
-	return parse.Definition{}, nil, unknown(diag.CodeResourceUnknown, "resource", name, summary, known,
+	return parse.Definition{}, unknown(diag.CodeResourceUnknown, "resource", name, summary, known,
 		"there are none yet: add a definition in "+dir+"/")
 }
 
@@ -152,7 +157,10 @@ type row struct {
 	cells   [][]settings.Value // for each column, what gives a value: the first holds
 }
 
-const gap = "  "
+const (
+	gap  = "  "
+	none = "none"
+)
 
 // text is the table: a row for each setting, a column for each environment, and then who
 // says so. If that differs between environments, there is a line for each.
@@ -183,7 +191,7 @@ func (t table) text() string {
 		line := pad(r.setting, first)
 		var sources []string
 		from := map[string][]string{} // source -> the names of its columns
-		var none []string
+		var missing []string
 		for i, c := range r.cells {
 			line += pad(cell(c[0]), width)
 			source := t.source(c[0].Source, t.one)
@@ -192,7 +200,7 @@ func (t table) text() string {
 			}
 			from[source] = append(from[source], t.columns[i].Name)
 			if c[0].Value == nil {
-				none = append(none, t.columns[i].Name)
+				missing = append(missing, t.columns[i].Name)
 			}
 		}
 		for i, source := range sources {
@@ -205,8 +213,8 @@ func (t table) text() string {
 			}
 			lines = append(lines, line+says)
 		}
-		if len(none) > 0 {
-			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(none)))
+		if len(missing) > 0 {
+			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(missing)))
 		}
 	}
 	if t.byType {
@@ -221,12 +229,18 @@ func (t table) text() string {
 	return strings.Join(lines, "\n")
 }
 
-// cell is a value in the table. Without one, rdk apply refuses the environment.
+// cell is a value in the table. Without one, rdk apply refuses the environment. A text
+// that the table would hide, break or confuse with that is in quotes.
 func cell(v settings.Value) string {
 	if v.Value == nil {
-		return "none"
+		return none
 	}
-	return fmt.Sprint(v.Value)
+	text := fmt.Sprint(v.Value)
+	quoted := strconv.Quote(text)
+	if text == "" || text == none || strings.TrimSpace(text) != text || len(quoted) != len(text)+len(`""`) {
+		return quoted
+	}
+	return text
 }
 
 // source is where a value came from, in words, and under which key if asked.
@@ -235,8 +249,8 @@ func (t table) source(s settings.Source, key bool) string {
 	switch {
 	case s == settings.Source{}:
 		return "rdk's own default"
-	case s.Size != "":
-		out = fmt.Sprintf("size %q in %s/%s", s.Size, t.dir, s.File)
+	case s.Entry != "":
+		out = fmt.Sprintf("%s %q in %s/%s", s.Field, s.Entry, t.dir, s.File)
 	case s.Key != "":
 		out = fmt.Sprintf("a default in %s/%s", t.dir, s.File)
 	default:
@@ -244,6 +258,12 @@ func (t table) source(s settings.Source, key bool) string {
 	}
 	if key && s.Key != "" {
 		out += ", under " + s.Key
+	}
+	if s.Chosen != "" {
+		out += ", by a default"
+		if s.Chosen != s.File {
+			out += " in " + t.dir + "/" + s.Chosen
+		}
 	}
 	return out
 }
@@ -265,9 +285,9 @@ func (t table) records() []diag.Diagnostic {
 				lost = append(lost, fmt.Sprintf("%v (%s)", v.Value, t.source(v.Source, true)))
 				items = append(items, t.attrs(v))
 			}
-			text := fmt.Sprintf("%s is %v in %s: %s", r.setting, c[0].Value, e.Name, t.source(c[0].Source, true))
+			text := fmt.Sprintf("%s is %s in %s: %s", r.setting, cell(c[0]), e.Name, t.source(c[0].Source, true))
 			if c[0].Value == nil {
-				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, t.source(c[0].Source, true))
+				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, strings.TrimPrefix(t.source(c[0].Source, true), "from "))
 			}
 			if len(lost) > 0 {
 				text += ", in place of " + settings.And(lost)
@@ -283,9 +303,11 @@ func (t table) records() []diag.Diagnostic {
 func (t table) attrs(v settings.Value) []diag.Attr {
 	var out []diag.Attr
 	switch value := v.Value.(type) {
-	case nil: // a size with none
+	case nil: // an entry with none
 	case int:
 		out = append(out, diag.Int("value", value))
+	case bool:
+		out = append(out, diag.Bool("value", value))
 	default:
 		out = append(out, diag.Str("value", fmt.Sprint(value)))
 	}
@@ -295,8 +317,11 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 	if v.Source.Key != "" {
 		out = append(out, diag.Str("key", v.Source.Key))
 	}
-	if v.Source.Size != "" {
-		out = append(out, diag.Str("size", v.Source.Size))
+	if v.Source.Entry != "" {
+		out = append(out, diag.Str(v.Source.Field, v.Source.Entry))
+	}
+	if v.Source.Chosen != "" {
+		out = append(out, diag.Str("default_in", t.dir+"/"+v.Source.Chosen))
 	}
 	return out
 }

@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-yaml"
+
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -20,7 +23,11 @@ var mapFields = []schema.Field{
 		}}},
 	{Name: "memory", Type: schema.MapType, Description: "numbers", Example: "{ dev: 128 }",
 		Item: &schema.Field{Type: schema.IntType, Min: intp(128), Description: "m", Example: "128"}},
+	{Name: "locked", Type: schema.MapType, Description: "on or off", Example: "{ dev: false }",
+		Item: &schema.Field{Type: schema.BoolType, Description: "l", Example: "false"}},
 	{Name: "plain", Type: schema.MapType, Description: "plain values", Example: "{ size: 5 }",
+		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
+	{Name: "typed", Type: schema.MapType, ByType: true, Description: "plain values, or by type", Example: "{ size: { default: 5 } }",
 		Item: &schema.Field{Type: schema.ScalarType, Description: "p", Example: "5"}},
 }
 
@@ -52,6 +59,66 @@ func TestMapFieldParsesWholeNumbers(t *testing.T) {
 	}
 }
 
+func TestMapFieldParsesTrueAndFalse(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "locked: { dev: false, prod: true }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"dev": false, "prod": true}; !reflect.DeepEqual(attrs["locked"], want) {
+		t.Errorf("locked = %#v, want %#v", attrs["locked"], want)
+	}
+	_, err = validateFake(t, mapFields, "locked: { dev: \"false\" }\n")
+	if d := diagOf(t, err); d.Summary != `field "locked.dev" must be true or false, got string "false"` || d.Hint != "write dev: true or dev: false, without quotes" {
+		t.Errorf("%+v", d)
+	}
+}
+
+// A policy can give a setting that is on or off, and off is a value.
+func TestAPolicyParsesTrueAndFalse(t *testing.T) {
+	protected := schema.Field{Name: "protected", Type: schema.BoolType, Sized: true, RdkDefault: true, Description: "d", Example: "false"}
+	about := schema.Kind{Name: "door", Fields: []schema.Field{protected,
+		{Name: "safety", Type: schema.IdentifierType, Description: "d", Example: "e", Entry: []schema.Field{protected}}}}
+	k := policy.New("policy/door", about).Schema()
+	if problems := fieldProblems(k.Name, k.Fields); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	parse := func(body string) (map[string]any, error) {
+		var doc map[string]any
+		if err := yaml.Unmarshal([]byte("name: f\ndescription: d\n"+body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return validateFields("f.yaml", k.Name, k, doc)
+	}
+	off := map[string]any{"protected": map[string]any{"default": false, "prod": true}}
+	for body, want := range map[string]map[string]any{
+		"sizes: { open: { protected: { default: false, prod: true } } }\n":  {"sizes": map[string]any{"open": off}, "defaults": map[string]any{}},
+		"safety: { open: { protected: { default: false, prod: true } } }\n": {"safety": map[string]any{"open": off}, "defaults": map[string]any{}},
+		"defaults: { protected: { default: false, prod: true } }\n":         {"defaults": off},
+		"defaults: { protected: { dev: false } }\n":                         {"defaults": map[string]any{"protected": map[string]any{"dev": false}}},
+	} {
+		attrs, err := parse(body)
+		if err != nil {
+			t.Errorf("%q: %v", body, err)
+			continue
+		}
+		delete(attrs, "name")
+		delete(attrs, "description")
+		if !reflect.DeepEqual(attrs, want) {
+			t.Errorf("%q: %#v, want %#v", body, attrs, want)
+		}
+	}
+	for body, field := range map[string]string{
+		"defaults: { protected: { prod: \"no\" } }\n":      "defaults.protected.prod",
+		"sizes: { open: { protected: { default: 0 } } }\n": "sizes.open.protected.default",
+	} {
+		if _, err := parse(body); err == nil {
+			t.Errorf("%q: accepted", body)
+		} else if d := diagOf(t, err); d.Code != diag.CodeFieldNotBool || d.Field != field {
+			t.Errorf("%q: %+v", body, d)
+		}
+	}
+}
+
 func TestMapFieldParsesPlainValues(t *testing.T) {
 	attrs, err := validateFake(t, mapFields, "plain: { a: text, b: 5, c: false, d: \"5\", e: \"\", f: \"1.5\" }\n")
 	if err != nil {
@@ -59,6 +126,17 @@ func TestMapFieldParsesPlainValues(t *testing.T) {
 	}
 	if want := map[string]any{"a": "text", "b": 5, "c": false, "d": "5", "e": "", "f": "1.5"}; !reflect.DeepEqual(attrs["plain"], want) {
 		t.Errorf("plain = %#v, want %#v", attrs["plain"], want)
+	}
+}
+
+// The keys are for internal/settings to check, as it knows the environments.
+func TestMapFieldParsesValuesByType(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "typed: { a: 5, b: { default: 5, prod: \"\", other: false }, c: {} }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"a": 5, "b": schema.ByType{"default": 5, "prod": "", "other": false}, "c": schema.ByType{}}; !reflect.DeepEqual(attrs["typed"], want) {
+		t.Errorf("typed = %#v, want %#v", attrs["typed"], want)
 	}
 }
 
@@ -82,11 +160,19 @@ func TestMapFieldDiagnosticsUseDottedPaths(t *testing.T) {
 		{"accounts: { dev: [a] }\n", diag.CodeFieldNotString, "accounts.dev"},
 		{"memory: { dev: a }\n", diag.CodeFieldNotInt, "memory.dev"},
 		{"memory: { dev: 64 }\n", diag.CodeIntOutOfRange, "memory.dev"},
+		{"locked: { dev: 0 }\n", diag.CodeFieldNotBool, "locked.dev"},
+		{"locked: { dev: null }\n", diag.CodeFieldNotBool, "locked.dev"},
 		{"plain: { dev: 1.5 }\n", diag.CodeFieldNotScalar, "plain.dev"},
 		{"plain: { dev: null }\n", diag.CodeFieldNotScalar, "plain.dev"},
 		{"plain: { dev: [a] }\n", diag.CodeFieldNotScalar, "plain.dev"},
 		{"plain: { dev: \"${x}\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
 		{"plain: { dev: \"%{ if x }\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
+		{"plain: { dev: { default: 5 } }\n", diag.CodeFieldNotScalar, "plain.dev"},
+		{"typed: { a: [5] }\n", diag.CodeFieldNotScalar, "typed.a"},
+		{"typed: { a: { prod: 1.5 } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
+		{"typed: { a: { prod: null } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
+		{"typed: { a: { prod: { default: 5 } } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
+		{"typed: { a: { prod: \"${x}\" } }\n", diag.CodeTemplateSyntax, "typed.a.prod"},
 		{"envs: { dev: nope }\n", diag.CodeFieldNotObject, "envs.dev"},
 		{"envs: { dev: {} }\n", diag.CodeMissingField, "envs.dev.region"},
 		{"envs: { dev: { region: a, bogus: 1 } }\n", diag.CodeUnknownField, "envs.dev.bogus"},
@@ -131,8 +217,10 @@ func TestFieldProblemsChecksMapItems(t *testing.T) {
 		{Name: "m", Type: schema.MapType},
 		{Name: "n", Type: schema.MapType, Item: &schema.Field{Type: schema.ListType}},
 		{Name: "o", Type: schema.MapType, Item: &schema.Field{Type: schema.ObjectType}},
+		{Name: "p", Type: schema.MapType, ByType: true, Item: &schema.Field{Type: schema.IntType}},
+		{Name: "q", Type: schema.IntType, ByType: true},
 	}
-	if got := fieldProblems("k", bad); len(got) != 3 {
-		t.Errorf("problems = %v, want 3", got)
+	if got := fieldProblems("k", bad); len(got) != 5 {
+		t.Errorf("problems = %v, want 5", got)
 	}
 }

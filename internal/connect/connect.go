@@ -16,6 +16,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -36,6 +37,9 @@ type Node struct {
 	In         []Incoming
 	Uses       []Use
 	UsedBy     []UsedBy
+	Limits     []offer.Limit // what one caller may do through Out, sorted by name
+	// ForLimits is what Limits need of the role themselves, which no connection gives.
+	ForLimits []offer.Rendered
 }
 
 // Link is one resolved connection, as seen from the consumer.
@@ -75,8 +79,8 @@ type Grant struct {
 	Actions, Resources []string
 	// Effect is Allow or Deny.
 	Effect string
-	// Condition is IAM's, and Approved the id of the entry that an administrator
-	// approved, for what a module's `access` gives. Their text, and a resource's that
+	// Condition is IAM's. Approved is the id of the entry that an administrator
+	// approved, for what a module's `access` gives. There, their text, and a resource's that
 	// is not an output, has the placeholders of perm.
 	Condition []perm.Operator
 	Approved  string
@@ -122,13 +126,13 @@ func (g Graph) Node(name string) (Node, bool) {
 }
 
 // Rendered is every rendered effect of the node's outgoing connections, in
-// target order: what its kind's ConnectionInputs receives.
+// target order, and then what its limits need: what its kind's ConnectionInputs receives.
 func (n Node) Rendered() []offer.Rendered {
 	var out []offer.Rendered
 	for _, l := range n.Out {
 		out = append(out, l.Rendered...)
 	}
-	return out
+	return append(out, n.ForLimits...)
 }
 
 // renderRef is the one place that knows how a reference to a target's output
@@ -141,7 +145,7 @@ func renderRef(target, output, suffix string) string {
 // reports every problem it finds, not just the first, sorted by file then
 // field; the graph is meaningful only when there are none.
 func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
-	return resolveWith(defs, kind.Lookup, names)
+	return ResolveWith(defs, kind.Lookup, names)
 }
 
 // Names is what resolution needs to know about physical names: the answers,
@@ -150,7 +154,8 @@ func Resolve(defs []parse.Definition, names Names) (Graph, []diag.Diagnostic) {
 type Names struct {
 	Table        naming.Table
 	Environments []string
-	project      string // from the definitions
+	project      string // from the definitions, as is envs
+	envs         []naming.Environment
 }
 
 // primary is the target's "name" input in each environment, sorted. An
@@ -187,11 +192,12 @@ func (n Names) unnamed(target string) bool {
 // resolve is Resolve with the kind lookup passed in, so tests supply fake kinds
 // with no package-level seam.
 func resolve(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (Graph, []diag.Diagnostic) {
-	return resolveWith(defs, lookup, Names{})
+	return ResolveWith(defs, lookup, Names{})
 }
 
-// resolveWith is resolve with the physical names.
-func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) (Graph, []diag.Diagnostic) {
+// ResolveWith is Resolve with the kind lookup passed in, so that a test of another package can
+// supply a kind, too.
+func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) (Graph, []diag.Diagnostic) {
 	byName := map[string]parse.Definition{}
 	var names []string
 	for _, d := range defs {
@@ -199,10 +205,14 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 			pn.project, _ = d.Attrs["name"].(string)
 			continue
 		}
+		if d.Kind == "environment" {
+			pn.envs = append(pn.envs, environment.FromAttrs(d.Attrs))
+		}
 		byName[d.Name] = d
 		names = append(names, d.Name)
 	}
 	sort.Strings(names)
+	slices.SortFunc(pn.envs, func(a, b naming.Environment) int { return strings.Compare(a.Name, b.Name) })
 
 	consumers := slices.Clone(defs)
 	sort.SliceStable(consumers, func(i, j int) bool { return consumers[i].Name < consumers[j].Name })
@@ -228,10 +238,12 @@ func resolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
+		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)
+		ds = append(ds, problems...)
 		if len(links) == 0 {
 			continue
 		}
-		node(c).Out = links
+		node(c).Out, node(c).Limits, node(c).ForLimits = links, limits, needed
 		for _, l := range links {
 			t := node(byName[l.Target])
 			t.In = append(t.In, Incoming{Consumer: c.Name, ConsumerKind: c.Kind, Settings: maps.Clone(l.Settings)})
@@ -441,7 +453,7 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 		for _, l := range links {
 			unnamed = unnamed || pn.unnamed(l.Target)
 		}
-		for _, fe := range cons.CheckReceived(c.Attrs, received) {
+		for _, fe := range cons.CheckReceived(c.Attrs, received, pn.envs) {
 			if unnamed && fe.Code == diag.CodeEnvironmentSizeUnchecked {
 				continue
 			}
@@ -527,7 +539,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
-			Hint:    "keep one; only a module's access profiles can be several",
+			Hint:    "keep one; a bucket can have several, and so can a module with access",
 		})
 	}
 	return offered{t, off, o}, diag.Diagnostic{}, false
@@ -647,7 +659,7 @@ func PermissionModule(consumer, target string) string {
 // grantOf is the permission in a rendered effect, if it is one.
 func grantOf(r offer.Rendered, consumer string, usersModule bool) (Grant, bool) {
 	if p, ok := r.Policy(); ok {
-		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, ByRdk: !usersModule}, true
+		return Grant{Holder: consumer, Actions: p.Actions, Resources: p.Resources, Effect: p.Effect, Condition: p.Condition, ByRdk: !usersModule}, true
 	}
 	if p, ok := r.Permission(); ok {
 		return Grant{Holder: p.Service, Service: true, For: p.Source, ForAccount: p.SourceAccount, Actions: []string{p.Action},

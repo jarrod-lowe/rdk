@@ -80,6 +80,21 @@ const (
 	CodeConnectionCapabilityMissing = "connection-capability-missing"
 	CodeConnectionKeyCollision      = "connection-key-collision"
 	CodeConnectionBadKey            = "connection-bad-key"
+	CodeLimitsNotAccepted           = "limits-not-accepted"
+	CodeBadLimits                   = "bad-limits"
+	CodeLimitSourceUnknown          = "limit-source-unknown"
+	CodeLimitNotConnected           = "limit-not-connected"
+	CodeLimitTargetCannotNarrow     = "limit-target-cannot-narrow"
+	CodeLimitExceedsConnection      = "limit-exceeds-connection"
+	CodeLimitValueUnused            = "limit-value-unused"
+	CodeLimitValueUndefined         = "limit-value-undefined"
+	CodeLimitCallersMixed           = "limit-callers-mixed"
+	CodeLimitInputMismatch          = "limit-input-mismatch"
+	CodeLimitValueUnsafe            = "limit-value-unsafe"
+	CodeLimitPolicyTooLarge         = "limit-policy-too-large"
+	CodeLimitPolicyUnchecked        = "limit-policy-unchecked"
+	CodeLimitNameClash              = "limit-name-clash"
+	CodeLimitVariableRemoved        = "limit-variable-removed"
 	CodeEnvironmentTooLarge         = "environment-too-large"
 	CodeEnvironmentSizeUnchecked    = "environment-size-unchecked"
 	CodeFieldBadFormat              = "field-bad-format"
@@ -115,6 +130,13 @@ const (
 	CodeSizeDuplicate               = "size-duplicate"
 	CodeDefaultDuplicate            = "default-duplicate"
 	CodePolicyTypeUnknown           = "policy-type-unknown"
+	CodePolicyEntryUnknown          = "policy-entry-unknown"
+	CodePolicyEntryIncomplete       = "policy-entry-incomplete"
+	CodePolicyEntryDuplicate        = "policy-entry-duplicate"
+	CodeFolderKeepsLonger           = "folder-keeps-longer"
+	CodeGlacierRemovedEarly         = "glacier-removed-early"
+	CodeEnvironmentTypeUnknown      = "environment-type-unknown"
+	CodeEnvironmentValueMissing     = "environment-value-missing"
 	CodeResourceUnknown             = "resource-unknown"
 	CodeEnvironmentUnknown          = "environment-unknown"
 	CodeExplained                   = "explained"
@@ -183,6 +205,9 @@ var all = []string{
 	CodeFieldNotInChoices, CodeNotSupportedYet, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
+	CodeLimitsNotAccepted, CodeBadLimits, CodeLimitSourceUnknown, CodeLimitNotConnected, CodeLimitTargetCannotNarrow,
+	CodeLimitExceedsConnection, CodeLimitValueUnused, CodeLimitValueUndefined, CodeLimitCallersMixed, CodeLimitInputMismatch,
+	CodeLimitValueUnsafe, CodeLimitPolicyTooLarge, CodeLimitPolicyUnchecked, CodeLimitNameClash, CodeLimitVariableRemoved,
 	CodeEnvironmentTooLarge, CodeEnvironmentSizeUnchecked,
 	CodeFieldBadFormat, CodeNumberNotString, CodeNoEnvironments,
 	CodeNameNotPossible, CodeNameClash,
@@ -192,7 +217,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,
@@ -209,12 +234,13 @@ var all = []string{
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeIgnoredByGit: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true,
-	CodeEnvironmentSizeUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
+	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,
 	CodeDeploymentMissingForOrigin: true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true,
+	CodeGlacierRemovedEarly: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

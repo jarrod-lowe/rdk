@@ -7,14 +7,13 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
-	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // registry holds every kind keyed by name; regErr captures a duplicate-name
 // programming error, surfaced by Validate. This var initializer is the one
 // place the set of kinds is declared — adding a kind means adding one line here
 // plus its package.
-var registry, regErr = buildRegistry(withPolicy(
+var registry, regErr = buildRegistry(withPolicies(
 	config.New(),
 	environment.New(),
 	lambda.New(),
@@ -22,11 +21,16 @@ var registry, regErr = buildRegistry(withPolicy(
 	rawterraform.New(),
 )...)
 
-// withPolicy adds the policy kind, which is about the others.
-func withPolicy(kinds ...Kind) []Kind {
-	var schemas []schema.Kind
+// withPolicies adds the kinds of policy that the others accept. Each is about the kind
+// that names it, so two kinds cannot name the same one: that is a duplicate.
+func withPolicies(kinds ...Kind) []Kind {
+	out := kinds
 	for _, k := range kinds {
-		schemas = append(schemas, k.Schema())
+		if g, ok := k.(Governed); ok {
+			for _, name := range g.Policies() {
+				out = append(out, policy.New(name, k.Schema()))
+			}
+		}
 	}
-	return append(kinds, policy.New(schemas...))
+	return out
 }

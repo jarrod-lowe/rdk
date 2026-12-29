@@ -320,6 +320,13 @@ func TestRunChecksAFunctionsVariables(t *testing.T) {
 		{"a fraction", "variables: { RATE: 1.5 }\n", diag.CodeFieldNotScalar, "variables.RATE"},
 		{"a template", "variables: { URL: \"${x}\" }\n", diag.CodeTemplateSyntax, "variables.URL"},
 		{"reserved", "variables: { AWS_REGION: x }\n", diag.CodeReservedName, "variables.AWS_REGION"},
+		{"a fraction, by type", "variables: { RATE: { default: 1, prod: 1.5 } }\n", diag.CodeFieldNotScalar, "variables.RATE.prod"},
+		{"a template, by type", "variables: { URL: { default: \"${x}\" } }\n", diag.CodeTemplateSyntax, "variables.URL.default"},
+		{"an empty mapping", "variables: { URL: {} }\n", diag.CodeEnvironmentValueMissing, "variables.URL"},
+		{"not a type", "variables: { URL: { default: x, live: y } }\n", diag.CodeEnvironmentTypeUnknown, "variables.URL.live"},
+		{"too large in one type", "variables: { BIG: { default: x, prod: " + strings.Repeat("v", 4094) + " } }\n", diag.CodeEnvironmentTooLarge, "variables"},
+		{"a connection's, by type", "variables: { PHOTOS_BUCKET_NAME: { default: x } }\nconnections:\n  photos: [{}]\n", diag.CodeConnectionKeyCollision, "variables.PHOTOS_BUCKET_NAME"},
+		{"a mapping where there is none", "timeout_seconds: { default: 5 }\n", diag.CodeFieldNotInt, "timeout_seconds"},
 		{"no connections", "variables: { BIG: " + strings.Repeat("v", 4094) + " }\n", diag.CodeEnvironmentTooLarge, "variables"},
 		{"a connection's", "variables: { PHOTOS_BUCKET_NAME: x }\nconnections:\n  photos: [{}]\n", diag.CodeConnectionKeyCollision, "variables.PHOTOS_BUCKET_NAME"},
 	} {

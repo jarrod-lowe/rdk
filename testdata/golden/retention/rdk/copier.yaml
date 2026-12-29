@@ -1,0 +1,6 @@
+kind: terraform
+name: copier
+description: Copies exports into the mail bucket
+connections:
+  mail: [{ profile: add-only, folder: copies }]
+  exports: [{ profile: read-only }]

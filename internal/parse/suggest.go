@@ -2,6 +2,7 @@ package parse
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
 )
@@ -19,6 +20,21 @@ func didYouMean(s string, candidates []string) string {
 		return fmt.Sprintf("; did you mean %q?", best)
 	}
 	return ""
+}
+
+// suggestKind is didYouMean for a kind. For the first part of longer names, such as
+// policy, it lists all of those.
+func suggestKind(s string, known []string) string {
+	var longer []string
+	for _, k := range known {
+		if strings.HasPrefix(k, s+"/") {
+			longer = append(longer, fmt.Sprintf("%q", k))
+		}
+	}
+	if len(longer) == 0 {
+		return didYouMean(s, known)
+	}
+	return "; did you mean " + strings.Join(longer, " or ") + "?"
 }
 
 // knownKinds is every registered kind name, in the registry's sorted order (DD-1).

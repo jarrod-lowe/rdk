@@ -26,6 +26,7 @@
   "module": {
     "api": {
       "description": "Answers requests",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"api\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"api\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -37,7 +38,8 @@
       "variables": {
         "GREETING": "Kia ora",
         "LOG_BODIES": "false",
-        "PAGE_SIZE": "50"
+        "PAGE_SIZE": "${var.settings[\"api\"][\"variables.PAGE_SIZE\"]}",
+        "RETRIES": "3"
       },
       "zip_path": "${path.module}/../../.rdk/build/api.zip"
     },
@@ -53,6 +55,7 @@
         "PHOTOS_BUCKET_NAME": "${module.photos.name}"
       },
       "description": "Makes thumbnails of uploaded images",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

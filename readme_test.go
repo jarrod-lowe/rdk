@@ -32,7 +32,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			file = "handlers/save-note/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go"}[declares.FindStringSubmatch(text)[1]]
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			file = "handlers/" + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go"}[declares.FindStringSubmatch(text)[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -42,8 +43,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 11 {
-		t.Fatalf("found %d files, want 11: the README's examples are not where this test looks", len(files))
+	if len(files) != 16 {
+		t.Fatalf("found %d files, want 16: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)

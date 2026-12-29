@@ -125,7 +125,8 @@ func TestModuleCallAppliesDefaults(t *testing.T) {
 	want := map[string]any{
 		"description": "Makes thumbnails",
 		"memory_mb":   128, "timeout_seconds": 10,
-		"zip_path": "${path.module}/../../.rdk/build/thumbnailer.zip",
+		"environment": "${var.environment}",
+		"zip_path":    "${path.module}/../../.rdk/build/thumbnailer.zip",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ModuleCall = %v, want %v", got, want)

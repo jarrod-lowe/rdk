@@ -1,0 +1,5 @@
+kind: environment
+name: prod-eu
+description: Production in Europe
+type: prod
+account: workloads-prod

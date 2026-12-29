@@ -1,6 +1,5 @@
-kind: policy
+kind: policy/lambda
 name: sizes
 description: What each size means
 sizes:
-  lambda:
-    large: { memory_mb: { default: 384, prod: 512 } }
+  large: { memory_mb: { default: 384, prod: 512 } }
