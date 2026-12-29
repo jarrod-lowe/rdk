@@ -100,6 +100,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !present || !slices.Contains(want, have[0])
 			case "StringLike":
 				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
+			case "ForAllValues:StringEquals": // true when the key is missing
+				ok = !slices.ContainsFunc(have, func(h string) bool { return !slices.Contains(want, h) })
 			case "ForAllValues:StringLike": // true when the key is missing
 				ok = !slices.ContainsFunc(have, func(h string) bool {
 					return !slices.ContainsFunc(want, func(w string) bool { return glob(w, h) })
@@ -295,11 +297,9 @@ func (c policyCase) requests() []request {
 }
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
-// are the new resource's tags too, though it does not exist yet. The live test
-// showed it for these but the last. Nobody has seen it for a table yet: DynamoDB's list of
-// actions has aws:ResourceTag for CreateTable, and the live test has to show it. For the
-// tagging that AWS checks along with them, a case gives both (made); tagging what exists
-// already has only the resource's own.
+// are the new resource's tags too, though it does not exist yet. Live tests showed it for all of
+// these. For the tagging that AWS checks along with them, a case gives both (made); tagging
+// what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is.
@@ -364,6 +364,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
 	none := keys{}
 	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
+	checkedBy := func(types ...string) keys { return keys{"apigateway:Request/RouteAuthorizationType": types} }
 	const account = "arn:aws:logs:us-east-1:111111111111:*"
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
 
@@ -428,9 +429,21 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"create an API", true, "apigateway:POST", apisARN, send},
 		{"tag it, which AWS checks here too", true, "apigateway:POST apigateway:PUT apigateway:DELETE", apiTags, none},
 		{"change an API", true, "apigateway:PATCH apigateway:DELETE", apiARN, own},
-		{"make its calls and integrations", true, "apigateway:POST", apiARN + "/routes", own},
+		{"make its calls", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("AWS_IAM"))},
 		{"make its integrations", true, "apigateway:POST", apiARN + "/integrations", own},
-		{"change its calls", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/routes/abc", own},
+		{"change its calls", true, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("AWS_IAM"))},
+		{"change and delete them, with nothing of who checks", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/routes/abc", own},
+		{"change its integrations", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/integrations/abc", own},
+		// For a new route that does not say who checks it, AWS has a value that is not
+		// AWS_IAM, as it was refused in the live test: its default is NONE.
+		{"make an open call, or one that does not say", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("NONE"))},
+		{"open a call that is there", false, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("NONE"))},
+		{"make a call that a token opens", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(own, checkedBy("JWT"))},
+		{"make a call that a function of the user's checks", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(own, checkedBy("CUSTOM"))},
+		{"make many calls, of which one is open", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("AWS_IAM", "NONE"))},
+		// AWS makes such an API with an open route, and let the role do it in the live test.
+		{"create an API together with an open call, which nothing here stops", true, "apigateway:POST", apisARN, send},
+		{"make a checked call in another project's API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(other, checkedBy("AWS_IAM"))},
 		{"make its stage, without tags", true, "apigateway:POST", apiARN + "/stages", own},
 		{"change its stage", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/stages/$default", own},
 		{"change some other tag of an API", true, "apigateway:PATCH", apiARN, merge(own, purpose)},
@@ -917,9 +930,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
 	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for. Tables
 	// (DD-40) took it to 5,679, with six actions and not one: dynamodb:* would let the role
-	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,516: what
+	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,600: what
 	// is in an API, its tags, and what AWS asks about logs, each has to be a statement.)
-	if total > 6600 {
+	if total > 6700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -935,7 +948,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 8, "14f2a0b046820ed268acd3675875315194e041bbc129aa0600e92502bd7372fe"
+	const version, hash = 8, "0eba38b82f02aa6277ce37cf8acea6dc436e7087fd6e692920d242fcd40cbd1d"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

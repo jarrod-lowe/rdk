@@ -562,7 +562,10 @@ One roles stack for each environment:
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
     them no name to hold them to either. The stage of an API is made without tags, as AWS
-    would judge one that has them by those alone, on whichever API it is;
+    would judge one that has them by those alone, on whichever API it is. A route is made
+    only with AWS's own check of who calls (`AWS_IAM`), so none is open by accident.
+    That does not hold for an API that is made together with a route (`target`, in
+    Terraform): AWS makes that route open, and lets the role make it;
   - make, change, delete and read the account's settings for where AWS sends logs, only
     when API Gateway asks with this role's credentials. It does that when a stage that has
     a log is made, changed or deleted, and the role may do that only to its own APIs;
