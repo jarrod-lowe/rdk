@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
@@ -236,7 +238,7 @@ func TestMatricesAndEnvironmentOutputs(t *testing.T) {
 		t.Fatalf("matrices.sh: %d\n%s", code, out)
 	}
 	mustContain(t, "outputs", s.file(filepath.Join(s.tmp, "output")),
-		`all=["dev","prod","stage"]`, `first_wave=["dev","stage"]`, `production=["prod"]`, `checks=["go-test","hook-check"]`)
+		`all=["dev","prod","stage"]`, `first_wave=["dev","stage"]`, `production=["prod"]`, `checks=["go-test","hook-check"]`, "deploy_tests=[]\n")
 
 	if code, out := s.run("environment.sh", "prod"); code != 0 {
 		t.Fatalf("environment.sh: %d\n%s", code, out)
@@ -711,12 +713,14 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 			vars := s.file(s.calls + ".vars")
 			mustContain(t, "variables file", vars, `"account": "333333333333"`, `"region": "eu-west-1"`)
 			mustNotContain(t, "variables file", vars, "222222222222", "us-east-1", "bucket-from-deployment")
-			var doc map[string]map[string]string
+			var doc map[string]map[string]any
 			if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-prod.tfvars.json"))), &doc); err != nil {
 				t.Fatal(err)
 			}
-			if len(doc) != 1 || len(doc["deployment"]) != 2 || doc["deployment"]["account"] != "333333333333" || doc["deployment"]["region"] != "eu-west-1" {
-				t.Errorf("variables file = %v, want only deployment{account, region}", doc)
+			want := map[string]map[string]any{"deployment": {"account": "333333333333", "region": "eu-west-1",
+				"repository": map[string]any{"owner": "Acme-Org", "owner_id": "41766555", "name": "acme", "id": "1508062318"}}}
+			if diff := cmp.Diff(want, doc); diff != "" {
+				t.Errorf("variables file (-want +got):\n%s", diff)
 			}
 		})
 	}

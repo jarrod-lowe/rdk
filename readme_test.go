@@ -37,12 +37,16 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "smoke_test": "smoke"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
 			of := declares.FindStringSubmatch(text) // a call's file has only a method
 			if of == nil {
 				of = []string{"", "a call"}
 			}
-			file = "handlers/" + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "a call": "get_thread_call.go"}[of[1]]
+			top := "handlers/"
+			if dir == "smoke" {
+				top, of = "deploy-tests/", []string{"", "a test"}
+			}
+			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "a call": "get_thread_call.go", "a test": "core_get_thread_call_test.go"}[of[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -52,8 +56,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 31 {
-		t.Fatalf("found %d files, want 31: the README's examples are not where this test looks", len(files))
+	if len(files) != 33 {
+		t.Fatalf("found %d files, want 33: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)
@@ -81,7 +85,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	mustGo(t, work, nil, "mod", "tidy")
 	mustGo(t, work, nil, "vet", "./...")
 	mustGo(t, work, nil, "run", "./rdk-managed/build")
-	if out := mustGo(t, work, nil, "fmt", "./handlers/..."); out != "" { // it names what it changed
+	if out := mustGo(t, work, nil, "fmt", "./handlers/...", "./deploy-tests/..."); out != "" { // it names what it changed
 		t.Errorf("the README's Go is not formatted: %s", out)
 	}
 }

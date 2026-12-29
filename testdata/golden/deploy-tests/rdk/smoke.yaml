@@ -1,0 +1,6 @@
+kind: deploy-tests
+name: smoke
+description: Checks that the API answers after each deployment
+connections:
+  core:
+    - calls: [getStartup, getThread, modifyThreads]

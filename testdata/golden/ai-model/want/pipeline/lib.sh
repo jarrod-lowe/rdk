@@ -571,14 +571,17 @@ deploy_get() {
 
 # write_deployment_vars <environment> <file> writes the variables file that
 # fills terraform's `deployment` variable (the account and region the provider's
-# guard allows) from the selected deployment's JSON, and from nothing else. It
+# guard allows, and the repository that a role for tests trusts) from the selected
+# deployment's JSON, and from nothing else. Terraform drops the repository if nothing uses it. It
 # is passed after the environment's own variables file. require_environment has
 # already checked the account is twelve digits and the region a region name; the
 # variable's own validation refuses anything else again, in terraform.
 write_deployment_vars() {
   [ -n "$deployment_json" ] || return 1
   jq -e --arg e "$1" \
-    '{deployment: {account: .environments[$e].account, region: .environments[$e].region}}' \
+    '(.repository | split("/")) as $r
+    | {deployment: {account: .environments[$e].account, region: .environments[$e].region,
+        repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' \
     "$deployment_json" >"$2" ||
     die "could not write the deployment variables for environment $1 from the deployment $deployment_name"
 }

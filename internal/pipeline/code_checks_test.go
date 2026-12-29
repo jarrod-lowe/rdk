@@ -390,7 +390,7 @@ func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
 	// curl's options, and the one place that has shasum for macOS beside it.
 	allowed := strings.NewReplacer("--connect-timeout", "", "command -v sha256sum", "", "have=$(sha256sum <", "")
 	files, _ := filepath.Glob("static/scripts/checks/*.sh")
-	files = append(files, "static/scripts/code-checks.sh", "static/scripts/run-hook.sh", "static/scripts/checks-lib.sh", "static/scripts/install-tool.sh", "static/scripts/keep-issue.sh", "../../scripts/update-versions.sh")
+	files = append(files, "static/scripts/code-checks.sh", "static/scripts/deploy-tests.sh", "static/scripts/lib.sh", "static/scripts/run-hook.sh", "static/scripts/checks-lib.sh", "static/scripts/install-tool.sh", "static/scripts/keep-issue.sh", "../../scripts/update-versions.sh")
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {

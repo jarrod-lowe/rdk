@@ -355,6 +355,9 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		"rdk-checks":       {},
 		"apply":            {"id-token": "write", "contents": "read"},
 		"apply-production": {"id-token": "write", "contents": "read", "actions": "read"},
+		// The tests are the project's own code: they get a token, for their own role, and no more.
+		"deploy-tests":            {"id-token": "write", "contents": "read"},
+		"deploy-tests-production": {"id-token": "write", "contents": "read"},
 	}
 	if len(w.Jobs) != len(want) {
 		t.Errorf("jobs = %v", keys(w.Jobs))
@@ -372,8 +375,9 @@ func TestWorkflowJobGraph(t *testing.T) {
 	for name, want := range map[string][]string{
 		"setup": nil, "check": {"setup"}, "build": {"setup"}, "code-checks": {"setup"},
 		"plan": {"build", "check", "setup"}, "apply": {"build", "check", "code-checks", "setup"},
-		"apply-production": {"apply", "build", "check", "code-checks", "setup"},
-		"rdk-checks":       {"build", "check", "code-checks", "plan", "setup"},
+		"apply-production": {"apply", "build", "check", "code-checks", "deploy-tests", "setup"},
+		"deploy-tests":     {"apply", "setup"}, "deploy-tests-production": {"apply-production", "setup"},
+		"rdk-checks": {"build", "check", "code-checks", "plan", "setup"},
 	} {
 		if got := needs(w.Jobs[name]); !slices.Equal(got, want) {
 			t.Errorf("%s needs %v, want %v", name, got, want)
@@ -404,7 +408,13 @@ func TestWorkflowJobGraph(t *testing.T) {
 	// Production runs when the first wave was skipped for being empty, not
 	// when it failed, and never when check or build did not succeed.
 	wantIf("apply-production", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.production != '[]' && "+
-		passed+" && (needs.apply.result == 'success' || needs.apply.result == 'skipped')")
+		passed+" && (needs.apply.result == 'success' || needs.apply.result == 'skipped') && "+
+		"(needs.deploy-tests.result == 'success' || (needs.deploy-tests.result == 'skipped' && "+
+		"(needs.setup.outputs.deploy_tests == '[]' || needs.setup.outputs.first_wave == '[]')))")
+	for name, of := range map[string][2]string{"deploy-tests": {"first_wave", "apply"}, "deploy-tests-production": {"production", "apply-production"}} {
+		wantIf(name, "!cancelled() && github.event_name == 'push' && needs.setup.outputs.deploy_tests != '[]' && needs.setup.outputs."+of[0]+" != '[]' && "+
+			"needs.setup.result == 'success' && needs."+of[1]+".result == 'success'")
+	}
 	// Every job with a matrix has the empty guard.
 	for name, j := range w.Jobs {
 		if len(j.Strategy.Matrix) > 0 && !strings.Contains(j.If, "!= '[]'") {
@@ -416,9 +426,17 @@ func TestWorkflowJobGraph(t *testing.T) {
 	}
 }
 
+// A deploy role trusts a job in the GitHub environment of its name, and a tests' role one in
+// another, so neither job can have the other's role.
 func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 	t.Parallel()
 	for name, j := range parseWorkflow(t).Jobs {
+		if strings.HasPrefix(name, "deploy-tests") {
+			if j.Environment != "rdk-tests-${{ matrix.env }}" {
+				t.Errorf("%s environment = %q", name, j.Environment)
+			}
+			continue
+		}
 		want := strings.HasPrefix(name, "apply")
 		if got := j.Environment == "${{ matrix.env }}"; got != want {
 			t.Errorf("%s environment = %q", name, j.Environment)
@@ -610,7 +628,8 @@ func TestComposedActions(t *testing.T) {
 		}
 	}
 	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
-	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "post-apply"})
+	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "upload-artifact", "post-apply"})
+	order("deploy-tests", []string{"setup-go", "download-artifact", "deploy-tests.sh"})
 	order("build", []string{"pre-build", "build.sh", "post-build", "upload-artifact"})
 	// The role comes from environments.json, through the env step.
 	for name, field := range map[string]string{"plan": "plan_role_arn", "apply": "apply_role_arn"} {
@@ -639,9 +658,18 @@ func TestComposedActions(t *testing.T) {
 	if !strings.Contains(apply[1].Run, "check-reviewers.sh") || apply[1].If != "steps.env.outputs.type != 'dev' && steps.env.outputs.type != 'stage'" {
 		t.Errorf("apply's second step = %+v", apply[1])
 	}
-	for _, o := range []string{"all", "first_wave", "production", "checks"} {
+	for _, o := range []string{"all", "first_wave", "production", "deploy_tests", "checks"} {
 		if _, ok := load("setup").Outputs[o]; !ok {
 			t.Errorf("setup has no %s output", o)
+		}
+		if want := "${{ steps.matrices.outputs." + o + " }}"; parseWorkflow(t).Jobs["setup"].Outputs[o] != want {
+			t.Errorf("the setup job does not pass %s on", o)
+		}
+	}
+	// What the tests get is one file, which only a project that has tests saves.
+	for _, s := range apply {
+		if strings.Contains(s.Uses, "upload-artifact") && (s.If != "steps.apply.outputs.deploy_tests != ''" || s.With["path"] != "${{ steps.apply.outputs.deploy_tests }}" || s.With["name"] != "rdk-deploy-tests-${{ inputs.environment }}") {
+			t.Errorf("apply saves %+v", s)
 		}
 	}
 }
