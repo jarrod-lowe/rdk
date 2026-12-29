@@ -238,6 +238,65 @@ the same thing. Also:
 - Whether a shared source can hold more than policies, such as the schema for traces above.
 - How a pipeline gets to read a source that is private.
 
+## In-prod testing: tests that run all the time
+
+**Why.** The tests after a deploy, which are being built as DD-45, run once, when something changed. Much breaks when nothing
+was deployed: a login or a certificate expires, a quota fills, or a service that the project calls changes or goes down. With
+little traffic nobody notices until a person does.
+
+**What it does.** Tests run again and again against what is deployed, and someone is told when they fail. "In-prod testing" is
+the name of the technique. rdk would do it in **every** environment, `dev` and `stage` included, as DD-9 wants. A fault in the
+tests themselves then shows before it reaches production.
+
+**What it touches.** DD-45's kind, `deploy-tests`, if the same tests and the same narrow role can serve both. Something in
+AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm and a way to tell someone, neither
+of which rdk has. Policies, for how often they run in each type of environment.
+
+**Open questions.**
+
+- Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
+- What runs them: a function on a schedule, or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
+  That is another thing from the canary deployments below.
+- Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
+  its counts, and cleared away.
+- How they log in, where an API wants a person's login.
+- How many failures in a row raise the alarm, whom it tells, and whether `dev` tells anyone.
+- What notices that the tests have stopped running. No result must not look like a good one.
+- What it costs, as it is paid for in every environment, used or not (`rdk cost`).
+
+## Canary deployments
+
+**Why.** A deployment replaces a function's code for every caller at once. A fault that the tests did not find then reaches
+everyone, and the way back is another commit and another deployment.
+
+**What it does.** A new version gets a small part of the real calls first. If it does well for a while, it gets the rest. If
+not, all calls go back to the old version, with nobody having to act.
+
+**What it touches.**
+
+- **The `lambda` module.** Everything calls the function's latest code today. Lambda can split calls between two
+  published versions behind an alias, so rdk would have to publish versions and make an alias.
+- **Everything that calls a function,** which would have to call the alias: APIs, later queues and schedules, the permissions
+  for each, and raw Terraform that is given a function's ARN. API Gateway's own canary releases are for REST APIs only,
+  and rdk makes HTTP APIs.
+- **The pipeline,** which would wait for the result, and Terraform, which must not see the moving split as a change to undo.
+  AWS CodeDeploy can move the calls and go back when an alarm goes off. It would need permissions in the roles stack.
+- **An alarm** that says that the new version is bad, which in-prod testing needs too.
+
+**Open questions.**
+
+- What does the moving: CodeDeploy, or the pipeline itself, which would pay for GitHub minutes while it waits.
+- How a fault is seen with little traffic. A tenth of a few calls an hour shows nothing, and Lambda's split is by chance. The
+  tests above could supply calls, if they can be sent to the new version.
+- What goes back. Only a function's code and settings are in a version. Its role is shared by both, and tables, routes and
+  the rest change at once, so the old code must work with them, and with what the new code has written.
+- Several functions that change together: whether an old one may meet a new one.
+- Whether it happens in every environment, as DD-9 suggests, with the share and the wait from a policy. In `dev` a wait slows
+  every deployment.
+- When the tests after a deploy run: on the new version before it gets any calls, or after it has them all.
+- What the repository says after going back. `main` then has code that is not what runs, and the next deployment
+  must not bring the fault back unseen.
+
 ## IAM unit tests
 
 **Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
