@@ -38,6 +38,19 @@
       "sort_key": "SK",
       "source": "./modules/dynamodb-table"
     },
+    "entry-points": {
+      "parameters": {
+        "index-mail/arn": {
+          "name": "${var.names[\"entry-points\"][\"index-mail/arn\"]}",
+          "value": "${module.index-mail.arn}"
+        },
+        "index-mail/url": {
+          "name": "${var.names[\"entry-points\"][\"index-mail/url\"]}",
+          "value": "${module.index-mail.url}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    },
     "index-mail": {
       "description": "Emails that wait to be indexed",
       "function_arn": "${module.worker.function_arn}",

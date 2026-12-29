@@ -137,6 +137,15 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - prod
   - table: `demo-prod-core-table`
 
+### entry-points
+
+- dev
+  - index-mail/arn: `/published/dev/demo/index-mail/arn`
+  - index-mail/url: `/published/dev/demo/index-mail/url`
+- prod
+  - index-mail/arn: `/published/prod/demo/index-mail/arn`
+  - index-mail/url: `/published/prod/demo/index-mail/url`
+
 ### index-mail
 
 - dev
@@ -623,6 +632,17 @@ When it is done, go back to where you were:
 cd -
 ```
 
+## Addresses for other projects
+
+Each environment publishes these in SSM Parameter Store, as plain text. Every project of
+rdk's in the same AWS account may read them in its environment with the same name. That lets
+it find them, and not call them.
+
+### entry-points addresses
+
+- Description: Where other projects send emails to be indexed
+- Address index-mail: of index-mail
+
 ## Queues
 
 A queue with a function gives it each message, and a method of the function's Handler gets it. If the
@@ -685,6 +705,20 @@ Connected from:
 
 - worker (lambda)
   - Settings: `profile: read-write`
+
+### entry-points (published-addresses)
+
+Publishes for other projects:
+
+- `index-mail/arn`, from index-mail (queue)
+- `index-mail/url`, from index-mail (queue)
+
+### index-mail (queue)
+
+Published for other projects:
+
+- `index-mail/arn`, by entry-points
+- `index-mail/url`, by entry-points
 
 ### outbox (queue)
 

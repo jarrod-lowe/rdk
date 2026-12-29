@@ -230,6 +230,12 @@ const (
 // Outputs lists what other definitions may refer to. None gives any access.
 func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputName, outputURL} }
 
+// Publishable is where the queue is, for code that sends to it, and its ARN, which a rule of
+// EventBridge needs. Another project still needs to be one of the senders (DD-43).
+func (Kind) Publishable(map[string]any) offer.Publishable {
+	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
+}
+
 const profileSend = "send"
 
 // Offer is the leave to send.
