@@ -70,7 +70,8 @@
   },
   "added": [
     "KeepPermissions: The apply role may read this policy and never change it.",
-    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda."
+    "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.",
+    "ReadServices: Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in sqs. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM."
   ],
   "policy": {
     "Version": "2012-10-17",
@@ -124,6 +125,28 @@
         "Resource": "*",
         "Condition": {
           "StringEquals": {
+            "aws:ResourceTag/rdk:project": "${project}",
+            "aws:ResourceTag/rdk:environment": "${environment}"
+          }
+        }
+      }
+    ]
+  },
+  "reads": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadServices",
+        "Effect": "Allow",
+        "Action": [
+          "sqs:BatchGet*",
+          "sqs:Describe*",
+          "sqs:Get*",
+          "sqs:List*"
+        ],
+        "Resource": "*",
+        "Condition": {
+          "StringEqualsIfExists": {
             "aws:ResourceTag/rdk:project": "${project}",
             "aws:ResourceTag/rdk:environment": "${environment}"
           }

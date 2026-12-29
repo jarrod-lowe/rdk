@@ -307,10 +307,11 @@ that: the deployment carries on from there.
 4. Commit it, and open a pull request. Read the plan as well: a new version can change
    resources that are deployed.
 5. If the pipeline warns that the roles in AWS are behind, an administrator runs
-   `bootstrap.sh` **from this branch, shortly before you merge**. From then until the merge,
-   deployments from `main` may stop, as `main` still asks for the old roles. If you merge
-   first, the deployment stops before it changes anything, until the bootstrap.
-6. Merge.
+   `bootstrap.sh` **from this branch, shortly before you merge**. Keep the two close together:
+   from then until the merge, plans and deployments from the old files may fail, as those
+   expect the old roles. If you merge first, the deployment stops before it changes
+   anything, until the bootstrap.
+6. Merge. Then update every other open pull request from `main`, or its plan may fail too.
 7. After the deployment, if there is one, an administrator of the repository runs
    `rdk-managed/bootstrap/github.sh` again, from the new `main`: a new version can add
    settings.

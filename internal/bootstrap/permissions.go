@@ -64,6 +64,11 @@ const (
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
 	// afterBoundary is what follows the boundary's last statement.
 	afterBoundary = "\n\nOutputs:\n"
+	// afterRead is what follows the last statement of the policy that both roles have.
+	afterRead = "\n  # Assumed by pull-request workflows."
+	// everyParameter is the denial in it of reading any parameter. It goes when a path
+	// is opened, as an Allow cannot undo it, and a denial of all others comes.
+	everyParameter = "              - ssm:GetParameter\n"
 	// onlyToLambda goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
@@ -87,6 +92,26 @@ func BoundarySize(access perm.Access) (int, error) {
 	return n, nil
 }
 
+// ReadOwn is the length of the statements that every repository's read policy has, as
+// IAM counts it, in the environment with the longest names. A test counts them.
+const ReadOwn = 3519
+
+// ReadSize is the length of the read policy with what the permissions add to it.
+func ReadSize(policy perm.Policy) (int, error) {
+	n := ReadOwn
+	if policy.OpensParameters() {
+		n -= len(`"ssm:GetParameter",`)
+	}
+	for _, s := range policy.Reads() {
+		text, err := s.JSON(perm.Longest.Fill)
+		if err != nil {
+			return 0, err
+		}
+		n += len(",") + utf8.RuneCount(text)
+	}
+	return n, nil
+}
+
 // listHashComment is before the SHA-256 of permissions.json in roles.yaml, by which
 // bootstrap.sh knows that what it shows was made with the template.
 const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
@@ -96,7 +121,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		return rolesTemplate, nil
 	}
 	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda} {
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda, afterRead, everyParameter} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
 		}
@@ -108,6 +133,18 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 		}
 		text = strings.Replace(text, beforeBoundary, own+beforeBoundary, 1)
 		text = strings.Replace(text, onlyToLambda, "", 1)
+		reads := "          # What this repository's definitions add, by their permissions. Both roles have it.\n"
+		for _, s := range policy.Reads() {
+			statement, err := s.Template("          ")
+			if err != nil {
+				return nil, err
+			}
+			reads += "          # " + s.Why + "\n" + statement
+		}
+		text = strings.Replace(text, afterRead, reads+afterRead, 1)
+		if policy.OpensParameters() {
+			text = strings.Replace(text, everyParameter, "", 1)
+		}
 		text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
 	}
 	if !policy.Access.Empty() {
@@ -220,6 +257,9 @@ type permissionsDoc struct {
 	// Each is there if it has a statement.
 	Policy   json.RawMessage `json:"policy,omitempty"`
 	Boundary json.RawMessage `json:"boundary,omitempty"`
+	// Reads is what the policy of both deploy roles gets. AWS is not asked to check it, as
+	// it would report the calls that a service does not have, such as sqs:Describe*.
+	Reads json.RawMessage `json:"reads,omitempty"`
 }
 
 type grantDoc struct {
@@ -292,11 +332,18 @@ func deployRole(doc *permissionsDoc, policy perm.Policy) error {
 		}
 	}
 	doc.Added = append(doc.Added, "PassOwnRoles: The apply role may give this environment's own roles, with the boundary, to any AWS service and not only to Lambda.")
+	reads := policy.Reads()
+	for _, s := range reads {
+		doc.Added = append(doc.Added, s.Sid+": "+s.Why)
+	}
 	text, err := perm.Document(statements, func(s string) string { return s })
 	if err != nil {
 		return err
 	}
 	doc.Policy = text
+	if doc.Reads, err = perm.Document(reads, func(s string) string { return s }); err != nil {
+		return err
+	}
 	grants := slices.Clone(policy.Grants)
 	slices.SortStableFunc(grants, func(a, b perm.Grant) int { return cmp.Compare(groupOf(a), groupOf(b)) })
 	for _, g := range grants {
@@ -516,7 +563,12 @@ func permissionsReadme(doc permissionsDoc) (string, error) {
 	b.WriteString("\n## What this repository's own Terraform may do\n\n")
 	if doc.Policy != nil {
 		b.WriteString("Definitions of `kind: terraform` ask for the permissions below, beyond what every\n" +
-			"repository's apply role has. They are the policy `" + perm.PolicyName + "` in `roles.yaml`.\n")
+			"repository's apply role has. They are the policy `" + perm.PolicyName + "` in `roles.yaml`.\n" +
+			"**Each also lets both roles read,** and any branch can use the plan role: every `BatchGet`,\n" +
+			"`Describe`, `Get` and `List` call of each service that a statement names, and the plain parameters\n" +
+			"in a path that it opens. Mostly those calls return settings. **It includes whatever else they\n" +
+			"return,** such as a key or a password in a setting, unless rdk denies it. rdk denies the calls\n" +
+			"that it knows to return what is stored. Both are in `ReadPolicy`, and at the end of the list below.\n")
 	}
 	if doc.Boundary != nil {
 		b.WriteString("Definitions of `kind: terraform` declare the access under \"" + groups[accessGroup] + "\".\n" +
@@ -556,7 +608,7 @@ the same in every environment, with that environment's values for the ` + "`${..
 	for _, p := range []struct {
 		title string
 		text  json.RawMessage
-	}{{"The whole policy:", doc.Policy}, {"What the boundary gets:", doc.Boundary}} {
+	}{{"The whole policy:", doc.Policy}, {"What the boundary gets:", doc.Boundary}, {"What the policy of both roles gets:", doc.Reads}} {
 		if p.text == nil {
 			continue
 		}

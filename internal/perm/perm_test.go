@@ -84,7 +84,7 @@ func build(t *testing.T, items ...string) Policy {
 	return p
 }
 
-var acme = Values{Project: "acme", Environment: "dev", Account: "111122223333", Region: "ap-southeast-2", Partition: "aws", Stack: "acme-dev-rdk-bootstrap"}
+var acme = Values{Project: "acme", Environment: "dev", Account: "111122223333", Region: "ap-southeast-2", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/"}
 
 // The examples of the design, as the text in it.
 func TestTheDesignsExamples(t *testing.T) {
@@ -351,6 +351,9 @@ func TestWhoseNameItIs(t *testing.T) {
 		"logs:r:a:log-group:shared:log-stream:${prefix}-*":           false,
 		"ssm:r:a:parameter/${prefix}/*":                              true,
 		"ssm:r:a:parameter/shared/${prefix}":                         true,
+		"ssm:r:a:parameter${parameter_path}*":                        true,
+		"ssm:r:a:parameter/x${parameter_path}*":                      false,
+		"sns:r:a:parameter${parameter_path}*":                        false,
 		"secretsmanager:r:a:secret:shared/${prefix}-*":               true,
 		"ecr:r:a:repository/team/${prefix}-*":                        true,
 		"kms:r:a:alias/team/${prefix}-*":                             true,

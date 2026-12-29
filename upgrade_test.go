@@ -35,7 +35,8 @@ const previousRdk = "v0.3.9"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"variables": "a function's `variables` are new",
+	"parameters": "it uses ${parameter_path}, which is new",
+	"variables":  "a function's `variables` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
