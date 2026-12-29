@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
 )
 
 func newTextLogger(w *bytes.Buffer, colour bool) *slog.Logger {
@@ -166,5 +169,24 @@ func TestDerivedHandlersPanic(t *testing.T) {
 			}()
 			call()
 		}()
+	}
+}
+
+// A line is there only with a file, and in the form that editors and terminals open.
+func TestTheLineFollowsTheFile(t *testing.T) {
+	var out, errs bytes.Buffer
+	l := New(Options{Color: ColorNever, Stdout: &out, Stderr: &errs})
+	d := diag.Diagnostic{Code: diag.CodeInvalidYAML, File: "api/openapi.yaml", At: 12, Summary: "wrong"}
+	l.Warn(d)
+	if want := "warning: api/openapi.yaml:12: wrong\n"; errs.String() != want {
+		t.Errorf("got %q, want %q", errs.String(), want)
+	}
+	if want := "api/openapi.yaml:12: wrong"; d.Line() != want {
+		t.Errorf("Line() = %q, want %q", d.Line(), want)
+	}
+	errs.Reset()
+	New(Options{Format: FormatJSONL, Stdout: &out, Stderr: &errs}).Warn(d)
+	if !strings.Contains(errs.String(), `"file":"api/openapi.yaml","line":12`) {
+		t.Errorf("the record has no line: %s", errs.String())
 	}
 }
