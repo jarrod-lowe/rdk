@@ -65,4 +65,9 @@ type Reference struct {
 	Input string
 	// Resource and Output are what is referred to.
 	Resource, Output string
+	// Kind is the only kind that Resource can be, if the field is for no other.
+	Kind string
+	// Purpose is what the value is for, if the kind that has the field knows: to watch the log. It
+	// is empty for a value that an author uses in a module of their own.
+	Purpose string
 }

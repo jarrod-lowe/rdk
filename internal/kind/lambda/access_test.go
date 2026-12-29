@@ -21,7 +21,7 @@ func moduleFile(t *testing.T, name string) string {
 // Who a function is: what the policy of a key inside a module must name, and what a
 // module needs to attach a policy itself.
 func TestTheFunctionsRoleIsPublished(t *testing.T) {
-	want := []string{"function_arn", "function_name", "role_arn", "role_name"}
+	want := []string{"function_arn", "function_name", "log_group_name", "role_arn", "role_name"}
 	if got := New().Outputs(nil); !slices.Equal(got, want) {
 		t.Errorf("Outputs = %v, want %v", got, want)
 	}

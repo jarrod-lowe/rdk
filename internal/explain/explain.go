@@ -266,29 +266,11 @@ func cell(v settings.Value) string {
 // source is where a value came from, in words, and under which key if asked. For a
 // setting that does not count it is why.
 func (t table) source(s settings.Source, key bool) string {
-	var out string
-	switch {
-	case s == settings.Source{}:
-		return "rdk's own default"
-	case s.Unused != "":
-		return "not used while " + s.Unused
-	case s.Entry != "":
-		out = fmt.Sprintf("%s %q in %s/%s", s.Field, s.Entry, t.dir, s.File)
-	case s.Key != "":
-		out = fmt.Sprintf("a default in %s/%s", t.dir, s.File)
-	default:
-		return "from " + t.dir + "/" + s.File
-	}
+	out := s.Says(t.dir)
 	if key && s.Key != "" {
 		out += ", under " + s.Key
 	}
-	if s.Chosen != "" {
-		out += ", by a default"
-		if s.Chosen != s.File {
-			out += " in " + t.dir + "/" + s.Chosen
-		}
-	}
-	return out
+	return out + s.ByDefault(t.dir)
 }
 
 // records is one record for each setting in each environment.

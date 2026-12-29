@@ -58,3 +58,23 @@ variable "log_retention_days" {
   nullable    = false
   description = "How many days the log of requests is kept."
 }
+
+variable "errors_alarm_name" {
+  type        = string
+  description = "Name of the alarm for answers in the 500s, as chosen by the naming policy."
+}
+
+variable "alarm" {
+  type = object({
+    errors = optional(number, 1)
+    send   = optional(bool, true)
+  })
+  default     = {}
+  nullable    = false
+  description = "From how many answers in the 500s in 5 minutes there is an alarm, and whether it sends messages."
+}
+
+variable "alarm_topic" {
+  type        = string
+  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over."
+}

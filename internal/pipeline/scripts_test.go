@@ -50,6 +50,12 @@ case "$*" in
   *) echo 'An error occurred (AccessDenied) when calling the GetBucketTagging operation: Access Denied' >&2; exit 254 ;;
   esac ;;
 *accessanalyzer*) echo '{"findings": []}' ;;
+*"sns get-topic-attributes"*)
+  case "${FAKE_TOPIC:-1}" in
+    gone) echo "An error occurred (NotFound) when calling the GetTopicAttributes operation: Topic does not exist" >&2; exit 254 ;;
+    denied) echo "An error occurred (AuthorizationError) when calling the GetTopicAttributes operation: not authorized" >&2; exit 254 ;;
+    *) printf '{"Attributes": {"SubscriptionsConfirmed": "%s", "SubscriptionsPending": "1", "Owner": "111111111111"}}\n' "${FAKE_TOPIC:-1}" ;;
+  esac ;;
 *describe-stacks*)
   case "${FAKE_STACK_ERR:-}" in
   "") cat "$FAKE_STACK" ;;
@@ -697,6 +703,7 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 			s.changeDeployment(func(d *depDoc) {
 				e := d.Environments["prod"]
 				e.Account, e.Region, e.StateBucket = "333333333333", "eu-west-1", "bucket-from-deployment"
+				e.AlarmTopic = "arn:aws:sns:eu-west-1:444444444444:on-call"
 				e.PlanRoleARN, e.ApplyRoleARN = "arn:aws:iam::333333333333:role/acme-prod-rdk-plan", "arn:aws:iam::333333333333:role/acme-prod-rdk-apply"
 				d.Environments["prod"] = e
 			})
@@ -724,7 +731,7 @@ func TestBackendAndGuardValuesComeFromTheDeploymentAsSeparateArguments(t *testin
 			if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-prod.tfvars.json"))), &doc); err != nil {
 				t.Fatal(err)
 			}
-			want := map[string]map[string]any{"deployment": {"account": "333333333333", "region": "eu-west-1",
+			want := map[string]map[string]any{"deployment": {"account": "333333333333", "region": "eu-west-1", "alarm_topic": "arn:aws:sns:eu-west-1:444444444444:on-call",
 				"repository": map[string]any{"owner": "Acme-Org", "owner_id": "41766555", "name": "acme", "id": "1508062318"}}}
 			if diff := cmp.Diff(want, doc); diff != "" {
 				t.Errorf("variables file (-want +got):\n%s", diff)
@@ -743,6 +750,8 @@ func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
 			"short account":   func(e *depEnv) { e.Account = "12345" },
 			"newline account": func(e *depEnv) { e.Account = "111111111111\n" },
 			"empty region":    func(e *depEnv) { e.Region = "" },
+			"empty topic":     func(e *depEnv) { e.AlarmTopic = "" },
+			"FIFO topic":      func(e *depEnv) { e.AlarmTopic += ".fifo" },
 		} {
 			t.Run(script+" "+name, func(t *testing.T) {
 				s := newSandbox(t, sample())
@@ -1348,6 +1357,78 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 			t.Errorf("ran without knowing which job it is in:\n%s", out)
 		}
 	})
+}
+
+// Without the topic that alarms go to, a deployment would make alarms that tell nobody.
+func TestBootstrapCheckTopicForAlarms(t *testing.T) {
+	t.Parallel()
+	const (
+		see   = "(see rdk-managed/bootstrap/workloads-dev/README.md)"
+		ours  = "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms"
+		own   = "arn:aws:sns:ap-southeast-2:333333333333:on-call"
+		quiet = "::"
+	)
+	for _, c := range []struct {
+		name, topic, answer string
+		plan, apply         string // the annotation, or quiet
+		stops               bool   // an apply
+	}{
+		{"someone gets them", ours, "1", quiet, quiet, false},
+		{"it is not there", ours, "gone",
+			"::warning::the topic for alarms, rdk-alarms, does not exist in ap-southeast-2: the apply will fail until an administrator deploys the bootstrap stacks " + see,
+			"::error::the topic for alarms, rdk-alarms, does not exist in ap-southeast-2: nothing was applied; an administrator must deploy the bootstrap stacks first " + see, true},
+		{"nobody gets them", ours, "0",
+			"::warning::nobody gets the alarms of environment dev: the topic rdk-alarms in ap-southeast-2 has no confirmed subscriber. An administrator can add one (\"Who gets the alarms\" in rdk-managed/bootstrap/workloads-dev/README.md)", "", false},
+		{"AWS does not say", ours, "denied", "::notice::could not check whether anyone gets the alarms of environment dev: AWS does not let this job read the topic rdk-alarms in ap-southeast-2", "", false},
+		{"AWS says something else", ours, "x", "::notice::could not check whether anyone gets the alarms of environment dev: unexpected output", "", false},
+		{"their own, and someone gets them", own, "2", quiet, quiet, false},
+		{"their own, which this may not read", own, "denied", "::notice::could not check whether anyone gets the alarms of environment dev: AWS does not let this job read the topic on-call in ap-southeast-2, which the deployment file names as alarm_topic. See for yourself that someone does", "", false},
+		{"their own, and nobody gets them", own, "0", "::warning::nobody gets the alarms of environment dev: the topic on-call in ap-southeast-2 has no confirmed subscriber", "", false},
+		{"their own is not there", own, "gone", "::warning::the topic for alarms, on-call, does not exist in ap-southeast-2, so nobody gets the alarms of environment dev: correct alarm_topic in rdk/deployments/github.com/Acme-Org/acme.yaml, or make the topic", "", false},
+	} {
+		for _, job := range []string{"plan", "apply"} {
+			t.Run(c.name+", "+job, func(t *testing.T) {
+				t.Parallel()
+				s := checkBootstrap(t, func(d *depDoc) {
+					e := d.Environments["dev"]
+					e.AlarmTopic = c.topic
+					d.Environments["dev"] = e
+				})
+				s.set("FAKE_TOPIC=" + c.answer)
+				want, code := c.plan, 0
+				if job == "apply" && c.apply != "" {
+					want = c.apply
+				}
+				if job == "apply" && c.stops {
+					code = 1
+				}
+				got, out := s.run("check-bootstrap.sh", "dev", job)
+				if got != code {
+					t.Errorf("exit %d, want %d:\n%s", got, code, out)
+				}
+				if want == quiet {
+					mustNotContain(t, "output", out, "::")
+				} else {
+					mustContain(t, "output", out, want)
+					if n := strings.Count(out, "::"); n != 2 {
+						t.Errorf("more than one annotation:\n%s", out)
+					}
+				}
+				mustContain(t, "calls", s.log(), "sns get-topic-attributes --region ap-southeast-2 --topic-arn "+c.topic)
+				mustNotContain(t, "calls", s.log(), "list-subscriptions", "333333333333:rdk-alarms")
+				// Another account's number is not for a public log.
+				mustNotContain(t, "output", out, "333333333333")
+			})
+		}
+	}
+
+	// Older roles may not read it, and what is wrong with them is said already.
+	s := checkBootstrap(t, nil)
+	s.setStack(strings.Replace(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil), `"OutputValue":"7"`, `"OutputValue":"6"`, 1))
+	s.set("FAKE_TOPIC=denied")
+	if code, out := s.run("check-bootstrap.sh", "dev", "plan"); code != 0 || strings.Contains(out, "alarms") || strings.Contains(s.log(), "sns") {
+		t.Errorf("exit %d with older roles:\n%s", code, out)
+	}
 }
 
 func TestBootstrapCheckUnknownEnvironment(t *testing.T) {

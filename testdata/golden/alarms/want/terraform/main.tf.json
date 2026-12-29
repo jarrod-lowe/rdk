@@ -1,0 +1,189 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "api": {
+      "alarm": {
+        "errors": 5,
+        "send": "${var.settings[\"api\"][\"alarm.send\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Answers the app",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"api\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"api\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"api\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"api\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/api.zip"
+    },
+    "archive": {
+      "description": "Emails that another system fetches, one day, so that nothing here handles them",
+      "name": "${replace(replace(var.names[\"archive\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"archive\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"archive\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"archive\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "core": {
+      "alarm": {
+        "errors": "${var.settings[\"core\"][\"alarm.errors\"]}",
+        "send": "${var.settings[\"core\"][\"alarm.send\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "What the app asks for",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "api": "${module.api.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "GET /v1/threads": {
+          "authorization": "AWS_IAM",
+          "function": "api"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "enrich": {
+      "alarm": {
+        "send": "${var.settings[\"enrich\"][\"alarm.send\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "import": "${module.import.for_function}",
+        "summarise": "${module.summarise.for_function}"
+      },
+      "description": "Asks a model for a summary of each email",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"enrich\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"enrich\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"enrich\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"enrich\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 60,
+      "zip_path": "${path.module}/../../.rdk/build/enrich.zip"
+    },
+    "import": {
+      "alarm": {
+        "send": "${var.settings[\"import\"][\"alarm.send\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Old emails that wait to be read in",
+      "function_arn": "${module.enrich.function_arn}",
+      "function_role_name": "${module.enrich.role_name}",
+      "function_timeout_seconds": "${module.enrich.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"import\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"import\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"import\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"import\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "sign-ins": {
+      "alarm": {
+        "send": "${var.settings[\"sign-ins\"][\"alarm.send\"]}"
+      },
+      "alarm_names": {
+        "refused": "${replace(replace(var.names[\"sign-ins\"][\"alarm_names/refused\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "environment": "${var.environment.name}",
+      "logs": {
+        "refused": {
+          "count_over": "50",
+          "description": "Many refused sign-ins",
+          "function": "api",
+          "log_group_name": "${module.api.log_group_name}",
+          "message": "sign-in refused",
+          "within": "hour"
+        }
+      },
+      "project": "demo",
+      "source": "./modules/alarms"
+    },
+    "spending": {
+      "alarm": {
+        "send": "${var.settings[\"spending\"][\"alarm.send\"]}"
+      },
+      "alarm_names": {
+        "ai-month": "${replace(replace(var.names[\"spending\"][\"alarm_names/ai-month\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "tokens": "${replace(replace(var.names[\"spending\"][\"alarm_names/tokens\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "environment": "${var.environment.name}",
+      "logs": {
+        "ai-month": {
+          "description": "AI spending so far this month, in US$",
+          "field": "cost_usd",
+          "function": "enrich",
+          "highest_over": "${var.settings[\"spending\"][\"logs.ai-month.highest_over\"]}",
+          "log_group_name": "${module.enrich.log_group_name}",
+          "message": "monthly AI spending",
+          "within": "day"
+        },
+        "tokens": {
+          "description": "Many tokens in one hour",
+          "field": "usage.total_tokens",
+          "function": "enrich",
+          "log_group_name": "${module.enrich.log_group_name}",
+          "message": "asked the model",
+          "total_over": "1000000",
+          "within": "hour"
+        }
+      },
+      "project": "demo",
+      "source": "./modules/alarms"
+    },
+    "summarise": {
+      "alarm": {
+        "oldest_minutes": "${var.settings[\"summarise\"][\"alarm.oldest_minutes\"]}",
+        "send": "${var.settings[\"summarise\"][\"alarm.send\"]}",
+        "set_aside": 1
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Emails that wait for a summary",
+      "function_arn": "${module.enrich.function_arn}",
+      "function_role_name": "${module.enrich.role_name}",
+      "function_timeout_seconds": "${module.enrich.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"summarise\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"summarise\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"summarise\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "waiting_alarm_name": "${replace(replace(var.names[\"summarise\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    }
+  }
+}

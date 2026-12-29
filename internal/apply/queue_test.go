@@ -82,6 +82,63 @@ func TestMistakesWithAQueue(t *testing.T) {
 	}
 }
 
+// The alarm for a message that waits must not go off for one that only takes some tries: it has
+// to be later than the first two waits and three runs of the function.
+func TestAnAlarmThatIsTooSoon(t *testing.T) {
+	envs := map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/prod.yaml": envYAML("prod", "prod", "prod")}
+	timeout := func(seconds string) string { return behindAnAPI("mail") + "timeout_seconds: " + seconds + "\n" }
+	queues := func(text string) string { return "kind: policy/queue\nname: queues\ndescription: d\n" + text }
+	for name, tt := range map[string]struct {
+		files      map[string]string
+		says, hint []string // none: it is right
+	}{
+		"the default policy, and a quick function": {nil, nil, nil},
+		"just in time":        {map[string]string{"rdk/mail.yaml": timeout("179")}, nil, nil},
+		"one second too slow": {map[string]string{"rdk/mail.yaml": timeout("180")}, []string{`"jobs"`, "15 minutes (rdk's own default)", "900 seconds", "waits of 60 and 300 seconds (rdk's own default)", `180 seconds each (the timeout_seconds of "mail", from rdk/mail.yaml)`, "types dev and prod"}, []string{"oldest_minutes to 16 or more", "alarm_policy", "waits_seconds", "timeout_seconds"}},
+		"other waits":         {map[string]string{"rdk/queues.yaml": queues("retries:\n  slow: { waits_seconds: { default: [60], prod: [600, 600, 5] } }\ndefaults:\n  retry: { default: slow }\n")}, []string{"waits of 600 and 600 seconds", `retry "slow" in rdk/queues.yaml, by a default`, "1230 seconds", "type prod"}, []string{"to 21 or more"}},
+		"one wait":            {map[string]string{"rdk/queues.yaml": queues("retries:\n  slow: { waits_seconds: { default: [900] } }\ndefaults:\n  retry: { default: slow }\n")}, []string{"a wait of 900 seconds", "2 tries"}, []string{"to 16 or more"}},
+		"no waits": {map[string]string{"rdk/mail.yaml": timeout("900"), "rdk/queues.yaml": queues("retries:\n  once: { waits_seconds: { default: [] } }\ndefaults:\n  retry: { default: once }\n")},
+			[]string{"one try of 900 seconds", "900 seconds"}, []string{"to 16 or more"}},
+		"a policy that is longer": {map[string]string{"rdk/mail.yaml": timeout("180"), "rdk/queues.yaml": queues("alarms:\n  relaxed: { oldest_minutes: { default: 16 } }\ndefaults:\n  alarm: { default: relaxed }\n")}, nil, nil},
+		"a policy that is shorter, in one type": {map[string]string{"rdk/queues.yaml": queues("alarms:\n  strict: { oldest_minutes: { default: 15, prod: 5 } }\n"), "rdk/jobs.yaml": queueYAML("jobs", "mail", "Job") + "alarm_policy: strict\n"},
+			[]string{`5 minutes (alarm "strict" in rdk/queues.yaml)`, "390 seconds", "type prod"}, []string{"to 7 or more"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := queueFiles(envs)
+			maps.Copy(files, tt.files)
+			_, err := Run(repoOf(t, files), "v")
+			if tt.says == nil {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			var d *diag.Error
+			if !errors.As(err, &d) || d.Code != diag.CodeAlarmTooSoon || d.File != "jobs.yaml" || d.Field != "alarm_policy" {
+				t.Fatalf("%+v", err)
+			}
+			for _, want := range tt.says {
+				if !strings.Contains(d.Summary, want) {
+					t.Errorf("no %q in %s", want, d.Summary)
+				}
+			}
+			for _, want := range tt.hint {
+				if !strings.Contains(d.Hint, want) {
+					t.Errorf("no %q in %s", want, d.Hint)
+				}
+			}
+		})
+	}
+	// While there are no environments, it is for each type that there can be.
+	files := queueFiles(map[string]string{"rdk/mail.yaml": timeout("180")})
+	_, err := Run(repoOf(t, files), "v")
+	wantCodes(t, err, diag.CodeAlarmTooSoon)
+	// Without a function there is no alarm, and with it alone no policy for one.
+	files["rdk/jobs.yaml"] = "kind: queue\nname: jobs\ndescription: d\nalarm_policy: relaxed\n"
+	_, err = Run(repoOf(t, files), "v")
+	wantCodes(t, err, diag.CodeFieldNeedsAnother)
+}
+
 // What becomes of the user's files when queues come, go and get other names. rdk changes none
 // of them, and says what is left to do.
 func TestHandlersOfQueues(t *testing.T) {

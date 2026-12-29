@@ -206,6 +206,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, tds...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	all = append(all, checkTokens(defs)...)
+	all = append(all, checkAlarms(defs, given, environments(defs))...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err

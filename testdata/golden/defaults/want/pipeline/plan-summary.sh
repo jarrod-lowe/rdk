@@ -39,7 +39,9 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   # with nothing else is taken for one of these. A log group alone is not, if it is gone.
   def rdks: [
     "aws_cloudcontrolapi_resource.client_sessions", "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions",
-    "aws_cloudwatch_log_group.this", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
+    "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
+    "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this", "aws_cloudwatch_metric_alarm.waiting",
+    "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
     "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
     "aws_iam_role_policy.handle",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",

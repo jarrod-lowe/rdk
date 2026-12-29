@@ -194,6 +194,28 @@ type Named interface {
 	NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error)
 }
 
+// EntryNamer is an optional capability of a Resource that is Named: beside the names of
+// NameInputs, there is one for each of several entries that its definition has, which the author
+// names. NameNeeds has them too, each with the Input naming.EntryInput(EntryNamesInput(), entry).
+// The module gets them together, in a map by entry.
+type EntryNamer interface {
+	Resource
+	Named
+	EntryNamesInput() string
+	EntryNames(attrs map[string]any) []string // sorted
+}
+
+// NameInputsOf is the Input of every name that a definition of kind k with these attributes needs.
+func NameInputsOf(k Named, attrs map[string]any) []string {
+	out := k.NameInputs()
+	if e, ok := k.(EntryNamer); ok {
+		for _, entry := range e.EntryNames(attrs) {
+			out = append(out, naming.EntryInput(e.EntryNamesInput(), entry))
+		}
+	}
+	return out
+}
+
 // The module inputs that place a RoleCreator's IAM roles. The spine fills them
 // from the naming policy's answers: no kind builds a path.
 const (
@@ -219,6 +241,33 @@ const InputProject = "project"
 type ProjectUser interface {
 	Resource
 	UsesProject()
+}
+
+// The module inputs that an Alarmer has. The spine fills both.
+const (
+	// InputAlarmTopic is where the alarms send: the ARN of the environment's SNS topic, from the
+	// deployment file.
+	InputAlarmTopic = "alarm_topic"
+	// InputAlarm is an object. Its send says whether the alarms send at all, and comes from
+	// policy/alarms. The rest of it is the kind's own, from its alarm_policy.
+	InputAlarm = "alarm"
+	// AlarmSend is that member.
+	AlarmSend = "send"
+)
+
+// Alarmer is an optional capability of a Resource: its module makes CloudWatch alarms (DD-47).
+// Every alarm sends to InputAlarmTopic, when it goes off and when it is over, and only if
+// AlarmSend says so. A test over the registry checks each module.
+type Alarmer interface {
+	Resource
+	// MakesAlarms is false for a definition that has none, such as a queue with no function.
+	MakesAlarms(attrs map[string]any) bool
+}
+
+// AlarmsOf reports whether a definition of kind k with these attributes has alarms.
+func AlarmsOf(k Kind, attrs map[string]any) bool {
+	a, ok := k.(Alarmer)
+	return ok && a.MakesAlarms(attrs)
 }
 
 // UntaggedCreator is an optional capability of a Resource: its module creates something

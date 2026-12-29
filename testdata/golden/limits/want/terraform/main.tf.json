@@ -25,12 +25,14 @@
   },
   "module": {
     "files": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "UPLOADS_BUCKET_ARN": "${module.uploads.arn}",
         "UPLOADS_BUCKET_NAME": "${module.uploads.name}"
       },
       "description": "Serves each person their own files",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"files\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"files\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
