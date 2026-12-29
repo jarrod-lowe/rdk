@@ -22,16 +22,20 @@ locals {
   }
 }
 
-# Each line whose msg is the message gives 1, or the number in the field. rdk apply lets nothing
-# into the message or the field that has a meaning in a pattern. A line without the
-# field, or with something else than a number in it, gives nothing. The log group's name comes
-# from the function's module, so the group is there before the filter, and goes after it.
+# Each line whose msg is the message gives 1, or the number in the field. The pattern names the
+# field too, as AWS's documentation has a value come from a field of the pattern. rdk apply lets
+# nothing into the message or the field that has a meaning in a pattern. A line without the field,
+# or with something else than a number in it, gives nothing. The log group's name comes from the
+# function's module, so the group is there before the filter, and goes after it.
 resource "aws_cloudwatch_log_metric_filter" "this" {
   for_each = var.logs
 
   name           = var.alarm_names[each.key]
   log_group_name = each.value.log_group_name
-  pattern        = "{ $.msg = \"${each.value.message}\" }"
+  pattern = (each.value.count_over != null
+    ? "{ $.msg = \"${each.value.message}\" }"
+    : "{ ($.msg = \"${each.value.message}\") && ($.${each.value.field} = *) }"
+  )
 
   metric_transformation {
     namespace = local.namespace

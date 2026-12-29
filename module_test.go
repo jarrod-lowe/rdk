@@ -1023,11 +1023,11 @@ run "alarms" {
 var alarmsModuleTests = map[string]string{
 	"alarms.tftest.hcl": alarmsTest("", `
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ $.msg = \"monthly AI spending\" }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month"
+    condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ ($.msg = \"monthly AI spending\") && ($.cost_usd = *) }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month"
     error_message = "the filter month finds other lines, or gives another number"
   }
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.this["tokens"].pattern == "{ $.msg = \"used\" }" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].value == "$.use.tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].name == "demo-dev-spending-tokens"
+    condition     = aws_cloudwatch_log_metric_filter.this["tokens"].pattern == "{ ($.msg = \"used\") && ($.use.tokens = *) }" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].value == "$.use.tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].name == "demo-dev-spending-tokens"
     error_message = "the filter tokens finds other lines, or gives another number"
   }
   assert {
