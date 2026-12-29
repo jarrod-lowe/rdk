@@ -910,6 +910,13 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
 	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos"}
+	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
+	const profile = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
+	documents := map[string][]request{"ai-model": {
+		{resource: profile, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},
+		{resource: "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profile}}},
+		{resource: "arn:aws:bedrock:::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profile}}},
+	}}
 	granted := 0
 	for _, k := range kind.All() {
 		o, ok := k.(kind.Offerer)
@@ -923,6 +930,20 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, e := range effects {
+				if d, ok := e.Document(); ok {
+					if len(documents[k.Name()]) == 0 {
+						t.Fatalf("nothing here for the policy of a %s's module: add what it is on, and to the boundary", k.Name())
+					}
+					for _, action := range d.Actions {
+						for _, r := range documents[k.Name()] {
+							granted++
+							r.action = action
+							if allow, deny := verdict(t, statements, r); !allow || deny {
+								t.Errorf("%s grants %s on %s, which the boundary refuses", k.Name(), r.action, r.resource)
+							}
+						}
+					}
+				}
 				p, ok := e.Policy()
 				if !ok || p.Effect != "Allow" {
 					continue // a lambda's permission is in the function's own policy, which no boundary limits
