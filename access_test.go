@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
@@ -105,8 +108,15 @@ func TestTerraformMakesThePolicyOfAConnectionWithConditions(t *testing.T) {
 	t.Parallel()
 	tf := terraformBinary(t)
 	var rendered []offer.Rendered
-	for _, settings := range []map[string]any{{"profile": "add-only", "folder": "mail"}, {"profile": "read-only", "folder": "it's/(new) a&b"}} {
-		effects, err := s3bucket.New().Effects("photos", nil, settings, nil, []offer.Capability{offer.Principal})
+	for _, c := range []struct {
+		target   kind.Offerer
+		settings map[string]any
+	}{
+		{s3bucket.New(), map[string]any{"profile": "add-only", "folder": "mail"}},
+		{s3bucket.New(), map[string]any{"profile": "read-only", "folder": "it's/(new) a&b"}},
+		{dynamodbtable.New(), map[string]any{"profile": "read-only", "rows": []string{"LOGIN#*", "ACCTS"}}},
+	} {
+		effects, err := c.target.Effects("photos", nil, c.settings, nil, []offer.Capability{offer.Principal})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,10 +174,13 @@ func TestTerraformMakesThePolicyOfAConnectionWithConditions(t *testing.T) {
 	initTerraform(t, tf, dir)
 	runTerraform(t, tf, dir, "apply", "-auto-approve", "-input=false", "-no-color")
 
-	// In IAM a list of one is the same as what it holds.
+	// In IAM a list of one is the same as what it holds, and the order means nothing.
 	one := func(v any) any {
-		if l, ok := v.([]any); ok && len(l) == 1 {
-			return l[0]
+		if l, ok := v.([]any); ok {
+			if len(l) == 1 {
+				return l[0]
+			}
+			slices.SortFunc(l, func(a, b any) int { return strings.Compare(a.(string), b.(string)) })
 		}
 		return v
 	}
@@ -177,6 +190,8 @@ func TestTerraformMakesThePolicyOfAConnectionWithConditions(t *testing.T) {
 		`s3:AbortMultipartUpload arn:aws:s3:::b/mail/* map[]`,
 		`s3:GetObject arn:aws:s3:::b/it's/(new) a&b/* map[]`,
 		`s3:ListBucket arn:aws:s3:::b map[StringLike:map[s3:prefix:it's/(new) a&b/*]]`,
+		// The table's own ARN would be here: the target in this test is one, called photos.
+		`[dynamodb:BatchGetItem dynamodb:ConditionCheckItem dynamodb:GetItem dynamodb:Query] arn:aws:s3:::b map[ForAllValues:StringLike:map[dynamodb:LeadingKeys:[ACCTS LOGIN#*]] Null:map[dynamodb:LeadingKeys:false]]`,
 	}
 	for _, output := range []string{"function", "raw"} {
 		out, err := terraformOutput(terraformCommand(tf, dir, "output", "-raw", output))

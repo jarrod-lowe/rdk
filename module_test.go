@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -233,6 +234,95 @@ run "global" {
 func TestS3BucketModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, s3bucket.New().ModuleFS(), s3ModuleTests)
+}
+
+// tableModuleTests, likewise. TestATableThroughItsChanges has the rest, with the real
+// provider.
+var tableModuleTests = map[string]string{
+	"defaults.tftest.hcl": tableTest(`description = "Accounts, threads"`, `
+  assert {
+    condition     = aws_dynamodb_table.this.name == "demo-dev-main" && aws_dynamodb_table.this.hash_key == "PK" && aws_dynamodb_table.this.range_key == "SK"
+    error_message = "the name or the keys are not what was asked for"
+  }
+  assert {
+    condition     = toset([for a in aws_dynamodb_table.this.attribute : "${a.name} ${a.type}"]) == toset(["PK S", "SK S"])
+    error_message = "the keys are not text"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.deletion_protection_enabled
+    error_message = "the table can be deleted by mistake"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.billing_mode == "PAY_PER_REQUEST" && one(aws_dynamodb_table.this.on_demand_throughput).max_read_request_units == 12000 && one(aws_dynamodb_table.this.on_demand_throughput).max_write_request_units == 4000
+    error_message = "the table is not on-demand, or has no ceiling"
+  }
+  assert {
+    condition     = one(aws_dynamodb_table.this.ttl).attribute_name == "ttl" && one(aws_dynamodb_table.this.ttl).enabled
+    error_message = "rows do not expire"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == "Accounts threads"
+    error_message = "the tag is ${aws_dynamodb_table.this.tags.Purpose}"
+  }`),
+	"provisioned.tftest.hcl": tableTest(`
+    description         = "Sessions: a/b +1=2 é_.-"
+    deletion_protection = false
+    capacity            = { mode = "provisioned", read_units = 20, write_units = 10, max_read_units = null }`, `
+  assert {
+    condition     = aws_dynamodb_table.this.billing_mode == "PROVISIONED" && aws_dynamodb_table.this.read_capacity == 20 && aws_dynamodb_table.this.write_capacity == 10
+    error_message = "the levels are not what the policy says"
+  }
+  assert {
+    condition     = length(aws_dynamodb_table.this.on_demand_throughput) == 0
+    error_message = "a provisioned table has ceilings, which AWS refuses"
+  }
+  assert {
+    condition     = !aws_dynamodb_table.this.deletion_protection_enabled
+    error_message = "the table is still protected"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == var.description
+    error_message = "a description that AWS takes was changed: ${aws_dynamodb_table.this.tags.Purpose}"
+  }`),
+	"unlimited.tftest.hcl": tableTest(`
+    description = "@,!"
+    capacity    = { max_read_units = "unlimited", max_write_units = "500" }`, `
+  assert {
+    condition     = one(aws_dynamodb_table.this.on_demand_throughput).max_read_request_units == -1 && one(aws_dynamodb_table.this.on_demand_throughput).max_write_request_units == 500
+    error_message = "unlimited is not -1"
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == "demo-dev-main"
+    error_message = "with nothing left of a description, the tag is not the table's name: ${aws_dynamodb_table.this.tags.Purpose}"
+  }`),
+	"long.tftest.hcl": tableTest(`description = join("", [for i in range(300) : "é"])`, `
+  assert {
+    condition     = aws_dynamodb_table.this.tags.Purpose == join("", [for i in range(256) : "é"])
+    error_message = "the tag is not cut at 256 characters"
+  }`),
+}
+
+func tableTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {}
+
+run "table" {
+  command = plan
+  variables {
+    name          = "demo-dev-main"
+    partition_key = "PK"
+    sort_key      = "SK"
+    expiry        = "ttl"
+    ` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+func TestTableModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, dynamodbtable.New().ModuleFS(), tableModuleTests)
 }
 
 // lambdaModuleTests, likewise. The mocked data sources give text that is no
