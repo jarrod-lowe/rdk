@@ -744,8 +744,10 @@ apply job runs can use everything it may do, on purpose, and these remain:
   while a bucket is created or deleted, after either fails part way, and on
   buckets that something else made. The roles it creates can use the objects in
   such a bucket too.
-- DynamoDB does not count a table's tags where access control by tag is off: see "A
-  region where tables' tags do not count". No table can then be made or changed.
+- DynamoDB counts a table's tags only where access control by tag is on, which it is in
+  most accounts. It is a setting of each region. Where it is off, no table can be made,
+  changed or used. An administrator turns it on in the DynamoDB console, in that region:
+  **Settings**, then **Attribute-based access control**, then **Enable**.
 - The boundary names only this environment's state bucket. If `state_prefix`
   begins with this project's and environment's names, the state buckets of other
   regions look like this environment's own.

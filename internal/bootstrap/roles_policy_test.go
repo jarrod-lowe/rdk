@@ -854,8 +854,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
 	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
 	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for. Tables
-	// (DD-40) cost six actions and not one: dynamodb:* would let the role read rows by
-	// writing them, and copy or share a table.)
+	// (DD-40) took it to 5,679, with six actions and not one: dynamodb:* would let the role
+	// read rows by writing them, and copy or share a table.)
 	if total > 5700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
