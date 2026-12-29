@@ -38,19 +38,6 @@
       "sort_key": "SK",
       "source": "./modules/dynamodb-table"
     },
-    "entry-points": {
-      "parameters": {
-        "index-mail/arn": {
-          "name": "${var.names[\"entry-points\"][\"index-mail/arn\"]}",
-          "value": "${module.index-mail.arn}"
-        },
-        "index-mail/url": {
-          "name": "${var.names[\"entry-points\"][\"index-mail/url\"]}",
-          "value": "${module.index-mail.url}"
-        }
-      },
-      "source": "./modules/published-addresses"
-    },
     "index-mail": {
       "description": "Emails that wait to be indexed",
       "function_arn": "${module.worker.function_arn}",
@@ -94,6 +81,21 @@
       },
       "set_aside_name": "${replace(replace(var.names[\"outbox\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/queue"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "index-mail/arn": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"index-mail/arn\"]}",
+          "value": "${module.index-mail.arn}"
+        },
+        "index-mail/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"index-mail/url\"]}",
+          "value": "${module.index-mail.url}"
+        }
+      },
+      "source": "./modules/published-addresses"
     },
     "sender": {
       "callers": {
