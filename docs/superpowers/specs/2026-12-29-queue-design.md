@@ -105,7 +105,8 @@ The method then gets the limits as one more argument. If the value is missing or
 - **The 14 days count from when the message was sent.** One that waited 10 days is kept aside for 4.
 - An administrator can send set-aside messages back with SQS's own redrive, in the console or the command line. The README has the steps. SQS sees
   them as new messages, so each has a new ID, all its tries, and 14 days again.
-- **A message is set aside a while after its last try**, once SQS stops hiding it: 6 times the function's timeout after that try began.
+- **A message is set aside at once after its last try fails**, as rdk's code then sets its wait to 0. After a crash or a timeout it takes 6 times
+  the function's timeout.
 - A queue without a function has no set-aside queue, as nothing can fail.
 
 ## Who may send

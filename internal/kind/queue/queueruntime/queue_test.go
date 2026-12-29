@@ -139,17 +139,17 @@ func TestAMessageFailsAlone(t *testing.T) {
 	}
 }
 
-// The wait is the one after the try that failed. After the last try there is none, and SQS sets
-// the message aside.
+// The wait is the one after the try that failed. After the last try it is 0, so that
+// SQS sets the message aside at once. With a count that makes no sense nothing is set (-1 here).
 func TestTheWaitIsThatOfTheTry(t *testing.T) {
 	for _, c := range []struct {
 		count string
 		want  int32
-	}{{"1", 10}, {"2", 20}, {"3", 0}, {"4", 0}, {"0", 0}, {"-1", 0}, {"", 0}, {"x", 0}} {
+	}{{"1", 10}, {"2", 20}, {"3", 0}, {"4", -1}, {"0", -1}, {"-1", -1}, {"", -1}, {"x", -1}} {
 		e := messages(`{}`)
 		e.Records[0].Attributes["ApproximateReceiveCount"] = c.count
 		failed, _, waits := dispatch(t, told, To(func(context.Context, Message[job]) error { return errors.New("x") }), nil, e)
-		var got int32
+		got := int32(-1)
 		if len(waits) > 0 {
 			got = waits[0].seconds
 		}
@@ -157,8 +157,8 @@ func TestTheWaitIsThatOfTheTry(t *testing.T) {
 			t.Errorf("after the receive count %q: a wait of %d, want %d; failed %v", c.count, got, c.want, failed)
 		}
 	}
-	if _, _, waits := dispatch(t, `{"jobs": {"name": "demo-dev-jobs", "waits_seconds": []}}`, To(func(context.Context, Message[job]) error { return errors.New("x") }), nil, messages(`{}`)); len(waits) != 0 {
-		t.Errorf("a queue with one try waits %v", waits)
+	if _, _, waits := dispatch(t, `{"jobs": {"name": "demo-dev-jobs", "waits_seconds": []}}`, To(func(context.Context, Message[job]) error { return errors.New("x") }), nil, messages(`{}`)); len(waits) != 1 || waits[0].seconds != 0 {
+		t.Errorf("a queue with one try sets %v, want one wait of 0", waits)
 	}
 }
 

@@ -151,11 +151,16 @@ func (d *Dispatcher) one(ctx context.Context, record events.SQSMessage) bool {
 	if call(ctx, log, q.route, message) {
 		return true
 	}
-	if message.Try < 1 || message.Try > len(q.Waits) {
-		return false // no try is left, or nobody knows
+	if message.Try < 1 || message.Try > len(q.Waits)+1 {
+		return false // nobody knows
 	}
-	seconds := q.Waits[message.Try-1]
-	if err := d.hide(ctx, record, name, int32(seconds)); err != nil { //nolint:gosec // rdk apply allows 11 hours at most
+	// After the last try there is nothing to wait for: SQS sets the message aside when it shows
+	// it again, so it does that at once.
+	seconds := 0
+	if message.Try <= len(q.Waits) {
+		seconds = q.Waits[message.Try-1]
+	}
+	if err := d.hide(ctx, record, name, int32(seconds)); err != nil {
 		log.ErrorContext(ctx, "the wait for the next try could not be set, so the message comes back when the queue shows it again by itself", "wait_seconds", seconds, "error", err.Error())
 	}
 	return false

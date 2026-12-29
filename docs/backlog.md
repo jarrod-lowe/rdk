@@ -336,7 +336,6 @@ what keeps failing. Not done:
 - **The live test.** The design lists what it has to show. Nothing of the kind has run in AWS yet.
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, and the function may be disconnected first.
-- **Set a message aside at once after its last try.** It stays hidden until the visibility timeout ends, up to 90 minutes for the slowest function.
 - **Delay (R24), pausing (R25), alarms (R15), and events from the table (R20).**
 - **A function that serves a queue and something else**, such as a schedule (R23).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.

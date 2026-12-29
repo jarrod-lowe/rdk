@@ -152,7 +152,9 @@ func (h *Handler) Files(ctx context.Context, m queue.Message[FileJob], caller li
 	hide := func(handle string, seconds int) string {
 		return fmt.Sprintf(`SQS ROLE-KEY {"QueueUrl":"https://sqs.ap-southeast-2.amazonaws.com/123456789012/demo-dev-index-mail","ReceiptHandle":"%s","VisibilityTimeout":%d}`, handle, seconds)
 	}
-	if want := []string{hide("handle-0", 60), hide("handle-1", 60), hide("handle-3", 60), hide("handle-0", 300)}; !slices.Equal(asked, want) {
+	if want := []string{hide("handle-0", 60), hide("handle-1", 60), hide("handle-3", 60), hide("handle-0", 300),
+		// After the last try there is no wait, so that SQS sets the message aside at once.
+		hide("handle-0", 0), strings.ReplaceAll(hide("handle-0", 0), "index-mail", "outbox")}; !slices.Equal(asked, want) {
 		t.Errorf("AWS was asked\n%s, want\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
 	}
 
