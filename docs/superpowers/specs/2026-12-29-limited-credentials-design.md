@@ -1,7 +1,6 @@
 # Limited credentials for functions
 
-**Status:** approved on 29 December 2026 (DD-37), and built, but for one part: a role may not yet ask STS. It has not run
-in AWS.
+**Status:** approved on 29 December 2026 (DD-37), and built. It has not run in AWS.
 
 A function's role has to reach what all its callers together need. A definition can now say what **one call** may reach,
 by who made it. rdk gets credentials that can do only that, and the function's code never has its role's own.
@@ -91,8 +90,10 @@ role's credentials, so limits need no permission for X-Ray.
 
 ## Permissions
 
-The role of a function with `limits:` may call `sts:GetScopedCredentials`, and so may the permissions boundary. So
-`RolesVersion` goes up, and every environment needs a bootstrap. The action has no resource to name, and can only narrow.
+The role of a function with `limits:` may call `sts:GetScopedCredentials`, and no other role may. The permissions boundary
+allows it, so `RolesVersion` is 5, and every environment needs a bootstrap. The action has no resource to name, and can
+only narrow. The statement is `LimitCallers`, and rdk's own part of the boundary is 1,176 characters with it, at the longest
+names (1,085 before). The plan and apply roles are as they were.
 
 A limit's policy never has `sts:AssumeRole`. A role that is assumed does not keep the limit, so that is the one way round it.
 
