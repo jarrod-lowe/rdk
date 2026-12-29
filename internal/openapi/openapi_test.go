@@ -399,6 +399,7 @@ func TestProblems(t *testing.T) {
 		"closed in allOf":      {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object, additionalProperties: false}]}"), RuleUnsupported, 10, "refuses the fields"},
 		"allOf of itself":      {schema("3.1.0", "{allOf: [{$ref: '#/components/schemas/S'}, {type: object}]}"), RuleUnsupported, 10, "part of itself"},
 		"objects compared":     {schema("3.1.0", "{type: array, uniqueItems: true, items: {type: object}}"), RuleUnsupported, 10, "compares only"},
+		"enum past int32":      {schema("3.1.0", "{type: integer, format: int32, enum: [2147483648]}"), RuleUnsupported, 10, "does not fit the format int32"},
 		"many integers":        {schema("3.1.0", "{type: integer, enum: ["+strings.Repeat("1, ", 50)+"1]}"), RuleUnsupported, 10, "more than 50 integers"},
 		"a wrong limit's type": {schema("3.1.0", "{type: number, minimum: '1'}"), RuleStructure, 10, "minimum"},
 		"true for a limit":     {schema("3.0.3", "{type: number, minimum: true}"), RuleStructure, 10, "minimum"},

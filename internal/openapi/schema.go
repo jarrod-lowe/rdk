@@ -659,6 +659,9 @@ func (r *reader) checkEnum(at *node, s *Schema) *Schema {
 			if !ok {
 				return refuse(fmt.Sprintf("%s is not an integer that rdk can hold", v.Value), "correct the value")
 			}
+			if s.Format == "int32" && int64(int32(n)) != n { //nolint:gosec // it is there to see whether this loses anything
+				return refuse(fmt.Sprintf("%s does not fit the format int32", v.Value), "correct the value, or use int64")
+			}
 			s.Enum[i].Value = strconv.FormatInt(n, 10)
 		}
 		if seen[s.Enum[i].Value] {
