@@ -440,7 +440,7 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
 - **A caller whose value is missing or unsafe gets a 403**, and `Handle` does not run. A value cannot have a `/` in it here,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
-- **Only a bucket's `folder` can hold a value** so far. An `ai-model` that the function connects to is in every limit
+- **A bucket's `folder` can hold a value, and so can the `rows` of a table**, as [below](#let-each-caller-reach-only-their-own-rows). An `ai-model` that the function connects to is in every limit
   already, so do not name it.
 
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
@@ -491,6 +491,104 @@ for `USER#123`. Without `rows` a profile is for the whole table.
 - **No function can scan a table.** Neither profile allows it, nor PartiQL, as one of its queries can scan.
 - **One batch must fit one entry**, as AWS checks a batch as a whole. A transaction it checks row by row.
 - The function gets the table's name in `MAIN_TABLE_NAME`, and its ARN in `MAIN_TABLE_ARN`.
+
+### Let each caller reach only their own rows
+
+`limits` work for `rows` as they do for a bucket's `folder`. With `user: { from: token.sub }`, the setting
+`rows: ["USER#${user}"]` is one partition key, the caller's own.
+
+Often what a person may use is itself in the table. Here each login has a row for each of its accounts, with the
+partition key `LOGIN#<issuer>#<user>` and the sort key `ACCT#<account>`. This is `rdk/show-account.yaml`:
+
+```yaml
+kind: lambda
+name: show-account
+description: Shows people the threads of an account that they may use
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  main:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["LOGIN#*"] }
+limits:
+  one-account:
+    description: One of the caller's accounts
+    values:
+      account:
+        from: rows
+        in: main
+        partition: "LOGIN#${token.iss}#${token.sub}"
+        sort: "ACCT#${account}"
+    allow:
+      main: [{ profile: read-write, rows: ["A#${account}#*"] }]
+```
+
+For each call, rdk reads the caller's rows before `Handle` runs. The method for the limit takes the id of an account, and
+gives credentials only if that id is in those rows. This is `handler.go` in `handlers/show-account/`:
+
+```go
+package showaccount
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/aws/aws-lambda-go/events"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/acme/notes/rdk-managed/lambda/show-account/limits"
+)
+
+// Handler shows people their accounts.
+type Handler struct{}
+
+// New runs once per cold start.
+func New(context.Context) (*Handler, error) { return &Handler{}, nil }
+
+// Handle lists the caller's accounts, or counts the threads of the one that the path names.
+func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest, caller limits.Limits) (events.APIGatewayV2HTTPResponse, error) {
+	id := strings.TrimPrefix(in.RawPath, "/")
+	if id == "" {
+		list, err := json.Marshal(caller.Accounts())
+		return events.APIGatewayV2HTTPResponse{StatusCode: 200, Body: string(list)}, err
+	}
+	cfg, err := caller.OneAccount(ctx, id)
+	if errors.Is(err, limits.ErrRefused) {
+		return events.APIGatewayV2HTTPResponse{StatusCode: 404}, nil
+	}
+	if err != nil {
+		return events.APIGatewayV2HTTPResponse{}, err
+	}
+	threads, err := dynamodb.NewFromConfig(cfg).Query(ctx, &dynamodb.QueryInput{
+		TableName:                 aws.String(os.Getenv("MAIN_TABLE_NAME")),
+		KeyConditionExpression:    aws.String("PK = :pk"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": &types.AttributeValueMemberS{Value: "A#" + id + "#THREADS"}},
+	})
+	if err != nil {
+		return events.APIGatewayV2HTTPResponse{}, fmt.Errorf("read the threads: %w", err)
+	}
+	return events.APIGatewayV2HTTPResponse{StatusCode: 200, Body: fmt.Sprint(threads.Count)}, nil
+}
+```
+
+- **A mistake can still open the wrong one of the caller's own accounts.** It cannot open an account that is not theirs.
+- **`caller.Accounts()` lists the ids.** It has the name of the value, with an `s`. A caller with no rows has an empty list, and
+  `Handle` still runs.
+- **`partition` says whose rows they are.** It has one or more of `${token.<claim>}`, `${caller.role}` and `${input.<field>}`. If
+  one is missing or unsafe, the caller gets a 403, as for any other value.
+- **`sort` is how the sort key starts, and then the value.** Put a character such as `#` before the value. rdk skips a row whose
+  id could not be used safely, such as `ACCT#1#NOTE`.
+- **The function needs a connection that can read those rows**, here `LOGIN#*`. Do not let a limit write them: the caller could then
+  add an account to their own list.
+- **An expired row does not count**, even while DynamoDB still has it.
+- **It costs a read for each call**, and a little time. A caller can have 1,000 ids. With more, the call fails.
+- A limit can have one value from rows, and others beside it. Limits that use the same rows read them once.
 
 ### What a table costs
 

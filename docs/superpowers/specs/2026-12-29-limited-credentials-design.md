@@ -35,7 +35,7 @@ limits:
 
 `allow` has the same settings as a connection to that target, so a limit is written as the access it narrows is. `folder`
 has no slash at the end, as in a connection (DD-36): `users/${user}` is for `users/<user>/…`, and rdk writes that slash. It is
-the only setting that takes a value. Its other rules hold too, with an `x` in place of each value.
+the only setting of a bucket that takes a value, and `rows` is the only one of a table. Its other rules hold too, with an `x` in place of each value.
 
 With `read-write` the caller can list the folder as well, and only with a `Prefix` that starts with it. With `add-only`, each
 upload must say that the file is new, as for a connection.
@@ -47,14 +47,13 @@ upload must say that the file is new, as for a connection.
 | `token.<claim>` | A claim of the login token that API Gateway checked | HTTP APIs |
 | `caller.role` | The name of the AWS role that signed the request, in the API's own account | HTTP APIs |
 | `input.<field>` | A text field at the top level of the input | The project's own types |
-| `rows` | Ids in the caller's own rows of a table | Later, with the table kind |
+| `rows` | Ids in the caller's own rows of a table | HTTP APIs, and the project's own types |
 
 - A path, a query, a header and a body are never sources: the caller types them.
 - The name of a role's session is not one either, as whoever assumes the role chooses it.
 - **A function has one kind of caller.** `token` and `caller` in one definition are an error. Two functions can share code.
 
-`rows` is for ids that need a lookup, such as the accounts that a person belongs to. rdk reads the caller's rows on each
-call, and gives credentials only for an id that is there.
+`rows` is for ids that need a lookup, such as the accounts that a person belongs to. It has a section of its own below.
 
 ## What `rdk apply` refuses
 
@@ -67,6 +66,55 @@ call, and gives credentials only for an id that is there.
   through.
 - A wildcard directly after a value: `A#${account}*` for account `1` is also account `12`.
 - A policy that could be over 2,048 characters, which is AWS's limit.
+
+- A value with `from: rows` whose `in` is no table that the function connects to, or whose rows its connections do not let it read.
+
+## Ids from the caller's own rows
+
+```yaml
+connections:
+  core-table:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["LOGIN#*"] }
+limits:
+  one-account:
+    description: One of the caller's accounts
+    values:
+      account:
+        from: rows
+        in: core-table
+        partition: "LOGIN#${token.iss}#${token.sub}"
+        sort: "ACCT#${account}"
+    allow:
+      core-table:
+        - { profile: read-write, rows: ["A#${account}#*"] }
+```
+
+- **`partition` is the partition key of the caller's rows.** It has one or more of the other sources in it. What is beside each
+  follows the rules of a policy, and so do the values, so no two callers have the same key.
+- **`sort` is how the sort key starts, and then the value.** The start ends with a character such as `#`, and not with a letter or a
+  digit. Else `ACCT` would also find the rows of `ACCTS`.
+- **A limit has one value from rows at most**, and others beside it as it likes. Values with the same `in`, `partition` and `sort`
+  are read once for a call, whatever they are called.
+
+In the function, for each call:
+
+1. rdk checks the caller's values. If one is missing or unsafe, the caller is refused, and `Handle` does not run.
+2. It queries the table by those keys, with the function's own credentials, and reads every page. The read is consistent, so an id
+   that was taken away before the call does not count. **It leaves out rows that have expired**, as DynamoDB can keep them for days.
+3. It skips a row whose id could not be a value, such as `ACCT#1#NOTE`: that is another kind of row. No id has a character that is
+   beside its place in any limit that uses it.
+4. More than 1,000 ids are an error, and never a shorter list. So is a failure of AWS. The error names neither a key nor an id.
+5. `Handle` runs. `caller.Accounts()` lists the ids, sorted. `caller.OneAccount(ctx, id)` gives credentials for one, or
+   `limits.ErrRefused` if it is not in the list.
+
+**The rows are read again on each call.** Credentials for an id can be used again, as an id is looked for in the rows of this call
+first.
+
+**The client of DynamoDB is only in projects that need it.** The code is one file, `rows.go`, in the package that hides the role's
+credentials.
+
+**The roles are as before.** The function's own connection allows the query. `RolesVersion` stays.
 
 ## In the function
 
@@ -105,7 +153,9 @@ A limit's policy never has `sts:AssumeRole`. A role that is assumed does not kee
 ## What this does not stop
 
 - **Code that means to get round it.** The role's credentials are in the same process. This is for mistakes.
-- **A person's other accounts.** With `rows`, a mistake can open the wrong one of the caller's own.
+- **A person's other accounts.** With `from: rows`, a mistake can open the wrong one of the caller's own.
+- **A caller who can write the rows with the ids.** They can add one. So let no limit write those rows, and keep that for a function that
+  checks what it adds.
 - **Whoever may invoke the function directly.** They can send an event with any token in it.
 - **Reading the ids in CloudTrail,** which records each call to STS with its policy.
 
@@ -122,5 +172,4 @@ A caller's first call also waits for STS, which is not measured yet.
 
 ## Left for later
 
-- `rows`, and limits on the rows of a table: with the table kind.
 - Functions that a queue starts. One batch can hold messages of several people.

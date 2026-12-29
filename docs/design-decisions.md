@@ -2109,12 +2109,19 @@ The design is `docs/superpowers/specs/2026-12-29-limited-credentials-design.md`.
 gives one person another's data. With this, AWS refuses it.
 
 - **A limit is written as the access it narrows is**, with the settings of the target's offer. The target's kind turns both into
-  statements, so they cannot differ in what they mean. A setting has to be marked for it (`InLimit`), and so far only a
-  bucket's `folder` is.
+  statements, so they cannot differ in what they mean. A setting has to be marked for it (`InLimit`): a bucket's `folder` is, and
+  so are the `rows` of a table (DD-40).
 - **`connections` stay the most that a function may do.** `rdk apply` refuses a limit that allows more. It compares each statement
   with one of the connection's, so it can refuse one whose access is split over two, and never lets one through.
 - **A value comes only from what the caller cannot choose:** a claim of the token that API Gateway checked, the AWS role that signed
   the request, or a field of the project's own input type. A path, a header and a body are refused. A limit has one value or more.
+- **Or from the caller's own rows of a table (`from: rows`)**, for ids that need a lookup, such as the accounts that a person may
+  use. rdk's code reads those rows for each call, before the user's code runs, and by a partition key that has one of the values
+  above in it. The handler names an id, and gets credentials only if it is in those rows. They are never kept for another call, so
+  an id that is taken away is refused from the next call on. An expired row does not count, although DynamoDB can keep it for days.
+- **The code for that is a file of its own, which other projects do not get**, as it needs the client of DynamoDB. It is in the
+  package that hides the role's credentials, as nothing may hand them out. The role needs nothing new: its connection has to
+  allow the query, and `rdk apply` checks that.
 - **`${user}` is not an expression.** It names one of the limit's own values, only there, and rdk refuses any other. It is a
   second exception to rule 9 of the philosophy, as no reference can name what is known only when the function runs.
 - **A value has to be set apart**, by a character that it cannot have. Beside a wildcard, a letter or a digit, the user `1` could
@@ -2144,7 +2151,9 @@ beside the usual ones, which the next change to the code would forget.
 - A policy that a module attaches to the function's role by itself, by its `role_name`, is not one that rdk sees. If it gives leave
   for another model, the limits of a function that uses an `ai-model` let that through.
 - A policy takes 2,048 characters at most. `rdk apply` counts it with values of 256 characters.
-- Rows of a table, and values that need a lookup (`from: rows`), come with the kind for tables.
+- **With `from: rows`, a mistake can still open the wrong one of the caller's own accounts.** The code chooses among them.
+- A limit that can write the rows with the ids lets a caller add ids to them. rdk does not look for that.
+- `from: rows` has not run in AWS.
 
 ---
 
@@ -2202,8 +2211,8 @@ that no function can scan. The design is `docs/superpowers/specs/2026-12-29-dyna
 - **`rows` holds a connection to partition keys**, whole or with a `*` at the end. AWS's condition for that
   (`ForAllValues:StringLike` on `dynamodb:LeadingKeys`) also holds for a call that has no key at all, so each statement asks for one
   as well (`Null`). `rows` is a list, as each row of one batch must fit one statement.
-- **`dynamodbtable.Statements` turns a profile and rows into statements**, apart from connections, for `limits` (DD-37). Until rows
-  can hold a value of the caller, a limit lets nothing of a table through, and `rdk apply` refuses one that names a table.
+- **`dynamodbtable.Statements` turns a profile and rows into statements**, for connections and for `limits` (DD-37). In a limit,
+  `rows` can hold a value of the caller, as in `A#${account}#*`. A limit that does not name the table lets nothing of it through.
 - **The apply role has six actions and not `dynamodb:*`:** those that create, change, tag and delete a table. A write can return the row
   that it replaces, and an export, a restore or a table's own policy would open the rows to others. All of that would get round
   DD-34. The plan role reads settings and tags.
@@ -2223,7 +2232,7 @@ project's own for the encryption, which costs money and protects from nobody her
 - **Where access control by tag is off for DynamoDB, no table can be made.** It is a setting of each account and region.
 - **A live test passed on 29 December 2026**, in two environments, with the real deploy roles. It showed that AWS counts the tags of a
   new table in `CreateTable`, as the apply role needs. Not tested in AWS: that an expired row goes, and turning `expiry` off by hand.
-- Streams, backups, indexes, auto scaling and rows in `limits` are left for later.
+- Streams, backups, indexes and auto scaling are left for later.
 
 ---
 
