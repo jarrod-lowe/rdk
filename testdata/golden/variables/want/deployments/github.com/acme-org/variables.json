@@ -40,6 +40,7 @@
       "stack_parameters": {
         "ApplyRoleName": "demo-dev-rdk-apply",
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
+        "DeployPolicyName": "demo-dev-rdk-deploy",
         "Environment": "dev",
         "ParameterPath": "/demo/dev/",
         "PlanRoleName": "demo-dev-rdk-plan",
@@ -66,6 +67,7 @@
       "stack_parameters": {
         "ApplyRoleName": "demo-prod-eu-rdk-apply",
         "BoundaryPolicyName": "demo-prod-eu-rdk-boundary",
+        "DeployPolicyName": "demo-prod-eu-rdk-deploy",
         "Environment": "prod-eu",
         "ParameterPath": "/demo/prod-eu/",
         "PlanRoleName": "demo-prod-eu-rdk-plan",

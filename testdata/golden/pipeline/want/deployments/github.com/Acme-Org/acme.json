@@ -40,6 +40,7 @@
       "stack_parameters": {
         "ApplyRoleName": "acme-dev-rdk-apply",
         "BoundaryPolicyName": "acme-dev-rdk-boundary",
+        "DeployPolicyName": "acme-dev-rdk-deploy",
         "Environment": "dev",
         "ParameterPath": "/acme/dev/",
         "PlanRoleName": "acme-dev-rdk-plan",
@@ -68,6 +69,7 @@
       "stack_parameters": {
         "ApplyRoleName": "acme-prod-rdk-apply",
         "BoundaryPolicyName": "acme-prod-rdk-boundary",
+        "DeployPolicyName": "acme-prod-rdk-deploy",
         "Environment": "prod",
         "ParameterPath": "/acme/prod/",
         "PlanRoleName": "acme-prod-rdk-plan",
@@ -94,6 +96,7 @@
       "stack_parameters": {
         "ApplyRoleName": "acme-stage-rdk-apply",
         "BoundaryPolicyName": "acme-stage-rdk-boundary",
+        "DeployPolicyName": "acme-stage-rdk-deploy",
         "Environment": "stage",
         "ParameterPath": "/acme/stage/",
         "PlanRoleName": "acme-stage-rdk-plan",

@@ -8,6 +8,10 @@
     "ParameterValue": "acme-prod-rdk-boundary"
   },
   {
+    "ParameterKey": "DeployPolicyName",
+    "ParameterValue": "acme-prod-rdk-deploy"
+  },
+  {
     "ParameterKey": "Environment",
     "ParameterValue": "prod"
   },

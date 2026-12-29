@@ -67,6 +67,11 @@ Parameters:
     Description: The name of the policy of what both roles may read and never may, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  DeployPolicyName:
+    Type: String
+    Description: The name of the policy with the rest of what the apply role may do, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
 
 Resources:
   ReadPolicy:
@@ -323,6 +328,95 @@ Resources:
         - Key: rdk:environment
           Value: !Ref Environment
 
+  DeployPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref DeployPolicyName
+      Description: The rest of what the apply role of this environment may do, beside its inline policies.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DeleteOwnQueues
+            Effect: Allow
+            Action: sqs:DeleteQueue
+            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+          - Sid: ProfileModels
+            Effect: Allow
+            Action: bedrock:CreateInferenceProfile
+            Resource:
+              - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
+          - Sid: ChangeOwnPools
+            Effect: Allow
+            Action:
+              - cognito-idp:CreateManagedLoginBranding
+              - cognito-idp:CreateResourceServer
+              - cognito-idp:CreateUserPoolClient
+              - cognito-idp:CreateUserPoolDomain
+              - cognito-idp:DeleteManagedLoginBranding
+              - cognito-idp:DeleteResourceServer
+              - cognito-idp:DeleteUserPool
+              - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:SetUserPoolClientSessionConfiguration
+              - cognito-idp:SetUserPoolMfaConfig
+              - cognito-idp:SetUserPoolSessionConfiguration
+              - cognito-idp:TagResource
+              - cognito-idp:UntagResource
+              - cognito-idp:UpdateManagedLoginBranding
+              - cognito-idp:UpdateResourceServer
+              - cognito-idp:UpdateUserPool
+              - cognito-idp:UpdateUserPoolClient
+              - cognito-idp:UpdateUserPoolDomain
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: CreatePools
+            Effect: Allow
+            Action: cognito-idp:CreateUserPool
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          - Sid: CloudControl
+            Effect: Allow
+            Action:
+              - cloudformation:CreateResource
+              - cloudformation:DeleteResource
+              - cloudformation:UpdateResource
+            Resource: "*"
+          - Sid: CreateBuckets
+            Effect: Allow
+            Action: s3:CreateBucket
+            Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: UntaggedBuckets
+            Effect: Allow
+            Action:
+              - s3:DeleteBucket
+              - s3:PutBucketAbac
+              - s3:PutBucketPublicAccessBlock
+              - s3:TagResource
+            Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+
   ApplyRole:
     Type: AWS::IAM::Role
     Properties:
@@ -341,6 +435,7 @@ Resources:
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
       ManagedPolicyArns:
         - !Ref ReadPolicy
+        - !Ref DeployPolicy
       Policies:
         - PolicyName: deploy-rdk
           PolicyDocument:
@@ -388,15 +483,6 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              - Sid: DeleteOwnQueues
-                Effect: Allow
-                Action: sqs:DeleteQueue
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                    aws:ResourceTag/rdk:deletable: "true"
               - Sid: ChangeOwnApis
                 Effect: Allow
                 Action:
@@ -431,77 +517,6 @@ Resources:
                 Condition:
                   ForAnyValue:StringEquals:
                     aws:CalledVia: apigateway.amazonaws.com
-              - Sid: ProfileModels
-                Effect: Allow
-                Action: bedrock:CreateInferenceProfile
-                Resource:
-                  - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
-                  - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
-              - Sid: ChangeOwnPools
-                Effect: Allow
-                Action:
-                  - cognito-idp:CreateManagedLoginBranding
-                  - cognito-idp:CreateResourceServer
-                  - cognito-idp:CreateUserPoolClient
-                  - cognito-idp:CreateUserPoolDomain
-                  - cognito-idp:DeleteManagedLoginBranding
-                  - cognito-idp:DeleteResourceServer
-                  - cognito-idp:DeleteUserPool
-                  - cognito-idp:DeleteUserPoolClient
-                  - cognito-idp:DeleteUserPoolDomain
-                  - cognito-idp:SetUserPoolClientSessionConfiguration
-                  - cognito-idp:SetUserPoolMfaConfig
-                  - cognito-idp:SetUserPoolSessionConfiguration
-                  - cognito-idp:TagResource
-                  - cognito-idp:UntagResource
-                  - cognito-idp:UpdateManagedLoginBranding
-                  - cognito-idp:UpdateResourceServer
-                  - cognito-idp:UpdateUserPool
-                  - cognito-idp:UpdateUserPoolClient
-                  - cognito-idp:UpdateUserPoolDomain
-                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              - Sid: CreatePools
-                Effect: Allow
-                Action: cognito-idp:CreateUserPool
-                Resource: "*"
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/rdk:project: !Sub ${Project}
-                    aws:RequestTag/rdk:environment: !Sub ${Environment}
-              - Sid: CloudControl
-                Effect: Allow
-                Action:
-                  - cloudformation:CreateResource
-                  - cloudformation:DeleteResource
-                  - cloudformation:UpdateResource
-                Resource: "*"
-              - Sid: CreateBuckets
-                Effect: Allow
-                Action: s3:CreateBucket
-                Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/rdk:project: !Sub ${Project}
-                    aws:RequestTag/rdk:environment: !Sub ${Environment}
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              - Sid: UntaggedBuckets
-                Effect: Allow
-                Action:
-                  - s3:DeleteBucket
-                  - s3:PutBucketAbac
-                  - s3:PutBucketPublicAccessBlock
-                  - s3:TagResource
-                Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
               - Sid: ChangeOwnRoles
                 Effect: Allow
                 Action:
@@ -563,6 +578,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               - Sid: Never
                 Effect: Deny
@@ -806,7 +822,7 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "08ef84acb427558160708c10c7918d1e5bdbc7aabab6065fbeab6a06b649fba6"
+    Value: "462be5240d762ef072c1dea26d27a4b7de6b68fee99740c0ee953f957345e7c7"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -814,6 +830,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "dfc49d22efe58bb25ec7b06ddfbe7640b4deb8733ea99edc3c8b3c5a30ac29e2"
+    Value: "856521fee1c8816142af50d9f88a37ebf3bd86dcdf5247a8c2309a278916259e"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

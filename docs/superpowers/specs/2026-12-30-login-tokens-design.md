@@ -86,7 +86,7 @@ It gains `sub` and `client`, kept as long as the rest, which is 30 days by defau
 
 ## Permissions
 
-- The deploy role may make routes with `JWT` as well as with `AWS_IAM`. That is one more word, so the inline policies go from 9,626 to 9,634 of 10,240 characters.
+- The deploy role may make routes with `JWT` as well as with `AWS_IAM`. That is one more word, so the inline policies go from 7,224 to 7,232 of 10,240 characters.
 - **AWS cannot check a route's scope or issuer there.** rdk's own APIs always have the right ones. Terraform of a project's own could make a route for tokens with no scope, and that is its author's to get right, as DD-39 decided for open routes.
 - An open route still needs an administrator's approval.
 - `RolesVersion` is 12, so each environment needs a new bootstrap.

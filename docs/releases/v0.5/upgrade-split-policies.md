@@ -1,0 +1,3 @@
+- **Part of what the apply role may do is now in a policy of its own, and an administrator should run `bootstrap.sh` again in every account.** The role may do the same as before. Nothing stops until then, but each plan and apply warns that the bootstrap stacks are out of date. The new policy is called `<project>-<environment>-rdk-deploy`, unless your naming policy says otherwise, and the role can neither change it nor detach it. AWS limits the size of a role's own policies, and this makes room for more kinds. Nothing else that is deployed changes.
+
+  AWS takes some minutes to use changed permissions everywhere. So run it while no deployment is running, and wait about five minutes before the next one. If a deployment is refused something in that time, run it again.

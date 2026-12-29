@@ -223,6 +223,7 @@ Roles stack `acme-dev-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `acme-dev-rdk-apply` |
 | `BoundaryPolicyName` | `acme-dev-rdk-boundary` |
+| `DeployPolicyName` | `acme-dev-rdk-deploy` |
 | `Environment` | `dev` |
 | `ParameterPath` | `/acme/dev/` |
 | `PlanRoleName` | `acme-dev-rdk-plan` |
@@ -248,6 +249,7 @@ Roles stack `acme-stage-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `acme-stage-rdk-apply` |
 | `BoundaryPolicyName` | `acme-stage-rdk-boundary` |
+| `DeployPolicyName` | `acme-stage-rdk-deploy` |
 | `Environment` | `stage` |
 | `ParameterPath` | `/acme/stage/` |
 | `PlanRoleName` | `acme-stage-rdk-plan` |
@@ -394,6 +396,7 @@ One roles stack for each environment:
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary (a managed policy): `acme-dev-rdk-boundary`
   - what both roles may read (a managed policy): `acme-dev-rdk-read`
+  - part of what the apply role may do (a managed policy): `acme-dev-rdk-deploy`
   - path of its own SSM parameters: `/acme/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/acme/`
@@ -403,6 +406,7 @@ One roles stack for each environment:
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary (a managed policy): `acme-stage-rdk-boundary`
   - what both roles may read (a managed policy): `acme-stage-rdk-read`
+  - part of what the apply role may do (a managed policy): `acme-stage-rdk-deploy`
   - path of its own SSM parameters: `/acme/stage/`
   - path of the addresses that projects publish for each other: `/published/stage/`
   - path of those that this project publishes: `/published/stage/acme/`
@@ -450,7 +454,7 @@ One roles stack for each environment:
   - pass such roles to Lambda, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
-  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
+  its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
