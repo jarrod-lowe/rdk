@@ -15,6 +15,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -53,7 +54,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
 		Description: "Tests in Go that the pipeline runs against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
-			"`connections:` to an http-api names the calls that they may make. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
+			"`connections:` to an http-api, or an external-api, names the calls that they may make. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -119,7 +120,7 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 }
 
 // TargetKinds is what tests can connect to. There is a way to ask only an API whether it works.
-func (Kind) TargetKinds() []string { return []string{"http-api"} }
+func (Kind) TargetKinds() []string { return []string{externalapi.Name, "http-api"} }
 
 // Capabilities lists what tests can receive: policies on their role, and values.
 func (Kind) Capabilities() []offer.Capability {
