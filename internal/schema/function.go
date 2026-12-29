@@ -36,7 +36,7 @@ type FunctionUse struct {
 	// the Handler's method that gets them. No two definitions may ask for the same one.
 	Message, Method string
 	// LimitsFrom is where the function's limits can take a value from beside the input
-	// ("caller", as in caller.role), as the caller of the function is checked by the calling
+	// ("caller", as in caller.role, or "token", as in token.sub), as the caller of the function is checked by the calling
 	// definition.
 	LimitsFrom []string
 	// MaxTimeoutSeconds is how long the caller waits for an answer. 0 is for one that does not.
