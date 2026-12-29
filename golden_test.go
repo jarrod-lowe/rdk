@@ -635,7 +635,7 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Fatalf("want the vars= and jq -e lines of the README, got %q", lines)
 		}
 		dep := filepath.Join(t.TempDir(), "d.json")
-		if err := os.WriteFile(dep, []byte(`{"environments":{"dev":{"account":"123456789012","region":"ap-southeast-2","alarm_topic":"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}}`), 0o644); err != nil {
+		if err := os.WriteFile(dep, []byte(`{"repository":"acme/app","repository_id":"222","owner_id":"111","environments":{"dev":{"account":"123456789012","region":"ap-southeast-2","alarm_topic":"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		script := "set -e\ndeployment=" + dep + "\nenv=dev\n" + strings.Join(lines, "\n") + "\nprintf %s \"$vars\"\n"
@@ -646,6 +646,15 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Fatalf("the README's commands failed: %v\n%s", err, out)
 		}
 		vars := strings.TrimSpace(string(out))
+		var written struct {
+			Deployment struct{ Repository map[string]string }
+		}
+		if err := json.Unmarshal(mustRead(t, vars), &written); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(map[string]string{"owner": "acme", "owner_id": "111", "name": "app", "id": "222"}, written.Deployment.Repository); diff != "" {
+			t.Errorf("the repository (-want +got):\n%s", diff)
+		}
 		if got := terraformConsole(t, tf, cloneTerraform(t, tfDir), "var.deployment.account", "environments/dev.tfvars.json", vars); got != `"123456789012"` {
 			t.Errorf("var.deployment.account = %s", got)
 		}

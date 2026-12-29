@@ -242,6 +242,14 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 				continue
 			}
 		}
+		if k, _ := lookup(c.Kind); len(c.Connections) == 0 {
+			if only, ok := k.(kind.Connector); ok {
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeConnectionMissing, File: c.File, Field: "connections",
+					Summary: fmt.Sprintf("%q (kind %q) has no connections, and does nothing without one", c.Name, c.Kind),
+					Hint:    "connect it to a resource of the kind " + strings.Join(only.TargetKinds(), " or ") + hintTargets(offerers(c, only.Capabilities(), byName, names, lookup))})
+				continue
+			}
+		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
 		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)
@@ -502,6 +510,31 @@ type offered struct {
 	offer.Offer
 }
 
+// offerers is every resource that c could connect to, sorted.
+func offerers(c parse.Definition, caps []offer.Capability, byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool)) []string {
+	ck, _ := lookup(c.Kind)
+	only, limited := ck.(kind.Connector)
+	var out []string
+	for _, n := range names {
+		k, ok := lookup(byName[n].Kind)
+		if !ok || n == c.Name || limited && !slices.Contains(only.TargetKinds(), k.Name()) {
+			continue
+		}
+		if _, o, offers := kind.OfferOf(k, byName[n].Attrs); offers && !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// hintTargets is the end of a hint that lists them.
+func hintTargets(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "; resources that offer connections: " + strings.Join(names, ", ")
+}
+
 // resolveTarget checks what is common to all entries for one target: that it exists,
 // and offers something that c can take, and as many times.
 func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.Capability,
@@ -513,17 +546,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 	t, ok := byName[cn.Target]
 	if !ok {
 		hint := "connect to a resource defined in rdk/"
-		var offerers []string
-		for _, n := range names {
-			if k, ok := lookup(byName[n].Kind); ok && n != c.Name {
-				if _, o, offers := kind.OfferOf(k, byName[n].Attrs); offers && !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
-					offerers = append(offerers, n)
-				}
-			}
-		}
-		if len(offerers) > 0 {
-			hint += "; resources that offer connections: " + strings.Join(offerers, ", ")
-		}
+		hint += hintTargets(offerers(c, caps, byName, names, lookup))
 		if best, near := parse.Nearest(cn.Target, names); near {
 			hint = fmt.Sprintf("did you mean %q?", best)
 		}
@@ -531,6 +554,15 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 			Code: diag.CodeConnectionTargetUnknown, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q connects to %q, which is not a defined resource", field, cn.Target),
 			Hint:    hint,
+		})
+	}
+	ck, _ := lookup(c.Kind)
+	if only, limited := ck.(kind.Connector); limited && !slices.Contains(only.TargetKinds(), t.Kind) {
+		return fail(diag.Diagnostic{
+			Code: diag.CodeConnectionTargetRefused, File: c.File, Field: field,
+			Summary: fmt.Sprintf("%q connects to %q (kind %q), and %q (kind %q) connects only to the kind %s",
+				field, cn.Target, t.Kind, c.Name, c.Kind, strings.Join(only.TargetKinds(), " or ")),
+			Hint: "remove the connection" + hintTargets(offerers(c, caps, byName, names, lookup)),
 		})
 	}
 	tk, _ := lookup(t.Kind)

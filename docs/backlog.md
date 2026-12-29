@@ -256,7 +256,7 @@ policy that each repository has to copy would not solve this.
 
 ## In-prod testing: tests that run all the time
 
-**Why.** The tests after a deploy, which are being built as DD-45, run once, when something changed. Much breaks when nothing
+**Why.** The tests after a deployment (DD-45) run once, when something changed. Much breaks when nothing
 was deployed: a login or a certificate expires, a quota fills, or a service that the project calls changes or goes down. With
 little traffic nobody notices until a person does.
 
@@ -265,8 +265,8 @@ the name of the technique. rdk would do it in **every** environment, `dev` and `
 tests themselves then shows before it reaches production.
 
 **What it touches.** DD-45's kind, `deploy-tests`, if the same tests and the same narrow role can serve both. Something in
-AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm and a way to tell someone, neither
-of which rdk has. Policies, for how often they run in each type of environment.
+AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm for a
+failure, which goes to the environment's topic as the others do (DD-47). Policies, for how often they run in each type of environment.
 
 **Open questions.**
 
@@ -276,7 +276,7 @@ of which rdk has. Policies, for how often they run in each type of environment.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
   its counts, and cleared away.
 - How they log in, where an API wants a person's login.
-- How many failures in a row raise the alarm, whom it tells, and whether `dev` tells anyone.
+- How many failures in a row raise the alarm. (`policy/alarms` can already say that `dev` tells nobody.)
 - What notices that the tests have stopped running. No result must not look like a good one.
 - What it costs, as it is paid for in every environment, used or not (`rdk cost`).
 
@@ -520,3 +520,16 @@ type from a README, and a mistake deletes another project's state.
 
 **What it touches.** A generated script, such as `remove.sh`, that looks, asks and then deletes. It could do the other steps
 of the removal too.
+
+## Tests of what was deployed: what is left
+
+**Why.** `kind: deploy-tests` (DD-45) can call an `http-api` with a role. Some things that a project wants to test need more.
+
+**What it touches.**
+
+- **A login for tests.** A call that asks for a person's token needs a test user, and a place for its secret that only the tests
+  can read.
+- **Another repository's API**, once connections can cross repositories.
+- **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
+  package, which has more than a test should import.
+- **Other targets,** such as a function without an API, or a bucket.

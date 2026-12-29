@@ -502,7 +502,9 @@ root, and a non-zero exit fails the job.
 - `hooks/post-build`: in the build job, after they are built.
 - `hooks/pre-plan`: in each environment's plan job, before terraform plans.
 - `hooks/pre-apply`: in each environment's apply job, before terraform applies.
-- `hooks/post-apply`: in each environment's apply job, after a successful apply.
+- `hooks/post-apply`: in each environment's apply job, after a successful apply. For tests
+  of what was deployed, use the kind `deploy-tests`: this hook has the deploy role, which
+  cannot call your APIs or functions.
 
 The check and build hooks run once for all environments, so they have no environment
 variables and no AWS credentials. The plan and apply hooks see
@@ -569,7 +571,7 @@ env=<environment>
 
 cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
-jq -e --arg e "$env" '{deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic}}' "$deployment" >"$vars"
+jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"

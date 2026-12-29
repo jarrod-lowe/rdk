@@ -259,6 +259,33 @@ func TestTargetWithoutAnOfferNamesItsKind(t *testing.T) {
 	}
 }
 
+// choosy is a consumer of one kind of target, that is nothing without one.
+type choosy struct{ fakeConsumer }
+
+func (choosy) TargetKinds() []string { return []string{"target"} }
+
+func TestAConsumerOfOneKindOfTarget(t *testing.T) {
+	k := stdKinds()
+	k["choosy"] = choosy{fakeConsumer{name: "choosy", caps: both}}
+	k["other"] = fakeTarget{name: "other", requires: []offer.Capability{offer.Principal}}
+	photos, box := def("target", "photos", "photos.yaml"), def("other", "box", "box.yaml")
+	if _, ds := resolve([]parse.Definition{def("choosy", "c", "c.yaml", conn("photos", nil)), photos, box}, k.lookup); len(ds) > 0 {
+		t.Error(ds)
+	}
+	_, ds := resolve([]parse.Definition{def("choosy", "c", "c.yaml", conn("box", nil)), photos, box}, k.lookup)
+	d := only(t, ds, diag.CodeConnectionTargetRefused)
+	if d.File != "c.yaml" || d.Field != "connections.box" || !strings.Contains(d.Summary, `(kind "other")`) || !strings.HasSuffix(d.Hint, "connections: photos") {
+		t.Errorf("%+v", d)
+	}
+	_, ds = resolve([]parse.Definition{def("choosy", "c", "c.yaml"), photos, box}, k.lookup)
+	if d = only(t, ds, diag.CodeConnectionMissing); d.File != "c.yaml" || d.Field != "connections" || !strings.HasSuffix(d.Hint, "connections: photos") {
+		t.Errorf("%+v", d)
+	}
+	if _, ds = resolve([]parse.Definition{def("choosy", "c", "c.yaml")}, k.lookup); strings.Contains(only(t, ds, diag.CodeConnectionMissing).Hint, ";") {
+		t.Error(ds)
+	}
+}
+
 // picky is a target that looks at each connection with its own definition.
 type picky struct{ fakeTarget }
 

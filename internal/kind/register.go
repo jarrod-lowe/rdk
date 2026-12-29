@@ -4,6 +4,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
@@ -35,6 +36,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	publishedaddresses.New(),
 	externaladdresses.New(),
 	userpool.New(),
+	deploytests.New(),
 	policy.NewAlarms(),
 )...)
 

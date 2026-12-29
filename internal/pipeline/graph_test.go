@@ -123,6 +123,7 @@ var statusFunction = regexp.MustCompile(`\b(success|failure|always|cancelled)\(\
 type scenario struct {
 	event                     string
 	first, production, checks string            // setup's outputs
+	tests                     string            // so too, and [] if not here
 	ends                      map[string]string // how a job ends if it runs; success if not here
 	actor, author             string            // someone, if not here
 	fork, runCancelled        bool
@@ -141,6 +142,9 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 			return "someone"
 		}
 		return name
+	}
+	if s.tests == "" {
+		s.tests = "[]"
 	}
 	var run func(name string) string
 	ancestors := func(name string) []string {
@@ -167,7 +171,7 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 		for _, n := range needs(j) {
 			vars["needs."+n+".result"] = run(n)
 		}
-		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks}
+		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks, "deploy_tests": s.tests}
 		for k, v := range outputs {
 			if _, ok := w.Jobs["setup"].Outputs[k]; !ok || run("setup") != "success" {
 				v = ""
@@ -263,6 +267,45 @@ func TestARepositoryWithNoChecksStillDeploys(t *testing.T) {
 	got = play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: "[]", ends: map[string]string{"build": "failure"}})
 	if ran(got["apply"]) || ran(got["apply-production"]) {
 		t.Errorf("a failed build was deployed: %v", got)
+	}
+}
+
+// Production waits for the tests of the environments before it, and each deployment's tests
+// run only once it is there. Without tests nothing changes.
+func TestTheTestsOfADeployment(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	ends := []string{"success", "failure", "cancelled"}
+	for _, tests := range []string{"[]", `["smoke"]`} {
+		for _, first := range []string{`["dev"]`, "[]"} {
+			for _, production := range []string{`["prod"]`, "[]"} {
+				for _, firstEnds := range ends {
+					for _, testsEnd := range ends {
+						for _, prodEnds := range ends {
+							s := scenario{event: "push", first: first, production: production, checks: oneCheck, tests: tests,
+								ends: map[string]string{"apply": firstEnds, "deploy-tests": testsEnd, "apply-production": prodEnds}}
+							got := play(t, w, s)
+							some, firstRuns := tests != "[]", first != "[]"
+							testsRun := some && firstRuns && firstEnds == "success"
+							prodRuns := production != "[]" && (!firstRuns || firstEnds == "success" && (!some || testsEnd == "success"))
+							for name, want := range map[string]bool{"apply": firstRuns, "deploy-tests": testsRun,
+								"apply-production": prodRuns, "deploy-tests-production": some && prodRuns && prodEnds == "success"} {
+								if ran(got[name]) != want {
+									t.Errorf("%+v: %s is %s, want it to run: %v", s, name, got[name], want)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// A runner can lose a job, and a run can be cancelled.
+	lost := play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`, ends: map[string]string{"deploy-tests": "skipped"}})
+	stopped := play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`, runCancelled: true})
+	request := play(t, w, scenario{event: "pull_request", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`})
+	if ran(lost["apply-production"]) || ran(stopped["deploy-tests"]) || ran(stopped["deploy-tests-production"]) || ran(request["deploy-tests"]) || ran(request["deploy-tests-production"]) || request["rdk-checks"] != "success" {
+		t.Errorf("lost: %v\nstopped: %v\nrequest: %v", lost, stopped, request)
 	}
 }
 

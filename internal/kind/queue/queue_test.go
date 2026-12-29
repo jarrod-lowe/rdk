@@ -128,9 +128,12 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 
 // All the waits together end before SQS deletes the message.
 func TestTheWaitsEndInTime(t *testing.T) {
-	const fourteenDays, slowest = 14 * 24 * 60 * 60, 6 * 900
-	if longest := maxWaits*maxWaitSeconds + slowest; longest >= fourteenDays {
-		t.Errorf("a message can wait for %d seconds, and SQS keeps it for %d", longest, fourteenDays)
+	// Every try can run for as long as a function may, and a crash or a timeout makes the message
+	// wait for six times that. At least 12 hours are left for the time before the first try.
+	const fourteenDays, longestRun, spare = 14 * 24 * 60 * 60, 900, 12 * 60 * 60
+	longest := maxWaits*(longestRun+max(maxWaitSeconds, 6*longestRun)) + longestRun
+	if longest+spare > fourteenDays {
+		t.Errorf("a message's tries can take %d seconds, and SQS keeps it for %d", longest, fourteenDays)
 	}
 }
 

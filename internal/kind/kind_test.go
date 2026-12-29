@@ -134,7 +134,7 @@ func (named) Schema() schema.Kind { return schema.Kind{} }
 func TestTheKindsThatGenerateCode(t *testing.T) {
 	for _, k := range All() {
 		_, isCodeGen := k.(CodeGen)
-		if want := k.Name() == "lambda"; isCodeGen != want {
+		if want := k.Name() == "lambda" || k.Name() == "deploy-tests"; isCodeGen != want {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 		_, isCaller := k.(FunctionCaller)
@@ -163,7 +163,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}

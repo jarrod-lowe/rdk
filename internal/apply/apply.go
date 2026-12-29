@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
+	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -499,6 +500,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// the lock already exist by now, so a new lambda's directory is never
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
+	warnings = append(warnings, orphanedDeployTests(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil
 }
@@ -520,36 +522,45 @@ const HandlersDir = "handlers"
 // through by the Store, but symlinked entries inside handlers/ are not
 // counted as handler directories.
 func orphanedHandlers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	entries, err := store.ReadDir(HandlersDir)
+	return orphans(store, defs, HandlersDir, "lambda", diag.CodeOrphanedHandler, "handler directories")
+}
+
+// orphanedDeployTests is the same for the tests of a deployment.
+func orphanedDeployTests(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	return orphans(store, defs, deploytests.Dir, deploytests.Name, diag.CodeOrphanedDeployTest, "directories of tests")
+}
+
+func orphans(store repofs.Store, defs []parse.Definition, top, kind, code, what string) []diag.Diagnostic {
+	entries, err := store.ReadDir(top)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return []diag.Diagnostic{{
 			Code:    diag.CodeHandlersUnreadable,
-			File:    HandlersDir,
-			Summary: "cannot list it, so orphaned handler directories were not checked: " + err.Error(),
+			File:    top,
+			Summary: "cannot list it, so orphaned " + what + " were not checked: " + err.Error(),
 			Hint:    "fix the problem named above, then re-run; the apply itself succeeded",
 		}}
 	}
-	lambdas := map[string]bool{}
+	named := map[string]bool{}
 	for _, d := range defs {
-		if d.Kind == "lambda" {
-			lambdas[d.Name] = true
+		if d.Kind == kind {
+			named[d.Name] = true
 		}
 	}
 	var out []diag.Diagnostic
 	for _, e := range entries {
-		if !e.IsDir || strings.HasPrefix(e.Name, ".") || strings.HasPrefix(e.Name, "_") || lambdas[e.Name] {
+		if !e.IsDir || strings.HasPrefix(e.Name, ".") || strings.HasPrefix(e.Name, "_") || named[e.Name] {
 			continue
 		}
 		// Trailing slash: Line() renders "File: Summary", so the line reads
 		// "handlers/old/: no kind: lambda ...", naming a directory.
-		dir := pathpkg.Join(HandlersDir, e.Name) + "/"
+		dir := pathpkg.Join(top, e.Name) + "/"
 		out = append(out, diag.Diagnostic{
-			Code:    diag.CodeOrphanedHandler,
+			Code:    code,
 			File:    dir,
-			Summary: fmt.Sprintf("no kind: lambda definition is named %q", e.Name),
+			Summary: fmt.Sprintf("no kind: %s definition is named %q", kind, e.Name),
 			Hint:    "delete it if you no longer need it; rdk never deletes your code",
 		})
 	}

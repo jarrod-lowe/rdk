@@ -98,6 +98,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"config":              {false, false},
 		"ai-model":            {true, false},
 		"alarms":              {false, false},
+		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
 		"http-api":            {true, false},
 		"s3-bucket":           {true, false},

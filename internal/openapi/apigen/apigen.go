@@ -186,9 +186,10 @@ func Seeds(doc *openapi.Document, function string, o Options) ([]File, error) {
 
 // SeedName is the name of the file that a call's method starts in. Its fixed end keeps Go
 // from taking it for a test, or for a file of another system, by its name (DD-3).
-func SeedName(c openapi.Call) string { return snake(c.GoName) + "_call.go" }
+func SeedName(c openapi.Call) string { return Snake(c.GoName) + "_call.go" }
 
-func snake(name string) string {
+// Snake is an exported name of Go's as a part of a file's name, such as list_threads.
+func Snake(name string) string {
 	var b source
 	letters := []rune(name)
 	for i, c := range letters {

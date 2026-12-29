@@ -415,6 +415,26 @@ type Consumer interface {
 	ConnectionInputs(effects []offer.Rendered) (map[string]any, error)
 }
 
+// Connector is an optional capability of a Consumer that can do only one thing with a
+// connection, so it takes only some kinds of target, and does nothing without one. The
+// resolver refuses any other target, and a definition with no connections.
+type Connector interface {
+	Consumer
+	TargetKinds() []string // sorted
+}
+
+// DeployTester is an optional capability of a Resource: the pipeline runs what its definitions
+// make against each environment after it has deployed it (DD-45). The module's output
+// OutputTests has what the run needs, in the form that package pipeline's deploy-tests.sh reads, and
+// its input for the repository is in the deployment variable, which has that only for these.
+type DeployTester interface {
+	Resource
+	TestsDeployments()
+}
+
+// OutputTests is the output of a DeployTester's module.
+const OutputTests = "tests"
+
 // Noter is an optional capability of a Module: something about each of its resources that no
 // setting shows, for the end of what rdk explain says.
 type Noter interface {
