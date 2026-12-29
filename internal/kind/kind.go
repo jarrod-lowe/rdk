@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -179,6 +180,28 @@ type UntaggedCreator interface {
 	CreatesUntagged()
 }
 
+// DocumentReader is an optional capability of a Module: a definition names a file of the
+// user's, and the kind works with what is in it. rdk apply reads the file, and nothing else
+// does, so the kind's other methods fail on attributes that have not been through it.
+type DocumentReader interface {
+	Module
+	// DocumentPath is the file's path from the root of the repository, and the field that
+	// names it.
+	DocumentPath(attrs map[string]any) (path, field string)
+	// WithDocument returns the attributes with the file's content, or everything that is
+	// wrong with it. It does not modify attrs.
+	WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic)
+}
+
+// FunctionCaller is an optional capability of a DocumentReader: what its definitions create
+// calls functions of the project, which the file names.
+type FunctionCaller interface {
+	DocumentReader
+	// CallsFunctions lists the functions, and what each has to be like. attrs have been
+	// through WithDocument.
+	CallsFunctions(attrs map[string]any) []schema.FunctionUse
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that
@@ -223,6 +246,15 @@ type Target interface {
 	// graph: its type, a description and which way data goes.
 	Edge(targetAttrs, settings map[string]any) offer.Edge
 	Effects(target string, targetAttrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error)
+}
+
+// ConnectionChecker is an optional capability of a Target: it refuses settings that are
+// right as the offer describes them, and wrong for this one target. The resolver calls it
+// before Effects. The error's Field is within the entry, such as calls[1], and its Code must
+// be registered, as for Validate.
+type ConnectionChecker interface {
+	Target
+	CheckConnection(target string, targetAttrs, settings map[string]any) *schema.FieldError
 }
 
 // OfferOf is what a definition of kind k with these attributes offers. ok is false

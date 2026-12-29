@@ -37,9 +37,6 @@ const (
 	defaultLogRetentionDays = 30
 )
 
-// logRetentionDays is every value that CloudWatch Logs accepts.
-var logRetentionDays = []int{1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653}
-
 // Kind is the lambda resource kind.
 type Kind struct {
 	module fs.FS
@@ -96,7 +93,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "timeout_seconds", Type: schema.IntType, Min: intp(1), Max: intp(900), RdkDefault: defaultTimeoutSeconds,
 				Description: fmt.Sprintf("Longest a single invocation may run, in seconds. The default is a policy's, or %d.", defaultTimeoutSeconds),
 				Example:     "30"},
-			{Name: "log_retention_days", Type: schema.IntType, IntChoices: logRetentionDays, RdkDefault: defaultLogRetentionDays,
+			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
 			{Name: "variables", Type: schema.MapType,

@@ -338,6 +338,7 @@ func TestProblems(t *testing.T) {
 		"a catch-all inside":  {path("/{id+}/x"), RulePath, 7, "not the last segment"},
 		"a slash at the end":  {path("/a/"), RulePath, 7, "empty segment"},
 		"a space":             {path("'/a b'"), RulePath, 7, "character"},
+		"a wildcard of IAM":   {path("/a*b"), RulePath, 7, "character"},
 		"an escape":           {path("/a%2Fb"), RulePath, 7, "character"},
 		"a variable twice":    {path("/{id}/{id}", id), RulePath, 7, "two variables"},
 		"no parameter":        {path("/a/{id}"), RulePath, 7, "no parameter describes it"},

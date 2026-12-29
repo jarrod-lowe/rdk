@@ -17,8 +17,9 @@ type segment struct {
 var (
 	variable = regexp.MustCompile(`^\{([A-Za-z0-9._-]+)(\+?)\}$`)
 	// fixed is what a URL has in a segment without an escape. An escape is left out, as
-	// API Gateway matches the path after it has decoded it.
-	fixed = regexp.MustCompile(`^[A-Za-z0-9._~!$&'()*+,;=:@-]+$`)
+	// API Gateway matches the path after it has decoded it. So is *, which a URL may have: in
+	// an IAM policy it matches anything, so who may make one call could make others.
+	fixed = regexp.MustCompile(`^[A-Za-z0-9._~!$&'()+,;=:@-]+$`)
 )
 
 // checkVariableSegment holds the rule that a variable is a whole segment, so that
@@ -58,7 +59,7 @@ func (r *reader) path(n *node) []segment {
 		if m := variable.FindStringSubmatch(part); m != nil {
 			s.name, s.catchAll = m[1], m[2] == "+"
 		} else if !fixed.MatchString(part) {
-			return bad(fmt.Sprintf("the segment %q has a character that a path cannot have as it is", part), "use letters, digits, and - . _ ~ ! $ & ' ( ) * + , ; = : @")
+			return bad(fmt.Sprintf("the segment %q has a character that a path cannot have as it is", part), "use letters, digits, and - . _ ~ ! $ & ' ( ) + , ; = : @")
 		}
 		if s.catchAll && i != len(parts)-1 {
 			return bad(fmt.Sprintf("%s takes the rest of the path, and it is not the last segment", part), "move it to the end, or remove the +")

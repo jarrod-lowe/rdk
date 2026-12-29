@@ -259,6 +259,30 @@ func TestTargetWithoutAnOfferNamesItsKind(t *testing.T) {
 	}
 }
 
+// picky is a target that looks at each connection with its own definition.
+type picky struct{ fakeTarget }
+
+func (picky) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
+	if settings["profile"] == "read" {
+		return nil
+	}
+	return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: "profile", Summary: fmt.Sprintf("is not for %s, %v", target, attrs["name"]), Hint: "use read"}
+}
+
+func TestATargetCanRefuseAConnection(t *testing.T) {
+	k, called := stdKinds(), 0
+	k["target"] = picky{fakeTarget{name: "target", called: &called}}
+	at := def("target", "photos", "photos.yaml")
+	_, ds := resolve([]parse.Definition{def("consumer", "fn", "fn.yaml", conn("photos", map[string]any{"profile": "write"})), at}, k.lookup)
+	d := only(t, ds, diag.CodeFieldBadFormat)
+	if d.File != "fn.yaml" || d.Field != "connections.photos[0].profile" || !strings.HasSuffix(d.Summary, `.profile" is not for photos, photos`) || d.Hint != "use read" || called != 0 {
+		t.Errorf("%+v, called %d", d, called)
+	}
+	if _, ds := resolve([]parse.Definition{def("consumer", "fn", "fn.yaml", conn("photos", nil)), at}, k.lookup); len(ds) > 0 {
+		t.Error(ds)
+	}
+}
+
 func TestMissingRequiredCapabilityIsReportedBeforeEffects(t *testing.T) {
 	called := 0
 	k := stdKinds()
