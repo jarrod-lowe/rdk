@@ -318,7 +318,7 @@ func query(raw string) func(*events.APIGatewayV2HTTPRequest) {
 }
 
 func TestBodies(t *testing.T) {
-	const schema = `{"type":"object","required":["a"],"properties":{"a":{"type":"string","maxLength":5},"n":{"type":"integer","default":7},"in":{"type":"object","properties":{"ids":{"type":"string"}}}}}`
+	const schema = `{"type":"object","required":["a"],"properties":{"a":{"type":"string","maxLength":5},"n":{"type":"integer","default":7},"in":{"type":"object","minProperties":1,"properties":{"ids":{"type":"string"}}}}}`
 	const kind = "application/json"
 	for name, c := range map[string]struct {
 		body, kind string
@@ -342,6 +342,7 @@ func TestBodies(t *testing.T) {
 		"broken":            {body: `{"a":secret`, kind: kind, status: 400, want: "not valid JSON"},
 		"other capitals":    {body: `{"A":"secret","a":"x"}`, kind: kind, status: 204, want: `{"Body":{"a":"x","n":7}}`},
 		"capitals, after":   {body: `{"a":"x","A":"secret","in":{"ids":"y","IDS":"secret","Ids":1}}`, kind: kind, status: 204, want: `{"Body":{"a":"x","in":{"ids":"y"},"n":7}}`},
+		"only unknown":      {body: `{"a":"x","in":{"other":"secret"}}`, kind: kind, status: 400, want: `"/in","detail":"must have at least 1 fields"`},
 		"twice":             {body: `{"a":"secret","a":"x"}`, kind: kind, status: 204, want: `{"Body":{"a":"x","n":7}}`},
 		"twice, last wrong": {body: `{"a":"x","a":"secret"}`, kind: kind, status: 400, want: `"/a"`},
 		"a wrong value":     {body: `{"a":"secret"}`, kind: kind, status: 400, want: `"/a"`},

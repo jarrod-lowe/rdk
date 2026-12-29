@@ -104,47 +104,59 @@ func defaultOf(s *jsonschema.Schema) *any {
 // Defaults are filled in. An integer such as 1.0 becomes 1. And in a reply, a nil slice or
 // map of Go becomes an empty one if it cannot be null.
 func fit(s *jsonschema.Schema, value any) any {
+	fitted, _ := fitAndCount(s, value)
+	return fitted
+}
+
+// fitAndCount is fit, and reports whether an object has fewer fields than it must have, now
+// that those that the document does not have are gone.
+func fitAndCount(s *jsonschema.Schema, value any) (fitted any, few bool) {
+	each := func(s *jsonschema.Schema, value any) any {
+		out, less := fitAndCount(s, value)
+		few = few || less
+		return out
+	}
 	s, nullable := inner(s)
 	switch v := value.(type) {
 	case nil:
 		if !nullable && isType(s, "array") {
-			return []any{}
+			return []any{}, few
 		}
 		if !nullable && isType(s, "object") && len(s.Properties) == 0 {
-			return map[string]any{}
+			return map[string]any{}, few
 		}
 	case []any:
 		if s.Items2020 != nil {
 			for i := range v {
-				v[i] = fit(s.Items2020, v[i])
+				v[i] = each(s.Items2020, v[i])
 			}
 		}
 	case map[string]any:
 		if len(s.Properties) == 0 {
-			if each, ok := s.AdditionalProperties.(*jsonschema.Schema); ok {
+			if of, ok := s.AdditionalProperties.(*jsonschema.Schema); ok {
 				for name := range v {
-					v[name] = fit(each, v[name])
+					v[name] = each(of, v[name])
 				}
 			}
-			return v
+			return v, few
 		}
 		out := make(map[string]any, len(s.Properties))
 		for name, p := range s.Properties {
 			if field, there := v[name]; there {
-				out[name] = fit(p, field)
+				out[name] = each(p, field)
 			} else if d := defaultOf(p); d != nil {
-				out[name] = fit(p, *d)
+				out[name] = each(p, *d)
 			}
 		}
-		return out
+		return out, few || s.MinProperties != nil && len(out) < *s.MinProperties
 	case json.Number:
 		if isType(s, "integer") && strings.ContainsAny(v.String(), ".eE") {
 			if whole, ok := new(big.Rat).SetString(v.String()); ok && whole.IsInt() {
-				return json.Number(whole.Num().String())
+				return json.Number(whole.Num().String()), few
 			}
 		}
 	}
-	return value
+	return value, few
 }
 
 // round makes each number of a value that is a float64 in Go what that float64 has, before
