@@ -98,3 +98,10 @@ variable "environment" {
   })
   description = "The environment the function is deployed to. It gets the name and the type as RDK_ENVIRONMENT and RDK_ENVIRONMENT_TYPE."
 }
+
+# Not map(any): Terraform would then want all of one type.
+variable "callers" {
+  type        = any
+  default     = {}
+  description = "What the function's code has to know of each definition that calls it, by its name, such as a queue's waits. The function gets it as RDK_CALLERS, in JSON."
+}

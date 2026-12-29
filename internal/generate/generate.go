@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -230,14 +231,18 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if len(node.Limits) != len(d.Limits) { // never a function that has its whole role instead
 			return nil, fmt.Errorf("%s: internal error: it has %d limits, and %d are resolved", d.File, len(d.Limits), len(node.Limits))
 		}
-		ctx.Limits, ctx.Caller = node.Limits, nil
+		ctx.Limits, ctx.Callers = node.Limits, nil
 		ctx.Connected = connectedTo(node, byName)
-		if d.Kind == "lambda" && len(callers[d.Name]) > 0 {
-			ctx.Caller = &callers[d.Name][0].FunctionUse // rdk apply allows one
+		if d.Kind == "lambda" {
+			ctx.Callers = callers[d.Name]
 		}
 		if err := cg.Generate(d.Attrs, ctx, out); err != nil {
 			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}
+	}
+	ctx.Limits, ctx.Callers = nil, nil
+	if err := generateCalls(defs, callers, ctx, out); err != nil {
+		return nil, err
 	}
 	return set, nil
 }
@@ -251,11 +256,35 @@ func connectedTo(node connect.Node, byName map[string]parse.Definition) []emit.C
 	return out
 }
 
-// Caller is a definition that calls a function, and how.
-type Caller struct {
-	schema.FunctionUse
-	Name, Kind string
+// generateCalls emits, once for each function that others call, the code of the kind that
+// calls it.
+func generateCalls(defs []parse.Definition, callers map[string][]Caller, ctx Context, out emit.Emitter) error {
+	attrs := map[string]map[string]any{}
+	for _, d := range defs {
+		if d.Kind != "config" { // its name is the project's
+			attrs[d.Name] = d.Attrs
+		}
+	}
+	for _, function := range slices.Sorted(maps.Keys(callers)) {
+		by := callers[function]
+		k, _ := kind.Lookup(by[0].Kind)
+		c, ok := k.(kind.FunctionCaller)
+		if !ok || slices.ContainsFunc(by, func(b Caller) bool { return b.Kind != by[0].Kind }) { // rdk apply refuses two kinds
+			return fmt.Errorf("internal error: the function %q is called by definitions of several kinds", function)
+		}
+		var of []map[string]any
+		for _, b := range by {
+			of = append(of, attrs[b.Name])
+		}
+		if err := c.GenerateCalls(function, of, ctx, out); err != nil {
+			return fmt.Errorf("the calls of the function %q: %w", function, err)
+		}
+	}
+	return nil
 }
+
+// Caller is a definition that calls a function, and how.
+type Caller = schema.Caller
 
 // Callers lists the definitions that call each function, by the function's name, sorted. A
 // function that they name need not exist. The definitions' documents have been read.
@@ -265,7 +294,10 @@ func Callers(defs []parse.Definition) map[string][]Caller {
 		k, _ := kind.Lookup(d.Kind)
 		if c, ok := k.(kind.FunctionCaller); ok {
 			for _, use := range c.CallsFunctions(d.Attrs) {
-				out[use.Function] = append(out[use.Function], Caller{use, d.Name, d.Kind})
+				if use.File == "" {
+					use.File = d.File // it is in a field, and not in a document
+				}
+				out[use.Function] = append(out[use.Function], Caller{FunctionUse: use, Name: d.Name, Kind: d.Kind})
 			}
 		}
 	}
@@ -283,6 +315,9 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 		k, _ := kind.Lookup(d.Kind)
 		if r, ok := k.(kind.GoRequirer); ok {
 			out = append(out, r.GoRequires()...)
+		}
+		if c, ok := calling(d); ok {
+			out = append(out, c.CallGoRequires()...)
 		}
 		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
 			out = append(out, l.LimitGoRequires(d.HasRowLimits())...)
@@ -309,7 +344,23 @@ func deployTests(defs []parse.Definition) []string {
 func requiresGo(d parse.Definition) bool {
 	k, _ := kind.Lookup(d.Kind)
 	_, ok := k.(kind.GoRequirer)
-	return ok
+	_, calls := calling(d)
+	return ok || calls
+}
+
+// GeneratesCode reports whether rdk makes Go code for d.
+func GeneratesCode(d parse.Definition) bool {
+	k, _ := kind.Lookup(d.Kind)
+	_, ok := k.(kind.CodeGen)
+	_, calls := calling(d)
+	return ok || calls
+}
+
+// calling is d's kind, if d calls a function.
+func calling(d parse.Definition) (kind.FunctionCaller, bool) {
+	k, _ := kind.Lookup(d.Kind)
+	c, ok := k.(kind.FunctionCaller)
+	return c, ok && len(c.CallsFunctions(d.Attrs)) > 0
 }
 
 // environmentsOf is the declared environments sorted by name, each with its

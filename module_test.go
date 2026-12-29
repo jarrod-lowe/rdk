@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
 
@@ -703,6 +704,170 @@ var httpAPITests = map[string]string{
 func TestHTTPAPIModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, httpapi.New().ModuleFS(), httpAPITests)
+}
+
+// queueTest is a test of the queue module, likewise. The document that a role or the queue
+// gets is read from the module's own data source, as the mock makes no policy of it.
+func queueTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws-cn:sqs:cn-north-1:123456789012:q", id = "https://sqs.example.com/q" }
+  }
+}
+
+variables {
+  name           = "demo-dev-jobs"
+  set_aside_name = "demo-dev-jobs-set-aside"
+  description    = "Jobs, that wait"
+}
+
+run "queue" {
+  variables {
+    ` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+const aFunction = `
+    function_arn             = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-worker"
+    function_role_name       = "demo-dev-worker"
+    function_timeout_seconds = 60`
+
+var queueModuleTests = map[string]string{
+	// Without a function the queue only holds messages.
+	"alone.tftest.hcl": queueTest("", `
+  assert {
+    condition     = aws_sqs_queue.this.name == "demo-dev-jobs" && aws_sqs_queue.this.message_retention_seconds == 1209600 && aws_sqs_queue.this.sqs_managed_sse_enabled
+    error_message = "the queue does not have its name, 14 days and encryption"
+  }
+  assert {
+    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) == 0
+    error_message = "a queue without a function and senders has something of theirs"
+  }
+  assert {
+    condition     = aws_sqs_queue.this.tags == tomap({ Purpose = "Jobs that wait" })
+    error_message = "the tags are not right: ${jsonencode(aws_sqs_queue.this.tags)}"
+  }
+`),
+	"function.tftest.hcl": queueTest(aFunction, `
+  assert {
+    condition     = aws_sqs_queue.this.visibility_timeout_seconds == 360
+    error_message = "a message is not hidden for 6 times the function's timeout"
+  }
+  assert {
+    condition     = aws_sqs_queue.set_aside[0].name == "demo-dev-jobs-set-aside" && aws_sqs_queue.set_aside[0].message_retention_seconds == 1209600 && aws_sqs_queue.set_aside[0].sqs_managed_sse_enabled && aws_sqs_queue.set_aside[0].tags == aws_sqs_queue.this.tags
+    error_message = "the set-aside queue is not like the queue"
+  }
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.this[0].redrive_policy) == { deadLetterTargetArn = aws_sqs_queue.set_aside[0].arn, maxReceiveCount = 5 }
+    error_message = "a message is not set aside after the first try and one for each of the 4 waits"
+  }
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_allow_policy.set_aside[0].redrive_allow_policy) == { redrivePermission = "byQueue", sourceQueueArns = [aws_sqs_queue.this.arn] }
+    error_message = "another queue could use the set-aside queue"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.handle[0].statement).actions == toset(["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage"]) && one(data.aws_iam_policy_document.handle[0].statement).resources == toset([aws_sqs_queue.this.arn])
+    error_message = "the function's role may do something else"
+  }
+  assert {
+    condition     = aws_iam_role_policy.handle[0].role == "demo-dev-worker" && aws_iam_role_policy.handle[0].name == "queue-demo-dev-jobs"
+    error_message = "the policy is not the function's role's"
+  }
+  assert {
+    condition     = aws_lambda_event_source_mapping.this[0].function_name == var.function_arn && aws_lambda_event_source_mapping.this[0].event_source_arn == aws_sqs_queue.this.arn && aws_lambda_event_source_mapping.this[0].function_response_types == toset(["ReportBatchItemFailures"])
+    error_message = "the function does not get the messages, or cannot say which failed"
+  }
+  assert {
+    condition     = aws_lambda_event_source_mapping.this[0].batch_size == 1 && one(aws_lambda_event_source_mapping.this[0].scaling_config).maximum_concurrency == 5
+    error_message = "the limits of the calls are not rdk's own"
+  }
+  assert {
+    condition     = output.for_function == { name = "demo-dev-jobs", waits_seconds = tolist([60, 300, 900, 3600]) }
+    error_message = "the function is not told the waits"
+  }
+`),
+	"settings.tftest.hcl": queueTest(aFunction+`
+    retry               = { waits_seconds = [] }
+    max_concurrent      = 7
+    messages_per_call   = 3
+    deletion_protection = false`, `
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.this[0].redrive_policy).maxReceiveCount == 1 && length(output.for_function.waits_seconds) == 0
+    error_message = "with no waits there is not one try"
+  }
+  assert {
+    condition     = aws_lambda_event_source_mapping.this[0].batch_size == 3 && one(aws_lambda_event_source_mapping.this[0].scaling_config).maximum_concurrency == 7
+    error_message = "the settings are not used"
+  }
+  assert {
+    condition     = aws_sqs_queue.this.tags["rdk:deletable"] == "true" && aws_sqs_queue.set_aside[0].tags["rdk:deletable"] == "true"
+    error_message = "the apply role could not delete both queues"
+  }
+`),
+	// null is not a way to have no waits, or no limit.
+	"null.tftest.hcl": queueTest(aFunction+`
+    retry               = { waits_seconds = null }
+    max_concurrent      = null
+    messages_per_call   = null
+    deletion_protection = null`, `
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.this[0].redrive_policy).maxReceiveCount == 5 && one(aws_lambda_event_source_mapping.this[0].scaling_config).maximum_concurrency == 5 && aws_lambda_event_source_mapping.this[0].batch_size == 1
+    error_message = "null turns a default off"
+  }
+  assert {
+    condition     = !contains(keys(aws_sqs_queue.this.tags), "rdk:deletable")
+    error_message = "null takes the protection away"
+  }
+`),
+	"senders.tftest.hcl": queueTest(`
+    senders = {
+      "0" = { rule = "mail-arrived" }
+      "1" = { rule = "imported", bus = "mail/imports" }
+      "2" = { rule = "named", bus = "default" }
+      "3" = { role = "services/mailer" }
+    }`, `
+  assert {
+    condition     = length(aws_sqs_queue_policy.senders) == 1 && [for s in data.aws_iam_policy_document.senders[0].statement : s.sid] == ["Rules", "Roles"]
+    error_message = "the queue does not have its policy"
+  }
+  assert {
+    condition     = alltrue([for s in data.aws_iam_policy_document.senders[0].statement : s.actions == toset(["sqs:SendMessage"]) && s.resources == toset([aws_sqs_queue.this.arn])])
+    error_message = "a sender may do more than send"
+  }
+  assert {
+    condition = one(data.aws_iam_policy_document.senders[0].statement[0].condition).variable == "aws:SourceArn" && one(data.aws_iam_policy_document.senders[0].statement[0].condition).test == "ArnEquals" && toset(one(data.aws_iam_policy_document.senders[0].statement[0].condition).values) == toset([
+      "arn:aws-cn:events:cn-north-1:123456789012:rule/mail-arrived",
+      "arn:aws-cn:events:cn-north-1:123456789012:rule/mail/imports/imported",
+      "arn:aws-cn:events:cn-north-1:123456789012:rule/named",
+    ])
+    error_message = "another rule could send"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.senders[0].statement[1].principals).type == "AWS" && one(data.aws_iam_policy_document.senders[0].statement[1].principals).identifiers == toset(["arn:aws-cn:iam::123456789012:role/services/mailer"])
+    error_message = "the role is not the one that is named"
+  }
+`),
+}
+
+func TestQueueModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, queue.New().ModuleFS(), queueModuleTests)
 }
 
 // deployTestsModuleTests look at the documents before the provider makes JSON of them, which

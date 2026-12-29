@@ -17,7 +17,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
-	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -57,10 +56,8 @@ type Result struct {
 // a bool, lets the go-mod-missing error name what asked for it.
 func needsGoModule(defs []parse.Definition) (parse.Definition, bool) {
 	for _, d := range defs {
-		if k, ok := kind.Lookup(d.Kind); ok {
-			if _, generates := k.(kind.CodeGen); generates {
-				return d, true
-			}
+		if generate.GeneratesCode(d) {
+			return d, true
 		}
 	}
 	return parse.Definition{}, false

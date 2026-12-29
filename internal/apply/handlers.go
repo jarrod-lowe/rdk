@@ -21,9 +21,10 @@ import (
 )
 
 // checkHandlers compares the user's Go files for each function, and for each definition of
-// tests of a deployment, with what this apply generates. rdk never changes or deletes them (DD-3), so it says what no longer fits: the
-// compiler does too, but not why, or what to do. Only the names in the files count, and a
-// file that cannot be read as Go is left to the compiler.
+// tests of a deployment, with what this apply generates. rdk never changes or deletes them
+// (DD-3), so it says what no longer fits: the compiler does too, but not why, or what to do.
+// Only the names in the files count, and a file that cannot be read as Go is left to the
+// compiler.
 //
 // It also takes a seed out of set if the user has put what is in it into another file: the
 // seed would declare it again.
@@ -269,12 +270,17 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		return &diag.Diagnostic{Code: diag.CodeHandlerOutdated, File: pathpkg.Join(dir, name), Summary: summary, Hint: hint}
 	}
 	const yours = " rdk does not change or delete it, as it is yours."
+	const noQueue = "no queue names this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
+		yours + " The function does not compile until then"
 	gone, missing := unfit(f, generated, module)
 	if gone != "" {
 		hint := "remove what uses it." + yours + " The function does not compile until then"
 		if caller == nil && (strings.HasPrefix(gone, "api/") || gone == "httpapi") {
 			hint = "no http-api calls this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
 				yours + " The function does not compile until then"
+		}
+		if caller == nil && gone == "queue" {
+			hint = noQueue
 		}
 		return warn("it imports "+ManagedDir+"/"+gone+", which rdk does not generate any more", hint)
 	}
@@ -283,9 +289,25 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 			"if a call has a new operationId, move the code to the call's new file here, and delete this one; if a call is gone, delete its method; if a schema changed, use the new type."+yours+" The function does not compile until then")
 	}
 	if caller == nil {
+		// Another function's queue still has rdk generate what this file imports.
+		for _, d := range f.Decls {
+			if m, ok := d.(*ast.FuncDecl); ok && receiver(m) == "Handler" && takesMessage(m) {
+				return warn("rdk never calls the method "+m.Name.Name+": it takes a queue's message", noQueue)
+			}
+		}
 		return nil
 	}
 	calls := generated[caller.Package].calls
+	if caller.Message != "" {
+		for _, d := range f.Decls {
+			if m, ok := d.(*ast.FuncDecl); ok && receiver(m) == "Handler" && !calls[m.Name.Name] && m.Name.IsExported() && (m.Name.Name == "Handle" || takes(m, caller.Input) || takesMessage(m)) {
+				return warn(fmt.Sprintf("rdk never calls the method %s: this function has a method for each %s that names it, and none is called that", m.Name.Name, caller.Kind),
+					"if a "+caller.Kind+" has a new name, move the code to the method in its new file here, *_"+caller.Kind+".go, and delete this one; if it is gone, delete the method."+yours+
+						" Until a method is written, each message for it fails, and is set aside after its last try")
+			}
+		}
+		return nil
+	}
 	for _, d := range f.Decls {
 		m, ok := d.(*ast.FuncDecl)
 		if !ok || receiver(m) != "Handler" || calls[m.Name.Name] || !m.Name.IsExported() || m.Name.Name != "Handle" && !takes(m, caller.Input) {
@@ -295,6 +317,18 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 			"move what you need of it to the methods in the files *_call.go here, and delete it."+yours+" Until a call's method is written, the caller gets a 501")
 	}
 	return nil
+}
+
+// takesMessage reports whether a method has a parameter of the type queue.Message[...].
+func takesMessage(m *ast.FuncDecl) bool {
+	return slices.ContainsFunc(m.Type.Params.List, func(p *ast.Field) bool {
+		i, ok := p.Type.(*ast.IndexExpr)
+		if !ok {
+			return false
+		}
+		s, ok := i.X.(*ast.SelectorExpr)
+		return ok && s.Sel.Name == "Message"
+	})
 }
 
 // takes reports whether a method has a parameter of the type of AWS's with this name.

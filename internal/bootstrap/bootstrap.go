@@ -80,8 +80,9 @@ func hashOf(b []byte) string {
 // can neither make an ai-model's profile nor let a function use one (DD-41). Version 6's can
 // neither make a table nor let a function use one (DD-40). Version 7's can neither make an
 // HTTP API nor let a function call one (DD-39). Version 8's cannot make a user pool (DD-42).
-// Version 9's can neither publish an address nor read one (DD-43).
-const RolesVersion = 10
+// Version 9's can neither publish an address nor read one (DD-43). Version 10's can neither
+// make a queue nor let a function use one (DD-44).
+const RolesVersion = 11
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/format"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,7 +132,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	handler := d
 	handler.Imports = sorted(base)
 
-	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir, ""); err != nil {
+	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir); err != nil {
 		return err
 	}
 	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
@@ -148,7 +149,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		if err := generateLimits(d, in, output, events, ctx, out); err != nil {
 			return err
 		}
-	} else if ctx.Caller != nil {
+	} else if len(ctx.Callers) > 0 {
 		called := limitedData{codeData: main}
 		called.Imports = sorted(append(called.Imports, callerImport(ctx)))
 		if err := generateCalled(called, out); err != nil {
@@ -186,12 +187,18 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 			return err
 		}
 	}
+	for _, m := range messagesOf(ctx.Callers) {
+		td := struct{ Package, Name, Type, Role string }{d.Package, name, m, "a message"}
+		if err := emitGo(out.Seed, path.Join("handlers", name, TypeFileName(m)), "message_type.go.tmpl", td); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // callerImport imports the package that the kind which calls the function makes for it.
 func callerImport(ctx emit.Context) string {
-	return callerAlias + " " + strconv.Quote(path.Join(ctx.ModulePath, "rdk-managed", ctx.Caller.Package))
+	return callerAlias + " " + strconv.Quote(path.Join(ctx.ModulePath, "rdk-managed", ctx.Callers[0].Package))
 }
 
 // generateCalled emits the main of a function that another definition calls, and seeds its
@@ -225,14 +232,14 @@ func sorted(s []string) []string {
 // emitSource copies the non-test source of a package embedded in fsys under
 // dir into the shared managed tree at outDir. Tests are left out: they need
 // packages the user's module does not otherwise depend on, and they are rdk's
-// to run, not the user's. So is the file except, if it is not empty.
-func emitSource(out emit.Emitter, fsys embed.FS, dir, outDir, except string) error {
+// to run, not the user's. So are the files except.
+func emitSource(out emit.Emitter, fsys embed.FS, dir, outDir string, except ...string) error {
 	entries, err := fsys.ReadDir(dir) // sorted by name
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if e.IsDir() || strings.HasSuffix(e.Name(), "_test.go") || e.Name() == except {
+		if e.IsDir() || strings.HasSuffix(e.Name(), "_test.go") || slices.Contains(except, e.Name()) {
 			continue
 		}
 		b, err := fsys.ReadFile(path.Join(dir, e.Name()))

@@ -780,6 +780,112 @@ defaults:
 
 A definition can also set its own number, as `burst: 40`. No value means "no limit".
 
+## Give a function work that can wait
+
+A queue holds messages, and gives them to a function one at a time. `rdk/index-mail.yaml` makes one:
+
+```yaml
+kind: queue
+name: index-mail
+description: Emails that wait to be indexed
+function: indexer
+message: { type: IndexJob }
+retry_policy: patient
+senders:
+  - rule: { default: mail-arrived-test, prod: mail-arrived }
+```
+
+- **A function can have several queues,** but not a queue and an API. Its own definition has no `input` or `output`.
+- **`senders` names what may send from outside the project:** a rule of EventBridge's (`rule`, and `bus` if it is not the default
+  one) or an IAM role (`role`, with its path), in the same account and Region. A name can differ by type of environment. A rule
+  that is not named is refused. The role has to exist before you deploy.
+- **A function in the project sends** with `index-mail: [{ profile: send }]` under `connections`. It gets the address in
+  `INDEX_MAIL_QUEUE_URL`, and cannot read or delete messages.
+- **`max_concurrent` is the most copies of the function that the queue runs at once,** 5 if you say nothing.
+- **`messages_per_call` is 1.** With more, a crash or a timeout repeats all the messages of that call.
+- **Without a `function`** a queue only holds messages.
+
+### Write what handles a message
+
+Each queue has a method, in a file that rdk makes once, and that is then yours. Until you write it, every message fails, so none is
+lost. In `handlers/indexer/`, this is `index_job_type.go`:
+
+```go
+package indexer
+
+type IndexJob struct {
+	Email string `json:"email"`
+}
+```
+
+And this is `index_mail_queue.go`:
+
+```go
+package indexer
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/acme/notes/rdk-managed/queue"
+)
+
+func (h *Handler) IndexMail(ctx context.Context, m queue.Message[IndexJob]) error {
+	slog.InfoContext(ctx, "indexing", "message", m.ID, "try", m.Try)
+	return nil // the message is done
+}
+```
+
+- **Return an error if the message failed.** A panic counts as one, and so does a message that is not JSON of your type.
+- **The log has the text of your error,** so leave out of it what is in the message. rdk never logs that.
+- **A message can come twice, and not in the order of sending.** Your code has to cope with both.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** the method has one more argument, and a value comes from the message,
+  as `{ from: input.account }`. It is only as true as whoever sent the message.
+
+A project with a queue needs one more Go module, which `rdk apply` names.
+
+### When a message fails
+
+It waits, and is tried again. The policy says how long, and the number of waits is also the number of tries after the first. The default policy
+waits 1, 5, 15 and 60 minutes, which makes five tries. A policy of yours replaces that, as in `rdk/queues.yaml`:
+
+```yaml
+kind: policy/queue
+name: queues
+description: How queues try again
+retries:
+  patient:
+    waits_seconds: { default: [60, 300, 900, 3600] }
+  quick:
+    waits_seconds: { default: [10, 10], prod: [10, 60, 60, 60] }
+defaults:
+  retry: { default: patient }
+  max_concurrent: { default: 2, prod: 5 }
+```
+
+If the function crashes or runs out of time, the wait is 6 times its timeout instead. After the last try, SQS moves the message
+to a second queue, whose name ends in `-set-aside`. **SQS deletes a message 14 days after it was sent,** from either queue.
+
+To try the messages there again, once the cause is gone, an administrator opens the set-aside queue in the SQS console, and chooses **Start
+DLQ redrive**, **Redrive to source queue(s)** and **Redrive messages**. Or with the AWS CLI:
+
+```sh
+aws sqs start-message-move-task --source-arn <the set-aside queue's ARN>
+```
+
+SQS sees them as new messages. Each has a new ID and all its tries, and its 14 days start again.
+
+### Delete a queue
+
+The deploy role can delete a queue only when its definition allows it:
+
+1. Set `deletion_protection: false` in the definition, and deploy.
+2. Remove the definition, and deploy again. All messages go with it.
+
+Without the first step the deployment fails, and both queues stay with their messages. The function may be disconnected by then: put the
+definition back and deploy, and it goes on. A new name for a queue takes the same two steps, and so does removing its `function`, as that deletes
+the set-aside queue. The plan in the pull request warns of each.
+
 ## Let people log in
 
 `rdk/people.yaml` makes a user pool of Amazon Cognito's, with the apps that people log in to:
@@ -1013,11 +1119,11 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
-- **Only an entry point can be published.** That is an `http-api`, a `user-pool` or a module of your own. A bucket,
+- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool` or a module of your own. A bucket,
   a table, a function and an AI model belong to their own project.
-- **An API and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and `arn`, which
-  is how the ARN of each of its calls starts. A pool publishes `issuer`, `login-url`, and `<client>-client-id` for each
-  of its clients, such as `web-client-id`.
+- **An API, a queue and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and
+  `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
+  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
 

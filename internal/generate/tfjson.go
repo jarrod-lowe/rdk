@@ -312,8 +312,10 @@ func withVariables(d parse.Definition, variables []settings.Variable) map[string
 		// withSettings writes in the maps on the way to it, so they may not be d's.
 		in := attrs
 		for _, name := range v.Path[:len(v.Path)-1] {
-			inner, _ := in[name].(map[string]any)
-			inner = maps.Clone(inner)
+			inner, ok := in[name].(map[string]any)
+			if inner = maps.Clone(inner); !ok { // a list, of which every item is in the variables
+				inner = map[string]any{}
+			}
 			in[name], in = inner, inner
 		}
 	}
@@ -471,7 +473,8 @@ func variablesDoc(given settings.Table, tested bool) map[string]any {
 //
 // default_tags puts the project's and the environment's tags on everything the
 // provider creates. The apply role may create only what carries them and change
-// only what already does (DD-21), so no module may set an rdk: tag of its own.
+// only what already does (DD-21), so no module may set one of these itself. The queue kind has
+// another rdk: tag, rdk:deletable, without which the role may not delete a queue (DD-44).
 //
 // The second has no tags, and is otherwise the same: see untagged.
 func providersDoc(project string) map[string]any {

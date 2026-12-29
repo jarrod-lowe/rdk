@@ -93,13 +93,21 @@ func TestTestsComeAndGo(t *testing.T) {
 
 func TestWhatTestsConnectTo(t *testing.T) {
 	for name, tt := range map[string]struct{ yaml, code, says string }{
-		"nothing":      {"kind: deploy-tests\nname: smoke\ndescription: d\n", diag.CodeConnectionMissing, "core"},
-		"a table":      {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { notes: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
-		"another call": {smoke("getThreads"), diag.CodeConnectionCallUnknown, "getThreads"},
-		"a bad name":   {strings.Replace(smoke("listThreads"), "name: smoke", "name: main", 1), diag.CodeBadDeployTestsName, "main"},
+		"nothing":         {"kind: deploy-tests\nname: smoke\ndescription: d\n", diag.CodeConnectionMissing, "core"},
+		"a table":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { notes: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"a queue":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { jobs: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"a user pool":     {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"other addresses": {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { elsewhere: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"another call":    {smoke("getThreads"), diag.CodeConnectionCallUnknown, "getThreads"},
+		"a bad name":      {strings.Replace(smoke("listThreads"), "name: smoke", "name: main", 1), diag.CodeBadDeployTestsName, "main"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Run(repoOf(t, apiFiles(map[string]string{"rdk/smoke.yaml": tt.yaml, "rdk/notes.yaml": "kind: dynamodb-table\nname: notes\ndescription: d\n"})), "v")
+			_, err := Run(repoOf(t, apiFiles(map[string]string{"rdk/smoke.yaml": tt.yaml,
+				"rdk/notes.yaml":     "kind: dynamodb-table\nname: notes\ndescription: d\n",
+				"rdk/jobs.yaml":      "kind: queue\nname: jobs\ndescription: d\n",
+				"rdk/people.yaml":    "kind: user-pool\nname: people\ndescription: d\nscopes: { api: Use it }\nclients: { cli: { description: d, return_to: [\"http://localhost:8400/\"], log_out_to: [\"http://localhost:8400/\"] } }\n",
+				"rdk/elsewhere.yaml": "kind: external-addresses\nname: elsewhere\ndescription: d\nproject: other\naddresses: { login: [issuer] }\n",
+			})), "v")
 			var e *diag.Error
 			if !errors.As(err, &e) || e.Code != tt.code || !strings.Contains(err.Error()+e.Hint, tt.says) {
 				t.Errorf("%v", err)

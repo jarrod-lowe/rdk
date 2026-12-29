@@ -1,0 +1,73 @@
+variable "name" {
+  type        = string
+  description = "Queue name, whole. Changing it replaces the queue."
+}
+
+variable "set_aside_name" {
+  type        = string
+  description = "Name of the queue for messages whose last try failed. It is only made if there is a function. Changing it replaces that queue."
+}
+
+variable "description" {
+  type        = string
+  description = "What this queue is for."
+}
+
+variable "function_arn" {
+  type        = string
+  default     = null
+  description = "The function that handles the messages. Without one the queue only holds them."
+}
+
+variable "function_role_name" {
+  type        = string
+  default     = null
+  description = "Name of that function's role, which gets a policy to handle this queue."
+}
+
+# Nothing about the queue itself may depend on the two above: a function that sends to its own
+# queue would then depend on itself.
+variable "function_timeout_seconds" {
+  type        = number
+  default     = null
+  description = "How long that function may run, in seconds."
+}
+
+variable "retry" {
+  type = object({
+    waits_seconds = optional(list(number), [60, 300, 900, 3600])
+  })
+  default     = {}
+  description = "How long to wait after each failed try, in seconds. There is one more try than there are waits."
+}
+
+variable "max_concurrent" {
+  type        = number
+  default     = 5
+  nullable    = false
+  description = "The most copies of the function that this queue runs at once."
+}
+
+variable "messages_per_call" {
+  type        = number
+  default     = 1
+  nullable    = false
+  description = "How many messages the function may get in one call."
+}
+
+variable "senders" {
+  type = map(object({
+    rule = optional(string)
+    bus  = optional(string)
+    role = optional(string)
+  }))
+  default     = {}
+  description = "What outside the project may send: EventBridge rules, with their bus if it is not the default one, and IAM roles, by name. The keys mean nothing."
+}
+
+variable "deletion_protection" {
+  type        = bool
+  default     = true
+  nullable    = false
+  description = "Whether the apply role is refused when it deletes the queue."
+}

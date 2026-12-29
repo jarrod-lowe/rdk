@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -218,10 +219,11 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
+			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
-			b.WriteString("For another service, such as SQS or EventBridge, the module's definition asks, in\n")
+			b.WriteString("For another service, such as SNS or EventBridge, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
 			b.WriteString("administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until\n")
 			b.WriteString("then the apply stops before it changes anything. Do not add and remove permissions in the\n")
@@ -231,16 +233,15 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets and tables, HTTP APIs, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets, tables and queues, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
 			b.WriteString("module writes that role's policy. To give a policy to a function for something that is itself\n")
 			b.WriteString("made from the function's ARN, as a Cognito user pool is, do not connect the two, which would\n")
 			b.WriteString("be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.\n\n")
-			b.WriteString("To feed a function from a queue or a stream, the module makes an event source mapping, for\n")
-			b.WriteString("which it asks `[\"lambda:*EventSourceMapping\", \"lambda:TagResource\", \"lambda:UntagResource\"]` on\n")
-			b.WriteString("`*`, and the function connects to a profile that may read. A mapping can call only this\n")
+			b.WriteString("For a queue, use `kind: queue`. To feed a function from a stream, the module makes an event\n")
+			b.WriteString("source mapping, and the function connects to a profile that may read. A mapping can call only this\n")
 			b.WriteString("environment's functions. `input: { aws: DynamoDBEvent }` is not a type that rdk knows, so for\n")
 			b.WriteString("a table's stream give the function a type of its own, such as `input: { type: TableChanges }`,\n")
 			b.WriteString("and in the file that rdk makes for it, write `type TableChanges = events.DynamoDBEvent`.\n\n")
@@ -611,8 +612,8 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	return b.String()
 }
 
-// variablesSection is the README's list of the variables of functions that differ between
-// environments. The rest are in main.tf.json as they are. With none, or no environments,
+// variablesSection is the README's list of the variables of functions, and of the senders of
+// queues, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
 // there is no section.
 func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
 	if len(envs) == 0 || !given.VariablesVary() {
@@ -626,7 +627,7 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	b.WriteString("in a definition is the same everywhere.\n\n")
 	for _, d := range defs {
 		for _, v := range given.Variables(d.Name) {
-			if v.Same != nil || !v.OfFunction() { // a pool's addresses are with the pool
+			if v.Same != nil || !v.IsText() { // a pool's addresses are with the pool
 				continue
 			}
 			var values []string
@@ -637,7 +638,11 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 				}
 				values = append(values, text+" in "+codeSpan(e.Name))
 			}
-			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(v.Path[1]), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
+			name := v.Path[1]
+			if len(v.Path) > 2 {
+				name = v.Name // of an item of a list
+			}
+			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(name), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
 		}
 	}
 	return b.String()
@@ -653,7 +658,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 			values, sources = append(values, "not used in "+codeSpan(e.Name)), append(sources, v.Source.Unused)
 			continue
 		}
-		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
+		values = append(values, fmt.Sprintf("%s in %s", schema.ValueText(v.Value), codeSpan(e.Name)))
 		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
 		switch {
@@ -679,7 +684,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 		return strings.Join(values, ", ")
 	}
 	if s.Same != nil {
-		values = []string{fmt.Sprintf("%v in every environment", s.Same)}
+		values = []string{schema.ValueText(s.Same) + " in every environment"}
 	}
 	return strings.Join(values, ", ") + " (" + sources[0] + ")"
 }
@@ -967,7 +972,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, HTTP APIs and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs and roles, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

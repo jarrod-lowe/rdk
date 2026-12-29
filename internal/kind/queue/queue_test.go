@@ -1,0 +1,199 @@
+package queue
+
+import (
+	"fmt"
+	"io/fs"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/queue/queueruntime"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+func handled(more map[string]any) map[string]any {
+	attrs := map[string]any{"name": "index-mail", "description": "d", "function": "worker", "message": schema.TypeRef{Type: "IndexJob"}}
+	for k, v := range more {
+		attrs[k] = v
+	}
+	return attrs
+}
+
+func TestValidate(t *testing.T) {
+	senders := func(s ...map[string]any) map[string]any { return map[string]any{"senders": s} }
+	for _, ok := range []map[string]any{
+		{"name": "a", "description": "d"}, handled(nil),
+		senders(map[string]any{"rule": "r"}, map[string]any{"rule": "r", "bus": "b"}, map[string]any{"role": "r"}),
+	} {
+		if fe := validate(ok); fe != nil {
+			t.Errorf("%v: %+v", ok, fe)
+		}
+	}
+	for name, tt := range map[string]struct {
+		attrs             map[string]any
+		code, field, hint string
+	}{
+		"no message":       {map[string]any{"function": "worker"}, diag.CodeMissingField, "message", "{ type: IndexJob }"},
+		"a type of rdk's":  {handled(map[string]any{"message": schema.TypeRef{Type: "Handler"}}), diag.CodeBadTypeRef, "message", ""},
+		"a rule and role":  {senders(map[string]any{"rule": "r"}, map[string]any{"rule": "r", "role": "r"}), diag.CodeQueueSender, "senders[1]", "two senders"},
+		"only a bus":       {senders(map[string]any{"bus": "b"}), diag.CodeQueueSender, "senders[0]", "the rule's name"},
+		"a bus and a role": {senders(map[string]any{"bus": "b", "role": "r"}), diag.CodeQueueSender, "senders[0]", "the rule's name"},
+		"nothing":          {senders(map[string]any{}), diag.CodeQueueSender, "senders[0]", "a rule or a role"},
+	} {
+		if fe := validate(tt.attrs); fe == nil || fe.Code != tt.code || fe.Field != tt.field || fe.Hint == "" || !strings.Contains(fe.Hint, tt.hint) {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+}
+
+func TestTheNamesOfSenders(t *testing.T) {
+	f, _ := New().Schema().Field(sendersField)
+	for _, tt := range []struct {
+		field   string
+		ok, bad []string
+	}{
+		{"rule", []string{"a", "mail.arrived-1_x", strings.Repeat("a", 64)}, []string{"", "a/b", "a b", "*", "arn:aws:events:x", strings.Repeat("a", 65), "a\n"}},
+		{"bus", []string{"default", "aws.partner/example.com/1"}, []string{"", "/a", "a*", "a:b", "a\n"}},
+		{"role", []string{"mailer", "services/mailer", "a/b/c+=,.@_-"}, []string{"", "/a", "a/", "*", "a*b", "arn:aws:iam::1:role/x", "a b", "a//b*", "a\n"}},
+	} {
+		for _, field := range f.Item.Fields {
+			if field.Name != tt.field {
+				continue
+			}
+			pattern := regexp.MustCompile(field.Pattern)
+			for _, v := range tt.ok {
+				if !pattern.MatchString(v) {
+					t.Errorf("%s: %q is refused", tt.field, v)
+				}
+			}
+			for _, v := range tt.bad {
+				if pattern.MatchString(v) {
+					t.Errorf("%s: %q is taken", tt.field, v)
+				}
+			}
+		}
+	}
+}
+
+func TestModuleCall(t *testing.T) {
+	got, err := New().ModuleCall(map[string]any{"name": "index", "description": "d"})
+	if want := map[string]any{"description": "d"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	got, err = New().ModuleCall(handled(map[string]any{"max_concurrent": 3, "messages_per_call": 2, "deletion_protection": false, "retry_policy": "patient"}))
+	want := map[string]any{"description": "d", "max_concurrent": 3, "messages_per_call": 2, "deletion_protection": false,
+		"function_arn": "${module.worker.function_arn}", "function_role_name": "${module.worker.role_name}", "function_timeout_seconds": "${module.worker.timeout_seconds}"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if _, err := New().ModuleCall(map[string]any{"senders": []map[string]any{{"rule": "r"}}}); err == nil {
+		t.Error("want an error for senders that internal/settings has not seen (an rdk bug, not a user error)")
+	}
+}
+
+// rdk's own values are in the module and in the schema, which rdk explain and the README go
+// by. They must be the same.
+func TestTheModuleHasRdksOwnValues(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func(variable string) string {
+		_, rest, ok := strings.Cut(string(b), `variable "`+variable+`" {`)
+		if !ok {
+			t.Fatalf("the module has no %s", variable)
+		}
+		rest, _, _ = strings.Cut(rest, "\n}")
+		return rest
+	}
+	f, _ := New().Schema().Field(retryField)
+	if want := "optional(list(number), " + schema.ValueText(f.Entry[0].RdkDefault) + ")"; len(f.Entry) != 1 || !strings.Contains(block("retry"), want) {
+		t.Errorf("the module does not have %s", want)
+	}
+	for _, name := range []string{concurrentField, perCallField, protectionField} {
+		f, _ := New().Schema().Field(name)
+		if !regexp.MustCompile(`default +=\s` + fmt.Sprint(f.RdkDefault) + "\n").MatchString(block(name)) {
+			t.Errorf("%s is not %v in the module", name, f.RdkDefault)
+		}
+	}
+	if schema.CallersVariable != queue.CallersVariable {
+		t.Error("the function is told of its queues in one variable, and looks in another")
+	}
+}
+
+// All the waits together end before SQS deletes the message.
+func TestTheWaitsEndInTime(t *testing.T) {
+	const fourteenDays, slowest = 14 * 24 * 60 * 60, 6 * 900
+	if longest := maxWaits*maxWaitSeconds + slowest; longest >= fourteenDays {
+		t.Errorf("a message can wait for %d seconds, and SQS keeps it for %d", longest, fourteenDays)
+	}
+}
+
+func TestNameNeeds(t *testing.T) {
+	for want, attrs := range map[string]map[string]any{
+		"set-aside queue": handled(nil),
+		"set-aside queue (only made once there is a function)": {"name": "a"},
+	} {
+		got, err := New().NameNeeds(attrs, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		for i, n := range got {
+			if n.Input != New().NameInputs()[i] || n.Namespace != "aws/sqs-queue/123456789012/ap-southeast-2" || n.Shape.Global || n.Shape.MaxLength != 80 || n.Shape.Valid() != nil {
+				t.Errorf("%+v", n)
+			}
+		}
+		if got[0].Label != "queue" || got[0].Qualifier != "" || got[1].Label != want || got[1].Qualifier != "set-aside" {
+			t.Errorf("%+v", got)
+		}
+	}
+}
+
+func TestEffects(t *testing.T) {
+	settings := map[string]any{"profile": "send"}
+	for name, tt := range map[string]struct {
+		names []string
+		want  offer.Length
+	}{
+		"known":   {[]string{"demo-dev-a", "demo-stage-a"}, offer.Between(len("https://sqs.us-east-1.amazonaws.com/123456789012/")+10, len("https://sqs..amazonaws.com.cn/123456789012/")+naming.MaxRegionLength+12)},
+		"unknown": {[]string{"demo-dev-a", ""}, offer.AtLeast(len("https://sqs.us-east-1.amazonaws.com/123456789012/") + 1)},
+	} {
+		got, err := New().Effects("a", nil, settings, tt.names, []offer.Capability{offer.Principal, offer.KeyValue})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+		p, _ := got[0].Policy()
+		if want := (offer.IdentityPolicy{Effect: "Allow", Actions: []string{"sqs:SendMessage"}, Resources: []offer.Value{offer.RefTo("arn", "")}}); !reflect.DeepEqual(p, want) {
+			t.Errorf("%s: %+v", name, p)
+		}
+		if kv, _ := got[1].Pair(); kv.Key != "queue_url" || kv.ValueLength != tt.want {
+			t.Errorf("%s: %+v, want %+v", name, kv, tt.want)
+		}
+	}
+	if got, err := New().Effects("a", nil, settings, nil, []offer.Capability{offer.Principal}); err != nil || len(got) != 1 {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if _, err := New().Effects("a", nil, map[string]any{"profile": "receive"}, nil, nil); err == nil {
+		t.Error("want an error for a profile outside the choices (an rdk bug, not a user error)")
+	}
+	if e := New().Edge(nil, settings); e.Valid() != nil || e.Data != offer.DataToTarget {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestCallsFunctions(t *testing.T) {
+	if got := New().CallsFunctions(map[string]any{"name": "a"}); len(got) != 0 {
+		t.Errorf("a queue without a function calls %+v", got)
+	}
+	got := New().CallsFunctions(handled(nil))
+	if len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if u := got[0]; u.Function != "worker" || !u.Shared || u.Message != "IndexJob" || u.Method != "IndexMail" || u.Tells != "for_function" || u.MaxTimeoutSeconds != 0 {
+		t.Errorf("%+v", u)
+	}
+}

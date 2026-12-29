@@ -48,6 +48,19 @@ func validateFields(file, kindName string, k schema.Kind, doc map[string]any, al
 	if err != nil {
 		return nil, err
 	}
+	for _, f := range k.Fields {
+		_, given := attrs[f.Name]
+		_, has := attrs[f.Needs]
+		if given && f.Needs != "" && !has {
+			return nil, diag.New(diag.Diagnostic{
+				Code:    diag.CodeFieldNeedsAnother,
+				File:    file,
+				Field:   f.Name,
+				Summary: fmt.Sprintf("field %q does nothing without the field %q", f.Name, f.Needs),
+				Hint:    fmt.Sprintf("add %q, or remove %q", f.Needs, f.Name),
+			})
+		}
+	}
 	// After every field is valid, so the hook sees normalised attrs (ints as
 	// int, type references as schema.TypeRef) and never has to re-check them.
 	if k.Validate != nil {
@@ -207,21 +220,19 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 			}
 			attrs[orig] = ref
 		case schema.StringType, schema.IdentifierType:
+			if byType, ok := v.(map[string]any); ok && f.ByType {
+				values, err := checkByType(file, f, byType)
+				if err != nil {
+					return nil, err
+				}
+				attrs[orig] = values
+				continue
+			}
 			if err := checkString(file, f, v); err != nil {
 				return nil, err
 			}
 		case schema.ObjectType:
-			m, ok := v.(map[string]any)
-			if !ok {
-				return nil, diag.New(diag.Diagnostic{
-					Code:    diag.CodeFieldNotObject,
-					File:    file,
-					Field:   f.Name,
-					Summary: fmt.Sprintf("field %q must be a mapping, got %s", f.Name, yamlType(v)),
-					Hint:    "example: " + f.Example,
-				})
-			}
-			nested, err := checkFields(file, f.Name, fmt.Sprintf("field %q", f.Name), f.Fields, m)
+			nested, err := checkObject(file, f, v)
 			if err != nil {
 				return nil, err
 			}
@@ -294,10 +305,10 @@ func hasRequired(fields []schema.Field) bool {
 
 // checkList validates a ListType value: a sequence whose every item follows
 // the field's Item rules. Items are named by position (reviewers[1]) so the
-// diagnostic points at the one to fix. Only string-like items exist, so the
-// result is a []string; a kind that declares anything else (or no Item) has
-// made a mistake the author cannot fix, reported as internal.
-func checkList(file string, f schema.Field, v any) ([]string, error) {
+// diagnostic points at the one to fix. What it returns is as schema.ListType says; a kind
+// that declares another sort of item (or no Item) has made a mistake the author cannot fix,
+// reported as internal.
+func checkList(file string, f schema.Field, v any) (any, error) {
 	list, ok := v.([]any)
 	if !ok {
 		return nil, diag.New(diag.Diagnostic{
@@ -306,15 +317,6 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 			Field:   f.Name,
 			Summary: fmt.Sprintf("field %q must be a list, got %s", f.Name, yamlType(v)),
 			Hint:    "example: " + f.Example,
-		})
-	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType) {
-		return nil, diag.New(diag.Diagnostic{
-			Code:    diag.CodeInternal,
-			File:    file,
-			Field:   f.Name,
-			Summary: fmt.Sprintf("list field %q has no usable item description", f.Name),
-			Hint:    "this is an rdk bug: report it",
 		})
 	}
 	if f.NotEmpty && len(list) == 0 {
@@ -335,22 +337,78 @@ func checkList(file string, f schema.Field, v any) ([]string, error) {
 			Hint:    "shorten it",
 		})
 	}
-	out := make([]string, 0, len(list))
+	var typ schema.FieldType
+	if f.Item != nil {
+		typ = f.Item.Type
+	}
+	switch typ {
+	case schema.StringType, schema.IdentifierType:
+		out, err := checkItems(f, list, func(it schema.Field, v any) (string, error) {
+			if err := checkString(file, it, v); err != nil {
+				return "", err
+			}
+			return v.(string), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := checkRepeats(file, f, out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	case schema.IntType:
+		out, err := checkItems(f, list, func(it schema.Field, v any) (int, error) { return parseInt(file, it, v) })
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	case schema.ObjectType:
+		out, err := checkItems(f, list, func(it schema.Field, v any) (map[string]any, error) { return checkObject(file, it, v) })
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return nil, diag.New(diag.Diagnostic{
+		Code:    diag.CodeInternal,
+		File:    file,
+		Field:   f.Name,
+		Summary: fmt.Sprintf("list field %q has no usable item description", f.Name),
+		Hint:    "this is an rdk bug: report it",
+	})
+}
+
+// checkItems is each item of a list, as check returns it, with the item's rules under its own name.
+func checkItems[T any](f schema.Field, list []any, check func(schema.Field, any) (T, error)) ([]T, error) {
+	out := make([]T, 0, len(list))
 	for i, item := range list {
 		it := *f.Item
 		it.Name = fmt.Sprintf("%s[%d]", f.Name, i)
 		if it.Example == "" {
 			it.Example = f.Example
 		}
-		if err := checkString(file, it, item); err != nil {
+		v, err := check(it, item)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, item.(string))
-	}
-	if err := checkRepeats(file, f, out); err != nil {
-		return nil, err
+		out = append(out, v)
 	}
 	return out, nil
+}
+
+// checkObject validates a mapping of named settings.
+func checkObject(file string, f schema.Field, v any) (map[string]any, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, diag.New(diag.Diagnostic{
+			Code:    diag.CodeFieldNotObject,
+			File:    file,
+			Field:   f.Name,
+			Summary: fmt.Sprintf("field %q must be a mapping, got %s", f.Name, yamlType(v)),
+			Hint:    "example: " + f.Example,
+		})
+	}
+	return checkFields(file, f.Name, fmt.Sprintf("field %q", f.Name), f.Fields, m)
 }
 
 // checkRepeats refuses an item that is in a list twice, if the field says so.
@@ -433,7 +491,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType && f.Item.Type != schema.ListType) || (f.ByType && f.Item.Type != schema.ScalarType) {
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ListType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType) {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeInternal,
 			File:    file,
@@ -466,21 +524,19 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			continue
 		}
 		if it.Type == schema.ObjectType {
-			obj, ok := m[key].(map[string]any)
-			if !ok {
-				return nil, diag.New(diag.Diagnostic{
-					Code:    diag.CodeFieldNotObject,
-					File:    file,
-					Field:   it.Name,
-					Summary: fmt.Sprintf("field %q must be a mapping, got %s", it.Name, yamlType(m[key])),
-					Hint:    "example: " + it.Example,
-				})
-			}
-			nested, err := checkFields(file, it.Name, fmt.Sprintf("field %q", it.Name), it.Fields, obj)
+			nested, err := checkObject(file, it, m[key])
 			if err != nil {
 				return nil, err
 			}
 			out[key] = nested
+			continue
+		}
+		if it.Type == schema.ListType {
+			items, err := checkList(file, it, m[key])
+			if err != nil {
+				return nil, err
+			}
+			out[key] = items
 			continue
 		}
 		if it.Type == schema.IntType {
@@ -506,14 +562,6 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			out[key] = s
 			continue
 		}
-		if it.Type == schema.ListType {
-			items, err := checkList(file, it, m[key])
-			if err != nil {
-				return nil, err
-			}
-			out[key] = items
-			continue
-		}
 		if err := checkString(file, it, m[key]); err != nil {
 			return nil, err
 		}
@@ -530,7 +578,13 @@ func checkByType(file string, item schema.Field, byType map[string]any) (schema.
 	for _, typ := range slices.Sorted(maps.Keys(byType)) {
 		it := item
 		it.Name = item.Name + "." + typ
-		v, err := parseScalar(file, it, byType[typ])
+		v := byType[typ]
+		var err error
+		if it.Type == schema.ScalarType {
+			v, err = parseScalar(file, it, v)
+		} else {
+			err = checkString(file, it, v)
+		}
 		if err != nil {
 			return nil, err
 		}

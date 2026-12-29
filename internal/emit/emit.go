@@ -17,8 +17,9 @@ type Context struct {
 	ModulePath string
 	// Limits is the definition's own limits, resolved.
 	Limits []offer.Limit
-	// Caller says how another definition calls this one, a function. It is nil if none does.
-	Caller *schema.FunctionUse
+	// Callers says how other definitions call this one, a function. There are none if it says
+	// itself what it takes. Several differ only in their name, and in Message, Method and Tells.
+	Callers []schema.Caller
 	// Limited has the names of the project's functions that have limits.
 	Limited map[string]bool
 	// GoRequires is what the generated code of the whole project needs, sorted by path. The

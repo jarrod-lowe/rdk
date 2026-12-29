@@ -106,6 +106,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"user-pool":           {false, false},
 		"published-addresses": {false, false},
 		"external-addresses":  {true, false},
+		"queue":               {true, false},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
@@ -279,6 +280,7 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		// These are contracts with the projects that read them, so a change breaks those.
 		if want := map[string][]string{
 			"http-api":  {"arn=execution_arn", "url=url"},
+			"queue":     {"arn=arn", "url=url"},
 			"user-pool": {"issuer=issuer", "login-url=login_url", `phone-app-client-id=client_ids["phone-app"]`, `web-client-id=client_ids["web"]`},
 		}[k.Name()]; !slices.Equal(values, want) {
 			t.Errorf("%s publishes %q, want %q", k.Name(), values, want)
@@ -293,7 +295,7 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		}
 	}
 	// A bucket, a table, a function or a model is not an entry point for other projects (DD-43).
-	if len(sources) != 3 || !sources["terraform"] || !sources["http-api"] || !sources["user-pool"] {
+	if len(sources) != 4 || !sources["terraform"] || !sources["http-api"] || !sources["queue"] || !sources["user-pool"] {
 		t.Errorf("the kinds that can be published are %v", sources)
 	}
 }

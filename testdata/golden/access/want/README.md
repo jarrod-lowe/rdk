@@ -499,7 +499,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, HTTP APIs and roles, and
+and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs and roles, and
 do what the `permissions` of your definitions allow. For anything else, a hook gets
 `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -588,12 +588,14 @@ project and environment, and tagged for them. Without `permissions` that is only
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
 - DynamoDB tables, with their expiry, but not their backups
+- SQS queues, and the event source mappings that give their messages to this environment's
+  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - Bedrock application inference profiles, by their tags alone
 - API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a
   `target`. Without a check of the caller, a call is open to everybody
 - IAM roles that Lambda uses, with `rdk`'s path and permissions boundary
 
-For another service, such as SQS or EventBridge, the module's definition asks, in
+For another service, such as SNS or EventBridge, the module's definition asks, in
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an
 administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
 then the apply stops before it changes anything. Do not add and remove permissions in the
@@ -604,7 +606,7 @@ such a role to any service. A deployment that needs what was not asked for fails
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,
-traces, the project's buckets and tables, HTTP APIs, and models through the project's own Bedrock application
+traces, the project's buckets, tables and queues, HTTP APIs, and models through the project's own Bedrock application
 inference profiles. For more, a module's definition declares profiles in
 `access`, an administrator approves them in the same way, and a function connects to a
 profile to have it. A role that a module makes needs no connection, only the profile: the
@@ -612,9 +614,8 @@ module writes that role's policy. To give a policy to a function for something t
 made from the function's ARN, as a Cognito user pool is, do not connect the two, which would
 be a cycle: take the function's `role_name` by `ref`, and attach the policy in the module.
 
-To feed a function from a queue or a stream, the module makes an event source mapping, for
-which it asks `["lambda:*EventSourceMapping", "lambda:TagResource", "lambda:UntagResource"]` on
-`*`, and the function connects to a profile that may read. A mapping can call only this
+For a queue, use `kind: queue`. To feed a function from a stream, the module makes an event
+source mapping, and the function connects to a profile that may read. A mapping can call only this
 environment's functions. `input: { aws: DynamoDBEvent }` is not a type that rdk knows, so for
 a table's stream give the function a type of its own, such as `input: { type: TableChanges }`,
 and in the file that rdk makes for it, write `type TableChanges = events.DynamoDBEvent`.

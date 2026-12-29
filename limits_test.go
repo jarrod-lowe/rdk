@@ -35,6 +35,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // limitedProject has two functions with limits: one for an API, and one with an input of its
@@ -372,7 +373,14 @@ func generateProject(t *testing.T, work string) {
 // partition key for DynamoDB, which has the rows, by that key.
 func runFunction(t *testing.T, bin string, rows map[string][]string, inputs ...string) (answers, policies []string) {
 	t.Helper()
-	proxy, certificate, asked := fakeAWS(t, rows)
+	return runCalledFunction(t, bin, "", rows, inputs...)
+}
+
+// runCalledFunction does so for a function that queues call, which is told of them: SQS then
+// answers too, and what it is asked for is the key that signed it and the body.
+func runCalledFunction(t *testing.T, bin, callers string, rows map[string][]string, inputs ...string) (answers, policies []string) {
+	t.Helper()
+	proxy, certificate, asked := fakeAWS(t, rows, callers != "")
 
 	done := make(chan string, len(inputs)+1)
 	next := make(chan string, len(inputs))
@@ -411,6 +419,9 @@ func runFunction(t *testing.T, bin string, rows map[string][]string, inputs ...s
 		// Every call to AWS goes to the fake one, and none can leave this machine.
 		"HTTPS_PROXY=" + proxy, "SSL_CERT_FILE=" + certificate,
 	}
+	if callers != "" {
+		cmd.Env = append(cmd.Env, schema.CallersVariable+"="+callers)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -447,14 +458,14 @@ func runFunction(t *testing.T, bin string, rows map[string][]string, inputs ...s
 }
 
 // fakeAWS is an HTTPS proxy that is every host itself, and answers as STS, and as DynamoDB if
-// there are rows. It returns the file with its certificate, and what it is asked for.
-func fakeAWS(t *testing.T, rows map[string][]string) (proxy, certificate string, policies chan string) {
+// there are rows, and as SQS if there are queues. It returns the file with its certificate, and what it is asked for.
+func fakeAWS(t *testing.T, rows map[string][]string, queues bool) (proxy, certificate string, policies chan string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fake"}, DNSNames: []string{"sts.ap-southeast-2.amazonaws.com", "dynamodb.ap-southeast-2.amazonaws.com"},
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fake"}, DNSNames: []string{"sts.ap-southeast-2.amazonaws.com", "dynamodb.ap-southeast-2.amazonaws.com", "sqs.ap-southeast-2.amazonaws.com"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
@@ -486,6 +497,15 @@ func fakeAWS(t *testing.T, rows map[string][]string) (proxy, certificate string,
 				}
 				continue
 			}
+			if r.Header.Get("X-Amz-Target") == "AmazonSQS.ChangeMessageVisibility" {
+				_, key, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+				key, _, _ = strings.Cut(key, "/")
+				policies <- "SQS " + key + " " + string(b)
+				if _, err := io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/x-amz-json-1.0\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
+					return
+				}
+				continue
+			}
 			form, _ := url.ParseQuery(string(b))
 			calls++
 			policies <- form.Get("Policy")
@@ -498,7 +518,7 @@ func fakeAWS(t *testing.T, rows map[string][]string) (proxy, certificate string,
 		}
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.Host != "sts.ap-southeast-2.amazonaws.com:443" && (rows == nil || r.Host != "dynamodb.ap-southeast-2.amazonaws.com:443") {
+		if r.Method != http.MethodConnect || r.Host != "sts.ap-southeast-2.amazonaws.com:443" && (rows == nil || r.Host != "dynamodb.ap-southeast-2.amazonaws.com:443") && (!queues || r.Host != "sqs.ap-southeast-2.amazonaws.com:443") {
 			t.Errorf("the function calls %s", r.Host)
 			w.WriteHeader(http.StatusForbidden)
 			return
