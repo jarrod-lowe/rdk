@@ -85,7 +85,7 @@ func TestDefaultRolePathsNeverOverlap(t *testing.T) {
 
 func TestCheckParameterPath(t *testing.T) {
 	longest := "/" + strings.Repeat("a", MaxParameterPathLength-2) + "/"
-	for _, p := range []string{"/acme/dev/", "/a/", "/Teams/x.y_z-w/", longest, "/x/aws/", "/awsome/"} {
+	for _, p := range []string{"/acme/dev/", "/a/", "/Teams/x.y_z-w/", longest, "/x/aws/", "/my-aws/"} {
 		if err := CheckParameterPath(p); err != nil {
 			t.Errorf("%q refused: %v", p, err)
 		}
@@ -106,6 +106,8 @@ func TestCheckParameterPath(t *testing.T) {
 		"/aws/x/":                "AWS keeps",
 		"/AWS/x/":                "AWS keeps",
 		"/ssm/":                  "AWS keeps",
+		"/awsome/dev/":           "AWS keeps",
+		"/SSM-tools/dev/":        "AWS keeps",
 		"/" + longest[1:] + "a/": "over the limit",
 	} {
 		if err := CheckParameterPath(p); err == nil || !strings.Contains(err.Error(), why) {

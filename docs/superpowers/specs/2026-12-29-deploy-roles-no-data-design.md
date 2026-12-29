@@ -379,7 +379,8 @@ answer goes to:
 **rdk does not trust the answer,** as the denial is built on it. It checks what it checks of a role's path:
 
 - it begins and ends with `/`, has no empty segment, and holds only what SSM takes in a name, so no `*`, `?` or `$`;
-- it is not `/`, and is not under `/aws/` or `/ssm/`, which AWS keeps. So a project cannot be called `aws` or `ssm`: `rdk apply` refuses the name
+- it is not `/`, and does not begin with `/aws` or `/ssm`, which AWS keeps: in the live test it refused `/aws-tools/…` and `/awsome/…` too. So a
+  project's name cannot begin with either (the owner, 2026-12-29): `rdk apply` refuses the name
   itself, with `reserved-name`, and `rdk init` does not suggest it;
 - it has 128 characters at most;
 - no environment's path is equal to another's, or the start of it, and nor is a made-up second project's.
@@ -458,7 +459,7 @@ The code showed the first text of this design wrong, or silent, in these places.
 3. A function's tracing layer needs `lambda:GetLayerVersion`.
 4. A call that names a stack may be checked with `*` for its id, so the stack is by name.
 5. `cognito-idp:ListUserSessions` was there twice.
-6. IAM variables in an opened path, and projects called `aws` and `ssm`, are refused.
+6. IAM variables in an opened path, and projects whose names begin with `aws` or `ssm`, are refused.
 7. A module's `lambda:*` no longer lets the apply role call the module's functions.
 8. `check-bootstrap.sh` only warns if the shared policy has another name than the naming policy now gives: the roles have it all the same.
 9. The first apply of a second environment failed, as its workspace was not there yet for `TF_WORKSPACE` to name.

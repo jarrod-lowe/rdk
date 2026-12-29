@@ -7,12 +7,12 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 )
 
-// AWS keeps /aws/ and /ssm/ in Parameter Store, where a project's path begins with its
-// name. The author hears it once, about the name, with or without environments.
+// AWS refuses a parameter whose path begins with aws or ssm, /awsome/ too (measured), and a
+// project's path begins with its name. The author hears it once, about the name, with or without environments.
 func TestAProjectCannotHaveANameThatAWSKeeps(t *testing.T) {
 	const environment = "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: workloads-dev\n"
 	config := func(name string) string { return "kind: config\nname: " + name + "\n" }
-	for _, name := range []string{"aws", "ssm"} {
+	for _, name := range []string{"aws", "ssm", "aws-tools", "awsome", "ssmx"} {
 		for _, files := range []map[string]string{
 			{"config.yaml": config(name)},
 			{"config.yaml": config(name), "dev.yaml": environment},
@@ -20,12 +20,12 @@ func TestAProjectCannotHaveANameThatAWSKeeps(t *testing.T) {
 			_, _, err := Dir(memWith(t, files), "rdk")
 			d := diagOf(t, err)
 			if d.Code != diag.CodeReservedName || d.Field != "name" || !strings.HasSuffix(d.File, "config.yaml") ||
-				!strings.Contains(d.Summary, `project name "`+name+`"`) || d.Hint == "" {
+				!strings.Contains(d.Summary, `project name "`+name+`" begins with "`+name[:3]+`"`) || d.Hint == "" {
 				t.Errorf("%s: diagnostic = %+v, want reserved-name on the config's name", name, d)
 			}
 		}
 	}
-	for _, name := range []string{"aws-tools", "my-ssm", "awsome"} {
+	for _, name := range []string{"my-ssm", "project-aws", "aw", "ss-m"} {
 		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": config(name)}), "rdk"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

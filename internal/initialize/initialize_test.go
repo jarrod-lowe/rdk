@@ -574,7 +574,8 @@ func TestProjectNameIsAValidSlugOfTheDirectory(t *testing.T) {
 		"-9":                             "project-9",
 		"aws":                            "project-aws", // the config refuses these two
 		"SSM":                            "project-ssm",
-		"aws-tools":                      "aws-tools",
+		"aws-tools":                      "project-aws-tools",
+		"awsome-long-service":            "project-awsome-long",
 	} {
 		got := projectName(dir)
 		if got != want {

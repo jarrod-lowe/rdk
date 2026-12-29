@@ -517,7 +517,7 @@ func modulePathFromRemote(raw string) (string, bool) {
 func projectName(dir string) string {
 	name := schema.ResourceSlug(dir, config.MaxNameLen)
 	if naming.KeptBySSM(name) {
-		return "project-" + name
+		return schema.ResourceSlug("project-"+name, config.MaxNameLen)
 	}
 	return name
 }

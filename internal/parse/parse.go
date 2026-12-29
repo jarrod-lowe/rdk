@@ -141,8 +141,8 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 					Code:    diag.CodeReservedName,
 					File:    name,
 					Field:   "name",
-					Summary: fmt.Sprintf("the project name %q is reserved: AWS keeps /%s/ in SSM Parameter Store for itself, and the project's own path there begins with its name", project, project),
-					Hint:    fmt.Sprintf("choose another name for the project, such as project-%s", project),
+					Summary: fmt.Sprintf("the project name %q begins with %q, which AWS keeps for itself in SSM Parameter Store, where the project's own path begins with its name", project, project[:3]),
+					Hint:    "choose a name that begins with something else, such as my-project",
 				})
 			}
 		} else {
