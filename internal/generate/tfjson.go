@@ -231,6 +231,15 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if e, ok := r.(kind.EntryNamer); ok {
+			byEntry := map[string]any{}
+			for _, entry := range e.EntryNames(d.Attrs) {
+				byEntry[entry] = nameExpression(d.Name, naming.EntryInput(e.EntryNamesInput(), entry))
+			}
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{e.EntryNamesInput(): byEntry}); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
 			return tfRoot{}, err
 		}
@@ -490,7 +499,7 @@ func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environ
 		node, _ := graph.Node(d.Name)
 		inputs := addressNames(d, node)
 		if n, ok := namedKind(d); ok {
-			inputs = append(inputs, n.NameInputs()...)
+			inputs = append(inputs, kind.NameInputsOf(n, d.Attrs)...)
 		}
 		for _, in := range inputs {
 			if _, have := names.Get(env.Name, d.Name, in); !have {

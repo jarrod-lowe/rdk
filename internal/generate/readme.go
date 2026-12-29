@@ -157,7 +157,10 @@ func withCondition(has bool) string {
 // explains is marked: a list of what uses what must not look complete when it is
 // not.
 func writeReferences(b *strings.Builder, n connect.Node) {
-	purpose := func(connected bool) string {
+	purpose := func(says string, connected bool) string {
+		if says != "" {
+			return ", " + says
+		}
 		if connected {
 			return ""
 		}
@@ -166,13 +169,17 @@ func writeReferences(b *strings.Builder, n connect.Node) {
 	if len(n.Uses) > 0 {
 		b.WriteString("\nUses values of:\n\n")
 		for _, u := range n.Uses {
-			b.WriteString(fmt.Sprintf("- %s (%s): %s, as %s%s\n", u.Resource, u.TargetKind, codeSpan(u.Output), codeSpan("var."+u.Input), purpose(u.Connected)))
+			as := ""
+			if u.Input != "" {
+				as = ", as " + codeSpan("var."+u.Input)
+			}
+			b.WriteString(fmt.Sprintf("- %s (%s): %s%s%s\n", u.Resource, u.TargetKind, codeSpan(u.Output), as, purpose(u.Purpose, u.Connected)))
 		}
 	}
 	if len(n.UsedBy) > 0 {
 		b.WriteString("\nValues used by:\n\n")
 		for _, u := range n.UsedBy {
-			b.WriteString(fmt.Sprintf("- %s (%s): %s%s\n", u.User, u.UserKind, codeSpan(u.Output), purpose(u.Connected)))
+			b.WriteString(fmt.Sprintf("- %s (%s): %s%s\n", u.User, u.UserKind, codeSpan(u.Output), purpose(u.Purpose, u.Connected)))
 		}
 	}
 }
@@ -582,12 +589,15 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 // settingsSection says what each setting that a policy gives comes to in each
 // environment, and who says so. It lists every definition that has such a setting, so
 // that a value from elsewhere is seen too. It is empty for a project whose policies give
-// nothing.
+// nothing. The settings of alarms are in a section of their own (alarmsSection).
 func settingsSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
 	type about struct{ kind, setting string }
 	listed := map[about]bool{}
 	for _, d := range defs {
 		for _, s := range given.Of(d.Name) {
+			if s.Path[0] == kind.InputAlarm {
+				continue
+			}
 			listed[about{d.Kind, s.Name}] = true
 		}
 	}
@@ -612,8 +622,8 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	return b.String()
 }
 
-// variablesSection is the README's list of the variables of functions, and of the senders of
-// queues, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
+// variablesSection is the README's list of the variables of functions, of the senders of
+// queues, and of the limits of alarms, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
 // there is no section.
 func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
 	if len(envs) == 0 || !given.VariablesVary() {
@@ -640,7 +650,7 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 			}
 			name := v.Path[1]
 			if len(v.Path) > 2 {
-				name = v.Name // of an item of a list
+				name = v.Name // of an item of a list or a map
 			}
 			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(name), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
 		}

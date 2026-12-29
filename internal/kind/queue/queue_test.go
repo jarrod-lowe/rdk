@@ -136,7 +136,7 @@ func TestTheWaitsEndInTime(t *testing.T) {
 
 func TestNameNeeds(t *testing.T) {
 	for later, attrs := range map[string]map[string]any{
-		"": handled(nil),
+		"":                                      handled(nil),
 		" (only made once there is a function)": {"name": "a"},
 	} {
 		got, err := New().NameNeeds(attrs, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})

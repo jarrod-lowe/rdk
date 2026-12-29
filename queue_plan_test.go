@@ -18,7 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 )
 
-// fakeQueues keeps queues, the policies of roles, and the mappings of functions in memory. It
+// fakeQueues keeps queues, their alarms, the policies of roles, and the mappings of functions in memory. It
 // refuses what AWS's documentation says that AWS does, where the order of the changes matters.
 type fakeQueues struct {
 	mu       sync.Mutex
@@ -26,6 +26,7 @@ type fakeQueues struct {
 	tags     map[string]jsonMap
 	policies map[string]string // by role and name
 	mappings map[string]jsonMap
+	alarms   fakeAlarms
 	used     map[string]bool // each action, which the deploy roles need as well
 	calls    []string        // each change
 	other    []string        // requests it does not know
@@ -44,6 +45,13 @@ func (f *fakeQueues) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
+	if action := cloudWatchAction(r); action != "" {
+		f.note("cloudwatch", action, fmt.Sprint(fromCBOR(body)))
+		if !f.alarms.answer(w, action, body) {
+			f.other = append(f.other, action)
+		}
+		return
+	}
 	if _, action, ok := strings.Cut(r.Header.Get("X-Amz-Target"), "AmazonSQS."); ok {
 		var in jsonMap
 		if err := json.Unmarshal(body, &in); err != nil {
@@ -215,7 +223,7 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 		t.Skip("the provider waits for SQS to settle")
 	}
 	tf := terraformBinary(t)
-	fake := &fakeQueues{queues: map[string]jsonMap{}, tags: map[string]jsonMap{}, policies: map[string]string{}, mappings: map[string]jsonMap{}, used: map[string]bool{}}
+	fake := &fakeQueues{queues: map[string]jsonMap{}, tags: map[string]jsonMap{}, policies: map[string]string{}, mappings: map[string]jsonMap{}, alarms: fakeAlarms{}, used: map[string]bool{}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	dir := t.TempDir()
@@ -229,13 +237,13 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 		summary      string
 	}{
 		{"alone, with a sender", `, "senders": {"0": {"rule": "arrived"}}`, []string{`"SqsManagedSseEnabled":"true"`, `rule/arrived`}, "2 added, 0 changed, 0 destroyed"},
-		{"a function", function + `, "deletion_protection": false`, []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`}, "5 added, 1 changed, 1 destroyed"},
-		{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`}, "0 added, 1 changed, 5 destroyed"},
+		{"a function", function + `, "deletion_protection": false`, []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`, `AlarmName:demo-dev-jobs-set-aside`, `AlarmName:demo-dev-jobs-waiting`}, "7 added, 1 changed, 1 destroyed"},
+		{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`, `DeleteAlarms`}, "0 added, 1 changed, 7 destroyed"},
 	}
 	for i, s := range steps {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
-"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "description": "Jobs"%s}}}`, s.inputs)})
+"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms", "description": "Jobs"%s}}}`, s.inputs)})
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		}
@@ -258,6 +266,9 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 	}
 	if left := fake.queues["demo-dev-jobs"]; len(fake.queues) != 1 || left["RedrivePolicy"] != nil {
 		t.Errorf("without a function there is still %v", fake.queues)
+	}
+	if len(fake.alarms) != 0 {
+		t.Errorf("without a function there are still the alarms %v", fake.alarms)
 	}
 	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(fake.used)))
 }

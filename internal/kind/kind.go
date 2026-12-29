@@ -194,6 +194,28 @@ type Named interface {
 	NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error)
 }
 
+// EntryNamer is an optional capability of a Resource that is Named: beside the names of
+// NameInputs, there is one for each of several entries that its definition has, which the author
+// names. NameNeeds has them too, each with the Input naming.EntryInput(EntryNamesInput(), entry).
+// The module gets them together, in a map by entry.
+type EntryNamer interface {
+	Resource
+	Named
+	EntryNamesInput() string
+	EntryNames(attrs map[string]any) []string // sorted
+}
+
+// NameInputsOf is the Input of every name that a definition of kind k with these attributes needs.
+func NameInputsOf(k Named, attrs map[string]any) []string {
+	out := k.NameInputs()
+	if e, ok := k.(EntryNamer); ok {
+		for _, entry := range e.EntryNames(attrs) {
+			out = append(out, naming.EntryInput(e.EntryNamesInput(), entry))
+		}
+	}
+	return out
+}
+
 // The module inputs that place a RoleCreator's IAM roles. The spine fills them
 // from the naming policy's answers: no kind builds a path.
 const (

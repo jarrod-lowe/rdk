@@ -1,0 +1,5 @@
+kind: queue
+name: import
+description: Old emails that wait to be read in
+function: enrich
+message: { type: ImportJob }

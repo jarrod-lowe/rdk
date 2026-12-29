@@ -175,7 +175,7 @@ func TestVariablesThatAreWrong(t *testing.T) {
 }
 
 // The module of a kind with variables by type must take them, as text, in an input with the
-// field's name, and those of a list's objects as a map by their place. One with lists by type in
+// field's name, and those of a list's objects as a map by their place. One with values by type in
 // the objects of a map must take those as they are, in the same place. Nothing else may be by
 // type, as nothing else is looked at here.
 func TestKindsWithItemsByType(t *testing.T) {
@@ -184,7 +184,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 	}
 	const reference = "${a reference}"
 	// By the kind, the empty name that a map's item has, and the field.
-	listsInAMap := map[string]bool{}
+	inAMap := map[string]bool{}
 	for _, k := range kind.All() {
 		for _, f := range k.Schema().Fields {
 			if f.Type != schema.MapType || f.Item.Type != schema.ObjectType {
@@ -192,9 +192,9 @@ func TestKindsWithItemsByType(t *testing.T) {
 			}
 			entry := map[string]any{}
 			for _, i := range f.Item.Fields {
-				if i.ByType && i.Type == schema.ListType {
+				if i.ByType {
 					entry[i.Name] = reference
-					listsInAMap[k.Name()+" "+f.Item.Name+" "+i.Name] = true
+					inAMap[k.Name()+" "+f.Item.Name+" "+i.Name] = true
 					if !strings.Contains(i.Description, "type of environment") {
 						t.Errorf("%s: the description of %s does not say that it can be by type", k.Name(), i.Name)
 					}
@@ -215,8 +215,8 @@ func TestKindsWithItemsByType(t *testing.T) {
 			}
 		}
 	}
-	if len(listsInAMap) == 0 {
-		t.Error("no kind has lists by type, so this tested nothing of them")
+	if len(inAMap) == 0 {
+		t.Error("no kind has values by type in a map, so this tested nothing of them")
 	}
 	var nested func(k string, f schema.Field)
 	nested = func(k string, f schema.Field) {
@@ -225,7 +225,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			inner = append(inner, *f.Item)
 		}
 		for _, i := range inner {
-			if i.ByType && !listsInAMap[k+" "+f.Name+" "+i.Name] {
+			if i.ByType && !inAMap[k+" "+f.Name+" "+i.Name] {
 				t.Errorf("%s: %s has a field %s inside it that is by type", k, f.Name, i.Name)
 			}
 			nested(k, i)

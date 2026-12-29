@@ -16,9 +16,9 @@ import (
 
 // Variable is one value that a definition may give by type of environment
 // (schema.Field.ByType): one of a function's variables (DD-38), a list of addresses of a
-// pool's client (DD-42), or a name in one item of a list, such as a sender of a queue
-// (DD-44). No policy has a say in it. All but a list are text, as that is how they reach the
-// module: 50 and "50" are the same. A list is a []string.
+// pool's client (DD-42), a name in one item of a list, such as a sender of a queue
+// (DD-44), or the limit of an alarm (DD-47). No policy has a say in it. All but a list are
+// text, as that is how they reach the module: 50 and "50" are the same. A list is a []string.
 type Variable struct {
 	Setting // its Path is such as variables, PAGE_SIZE, or clients, web, return_to, or senders, 0, rule
 	file    string
@@ -95,7 +95,7 @@ type given struct {
 }
 
 // givenByType is each of them that a definition has: the items of a map, the lists in the
-// objects of a map, or the texts in the objects of a list. A test over the registry checks
+// objects of a map, or the texts and plain values in the objects of a list or a map. A test over the registry checks
 // that there are no others.
 func givenByType(fields []schema.Field, attrs map[string]any) []given {
 	var out []given

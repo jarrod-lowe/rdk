@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
@@ -989,4 +990,99 @@ var queueModuleTests = map[string]string{
 func TestQueueModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, queue.New().ModuleFS(), queueModuleTests)
+}
+
+// alarmsTest is a test of the module of the kind alarms, likewise.
+func alarmsTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {}
+
+run "alarms" {
+  variables {
+    project     = "demo"
+    environment = "dev"
+    alarm_topic = "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"
+    alarm_names = { month = "demo-dev-spending-month", tokens = "demo-dev-spending-tokens", refused = "demo-dev-spending-refused" }
+    logs = {
+      month   = { description = "AI spending so far this month, in US$", function = "enrich", log_group_name = "/demo/dev/enrich", message = "monthly AI spending", field = "cost_usd", highest_over = "2.5", within = "day" }
+      tokens  = { description = "Many tokens.", function = "enrich", log_group_name = "/demo/dev/enrich", message = "used", field = "use.tokens", total_over = 9, within = "hour" }
+      refused = { description = "Many refused sign-ins", function = "api", log_group_name = "/demo/dev/api", message = "sign-in refused", count_over = 0, within = "hour" }
+    }
+` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+var alarmsModuleTests = map[string]string{
+	"alarms.tftest.hcl": alarmsTest("", `
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ $.msg = \"monthly AI spending\" }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month"
+    error_message = "the filter month finds other lines, or gives another number"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["tokens"].pattern == "{ $.msg = \"used\" }" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].value == "$.use.tokens" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["tokens"].metric_transformation[0].name == "demo-dev-spending-tokens"
+    error_message = "the filter tokens finds other lines, or gives another number"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["refused"].pattern == "{ $.msg = \"sign-in refused\" }" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].value == "1" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["refused"].metric_transformation[0].name == "demo-dev-spending-refused"
+    error_message = "the filter refused finds other lines, or gives another number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["month"].alarm_name == "demo-dev-spending-month" && aws_cloudwatch_metric_alarm.this["month"].statistic == "Maximum" && aws_cloudwatch_metric_alarm.this["month"].period == 86400 && aws_cloudwatch_metric_alarm.this["month"].evaluation_periods == 1 && aws_cloudwatch_metric_alarm.this["month"].comparison_operator == "GreaterThanThreshold" && aws_cloudwatch_metric_alarm.this["month"].threshold == 2.5 && aws_cloudwatch_metric_alarm.this["month"].treat_missing_data == "notBreaching"
+    error_message = "the alarm month has another limit"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["month"].namespace == "rdk/demo/dev" && aws_cloudwatch_metric_alarm.this["month"].metric_name == "demo-dev-spending-month"
+    error_message = "the alarm month is not about its own number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["month"].alarm_description == "AI spending so far this month, in US$. The highest cost_usd in \"monthly AI spending\", which the function enrich logs, was more than 2.5 in the last 24 hours. See the function's log."
+    error_message = "the description is: ${aws_cloudwatch_metric_alarm.this["month"].alarm_description}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["tokens"].alarm_name == "demo-dev-spending-tokens" && aws_cloudwatch_metric_alarm.this["tokens"].statistic == "Sum" && aws_cloudwatch_metric_alarm.this["tokens"].period == 3600 && aws_cloudwatch_metric_alarm.this["tokens"].evaluation_periods == 1 && aws_cloudwatch_metric_alarm.this["tokens"].comparison_operator == "GreaterThanThreshold" && aws_cloudwatch_metric_alarm.this["tokens"].threshold == 9 && aws_cloudwatch_metric_alarm.this["tokens"].treat_missing_data == "notBreaching"
+    error_message = "the alarm tokens has another limit"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["tokens"].namespace == "rdk/demo/dev" && aws_cloudwatch_metric_alarm.this["tokens"].metric_name == "demo-dev-spending-tokens"
+    error_message = "the alarm tokens is not about its own number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["tokens"].alarm_description == "Many tokens. The total of use.tokens in \"used\", which the function enrich logs, was more than 9 in the last 60 minutes. See the function's log."
+    error_message = "the description is: ${aws_cloudwatch_metric_alarm.this["tokens"].alarm_description}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["refused"].alarm_name == "demo-dev-spending-refused" && aws_cloudwatch_metric_alarm.this["refused"].statistic == "Sum" && aws_cloudwatch_metric_alarm.this["refused"].period == 3600 && aws_cloudwatch_metric_alarm.this["refused"].evaluation_periods == 1 && aws_cloudwatch_metric_alarm.this["refused"].comparison_operator == "GreaterThanThreshold" && aws_cloudwatch_metric_alarm.this["refused"].threshold == 0 && aws_cloudwatch_metric_alarm.this["refused"].treat_missing_data == "notBreaching"
+    error_message = "the alarm refused has another limit"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["refused"].namespace == "rdk/demo/dev" && aws_cloudwatch_metric_alarm.this["refused"].metric_name == "demo-dev-spending-refused"
+    error_message = "the alarm refused is not about its own number"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["refused"].alarm_description == "Many refused sign-ins. The function api logged \"sign-in refused\" more than 0 times in the last 60 minutes. See the function's log."
+    error_message = "the description is: ${aws_cloudwatch_metric_alarm.this["refused"].alarm_description}"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["month"].log_group_name == "/demo/dev/enrich" && aws_cloudwatch_log_metric_filter.this["refused"].log_group_name == "/demo/dev/api"
+    error_message = "a filter is on the log of another function"
+  }
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.this : a.actions_enabled && a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic])])
+    error_message = "an alarm does not send when it goes off and when it is over"
+  }
+`),
+	"quiet.tftest.hcl": alarmsTest(`    alarm = { send = false }`, `
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.this : !a.actions_enabled])
+    error_message = "an alarm sends, and should not"
+  }
+`),
+}
+
+func TestAlarmsModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, alarms.New().ModuleFS(), alarmsModuleTests)
 }

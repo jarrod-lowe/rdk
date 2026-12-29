@@ -1,0 +1,18 @@
+kind: alarms
+name: spending
+description: Says when the AI costs more than planned
+logs:
+  ai-month:
+    description: AI spending so far this month, in US$
+    function: enrich
+    message: monthly AI spending
+    field: cost_usd
+    highest_over: { default: "2.5", prod: 20 }
+    within: day
+  tokens:
+    description: Many tokens in one hour
+    function: enrich
+    message: asked the model
+    field: usage.total_tokens
+    total_over: 1000000
+    within: hour

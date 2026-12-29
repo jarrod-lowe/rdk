@@ -36,6 +36,9 @@ var mapFields = []schema.Field{
 		Item: &schema.Field{Type: schema.ObjectType, Description: "a", Example: "{ back: [a] }", Fields: []schema.Field{
 			{Name: "back", Type: schema.ListType, Required: true, ByType: true, Unique: true, NotEmpty: true, MaxItems: 2, Description: "b", Example: "[a]",
 				Item: &schema.Field{Type: schema.StringType, MaxLen: 3, Description: "i", Example: "a"}}}}},
+	{Name: "limits", Type: schema.MapType, Description: "a plain value, or by type", Example: "{ web: { over: 5 } }",
+		Item: &schema.Field{Type: schema.ObjectType, Description: "l", Example: "{ over: 5 }", Fields: []schema.Field{
+			{Name: "over", Type: schema.ScalarType, ByType: true, Description: "o", Example: "5"}}}},
 }
 
 func TestMapFieldParsesLists(t *testing.T) {
@@ -184,6 +187,18 @@ func TestListsByType(t *testing.T) {
 	}
 }
 
+// So is a plain value of an object in a map.
+func TestPlainValuesByTypeInObjects(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "limits: { a: { over: 5 }, b: { over: { default: 5, prod: \"2.5\" } }, c: { over: {} } }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"a": map[string]any{"over": 5}, "b": map[string]any{"over": schema.ByType{"default": 5, "prod": "2.5"}}, "c": map[string]any{"over": schema.ByType{}}}
+	if !reflect.DeepEqual(attrs["limits"], want) {
+		t.Errorf("limits = %#v, want %#v", attrs["limits"], want)
+	}
+}
+
 func TestMapFieldAbsentStaysAbsent(t *testing.T) {
 	attrs, err := validateFake(t, mapFields, "")
 	if err != nil {
@@ -212,6 +227,9 @@ func TestMapFieldDiagnosticsUseDottedPaths(t *testing.T) {
 		{"plain: { dev: \"${x}\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
 		{"plain: { dev: \"%{ if x }\" }\n", diag.CodeTemplateSyntax, "plain.dev"},
 		{"plain: { dev: { default: 5 } }\n", diag.CodeFieldNotScalar, "plain.dev"},
+		{"limits: { a: { over: 2.5 } }\n", diag.CodeFieldNotScalar, "limits.a.over"},
+		{"limits: { a: { over: { prod: 2.5 } } }\n", diag.CodeFieldNotScalar, "limits.a.over.prod"},
+		{"limits: { a: { over: { prod: { dev: 5 } } } }\n", diag.CodeFieldNotScalar, "limits.a.over.prod"},
 		{"typed: { a: [5] }\n", diag.CodeFieldNotScalar, "typed.a"},
 		{"typed: { a: { prod: 1.5 } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
 		{"typed: { a: { prod: null } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},

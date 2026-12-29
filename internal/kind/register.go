@@ -2,6 +2,7 @@ package kind
 
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
@@ -22,6 +23,7 @@ import (
 // plus its package.
 var registry, regErr = buildRegistry(withPolicies(
 	aimodel.New(),
+	alarms.New(),
 	config.New(),
 	environment.New(),
 	httpapi.New(),
