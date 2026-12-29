@@ -63,6 +63,7 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 			{"module.news.aws_vpc_security_group_ingress_rule.a", "aws_vpc_security_group_ingress_rule", replace}, {"module.news.aws_lambda_function.a", "aws_lambda_function", replace},
 			{"module.news.aws_cloudwatch_metric_alarm.a", "aws_cloudwatch_metric_alarm", replace}, {"module.news.aws_route_table.a", "aws_route_table", destroy},
 			{"module.news.aws_apigatewayv2_integration.a", "aws_apigatewayv2_integration", replace},
+			{"module.news.aws_apigatewayv2_authorizer.a", "aws_apigatewayv2_authorizer", destroy},
 		}, nil, false},
 		"in doubt it is named": {[]change{{"module.news.aws_sns_topic.a", "aws_sns_topic", replace}, {"module.news.aws_instance.a", "aws_instance", replace}, {"module.news.aws_iam_role.a", "aws_iam_role", replace},
 			{"module.news.aws_iam_role_x.a", "aws_iam_role_x", replace}}, []string{"aws_iam_role_x", "aws_instance", "aws_sns_topic"}, false},

@@ -24,7 +24,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		// A function's modules, in versions that were tried: the README's go get takes the newest.
 		"go.mod": "module github.com/acme/notes\n\ngo 1.24\n\nrequire (\n\tgithub.com/aws/aws-sdk-go-v2 v1.51.2\n\tgithub.com/aws/aws-sdk-go-v2/config v1.34.3\n\tgithub.com/aws/aws-sdk-go-v2/service/s3 v1.119.3\n)\n",
 	}
-	for _, f := range []string{"mail", "old", "indexer"} { // the functions of the README's API and queue, which it only describes
+	for _, f := range []string{"mail", "old", "my-mail", "indexer"} { // the functions of the README's API and queue, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
@@ -32,6 +32,15 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?ms)^( *)```(yaml|go)\n(.*?)^ *```$").FindAllStringSubmatch(string(b), -1) {
 		text := regexp.MustCompile(`(?m)^`+m[1]).ReplaceAllString(m[3], "")
 		var file string
+		if more, ok := strings.CutPrefix(text, "paths:\n"); ok { // what the API's document has as well
+			paths, schemes, found := strings.Cut(more, "components:\n  securitySchemes:\n")
+			document := files["api/openapi.yaml"]
+			if !found || !strings.Contains(document, "\npaths:\n") || !strings.Contains(document, "\n  securitySchemes:\n    aws:") {
+				t.Fatal("an example of a part does not fit the document")
+			}
+			files["api/openapi.yaml"] = strings.Replace(document, "\npaths:\n", "\npaths:\n"+paths, 1) + schemes
+			continue
+		}
 		if strings.HasPrefix(text, "openapi:") {
 			file = "api/openapi.yaml"
 		} else if m[2] == "yaml" {
@@ -56,8 +65,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 46 {
-		t.Fatalf("found %d files, want 46: the README's examples are not where this test looks", len(files))
+	if len(files) != 47 {
+		t.Fatalf("found %d files, want 47: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)

@@ -311,6 +311,23 @@ type FunctionCaller interface {
 	CallGoRequires() []emit.GoRequire
 }
 
+// TokenIssuer is an optional capability of a Module: people get login tokens from what its
+// definitions create, which a TokenChecker can ask for.
+type TokenIssuer interface {
+	Module
+	// TokenScopes is what a token can be for, sorted by name. The project's name can be in it.
+	TokenScopes(attrs map[string]any, project string) []schema.TokenScope
+}
+
+// TokenChecker is an optional capability of a Module: what its definitions create lets in
+// callers with a login token of the project's. rdk apply checks that each token can exist.
+type TokenChecker interface {
+	Module
+	// TokensOf lists the tokens, each once. attrs have been through WithDocument, if the kind
+	// has that.
+	TokensOf(attrs map[string]any) []schema.TokenUse
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that

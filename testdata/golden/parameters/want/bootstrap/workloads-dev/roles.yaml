@@ -550,7 +550,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
                 Condition:
                   ForAllValues:StringEquals:
-                    apigateway:Request/RouteAuthorizationType: AWS_IAM
+                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT]
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -863,13 +863,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "8983726f0fccf6475bb69d2c0881c0fcb129234ee6957811af8e206d43a75d11"
+    Value: "1712306a679973758c6020994577eaf76b426d0fc6c760c161770def880c8d66"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "71ca5beaaf137da6e54a0478966438cdce395a18057516c7580e26426bba1426"
+    Value: "ea89ed901f1ca14f3570aa277a3c6d91b6dc7336315a0e1ce0820476964718df"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

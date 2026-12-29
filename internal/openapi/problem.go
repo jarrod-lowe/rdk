@@ -25,6 +25,10 @@ const (
 	// RuleSecurity is for a call that could be open to anyone, or has a check that rdk
 	// does not know.
 	RuleSecurity Rule = "security"
+	// RuleToken is for a call with a login token that does not say exactly which token.
+	RuleToken Rule = "token"
+	// RuleCallers is for a function whose calls have several kinds of caller.
+	RuleCallers Rule = "callers"
 	// RulePath is for a path that an AWS HTTP API cannot have.
 	RulePath Rule = "path"
 	// RuleOperation is for the calls themselves: their methods, ids and number.

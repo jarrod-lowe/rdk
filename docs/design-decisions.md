@@ -1507,7 +1507,7 @@ characters of its own: those of buckets, models, user pools and the deletion of 
 - **The naming policy names it** (`<project>-<environment>-rdk-deploy` by the default), as it names the boundary. The
   plan role does not have it.
 - **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer. (Since DD-47 they are
-  at 7,391 and 3,431.)
+  at 7,399 and 3,431, with the 8 of DD-46.)
 - **`RolesVersion` stays at 11.** Roles from the older template can deploy the same Terraform, so an apply goes on. The pipeline warns
   until an administrator bootstraps again.
 - **Measured in AWS (2026-12-30):** a stack that was already deployed was updated while the apply role was asked every few
@@ -2042,7 +2042,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, and 13 since DD-47). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, and 13 since DD-47). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2224,7 +2224,8 @@ call goes to the function that the document names, and none can be open to every
 - **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
   needs the document anyway, so each call is written once. rdk reads it itself (`internal/openapi`), as each mistake needs a line.
 - **No call is open by accident.** `rdk apply` refuses one with no `security`, with `[]` or `{}`, or with a check that it does not
-  know. The Go code that makes the Terraform refuses a call whose check it cannot name, and the module any route without `AWS_IAM`. So
+  know. The Go code that makes the Terraform refuses a call whose check it cannot name, and the module any route without `AWS_IAM`, or since
+  DD-46 without a login token's check and its scope. So
   a fault in one of them does not open a call.
 - **There is always a throttle and a log.** `policy/http-api` changes the numbers, by type of environment. The least is 1, and
   nothing says "no limit".
@@ -2248,7 +2249,7 @@ call goes to the function that the document names, and none can be open to every
   over a limit: as a `float32`, `1e-100` became 0, which `exclusiveMinimum: 0` refuses.
 - **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
   `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
-- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value, as no token is checked. A caller whom they
+- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value where roles call, and the token's claims where logins do (DD-46). A caller whom they
   refuse gets a 403 before the request is read.
 - **A kind that calls functions says so in one place**, `kind.FunctionCaller`. The function's types, its main, its timeout and its limits
   follow from that, for the kinds that come later.
@@ -2257,7 +2258,7 @@ call goes to the function that the document names, and none can be open to every
   condition and not a denial, so that a definition can still ask to open stages.
 - **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
   their settings. `RolesVersion` is 8.
-- **The deploy role can make or change a route only with `AWS_IAM`.** The user's rule is that nobody is insecure by mistake through rdk's
+- **The deploy role can make or change a route only with `AWS_IAM`** (and with `JWT` since DD-46). The user's rule is that nobody is insecure by mistake through rdk's
   own kinds, and that Terraform of a project's own is its author's to get right. So this is more than the rule asks for. It is a
   condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
   of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
@@ -2287,7 +2288,7 @@ among them. One permission for each route on a function, which would reach Lambd
 - **The throttle counts the whole API** (measured), so one busy caller can use it up for all.
 - **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
   address.
-- Login tokens, domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
+- Login tokens came with DD-46. Domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
   in `limits` are left for later.
 
 ---
@@ -2618,6 +2619,46 @@ thing to deploy and shows less. A rollback when tests fail: Terraform has none, 
 
 ---
 
+## DD-46 — Login tokens on the HTTP API
+
+**Decision (the user's, 2026-12-30).** A call of an `http-api` can ask for a login token of the project's own user pool, with one named
+scope. The design is `docs/superpowers/specs/2026-12-30-login-tokens-design.md`.
+
+- **The document says it**, as it does for roles: a security scheme with `x-rdk-auth: token` and `x-rdk-user-pool`, and the scope in
+  OpenAPI's own `security`. The issuer, the apps' IDs and the full name of the scope come from the pool's module.
+- **Always one scope.** Without one, AWS lets in an ID token, which is for the app and not for an API. With two, AWS lets in a token that
+  has either, where OpenAPI means both.
+- **What could never work is refused** by `rdk apply`: a pool or a scope that is not there, and a scope that no app may ask for.
+- **A function has one kind of caller**, a role or a login. So what says who called has one type in each function, and a mistake between the
+  two does not compile. One API can have both kinds of call.
+- **The function checks the token's claims again**: an access token, with the call's scope, an issuer and a `sub`. A route that lost its
+  check then answers 403. The Go code that makes the Terraform and the module each refuse half a check, too.
+- **The identity is `iss` and `sub` together.** The method gets no user name and no email address. `LoggedInAt` comes from `auth_time`, and is
+  empty if the token has none that can be read, so that code which asks for a recent login fails closed.
+- **A connection cannot name such a call**, and denies nothing about it: no role gets in there, whatever its policy says. That goes for
+  `deploy-tests` (DD-45) too, so the pipeline cannot test these calls until there is a login for tests.
+- **The log gains `sub` and `client`.** Both are IDs that mean nothing outside the pool. It never has a token or the reason for a refusal.
+- **Routes change before the authorizer goes** (`create_before_destroy`), as AWS refuses to delete one in use.
+- **The deploy role may make routes with `JWT`** without anyone's approval. AWS shows IAM neither the scope nor the issuer of a route, so
+  this holds rdk's own APIs by their module, and leaves a project's own Terraform to its author, as DD-39 decided. `RolesVersion` is 12. The apply
+  role's inline policies are at 7,232 of 10,240 characters.
+
+**Not chosen.** More than one pool for an API, or more than one scope for a call: nobody needs them yet. Tokens and roles for one function, which would
+make every method ask which it has. A Lambda authorizer of rdk's own, which would be one more thing to pay for and to get wrong. A check only in the
+function, as anyone could then make it run.
+
+**Residual risk / still open.**
+
+- **The live test in AWS passed** on 2026-12-30, and the design lists what it showed. For about 15 seconds after a call changes between roles and
+  logins, AWS answers some requests by the old check and some by the new.
+- **A token works until it expires**, up to 15 minutes after a logout or after an administrator takes the person out.
+- **Terraform of a project's own can make a route for tokens without a scope**, or for an issuer of its choosing, and no administrator is asked.
+- **A new name for a scope locks people out** until the apps ask for the new one.
+- **The log says which person made which call.** Whoever may read the log can follow one person by ID.
+- Tokens of another repository's pool or of another provider, tokens for scripts and assistants, and a test login are left for later.
+
+---
+
 ## DD-47 — Alarms, and where they go
 
 **Decision (the user's, 2026-12-30).** rdk makes alarms for every queue with a function, function and API by itself, and `kind: alarms` adds others. All go
@@ -2659,9 +2700,9 @@ The deploy roles:
   it also needs both tags, but see below. An alarm's actions may only be SNS topics, so no alarm can stop a server or run a function.
 - **Both roles may read** those alarms, their tags, and the attributes of `rdk-alarms`. This is not in the shared policy for reading:
   that is measured with the longest names, and a repository that is near the limit today would have been refused.
-- **`RolesVersion` is 13.** (12 was kept for a change that was made at the same time.) At the longest names the inline policies are at 7,391 of
+- **`RolesVersion` is 13.** (12 is DD-46.) At the longest names the inline policies are at 7,399 of
   10,240 characters, `DeployPolicy` at 3,431 of 6,144, and the plan role's at 1,572. The policy for reading and the boundary are as
-  they were. `roles.yaml` is at 34,340 of 51,200 bytes, without a repository's own statements.
+  they were. `roles.yaml` is at 34,347 of 51,200 bytes, without a repository's own statements.
 
 **Not chosen.**
 
@@ -2725,7 +2766,7 @@ The deploy roles:
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
-| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
+| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |

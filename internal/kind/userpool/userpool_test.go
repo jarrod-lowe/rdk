@@ -208,3 +208,19 @@ func TestCatalogueItem(t *testing.T) {
 		t.Errorf("%s", strings.Join(lines, "\n"))
 	}
 }
+
+// What an API asks for has to be what a token has. So the full name of a scope, which the
+// function's own check compares, is the one that the module's output gives the API.
+func TestTheScopesOfATokenAreTheModules(t *testing.T) {
+	scopes := map[string]any{"api": "a", "admin": "b", "spare": "c"}
+	limited := client(good, good)
+	limited[scopesField] = []string{"api"}
+	got := New().TokenScopes(pool(scopes, map[string]any{"web": limited, "cli": client(good, good)}), "demo")
+	want := []schema.TokenScope{{Name: "admin", InToken: "demo/admin", Clients: []string{"cli"}}, {Name: "api", InToken: "demo/api", Clients: []string{"cli", "web"}}, {Name: "spare", InToken: "demo/spare", Clients: []string{"cli"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	if got := New().TokenScopes(pool(scopes, map[string]any{"web": limited}), "demo"); got[0].Clients != nil || got[2].Clients != nil {
+		t.Errorf("a scope that no client may ask for has %+v", got)
+	}
+}

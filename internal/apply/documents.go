@@ -167,13 +167,88 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 	return ds
 }
 
+// checkTokens checks each login token that a definition asks for: that its user pool and its
+// scope are there, and that someone can get such a token.
+func checkTokens(defs []parse.Definition) []diag.Diagnostic {
+	byName := map[string]parse.Definition{}
+	var pools []string
+	for _, d := range defs {
+		if d.Kind == "config" {
+			continue // its name is the project's, and not a resource's
+		}
+		byName[d.Name] = d
+		if k, _ := kind.Lookup(d.Kind); isIssuer(k) {
+			pools = append(pools, d.Name)
+		}
+	}
+	slices.Sort(pools)
+	var ds []diag.Diagnostic
+	add := func(d diag.Diagnostic) {
+		if !slices.ContainsFunc(ds, func(o diag.Diagnostic) bool { return o.Code == d.Code && o.File == d.File && o.Field == d.Field }) {
+			ds = append(ds, d) // several calls can share a pool or a scope
+		}
+	}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		checker, ok := k.(kind.TokenChecker)
+		if !ok {
+			continue
+		}
+		for _, use := range checker.TokensOf(d.Attrs) {
+			pool, there := byName[use.Pool]
+			k, _ := kind.Lookup(pool.Kind)
+			issuer, ok := k.(kind.TokenIssuer)
+			if !ok {
+				summary := fmt.Sprintf("there is no user pool called %q", use.Pool)
+				if there {
+					summary = fmt.Sprintf("%q is not a user pool: its kind is %s", use.Pool, pool.Kind)
+				}
+				hint := "add rdk/" + use.Pool + ".yaml, with kind: user-pool"
+				if near, ok := parse.Nearest(use.Pool, pools); ok {
+					hint = fmt.Sprintf("did you mean %q?", near)
+				} else if len(pools) > 0 {
+					hint += ", or name one of the user pools there are: " + strings.Join(pools, ", ")
+				}
+				add(diag.Diagnostic{Code: diag.CodeAPIUserPoolUnknown, File: use.File, At: use.PoolLine, Field: use.PoolField, Summary: summary, Hint: hint})
+				continue
+			}
+			scopes := issuer.TokenScopes(pool.Attrs, "")
+			i := slices.IndexFunc(scopes, func(s schema.TokenScope) bool { return s.Name == use.Scope })
+			if i < 0 {
+				var names []string
+				for _, s := range scopes {
+					names = append(names, s.Name)
+				}
+				add(diag.Diagnostic{Code: diag.CodePoolScopeUnknown, File: use.File, At: use.ScopeLine, Field: use.ScopeField,
+					Summary: fmt.Sprintf("the user pool %q has no scope %q", use.Pool, use.Scope),
+					Hint:    "write one by its name in the pool, without the project's: " + strings.Join(names, ", ") + ". Or add it to the pool's scopes"})
+				continue
+			}
+			if len(scopes[i].Clients) == 0 {
+				add(diag.Diagnostic{Code: diag.CodeAPIScopeNoClient, File: use.File, At: use.ScopeLine, Field: use.ScopeField,
+					Summary: fmt.Sprintf("no client of the user pool %q may ask for the scope %q, so nobody could make the call", use.Pool, use.Scope),
+					Hint:    fmt.Sprintf("add %s to the scopes of a client in %s, or name a scope that a client has", use.Scope, "rdk/"+pool.File)})
+			}
+		}
+	}
+	return ds
+}
+
+func isIssuer(k kind.Kind) bool {
+	_, ok := k.(kind.TokenIssuer)
+	return ok
+}
+
 // checkLimitsFrom reports a limit whose value the function's caller never has: it would
 // refuse everyone. The lambda kind reports one from the input.
 func checkLimitsFrom(f parse.Definition, c generate.Caller) []diag.Diagnostic {
 	var ds []diag.Diagnostic
-	hint := "take the value from " + strings.Join(c.LimitsFrom, " or ") + ", as in caller.role"
-	if len(c.LimitsFrom) == 0 {
-		hint = "take the value from a field of the message, as in input.account"
+	hint := "take the value from a field of the message, as in input.account"
+	for _, from := range c.LimitsFrom {
+		hint = map[string]string{
+			string(offer.FromCaller): "a role signs its calls: take the value from caller, as in caller.role",
+			string(offer.FromToken):  "its calls take a login token: take the value from token, as in token.sub",
+		}[from]
 	}
 	check := func(field string, v offer.LimitValue) {
 		if v.Source == offer.FromInput || slices.Contains(c.LimitsFrom, string(v.Source)) {

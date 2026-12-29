@@ -16,7 +16,8 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// apiProject has an API with two functions. The second has limits.
+// apiProject has an API with three functions. The second and the third have limits, and the
+// third takes login tokens.
 var apiProject = map[string]string{
 	"go.mod":           "module example.com/limited\n\ngo 1.26\n",
 	"rdk/config.yaml":  "kind: config\nname: demo\n",
@@ -37,6 +38,23 @@ limits:
     description: One of the caller's accounts
     values: { account: { from: rows, in: core, partition: "LOGIN#${caller.role}", sort: "ACCT#${account}" } }
     allow: { core: [{ rows: ["A#${account}#*"] }] }
+`,
+	"rdk/people.yaml": `kind: user-pool
+name: people
+description: d
+scopes: { api: Use the files }
+clients:
+  web: { description: d, return_to: ["https://app.example.com/callback"], log_out_to: ["https://app.example.com/"] }
+`,
+	"rdk/me.yaml": `kind: lambda
+name: me
+description: d
+connections: { uploads: [{}] }
+limits:
+  own-files:
+    description: The folder of the person who is logged in
+    values: { who: { from: token.sub } }
+    allow: { uploads: [{ folder: "people/${who}" }] }
 `,
 	"api/openapi.yaml": `openapi: 3.1.0
 info: { title: t, version: "1" }
@@ -61,10 +79,20 @@ paths:
       responses: { "200": { description: d, content: { text/plain: {} } } }
   /{rest+}:
     x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: my-files }
+  /me:
+    get:
+      operationId: getMe
+      x-rdk-function: me
+      security: [{ login: [api] }]
+      responses: { "200": { description: d, content: { text/plain: {} } } }
+  /me/{path+}:
+    x-amazon-apigateway-any-method: { operationId: myRest, x-rdk-function: me, security: [{ login: [api] }] }
 components:
   schemas:
     Threads: { type: object, required: [names], properties: { names: { type: array, items: { type: string } } } }
-  securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
 `,
 }
 
@@ -140,6 +168,29 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 	return api.GetFile200{Body: []byte(c.AccessKeyID + " " + request.Name)}, nil
 }
 `,
+		"handlers/me/get_me_call.go": `package me
+
+import (
+	"context"
+	"time"
+
+	api "example.com/limited/rdk-managed/api/me"
+	"example.com/limited/rdk-managed/lambda/me/limits"
+)
+
+func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller limits.Limits) (api.GetMeReply, error) {
+	cfg, err := caller.OwnFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	who := request.Caller
+	return api.GetMe200{Body: []byte(c.AccessKeyID + " " + who.Issuer + " " + who.Subject + " " + who.Client + " " + who.LoggedInAt.UTC().Format(time.RFC3339))}, nil
+}
+`,
 	})
 	for _, w := range run().Warnings {
 		if w.Code != diag.CodeNoEnvironments {
@@ -158,7 +209,9 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 			method = "PUT"
 		}
 		who := ""
-		if role != "" {
+		if strings.HasPrefix(role, "{") { // what is in a token
+			who = `, "authorizer": {"jwt": {"claims": ` + role + `, "scopes": null}}`
+		} else if role != "" {
 			who = `, "authorizer": {"iam": {"userArn": "arn:aws:sts::111122223333:assumed-role/` + role + `/alice@example.com"}}`
 		}
 		return fmt.Sprintf(`{"version": "2.0", "routeKey": %q, "rawPath": "/x", "rawQueryString": %q, "headers": {"host": "h"}, "pathParameters": %s,
@@ -212,6 +265,28 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 		if len(asked) != 6 || !strings.Contains(asked[i], want) {
 			t.Fatalf("AWS was asked %q", asked)
 		}
+	}
+
+	bin = t.TempDir()
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/launcher")
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "function"), "./rdk-managed/lambda/me")
+	token := func(use, scope string) string {
+		return `{"iss": "https://issuer.example.com/pool", "sub": "person-1", "client_id": "app-1", "token_use": "` + use + `", "scope": "` + scope + `", "auth_time": "1790000000", "username": "secret"}`
+	}
+	answers, asked = runFunction(t, bin, nil,
+		event("GET /me", "null", "", token("access", "openid demo/api")),
+		event("GET /me", "null", "", token("access", "openid demo/apis")),
+		event("GET /me", "null", "", token("id", "openid demo/api")),
+		event("GET /me", "null", "", "reader"),
+		event("GET /me", "null", "", ""),
+		event("ANY /me/{path+}", `{"path": "a/b"}`, "", token("access", "demo/api")),
+		event("ANY /me/{path+}", `{"path": "a/b"}`, "", token("access", "openid")))
+	check(answers, []want{
+		{200, base64.StdEncoding.EncodeToString([]byte("LIMITED-1 https://issuer.example.com/pool person-1 app-1 2026-09-21T14:13:20Z"))},
+		{403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {501, "not implemented"}, {403, "not allowed"},
+	})
+	if len(asked) != 1 || !strings.Contains(asked[0], "demo-dev-uploads/people/person-1/") {
+		t.Errorf("AWS was asked %q", asked)
 	}
 
 	// With a call taken away, the compiler refuses the method that is left, as rdk said.

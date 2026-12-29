@@ -61,7 +61,7 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first one is made (DD-22): `DeployPolicy` has some of what one service alone needs, and at the
-longest names 3,431 of IAM's 6,144 characters. The inline policies have 7,391 of 10,240. A test fails as
+longest names 3,431 of IAM's 6,144 characters. The inline policies have 7,399 of 10,240. A test fails as
 either grows.
 
 **What is left.** Nothing now. When one is full, first move the statements of APIs (`ChangeOwnApis`,
