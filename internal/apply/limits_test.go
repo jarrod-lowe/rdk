@@ -170,8 +170,8 @@ func TestLimitsThatAreNotResolvedStopTheApply(t *testing.T) {
 	}
 }
 
-// Nothing can narrow a table's rows for a caller yet (DD-40). Until something can, a limit
-// must not let any of them through, whatever else it lets through.
+// A limit that names no table must not let any of its rows through, whatever else it lets
+// through. One that does lets only the caller's through.
 func TestLimitsWithATable(t *testing.T) {
 	run := func(allow string) (*repofs.Mem, error) {
 		text := strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  haiku: [{}]\n  main: [{ rows: [\"A#*\"] }]\n", 1) + allow
@@ -200,12 +200,18 @@ func TestLimitsWithATable(t *testing.T) {
 		t.Error("the role itself has no access to the table, so this shows nothing")
 	}
 
-	for _, allow := range []string{"[{}]", "[{ rows: [\"A#1\"] }]", "[{ rows: [\"A#${user}\"] }]"} {
-		_, err := run("      main: " + allow + "\n")
-		wantCodes(t, err, diag.CodeLimitTargetCannotNarrow)
-		if !strings.Contains(err.Error(), `"main" cannot be in a limit`) {
-			t.Error(err)
-		}
+	if m, err = run("      main: [{ profile: read-only, rows: [\"A#${user}#*\"] }]\n"); err != nil {
+		t.Fatal(err)
+	}
+	if limits, err = m.ReadFile("rdk-managed/lambda/files/limits/limits.go"); err != nil {
+		t.Fatal(err)
+	}
+	if want := `"Resource":"${env:MAIN_TABLE_ARN}","Condition":{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":"A#${user}#*"},"Null":{"dynamodb:LeadingKeys":"false"}}}`; !strings.Contains(string(limits), want) {
+		t.Errorf("limits.go lacks %s:\n%s", want, limits)
+	}
+	readme, err := m.ReadFile("rdk-managed/README.md")
+	if want := "  - Allows, on main: `profile: read-only`, `rows: [\"A#${user}#*\"]`\n"; err != nil || !strings.Contains(string(readme), want) {
+		t.Errorf("the README lacks %s: %v\n%s", want, err, readme)
 	}
 }
 

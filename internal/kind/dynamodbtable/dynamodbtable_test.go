@@ -98,7 +98,7 @@ func rowsField(t *testing.T) schema.Field {
 
 func TestWhatARowCanBe(t *testing.T) {
 	f := rowsField(t)
-	if !f.Unique || !f.NotEmpty || f.InLimit || f.Default != nil || f.Item.MaxLen != 2048 {
+	if !f.Unique || !f.NotEmpty || !f.InLimit || f.Default != nil || f.Item.MaxLen != 2048 {
 		t.Errorf("%+v", f)
 	}
 	pattern := regexp.MustCompile(f.Item.Pattern)

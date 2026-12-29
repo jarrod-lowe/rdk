@@ -182,6 +182,32 @@ func TestThePlaceholdersOfALimitsSettings(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	fields[0] = schema.Field{Name: "rows", Type: schema.ListType, Unique: true, NotEmpty: true, InLimit: true, Description: "d", Example: "[A]",
+		Item: &schema.Field{Type: schema.StringType, Pattern: `^[A-Zx#]+\*?$`, PatternHint: "a key"}}
+	doc = map[string]any{"rows": []any{"A#${a}#*", "A#${b}#*", "A#x#*"}}
+	got, err = ValidateLimitSettings("f", "p", fields, doc)
+	if want := []string{"A#${a}#*", "A#${b}#*", "A#x#*"}; err != nil || !reflect.DeepEqual(got["rows"], want) || !fields[0].Unique {
+		t.Errorf("%v, %v", got, err)
+	}
+	if !reflect.DeepEqual(doc["rows"], []any{"A#${a}#*", "A#${b}#*", "A#x#*"}) {
+		t.Errorf("it changed the definition: %v", doc)
+	}
+	for name, c := range map[string]struct {
+		rows        any
+		code, field string
+	}{
+		"a repeat":                {[]any{"A#${a}", "B", "A#${a}"}, diag.CodeListDuplicate, "p.rows[2]"},
+		"half a placeholder":      {[]any{"B", "A#${a"}, diag.CodeTemplateSyntax, "p.rows[1]"},
+		"what the setting is not": {[]any{"${a}*#"}, diag.CodeFieldBadFormat, "p.rows[0]"},
+		"not a text":              {[]any{"A", 1}, diag.CodeFieldNotString, "p.rows[1]"},
+		"nothing":                 {[]any{}, diag.CodeEmptyField, "p.rows"},
+		"not a list":              {"${a}", diag.CodeFieldNotList, "p.rows"},
+	} {
+		_, err := ValidateLimitSettings("f", "p", fields, map[string]any{"rows": c.rows})
+		if err == nil || diagOf(t, err).Code != c.code || diagOf(t, err).Field != c.field {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	if _, err := ValidateSettings("f", "p", fields, doc); err == nil || diagOf(t, err).Code != diag.CodeTemplateSyntax {
 		t.Errorf("a connection may have a placeholder: %v", err)
 	}

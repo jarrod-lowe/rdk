@@ -188,9 +188,10 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	used := map[string]bool{}
 	for _, cn := range given.Allow {
 		for _, setting := range cn.Settings {
-			text, _ := setting.(string)
-			for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
-				used[m[1]] = true
+			for _, text := range parse.Texts(setting) {
+				for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
+					used[m[1]] = true
+				}
 			}
 		}
 	}
@@ -253,7 +254,7 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
-			"remove it: the credentials of a limit then reach nothing there; so far only a connection to an s3-bucket can be narrowed. For the rest, use a function without limits")
+			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket or a dynamodb-table can be narrowed. For the rest, use a function without limits")
 		return nil, nil, false
 	}
 	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)
@@ -302,20 +303,25 @@ func (r *limitResolver) placeholders(field string, fields []schema.Field, settin
 	}
 	ok := true
 	for _, f := range fields {
-		text, _ := settings[f.Name].(string)
 		if !f.InLimit {
 			continue // parse has refused any there
 		}
-		for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
-			if slices.Contains(names, m[1]) {
-				continue
+		for i, text := range parse.Texts(settings[f.Name]) {
+			at := field + "." + f.Name
+			if f.Type == schema.ListType {
+				at = fmt.Sprintf("%s[%d]", at, i)
 			}
-			ok = false
-			hint := "the values are " + strings.Join(names, ", ") + ": use one, or add it to values"
-			if best, near := parse.Nearest(m[1], names); near {
-				hint = fmt.Sprintf("did you mean %q?", best)
+			for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
+				if slices.Contains(names, m[1]) {
+					continue
+				}
+				ok = false
+				hint := "the values are " + strings.Join(names, ", ") + ": use one, or add it to values"
+				if best, near := parse.Nearest(m[1], names); near {
+					hint = fmt.Sprintf("did you mean %q?", best)
+				}
+				r.fail(diag.CodeLimitValueUndefined, at, fmt.Sprintf("%q uses ${%s}, which is not one of the limit's values", at, m[1]), hint)
 			}
-			r.fail(diag.CodeLimitValueUndefined, field+"."+f.Name, fmt.Sprintf("%q uses ${%s}, which is not one of the limit's values", field+"."+f.Name, m[1]), hint)
 		}
 	}
 	return ok

@@ -182,7 +182,7 @@ func (Kind) Offer() offer.Offer {
 				Description: "What the consumer may do: read-only (get and query rows), or read-write (also put, update and delete them), one at a time, in batches and in transactions. " +
 					"Neither can scan the table or use PartiQL. Default read-write.",
 				Example: "read-only"},
-			{Name: rowsSetting, Type: schema.ListType, Unique: true, NotEmpty: true,
+			{Name: rowsSetting, Type: schema.ListType, Unique: true, NotEmpty: true, InLimit: true,
 				Item: &schema.Field{Type: schema.StringType, RejectNumber: true, Pattern: rowsPattern, PatternHint: rowsHint, MaxLen: maxPartitionKey},
 				Description: "The partition keys that the profile is for: each a whole key, or the start of some with a * at the end. A#1#* is for A#1#x and not for A#12#x. " +
 					"Every row of one batch must be in the rows of one entry. Without it the profile is for the whole table.",
@@ -223,9 +223,9 @@ const leadingKeys = "dynamodb:LeadingKeys"
 
 // Statements is what a profile allows, for rows with some partition keys or, if there are
 // none, in the whole table. The resource refers to the table's output. A connection uses
-// it, and it is not tied to one: whoever makes a policy when a program runs can fill the
-// rows in then. They are used as they are, so the caller must have refused any with a
-// wildcard but at the end, or a variable of IAM's, as the schema does for a connection's.
+// it, and so does a limit (DD-37), whose rows can hold ${name}, for a value that is filled in
+// when the function runs. They are used as they are, so the caller must have refused any with
+// a wildcard but at the end, or a variable of IAM's, as the schema does.
 //
 // The statement has no index of the table, so it allows no query of one.
 func Statements(profile string, rows []string) ([]offer.IdentityPolicy, error) {

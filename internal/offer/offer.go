@@ -69,13 +69,15 @@ func (o Offer) Validate() error {
 			return fmt.Errorf("setting %q has no example", f.Name)
 		case f.Required && f.Default != nil:
 			return fmt.Errorf("setting %q is required and has a default, which can never apply", f.Name)
-		case f.InLimit && (f.Type != schema.StringType || len(f.Choices) > 0):
-			return fmt.Errorf("setting %q may hold a caller's value in a limit, so it has to be a free text", f.Name)
+		case f.InLimit && !freeText(f) && !(f.Type == schema.ListType && f.Item != nil && freeText(*f.Item)):
+			return fmt.Errorf("setting %q may hold a caller's value in a limit, so it has to be a free text, or a list of them", f.Name)
 		}
 		seen[f.Name] = true
 	}
 	return nil
 }
+
+func freeText(f schema.Field) bool { return f.Type == schema.StringType && len(f.Choices) == 0 }
 
 // Has reports whether caps includes c.
 func Has(caps []Capability, c Capability) bool {

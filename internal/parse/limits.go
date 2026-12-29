@@ -181,23 +181,76 @@ func limitSource(file, field, from string) (offer.LimitValue, error) {
 }
 
 // ValidateLimitSettings is ValidateSettings for an entry of a limit: a setting that the
-// target marks (schema.Field.InLimit) may hold placeholders. The other rules for the setting
-// apply to it with an x in place of each. Whether the values exist is not checked.
+// target marks (schema.Field.InLimit) may hold placeholders, in each item if it is a list. The
+// other rules for the setting apply to it with an x in place of each. Whether the values exist
+// is not checked.
 func ValidateLimitSettings(file, prefix string, fields []schema.Field, doc map[string]any) (map[string]any, error) {
+	return checkWithPlaceholders(file, prefix, "this entry", fields, doc)
+}
+
+func checkWithPlaceholders(file, prefix, subject string, fields []schema.Field, doc map[string]any) (map[string]any, error) {
+	fields = slices.Clone(fields)
 	filled := maps.Clone(doc)
-	for _, f := range fields {
-		if text, ok := doc[f.Name].(string); ok && f.InLimit {
-			filled[f.Name] = Placeholder.ReplaceAllString(text, "x")
+	repeats := map[string]schema.Field{}
+	for i, f := range fields {
+		if !f.InLimit {
+			continue
+		}
+		switch given := doc[f.Name].(type) {
+		case string:
+			filled[f.Name] = Placeholder.ReplaceAllString(given, "x")
+		case []any:
+			items := slices.Clone(given)
+			for j, item := range items {
+				if text, ok := item.(string); ok {
+					items[j] = Placeholder.ReplaceAllString(text, "x")
+				}
+			}
+			filled[f.Name] = items
+			// Two items can differ only in their placeholders.
+			repeats[f.Name] = f
+			fields[i].Unique = false
 		}
 	}
-	out, err := checkFields(file, prefix, "this entry", fields, filled)
+	out, err := checkFields(file, prefix, subject, fields, filled)
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range fields {
-		if text, ok := doc[f.Name].(string); ok && f.InLimit {
-			out[f.Name] = text
+		if _, given := doc[f.Name]; !given || !f.InLimit {
+			continue
 		}
+		asWritten := Texts(doc[f.Name])
+		list, isList := repeats[f.Name]
+		if !isList {
+			out[f.Name] = asWritten[0]
+			continue
+		}
+		list.Name = prefix + "." + f.Name
+		if err := checkRepeats(file, list, asWritten); err != nil {
+			return nil, err
+		}
+		out[f.Name] = asWritten
 	}
 	return out, nil
+}
+
+// Texts is what a setting says that can hold placeholders: its text, or those of a list, as
+// a file has them or as they are once checked. Any other setting has none.
+func Texts(setting any) []string {
+	switch s := setting.(type) {
+	case string:
+		return []string{s}
+	case []string:
+		return s
+	case []any:
+		var out []string
+		for _, item := range s {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
 }
