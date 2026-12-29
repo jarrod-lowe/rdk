@@ -132,6 +132,7 @@ const (
 	CodePolicyTypeUnknown           = "policy-type-unknown"
 	CodePolicyEntryUnknown          = "policy-entry-unknown"
 	CodePolicyEntryIncomplete       = "policy-entry-incomplete"
+	CodePolicyEntryUnused           = "policy-entry-unused"
 	CodePolicyEntryDuplicate        = "policy-entry-duplicate"
 	CodeFolderKeepsLonger           = "folder-keeps-longer"
 	CodeGlacierRemovedEarly         = "glacier-removed-early"
@@ -217,7 +218,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown,

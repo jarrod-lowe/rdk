@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,6 +283,10 @@ func TestFieldProblemsDetectsIncoherence(t *testing.T) {
 			Entry: []schema.Field{{Name: "b", Type: schema.IntType, RdkDefault: 1}}},
 		"entry without rdk's own value": {Name: "a", Type: schema.IdentifierType, Description: "d", Example: "e",
 			Entry: []schema.Field{{Name: "b", Type: schema.IntType}}},
+		"a setting that counts for nothing": {Name: "a", Type: schema.IdentifierType, Description: "d", Example: "e",
+			Entry: []schema.Field{{Name: "b", Type: schema.IntType, RdkDefault: 1, When: &schema.When{Setting: "c", Is: "d"}}}},
+		"a required setting in an entry": {Name: "a", Type: schema.IdentifierType, Description: "d", Example: "e",
+			Entry: []schema.Field{{Name: "b", Type: schema.IntType, Required: true}}},
 		"named connections": {Name: "connections", Type: schema.StringType, Description: "d", Example: "e"},
 	}
 	for name, f := range bad {
@@ -359,7 +364,15 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			bad("has an Entry, whose name is an identifier, and not of type %q", f.Type)
 		}
 		for _, e := range f.Entry {
-			if e.RdkDefault == nil {
+			if w := e.When; w != nil && !slices.ContainsFunc(f.Entry, func(o schema.Field) bool {
+				return o.Name == w.Setting && slices.Contains(o.Choices, w.Is) && o.RdkDefault != nil && o.When == nil
+			}) {
+				bad("its entry's %s counts only for a %s that cannot be %s", e.Name, w.Setting, w.Is)
+			}
+			if e.Required && (e.When == nil || e.RdkDefault != nil) {
+				bad("its entry's %s is Required, which is only for a setting with When and no RdkDefault", e.Name)
+			}
+			if e.RdkDefault == nil && !e.Required {
 				bad("its entry's %s has no RdkDefault, for where no entry says anything", e.Name)
 			}
 		}

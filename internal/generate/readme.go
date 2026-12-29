@@ -520,7 +520,8 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	b.WriteString("value in a definition comes before a default.\n\n")
 	for _, d := range defs {
 		for _, s := range given.All(d.Name) {
-			if listed[about{d.Kind, s.Name}] {
+			used := slices.ContainsFunc(envs, func(e naming.Environment) bool { return s.In[e.Name].Source.Unused == "" })
+			if used && listed[about{d.Kind, s.Name}] {
 				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs)))
 			}
 		}
@@ -566,6 +567,10 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 	var values, sources []string
 	for _, e := range envs {
 		v := s.In[e.Name]
+		if v.Source.Unused != "" {
+			values, sources = append(values, "not used in "+codeSpan(e.Name)), append(sources, v.Source.Unused)
+			continue
+		}
 		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
 		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
