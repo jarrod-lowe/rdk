@@ -46,12 +46,12 @@ func TestTable(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"every environment": {"", map[string]string{"api.yaml": function + "size: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
+		"every environment": {"", map[string]string{"api.yaml": function + "size_policy: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
                     dev   prod
 memory_mb           384   512   size "large" in rdk/sizes.yaml
 timeout_seconds     10    10    rdk's own default
 log_retention_days  7     365   a default in rdk/sizes.yaml`},
-		"one environment": {"prod", map[string]string{"api.yaml": function + "size: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
+		"one environment": {"prod", map[string]string{"api.yaml": function + "size_policy: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
 memory_mb           512   size "large" in rdk/sizes.yaml, under prod
 timeout_seconds     10    rdk's own default
 log_retention_days  365   a default in rdk/sizes.yaml, under prod`},
@@ -82,7 +82,7 @@ log_retention_days  7      7      365    a default in rdk/house.yaml
 
 there are no environments yet, so the columns are the types of environment`},
 		// rdk's own default never takes the place of a size (DD-29).
-		"no environments, and a size without some types": {"", map[string]string{"api.yaml": function + "size: large\n",
+		"no environments, and a size without some types": {"", map[string]string{"api.yaml": function + "size_policy: large\n",
 			"sizes.yaml": "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: { dev: 256 } }\ndefaults:\n  memory_mb: { default: 512 }\n"}, `
                     dev    stage  prod
 memory_mb           256    none   none   size "large" in rdk/sizes.yaml
@@ -147,7 +147,7 @@ versions                                  false                from rdk/api.yaml
 retention.remove_after_days               never                rdk's own default
 retention.remove_old_versions_after_days  30                   rdk's own default
 storage.class                             intelligent-tiering  rdk's own default`},
-		"its own, and a folder's": {"", map[string]string{"api.yaml": bucket + "retention: keep\nfolders:\n  purges: { retention: ninety-days }\n", "files.yaml": files, "dev.yaml": dev, "prod.yaml": prod}, `
+		"its own, and a folder's": {"", map[string]string{"api.yaml": bucket + "retention_policy: keep\nfolders:\n  purges: { retention_policy: ninety-days }\n", "files.yaml": files, "dev.yaml": dev, "prod.yaml": prod}, `
                                                dev                  prod-eu
 versions                                       true                 true                 rdk's own default
 retention.remove_after_days                    never                never                rdk's own default
@@ -177,7 +177,7 @@ storage.class                             glacier-instant  storage "archive" in 
 
 // A script gets which entry a value is from, and which default chose it.
 func TestABucketsRecords(t *testing.T) {
-	got, _, err := resource(t, "api", "prod-eu", map[string]string{"api.yaml": bucket + "retention: ninety-days\n", "prod.yaml": prod, "files.yaml": files + "defaults: { retention: { default: keep } }\n"})
+	got, _, err := resource(t, "api", "prod-eu", map[string]string{"api.yaml": bucket + "retention_policy: ninety-days\n", "prod.yaml": prod, "files.yaml": files + "defaults: { retention: { default: keep } }\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestResourceRefuses(t *testing.T) {
 			diag.CodeEnvironmentUnknown, `there is no environment called "dev"`, "there are none yet: add a definition in rdk/, or leave the name out to see each type of environment"},
 		"a file that is wrong": {"api", "", map[string]string{"api.yaml": function + "memory_mb: 1\n"},
 			diag.CodeIntOutOfRange, "", ""},
-		"a size that is wrong": {"api", "", map[string]string{"api.yaml": function + "size: large\n"},
+		"a size that is wrong": {"api", "", map[string]string{"api.yaml": function + "size_policy: large\n"},
 			diag.CodeSizeUnknown, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -4,7 +4,7 @@
 On 29 December the owner gave each kind of resource a kind of policy of its own (DD-36): what was `kind: policy` with a
 level for `lambda` is `kind: policy/lambda` without it. This page has the new form.
 
-A definition says what a resource needs by name, such as `size: large`. A policy says what the name means in each
+A definition says what a resource needs by name, such as `size_policy: large`. A policy says what the name means in each
 type of environment. So a function can differ between stage and production, and its definition still says nothing about
 environments (DD-9).
 
@@ -19,7 +19,7 @@ name: thumbnailer
 description: Makes thumbnails of uploaded images
 input: { aws: S3Event }
 output: { type: Result }
-size: large
+size_policy: large
 ```
 
 ```yaml
@@ -67,11 +67,11 @@ that is not defined is an error.
 changed one would change what is deployed in every project. The error for a missing size shows the lines to add, so the
 first one costs a minute.
 
-**No `size` means what it means today:** `memory_mb` from the definition, or else the default, which is 128. There
+**No `size_policy` means what it means today:** `memory_mb` from the definition, or else the default, which is 128. There
 is no "default size". A function that says nothing about size gets the ordinary default, which a project can change
 (section 2).
 
-**`size` and `memory_mb` together are an error.** They answer the same question, and a rule for which wins would have
+**`size_policy` and `memory_mb` together are an error.** They answer the same question, and a rule for which wins would have
 to be remembered. A function that fits no size uses `memory_mb` alone, the same in every environment, or gets a size of
 its own.
 
@@ -81,9 +81,9 @@ wrong without anyone noticing. A type that no environment has may be left out.
 
 **Each kind has its own sizes.** `large` for a function and `large` for some later kind are two entries, in two kinds of policy,
 with that kind's own settings. A kind says which of its settings a size may set. Only a kind that has such a setting
-accepts `size`.
+accepts `size_policy`. (It was `size` until DD-36.)
 
-**A bucket has nothing to size.** S3 takes what it is given, so `size` in an `s3-bucket` is refused, like any unknown
+**A bucket has nothing to size.** S3 takes what it is given, so `size_policy` in an `s3-bucket` is refused, like any unknown
 field. (It has names for how long files are kept, and where, since DD-36: `2026-12-29-bucket-retention-design.md`.) Custom Terraform has no sizes either, as rdk cannot see what a module would do with one. A module can read
 `var.rdk.environment_type`, and choose for itself.
 
@@ -263,7 +263,7 @@ Each is one pull request and useful by itself.
 |---|---|---|
 | 1 | **Refuse to rename everything.** *Built.* | No: it only refuses, before writing |
 | 2 | **`dev` and `prod` as types.** *Built.* | Yes, short: an upgrade has an empty plan, and production still waits for approval |
-| 3 | **Sizes,** for a function's memory: the `policy` kind (now `policy/lambda`), `size`, and values that differ by type. *Built.* | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
+| 3 | **Sizes,** for a function's memory: the `policy` kind (now `policy/lambda`), `size_policy`, and values that differ by type. *Built.* | Yes: two types of environment, and a function that moves from `memory_mb` to a size of the same value with an empty plan |
 | 4 | **`log_retention_days` and `defaults`** together. *Built.* | Yes, short: an upgrade changes nothing, and a new value arrives |
 | 5 | **`rdk explain`.** *Built.* | No |
 
@@ -291,7 +291,7 @@ All made by the owner, on 27 December 2026:
 DD-7 has a note with these points:
 
 - Its order of layers stays, without pins, and without mandates for now. A size counts as what the definition says.
-- `size` and `memory_mb` together are refused, so no order is needed between them.
+- `size_policy` and `memory_mb` together are refused, so no order is needed between them.
 - `--trace` is not needed: `explain` always says what lost.
 - Its example of a mandate, tracing, does not fit rdk today, as tracing is always on. `docs/goal.md` uses the same one.
 

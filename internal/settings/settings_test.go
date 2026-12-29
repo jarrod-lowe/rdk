@@ -64,7 +64,7 @@ func TestDefaults(t *testing.T) {
 		"from two policies": {envs, nil, []parse.Definition{defaults("a.yaml", logs(values{"default": 7})), defaults("b.yaml", logs(values{"prod": 365}))},
 			map[string]in{"log_retention_days": {"dev": {7, Source{File: "a.yaml", Key: "default"}}, "stage": {7, Source{File: "a.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "b.yaml", Key: "prod"}}}}, nil},
 		"the definition's own value is first": {envs, map[string]any{"log_retention_days": 14}, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{}, nil},
-		"a size is first": {envs, map[string]any{"size": "large"}, []parse.Definition{defaults("house.yaml", map[string]values{"memory_mb": {"default": 256}}), sizes("sizes.yaml", map[string]values{"large": {"default": 384}})},
+		"a size is first": {envs, map[string]any{"size_policy": "large"}, []parse.Definition{defaults("house.yaml", map[string]values{"memory_mb": {"default": 256}}), sizes("sizes.yaml", map[string]values{"large": {"default": 384}})},
 			map[string]in{"memory_mb": {"dev": {384, Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}}, "stage": {384, Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}}, "prod-eu": {384, Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}}}}, 384},
 		"only for a type that no environment has": {envs[:1], nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))}, map[string]in{}, nil},
 		"no environment, one value":               {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{"log_retention_days": {}}, 7},
@@ -98,7 +98,7 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	large := function("f", map[string]any{"size": "large"})
+	large := function("f", map[string]any{"size_policy": "large"})
 	for name, tt := range map[string]struct {
 		values values
 		envs   []parse.Definition
@@ -141,7 +141,7 @@ func TestResolve(t *testing.T) {
 
 func TestAValueKeepsWhereItCameFrom(t *testing.T) {
 	table, _ := Resolve([]parse.Definition{env("dev", "dev"), env("prod", "prod"),
-		function("f", map[string]any{"size": "large"}), function("g", map[string]any{"memory_mb": 1024}), function("h", map[string]any{}),
+		function("f", map[string]any{"size_policy": "large"}), function("g", map[string]any{"memory_mb": 1024}), function("h", map[string]any{}),
 		sizes("sizes.yaml", map[string]values{"large": {"default": 384, "prod": 512}})})
 	in := table.Of("f")[0].In
 	if got, want := in["dev"].Source, (Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}); got != want {
@@ -161,19 +161,19 @@ func TestAValueKeepsWhereItCameFrom(t *testing.T) {
 // The text is what the design promises.
 func TestMessages(t *testing.T) {
 	envs := []parse.Definition{env("dev", "dev"), env("prod-eu", "prod")}
-	large := function("thumbnailer", map[string]any{"size": "large"})
+	large := function("thumbnailer", map[string]any{"size_policy": "large"})
 	both := map[string]values{"small": {"default": 128}, "large": {"default": 384, "prod": 512}}
 	for name, tt := range map[string]struct {
 		defs                   []parse.Definition
 		code, file, text, hint string
 	}{
-		"a size that is not defined": {[]parse.Definition{function("thumbnailer", map[string]any{"size": "lareg"}), sizes("sizes.yaml", both)},
-			diag.CodeSizeUnknown, "thumbnailer.yaml", `"size" is "lareg", which no policy defines for lambda`, "the sizes for lambda are large and small"},
+		"a size that is not defined": {[]parse.Definition{function("thumbnailer", map[string]any{"size_policy": "lareg"}), sizes("sizes.yaml", both)},
+			diag.CodeSizeUnknown, "thumbnailer.yaml", `"size_policy" is "lareg", which no policy defines for lambda`, "the sizes for lambda are large and small"},
 		"no size at all": {[]parse.Definition{large},
-			diag.CodeSizeUnknown, "thumbnailer.yaml", `"size" is "large", and no policy defines any size for lambda`,
+			diag.CodeSizeUnknown, "thumbnailer.yaml", `"size_policy" is "large", and no policy defines any size for lambda`,
 			"add a file such as rdk/sizes.yaml:\n  kind: policy/lambda\n  name: sizes\n  description: What each size means\n  sizes:\n    large: { memory_mb: { default: 384, prod: 512 } }"},
-		"size and memory_mb": {[]parse.Definition{function("thumbnailer", map[string]any{"size": "large", "memory_mb": 256}), sizes("sizes.yaml", both)},
-			diag.CodeSizeWithSetting, "thumbnailer.yaml", `both "size" and "memory_mb" are given`, `keep "size", or keep "memory_mb", which is then the same in every environment`},
+		"size and memory_mb": {[]parse.Definition{function("thumbnailer", map[string]any{"size_policy": "large", "memory_mb": 256}), sizes("sizes.yaml", both)},
+			diag.CodeSizeWithSetting, "thumbnailer.yaml", `both "size_policy" and "memory_mb" are given`, `keep "size_policy", or keep "memory_mb", which is then the same in every environment`},
 		"a type with no value, in a size that nothing uses": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"prod": 512}})},
 			diag.CodeSizeIncomplete, "sizes.yaml", `"sizes.large.memory_mb" has no value for the type dev, which the environment dev has`,
 			"add dev, or add default for every type that is not listed"},
@@ -243,9 +243,9 @@ func TestABucketsSettings(t *testing.T) {
 		given    []string // what the module is told
 	}{
 		"nothing said": {m{}, nil, m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering"}, nil},
-		"its own": {m{"retention": "keep", "storage": "archive"}, nil, m{"retention." + days: "never", "retention." + versions: 7, "storage.class": "glacier-instant"},
+		"its own": {m{"retention_policy": "keep", "storage_policy": "archive"}, nil, m{"retention." + days: "never", "retention." + versions: 7, "storage.class": "glacier-instant"},
 			[]string{"retention." + days, "retention." + versions, "storage.class"}},
-		"an entry that leaves something out": {m{"retention": "year"}, []parse.Definition{by(m{"default": "week"})},
+		"an entry that leaves something out": {m{"retention_policy": "year"}, []parse.Definition{by(m{"default": "week"})},
 			m{"retention." + days: 365, "retention." + versions: 30, "storage.class": "intelligent-tiering"}, []string{"retention." + days}},
 		"a default": {m{}, []parse.Definition{by(m{"default": "week"})},
 			m{"retention." + days: 7, "retention." + versions: 1, "storage.class": "intelligent-tiering"}, []string{"retention." + days, "retention." + versions}},
@@ -253,7 +253,7 @@ func TestABucketsSettings(t *testing.T) {
 			m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering"}, nil},
 		"a default for some types": {m{}, []parse.Definition{by(m{"prod": "week"})},
 			m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering"}, []string{"retention." + days, "retention." + versions}},
-		"folders": {m{"retention": "keep", "folders": m{"a": m{"retention": "week"}, "a/b": m{"retention": "ninety-days"}, "ab": m{"retention": "ninety-days"}}}, nil,
+		"folders": {m{"retention_policy": "keep", "folders": m{"a": m{"retention_policy": "week"}, "a/b": m{"retention_policy": "ninety-days"}, "ab": m{"retention_policy": "ninety-days"}}}, nil,
 			nil, []string{"folders.a." + days, "folders.a." + versions, "folders.a/b." + days, "folders.ab." + days, "retention." + days, "retention." + versions}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -311,7 +311,7 @@ func TestAFolderThatKeepsFilesLongerIsRefused(t *testing.T) {
 		"old":       m{versions: m{"default": 31}},
 	}})
 	const (
-		field = "folders.a.retention"
+		field = "folders.a.retention_policy"
 		hint  = "S3 removes them at the shorter time, whatever the folder says. Choose a retention with a shorter "
 	)
 	for name, tt := range map[string]struct {
@@ -319,29 +319,29 @@ func TestAFolderThatKeepsFilesLongerIsRefused(t *testing.T) {
 		envs  []parse.Definition
 		want  []string // summaries
 	}{
-		"shorter":          {m{"retention": "month", "folders": m{"a": m{"retention": "week"}}}, envs, nil},
-		"the same":         {m{"retention": "week", "folders": m{"a": m{"retention": "week"}}}, envs, nil},
-		"no limit for all": {m{"folders": m{"a": m{"retention": "week"}}}, envs, nil},
-		"longer": {m{"retention": "week", "folders": m{"a": m{"retention": "month"}}}, envs,
-			[]string{`"folders.a.retention" is "month", which keeps files for 30 days in dev, and the bucket keeps them for 7 days`}},
-		"longer in one environment": {m{"retention": "week", "folders": m{"a": m{"retention": "prod-only"}}}, envs,
-			[]string{`"folders.a.retention" is "prod-only", which keeps files for 8 days in prod, and the bucket keeps them for 7 days`}},
-		"longer for a type, with no environments": {m{"retention": "week", "folders": m{"a": m{"retention": "prod-only"}}}, nil,
-			[]string{`"folders.a.retention" is "prod-only", which keeps files for 8 days in an environment of type prod, and the bucket keeps them for 7 days`}},
-		"never": {m{"retention": "week", "folders": m{"a": m{"retention": "keep"}}}, envs,
-			[]string{`"folders.a.retention" is "keep", which keeps files for ever in dev, and the bucket keeps them for 7 days`,
-				`"folders.a.retention" is "keep", which keeps old versions for ever in dev, and the bucket keeps them for 30 days`}},
-		"old versions, against rdk's own": {m{"folders": m{"a": m{"retention": "old"}}}, envs,
-			[]string{`"folders.a.retention" is "old", which keeps old versions for 31 days in dev, and the bucket keeps them for 30 days`}},
-		"longer than the folder it is in": {m{"folders": m{"a": m{"retention": "week"}, "a/b": m{"retention": "month"}, "ab": m{"retention": "month"}}}, envs,
-			[]string{`"folders.a/b.retention" is "month", which keeps files for 30 days in dev, and the folder a keeps them for 7 days`}},
+		"shorter":          {m{"retention_policy": "month", "folders": m{"a": m{"retention_policy": "week"}}}, envs, nil},
+		"the same":         {m{"retention_policy": "week", "folders": m{"a": m{"retention_policy": "week"}}}, envs, nil},
+		"no limit for all": {m{"folders": m{"a": m{"retention_policy": "week"}}}, envs, nil},
+		"longer": {m{"retention_policy": "week", "folders": m{"a": m{"retention_policy": "month"}}}, envs,
+			[]string{`"folders.a.retention_policy" is "month", which keeps files for 30 days in dev, and the bucket keeps them for 7 days`}},
+		"longer in one environment": {m{"retention_policy": "week", "folders": m{"a": m{"retention_policy": "prod-only"}}}, envs,
+			[]string{`"folders.a.retention_policy" is "prod-only", which keeps files for 8 days in prod, and the bucket keeps them for 7 days`}},
+		"longer for a type, with no environments": {m{"retention_policy": "week", "folders": m{"a": m{"retention_policy": "prod-only"}}}, nil,
+			[]string{`"folders.a.retention_policy" is "prod-only", which keeps files for 8 days in an environment of type prod, and the bucket keeps them for 7 days`}},
+		"never": {m{"retention_policy": "week", "folders": m{"a": m{"retention_policy": "keep"}}}, envs,
+			[]string{`"folders.a.retention_policy" is "keep", which keeps files for ever in dev, and the bucket keeps them for 7 days`,
+				`"folders.a.retention_policy" is "keep", which keeps old versions for ever in dev, and the bucket keeps them for 30 days`}},
+		"old versions, against rdk's own": {m{"folders": m{"a": m{"retention_policy": "old"}}}, envs,
+			[]string{`"folders.a.retention_policy" is "old", which keeps old versions for 31 days in dev, and the bucket keeps them for 30 days`}},
+		"longer than the folder it is in": {m{"folders": m{"a": m{"retention_policy": "week"}, "a/b": m{"retention_policy": "month"}, "ab": m{"retention_policy": "month"}}}, envs,
+			[]string{`"folders.a/b.retention_policy" is "month", which keeps files for 30 days in dev, and the folder a keeps them for 7 days`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ds := Resolve(append(slices.Clone(tt.envs), policy, bucketDef("photos", tt.attrs)))
 			var got []string
 			for _, d := range ds {
 				got = append(got, d.Summary)
-				if d.Code != diag.CodeFolderKeepsLonger || d.File != "photos.yaml" || !strings.HasPrefix(d.Hint, hint) || !strings.Contains(field+"folders.a/b.retention", d.Field) {
+				if d.Code != diag.CodeFolderKeepsLonger || d.File != "photos.yaml" || !strings.HasPrefix(d.Hint, hint) || !strings.Contains(field+"folders.a/b.retention_policy", d.Field) {
 					t.Errorf("%+v", d)
 				}
 			}
@@ -375,18 +375,18 @@ func TestFilesThatLeaveGlacierEarlyGetAWarning(t *testing.T) {
 		envs  []parse.Definition
 		want  []string // field, and when they are gone
 	}{
-		"kept for ever":                 {m{"storage": "archive"}, envs, nil},
-		"with the time as old versions": {m{"storage": "archive", "retention": "days-60"}, envs, nil},
-		"even so":                       {m{"storage": "archive", "retention": "days-59"}, envs, []string{"retention: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
-		"without versions":              {m{"storage": "archive", "retention": "days-89", "versions": false}, envs, []string{"retention: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
-		"old versions stay":             {m{"storage": "archive", "retention": "old-stay"}, envs, nil},
-		"in one environment":            {m{"storage": "archive", "retention": "prod-only"}, envs, []string{"retention: " + strings.Replace(text, "%s", "4 days after they were written in prod", 1)}},
-		"with no environments":          {m{"storage": "archive", "retention": "dev-only"}, nil, []string{"retention: " + strings.Replace(text, "%s", "4 days after they were written in an environment of type dev", 1)}},
-		"in the other storage":          {m{"storage": "tiers", "retention": "days-59"}, envs, nil},
-		"a folder": {m{"storage": "archive", "folders": m{"a": m{"retention": "days-59"}}}, envs,
-			[]string{"folders.a.retention: " + strings.Replace(strings.Replace(text, "%s", "89 days after they were written in dev", 1), "files", "files in the folder a", 1)}},
-		"a folder like the rest": {m{"storage": "archive", "retention": "days-59", "folders": m{"a": m{"retention": "days-59"}}}, envs,
-			[]string{"retention: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
+		"kept for ever":                 {m{"storage_policy": "archive"}, envs, nil},
+		"with the time as old versions": {m{"storage_policy": "archive", "retention_policy": "days-60"}, envs, nil},
+		"even so":                       {m{"storage_policy": "archive", "retention_policy": "days-59"}, envs, []string{"retention_policy: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
+		"without versions":              {m{"storage_policy": "archive", "retention_policy": "days-89", "versions": false}, envs, []string{"retention_policy: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
+		"old versions stay":             {m{"storage_policy": "archive", "retention_policy": "old-stay"}, envs, nil},
+		"in one environment":            {m{"storage_policy": "archive", "retention_policy": "prod-only"}, envs, []string{"retention_policy: " + strings.Replace(text, "%s", "4 days after they were written in prod", 1)}},
+		"with no environments":          {m{"storage_policy": "archive", "retention_policy": "dev-only"}, nil, []string{"retention_policy: " + strings.Replace(text, "%s", "4 days after they were written in an environment of type dev", 1)}},
+		"in the other storage":          {m{"storage_policy": "tiers", "retention_policy": "days-59"}, envs, nil},
+		"a folder": {m{"storage_policy": "archive", "folders": m{"a": m{"retention_policy": "days-59"}}}, envs,
+			[]string{"folders.a.retention_policy: " + strings.Replace(strings.Replace(text, "%s", "89 days after they were written in dev", 1), "files", "files in the folder a", 1)}},
+		"a folder like the rest": {m{"storage_policy": "archive", "retention_policy": "days-59", "folders": m{"a": m{"retention_policy": "days-59"}}}, envs,
+			[]string{"retention_policy: " + strings.Replace(text, "%s", "89 days after they were written in dev", 1)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ds := Resolve(append(slices.Clone(tt.envs), policy, bucketDef("photos", tt.attrs)))
@@ -413,12 +413,12 @@ func TestMessagesAboutEntries(t *testing.T) {
 		defs                          []parse.Definition
 		code, file, field, text, hint string
 	}{
-		"not defined": {[]parse.Definition{bucketDef("photos", m{"retention": "kep"}), keep("files.yaml")},
-			diag.CodePolicyEntryUnknown, "photos.yaml", "retention", `"retention" is "kep", which no policy defines for s3-bucket`, "the only choice for retention is keep"},
-		"not defined, under a folder": {[]parse.Definition{bucketDef("photos", m{"folders": m{"a": m{"retention": "kep"}}}), keep("files.yaml"), files("more.yaml", m{"retention": m{"year": m{days: m{"default": 365}}}})},
-			diag.CodePolicyEntryUnknown, "photos.yaml", "folders.a.retention", `"folders.a.retention" is "kep", which no policy defines for s3-bucket`, "the choices for retention are keep and year"},
-		"none at all": {[]parse.Definition{bucketDef("photos", m{"storage": "archive"})},
-			diag.CodePolicyEntryUnknown, "photos.yaml", "storage", `"storage" is "archive", and no policy defines any storage for s3-bucket`,
+		"not defined": {[]parse.Definition{bucketDef("photos", m{"retention_policy": "kep"}), keep("files.yaml")},
+			diag.CodePolicyEntryUnknown, "photos.yaml", "retention_policy", `"retention_policy" is "kep", which no policy defines for s3-bucket`, "the only choice for retention is keep"},
+		"not defined, under a folder": {[]parse.Definition{bucketDef("photos", m{"folders": m{"a": m{"retention_policy": "kep"}}}), keep("files.yaml"), files("more.yaml", m{"retention": m{"year": m{days: m{"default": 365}}}})},
+			diag.CodePolicyEntryUnknown, "photos.yaml", "folders.a.retention_policy", `"folders.a.retention_policy" is "kep", which no policy defines for s3-bucket`, "the choices for retention are keep and year"},
+		"none at all": {[]parse.Definition{bucketDef("photos", m{"storage_policy": "archive"})},
+			diag.CodePolicyEntryUnknown, "photos.yaml", "storage_policy", `"storage_policy" is "archive", and no policy defines any storage for s3-bucket`,
 			"add a file such as rdk/storage.yaml:\n  kind: policy/s3-bucket\n  name: storage\n  description: What each name for storage means\n  storage:\n    archive: { class: { default: glacier-instant } }"},
 		"a default that names none": {[]parse.Definition{keep("files.yaml"), files("house.yaml", m{"defaults": m{"retention": m{"stage": "kep"}}})},
 			diag.CodePolicyEntryUnknown, "house.yaml", "defaults.retention.stage", `"defaults.retention.stage" is "kep", which no policy defines for s3-bucket`,
@@ -465,7 +465,7 @@ func TestOnAndOff(t *testing.T) {
 	byDefault := func(v values) []parse.Definition {
 		return []parse.Definition{defaults("p.yaml", map[string]values{name: v})}
 	}
-	sized, plain, kept := function("f", m{"size": "open"}), function("f", m{}), bucketDef("f", m{"retention": "open"})
+	sized, plain, kept := function("f", m{"size_policy": "open"}), function("f", m{}), bucketDef("f", m{"retention_policy": "open"})
 	envs := []naming.Environment{{Name: "dev", Type: "dev"}, {Name: "live", Type: "prod"}}
 	for title, tt := range map[string]struct {
 		d         parse.Definition
@@ -523,20 +523,40 @@ func TestASizeWithNoValueIsRefusedWithoutEnvironments(t *testing.T) {
 	}
 }
 
+// A definition must show which of its fields name what a policy has.
+func TestFieldsThatNameAPolicysEntryEndInPolicy(t *testing.T) {
+	for _, k := range kind.All() {
+		var check func(fields []schema.Field)
+		check = func(fields []schema.Field) {
+			for _, f := range fields {
+				names := len(f.Entry) > 0 || f.Name == sizeField
+				if names != strings.HasSuffix(f.Name, schema.PolicySuffix) {
+					t.Errorf("%s: the field %s names an entry of a policy: %v", k.Name(), f.Name, names)
+				}
+				check(f.Fields)
+				if f.Item != nil {
+					check(f.Item.Fields)
+				}
+			}
+		}
+		check(k.Schema().Fields)
+	}
+}
+
 // A kind whose settings a size gives must let a definition ask for one, and a kind
 // that has no such setting must not. The module must take what a size gives.
 func TestKindsWithSizes(t *testing.T) {
 	for _, k := range kind.All() {
-		size, asks := k.Schema().Field(SizeField)
+		size, asks := k.Schema().Field(sizeField)
 		sized := sizedSettings(k.Name())
 		if asks != (len(sized) > 0) {
-			t.Errorf("%s: it has the field size: %v; the settings that a size gives: %v", k.Name(), asks, sized)
+			t.Errorf("%s: it has the field size_policy: %v; the settings that a size gives: %v", k.Name(), asks, sized)
 		}
 		if !asks {
 			continue
 		}
 		if size.Type != schema.IdentifierType || size.Required {
-			t.Errorf("%s: the field size is %+v", k.Name(), size)
+			t.Errorf("%s: the field size_policy is %+v", k.Name(), size)
 		}
 		m, ok := k.(kind.Module)
 		if !ok {

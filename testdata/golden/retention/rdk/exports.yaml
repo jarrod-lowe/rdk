@@ -2,4 +2,4 @@ kind: s3-bucket
 name: exports
 description: Files that are made again when they are needed
 versions: false
-retention: short
+retention_policy: short

@@ -169,6 +169,31 @@ profiles. The `config` file has none.
 - How to say a condition in words. `StringEquals aws:RequestedRegion = ap-southeast-2` can be shown
   as it is; a sentence for the common ones would read better.
 
+## `rdk cost`: what a project will cost
+
+**Why.** A policy can choose something that is paid for every hour, used or not, and nothing in the definitions says so.
+An example policy for the planned DynamoDB table gave `prod` provisioned capacity, at about US$38 a month, and that was found
+only because someone worked it out by hand. DD-9 leaves the same gap: every environment has every resource, and some cost
+money while idle. A cost should never be a surprise.
+
+**What it does.** A command, `rdk cost`, that works out for each environment:
+
+- **Standing costs:** what is paid each month if nothing is used. The definitions and the policies are enough for these.
+- **Volume costs, maybe:** what use adds, such as requests, run time and storage. These need some extra data from the user on
+  how much is expected.
+
+**What it touches.** Every kind, which would have to say what it is charged for, with its policies applied, as `rdk explain`
+shows them. A source of AWS's prices, by region. `rdk apply` stays offline and does not change; a warning there about one costly
+setting, as is planned for a provisioned table, is separate.
+
+**Open questions.**
+
+- Where the prices come from. A list inside rdk works offline and goes out of date. AWS's price list needs the network.
+- Where the expected volumes are written, and whether they differ by environment.
+- What to say of a raw module's inside, which rdk cannot see. It must say "not counted", and not show a total that looks whole.
+- Whether to count what a deployment itself costs, such as AWS Config's recorded changes, and the free tier.
+- Whether a pull request should show the change in cost.
+
 ## IAM unit tests
 
 **Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in

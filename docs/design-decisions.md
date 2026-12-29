@@ -316,7 +316,7 @@ lowest → highest precedence:
 
 - The order of layers stays, without pins, and without mandates for now. A size counts as what the definition says
   (layer 4), and not as a policy's default.
-- `size` and `memory_mb` together are refused, so no order is needed between them.
+- `size_policy` and `memory_mb` together are refused, so no order is needed between them.
 - `--trace` is not needed: `rdk explain` (DD-31) says what lost as well, in its JSONL.
 - Two policies that define the same size, or give the same default for the same type, are an error. That settles the
   conflict within a layer.
@@ -1813,7 +1813,7 @@ so they should be short, and like the names in resources. A type is still not a 
 
 ## DD-29 — Named sizes, in policies
 
-**Decision (the user's, 2026-12-27).** A definition says `size: large`, and a file of `kind: policy/lambda` says what `large`
+**Decision (the user's, 2026-12-27).** A definition says `size_policy: large`, and a file of `kind: policy/lambda` says what `large`
 means in each type of environment. The definition still says nothing about environments (DD-9), but for a function's own
 variables (DD-38). The design is `docs/superpowers/specs/2026-12-27-policies-design.md`. (The kind was plain `policy`, with
 a level for `lambda`, until DD-36.)
@@ -2067,8 +2067,11 @@ or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-desig
 
 - **Each kind of resource has a kind of policy of its own**, `policy/lambda` and `policy/s3-bucket`, and says which it accepts.
   Plain `policy` is gone, and with it the level for the kind inside it.
-- **A policy names each choice, and a bucket picks one by name:** `retention: keep`. The values go by type of environment, with
+- **A policy names each choice, and a bucket picks one by name:** `retention_policy: keep`. The values go by type of environment, with
   the rules for sizes. rdk has no names of its own, so an upgrade cannot change what one means.
+- **A field that names what a policy has ends in `_policy`** (the user's), so that a definition shows which those are:
+  `retention_policy`, `storage_policy`, and `size_policy`, which was `size`. The policy keeps the short name, as do the module and
+  `rdk explain`. A test holds every kind to it.
 - **An entry that leaves out a setting means rdk's own value**, and not what a policy's default has. So an entry can be read
   alone. Under a folder it means what the folder is in.
 - **A folder can only remove files sooner.** S3 applies the rules of the bucket and of the folder, and the shorter time holds. A

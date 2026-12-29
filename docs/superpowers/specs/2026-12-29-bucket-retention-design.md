@@ -47,14 +47,16 @@ defaults:
 kind: s3-bucket
 name: originals
 description: Original mail and its parts
-retention: keep
+retention_policy: keep
 folders:
-  purges: { retention: ninety-days }
+  purges: { retention_policy: ninety-days }
 ```
 
 Each kind of resource has a kind of policy of its own, and says which it accepts. What was `kind: policy` had only settings for
 functions, so it is `policy/lambda`, without the level for `lambda`. No project outside rdk's tests used it, so there is no
 code to migrate one.
+
+A field that names what a policy has ends in `_policy`, in a definition of any kind. So a function's `size` is now `size_policy`.
 
 - **Values go by type of environment,** as sizes do: `dev`, `stage`, `prod` or `default`. An entry with no value for a type in use
   is refused.
@@ -161,10 +163,11 @@ For the 90 days, the time as an old version counts, as the file is stored for th
 1. An `add-only` function with a folder can add a file there, in one piece and in parts. It is refused a delete, a
    replacement, an upload without the header, and an upload to another folder.
 2. A `read-only` function with a folder can list and read there, and nowhere else. This also shows what S3 answers for a
-   missing file.
+   missing file: it was `404 NoSuchKey`, as for a function that can read the whole bucket.
 3. A replaced file still has its old version, and plain HTTP is refused.
 4. A bucket deployed by the rdk before this takes the upgrade with its files in place, and the next plan shows no change.
-5. A one-day rule really removes a file. S3 runs rules daily, so the test project has to stay up for about two days.
+5. The rules are on the real buckets, and S3 gives the right date for a file that a one-day rule removes. The user decided not
+   to wait two days to see it go.
 
 ## Left for later
 
