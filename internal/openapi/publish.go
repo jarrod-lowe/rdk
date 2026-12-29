@@ -95,6 +95,9 @@ func (r *reader) public(n *node, kind fieldKind) any {
 			return out
 		}
 	}
+	if kind == linkFields {
+		r.checkLink(n)
+	}
 	out := map[string]any{}
 	for _, item := range n.items {
 		switch p := r.partOf(n, item, kind); {
@@ -110,6 +113,24 @@ func (r *reader) public(n *node, kind fieldKind) any {
 		}
 	}
 	return out
+}
+
+// checkLink refuses a link to a call that takes any method. The published document has that call
+// once for each method, and which one is meant is not for rdk to guess.
+func (r *reader) checkLink(link *node) {
+	target := ""
+	if ref := link.textOf("operationRef"); strings.HasPrefix(ref, "#") && strings.Contains(ref, anyMethodKey) {
+		target = ref
+	}
+	for _, entry := range r.pathItems() {
+		if id := r.resolve(entry).get(anyMethodKey).textOf("operationId"); id != "" && id == link.textOf("operationId") {
+			target = id
+		}
+	}
+	if target != "" {
+		r.reportOnce(link, RuleReference, fmt.Sprintf("the link is to %q, a call with any method, which the document that the API publishes has once for each method", target),
+			"give the path a call for the method that the link is for, and link to that")
+	}
 }
 
 // publicScheme is a security scheme in the form that says by itself what a call asks for, or nil
