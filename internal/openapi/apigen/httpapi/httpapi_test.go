@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -29,7 +30,10 @@ func signed(routeKey string) events.APIGatewayV2HTTPRequest {
 	return r
 }
 
-type project struct{ problem func(Problem) ProblemReply }
+type project struct {
+	problem func(Problem) ProblemReply
+	limit   Limiter
+}
 
 func (p project) Problem(_ context.Context, problem Problem) ProblemReply {
 	if p.problem != nil {
@@ -58,7 +62,7 @@ func handle(t *testing.T, p project, schemas string, route Route, request events
 	var out events.APIGatewayV2HTTPResponse
 	log := logged(t, func() {
 		route.Request = "request"
-		d, err := New(p, defs(schemas), map[string]Route{"GET /a": route})
+		d, err := New(p, defs(schemas), map[string]Route{"GET /a": route}, p.limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +103,7 @@ func TestCallerOf(t *testing.T) {
 // A route that lost its check, in AWS or in the code, answers nobody.
 func TestACallWithoutACheckedCallerIsRefused(t *testing.T) {
 	ok := func(context.Context, *Input) (Reply, error) { return Reply{Status: 204, Schema: "reply"}, nil }
-	raw := func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {
+	raw := func(context.Context, *Input) (events.APIGatewayV2HTTPResponse, error) {
 		return events.APIGatewayV2HTTPResponse{StatusCode: 200}, nil
 	}
 	open := signed("GET /a")
@@ -119,6 +123,53 @@ func TestACallWithoutACheckedCallerIsRefused(t *testing.T) {
 		if got, _ := handle(t, project{}, plain, c.route, c.request); got.StatusCode != c.want {
 			t.Errorf("%s: status %d, want %d", name, got.StatusCode, c.want)
 		}
+	}
+}
+
+// The limits of a caller are found before the request is looked at, and for every sort of
+// route. One that has none, or a failure, never gets as far as a method.
+func TestLimits(t *testing.T) {
+	called := false
+	route := Route{Auth: IAM, Call: func(_ context.Context, in *Input) (Reply, error) {
+		called = in.Limits == "alice's"
+		return Reply{Status: 204, Schema: "reply"}, nil
+	}}
+	raw := Route{Auth: IAM, Raw: func(_ context.Context, in *Input) (events.APIGatewayV2HTTPResponse, error) {
+		called = in.Limits == "alice's"
+		return events.APIGatewayV2HTTPResponse{StatusCode: 204}, nil
+	}}
+	const strict = `"request": {"type": "object", "required": ["P"]}, "reply": {"type": "object"}`
+	for name, c := range map[string]struct {
+		schemas string
+		limits  any
+		err     error
+		want    int
+	}{
+		"allowed":     {plain, "alice's", nil, 204},
+		"refused":     {strict, nil, fmt.Errorf("%w: no role", ErrRefused), 403},
+		"a failure":   {strict, nil, errors.New("secret-table"), 500},
+		"bad request": {strict, "alice's", nil, 400},
+	} {
+		for _, route := range []Route{route, raw} {
+			if route.Raw != nil && c.want == 400 {
+				continue // nothing of its request is checked
+			}
+			called = false
+			p := project{limit: func(context.Context, events.APIGatewayV2HTTPRequest) (any, error) { return c.limits, c.err }}
+			got, log := handle(t, p, c.schemas, route, signed("GET /a"))
+			if got.StatusCode != c.want || called != (c.want == 204) || strings.Contains(got.Body, "secret") || (c.want == 204) != (log == "") {
+				t.Errorf("%s: %+v, called: %v, log: %s", name, got, called, log)
+			}
+		}
+	}
+	open := signed("GET /a")
+	open.RequestContext.Authorizer = nil
+	p := project{limit: func(context.Context, events.APIGatewayV2HTTPRequest) (any, error) {
+		t.Error("the limits of an unknown caller were asked for")
+		return nil, nil
+	}}
+	if got, _ := handle(t, p, plain, route, open); got.StatusCode != 403 {
+		t.Error(got)
 	}
 }
 
@@ -167,7 +218,7 @@ func TestProblemMethod(t *testing.T) {
 		"it panics": {func(Problem) ProblemReply { panic("x") }, `{"status":500,"title":"Internal Server Error"}`, "application/problem+json"},
 		"no JSON":   {func(Problem) ProblemReply { return ProblemReply{Body: func() {}} }, `{"status":500,"title":"Internal Server Error"}`, "application/problem+json"},
 	} {
-		got, _ := handle(t, project{c.problem}, plain, route, signed("GET /a"))
+		got, _ := handle(t, project{problem: c.problem}, plain, route, signed("GET /a"))
 		if got.StatusCode != 500 || got.Body != c.body || got.Headers["content-type"] != c.kind {
 			t.Errorf("%s: %+v", name, got)
 		}
@@ -405,7 +456,7 @@ func FuzzHandle(f *testing.F) {
 	f.Add("p=1", `{"a":[1,1.0]}`, "application/json", false)
 	f.Add("p=%", `{"a":[1e400],"t":"2026-01-01T00:00:00Z"}`, "a/b;", true)
 	slog.SetDefault(slog.New(slog.DiscardHandler))
-	d, err := New(project{}, defs(schemas), map[string]Route{"GET /a": route})
+	d, err := New(project{}, defs(schemas), map[string]Route{"GET /a": route}, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

@@ -66,7 +66,7 @@ type Route struct {
 
 	// Raw answers a call that takes the rest of the path. If it is set, only Name and
 	// Auth count beside it, and nothing but the caller is checked.
-	Raw func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error)
+	Raw func(context.Context, *Input) (events.APIGatewayV2HTTPResponse, error)
 
 	Request    string // the name of the request's schema
 	Parameters []Parameter
@@ -79,16 +79,25 @@ type Dispatcher struct {
 	routes   map[string]Route // by the routeKey of API Gateway, such as GET /labels/{id}
 	schemas  Schemas
 	problems Problems
+	limit    Limiter
 }
 
+// Limiter finds out what the caller of a request may do, for a function with limits in its
+// definition. It returns an ErrRefused if the caller has no value that the limits need.
+type Limiter func(context.Context, events.APIGatewayV2HTTPRequest) (any, error)
+
+// ErrRefused says that a caller is refused, by a Limiter. The caller gets a 403.
+var ErrRefused = errors.New("the caller is refused")
+
 // New makes a Dispatcher. The generated code calls it, once for each cold start, so schemas
-// that do not compile stop the function there, and not at a request.
-func New(problems Problems, schemas []byte, routes map[string]Route) (*Dispatcher, error) {
+// that do not compile stop the function there, and not at a request. limit is nil for a
+// function without limits.
+func New(problems Problems, schemas []byte, routes map[string]Route, limit Limiter) (*Dispatcher, error) {
 	compiled, err := Compile(schemas)
 	if err != nil {
 		return nil, err
 	}
-	return &Dispatcher{routes, compiled, problems}, nil
+	return &Dispatcher{routes, compiled, problems, limit}, nil
 }
 
 // Handle answers one request. The error is always nil, as Lambda would show its text to
@@ -107,15 +116,23 @@ func (d *Dispatcher) Handle(ctx context.Context, request events.APIGatewayV2HTTP
 		}
 	}()
 
-	caller, err := callerOf(route.Auth, request)
+	in := &Input{Event: request, Method: request.RequestContext.HTTP.Method}
+	var err error
+	if in.Caller, err = callerOf(route.Auth, request); err == nil && d.limit != nil {
+		// Before anything else of the request is read, as for the check above.
+		if in.Limits, err = d.limit(ctx, request); err != nil && !errors.Is(err, ErrRefused) {
+			slog.ErrorContext(ctx, "the function's limits cannot be used", "call", route.Name, "error", err.Error())
+			return d.problem(ctx, Problem{Status: http.StatusInternalServerError}), nil
+		}
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "the caller was refused", "call", route.Name, "reason", err.Error())
 		return d.problem(ctx, Problem{Status: http.StatusForbidden, Detail: "The caller is not allowed to make this call."}), nil
 	}
 	if route.Raw != nil {
-		response, err = route.Raw(ctx, request)
+		response, err = route.Raw(ctx, in)
 	} else {
-		response, err = d.call(ctx, route, caller, request)
+		response, err = d.call(ctx, route, in)
 	}
 	var refused *refusedError
 	switch {
@@ -133,12 +150,10 @@ func (d *Dispatcher) Handle(ctx context.Context, request events.APIGatewayV2HTTP
 	}
 }
 
-func (d *Dispatcher) call(ctx context.Context, route Route, caller Caller, request events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {
-	in, err := d.read(route, request)
-	if err != nil {
+func (d *Dispatcher) call(ctx context.Context, route Route, in *Input) (events.APIGatewayV2HTTPResponse, error) {
+	if err := d.read(route, in); err != nil {
 		return events.APIGatewayV2HTTPResponse{}, err
 	}
-	in.Caller = caller
 	reply, err := route.Call(ctx, in)
 	if err != nil {
 		return events.APIGatewayV2HTTPResponse{}, err

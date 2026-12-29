@@ -55,6 +55,26 @@ type Options struct {
 	API string
 	// Handler is the name of the package with the user's Handler.
 	Handler string
+	// Limits is the import path of the package with the function's own limits (DD-37), and
+	// LimitsRuntime that of the package it uses. Both are empty for a function without.
+	Limits, LimitsRuntime string
+}
+
+// limitsType is what a method takes besides, if the function has limits.
+const limitsType = "limits.Limits"
+
+func (o Options) limitsParameter() string {
+	if o.Limits == "" {
+		return ""
+	}
+	return ", caller " + limitsType
+}
+
+func (o Options) limitsArgument() string {
+	if o.Limits == "" {
+		return ""
+	}
+	return ", in.Limits.(" + limitsType + ")"
 }
 
 // Runtime is the source of package httpapi, for the project.
@@ -87,6 +107,7 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 		return nil, fmt.Errorf("apigen: no call of %s goes to the function %q", doc.File, function)
 	}
 	g := newGenerator(doc)
+	g.options = o
 	for _, c := range calls {
 		g.call(c)
 	}
@@ -210,7 +231,7 @@ func goFile(name, body string, o Options) ([]byte, error) {
 	})
 	var b source
 	b.WriteString(head + "import (\n")
-	for _, p := range []string{"context", "encoding/json", "errors", "time"} {
+	for _, p := range []string{"context", "encoding/json", "errors", "fmt", "time"} {
 		if used[path.Base(p)] {
 			b.addf("%q\n", p)
 		}
@@ -218,11 +239,10 @@ func goFile(name, body string, o Options) ([]byte, error) {
 	if strings.Contains(body, "\n//go:embed "+SchemasName+"\n") {
 		b.WriteString("_ \"embed\"\n")
 	}
-	others := []string{"github.com/aws/aws-lambda-go/events", o.Runtime}
-	slices.Sort(others)
 	b.WriteString("\n")
-	for _, p := range others {
-		if p == o.Runtime && used["httpapi"] || p != o.Runtime && used["events"] {
+	others := map[string]string{"github.com/aws/aws-lambda-go/events": "events", o.Runtime: "httpapi", o.Limits: "limits", o.LimitsRuntime: "lambdalimits"}
+	for _, p := range sortedKeys(others) {
+		if p != "" && used[others[p]] {
 			b.addf("%q\n", p)
 		}
 	}
@@ -264,10 +284,10 @@ func (g *generator) callsFile(function string, calls []openapi.Call) string {
 			b.WriteString("//\n" + comment(c.Description))
 		}
 		if c.CatchAll {
-			b.addf("%s(ctx context.Context, request events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error)\n\n", c.GoName)
+			b.addf("%s(ctx context.Context, request events.APIGatewayV2HTTPRequest%s) (events.APIGatewayV2HTTPResponse, error)\n\n", c.GoName, g.options.limitsParameter())
 			continue
 		}
-		b.addf("%s(ctx context.Context, request %sRequest) (%sReply, error)\n\n", c.GoName, c.GoName, c.GoName)
+		b.addf("%s(ctx context.Context, request %sRequest%s) (%sReply, error)\n\n", c.GoName, c.GoName, g.options.limitsParameter(), c.GoName)
 	}
 	b.WriteString("httpapi.Problems\n}\n\n")
 	for _, c := range calls {
@@ -280,11 +300,30 @@ func (g *generator) dispatchFile(calls []openapi.Call) string {
 	var b source
 	b.WriteString("// New makes the dispatcher that answers the function's requests with the methods of calls.\n")
 	b.WriteString("// An error is a mistake in rdk, as rdk has compiled the same schemas.\n")
-	b.WriteString("func New(calls Calls) (*httpapi.Dispatcher, error) {\nreturn httpapi.New(calls, schemas, map[string]httpapi.Route{\n")
+	reader, limiter := "", "nil"
+	if g.options.Limits != "" {
+		reader, limiter = ", reader *limits.Reader[events.APIGatewayV2HTTPRequest]", "limiter(reader)"
+	}
+	b.addf("func New(calls Calls%s) (*httpapi.Dispatcher, error) {\nreturn httpapi.New(calls, schemas, map[string]httpapi.Route{\n", reader)
 	for _, c := range calls {
 		b.WriteString(g.routes[c.GoName])
 	}
-	b.addf("})\n}\n\n// schemas are what the requests and replies have to fit.\n//\n//go:embed %s\nvar schemas []byte\n", SchemasName)
+	b.addf("}, %s)\n}\n\n", limiter)
+	if reader != "" {
+		b.WriteString(`// limiter finds out what the caller of each request may do.
+func limiter(reader *limits.Reader[events.APIGatewayV2HTTPRequest]) httpapi.Limiter {
+return func(ctx context.Context, request events.APIGatewayV2HTTPRequest) (any, error) {
+caller, err := reader.Read(ctx, request)
+if errors.Is(err, lambdalimits.ErrRefused) {
+return nil, fmt.Errorf("%w: %w", httpapi.ErrRefused, err)
+}
+return caller, err
+}
+}
+
+`)
+	}
+	b.addf("// schemas are what the requests and replies have to fit.\n//\n//go:embed %s\nvar schemas []byte\n", SchemasName)
 	return b.String()
 }
 
@@ -321,7 +360,7 @@ func (g *generator) call(c openapi.Call) {
 	var route source
 	route.addf("%q: {\nName: %q,\nAuth: %s,\n", c.RouteKey(), c.OperationID, authOf(c))
 	if c.CatchAll {
-		route.addf("Raw: calls.%s,\n},\n", c.GoName)
+		route.addf("Raw: func(ctx context.Context, in *httpapi.Input) (events.APIGatewayV2HTTPResponse, error) {\nreturn calls.%s(ctx, in.Event%s)\n},\n},\n", c.GoName, g.options.limitsArgument())
 		g.routes[c.GoName] = route.String()
 		return
 	}
@@ -418,7 +457,7 @@ if err := in.Decode(&request); err != nil {
 return httpapi.Reply{}, err
 }
 request.Caller = in.Caller
-%sreply, err := calls.%s(ctx, request)
+%sreply, err := calls.%s(ctx, request%s)
 if err != nil {
 return httpapi.Reply{}, err
 }
@@ -428,7 +467,7 @@ return httpapi.Reply{}, errors.New("the method returned neither a reply nor an e
 return reply.%s(), nil
 },
 },
-`, name, set.String(), c.GoName, replyMethod(c))
+`, name, set.String(), c.GoName, g.options.limitsArgument(), replyMethod(c))
 }
 
 // replyMethod is not exported, so only the replies of the document are a call's reply.

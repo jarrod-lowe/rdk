@@ -36,9 +36,12 @@ type Body struct {
 	MaxBytes    int    // if it is lower than Lambda's own limit; else 0
 }
 
-// Input is a request that has been checked.
+// Input is a request whose caller has been checked. The rest of it has been too, but for a
+// route's Raw.
 type Input struct {
+	Event  events.APIGatewayV2HTTPRequest // as it came
 	Caller Caller
+	Limits any // what the Limiter returned; nil without one
 	Method string
 	Bytes  []byte // the body, if it is not JSON; nil if there is none
 
@@ -68,15 +71,15 @@ func (e *refusedError) Error() string { return e.detail }
 
 // read puts a request together as one object, with a field for each parameter and one for
 // the body, and checks it against the schema that the call has for that.
-func (d *Dispatcher) read(route Route, request events.APIGatewayV2HTTPRequest) (*Input, error) {
-	in := &Input{Method: request.RequestContext.HTTP.Method}
+func (d *Dispatcher) read(route Route, in *Input) error {
+	request := in.Event
 	schema := d.schemas[route.Request]
 	if schema == nil {
-		return nil, errors.New("rdk: the request has no schema")
+		return errors.New("rdk: the request has no schema")
 	}
 	query, err := queryOf(request)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	values, places := map[string]any{}, map[string]FieldDetail{"Body": {In: "body"}}
 	var wrong []FieldDetail
@@ -105,18 +108,18 @@ func (d *Dispatcher) read(route Route, request events.APIGatewayV2HTTPRequest) (
 		}
 	}
 	if len(wrong) > 0 {
-		return nil, &refusedError{"Some values cannot be read.", wrong}
+		return &refusedError{"Some values cannot be read.", wrong}
 	}
 	if route.Body != nil {
 		if err := readBody(in, values, route.Body, request); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err := schema.Validate(values); err != nil {
-		return nil, &refusedError{"Some values are not what the API's document says.", explain(schema, err, places)}
+		return &refusedError{"Some values are not what the API's document says.", explain(schema, err, places)}
 	}
 	in.values = fit(schema, values)
-	return in, nil
+	return nil
 }
 
 // queryOf reads the query as it was sent, by name. The values are still escaped, as a

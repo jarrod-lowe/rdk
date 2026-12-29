@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"example.com/m/rdk-managed/httpapi"
+	"github.com/aws/aws-lambda-go/events"
 )
 
 // New makes the dispatcher that answers the function's requests with the methods of calls.
@@ -39,7 +40,9 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 		"GET /files/{path+}": {
 			Name: "files",
 			Auth: httpapi.IAM,
-			Raw:  calls.Files,
+			Raw: func(ctx context.Context, in *httpapi.Input) (events.APIGatewayV2HTTPResponse, error) {
+				return calls.Files(ctx, in.Event)
+			},
 		},
 		"GET /threads": {
 			Name: "listThreads",
@@ -139,7 +142,7 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 				return reply.replyModifyThreads(), nil
 			},
 		},
-	})
+	}, nil)
 }
 
 // schemas are what the requests and replies have to fit.

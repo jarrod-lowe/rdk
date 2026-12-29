@@ -17,6 +17,7 @@ import (
 // generator collects the code for the calls of one function.
 type generator struct {
 	doc      *openapi.Document
+	options  Options
 	problems openapi.Problems
 
 	names  map[string]openapi.Place // every type, and what it comes from
