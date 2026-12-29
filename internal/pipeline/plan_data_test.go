@@ -30,21 +30,21 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 		want    []string // types, or nothing at all
 		bucket  bool
 	}{
-		"a table is replaced":               {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", replace}}, []string{"aws_dynamodb_table"}, false},
-		"replaced, the new one first":       {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create", "delete"`}}, []string{"aws_dynamodb_table"}, false},
+		"a database is replaced":            {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", replace}}, []string{"aws_db_instance"}, false},
+		"replaced, the new one first":       {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", `"create", "delete"`}}, []string{"aws_db_instance"}, false},
 		"two of one type, and another":      {[]change{{"module.news.aws_kms_key.a", "aws_kms_key", destroy}, {"module.news.aws_kms_key.b", "aws_kms_key", replace}, {`module.news.module.deep["a.b"].aws_db_instance.x[0]`, "aws_db_instance", destroy}}, []string{"aws_db_instance", "aws_kms_key"}, false},
 		"a type nobody has heard of":        {[]change{{"module.news.acme_box.this", "acme_box", destroy}}, []string{"acme_box"}, false},
 		"the definition is gone":            {[]change{{"module.gone.aws_sqs_queue.this", "aws_sqs_queue", destroy}, {"module.gone.aws_sqs_queue_policy.this", "aws_sqs_queue_policy", destroy}}, []string{"aws_sqs_queue"}, false},
-		"gone, with a function":             {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}}, []string{"aws_dynamodb_table"}, false},
+		"gone, with a function":             {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_db_instance.this", "aws_db_instance", destroy}}, []string{"aws_db_instance"}, false},
 		"gone, with only a log group":       {[]change{{"module.gone.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}}, []string{"aws_cloudwatch_log_group"}, false},
-		"created":                           {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"create"`}}, nil, false},
-		"updated":                           {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"update"`}}, nil, false},
-		"forgotten":                         {[]change{{"module.news.aws_dynamodb_table.this", "aws_dynamodb_table", `"forget"`}}, nil, false},
+		"created":                           {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", `"create"`}}, nil, false},
+		"updated":                           {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", `"update"`}}, nil, false},
+		"forgotten":                         {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", `"forget"`}}, nil, false},
 		"one of rdk's functions":            {[]change{{"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}, {"module.worker.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", replace}}, nil, false},
 		"one of rdk's functions, gone":      {[]change{{"module.old.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.old.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", destroy}, {"module.old.aws_iam_role.this", "aws_iam_role", destroy}, {`module.old.aws_iam_role_policy.connections[0]`, "aws_iam_role_policy", destroy}}, nil, false},
 		"one of rdk's buckets, gone":        {[]change{{"module.old.aws_s3_bucket.this", "aws_s3_bucket", destroy}, {"module.old.aws_s3_bucket_abac.this", "aws_s3_bucket_abac", destroy}}, nil, true},
 		"rdk's own, in no module":           {[]change{{"terraform_data.workspace_guard", "terraform_data", destroy}}, nil, false},
-		"a custom module is now a function": {[]change{{"module.worker.aws_dynamodb_table.this", "aws_dynamodb_table", destroy}, {"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}}, []string{"aws_dynamodb_table"}, false},
+		"a custom module is now a function": {[]change{{"module.worker.aws_db_instance.this", "aws_db_instance", destroy}, {"module.worker.aws_lambda_function.this", "aws_lambda_function", replace}}, []string{"aws_db_instance"}, false},
 		"a function's log group, alone":     {[]change{{"module.worker.aws_cloudwatch_log_group.this", "aws_cloudwatch_log_group", replace}}, nil, false},
 		"one of rdk's connections, gone":    {[]change{{"module.worker_from_news.aws_lambda_permission.this", "aws_lambda_permission", destroy}}, nil, false},
 		"a bucket with force_destroy":       {[]change{{"module.news.aws_s3_bucket.this", "aws_s3_bucket", forced}}, nil, true},
@@ -115,7 +115,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, kind := range []string{"lambda", "s3bucket"} {
+	for _, kind := range []string{"dynamodbtable", "lambda", "s3bucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -319,6 +319,53 @@ func TestPlanSummaryWarnsWhenVersionsArePaused(t *testing.T) {
 				t.Errorf("it warns: %v, want %v\n%s", got, c.want, out)
 			}
 			mustNotContain(t, "summary", out, dataWarning)
+		})
+	}
+}
+
+// Rows go with their table, whoever's module it is in, and nothing brings them back.
+func TestPlanSummaryWarnsAboutTables(t *testing.T) {
+	const (
+		deleted = "**Warning:** this deletes or replaces a DynamoDB table, with all the rows in it: "
+		loses   = "**Warning:** this turns off the deletion protection of a table, or may do so."
+		on, off = `{"name": "hunter2", "deletion_protection_enabled": true}`, `{"name": "hunter2", "deletion_protection_enabled": false}`
+		table   = "`module.main.aws_dynamodb_table.this`"
+		custom  = "`module.news.aws_dynamodb_table.rows`"
+	)
+	for name, c := range map[string]struct {
+		address, change       string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":                {table, `"actions": ["delete"], "before": ` + on + `, "after": null`, true, false},
+		"deleted, not protected": {table, `"actions": ["delete"], "before": ` + off + `, "after": null`, true, false},
+		"replaced":               {table, `"actions": ["delete", "create"], "before": ` + on + `, "after": ` + on, true, false},
+		"replaced, new first":    {table, `"actions": ["create", "delete"], "before": ` + on + `, "after": ` + off, true, false},
+		"protection off":         {table, `"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+		"protection not known":   {table, `"actions": ["update"], "before": ` + on + `, "after": {}, "after_unknown": {"deletion_protection_enabled": true}`, false, true},
+		"protection on":          {table, `"actions": ["update"], "before": ` + off + `, "after": ` + on, false, false},
+		"another change":         {table, `"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false},
+		"never protected":        {table, `"actions": ["update"], "before": ` + off + `, "after": ` + off, false, false},
+		"no change":              {table, `"actions": ["no-op"], "before": ` + on + `, "after": ` + on, false, false},
+		"new":                    {table, `"actions": ["create"], "before": null, "after": ` + off, false, false},
+		"forgotten":              {table, `"actions": ["forget"], "before": ` + on + `, "after": null`, false, false},
+		"deleted, a custom one":  {custom, `"actions": ["delete"], "before": ` + off + `, "after": null`, true, false},
+		"off, a custom one":      {custom, `"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+strings.Trim(c.address, "`")+`", "type": "aws_dynamodb_table", "change": {`+c.change+`}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if got := strings.Contains(out, deleted+c.address+"."); got != c.wantDeleted || strings.Contains(out, deleted) != c.wantDeleted {
+				t.Errorf("it warns of a table that is deleted: %v, want %v\n%s", got, c.wantDeleted, out)
+			}
+			if got := strings.Contains(out, "with all its rows: "+c.address+"."); got != c.wantLoss || strings.Contains(out, loses) != c.wantLoss {
+				t.Errorf("it warns of lost protection: %v, want %v\n%s", got, c.wantLoss, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one table
 		})
 	}
 }
