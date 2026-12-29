@@ -187,6 +187,8 @@ func (p *policy) check(value int, text string) error {
 		return refused("it has a character that is not printable ASCII")
 	case strings.ContainsAny(text, special):
 		return refused("it has one of the characters " + special)
+	case text == "." || text == "..":
+		return refused("some programs take it for a folder, and change the path")
 	case strings.ContainsAny(text, p.separators[value]):
 		return refused("it has a character that separates it from the rest of the policy")
 	}

@@ -17,9 +17,9 @@ func with(resource string) Limit {
 func TestValuesThatAreRefused(t *testing.T) {
 	f := newFakeSTS(t)
 	l := limiterFor[order](t, f, with("arn:aws:s3:::files/x:${a}#${b}/*"))
-	good := []string{"a", "x y", `"`, `\`, `\u002a`, "a{b}", "{aws}", "~!@%^&()_+-=[]|;'<>,.", strings.Repeat("a", 256), strings.Repeat(`"`, 128)}
+	good := []string{"a", "x y", `"`, `\`, `\u002a`, "a{b}", "{aws}", "...", ".a", "~!@%^&()_+-=[]|;'<>,.", strings.Repeat("a", 256), strings.Repeat(`"`, 128)}
 	bad := []string{"", "*", "a*", "?", "a?b", "$", "${b}", "${aws:username}", "\x00", "a\nb", "\t", "\x7f", "é", "\xff", "\u202e", "\uff0a",
-		"a:b", "a#b", ":", strings.Repeat("a", 257), strings.Repeat(`"`, 129)}
+		".", "..", "a:b", "a#b", ":", strings.Repeat("a", 257), strings.Repeat(`"`, 129)}
 	for _, v := range good {
 		if _, err := configFor(l, context.Background(), order{v, "s"}); err != nil {
 			t.Errorf("%q is refused: %v", v, err)

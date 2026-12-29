@@ -21,7 +21,7 @@ import (
 // are good. The policy of a limit is made by the Effects of the targets, from the limit's own
 // settings, so that a limit and a connection cannot disagree on what a setting means.
 //
-// A limit with an error has no Policy, and there is no graph then. The kind still gets it,
+// A limit with an error, or on a connection with one, has no Policy, and there is no graph then. The kind still gets it,
 // so that all errors are reported at once.
 func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Definition, lookup func(string) (kind.Kind, bool), pn Names) ([]offer.Limit, []diag.Diagnostic) {
 	if len(c.Limits) == 0 {
@@ -39,9 +39,6 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn,
 			field: "limits." + given.Name}
 		limit := r.resolve(given)
-		if len(r.ds) > 0 {
-			limit.Policy = ""
-		}
 		out, ds = append(out, limit), append(ds, r.ds...)
 		for _, e := range limit.Allow {
 			unnamed = unnamed || pn.unnamed(e.Target)
@@ -90,10 +87,12 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	r.variables = map[string]offer.Length{}
 	out := offer.Limit{Name: given.Name, Description: given.Description, Values: given.Values, Variables: r.variables}
 	var statements []json.RawMessage
+	whole := true
 	for _, cn := range given.Allow {
 		field := fmt.Sprintf("%s.allow.%s[%d]", r.field, cn.Target, cn.Entry)
 		settings, policies, ok := r.entry(field, cn, given.Values)
 		if !ok {
+			whole = false
 			continue
 		}
 		if slices.ContainsFunc(out.Allow, func(e offer.LimitEntry) bool {
@@ -138,7 +137,9 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	if err != nil {
 		r.bug(r.field, "writing the policy: %v", err)
 	}
-	out.Policy = string(policy)
+	if whole && len(r.ds) == 0 {
+		out.Policy = string(policy)
+	}
 	return out
 }
 

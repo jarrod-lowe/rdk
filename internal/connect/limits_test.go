@@ -360,3 +360,24 @@ func TestTheTextOfAPolicy(t *testing.T) {
 		t.Errorf("policy = %s\nwant     %s", got, want)
 	}
 }
+
+// Each connection delivers the ARN of its own target, so its length is that of its own name.
+func TestTheLengthOfAVariableIsFromItsOwnConnection(t *testing.T) {
+	for _, other := range []string{"a", "z"} { // before and after photos
+		defs := limited(user("user"), folder("${user}/"))
+		defs[0].Connections = append(defs[0].Connections, conn(other, nil))
+		defs = append(defs, def("longer", other, "o.yaml"))
+		k := limitKinds()
+		k["longer"] = folders{fakeTarget: fakeTarget{name: "longer"}, change: func(_ map[string]any, out []offer.Effect) []offer.Effect {
+			return append(out[:2:2], offer.Pair("bucket_arn", offer.RefTo("arn", ""), offer.Between(500, 900)))
+		}}
+		g, ds := resolve(defs, k.lookup)
+		if len(ds) > 0 {
+			t.Fatalf("%+v", ds)
+		}
+		n, _ := g.Node("fn")
+		if want := map[string]offer.Length{"PHOTOS_BUCKET_ARN": offer.Between(20, 70)}; !reflect.DeepEqual(n.Limits[0].Variables, want) {
+			t.Errorf("beside %q: %+v", other, n.Limits[0].Variables)
+		}
+	}
+}
