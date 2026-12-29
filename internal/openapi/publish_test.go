@@ -321,6 +321,7 @@ paths:
   /either: {get: {operationId: either, security: [{signed: []}, {}], responses: {"200": {description: d}}}}
   /both: {get: {operationId: both, security: [{signed: [], key: []}], responses: {"200": {description: d}}}}
   /none: {get: {operationId: none, security: [{gone: []}], responses: {"200": {description: d}}}}
+  /empty: {get: {operationId: empty, security: [{}], responses: {"200": {description: d}}}}
 components:
   securitySchemes:
     signed: {type: http, scheme: AWS4-HMAC-SHA256}
@@ -332,9 +333,9 @@ components:
 	}
 	got := map[string]string{}
 	for _, c := range d.Calls {
-		got[c.OperationID] = string(c.Auth.Check) + " " + c.Auth.Scope
+		got[c.OperationID] = string(c.Auth.Check) + " " + c.Auth.Scope + string(c.Auth.Unknown)
 	}
-	if diff := cmp.Diff(map[string]string{"own": " ", "top": "iam ", "login": "token api", "scopes": "token ", "key": " ", "either": " ", "both": " ", "none": " "}, got); diff != "" {
+	if diff := cmp.Diff(map[string]string{"own": " open", "top": "iam ", "login": "token api", "scopes": "token ", "key": " scheme", "either": " several", "both": " several", "none": " scheme", "empty": " open"}, got); diff != "" {
 		t.Error(diff)
 	}
 	if d.Published != nil {
@@ -417,5 +418,44 @@ func TestEveryDocumentIsReadAgain(t *testing.T) {
 	})
 	if err != nil || n < 6 {
 		t.Errorf("%d documents, %v", n, err)
+	}
+}
+
+// The copy of another API's document: one form for one content, and the document is read from it.
+func TestTheCopyOfADocument(t *testing.T) {
+	const yaml = "openapi: 3.1.0\ninfo: {title: t, version: '1', x-a: 1}\npaths:\n  /b: {get: {operationId: b, security: [{s: []}], responses: {'200': {description: d}}}}\n  /a: {get: {operationId: a, responses: {'200': {description: d}}}}\ncomponents: {securitySchemes: {s: {scheme: aws4-hmac-sha256, type: http}}}\n"
+	const json = `{"paths":{"/a":{"get":{"responses":{"200":{"description":"d"}},"operationId":"a"}},"/b":{"get":{"operationId":"b","security":[{"s":[]}],"responses":{"200":{"description":"d"}}}}},
+		"components":{"securitySchemes":{"s":{"type":"http","scheme":"aws4-hmac-sha256"}}},"info":{"version":"1","title":"t"},"openapi":"3.1.0"}`
+	a, err := Canonical([]byte(yaml), "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Canonical([]byte(json), "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Canonical(a.Published, "core")
+	if err != nil || string(a.Published) != string(b.Published) || string(a.Published) != string(again.Published) || strings.Contains(string(a.Published), "x-a") {
+		t.Errorf("%v\n%s\n%s\n%s", err, a.Published, b.Published, again.Published)
+	}
+	if len(a.Calls) != 2 || a.Calls[1].Auth.Check != AuthIAM || a.File != "core" {
+		t.Errorf("%+v", a)
+	}
+	// What an API of rdk's publishes is in this form already.
+	d := mustParse(t, document("3.1.0", secure, "  /a: {x-amazon-apigateway-any-method: "+op("a")+"}", ""))
+	if own, err := Canonical(d.Published, "core"); err != nil || string(own.Published) != string(d.Published) {
+		t.Errorf("%v\n%s", err, cmp.Diff(string(d.Published), string(own.Published)))
+	}
+	// The project's own file gives the same, for whoever names that one.
+	if own, err := Canonical([]byte(document("3.1.0", secure, "  /a: {x-amazon-apigateway-any-method: "+op("a")+"}", "")), "core"); err != nil || string(own.Published) != string(d.Published) {
+		t.Errorf("%v", err)
+	}
+	for _, bad := range []string{"", "<html></html>", "a: 1", "openapi: 3.1.0", `{"message":"Not Found"}`} {
+		if d, err := Canonical([]byte(bad), "core"); err == nil {
+			t.Errorf("%q: %+v", bad, d)
+		}
+	}
+	if b, err := JSON([]byte("a: [1, x]"), "core"); err != nil || string(b) != `{"a":[1,"x"]}` {
+		t.Errorf("%s, %v", b, err)
 	}
 }
