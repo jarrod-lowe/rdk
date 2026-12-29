@@ -272,7 +272,7 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 			out = append(out, r.GoRequires()...)
 		}
 		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
-			out = append(out, l.LimitGoRequires()...)
+			out = append(out, l.LimitGoRequires(d.HasRowLimits())...)
 		}
 	}
 	slices.SortFunc(out, func(a, b emit.GoRequire) int { return strings.Compare(a.Path, b.Path) })

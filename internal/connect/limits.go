@@ -37,15 +37,17 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 	unnamed := false
 	through, more := throughLimits(c, links)
 	ds = append(ds, more...)
+	var allowed []allowedEntry
 	for _, given := range c.Limits {
 		r := limitResolver{c: c, limiter: limiter, links: links, byName: byName, lookup: lookup, names: pn, through: through,
 			field: "limits." + given.Name}
 		limit := r.resolve(given)
-		limits, ds = append(limits, limit), append(ds, r.ds...)
+		limits, ds, allowed = append(limits, limit), append(ds, r.ds...), append(allowed, r.allowed...)
 		for _, e := range limit.Allow {
 			unnamed = unnamed || pn.unnamed(e.Target)
 		}
 	}
+	ds = append(ds, writableRows(c, limits, allowed)...)
 	for _, fe := range limiter.CheckLimits(c.Attrs, limits) {
 		if unnamed && fe.Code == diag.CodeLimitPolicyUnchecked {
 			continue // the error for the name is enough
@@ -69,6 +71,97 @@ func resolveLimits(c parse.Definition, links []Link, byName map[string]parse.Def
 		needed = append(needed, r)
 	}
 	return limits, needed, ds
+}
+
+// allowedEntry is what one entry of a limit's allow lets through.
+type allowedEntry struct {
+	field, target string
+	policies      []offer.IdentityPolicy
+}
+
+// writableRows refuses each entry of any limit that could write the rows in which a value from
+// rows finds a caller's ids. The code could else add an id to the caller's own.
+func writableRows(c parse.Definition, limits []offer.Limit, allowed []allowedEntry) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	for _, e := range allowed {
+		field := writableFrom(limits, e)
+		if field == "" {
+			continue
+		}
+		ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitRowsWritable, File: c.File, Field: e.field,
+			Summary: fmt.Sprintf("%q could write the rows that say which ids a caller has for %q, so the function could add one", e.field, field),
+			Hint:    "make that entry read-only, hold it to other rows, or write those rows in another function"})
+	}
+	return ds
+}
+
+// writableFrom is the first value from rows whose rows the entry could write, or "".
+func writableFrom(limits []offer.Limit, e allowedEntry) string {
+	for _, l := range limits {
+		for _, v := range l.Values {
+			if v.Source != offer.FromRows || v.Rows.In != e.target {
+				continue
+			}
+			for _, p := range e.policies {
+				writes := p.Effect == "Allow" && slices.ContainsFunc(p.Actions, func(a string) bool {
+					return slices.ContainsFunc(v.Rows.Table.Writes, func(w string) bool { return covers(strings.ToLower(a), strings.ToLower(w)) })
+				})
+				if writes && slices.ContainsFunc(v.Rows.Table.Needs, func(n offer.IdentityPolicy) bool { return !apart(p.Condition, n.Condition) }) {
+					return "limits." + l.Name + ".values." + v.Name
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// apart says whether no call can meet both conditions: they have the same test of the same key,
+// with no value in common. It can only err by saying no.
+func apart(a, b []perm.Operator) bool {
+	for _, one := range a {
+		if strings.Contains(one.Name, "Not") {
+			continue
+		}
+		for _, other := range b {
+			if one.Name != other.Name {
+				continue
+			}
+			for _, k := range one.Keys {
+				for _, o := range other.Keys {
+					if strings.EqualFold(k.Name, o.Name) && !slices.ContainsFunc(k.Values, func(v string) bool {
+						return slices.ContainsFunc(o.Values, func(w string) bool { return overlap(v, w) })
+					}) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// overlap says whether some text could match both patterns. A caller's value counts as a *.
+func overlap(a, b string) bool {
+	x, y := []rune(parse.Placeholder.ReplaceAllString(a, "*")), []rune(parse.Placeholder.ReplaceAllString(b, "*"))
+	// next[j] says whether the rest of x after i, and of y from j, overlap.
+	next := make([]bool, len(y)+1)
+	for i := len(x); i >= 0; i-- {
+		row := make([]bool, len(y)+1)
+		for j := len(y); j >= 0; j-- {
+			switch {
+			case i == len(x) && j == len(y):
+				row[j] = true
+			case i < len(x) && x[i] == '*':
+				row[j] = next[j] || j < len(y) && row[j+1]
+			case j < len(y) && y[j] == '*':
+				row[j] = row[j+1] || i < len(x) && next[j]
+			case i < len(x) && j < len(y):
+				row[j] = next[j+1] && (x[i] == y[j] || x[i] == '?' || y[j] == '?')
+			}
+		}
+		next = row
+	}
+	return next[0]
 }
 
 // passed is what every limit of a definition lets through whole.
@@ -136,6 +229,7 @@ type limitResolver struct {
 
 	field     string
 	variables map[string]offer.Length
+	allowed   []allowedEntry
 	ds        []diag.Diagnostic
 }
 
@@ -150,6 +244,12 @@ func (r *limitResolver) bug(field, format string, args ...any) {
 func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	r.variables = map[string]offer.Length{}
 	out := offer.Limit{Name: given.Name, Description: given.Description, Values: given.Values, Through: r.through.targets, Variables: r.variables}
+	out.Values = slices.Clone(given.Values)
+	for i, v := range out.Values {
+		if v.Source == offer.FromRows {
+			out.Values[i].Rows = r.rows(r.field+".values."+v.Name, *v.Rows)
+		}
+	}
 	var statements []json.RawMessage
 	whole := true
 	for _, cn := range given.Allow {
@@ -165,6 +265,7 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 			r.fail(diag.CodeConnectionMultiple, field, fmt.Sprintf("%q allows the same as an entry before it", field), "remove one of them")
 			continue
 		}
+		r.allowed = append(r.allowed, allowedEntry{field, cn.Target, policies})
 		out.Allow = append(out.Allow, offer.LimitEntry{Target: cn.Target, Settings: settings})
 		for _, p := range policies {
 			text, err := r.statement(cn.Target, p)
@@ -188,9 +289,10 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	used := map[string]bool{}
 	for _, cn := range given.Allow {
 		for _, setting := range cn.Settings {
-			text, _ := setting.(string)
-			for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
-				used[m[1]] = true
+			for _, text := range parse.Texts(setting) {
+				for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
+					used[m[1]] = true
+				}
 			}
 		}
 	}
@@ -214,18 +316,80 @@ func (r *limitResolver) resolve(given parse.Limit) offer.Limit {
 	return out
 }
 
-// entry checks one entry of allow. It returns its settings, and what they allow.
-func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.LimitValue) (map[string]any, []offer.IdentityPolicy, bool) {
-	at := r.field + ".allow." + cn.Target
+// rows checks where a caller's ids are: in a table that the function may query for them, by its
+// connections. It returns that with what the table's kind says.
+func (r *limitResolver) rows(field string, rows offer.LimitRows) *offer.LimitRows {
+	if hint, ok := r.connected(rows.In, "add the connection: the function reads the rows itself"); !ok {
+		r.fail(diag.CodeLimitNotConnected, field+".in", fmt.Sprintf("%q is %q, which %q does not connect to", field+".in", rows.In, r.c.Name), hint)
+		return &rows
+	}
+	t := r.byName[rows.In]
+	tk, _ := r.lookup(t.Kind)
+	keeper, ok := tk.(kind.RowKeeper)
+	if !ok {
+		r.fail(diag.CodeLimitRowsNoTable, field+".in", fmt.Sprintf("%q is %q, whose kind is %q and has no rows", field+".in", rows.In, t.Kind), "name a dynamodb-table that the function connects to")
+		return &rows
+	}
+	var given []offer.IdentityPolicy
+	linked := false
+	for _, l := range r.links {
+		if l.Target == rows.In {
+			linked = true
+			given = append(given, statementsOf(l.Effects)...)
+		}
+	}
+	if !linked {
+		return &rows // the connection has an error, which is reported
+	}
+	rows.Table = keeper.RowTable(t.Attrs, rows.Partition)
+	if rows.Variable, _, ok = r.delivered(rows.In, rows.Table.Name); !ok {
+		r.bug(field, "the connection to %q does not deliver the output %q", rows.In, rows.Table.Name)
+	}
+	if err := excess(rows.Table.Needs, given); err != nil {
+		hint := fmt.Sprintf("connect to %q without rows; the profile read-only is enough", rows.In)
+		if start, _, _ := strings.Cut(rows.Partition, "${"); start != "" {
+			hint = fmt.Sprintf("give the function a connection to %q with rows: [%q]; the profile read-only is enough", rows.In, start+"*")
+		}
+		r.fail(diag.CodeLimitRowsNotReadable, field+".partition", fmt.Sprintf("the function cannot read the rows that %q names: %v", field+".partition", err), hint)
+	}
+	return &rows
+}
+
+// connected says whether the definition connects to the target, and if not, what to do.
+func (r *limitResolver) connected(target, hint string) (string, bool) {
 	var connected []string
 	for _, o := range r.c.Connections {
 		connected = append(connected, o.Target)
 	}
-	if !slices.Contains(connected, cn.Target) {
-		hint := "add the connection: a limit narrows what a connection gives, and gives nothing itself"
-		if best, near := parse.Nearest(cn.Target, connected); near {
-			hint = fmt.Sprintf("did you mean %q?", best)
+	if best, near := parse.Nearest(target, connected); near {
+		hint = fmt.Sprintf("did you mean %q?", best)
+	}
+	return hint, slices.Contains(connected, target)
+}
+
+// delivered is the variable in which a connection delivers an output of its target.
+func (r *limitResolver) delivered(target, output string) (string, offer.Length, bool) {
+	for _, l := range r.links {
+		if l.Target != target {
+			continue
 		}
+		for _, e := range l.Effects {
+			kv, ok := e.Pair()
+			if !ok {
+				continue
+			}
+			if o, s, isRef := kv.Value.Ref(); isRef && o == output && s == "" {
+				return r.limiter.DeliveredKey(target, kv.Key), kv.ValueLength, true
+			}
+		}
+	}
+	return "", offer.Length{}, false
+}
+
+// entry checks one entry of allow. It returns its settings, and what they allow.
+func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.LimitValue) (map[string]any, []offer.IdentityPolicy, bool) {
+	at := r.field + ".allow." + cn.Target
+	if hint, ok := r.connected(cn.Target, "add the connection: a limit narrows what a connection gives, and gives nothing itself"); !ok {
 		r.fail(diag.CodeLimitNotConnected, at, fmt.Sprintf("%q allows something on %q, which %q does not connect to", at, cn.Target, r.c.Name), hint)
 		return nil, nil, false
 	}
@@ -253,7 +417,7 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
-			"remove it: the credentials of a limit then reach nothing there; so far only a connection to an s3-bucket can be narrowed. For the rest, use a function without limits")
+			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket or a dynamodb-table can be narrowed. For the rest, use a function without limits")
 		return nil, nil, false
 	}
 	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)
@@ -302,20 +466,25 @@ func (r *limitResolver) placeholders(field string, fields []schema.Field, settin
 	}
 	ok := true
 	for _, f := range fields {
-		text, _ := settings[f.Name].(string)
 		if !f.InLimit {
 			continue // parse has refused any there
 		}
-		for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
-			if slices.Contains(names, m[1]) {
-				continue
+		for i, text := range parse.Texts(settings[f.Name]) {
+			at := field + "." + f.Name
+			if f.Type == schema.ListType {
+				at = fmt.Sprintf("%s[%d]", at, i)
 			}
-			ok = false
-			hint := "the values are " + strings.Join(names, ", ") + ": use one, or add it to values"
-			if best, near := parse.Nearest(m[1], names); near {
-				hint = fmt.Sprintf("did you mean %q?", best)
+			for _, m := range parse.Placeholder.FindAllStringSubmatch(text, -1) {
+				if slices.Contains(names, m[1]) {
+					continue
+				}
+				ok = false
+				hint := "the values are " + strings.Join(names, ", ") + ": use one, or add it to values"
+				if best, near := parse.Nearest(m[1], names); near {
+					hint = fmt.Sprintf("did you mean %q?", best)
+				}
+				r.fail(diag.CodeLimitValueUndefined, at, fmt.Sprintf("%q uses ${%s}, which is not one of the limit's values", at, m[1]), hint)
 			}
-			r.fail(diag.CodeLimitValueUndefined, field+"."+f.Name, fmt.Sprintf("%q uses ${%s}, which is not one of the limit's values", field+"."+f.Name, m[1]), hint)
 		}
 	}
 	return ok
@@ -327,21 +496,9 @@ func (r *limitResolver) statement(target string, p offer.IdentityPolicy) (json.R
 	var bad error
 	text := func(v offer.Value) string {
 		return v.Render(func(output, suffix string) string {
-			for _, l := range r.links {
-				if l.Target != target {
-					continue
-				}
-				for _, e := range l.Effects {
-					kv, ok := e.Pair()
-					if !ok {
-						continue
-					}
-					if o, s, isRef := kv.Value.Ref(); isRef && o == output && s == "" {
-						key := r.limiter.DeliveredKey(target, kv.Key)
-						r.variables[key] = kv.ValueLength
-						return "${env:" + key + "}" + suffix
-					}
-				}
+			if key, length, ok := r.delivered(target, output); ok {
+				r.variables[key] = length
+				return "${env:" + key + "}" + suffix
 			}
 			bad = fmt.Errorf("it refers to the output %q, which the connection does not deliver", output)
 			return ""

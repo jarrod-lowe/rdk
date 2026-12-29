@@ -27,7 +27,7 @@ func (fakeLimiter) GoRequires() []emit.GoRequire                              { 
 func (fakeLimiter) LimitPolicies() []offer.IdentityPolicy {
 	return []offer.IdentityPolicy{{Effect: "Allow", Actions: []string{"x:Narrow"}, Resources: []offer.Value{offer.Literal("*")}}}
 }
-func (fakeLimiter) LimitGoRequires() []emit.GoRequire { return nil }
+func (fakeLimiter) LimitGoRequires(bool) []emit.GoRequire { return nil }
 func (fakeLimiter) DeliveredKey(target, key string) string {
 	return strings.ToUpper(strings.ReplaceAll(target, "-", "_") + "_" + key)
 }

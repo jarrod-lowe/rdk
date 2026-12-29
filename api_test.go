@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -20,17 +21,22 @@ var apiProject = map[string]string{
 	"go.mod":           "module example.com/limited\n\ngo 1.26\n",
 	"rdk/config.yaml":  "kind: config\nname: demo\n",
 	"rdk/uploads.yaml": "kind: s3-bucket\nname: uploads\ndescription: d\n",
-	"rdk/core.yaml":    "kind: http-api\nname: core\ndescription: d\nopenapi: api/openapi.yaml\n",
+	"rdk/web.yaml":     "kind: http-api\nname: web\ndescription: d\nopenapi: api/openapi.yaml\n",
+	"rdk/core.yaml":    "kind: dynamodb-table\nname: core\ndescription: d\n",
 	"rdk/mail.yaml":    "kind: lambda\nname: mail\ndescription: d\n",
 	"rdk/my-files.yaml": `kind: lambda
 name: my-files
 description: d
-connections: { uploads: [{}] }
+connections: { uploads: [{}], core: [{ rows: ["A#*"] }, { profile: read-only, rows: ["LOGIN#*"] }] }
 limits:
   own-files:
     description: The folder of the role that calls
     values: { who: { from: caller.role } }
     allow: { uploads: [{ folder: "users/${who}" }] }
+  one-account:
+    description: One of the caller's accounts
+    values: { account: { from: rows, in: core, partition: "LOGIN#${caller.role}", sort: "ACCT#${account}" } }
+    allow: { core: [{ rows: ["A#${account}#*"] }] }
 `,
 	"api/openapi.yaml": `openapi: 3.1.0
 info: { title: t, version: "1" }
@@ -113,6 +119,7 @@ func (h *Handler) ListThreads(_ context.Context, request api.ListThreadsRequest)
 
 import (
 	"context"
+	"strings"
 
 	api "example.com/limited/rdk-managed/api/my-files"
 	"example.com/limited/rdk-managed/lambda/my-files/limits"
@@ -120,6 +127,9 @@ import (
 
 func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, caller limits.Limits) (api.GetFileReply, error) {
 	cfg, err := caller.OwnFiles(ctx)
+	if account, ok := strings.CutPrefix(request.Name, "account-"); ok {
+		cfg, err = caller.OneAccount(ctx, account)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +184,7 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 
 	bin := t.TempDir()
 	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/lambda/mail")
-	answers, _ := runFunction(t, bin,
+	answers, _ := runFunction(t, bin, nil,
 		event("GET /threads", "null", "tags=a%2Cb&tags=c", "reader"),
 		event("GET /threads", "null", "tags=secret", "reader"),
 		event("GET /threads/{id}", `{"id": "1"}`, "", "reader"),
@@ -187,13 +197,21 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 	bin = t.TempDir()
 	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/launcher")
 	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "function"), "./rdk-managed/lambda/my-files")
-	answers, policies := runFunction(t, bin,
+	answers, asked := runFunction(t, bin, map[string][]string{"LOGIN#reader": {"ACCT#1"}},
 		event("GET /files/{name}", `{"name": "a"}`, "", "reader"),
 		event("GET /files/{name}", `{"name": "a"}`, "", ""),
-		event("ANY /{rest+}", `{"rest": "a/b"}`, "", "reader"))
-	check(answers, []want{{200, "TElNSVRFRC0xIGE="}, {403, "not allowed"}, {501, "not implemented"}}) // LIMITED-1 a
-	if len(policies) != 1 || !strings.Contains(policies[0], "demo-dev-uploads/users/reader/") {
-		t.Errorf("STS was asked for %v", policies)
+		event("ANY /{rest+}", `{"rest": "a/b"}`, "", "reader"),
+		event("GET /files/{name}", `{"name": "account-1"}`, "", "reader"),
+		event("GET /files/{name}", `{"name": "account-2"}`, "", "reader"))
+	check(answers, []want{
+		{200, "TElNSVRFRC0xIGE="}, {403, "not allowed"}, {501, "not implemented"}, // LIMITED-1 a
+		{200, base64.StdEncoding.EncodeToString([]byte("LIMITED-2 account-1"))}, {500, ""}, // the id is not the caller's
+	})
+	// Which accounts a caller has is read once for each request, after AWS has said who it is.
+	for i, want := range []string{"Query LOGIN#reader", "demo-dev-uploads/users/reader/", "Query LOGIN#reader", "Query LOGIN#reader", `"A#1#*"`, "Query LOGIN#reader"} {
+		if len(asked) != 6 || !strings.Contains(asked[i], want) {
+			t.Fatalf("AWS was asked %q", asked)
+		}
 	}
 
 	// With a call taken away, the compiler refuses the method that is left, as rdk said.
