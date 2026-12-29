@@ -60,6 +60,9 @@ func (Kind) CodeChecks() []codecheck.Name {
 	return []codecheck.Name{codecheck.GoTest, codecheck.GoLint, codecheck.GoVuln}
 }
 
+// Policies lists the kinds of policy that a function accepts.
+func (Kind) Policies() []string { return []string{"policy/lambda"} }
+
 func intp(n int) *int { return &n }
 
 // Schema returns the lambda kind's field metadata.

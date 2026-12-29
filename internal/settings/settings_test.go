@@ -29,8 +29,8 @@ func sizes(file string, bySize map[string]values) parse.Definition {
 	for name, v := range bySize {
 		byName[name] = map[string]any{"memory_mb": v}
 	}
-	return parse.Definition{Kind: "policy", Name: strings.TrimSuffix(file, ".yaml"), File: file,
-		Attrs: map[string]any{"sizes": map[string]any{"lambda": byName}}}
+	return parse.Definition{Kind: "policy/lambda", Name: strings.TrimSuffix(file, ".yaml"), File: file,
+		Attrs: map[string]any{"sizes": byName}}
 }
 
 // defaults is a policy with defaults for lambda.
@@ -39,8 +39,8 @@ func defaults(file string, bySetting map[string]values) parse.Definition {
 	for name, v := range bySetting {
 		m[name] = v
 	}
-	return parse.Definition{Kind: "policy", Name: strings.TrimSuffix(file, ".yaml"), File: file,
-		Attrs: map[string]any{"defaults": map[string]any{"lambda": m}}}
+	return parse.Definition{Kind: "policy/lambda", Name: strings.TrimSuffix(file, ".yaml"), File: file,
+		Attrs: map[string]any{"defaults": m}}
 }
 
 // The first that says something: the definition or its size, a policy's default for the
@@ -170,22 +170,22 @@ func TestMessages(t *testing.T) {
 			diag.CodeSizeUnknown, "thumbnailer.yaml", `"size" is "lareg", which no policy defines for lambda`, "the sizes for lambda are large and small"},
 		"no size at all": {[]parse.Definition{large},
 			diag.CodeSizeUnknown, "thumbnailer.yaml", `"size" is "large", and no policy defines any size for lambda`,
-			"add a file such as rdk/sizes.yaml:\n  kind: policy\n  name: sizes\n  description: What each size means\n  sizes:\n    lambda:\n      large: { memory_mb: { default: 384, prod: 512 } }"},
+			"add a file such as rdk/sizes.yaml:\n  kind: policy/lambda\n  name: sizes\n  description: What each size means\n  sizes:\n    large: { memory_mb: { default: 384, prod: 512 } }"},
 		"size and memory_mb": {[]parse.Definition{function("thumbnailer", map[string]any{"size": "large", "memory_mb": 256}), sizes("sizes.yaml", both)},
 			diag.CodeSizeWithSetting, "thumbnailer.yaml", `both "size" and "memory_mb" are given`, `keep "size", or keep "memory_mb", which is then the same in every environment`},
 		"a type with no value, in a size that nothing uses": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"prod": 512}})},
-			diag.CodeSizeIncomplete, "sizes.yaml", `"sizes.lambda.large.memory_mb" has no value for the type dev, which the environment dev has`,
+			diag.CodeSizeIncomplete, "sizes.yaml", `"sizes.large.memory_mb" has no value for the type dev, which the environment dev has`,
 			"add dev, or add default for every type that is not listed"},
 		"the name of an environment": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"default": 384, "prod-eu": 512}})},
-			diag.CodePolicyTypeUnknown, "sizes.yaml", `"sizes.lambda.large.memory_mb" has the key "prod-eu", which is not a type of environment`,
+			diag.CodePolicyTypeUnknown, "sizes.yaml", `"sizes.large.memory_mb" has the key "prod-eu", which is not a type of environment`,
 			"the keys are dev, stage, prod and default. The environment prod-eu has the type prod"},
 		"the name of an environment, in a default": {[]parse.Definition{defaults("house.yaml", map[string]values{"log_retention_days": {"prod-eu": 365}})},
-			diag.CodePolicyTypeUnknown, "house.yaml", `"defaults.lambda.log_retention_days" has the key "prod-eu", which is not a type of environment`,
+			diag.CodePolicyTypeUnknown, "house.yaml", `"defaults.log_retention_days" has the key "prod-eu", which is not a type of environment`,
 			"the keys are dev, stage, prod and default. The environment prod-eu has the type prod"},
 		"one default, twice": {[]parse.Definition{defaults("house.yaml", map[string]values{"log_retention_days": {"default": 7, "prod": 365}}), defaults("more.yaml", map[string]values{"log_retention_days": {"prod": 731}})},
-			diag.CodeDefaultDuplicate, "more.yaml", `"defaults.lambda.log_retention_days.prod" is also given in house.yaml`, "keep one of the two"},
+			diag.CodeDefaultDuplicate, "more.yaml", `"defaults.log_retention_days.prod" is also given in house.yaml`, "keep one of the two"},
 		"twice": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"default": 384}}), sizes("more.yaml", map[string]values{"large": {"default": 512}})},
-			diag.CodeSizeDuplicate, "sizes.yaml", `the size "large" for lambda is also defined in more.yaml`, "keep one of the two"},
+			diag.CodeSizeDuplicate, "sizes.yaml", `the size "large" is also defined in more.yaml`, "keep one of the two"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defs := append(slices.Clone(envs), tt.defs...)

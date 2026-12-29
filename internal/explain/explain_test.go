@@ -16,7 +16,7 @@ const (
 	function = "kind: lambda\nname: api\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
 	dev      = "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: a\n"
 	prod     = "kind: environment\nname: prod-eu\ndescription: d\ntype: prod\naccount: a\n"
-	house    = "kind: policy\nname: house\ndescription: d\ndefaults:\n  lambda:\n    log_retention_days: { default: 7, prod: 365 }\n"
+	house    = "kind: policy/lambda\nname: house\ndescription: d\ndefaults:\n  log_retention_days: { default: 7, prod: 365 }\n"
 )
 
 func resource(t *testing.T, name, env string, files map[string]string) (Explanation, []diag.Diagnostic, error) {
@@ -32,7 +32,7 @@ func resource(t *testing.T, name, env string, files map[string]string) (Explanat
 // The owner chose this layout, so it is compared as it is.
 func TestTable(t *testing.T) {
 	const (
-		sizes = "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  lambda:\n    log_retention_days: { default: 7, prod: 365 }\n"
+		sizes = "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  log_retention_days: { default: 7, prod: 365 }\n"
 		live  = "kind: environment\nname: prod\ndescription: d\ntype: prod\naccount: a\n"
 	)
 	for name, tt := range map[string]struct {
@@ -77,7 +77,7 @@ log_retention_days  7      7      365    a default in rdk/house.yaml
 there are no environments yet, so the columns are the types of environment`},
 		// rdk's own default never takes the place of a size (DD-29).
 		"no environments, and a size without some types": {"", map[string]string{"api.yaml": function + "size: large\n",
-			"sizes.yaml": "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: { dev: 256 } }\ndefaults:\n  lambda:\n    memory_mb: { default: 512 }\n"}, `
+			"sizes.yaml": "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: { dev: 256 } }\ndefaults:\n  memory_mb: { default: 512 }\n"}, `
                     dev    stage  prod
 memory_mb           256    none   none   size "large" in rdk/sizes.yaml
 timeout_seconds     10     10     10     rdk's own default

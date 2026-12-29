@@ -1804,9 +1804,9 @@ so they should be short, and like the names in resources. A type is still not a 
 
 ## DD-29 — Named sizes, in policies
 
-**Decision (the user's, 2026-12-27).** A definition says `size: large`, and a file of `kind: policy` says what `large`
+**Decision (the user's, 2026-12-27).** A definition says `size: large`, and a file of `kind: policy/lambda` says what `large`
 means in each type of environment. The definition still says nothing about environments (DD-9). The design is
-`docs/superpowers/specs/2026-12-27-policies-design.md`.
+`docs/superpowers/specs/2026-12-27-policies-design.md`. (The kind was plain `policy`, with a level for `lambda`, until DD-36.)
 
 - **A size sets only a function's memory.** A kind marks the settings that a size may set, in its schema (`Sized`).
 - **Every project names and defines its own sizes, and none is built in.** So an upgrade of rdk cannot change what `large`
@@ -2024,6 +2024,6 @@ interface is as it was.
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
-| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain` |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain` |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

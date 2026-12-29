@@ -230,13 +230,12 @@ A function can ask for its memory by the name of a size, such as `size: large`, 
 and the numbers are yours:
 
 ```yaml
-kind: policy
+kind: policy/lambda
 name: sizes
 description: What each size means
 sizes:
-  lambda:
-    small: { memory_mb: { default: 128, prod: 256 } }
-    large: { memory_mb: { default: 384, prod: 512 } }
+  small: { memory_mb: { default: 128, prod: 256 } }
+  large: { memory_mb: { default: 384, prod: 512 } }
 ```
 
 `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
@@ -247,12 +246,11 @@ function's logs for 30 days. With this in `rdk/house.yaml`, it is a year in
 production, and a week elsewhere:
 
 ```yaml
-kind: policy
+kind: policy/lambda
 name: house
 description: What holds unless a definition says otherwise
 defaults:
-  lambda:
-    log_retention_days: { default: 7, prod: 365 }
+  log_retention_days: { default: 7, prod: 365 }
 ```
 
 `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the

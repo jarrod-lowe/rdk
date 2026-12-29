@@ -1,11 +1,12 @@
-// Package policy is the policy kind: what holds for the whole project and not for one
-// resource (DD-29). That is sizes and defaults. A definition asks for a size by
-// name (`size: large`), and a policy says what the name means in each type of
-// environment. A default is for what a definition leaves out (DD-30).
+// Package policy is the kinds of policy: what holds for the whole project and not for one
+// resource (DD-29). Each is about one kind of resource, and is called after it, such as
+// policy/lambda (DD-36). A definition asks for a size by name (`size: large`), and a
+// policy says what the name means in each type of environment. A default is for what a
+// definition leaves out (DD-30).
 //
-// Like config it has a schema and no module. It knows no kind: it is given the others,
-// and takes from their schemas the settings that a size may set (schema.Field.Sized),
-// and those that can have a default (schema.Field.RdkDefault). What each comes to for a
+// Like config they have a schema and no module. A policy is made from the schema of the
+// kind that it is about: from the settings that a size may set (schema.Field.Sized), and
+// those that can have a default (schema.Field.RdkDefault). What each comes to for a
 // definition is decided in internal/settings.
 package policy
 
@@ -22,40 +23,43 @@ import (
 // Default is the key, beside the types of environment, for each type that is not listed.
 const Default = "default"
 
-// Kind is the policy kind.
+// Prefix starts the name of every kind of policy.
+const Prefix = "policy/"
+
+// Is reports whether a kind with this name is a policy.
+func Is(kind string) bool { return strings.HasPrefix(kind, Prefix) }
+
+// Kind is one kind of policy.
 type Kind struct {
-	// The blocks `sizes` and `defaults`: one field for each kind that has such settings.
-	sizes, defaults []schema.Field
+	name, about string
+	// The blocks that the kind it is about has settings for.
+	blocks []schema.Field
 }
 
-// New returns the policy kind, for policies about the given kinds.
-func New(kinds ...schema.Kind) Kind {
-	var k Kind
-	for _, about := range kinds {
-		sized, example := byType(about, true, func(f schema.Field) bool { return f.Sized })
-		if len(sized) > 0 {
-			k.sizes = append(k.sizes, schema.Field{Name: about.Name, Type: schema.MapType,
-				Description: "The sizes that a " + about.Name + " can ask for, by the names that you choose.",
-				Example:     "{ large: " + example + " }",
-				Item: &schema.Field{Type: schema.ObjectType, Fields: sized,
-					Description: "What one size means.", Example: example}})
-		}
-		defaults, example := byType(about, false, func(f schema.Field) bool { return f.RdkDefault != nil })
-		if len(defaults) > 0 {
-			k.defaults = append(k.defaults, schema.Field{Name: about.Name, Type: schema.ObjectType, Fields: defaults,
-				Description: "What each " + about.Name + " gets for a setting that its definition leaves out.",
-				Example:     example})
-		}
+// New returns the kind of policy with a name, for resources of the given kind.
+func New(name string, about schema.Kind) Kind {
+	k := Kind{name: name, about: about.Name}
+	if sized, example := byType(about.Fields, true, func(f schema.Field) bool { return f.Sized }); len(sized) > 0 {
+		k.blocks = append(k.blocks, schema.Field{Name: "sizes", Type: schema.MapType,
+			Description: "The sizes that a " + about.Name + " can ask for, by the names that you choose.",
+			Example:     "{ large: " + example + " }",
+			Item: &schema.Field{Type: schema.ObjectType, Fields: sized,
+				Description: "What one size means.", Example: example}})
+	}
+	if defaults, example := byType(about.Fields, false, func(f schema.Field) bool { return f.RdkDefault != nil }); len(defaults) > 0 {
+		k.blocks = append(k.blocks, schema.Field{Name: "defaults", Type: schema.ObjectType, Fields: defaults,
+			Description: "What each " + about.Name + " gets for a setting that its definition leaves out. A type of environment with no value gets rdk's own default.",
+			Example:     example})
 	}
 	return k
 }
 
-// byType is a field for each setting of a kind that is wanted, which holds a value for
+// byType is a field for each setting that is wanted, which holds a value for
 // each type of environment, and an example with all of them.
-func byType(about schema.Kind, required bool, wanted func(schema.Field) bool) ([]schema.Field, string) {
+func byType(settings []schema.Field, required bool, wanted func(schema.Field) bool) ([]schema.Field, string) {
 	var out []schema.Field
 	var examples []string
-	for _, f := range about.Fields {
+	for _, f := range settings {
 		if !wanted(f) {
 			continue
 		}
@@ -72,69 +76,50 @@ func byType(about schema.Kind, required bool, wanted func(schema.Field) bool) ([
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
-func (Kind) Name() string { return "policy" }
+func (k Kind) Name() string { return k.name }
 
-// Schema returns the policy kind's field metadata.
+// Schema returns the field metadata.
 func (k Kind) Schema() schema.Kind {
-	example := func(block []schema.Field) string {
-		if len(block) == 0 {
-			return "{}"
-		}
-		return "{ " + block[0].Name + ": " + block[0].Example + " }"
-	}
 	return schema.Kind{
-		Name:        "policy",
-		Description: "What holds for the whole project: the sizes that definitions ask for by name, what each means in each type of environment, and defaults for what definitions leave out. A project can have several policies. rdk has no sizes of its own.",
-		Validate:    validate,
-		Fields: []schema.Field{
+		Name:        k.name,
+		Description: "What holds for every " + k.about + " of the project: what each name that a definition asks for means in each type of environment, and defaults for what definitions leave out. A project can have several policies.",
+		Validate:    k.validate,
+		Fields: append([]schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Policy name, a resource name. It shares its namespace with resources and environments, and is in no name in AWS.",
 				Example:     "sizes"},
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this policy is for.",
 				Example:     "What each size means"},
-			{Name: "sizes", Type: schema.ObjectType, Fields: k.sizes,
-				Description: "By kind, and then by the name of the size.",
-				Example:     example(k.sizes)},
-			{Name: "defaults", Type: schema.ObjectType, Fields: k.defaults,
-				Description: "Values for what definitions leave out, by kind and setting. A type of environment with no value gets rdk's own default.",
-				Example:     example(k.defaults)},
-		},
+		}, k.blocks...),
 	}
 }
 
 // validate refuses a policy that says nothing, or a default with no value, as either is
 // more likely a mistake.
-func validate(attrs map[string]any) *schema.FieldError {
+func (k Kind) validate(attrs map[string]any) *schema.FieldError {
 	defaults, _ := attrs["defaults"].(map[string]any)
-	some := false
-	for _, k := range slices.Sorted(maps.Keys(defaults)) {
-		bySetting, _ := defaults[k].(map[string]any)
-		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
-			if values, _ := bySetting[setting].(map[string]any); len(values) == 0 {
-				field := "defaults." + k + "." + setting
-				return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
-					Summary: fmt.Sprintf("%q has no value", field),
-					Hint:    "add one for " + Default + " or for a type of environment, or remove the setting"}
-			}
-			some = true
+	for _, setting := range slices.Sorted(maps.Keys(defaults)) {
+		if values, _ := defaults[setting].(map[string]any); len(values) == 0 {
+			field := "defaults." + setting
+			return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
+				Summary: fmt.Sprintf("%q has no value", field),
+				Hint:    "add one for " + Default + " or for a type of environment, or remove the setting"}
 		}
 	}
-	if some {
-		return nil
-	}
-	sizes, _ := attrs["sizes"].(map[string]any)
-	for _, byName := range sizes {
-		if m, _ := byName.(map[string]any); len(m) > 0 {
+	var names []string
+	for _, b := range k.blocks {
+		if entries, _ := attrs[b.Name].(map[string]any); len(entries) > 0 {
 			return nil
 		}
+		names = append(names, b.Name)
 	}
-	return &schema.FieldError{Code: diag.CodeMissingField, Field: "sizes",
-		Summary: "the policy has no sizes and no defaults, so it says nothing",
-		Hint:    "add one, for example\n" + Example("lambda", "large")}
+	return &schema.FieldError{Code: diag.CodeMissingField, Field: names[0],
+		Summary: "the policy has no " + strings.Join(names, " and no ") + ", so it says nothing",
+		Hint:    "add one, for example " + names[0] + ": " + k.blocks[0].Example}
 }
 
 // Example is a block of sizes to copy, for a hint. Only a function has a size today.
-func Example(kind, size string) string {
-	return "sizes:\n  " + kind + ":\n    " + size + ": { memory_mb: { default: 384, prod: 512 } }"
+func Example(size string) string {
+	return "sizes:\n  " + size + ": { memory_mb: { default: 384, prod: 512 } }"
 }

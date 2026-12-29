@@ -487,7 +487,7 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
 	var b strings.Builder
 	b.WriteString("\n## Settings from policies\n\n")
-	b.WriteString("A `kind: policy` in `rdk/` says what a size means in each type of environment, and what\n")
+	b.WriteString("A policy in `rdk/` says what a size means in each type of environment, and what\n")
 	b.WriteString("holds where a definition says nothing. A value in a definition comes before a default.\n\n")
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)

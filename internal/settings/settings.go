@@ -108,10 +108,50 @@ type size struct {
 	settings map[string]byType
 }
 
-// rules are what all policies say, by kind: the sizes by name, and the defaults by setting.
+// rules are what all policies say, by the kind of policy: the sizes by name, and the
+// defaults by setting.
 type rules struct {
 	sizes    map[string]map[string]size
 	defaults map[string]map[string]byType
+}
+
+// accepted is the kinds of policy that definitions of a kind accept.
+func accepted(kindName string) []string {
+	k, _ := kind.Lookup(kindName)
+	if g, ok := k.(kind.Governed); ok {
+		return g.Policies()
+	}
+	return nil
+}
+
+// size is the size with a name that a definition of the kind can ask for.
+func (r rules) size(kindName, name string) (size, bool) {
+	for _, p := range accepted(kindName) {
+		if s, ok := r.sizes[p][name]; ok {
+			return s, true
+		}
+	}
+	return size{}, false
+}
+
+// sizeNames is the names of all of those, sorted.
+func (r rules) sizeNames(kindName string) []string {
+	var out []string
+	for _, p := range accepted(kindName) {
+		out = slices.AppendSeq(out, maps.Keys(r.sizes[p]))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// defaultOf is the default for one setting of a definition of the kind.
+func (r rules) defaultOf(kindName, setting string) byType {
+	for _, p := range accepted(kindName) {
+		if b := r.defaults[p][setting]; len(b) > 0 {
+			return b
+		}
+	}
+	return nil
 }
 
 // says is everything that gives d a value for one setting in environments of one type.
@@ -123,14 +163,14 @@ func (r rules) says(d parse.Definition, f schema.Field, typ string) []Value {
 		out = append(out, Value{Value: v, Source: Source{File: d.File}})
 	}
 	if name, asked := d.Attrs[SizeField].(string); asked && f.Sized {
-		s := r.sizes[d.Kind][name]
+		s, _ := r.size(d.Kind, name)
 		v, ok := s.settings[f.Name].in(typ)
 		if !ok {
 			return []Value{{Source: Source{File: s.file, Size: name}}}
 		}
 		out = append(out, v)
 	}
-	if v, ok := r.defaults[d.Kind][f.Name].in(typ); ok {
+	if v, ok := r.defaultOf(d.Kind, f.Name).in(typ); ok {
 		out = append(out, v)
 	}
 	return append(out, Value{Value: f.RdkDefault})
@@ -168,9 +208,9 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		fields := slices.SortedFunc(slices.Values(k.Schema().Fields), func(a, b schema.Field) int { return strings.Compare(a.Name, b.Name) })
 		name, asked := d.Attrs[SizeField].(string)
 		asked = asked && len(sizedSettings(d.Kind)) > 0
-		found, known := sizes[d.Kind][name]
+		found, known := r.size(d.Kind, name)
 		if asked && !known {
-			ds = append(ds, unknownSize(d, name, slices.Sorted(maps.Keys(sizes[d.Kind]))))
+			ds = append(ds, unknownSize(d, name, r.sizeNames(d.Kind)))
 		}
 		for _, f := range fields {
 			_, own := d.Attrs[f.Name]
@@ -187,8 +227,9 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 				table.byResource[d.Name] = append(table.byResource[d.Name], r.setting(d, f, found.settings[f.Name], envs))
 			case fromSize: // refused above
 			case f.RdkDefault != nil:
-				s := r.setting(d, f, defaults[d.Kind][f.Name], envs)
-				if len(defaults[d.Kind][f.Name]) > 0 && (len(envs) == 0 || s.fromPolicy()) {
+				given := r.defaultOf(d.Kind, f.Name)
+				s := r.setting(d, f, given, envs)
+				if len(given) > 0 && (len(envs) == 0 || s.fromPolicy()) {
 					table.byResource[d.Name] = append(table.byResource[d.Name], s)
 				}
 			}
@@ -228,7 +269,7 @@ func unknownSize(d parse.Definition, name string, known []string) diag.Diagnosti
 	if len(known) == 0 {
 		out.Summary = fmt.Sprintf("%q is %q, and no policy defines any size for %s", SizeField, name, d.Kind)
 		out.Hint = "add a file such as rdk/sizes.yaml:\n  " +
-			strings.ReplaceAll("kind: policy\nname: sizes\ndescription: What each size means\n"+policy.Example(d.Kind, name), "\n", "\n  ")
+			strings.ReplaceAll("kind: "+accepted(d.Kind)[0]+"\nname: sizes\ndescription: What each size means\n"+policy.Example(name), "\n", "\n  ")
 		return out
 	}
 	out.Summary = fmt.Sprintf("%q is %q, which no policy defines for %s", SizeField, name, d.Kind)
@@ -255,82 +296,76 @@ func whichHave(envs []string) string {
 	return "the environments " + And(envs) + " have"
 }
 
-// readSizes collects the sizes of every policy, by kind and name, and checks each,
-// whether or not a definition asks for it.
+// readSizes collects the sizes of every policy, by its kind and their names, and checks
+// each, whether or not a definition asks for it.
 func readSizes(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]size, []diag.Diagnostic) {
 	out := map[string]map[string]size{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
-		if d.Kind != "policy" {
+		if !policy.Is(d.Kind) {
 			continue
 		}
-		byKind, _ := d.Attrs["sizes"].(map[string]any)
-		for _, k := range slices.Sorted(maps.Keys(byKind)) {
-			byName, _ := byKind[k].(map[string]any)
-			for _, name := range slices.Sorted(maps.Keys(byName)) {
-				field := strings.Join([]string{"sizes", k, name}, ".")
-				if first, twice := out[k][name]; twice {
-					ds = append(ds, diag.Diagnostic{
-						Code: diag.CodeSizeDuplicate, File: d.File, Field: field,
-						Summary: fmt.Sprintf("the size %q for %s is also defined in %s", name, k, first.file),
-						Hint:    "keep one of the two",
-					})
-					continue
-				}
-				s := size{file: d.File, settings: map[string]byType{}}
-				bySetting, _ := byName[name].(map[string]any)
-				for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
-					values, _ := bySetting[setting].(map[string]any)
-					ds = append(ds, checkKeys(d.File, field+"."+setting, values, envs)...)
-					ds = append(ds, checkComplete(d.File, field+"."+setting, values, envs)...)
-					s.settings[setting] = byType{}
-					for key, v := range values {
-						s.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Size: name, Key: key}}
-					}
-				}
-				if out[k] == nil {
-					out[k] = map[string]size{}
-				}
-				out[k][name] = s
+		byName, _ := d.Attrs["sizes"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(byName)) {
+			field := "sizes." + name
+			if first, twice := out[d.Kind][name]; twice {
+				ds = append(ds, diag.Diagnostic{
+					Code: diag.CodeSizeDuplicate, File: d.File, Field: field,
+					Summary: fmt.Sprintf("the size %q is also defined in %s", name, first.file),
+					Hint:    "keep one of the two",
+				})
+				continue
 			}
+			s := size{file: d.File, settings: map[string]byType{}}
+			bySetting, _ := byName[name].(map[string]any)
+			for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
+				values, _ := bySetting[setting].(map[string]any)
+				ds = append(ds, checkKeys(d.File, field+"."+setting, values, envs)...)
+				ds = append(ds, checkComplete(d.File, field+"."+setting, values, envs)...)
+				s.settings[setting] = byType{}
+				for key, v := range values {
+					s.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Size: name, Key: key}}
+				}
+			}
+			if out[d.Kind] == nil {
+				out[d.Kind] = map[string]size{}
+			}
+			out[d.Kind][name] = s
 		}
 	}
 	return out, ds
 }
 
-// readDefaults collects the defaults of every policy, by kind and setting. Several
+// readDefaults collects the defaults of every policy, by its kind and the setting. Several
 // policies can each say something of one setting, but not for the same key.
 func readDefaults(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]byType, []diag.Diagnostic) {
 	out := map[string]map[string]byType{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
-		if d.Kind != "policy" {
+		if !policy.Is(d.Kind) {
 			continue
 		}
-		byKind, _ := d.Attrs["defaults"].(map[string]any)
-		for _, k := range slices.Sorted(maps.Keys(byKind)) {
-			bySetting, _ := byKind[k].(map[string]any)
-			for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
-				values, _ := bySetting[setting].(map[string]any)
-				field := strings.Join([]string{"defaults", k, setting}, ".")
-				ds = append(ds, checkKeys(d.File, field, values, envs)...)
-				if out[k] == nil {
-					out[k] = map[string]byType{}
+		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
+			values, _ := bySetting[setting].(map[string]any)
+			field := "defaults." + setting
+			ds = append(ds, checkKeys(d.File, field, values, envs)...)
+			if out[d.Kind] == nil {
+				out[d.Kind] = map[string]byType{}
+			}
+			if out[d.Kind][setting] == nil {
+				out[d.Kind][setting] = byType{}
+			}
+			for _, key := range slices.Sorted(maps.Keys(values)) {
+				if first, twice := out[d.Kind][setting][key]; twice {
+					ds = append(ds, diag.Diagnostic{
+						Code: diag.CodeDefaultDuplicate, File: d.File, Field: field + "." + key,
+						Summary: fmt.Sprintf("%q is also given in %s", field+"."+key, first.Source.File),
+						Hint:    "keep one of the two",
+					})
+					continue
 				}
-				if out[k][setting] == nil {
-					out[k][setting] = byType{}
-				}
-				for _, key := range slices.Sorted(maps.Keys(values)) {
-					if first, twice := out[k][setting][key]; twice {
-						ds = append(ds, diag.Diagnostic{
-							Code: diag.CodeDefaultDuplicate, File: d.File, Field: field + "." + key,
-							Summary: fmt.Sprintf("%q is also given in %s", field+"."+key, first.Source.File),
-							Hint:    "keep one of the two",
-						})
-						continue
-					}
-					out[k][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Key: key}}
-				}
+				out[d.Kind][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Key: key}}
 			}
 		}
 	}

@@ -210,7 +210,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 
 ## Settings from policies
 
-A `kind: policy` in `rdk/` says what a size means in each type of environment, and what
+A policy in `rdk/` says what a size means in each type of environment, and what
 holds where a definition says nothing. A value in a definition comes before a default.
 
 - `labeller`: `memory_mb` is 256 in every environment (size `small`, from `rdk/sizes.yaml`)
