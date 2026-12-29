@@ -31,7 +31,7 @@ var geographies = []string{"apac", "au", "ca", "eu", "global", "in", "jp", "us",
 // providers are how the IDs of models start, as far as rdk knows. They are only used to
 // notice an ID that is not what it seems: a model of any other provider works.
 var providers = []string{"ai21", "amazon", "anthropic", "cohere", "deepseek", "google", "luma", "meta", "minimax", "mistral", "moonshot",
-	"moonshotai", "nvidia", "openai", "qwen", "stability", "twelvelabs", "writer", "zai"}
+	"moonshotai", "nvidia", "openai", "qwen", "stability", "twelvelabs", "writer", "xai", "zai"}
 
 // sourceOf tells the two sorts of ID apart. AWS has no rule for it that can be read from the
 // ID, so this goes by the first part: a known geography is a profile, and anything else is a
