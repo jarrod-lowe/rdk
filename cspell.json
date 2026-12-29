@@ -57,7 +57,10 @@
     "OpenTofu",
     "ora",
     "otellambda",
+    "passkey",
+    "passkeys",
     "pipefail",
+    "PKCE",
     "Projen",
     "projenrc",
     "Pulumi",
@@ -84,6 +87,7 @@
     "Unmarshal",
     "unmarshaler",
     "userhandler",
+    "userpool",
     "Winglang",
     "xrayconfig",
     "Yeoman"

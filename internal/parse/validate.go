@@ -227,6 +227,15 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 			}
 			attrs[orig] = nested
 		case schema.ListType:
+			byType, isMap := v.(map[string]any)
+			if f.ByType && isMap {
+				lists, err := listByType(file, f, byType)
+				if err != nil {
+					return nil, err
+				}
+				attrs[orig] = lists
+				break
+			}
 			items, err := checkList(file, f, v)
 			if err != nil {
 				return nil, err
@@ -409,7 +418,7 @@ func checkMapKey(file string, f schema.Field, name, key string) error {
 
 // checkMap validates a MapType value: a mapping whose keys follow the
 // resource-name rule (or the field's KeyPattern) and whose every value follows the field's Item rules (a
-// string, a whole number, a scalar, or an object checked field by field). Entries are named by their
+// string, a whole number, a scalar, a list, or an object checked field by field). Entries are named by their
 // dotted path (environments.dev.region). Keys are visited in sorted order, so
 // identical input always reports the same first problem. A map that declares
 // no usable Item is the kind's mistake, reported as internal.
@@ -424,7 +433,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType) {
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType && f.Item.Type != schema.ListType) || (f.ByType && f.Item.Type != schema.ScalarType) {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeInternal,
 			File:    file,
@@ -497,6 +506,14 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			out[key] = s
 			continue
 		}
+		if it.Type == schema.ListType {
+			items, err := checkList(file, it, m[key])
+			if err != nil {
+				return nil, err
+			}
+			out[key] = items
+			continue
+		}
 		if err := checkString(file, it, m[key]); err != nil {
 			return nil, err
 		}
@@ -518,6 +535,23 @@ func checkByType(file string, item schema.Field, byType map[string]any) (schema.
 			return nil, err
 		}
 		out[typ] = v
+	}
+	return out, nil
+}
+
+// listByType checks each list of a field that is given by type of environment
+// (schema.Field.ByType), under the field's own rules. As for an item, internal/settings
+// checks the keys.
+func listByType(file string, f schema.Field, byType map[string]any) (schema.ByType, error) {
+	out := make(schema.ByType, len(byType))
+	for _, typ := range slices.Sorted(maps.Keys(byType)) {
+		of := f
+		of.Name = f.Name + "." + typ
+		items, err := checkList(file, of, byType[typ])
+		if err != nil {
+			return nil, err
+		}
+		out[typ] = items
 	}
 	return out, nil
 }

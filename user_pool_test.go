@@ -1,0 +1,593 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
+)
+
+// userPoolTest is one test of the user-pool module.
+func userPoolTest(command, variables, checks string) string {
+	return `
+mock_provider "aws" {
+  mock_data "aws_region" {
+    defaults = { region = "ap-southeast-2" }
+  }
+  mock_data "aws_default_tags" {
+    defaults = { tags = { "a:project" = "demo" } }
+  }
+  mock_data "aws_cognito_user_pools" {
+    defaults = { ids = [] }
+  }
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = { id = "ap-southeast-2_ours" }
+  }
+  mock_resource "aws_cognito_user_pool_client" {
+    defaults = { id = "abc123" }
+  }
+}
+
+run "pool" {
+  command = ` + command + `
+  variables {
+    name    = "demo-dev-people"
+    project = "demo"
+    scopes  = { api = "Read your notes", admin = "Close an account" }
+    clients = {
+      web = { return_to = ["https://app.example.com/a?b=c", "http://localhost:1/"], log_out_to = ["https://app.example.com/"], scopes = ["api"] }
+    }
+    ` + variables + `
+  }
+` + checks + `
+}
+`
+}
+
+// What the README and the design promise of every pool is here once more, on purpose: a
+// change of the module that loosens a login has to change this too.
+var userPoolModuleTests = map[string]string{
+	"always.tftest.hcl": userPoolTest("apply", `description = "Everyone, by invitation"`, `
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state) == {
+      UserPoolName                = "demo-dev-people"
+      UserPoolTier                = "ESSENTIALS"
+      UserPoolTags                = { "a:project" = "demo", Purpose = "Everyone by invitation" }
+      DeletionProtection          = "ACTIVE"
+      UsernameAttributes          = ["email"]
+      UsernameConfiguration       = { CaseSensitive = false }
+      AdminCreateUserConfig       = { AllowAdminCreateUserOnly = true }
+      AccountRecoverySetting      = { RecoveryMechanisms = [{ Name = "admin_only", Priority = 1 }] }
+      MfaConfiguration            = "ON"
+      EnabledMfas                 = ["SOFTWARE_TOKEN_MFA"]
+      WebAuthnUserVerification    = "required"
+      WebAuthnFactorConfiguration = "MULTI_FACTOR_WITH_USER_VERIFICATION"
+      Policies = {
+        PasswordPolicy = { MinimumLength = 12, RequireLowercase = false, RequireNumbers = false, RequireSymbols = false, RequireUppercase = false }
+        SignInPolicy   = { AllowedFirstAuthFactors = ["PASSWORD", "WEB_AUTHN"] }
+      }
+      IssuerConfiguration = { Type = "UPDATED" }
+    }
+    error_message = "the pool is not as every pool should be"
+  }
+  assert {
+    condition     = aws_cognito_user_pool_domain.this.domain == "demo-dev-people" && aws_cognito_user_pool_domain.this.managed_login_version == 2
+    error_message = "the login address is not the name, with the managed pages"
+  }
+  assert {
+    condition     = aws_cognito_resource_server.this.identifier == "demo" && { for s in aws_cognito_resource_server.this.scope : s.scope_name => s.scope_description } == { api = "Read your notes", admin = "Close an account" }
+    error_message = "the scopes are not the project's"
+  }
+  assert {
+    condition = alltrue([for c in [aws_cognito_user_pool_client.this["web"]] :
+      c.name == "web" && c.generate_secret == false && c.allowed_oauth_flows_user_pool_client && c.allowed_oauth_flows == toset(["code"]) &&
+      c.allowed_oauth_scopes == toset(["openid", "demo/api"]) && c.supported_identity_providers == toset(["COGNITO"]) && c.explicit_auth_flows == toset(["ALLOW_USER_AUTH"]) &&
+      c.prevent_user_existence_errors == "ENABLED" && c.enable_token_revocation && c.access_token_validity == 15 && c.id_token_validity == 15 && c.refresh_token_validity == 30 &&
+      c.token_validity_units[0].access_token == "minutes" && c.token_validity_units[0].id_token == "minutes" && c.token_validity_units[0].refresh_token == "days" &&
+      c.refresh_token_rotation[0].feature == "ENABLED" && c.refresh_token_rotation[0].retry_grace_period_seconds == 60 &&
+      c.callback_urls == toset(["https://app.example.com/a?b=c", "http://localhost:1/"]) && c.logout_urls == toset(["https://app.example.com/"])
+    ])
+    error_message = "the client is not as every client should be"
+  }
+  assert {
+    condition     = aws_cognito_managed_login_branding.this["web"].client_id == "abc123" && aws_cognito_managed_login_branding.this["web"].use_cognito_provided_values
+    error_message = "the client has no login pages"
+  }
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.sessions.desired_state) == {
+      UserPoolId = "ap-southeast-2_ours", UserSessionTracking = "ENABLED", TokenSession = { MaxPerUser = 20 }
+    }
+    error_message = "sessions are not tracked"
+  }
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.client_sessions["web"].desired_state) == {
+      UserPoolId = "ap-southeast-2_ours", ClientId = "abc123", SSOSession = { MaxValidityMinutes = 0 }
+    }
+    error_message = "a login can use the browser's last one"
+  }
+  assert {
+    condition     = output.issuer == "https://issuer-cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_ours"
+    error_message = "the issuer is not the one that AWS describes for the type UPDATED"
+  }
+  assert {
+    condition     = output.login_url == "https://demo-dev-people.auth.ap-southeast-2.amazoncognito.com" && output.scopes == { api = "demo/api", admin = "demo/admin" } && output.client_ids == { web = "abc123" }
+    error_message = "the login address, the scopes or the client IDs are wrong"
+  }
+  assert {
+    condition     = output.logout_addresses["web"] == "https://demo-dev-people.auth.ap-southeast-2.amazoncognito.com/logout?client_id=abc123&logout_uri=https%3A%2F%2Fapp.example.com%2F"
+    error_message = "the logout address is wrong"
+  }
+  assert {
+    condition     = output.passkey_addresses["web"] == "https://demo-dev-people.auth.ap-southeast-2.amazoncognito.com/passkeys/add?client_id=abc123&redirect_uri=https%3A%2F%2Fapp.example.com%2Fa%3Fb%3Dc"
+    error_message = "the page for adding a passkey is wrong"
+  }`),
+	"settings.tftest.hcl": userPoolTest("plan", `description = "it@example.com's + \"tests\""
+    deletion_protection = false
+    login_days          = 7`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).DeletionProtection == "INACTIVE"
+    error_message = "the pool is protected"
+  }
+  assert {
+    condition     = aws_cognito_user_pool_client.this["web"].refresh_token_validity == 7
+    error_message = "a login does not last as long as asked"
+  }
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).UserPoolTags.Purpose == "it@example.com s + tests"
+    error_message = "the tag is not the description, in the letters that Cognito takes"
+  }`),
+	"no_description.tftest.hcl": userPoolTest("plan", `description = "!?!"`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).UserPoolTags.Purpose == "demo-dev-people"
+    error_message = "with nothing left of the description, the tag is not the name"
+  }`),
+	"untagged.tftest.hcl": strings.Replace(userPoolTest("plan", `description = "d"`, `
+  expect_failures = [aws_cloudcontrolapi_resource.pool]`), `{ "a:project" = "demo" }`, `{}`, 1),
+}
+
+func TestUserPoolModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, userpool.New().ModuleFS(), userPoolModuleTests)
+}
+
+// fakePools keeps pools and what is in them in memory, as the Cloud Control API and Cognito
+// would. It knows nothing of what Cognito refuses but for what the module's order rests on.
+type fakePools struct {
+	mu       sync.Mutex
+	made     int
+	pools    map[string]jsonMap // by ID: the state asked for
+	sessions map[string]jsonMap // of a pool, or of a client as pool|client
+	domains  map[string]jsonMap
+	servers  map[string]jsonMap // by pool
+	clients  map[string]jsonMap // by ID
+	looks    map[string]jsonMap // by ID
+	calls    []string           // each change
+	asked    map[string]bool    // each action
+	other    []string           // requests it does not know
+}
+
+func newFakePools() *fakePools {
+	return &fakePools{pools: map[string]jsonMap{}, sessions: map[string]jsonMap{}, domains: map[string]jsonMap{}, servers: map[string]jsonMap{},
+		clients: map[string]jsonMap{}, looks: map[string]jsonMap{}, asked: map[string]bool{}}
+}
+
+// seen is each change since the last time, and what it did not know.
+func (f *fakePools) seen() (calls, other []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	calls, f.calls = f.calls, nil
+	return calls, slices.Clone(f.other)
+}
+
+// anyType is a schema that takes everything, with a pool's own ID as what names it.
+const anyType = `{"typeName":"%s","description":"d","additionalProperties":true,"properties":{"UserPoolId":{"type":"string"},"ClientId":{"type":"string"}},"primaryIdentifier":["/properties/UserPoolId"]}`
+
+func (f *fakePools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	service, action, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
+	body, _ := io.ReadAll(r.Body)
+	if action == "" {
+		w.Header().Set("Content-Type", "text/xml")
+		if !strings.Contains(string(body), "Action=DescribeType") { // STS
+			_, _ = w.Write([]byte(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>
+<Arn>arn:aws:iam::123456789012:user/x</Arn><UserId>x</UserId><Account>123456789012</Account>
+</GetCallerIdentityResult></GetCallerIdentityResponse>`))
+			return
+		}
+		f.asked["DescribeType"] = true
+		_, _ = fmt.Fprintf(w, `<DescribeTypeResponse xmlns="http://cloudformation.amazonaws.com/doc/2010-05-15/"><DescribeTypeResult><Type>RESOURCE</Type><TypeName>AWS::Cognito::X</TypeName><Schema>%s</Schema></DescribeTypeResult></DescribeTypeResponse>`,
+			strings.ReplaceAll(fmt.Sprintf(anyType, "AWS::Cognito::X"), `"`, "&quot;"))
+		return
+	}
+	var in jsonMap
+	if err := json.Unmarshal(body, &in); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	call, version := f.cognito, "1.1"
+	if service == "CloudApiService" {
+		call, version = f.cloudControl, "1.0"
+	}
+	f.asked[action] = true
+	if !strings.HasPrefix(action, "Describe") && !strings.HasPrefix(action, "List") && !strings.HasPrefix(action, "Get") {
+		f.calls = append(f.calls, action+" "+string(body))
+	}
+	out, code := call(action, in)
+	w.Header().Set("Content-Type", "application/x-amz-json-"+version)
+	if code != "" {
+		w.WriteHeader(http.StatusBadRequest)
+		out = jsonMap{"__type": code, "message": out["message"]}
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func text(v any) string { s, _ := v.(string); return s }
+
+func (f *fakePools) cloudControl(action string, in jsonMap) (jsonMap, string) {
+	typ, id := text(in["TypeName"]), text(in["Identifier"])
+	in2 := func(of string) map[string]jsonMap {
+		if of == "AWS::Cognito::UserPool" {
+			return f.pools
+		}
+		return f.sessions
+	}
+	done := func(id string) (jsonMap, string) {
+		return jsonMap{"ProgressEvent": jsonMap{"Identifier": id, "RequestToken": id, "OperationStatus": "SUCCESS"}}, ""
+	}
+	switch action {
+	case "CreateResource":
+		var state jsonMap
+		if err := json.Unmarshal([]byte(text(in["DesiredState"])), &state); err != nil {
+			return jsonMap{"message": err.Error()}, "InvalidRequestException"
+		}
+		switch pool := text(state["UserPoolId"]); typ {
+		case "AWS::Cognito::UserPool":
+			f.made++
+			id = fmt.Sprintf("ap-southeast-2_pool%d", f.made)
+		case "AWS::Cognito::UserPoolSessionConfigurationAttachment":
+			if !slices.ContainsFunc(slices.Collect(maps.Values(f.domains)), func(d jsonMap) bool { return d["UserPoolId"] == pool }) {
+				return jsonMap{"message": "the pool has no managed login pages"}, "InvalidRequestException"
+			}
+			id = pool
+		case "AWS::Cognito::UserPoolClientSessionConfigurationAttachment":
+			if f.sessions[pool] == nil {
+				return jsonMap{"message": "sessions are not tracked"}, "InvalidRequestException"
+			}
+			id = pool + "|" + text(state["ClientId"])
+		default:
+			return jsonMap{"message": "not known here"}, "TypeNotFoundException"
+		}
+		in2(typ)[id] = state
+		return done(id)
+	case "UpdateResource":
+		var patches []jsonMap
+		if err := json.Unmarshal([]byte(text(in["PatchDocument"])), &patches); err != nil {
+			return jsonMap{"message": err.Error()}, "InvalidRequestException"
+		}
+		for _, p := range patches {
+			at, path := in2(typ)[id], strings.Split(strings.TrimPrefix(text(p["path"]), "/"), "/")
+			for _, step := range path[:len(path)-1] {
+				at = at[step].(jsonMap)
+			}
+			at[path[len(path)-1]] = p["value"]
+		}
+		return done(id)
+	case "DeleteResource":
+		if f.pools[id]["DeletionProtection"] == "ACTIVE" && typ == "AWS::Cognito::UserPool" {
+			return jsonMap{"message": "The user pool cannot be deleted because deletion protection is activated."}, "InvalidRequestException"
+		}
+		delete(in2(typ), id)
+		return done(id)
+	case "GetResourceRequestStatus":
+		return done(text(in["RequestToken"]))
+	case "GetResource":
+		state, ok := in2(typ)[id]
+		if !ok {
+			return jsonMap{"message": "gone"}, "ResourceNotFoundException"
+		}
+		b, _ := json.Marshal(state)
+		return jsonMap{"TypeName": typ, "ResourceDescription": jsonMap{"Identifier": id, "Properties": string(b)}}, ""
+	}
+	f.other = append(f.other, action)
+	return jsonMap{"message": "not known here"}, "InvalidRequestException"
+}
+
+func (f *fakePools) cognito(action string, in jsonMap) (jsonMap, string) {
+	pool, client := text(in["UserPoolId"]), text(in["ClientId"])
+	gone := func() (jsonMap, string) { return jsonMap{"message": "gone"}, "ResourceNotFoundException" }
+	switch action {
+	case "ListUserPools":
+		out := []any{}
+		for _, id := range slices.Sorted(maps.Keys(f.pools)) {
+			out = append(out, jsonMap{"Id": id, "Name": f.pools[id]["UserPoolName"]})
+		}
+		return jsonMap{"UserPools": append(out, jsonMap{"Id": "ap-southeast-2_another", "Name": "demo-dev-people-2"})}, ""
+	case "CreateUserPoolDomain":
+		in["Status"], in["AWSAccountId"] = "ACTIVE", "123456789012"
+		f.domains[text(in["Domain"])] = in
+		return jsonMap{}, ""
+	case "DescribeUserPoolDomain":
+		d := f.domains[text(in["Domain"])]
+		if d == nil {
+			d = jsonMap{}
+		}
+		return jsonMap{"DomainDescription": d}, ""
+	case "DeleteUserPoolDomain":
+		delete(f.domains, text(in["Domain"]))
+		return jsonMap{}, ""
+	case "CreateResourceServer", "UpdateResourceServer":
+		f.servers[pool] = in
+		return jsonMap{"ResourceServer": in}, ""
+	case "DescribeResourceServer":
+		if f.servers[pool] == nil {
+			return gone()
+		}
+		return jsonMap{"ResourceServer": f.servers[pool]}, ""
+	case "DeleteResourceServer":
+		delete(f.servers, pool)
+		return jsonMap{}, ""
+	case "CreateUserPoolClient", "UpdateUserPoolClient":
+		if client == "" {
+			f.made++
+			client = fmt.Sprintf("client%d", f.made)
+			in["ClientId"] = client
+		}
+		f.clients[client] = in
+		return jsonMap{"UserPoolClient": in}, ""
+	case "DescribeUserPoolClient":
+		if f.clients[client] == nil {
+			return gone()
+		}
+		return jsonMap{"UserPoolClient": f.clients[client]}, ""
+	case "ListUserPoolClients":
+		out := []any{}
+		for _, id := range slices.Sorted(maps.Keys(f.clients)) {
+			out = append(out, jsonMap{"ClientId": id, "UserPoolId": pool, "ClientName": f.clients[id]["ClientName"]})
+		}
+		return jsonMap{"UserPoolClients": out}, ""
+	case "DeleteUserPoolClient":
+		delete(f.clients, client)
+		return jsonMap{}, ""
+	case "CreateManagedLoginBranding":
+		f.made++
+		look := jsonMap{"ManagedLoginBrandingId": fmt.Sprintf("look%d", f.made), "UserPoolId": pool, "UseCognitoProvidedValues": true, "client": client}
+		f.looks[text(look["ManagedLoginBrandingId"])] = look
+		return jsonMap{"ManagedLoginBranding": look}, ""
+	case "DescribeManagedLoginBranding":
+		look := f.looks[text(in["ManagedLoginBrandingId"])]
+		if look == nil {
+			return gone()
+		}
+		return jsonMap{"ManagedLoginBranding": look}, ""
+	case "DescribeManagedLoginBrandingByClient":
+		for _, look := range f.looks {
+			if look["client"] == client {
+				return jsonMap{"ManagedLoginBranding": look}, ""
+			}
+		}
+		return gone()
+	case "DeleteManagedLoginBranding":
+		delete(f.looks, text(in["ManagedLoginBrandingId"]))
+		return jsonMap{}, ""
+	}
+	f.other = append(f.other, action)
+	return jsonMap{"message": "not known here"}, "InvalidParameterException"
+}
+
+// poolProject writes a project with one pool, and gives what runs terraform there.
+func poolProject(t *testing.T, url string) (write func(module jsonMap), run func(args ...string) (string, error)) {
+	t.Helper()
+	tf, dir := terraformBinary(t), t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "pool"), userpool.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	started := false
+	write = func(module jsonMap) {
+		root := jsonMap{
+			"terraform": jsonMap{"required_providers": jsonMap{"aws": jsonMap{"source": "hashicorp/aws", "version": "6.75.0"}}},
+			"provider": jsonMap{"aws": jsonMap{"region": "ap-southeast-2", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "max_retries": 1,
+				"default_tags": jsonMap{"tags": jsonMap{"rdk:project": "demo", "rdk:environment": "dev"}}}},
+		}
+		if module != nil {
+			root["module"] = jsonMap{"people": module}
+		}
+		b, err := json.Marshal(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFiles(t, dir, map[string]string{"main.tf.json": string(b)})
+		if !started {
+			initTerraform(t, tf, dir)
+			started = true
+		}
+	}
+	return write, func(args ...string) (string, error) {
+		if args[0] == "show" {
+			return terraformAt(url, tf, dir, args...)
+		}
+		return terraformAt(url, tf, dir, append(args, "-input=false", "-no-color")...)
+	}
+}
+
+func peoplePool() jsonMap {
+	return jsonMap{"source": "./pool", "name": "demo-dev-people", "description": "Everyone", "project": "demo", "scopes": jsonMap{"api": "Read your notes"},
+		"clients": jsonMap{"web": jsonMap{"return_to": []string{"https://app.example.com/callback"}, "log_out_to": []string{"https://app.example.com/"}, "scopes": []string{"api"}}}}
+}
+
+// The pool that rdk's module makes, through the changes that a definition or a policy can
+// bring: the pool stays, with nothing left to change after each, until it is let go.
+func TestAUserPoolThroughItsChanges(t *testing.T) {
+	t.Parallel()
+	fake := newFakePools()
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	write, run := poolProject(t, server.URL)
+	module := peoplePool()
+	cli := jsonMap{"return_to": []string{"http://localhost:8765/callback"}, "log_out_to": []string{"http://localhost:8765/done"}, "scopes": []string{"api"}}
+	for _, s := range []struct {
+		name          string
+		change        func()
+		want, summary string
+	}{
+		{"new", func() {}, `CreateResource`, "7 added, 0 changed, 0 destroyed"},
+		{"a client more", func() { module["clients"].(jsonMap)["cli"] = cli }, `CreateUserPoolClient`, "3 added, 0 changed, 0 destroyed"},
+		{"another address", func() { cli["return_to"] = []string{"http://localhost:1/"} }, `UpdateUserPoolClient`, "0 added, 1 changed, 0 destroyed"},
+		{"a scope more", func() { module["scopes"].(jsonMap)["admin"] = "Close an account" }, `UpdateResourceServer`, "0 added, 1 changed, 0 destroyed"},
+		{"shorter logins", func() { module["login_days"] = 7 }, `"RefreshTokenValidity":7`, "0 added, 2 changed, 0 destroyed"},
+		{"a client less", func() { delete(module["clients"].(jsonMap), "cli") }, `DeleteUserPoolClient`, "0 added, 0 changed, 3 destroyed"},
+		{"another description", func() { module["description"] = "Everybody" }, `/UserPoolTags/Purpose`, "0 added, 1 changed, 0 destroyed"},
+		{"no protection", func() { module["deletion_protection"] = false }, `INACTIVE`, "0 added, 1 changed, 0 destroyed"},
+	} {
+		s.change()
+		write(module)
+		out, err := run("apply", "-auto-approve")
+		calls, other := fake.seen()
+		if len(other) > 0 {
+			t.Fatalf("%s: the provider asked for %v, which the deploy roles may lack too", s.name, other)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v\n%s\n%v", s.name, err, out, calls)
+		}
+		if !strings.Contains(strings.Join(calls, "\n"), s.want) || !strings.Contains(out, s.summary) {
+			t.Errorf("%s: want %s and %s:\n%s\n%v", s.name, s.want, s.summary, out, calls)
+		}
+		if out, err := run("plan", "-detailed-exitcode"); err != nil {
+			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
+		}
+		if len(fake.pools) != 1 || fake.pools["ap-southeast-2_pool1"] == nil {
+			t.Fatalf("%s: the pools are %v", s.name, fake.pools)
+		}
+	}
+	write(nil)
+	if out, err := run("apply", "-auto-approve"); err != nil || len(fake.pools)+len(fake.domains)+len(fake.clients)+len(fake.sessions) != 0 {
+		t.Errorf("the pool cannot be removed: %v\n%s", err, out)
+	}
+	// What the deploy roles have to be allowed. The Cloud Control API asks for more with the
+	// caller's permissions, which only AWS can show.
+	want := []string{"CreateManagedLoginBranding", "CreateResource", "CreateResourceServer", "CreateUserPoolClient", "CreateUserPoolDomain",
+		"DeleteManagedLoginBranding", "DeleteResource", "DeleteResourceServer", "DeleteUserPoolClient", "DeleteUserPoolDomain",
+		"DescribeManagedLoginBranding", "DescribeManagedLoginBrandingByClient", "DescribeResourceServer", "DescribeType", "DescribeUserPoolClient", "DescribeUserPoolDomain",
+		"GetResource", "GetResourceRequestStatus", "ListUserPoolClients", "ListUserPools", "UpdateResource", "UpdateResourceServer", "UpdateUserPoolClient"}
+	if got := slices.Sorted(maps.Keys(fake.asked)); !slices.Equal(got, want) {
+		t.Errorf("the provider asked for %q,\nwant %q", got, want)
+	}
+}
+
+// A new name for a pool keeps the pool and replaces its login address. The pipeline's check
+// stops that in a real plan, until the pool has no protection. A renamed environment starts with
+// an empty state, so its plan has nothing to stop, unless somebody moves the state along.
+func TestANewNameForAUserPoolStopsInThePipeline(t *testing.T) {
+	t.Parallel()
+	fake := newFakePools()
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	write, run := poolProject(t, server.URL)
+	module := peoplePool()
+	must := func(args ...string) string {
+		t.Helper()
+		write(module)
+		out, err := run(args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	type change struct {
+		Type   string
+		Change struct{ Actions []string }
+	}
+	// check is what the pipeline does with a plan: its changes, and what the check says.
+	check := func() (actions map[string]string, said string, err error) {
+		t.Helper()
+		must("plan", "-out=p.tfplan")
+		file := filepath.Join(t.TempDir(), "p.json")
+		text := must("show", "-json", "p.tfplan")
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var plan struct {
+			Changes []change `json:"resource_changes"`
+		}
+		if err := json.Unmarshal([]byte(text), &plan); err != nil {
+			t.Fatal(err)
+		}
+		actions = map[string]string{}
+		for _, c := range plan.Changes {
+			actions[c.Type] += strings.Join(c.Change.Actions, "+") + " "
+		}
+		out, err := exec.Command("bash", "internal/pipeline/static/scripts/check-deletions.sh", "dev", file).CombinedOutput()
+		return actions, string(out), err
+	}
+	if _, said, err := check(); err != nil {
+		t.Fatalf("a new pool is stopped: %v\n%s", err, said)
+	}
+	must("apply", "-auto-approve")
+	// The check needs the pool in the plan also when nothing about it changes.
+	if actions, said, err := check(); err != nil || !strings.Contains(actions["aws_cloudcontrolapi_resource"], "no-op no-op no-op") {
+		t.Fatalf("%v: %v\n%s", actions, err, said)
+	}
+	for _, name := range []string{"demo-dev-folk", "demo-test-people"} { // the pool has a new name, or the environment has and its state was moved
+		module["name"] = name
+		actions, said, err := check()
+		if err == nil || !strings.Contains(said, "a login address") || !strings.Contains(said, "demo-dev-people") || actions["aws_cognito_user_pool_domain"] != "delete+create " {
+			t.Errorf("%s: %v: %v\n%s", name, actions, err, said)
+		}
+	}
+	module["name"], module["deletion_protection"] = "demo-dev-people", false
+	must("apply", "-auto-approve")
+	module["name"] = "demo-dev-folk"
+	if _, said, err := check(); err != nil {
+		t.Fatalf("it is still stopped: %v\n%s", err, said)
+	}
+	must("apply", "-auto-approve")
+	if len(fake.pools) != 1 || fake.domains["demo-dev-folk"] == nil {
+		t.Errorf("%v, %v", fake.pools, fake.domains)
+	}
+	// The whole definition, with protection again: one message, about the pool.
+	module["deletion_protection"] = true
+	must("apply", "-auto-approve")
+	module = nil
+	if _, said, err := check(); err == nil || strings.Count(said, "::error::") != 1 || !strings.Contains(said, "a Cognito user pool that has") {
+		t.Errorf("%v\n%s", err, said)
+	}
+}
+
+// A deployment that made a pool, and then lost it, leaves one that nobody knows of. The next
+// makes its own and stops before the login address, as every plan does until the other is gone.
+func TestASecondUserPoolOfTheSameNameStopsTheDeployment(t *testing.T) {
+	t.Parallel()
+	fake := newFakePools()
+	fake.pools["ap-southeast-2_lost"] = jsonMap{"UserPoolName": "demo-dev-people"}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	write, run := poolProject(t, server.URL)
+	write(peoplePool())
+	for _, args := range [][]string{{"apply", "-auto-approve"}, {"plan"}} {
+		out, err := run(args...)
+		said := strings.Join(strings.Fields(strings.NewReplacer("│", " ", "╷", " ", "╵", " ").Replace(out)), " ")
+		if err == nil || !strings.Contains(said, "There is another user pool with the name demo-dev-people: ap-southeast-2_lost. ") || !strings.Contains(said, "delete it, and deploy again") {
+			t.Fatalf("%v: want it stopped, with the other pool's ID: %v\n%s", args, err, out)
+		}
+		if len(fake.domains) != 0 || len(fake.pools) != 2 {
+			t.Fatalf("%v: %v, %v", args, fake.pools, fake.domains)
+		}
+	}
+	fake.mu.Lock()
+	delete(fake.pools, "ap-southeast-2_lost")
+	fake.mu.Unlock()
+	if out, err := run("apply", "-auto-approve"); err != nil || len(fake.domains) != 1 || len(fake.pools) != 1 {
+		t.Errorf("it is still stopped: %v\n%s", err, out)
+	}
+}

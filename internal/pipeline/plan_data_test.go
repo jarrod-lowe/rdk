@@ -115,7 +115,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, kind := range []string{"dynamodbtable", "lambda", "s3bucket"} {
+	for _, kind := range []string{"dynamodbtable", "lambda", "publishedaddresses", "s3bucket", "userpool"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -136,6 +136,100 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	if len(want) < 9 || !slices.Equal(got, want) {
 		t.Errorf("the script has\n%v\nand the modules have\n%v", got, want)
+	}
+}
+
+// All that is published is in one module, so the summary and the errors have to say which definition
+// it is of. One that is gone has none, and is no resource of the user's own.
+func TestWhatIsPublishedNamesItsDefinition(t *testing.T) {
+	t.Parallel()
+	const at = `module.rdk_published_addresses.aws_ssm_parameter.this["mail/%s"]`
+	arn, url := strings.Replace(at, "%s", "arn", 1), strings.Replace(at, "%s", "url", 1)
+	const main = `{"module": {"rdk_published_addresses": {"source": "./modules/published-addresses", "parameters": {"mail/url": {"definition": "entry-points"}}}}}`
+	for name, root := range map[string]string{"one is gone": main, "all are gone": `{"module": {}}`} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", root)
+		var changes []string
+		for _, c := range [][2]string{{arn, "delete"}, {url, "update"}} {
+			changes = append(changes, fmt.Sprintf(`{"address": %q, "type": "aws_ssm_parameter", "change": {"actions": [%q]}}`, c[0], c[1]))
+		}
+		_, out := s.run("plan-summary.sh", "dev", "false", s.write("plan.json", `{"resource_changes": [`+strings.Join(changes, ", ")+`]}`))
+		mustContain(t, name, out, "- `"+arn+"` (destroy)\n")
+		mustNotContain(t, name, out, "Warning")
+		of, said := "", ")"
+		if root == main {
+			of, said = ", of the definition entry-points", `, of the definition "entry-points")`
+		}
+		mustContain(t, name, out, "- `"+url+"` (update)"+of+"\n")
+
+		s.set("FAKE_TF_FAIL=apply", "FAKE_LIST=exact", "FAKE_TF_STDERR="+s.write("stderr", "Error: no such thing\n\n  with "+url+",\n\nError: nor this\n\n  with "+arn+",\n"))
+		_, out = s.run("apply.sh", "dev")
+		mustContain(t, name, out, "no such thing ("+url+said+"\n")
+		mustContain(t, name, out, "nor this ("+arn+")\n")
+	}
+}
+
+// A pool is what the Cloud Control API makes, so what it is, and whether it is protected, is
+// in its values. One that somebody's own Terraform makes counts too, either way.
+func TestPlanSummaryWarnsAboutUserPools(t *testing.T) {
+	const (
+		deleted  = "**Warning:** this deletes or replaces a user pool, with all the users in it: "
+		loses    = "**Warning:** this turns off the deletion protection of a user pool, or may do so."
+		noLogin  = "**Warning:** this deletes or replaces a login address. "
+		stops    = "the pipeline stops that before it changes anything"
+		cloud    = "`module.people.aws_cloudcontrolapi_resource.pool`"
+		custom   = "`module.news.aws_cloudcontrolapi_resource.x`"
+		ordinary = "`module.news.aws_cognito_user_pool.x`"
+		domain   = "`module.people.aws_cognito_user_pool_domain.this`"
+	)
+	state := func(protection string) string {
+		return `{"type_name": "AWS::Cognito::UserPool", "desired_state": "{\"UserPoolName\": \"hunter2\", \"DeletionProtection\": \"` + protection + `\"}"}`
+	}
+	on, off := state("ACTIVE"), state("INACTIVE")
+	const sessions = `{"type_name": "AWS::Cognito::UserPoolSessionConfigurationAttachment", "desired_state": "{}"}`
+	for name, c := range map[string]struct {
+		address, change                string
+		wantDeleted, wantLoss, wantOut bool
+	}{
+		"deleted":                 {cloud, `"actions": ["delete"], "before": ` + on + `, "after": null`, true, false, false},
+		"deleted, not protected":  {cloud, `"actions": ["delete"], "before": ` + off + `, "after": null`, true, false, false},
+		"replaced":                {cloud, `"actions": ["delete", "create"], "before": ` + on + `, "after": ` + on, true, false, false},
+		"replaced, new first":     {cloud, `"actions": ["create", "delete"], "before": ` + on + `, "after": ` + off, true, false, false},
+		"protection off":          {cloud, `"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true, false},
+		"protection not said":     {cloud, `"actions": ["update"], "before": ` + on + `, "after": {"type_name": "AWS::Cognito::UserPool", "desired_state": "{}"}`, false, true, false},
+		"protection not known":    {cloud, `"actions": ["update"], "before": ` + on + `, "after": {"type_name": "AWS::Cognito::UserPool"}, "after_unknown": {"desired_state": true}`, false, true, false},
+		"protection on":           {cloud, `"actions": ["update"], "before": ` + off + `, "after": ` + on, false, false, false},
+		"another change":          {cloud, `"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false, false},
+		"no change":               {cloud, `"actions": ["no-op"], "before": ` + on + `, "after": ` + on, false, false, false},
+		"new":                     {cloud, `"actions": ["create"], "before": null, "after": ` + off, false, false, false},
+		"what is no pool":         {"`module.people.aws_cloudcontrolapi_resource.sessions`", `"actions": ["delete"], "before": ` + sessions + `, "after": null`, false, false, false},
+		"a custom one":            {custom, `"actions": ["delete"], "before": ` + off + `, "after": null`, true, false, false},
+		"an ordinary one":         {ordinary, `"actions": ["delete"], "before": {"name": "hunter2"}, "after": null`, true, false, false},
+		"an ordinary one, off":    {ordinary, `"actions": ["update"], "before": {"deletion_protection": "ACTIVE"}, "after": {"deletion_protection": "INACTIVE"}`, false, true, false},
+		"a login address deleted": {domain, `"actions": ["delete"], "before": {"domain": "hunter2"}, "after": null`, false, false, true},
+		"another login address":   {domain, `"actions": ["delete", "create"], "before": {"domain": "hunter2"}, "after": {"domain": "x"}`, false, false, true},
+		"a custom one's address":  {"`module.news.aws_cognito_user_pool_domain.x`", `"actions": ["delete"], "before": {"domain": "hunter2"}, "after": null`, false, false, true},
+		"a new login address":     {domain, `"actions": ["create"], "before": null, "after": {"domain": "x"}`, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			address := strings.Trim(c.address, "`")
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+address+`", "type": "`+strings.Split(address, ".")[2]+`", "change": {`+c.change+`}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			for warning, want := range map[string]bool{deleted: c.wantDeleted, loses: c.wantLoss, noLogin: c.wantOut} {
+				if got := strings.Contains(out, warning); got != want || want && !strings.Contains(out, ": "+c.address+".") {
+					t.Errorf("%q: %v, want %v\n%s", warning, got, want, out)
+				}
+			}
+			if got := strings.Contains(out, stops); got != (c.wantDeleted || c.wantOut) {
+				t.Errorf("it says what the pipeline does with a protected one: %v\n%s", got, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one pool
+		})
 	}
 }
 

@@ -1,0 +1,86 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "people": {
+      "clients": {
+        "cli": {
+          "log_out_to": [
+            "http://localhost:8765/done"
+          ],
+          "return_to": [
+            "http://localhost:8765/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        },
+        "web": {
+          "log_out_to": "${var.settings[\"people\"][\"clients.web.log_out_to\"]}",
+          "return_to": "${var.settings[\"people\"][\"clients.web.return_to\"]}",
+          "scopes": [
+            "admin",
+            "api"
+          ]
+        }
+      },
+      "deletion_protection": "${var.settings[\"people\"][\"deletion_protection\"]}",
+      "description": "Everyone who can use the notes, by invitation",
+      "login_days": "${var.settings[\"people\"][\"login_days\"]}",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "admin": "Read the accounts, and close one",
+        "api": "Read and change your own notes"
+      },
+      "source": "./modules/user-pool"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "login/cli-client-id": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/cli-client-id\"]}",
+          "value": "${module.people.client_ids[\"cli\"]}"
+        },
+        "login/issuer": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/issuer\"]}",
+          "value": "${module.people.issuer}"
+        },
+        "login/login-url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/login-url\"]}",
+          "value": "${module.people.login_url}"
+        },
+        "login/web-client-id": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/web-client-id\"]}",
+          "value": "${module.people.client_ids[\"web\"]}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    }
+  }
+}

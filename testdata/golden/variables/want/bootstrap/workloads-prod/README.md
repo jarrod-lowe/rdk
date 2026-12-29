@@ -18,8 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or
-`ParameterPath`;
+or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,
+`ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;
 a plan warns that it will.
 
 `bootstrap.sh` is one way to do that, not the only one. Deploy the stacks
@@ -222,6 +222,8 @@ Roles stack `demo-prod-eu-rdk-bootstrap`
 | `ParameterPath` | `/demo/prod-eu/` |
 | `PlanRoleName` | `demo-prod-eu-rdk-plan` |
 | `Project` | `demo` |
+| `ProjectPublishedPath` | `/published/prod-eu/demo/` |
+| `PublishedPath` | `/published/prod-eu/` |
 | `ReadPolicyName` | `demo-prod-eu-rdk-read` |
 | `RepositoryId` | from `environments.prod-eu.stack_parameters.RepositoryId` in the deployment's JSON |
 | `RepositoryName` | from `environments.prod-eu.stack_parameters.RepositoryName` in the deployment's JSON |
@@ -303,9 +305,9 @@ so what any other way of deploying must keep true:
 - **The roles.** Named as the tables say, and tagged `rdk:project` with the
   project name (`demo`) and `rdk:environment` with the environment's name: the
   bucket's policy uses the tags to keep each environment to its own state.
-- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from
-  rdk's naming policy, and Terraform uses the same ones: an apply with others
-  stops before Terraform.
+- **The paths and the boundary.** `RolePath`, `ParameterPath`, `PublishedPath`, `ProjectPublishedPath`
+  and `BoundaryPolicyName` come from rdk's naming policy, and Terraform uses the same
+  ones: an apply with others stops before Terraform.
 - **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline
   reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`
   and on.
@@ -351,6 +353,8 @@ One roles stack for each environment:
   - permissions boundary (a managed policy): `demo-prod-eu-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-eu-rdk-read`
   - path of its own SSM parameters: `/demo/prod-eu/`
+  - path of the addresses that projects publish for each other: `/published/prod-eu/`
+  - path of those that this project publishes: `/published/prod-eu/demo/`
 
 ## What the roles can do
 
@@ -371,6 +375,13 @@ One roles stack for each environment:
     only with AWS's own check of who calls (`AWS_IAM`), so none is open by accident.
     That does not hold for an API that is made together with a route (`target`, in
     Terraform): AWS makes that route open, and lets the role make it;
+  - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
+    login pages and the address. AWS gives them no name to hold them to either. It
+    cannot add, change or log in a user;
+  - write, tag and delete the plain parameters in which this project publishes addresses for
+    other projects, only with those tags, and only in its own path of them, listed above;
+  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
+    each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
     when API Gateway asks with this role's credentials. It does that when a stage that has
     a log is made, changed or deleted, and the role may do that only to its own APIs;
@@ -390,9 +401,14 @@ One roles stack for each environment:
   What shows another project's or environment's tags is refused. They can read the
   settings of a Bedrock application inference profile and of an HTTP API by the tags
   alone, so also of one with neither tag. Neither role can call a model or an API.
+  They can read the settings of a user pool only if it has both tags, and the names
+  and login addresses of every pool in the account and region.
+- Both roles can read every address that a project publishes for others in the same
+  environment, in the path listed above. They can also list the names and descriptions of
+  all parameters in the account and region, as AWS cannot narrow that, but not their values.
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
-  parameters and users.
+  parameters that are not published addresses, and users.
   Nor can they decrypt anything themselves, call a function or an API's method, or
   become another role. This environment's state is the only file they can read.
   (The apply role may also look for a state at the top of the state bucket, where
@@ -427,6 +443,9 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - The denial is a list. A call that returns contents and is not in it is open only if
   a definition asks for its service. Some are left out because Terraform needs them,
   and return a secret with the settings: the secret of a Cognito client, or an API key.
+- Cloud Control uses the roles' own permissions for AWS's types of resource. A type
+  from outside AWS can have a role of its own. If an administrator has activated such a
+  type in the account, the apply role can use it.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits

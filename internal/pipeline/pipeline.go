@@ -87,6 +87,9 @@ type Environment struct {
 	// ParameterPath is the path of the environment's own SSM parameters, which the
 	// modules are given. The scripts hold both to it too.
 	ParameterPath string
+	// PublishedPath and ProjectPublishedPath are the paths of the addresses that projects publish
+	// for each other, and of those that this one does. The roles stack was deployed with them too.
+	PublishedPath, ProjectPublishedPath string
 }
 
 // Spec is everything Add needs, as plain values.
@@ -229,6 +232,10 @@ type environmentJSON struct {
 	RoleBoundary string `json:"role_boundary"`
 	// ParameterPath is so for the roles to be able to read the parameters of a module.
 	ParameterPath string `json:"parameter_path"`
+	// PublishedPath and ProjectPublishedPath are so for the roles to be able to read and to
+	// publish addresses (DD-43).
+	PublishedPath        string `json:"published_path"`
+	ProjectPublishedPath string `json:"project_published_path"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -252,6 +259,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
+			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath,
 		})
 	}
 	return doc, nil

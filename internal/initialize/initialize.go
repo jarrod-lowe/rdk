@@ -516,7 +516,7 @@ func modulePathFromRemote(raw string) (string, bool) {
 // never seeds a name the config's own validation would reject.
 func projectName(dir string) string {
 	name := schema.ResourceSlug(dir, config.MaxNameLen)
-	if naming.KeptBySSM(name) {
+	if naming.KeptBySSM(name) || name == naming.PublishedRoot {
 		return schema.ResourceSlug("project-"+name, config.MaxNameLen)
 	}
 	return name

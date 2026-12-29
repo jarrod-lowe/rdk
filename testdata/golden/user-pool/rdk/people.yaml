@@ -1,0 +1,20 @@
+kind: user-pool
+name: people
+description: Everyone who can use the notes, by invitation
+scopes:
+  api: Read and change your own notes
+  admin: Read the accounts, and close one
+clients:
+  cli:
+    description: The command
+    return_to: [http://localhost:8765/callback]
+    log_out_to: [http://localhost:8765/done]
+    scopes: [api]
+  web:
+    description: The web app
+    return_to:
+      default: [https://test.example.com/callback, http://localhost:3000/callback]
+      prod: [https://notes.example.com/callback]
+    log_out_to:
+      default: [https://test.example.com/]
+      prod: [https://notes.example.com/]

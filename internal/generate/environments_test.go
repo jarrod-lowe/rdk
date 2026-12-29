@@ -48,6 +48,8 @@ func rdkNames(t *naming.Table, envs ...string) {
 		t.Set(e, "rdk", naming.Item{Input: "read_policy_name", Label: "read policy", Name: "reads-" + e, Order: 3})
 		t.Set(e, "rdk", naming.Item{Input: "role_path", Label: "path of the roles it deploys", Name: "/teams/" + e + "/", Order: 100})
 		t.Set(e, "rdk", naming.Item{Input: "parameter_path", Label: "path of its SSM parameters", Name: "/values/" + e + "/", Order: 101})
+		t.Set(e, "rdk", naming.Item{Input: "published_path", Label: "path of all addresses", Name: "/shared/" + e + "/", Order: 102})
+		t.Set(e, "rdk", naming.Item{Input: "project_published_path", Label: "path of its addresses", Name: "/shared/" + e + "/of-demo/", Order: 103})
 	}
 }
 
@@ -115,6 +117,25 @@ func TestRootDeclaresEnvironmentAndNamesVariables(t *testing.T) {
 		names := vars["names"].(map[string]any)
 		if names["type"] != "map(map(string))" || names["description"] == "" {
 			t.Errorf("names variable = %v", names)
+		}
+	}
+}
+
+// Terraform refuses an empty "module" block, so a project with no definition of a resource
+// has none. The rest of the root stays: the workspace is checked all the same.
+func TestRootWithoutResourcesHasNoModuleBlock(t *testing.T) {
+	for _, envs := range [][]parse.Definition{nil, {envDef("dev", "dev")}} {
+		table := naming.Table{}
+		if len(envs) > 0 {
+			table = tableFor("dev")
+		}
+		defs := append([]parse.Definition{{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()}}, envs...)
+		root := parseJSON(t, buildFiles(t, defs, table)["rdk-managed/terraform/main.tf.json"])
+		if module, ok := root["module"]; ok {
+			t.Errorf("the root has a module block: %v", module)
+		}
+		if root["terraform"] == nil || root["resource"] == nil {
+			t.Errorf("the root = %v", root)
 		}
 	}
 }

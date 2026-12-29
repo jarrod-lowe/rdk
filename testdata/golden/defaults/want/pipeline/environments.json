@@ -7,13 +7,15 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "0eba38b82f02aa6277ce37cf8acea6dc436e7087fd6e692920d242fcd40cbd1d",
-      "roles_version": 8,
+      "roles_template_sha256": "95b92536aa0f4977cf59ce34f7adbd8261b9ab9d46c00fbad468213060c24af2",
+      "roles_version": 10,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
       "role_path": "/rdk/demo/dev/",
       "role_boundary": "demo-dev-rdk-boundary",
-      "parameter_path": "/demo/dev/"
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/"
     },
     {
       "name": "prod",
@@ -21,13 +23,15 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod/terraform.tfstate",
       "stack": "demo-prod-rdk-bootstrap",
-      "roles_template_sha256": "0eba38b82f02aa6277ce37cf8acea6dc436e7087fd6e692920d242fcd40cbd1d",
-      "roles_version": 8,
+      "roles_template_sha256": "95b92536aa0f4977cf59ce34f7adbd8261b9ab9d46c00fbad468213060c24af2",
+      "roles_version": 10,
       "plan_role": "demo-prod-rdk-plan",
       "apply_role": "demo-prod-rdk-apply",
       "role_path": "/rdk/demo/prod/",
       "role_boundary": "demo-prod-rdk-boundary",
-      "parameter_path": "/demo/prod/"
+      "parameter_path": "/demo/prod/",
+      "published_path": "/published/prod/",
+      "project_published_path": "/published/prod/demo/"
     },
     {
       "name": "stage",
@@ -35,13 +39,15 @@
       "account_name": "workloads-dev",
       "state_key": "demo/stage/terraform.tfstate",
       "stack": "demo-stage-rdk-bootstrap",
-      "roles_template_sha256": "0eba38b82f02aa6277ce37cf8acea6dc436e7087fd6e692920d242fcd40cbd1d",
-      "roles_version": 8,
+      "roles_template_sha256": "95b92536aa0f4977cf59ce34f7adbd8261b9ab9d46c00fbad468213060c24af2",
+      "roles_version": 10,
       "plan_role": "demo-stage-rdk-plan",
       "apply_role": "demo-stage-rdk-apply",
       "role_path": "/rdk/demo/stage/",
       "role_boundary": "demo-stage-rdk-boundary",
-      "parameter_path": "/demo/stage/"
+      "parameter_path": "/demo/stage/",
+      "published_path": "/published/stage/",
+      "project_published_path": "/published/stage/demo/"
     }
   ],
   "all": [

@@ -25,9 +25,17 @@ func TestAProjectCannotHaveANameThatAWSKeeps(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"my-ssm", "project-aws", "aw", "ss-m"} {
+	for _, name := range []string{"my-ssm", "project-aws", "aw", "ss-m", "published-notes", "unpublished"} {
 		if _, _, err := Dir(memWith(t, map[string]string{"config.yaml": config(name)}), "rdk"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Its own parameters would be where every project's published addresses are (DD-43).
+func TestAProjectCannotBeCalledPublished(t *testing.T) {
+	_, _, err := Dir(memWith(t, map[string]string{"config.yaml": "kind: config\nname: published\n"}), "rdk")
+	if d := diagOf(t, err); d.Code != diag.CodeReservedName || d.Field != "name" || !strings.Contains(d.Summary, `project name "published" is reserved`) || !strings.Contains(d.Summary, "/published/") || d.Hint == "" {
+		t.Errorf("diagnostic = %+v", d)
 	}
 }

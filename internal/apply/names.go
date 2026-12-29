@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -125,7 +126,11 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 	suffixes := map[suffixKey]string{}
 	paths := map[string]string{} // environment to its IAM role path
 	parameterPaths := map[string]string{}
+	published, _ := connect.Published(resources, lookup) // connect.Resolve reports what is wrong with them
+	addresses := addressNamer{namer: namer, project: project, resources: resources, lookup: lookup, published: published, config: files[bootstrap.Resource],
+		table: &table, report: func(d diag.Diagnostic) { ds = append(ds, d) }, internal: internal, paths: map[string]string{}}
 	for _, env := range envs {
+		addresses.name(env)
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
 			named, ok := k.(kind.Named)
@@ -154,7 +159,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 				req := request(project, env, d.Name, need)
 				name, err := namer.Name(req)
 				if err != nil {
-					ds = append(ds, notPossible(d, env, need, err))
+					ds = append(ds, notPossible(project, d, env, need, err))
 					continue
 				}
 				name += need.Suffix
@@ -212,6 +217,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputRolePath, Label: "path of the roles it deploys", Name: p, Order: rolePathOrder})
 		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: bootstrap.InputParameterPath, Label: "path of its SSM parameters", Name: params, Order: rolePathOrder + 1})
 	}
+	addresses.checkParameters(envs, parameterPaths)
 	return namingRun{table: table, ds: ds, files: files, namer: namer, answers: answers, suffixes: suffixes}
 }
 
@@ -296,7 +302,7 @@ func nameBootstrap(namer naming.Namer, project string, env naming.Environment, f
 		req := request(project, env, bootstrap.Resource, need)
 		name, err := namer.Name(req)
 		if err != nil {
-			nd := notPossible(parse.Definition{Name: bootstrap.Resource, File: file}, env, need, err)
+			nd := notPossible(project, parse.Definition{Name: bootstrap.Resource, File: file}, env, need, err)
 			// The generic hint tells the author to shorten a resource name
 			// they do not have.
 			nd.Summary = fmt.Sprintf("environment %q: cannot name the %s that rdk deploys with: %v", env.Name, need.Label, err)
@@ -316,7 +322,7 @@ func nameBootstrap(namer naming.Namer, project string, env naming.Environment, f
 
 // notPossible turns a policy error into name-not-possible, with the numbers
 // when the policy said the name was the wrong length.
-func notPossible(d parse.Definition, env naming.Environment, need naming.Need, err error) diag.Diagnostic {
+func notPossible(project string, d parse.Definition, env naming.Environment, need naming.Need, err error) diag.Diagnostic {
 	nd := diag.Diagnostic{
 		Code:    diag.CodeNameNotPossible,
 		File:    d.File,
@@ -343,6 +349,19 @@ func notPossible(d parse.Definition, env naming.Environment, need naming.Need, e
 			}
 		} else {
 			nd.Hint = fmt.Sprintf("make the resource name %q at least %d characters longer", d.Name, le.Min-n)
+		}
+	}
+	var we *naming.WordError
+	if errors.As(err, &we) {
+		// No word goes over the dashes between the parts, so at least one part has it whole.
+		var parts []string
+		for _, p := range []struct{ what, name string }{{"project's", project}, {"environment's", env.Name}, {"resource's", d.Name}} {
+			if strings.Contains(p.name, we.Word) {
+				parts = append(parts, fmt.Sprintf("the %s name, %q", p.what, p.name))
+			}
+		}
+		if len(parts) > 0 {
+			nd.Hint = fmt.Sprintf("change %s: it may not have %q in it, in a longer word either", strings.Join(parts, ", and "), we.Word)
 		}
 	}
 	return nd

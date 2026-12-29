@@ -1,0 +1,81 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "mail": {
+      "names": {
+        "login/issuer": "${var.names[\"mail\"][\"login/issuer\"]}",
+        "login/web-client-id": "${var.names[\"mail\"][\"login/web-client-id\"]}",
+        "raw-email/arn": "${var.names[\"mail\"][\"raw-email/arn\"]}",
+        "raw-email/url": "${var.names[\"mail\"][\"raw-email/url\"]}"
+      },
+      "path": "${var.names[\"mail\"][\"path\"]}",
+      "project": "mail-core",
+      "source": "./modules/external-addresses"
+    },
+    "page": {
+      "mail": {
+        "login_issuer": "${module.mail.values[\"login/issuer\"]}",
+        "login_web_client_id": "${module.mail.values[\"login/web-client-id\"]}",
+        "raw_email_arn": "${module.mail.values[\"raw-email/arn\"]}",
+        "raw_email_url": "${module.mail.values[\"raw-email/url\"]}"
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"page\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"page\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/page"
+    },
+    "reader": {
+      "connection_values": {
+        "MAIL_LOGIN_ISSUER": "${module.mail.values[\"login/issuer\"]}",
+        "MAIL_LOGIN_WEB_CLIENT_ID": "${module.mail.values[\"login/web-client-id\"]}",
+        "MAIL_RAW_EMAIL_ARN": "${module.mail.values[\"raw-email/arn\"]}",
+        "MAIL_RAW_EMAIL_URL": "${module.mail.values[\"raw-email/url\"]}"
+      },
+      "description": "Shows one email",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"reader\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"reader\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"reader\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/reader.zip"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  }
+}

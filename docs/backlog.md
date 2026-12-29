@@ -238,6 +238,76 @@ the same thing. Also:
 - Whether a shared source can hold more than policies, such as the schema for traces above.
 - How a pipeline gets to read a source that is private.
 
+## In-prod testing: tests that run all the time
+
+**Why.** The tests after a deployment (DD-45) run once, when something changed. Much breaks when nothing
+was deployed: a login or a certificate expires, a quota fills, or a service that the project calls changes or goes down. With
+little traffic nobody notices until a person does.
+
+**What it does.** Tests run again and again against what is deployed, and someone is told when they fail. "In-prod testing" is
+the name of the technique. rdk would do it in **every** environment, `dev` and `stage` included, as DD-9 wants. A fault in the
+tests themselves then shows before it reaches production.
+
+**What it touches.** DD-45's kind, `deploy-tests`, if the same tests and the same narrow role can serve both. Something in
+AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm and a way to tell someone, neither
+of which rdk has. Policies, for how often they run in each type of environment.
+
+**Open questions.**
+
+- Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
+- What runs them: a function on a schedule, or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
+  That is another thing from the canary deployments below.
+- Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
+  its counts, and cleared away.
+- How they log in, where an API wants a person's login.
+- How many failures in a row raise the alarm, whom it tells, and whether `dev` tells anyone.
+- What notices that the tests have stopped running. No result must not look like a good one.
+- What it costs, as it is paid for in every environment, used or not (`rdk cost`).
+
+## Canary deployments
+
+**Why.** A deployment changes everything for every caller at once. A fault that the tests did not find then reaches everyone,
+and the way back is another commit and another deployment.
+
+**What it does.** A change gets a small part of the real use first. If it does well for a while, it gets the rest. If not, all
+use goes back to what was there before, with nobody having to act. This is for whatever a deployment changes, and not only
+for functions.
+
+**What it touches.** Every kind, each of which would say how it can be changed little by little, or that it cannot. What AWS
+offers differs:
+
+- **Functions:** Lambda can split calls between two published versions behind an alias. Everything calls the latest code
+  today, so all that calls a function would have to call the alias: APIs, later queues and schedules, the permissions for each,
+  and raw Terraform that is given a function's ARN.
+- **HTTP APIs:** routes, their checks of the caller and their settings change at once. API Gateway's own canary releases are
+  for REST APIs only, and rdk makes HTTP APIs. It would take two APIs, or two stages, and something in front that splits the calls.
+- **Web sites,** if rdk gets a kind for them: CloudFront can send a share of the visitors to a second, staging distribution.
+- **Queues, schedules and events:** nothing splits these by itself, except through the alias of the function that they call.
+- **Tables, buckets and user pools:** there is one, and it holds data. It cannot be split, so a change has to suit the old and
+  the new code together.
+- **Roles and permissions:** both versions of a function have the same role. To try a narrower one on a few calls takes a second function.
+- **Raw Terraform:** rdk cannot see inside, so the module's author would have to say how, or that it is not covered.
+
+It also touches the pipeline, which would wait for the result, and Terraform, which must not see the moving split as a change
+to undo. An alarm has to say that the change is bad, which in-prod testing needs too.
+
+**Open questions.**
+
+- Whether each resource moves by itself, or a whole deployment does: a second copy of what can be copied, with one split at the
+  front. The second keeps an API and its functions in step, and costs more to build.
+- Which kinds come first, and how `rdk apply` or the plan says that a change is one that reaches everyone at once.
+- What does the moving. AWS CodeDeploy can do it for functions, and goes back when an alarm goes off, but not for the
+  other kinds here. The pipeline could do it for all, and would pay for GitHub minutes while it waits.
+- How a fault is seen with little traffic. A tenth of a few calls an hour shows nothing. The tests above could supply calls, if
+  they can be sent to the new version.
+- Whether a person stays with the old or the new from one call to the next. Lambda picks by chance for each call.
+- What going back does about data that the new code has written.
+- Whether it happens in every environment, as DD-9 suggests, with the share and the wait from a policy. In `dev` a wait slows
+  every deployment.
+- When the tests after a deploy run: on the new version before it gets any use, or after it has it all.
+- What the repository says after going back. `main` then has code that is not what runs, and the next deployment
+  must not bring the fault back unseen.
+
 ## IAM unit tests
 
 **Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
@@ -305,6 +375,17 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
   right.
 - **`access` refuses `apigateway:PUT` on `/tags/*`**, and says that rdk adds it. That is so for the deploy role only. A function that
   makes a tagged stage of a REST API needs it, and has to ask for `Resource: "*"` with a reason.
+
+## Published addresses: what is left
+
+A project publishes the addresses of its APIs, user pools and own modules, and others read them (DD-43). Not done:
+
+- **A test in AWS**, with two projects that each have `test` and `prod`.
+- **Queues and event buses as targets** (R14 and R18). A kind joins by saying what its definitions can publish (`kind.AddressSource`).
+- **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
+- **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
+- **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
+  the results of its checks, so the comment could list them.
 
 ## Roles that someone outside the account may use
 

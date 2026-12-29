@@ -10,18 +10,18 @@ import (
 )
 
 // Values fill the placeholders in.
-type Values struct{ Project, Environment, Account, Region, Partition, Stack, ParameterPath string }
+type Values struct{ Project, Environment, Account, Region, Partition, Stack, ParameterPath, PublishedPath string }
 
 // Fill writes the values into a text that Parse has checked.
 func (v Values) Fill(s string) string {
 	return strings.NewReplacer(phPrefix, v.Project+"-"+v.Environment, phProject, v.Project, phEnvironment, v.Environment,
-		phAccount, v.Account, phRegion, v.Region, phPartition, v.Partition, phStack, v.Stack, phParameterPath, v.ParameterPath).Replace(s)
+		phAccount, v.Account, phRegion, v.Region, phPartition, v.Partition, phStack, v.Stack, phParameterPath, v.ParameterPath, phPublishedPath, v.PublishedPath).Replace(s)
 }
 
 // Longest is the values that make the policy as long as it can be, so that a
 // repository's first production account is not where it stops fitting.
 var Longest = Values{Project: strings.Repeat("p", 20), Environment: strings.Repeat("e", 8), Account: strings.Repeat("0", 12), Region: strings.Repeat("r", 14), Partition: "aws-us-gov", Stack: strings.Repeat("s", MaxStackName),
-	ParameterPath: "/" + strings.Repeat("a", naming.MaxParameterPathLength-2) + "/"}
+	ParameterPath: "/" + strings.Repeat("a", naming.MaxParameterPathLength-2) + "/", PublishedPath: "/" + strings.Repeat("a", naming.MaxPublishedPathLength-2) + "/"}
 
 // MaxStackName is the longest name of a stack from which CloudFormation makes the
 // policy's name without cutting it, with room to spare: KeepPermissions depends on
@@ -185,7 +185,7 @@ const subMark = "\x00"
 // own form is ${...} too, so IAM's variables are written ${!...}, which it turns
 // back.
 func sub(s string) string {
-	if !slices.ContainsFunc(append([]string{phStack}, placeholders...), func(p string) bool { return strings.Contains(s, p) }) {
+	if !slices.ContainsFunc(append([]string{phStack, phPublishedPath}, placeholders...), func(p string) bool { return strings.Contains(s, p) }) {
 		return s
 	}
 	return subMark + bracesPattern.ReplaceAllStringFunc(s, func(m string) string {
@@ -206,6 +206,8 @@ func sub(s string) string {
 			return "${AWS::StackName}"
 		case phParameterPath:
 			return "${ParameterPath}"
+		case phPublishedPath:
+			return "${PublishedPath}"
 		}
 		return "${!" + m[2:]
 	})

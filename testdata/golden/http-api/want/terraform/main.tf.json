@@ -128,6 +128,21 @@
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/nightly.zip"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "api/arn": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"api/arn\"]}",
+          "value": "${module.core.execution_arn}"
+        },
+        "api/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"api/url\"]}",
+          "value": "${module.core.url}"
+        }
+      },
+      "source": "./modules/published-addresses"
     }
   }
 }

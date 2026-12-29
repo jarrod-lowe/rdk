@@ -28,6 +28,9 @@ const (
 	InputRolePath = "role_path"
 	// InputParameterPath is its answer to ParameterPath.
 	InputParameterPath = "parameter_path"
+	// InputPublishedPath and InputProjectPublishedPath are its answers to the methods of those names.
+	InputPublishedPath        = "published_path"
+	InputProjectPublishedPath = "project_published_path"
 )
 
 // The tags that say which project and environment a resource belongs to. The
