@@ -114,8 +114,8 @@ Resources:
           # so the roles are named without it too. Else one that was deleted by hand
           # would stop every plan. For reads only: Terraform changes no missing role.
           # HeadBucket needs s3:ListBucket, so the names of the project's own files show.
-          # The ARN of a model's profile or an API has only an id, so the tags hold it. The
-          # settings of one that has neither tag can be read.
+          # The ARN of a model's profile, an API or an event source mapping has only an id, so
+          # the tags hold it. The settings of one that has neither tag can be read.
           # apigateway:GET reads the keys of REST APIs too, but not below /apis.
           - Sid: ReadOwnSettings
             Effect: Allow
@@ -133,15 +133,19 @@ Resources:
               - logs:List*
               - s3:Get*
               - s3:List*
+              - sqs:Get*
+              - sqs:List*
             Resource:
               - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
               - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
               - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
               - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -432,7 +436,13 @@ Resources:
               #
               # The ARN of a model's profile, in any region, has only an id, so the tags hold
               # it. Its actions are written out, as this role has no need to use a model.
-              # An API's has an id as well. This makes one; ChangeOwnApis has the rest.
+              # An API's has an id as well. This makes one; ChangeOwnApis has the rest. So has
+              # an event source mapping's, and OwnMappingsOnly says whose function it may feed.
+              #
+              # Of SQS's actions, none that sends, receives, moves or deletes a message (DD-44).
+              # DeleteOwnQueues has the queue's own. AWS counts the tags in the request for a new
+              # queue and a new mapping (measured, for DD-23). A queue's policy is one of its
+              # settings, and IAM cannot say what may be in it.
               - Sid: ChangeOwn
                 Effect: Allow
                 Action:
@@ -456,20 +466,38 @@ Resources:
                   - ssm:DeleteParameter
                   - ssm:PutParameter
                   - ssm:RemoveTagsFromResource
+                  - sqs:CreateQueue
+                  - sqs:SetQueueAttributes
+                  - sqs:TagQueue
+                  - sqs:UntagQueue
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   # The buckets and their objects: * matches a slash too.
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+                  - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # SQS has no protection from deletion, so this is it (DD-44): a queue goes only
+              # once a deployment has given it this tag, which rdk's module does for a definition
+              # with deletion_protection: false.
+              - Sid: DeleteOwnQueues
+                Effect: Allow
+                Action: sqs:DeleteQueue
+                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                    aws:ResourceTag/rdk:deletable: "true"
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
               # tags (measured). Its stage has no tags, and should be the same: a live test
               # has to show it. But AWS judges a stage that is made with tags by its own
@@ -705,6 +733,18 @@ Resources:
                   - iam:*PermissionsBoundary
                   - s3:PutBucketTagging
                 Resource: "*"
+              # An event source mapping makes AWS call a function, and a mapping's own tags say
+              # nothing of whose that is. One that names none is refused too. rdk adds the same
+              # for a definition's permissions (internal/perm/mapping.go).
+              - Sid: OwnMappingsOnly
+                Effect: Deny
+                Action:
+                  - lambda:CreateEventSourceMapping
+                  - lambda:UpdateEventSourceMapping
+                Resource: "*"
+                Condition:
+                  ArnNotLike:
+                    lambda:FunctionArn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               # The tags, in every action whose service shows them to IAM (aws:RequestTag,
               # and aws:TagKeys for removal). Not all do, so check each new kind's. A change
               # sends only the tags that change, so ChangeOwn cannot ask for these two.
@@ -854,6 +894,22 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What a function that handles a queue needs, and what connections to queues grant
+          # (DD-44). Lambda receives and deletes messages with the function's own role.
+          # A queue's tags count from the start.
+          - Sid: UseOwnQueues
+            Effect: Allow
+            Action:
+              - sqs:ChangeMessageVisibility
+              - sqs:DeleteMessage
+              - sqs:GetQueueAttributes
+              - sqs:ReceiveMessage
+              - sqs:SendMessage
+            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What connections to models grant, in any region. A profile's ARN has no name
           # in it, so its tags alone say whose it is, and they are there from the start.
           - Sid: UseOwnModels
@@ -901,7 +957,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "10"
+    Value: "11"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:

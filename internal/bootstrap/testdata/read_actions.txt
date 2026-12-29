@@ -340,6 +340,13 @@ s3:ListObjectVersionAnnotations open names of files; HeadBucket is s3:ListBucket
 s3:ListStorageLensConfigurations settings
 s3:ListStorageLensGroups settings
 s3:ListTagsForResource settings
+sqs:GetQueueAttributes settings
+sqs:GetQueueUrl settings
+sqs:ListDeadLetterSourceQueues settings
+sqs:ListMessageMoveTasks settings
+sqs:ListQueueTags settings
+sqs:ListQueues settings
+sqs:ReceiveMessage refused
 
 # Actions of any service that return what is stored, or a way in, or that a plan may need.
 acm:ExportCertificate refused
@@ -665,7 +672,6 @@ sns:ListEndpointsByPlatformApplication refused
 sns:ListPhoneNumbersOptedOut refused
 sns:ListSubscriptions open addresses, which the provider needs for a subscription
 sns:ListSubscriptionsByTopic open addresses, which the provider needs for a subscription
-sqs:ReceiveMessage refused
 ssm:DescribeActivations named
 ssm:DescribeAssociation named
 ssm:DescribeDocument named
