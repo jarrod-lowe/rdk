@@ -120,3 +120,11 @@ func TestAPolicyHasABlockForEachFieldThatNamesAnEntry(t *testing.T) {
 		t.Errorf("%+v", fe)
 	}
 }
+
+// A kind may have settings for one block only, and the message still reads as a sentence.
+func TestAPolicyWithOneBlockThatSaysNothing(t *testing.T) {
+	fe := New("policy/plain", schema.Kind{Name: "plain", Fields: function.Fields[2:]}).Schema().Validate(map[string]any{})
+	if fe == nil || fe.Summary != "the policy has no defaults, so it says nothing" {
+		t.Errorf("got %+v", fe)
+	}
+}

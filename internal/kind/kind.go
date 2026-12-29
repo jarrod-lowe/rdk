@@ -160,6 +160,15 @@ type RoleCreator interface {
 	CreatesRoles()
 }
 
+// UntaggedCreator is an optional capability of a Resource: its module creates something
+// that must have no tags. The provider puts the project's tags on everything, so the module
+// also gets one that does not, as aws.untagged. AWS judges a change to an untagged thing by
+// something else then, which the module's text has to say.
+type UntaggedCreator interface {
+	Resource
+	CreatesUntagged()
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that

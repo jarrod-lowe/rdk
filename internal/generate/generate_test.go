@@ -73,8 +73,9 @@ func TestModuleCallFlattensInputs(t *testing.T) {
 }
 
 func TestNewModuleCallRejectsSourceInput(t *testing.T) {
-	_, err := newModuleCall("./modules/s3-bucket", map[string]any{"source": "./modules/elsewhere"})
-	if err == nil {
-		t.Fatal("want error for an input colliding with the reserved source argument")
+	for _, key := range []string{"source", "providers"} {
+		if _, err := newModuleCall("./modules/s3-bucket", map[string]any{key: "./modules/elsewhere"}); err == nil {
+			t.Errorf("want error for an input colliding with the reserved argument %s", key)
+		}
 	}
 }
