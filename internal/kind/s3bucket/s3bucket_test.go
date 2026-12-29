@@ -58,8 +58,8 @@ func TestModuleCallIsIdentityAndCopies(t *testing.T) {
 // What a policy's entries say comes from internal/settings, and not from their names. The
 // module has what nobody says, so a project that says nothing new has nothing new.
 func TestModuleCallLeavesOutTheNamesOfEntries(t *testing.T) {
-	inputs, err := New().ModuleCall(map[string]any{"name": "a", "versions": false, "retention": "keep", "storage": "archive",
-		"folders": map[string]any{"a": map[string]any{"retention": "week"}}})
+	inputs, err := New().ModuleCall(map[string]any{"name": "a", "versions": false, "retention_policy": "keep", "storage_policy": "archive",
+		"folders": map[string]any{"a": map[string]any{"retention_policy": "week"}}})
 	if want := map[string]any{"account_local": true, "versions": false}; err != nil || !reflect.DeepEqual(inputs, want) {
 		t.Errorf("%v, %v", inputs, err)
 	}
@@ -74,7 +74,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	}
 	text := string(b)
 	for _, name := range []string{"retention", "storage"} {
-		f, _ := New().Schema().Field(name)
+		f, _ := New().Schema().Field(schema.PolicyField(name))
 		_, block, _ := strings.Cut(text, `variable "`+name+`" {`)
 		block, _, _ = strings.Cut(block, "\n}")
 		if n := strings.Count(block, "optional("); n != len(f.Entry) {
@@ -96,7 +96,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 // Every choice in the schema has a storage class in the module.
 func TestTheModuleHasEveryStorageClass(t *testing.T) {
 	b, _ := fs.ReadFile(New().ModuleFS(), "main.tf")
-	f, _ := New().Schema().Field("storage")
+	f, _ := New().Schema().Field("storage_policy")
 	for _, c := range f.Entry[0].Choices {
 		if !regexp.MustCompile(`(?m)^    ` + c + ` += "`).Match(b) {
 			t.Errorf("no %s", c)

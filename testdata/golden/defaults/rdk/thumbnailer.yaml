@@ -3,4 +3,4 @@ name: thumbnailer
 description: Makes thumbnails of uploaded images
 input: { type: ResizeRequest }
 output: { type: ResizeResult }
-size: large
+size_policy: large

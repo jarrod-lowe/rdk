@@ -75,7 +75,7 @@ func TestApplySaysWhatABucketsSettingsComeTo(t *testing.T) {
 			"rdk/dev.yaml": devYAML,
 			"rdk/files.yaml": "kind: policy/s3-bucket\nname: files\ndescription: d\nretention:\n  day: { remove_after_days: { default: 1 } }\n" +
 				"  week: { remove_after_days: { default: 7 } }\nstorage:\n  archive: { class: { default: glacier-instant } }\n",
-			"rdk/photos.yaml": photosYAML + "storage: archive\nretention: day\nfolders:\n  a: { retention: " + retention + " }\n",
+			"rdk/photos.yaml": photosYAML + "storage_policy: archive\nretention_policy: day\nfolders:\n  a: { retention_policy: " + retention + " }\n",
 		}
 	}
 	m := repoOf(t, files("day"))
