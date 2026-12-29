@@ -164,6 +164,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - apply role: `demo-dev-rdk-apply`
   - permissions boundary: `demo-dev-rdk-boundary`
   - read policy: `demo-dev-rdk-read`
+  - deploy policy: `demo-dev-rdk-deploy`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -174,6 +175,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - apply role: `demo-prod-rdk-apply`
   - permissions boundary: `demo-prod-rdk-boundary`
   - read policy: `demo-prod-rdk-read`
+  - deploy policy: `demo-prod-rdk-deploy`
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
@@ -184,6 +186,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - apply role: `demo-stage-rdk-apply`
   - permissions boundary: `demo-stage-rdk-boundary`
   - read policy: `demo-stage-rdk-read`
+  - deploy policy: `demo-stage-rdk-deploy`
   - bootstrap stack: `demo-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/stage/`
   - path of its SSM parameters: `/demo/stage/`

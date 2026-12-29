@@ -290,7 +290,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  repository.\n\n")
 	w("One roles stack for each environment:\n\n")
 	for _, e := range acct.envs {
-		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n  - path of its own SSM parameters: `%s`\n  - path of the addresses that projects publish for each other: `%s`\n  - path of those that this project publishes: `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath)
+		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n  - part of what the apply role may do (a managed policy): `%s`\n  - path of its own SSM parameters: `%s`\n  - path of the addresses that projects publish for each other: `%s`\n  - path of those that this project publishes: `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy, e.DeployPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath)
 	}
 
 	w("\n## What the roles can do\n\n")
@@ -339,7 +339,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 		w("  It can also do what the definitions ask for, listed under \"What this repository's\n")
 		w("  own Terraform may do\", and every other service is refused. Even so, it cannot change\n")
 	}
-	w("  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC\n")
+	w("  its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC\n")
 	w("  provider or the state bucket's settings, or remove or falsify those two tags,\n")
 	w("  and the bucket stops it writing another project's or environment's state.\n")
 	w("- Both roles can read the settings of this environment's own functions, log\n")

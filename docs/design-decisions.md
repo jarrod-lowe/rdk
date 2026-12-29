@@ -1496,6 +1496,23 @@ the denials for the tags name no service, but see only the tags that a service
 shows IAM, so each new kind's must be checked (the spec has the steps). rdk takes an IAM path of 128 characters
 at most. Denials that nothing needs today are kept, as they are cheap.
 
+**Decision — the apply role has a managed policy too (the user's, 2026-12-30).** With queues (DD-44) its inline
+policies were at 9,626 of the 10,240 characters at the longest names, so the next kind had little room. Some of
+the statements that one service alone needs are now in `DeployPolicy`, a customer managed policy with 6,144
+characters of its own: those of buckets, models, user pools and the deletion of queues.
+
+- **The role may do what it could before, and no more.** Each statement moved as it was. The one other change is
+  that `KeepRdk` names the new policy, so the role can neither change it nor detach it.
+- **Denials stay inline**, in `guard-rdk`, and so do the statements that most kinds share.
+- **The naming policy names it** (`<project>-<environment>-rdk-deploy` by the default), as it names the boundary. The
+  plan role does not have it.
+- **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer.
+- **`RolesVersion` stays at 11.** Roles from the older template can deploy the same Terraform, so an apply goes on. The pipeline warns
+  until an administrator bootstraps again.
+- **Measured in AWS (2026-12-30):** a stack that was already deployed was updated while the apply role was asked every few
+  seconds what it may do, and it was never refused. CloudFormation attached `DeployPolicy` and shortened the role in the same
+  second. The role then changed, deleted and made again what the moved statements allow, and was refused other projects' things.
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 
@@ -2532,7 +2549,7 @@ that keeps failing is set aside alone. The design is `docs/superpowers/specs/202
 - **A project can publish a queue's `url` and `arn`** (DD-43). A rule of EventBridge's needs the ARN.
 - **`RolesVersion` is 11.** The apply role may make, change and tag the project's queues, and the triggers of its own functions only. It may not send,
   receive, move or purge messages. The boundary lets functions use the environment's own queues only. The apply role's inline policies are now at 9,626 of
-  AWS's 10,240 characters at the longest names, so the next kind has little room there. A
+  AWS's 10,240 characters at the longest names, so the next kind has little room there. (Since DD-22's managed policy they are at 7,224.) A
   repository's own `access` has 3,341 characters left in the boundary, where it had 3,727. What both roles may read is at 5,136 of 6,144.
 - **Both roles may look for a trigger that is gone** (`ReadGoneMappings`). Terraform does that after it deletes one, and AWS checks it on `*`. Without
   this, no queue with a function could be deleted, and every later plan failed. The live test showed it. One that has another project's or
