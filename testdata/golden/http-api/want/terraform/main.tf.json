@@ -1,0 +1,133 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "core": {
+      "burst": 40,
+      "description": "Everything that the app asks for",
+      "functions": {
+        "labels": "${module.labels.function_arn}",
+        "mail": "${module.mail.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_retention_days": "${var.settings[\"core\"][\"log_retention_days\"]}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "requests_per_second": "${var.settings[\"core\"][\"requests_per_second\"]}",
+      "routes": {
+        "GET /v1/labels": {
+          "authorization": "AWS_IAM",
+          "function": "labels"
+        },
+        "GET /v1/threads": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        },
+        "GET /v1/threads/count": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        },
+        "GET /v1/threads/{id}": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        },
+        "POST /v1/threads:modify": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "labels": {
+      "description": "Answers the calls about labels",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"labels\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"labels\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"labels\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/labels.zip"
+    },
+    "mail": {
+      "description": "Answers the calls about threads",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"mail\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"mail\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/mail.zip"
+    },
+    "nightly": {
+      "connection_values": {
+        "CORE_URL": "${module.core.url}"
+      },
+      "description": "Labels the threads of the day",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"nightly\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/v1/threads/*",
+            "${module.core.execution_arn}/$default/POST/v1/threads:modify"
+          ]
+        },
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Deny",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/v1/threads/*/*",
+            "${module.core.execution_arn}/$default/GET/v1/threads/count",
+            "${module.core.execution_arn}/$default/*%2F*",
+            "${module.core.execution_arn}/$default/*%2f*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"nightly\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/nightly.zip"
+    }
+  }
+}

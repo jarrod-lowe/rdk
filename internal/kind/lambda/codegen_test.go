@@ -46,7 +46,7 @@ func gen(t *testing.T, name string, in, out schema.TypeRef) *recorder {
 	t.Helper()
 	r := newRecorder()
 	attrs := map[string]any{"name": name, "description": "d", "input": in, "output": out}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m"}, r); err != nil {
+	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", GoRequires: Kind{}.GoRequires()}, r); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	return r

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
+	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -530,4 +531,175 @@ run "cross_region" {
 func TestAIModelModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, aimodel.New().ModuleFS(), aiModelTests)
+}
+
+// httpAPITest is one test of the http-api module, with two providers as rdk gives it. The one
+// with tags and the one without answer with another invoke_url, so that a stage shows which
+// it had.
+func httpAPITest(variables, checks string) string {
+	return `
+mock_provider "aws" {
+  mock_resource "aws_apigatewayv2_api" {
+    defaults = {
+      id            = "abcdefghij"
+      execution_arn = "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
+      api_endpoint  = "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com"
+    }
+  }
+  mock_resource "aws_apigatewayv2_integration" {
+    defaults = { id = "int1" }
+  }
+  mock_resource "aws_apigatewayv2_stage" {
+    defaults = { invoke_url = "the provider with tags" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "untagged"
+  mock_resource "aws_apigatewayv2_stage" {
+    defaults = { invoke_url = "the provider without tags" }
+  }
+}
+
+variables {
+  name           = "demo-dev-core"
+  description    = "d"
+  log_group_name = "/rdk/demo/core"
+  functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old" }
+  routes = {
+    "GET /threads"      = { function = "mail", authorization = "AWS_IAM" }
+    "GET /threads/{id}" = { function = "mail", authorization = "AWS_IAM" }
+    "ANY /{path+}"      = { function = "old", authorization = "AWS_IAM" }
+  }
+}
+
+run "api" {
+` + variables + checks + `
+}
+`
+}
+
+var httpAPITests = map[string]string{
+	"defaults.tftest.hcl": httpAPITest("", `
+  assert {
+    condition     = alltrue([for r in aws_apigatewayv2_route.this : r.authorization_type == "AWS_IAM"]) && length(aws_apigatewayv2_route.this) == 3
+    error_message = "a call is open, or missing"
+  }
+  assert {
+    condition     = aws_apigatewayv2_route.this["GET /threads/{id}"].route_key == "GET /threads/{id}" && aws_apigatewayv2_route.this["GET /threads/{id}"].target == "integrations/int1"
+    error_message = "a route is not the call's"
+  }
+  assert {
+    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:lambda:ap-southeast-2:123456789012:function:old" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
+    error_message = "there is not one integration for each function"
+  }
+  assert {
+    condition     = length(aws_lambda_permission.this) == 2 && alltrue([for p in aws_lambda_permission.this : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"])
+    error_message = "another API could call a function"
+  }
+  assert {
+    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100
+    error_message = "the limits on requests are not rdk's own"
+  }
+  assert {
+    condition     = aws_apigatewayv2_stage.this.name == "$default" && aws_apigatewayv2_stage.this.auto_deploy
+    error_message = "the stage is not the default one, or does not deploy by itself"
+  }
+  assert {
+    condition     = aws_apigatewayv2_stage.this.invoke_url == "the provider without tags"
+    error_message = "the stage has tags"
+  }
+  assert {
+    condition     = aws_apigatewayv2_stage.this.access_log_settings[0].destination_arn == "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" && aws_cloudwatch_log_group.this.retention_in_days == 30
+    error_message = "the log is not kept in the module's group for 30 days"
+  }
+  # AWS writes the first statement itself if it is not there. The denial is what keeps other
+  # APIs out.
+  assert {
+    condition = aws_cloudwatch_log_resource_policy.this.resource_arn == "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" && jsondecode(aws_cloudwatch_log_resource_policy.this.policy_document).Statement == [
+      {
+        Sid       = "AWSLogDeliveryWrite1"
+        Effect    = "Allow"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource  = "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core:log-stream:*"
+        Condition = { StringEquals = { "aws:SourceAccount" = "123456789012" }, ArnLike = { "aws:SourceArn" = "arn:aws:logs:ap-southeast-2:123456789012:*" } }
+      },
+      {
+        Sid       = "OnlyThisApi"
+        Effect    = "Deny"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        NotResource = [
+          "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core:log-stream:abcdefghij_*",
+          "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core:log-stream:log_stream_created_by_aws_to_validate_log_delivery_subscriptions",
+        ]
+      },
+    ]
+    error_message = "the log group takes the lines of another API, or not this one's"
+  }
+  # Whatever is added to the log has to be added here, after a look at what a caller can put
+  # in it.
+  assert {
+    condition = toset(values(jsondecode(aws_apigatewayv2_stage.this.access_log_settings[0].format))) == toset([
+      "$context.requestTime", "$context.requestId", "$context.httpMethod", "$context.routeKey", "$context.status",
+      "$context.responseLatency", "$context.identity.userArn", "$context.identity.sourceIp",
+    ])
+    error_message = "the log holds something else"
+  }
+  assert {
+    condition     = output.url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && output.execution_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
+    error_message = "the outputs are not the API's"
+  }
+`),
+	"settings.tftest.hcl": httpAPITest(`
+  variables {
+    requests_per_second = 7
+    burst               = 9
+    log_retention_days  = 365
+  }`, `
+  assert {
+    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365
+    error_message = "the settings are not used"
+  }
+`),
+	// null is not a way to have no limit and no end.
+	"null.tftest.hcl": httpAPITest(`
+  variables {
+    requests_per_second = null
+    burst               = null
+    log_retention_days  = null
+  }`, `
+  assert {
+    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100 && aws_cloudwatch_log_group.this.retention_in_days == 30
+    error_message = "null turns a limit off"
+  }
+`),
+	// A route that nobody checks stops the plan, whatever got it there.
+	"open.tftest.hcl": httpAPITest(`
+  command = plan
+  variables {
+    routes = {
+      "GET /threads" = { function = "mail", authorization = "AWS_IAM" }
+      "GET /open"    = { function = "mail", authorization = "NONE" }
+    }
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
+`, ""),
+	"nolimit.tftest.hcl": httpAPITest(`
+  command = plan
+  variables {
+    burst = 0
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
+`, ""),
+}
+
+// TestHTTPAPIModule applies the module with mocked providers.
+func TestHTTPAPIModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, httpapi.New().ModuleFS(), httpAPITests)
 }

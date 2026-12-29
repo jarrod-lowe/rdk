@@ -4,6 +4,8 @@
 // knowing how it will be printed.
 package diag
 
+import "strconv"
+
 // Attr is an extra key/value carried into the JSONL output only. It is built
 // solely by the typed constructors below, so no call site can smuggle an
 // arbitrary value into the log.
@@ -39,6 +41,7 @@ func List(key string, items [][]Attr) Attr {
 type Diagnostic struct {
 	Code    string // stable slug from codes.go
 	File    string // repo-relative user file, when there is one
+	At      int    // line of File, from 1, when known
 	Field   string // yaml field, when known; machine-only
 	Summary string // what is wrong and where
 	Hint    string // what to do next
@@ -50,6 +53,9 @@ type Diagnostic struct {
 func (d Diagnostic) Line() string {
 	if d.File == "" {
 		return d.Summary
+	}
+	if d.At > 0 {
+		return d.File + ":" + strconv.Itoa(d.At) + ": " + d.Summary
 	}
 	return d.File + ": " + d.Summary
 }

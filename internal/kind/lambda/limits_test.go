@@ -42,6 +42,15 @@ func byRow(name, value, partition string) offer.Limit {
 
 const login = "LOGIN#${token.sub}"
 
+// requires is what a project with a function asks for, and with limits, and rows in them.
+func requires(limits, rows bool) []emit.GoRequire {
+	out := Kind{}.GoRequires()
+	if limits {
+		out = append(out, Kind{}.LimitGoRequires(rows)...)
+	}
+	return out
+}
+
 func genLimited(t *testing.T, in, out schema.TypeRef, limits ...offer.Limit) *recorder {
 	t.Helper()
 	anyRows := false
@@ -50,7 +59,7 @@ func genLimited(t *testing.T, in, out schema.TypeRef, limits ...offer.Limit) *re
 	}
 	r := newRecorder()
 	attrs := map[string]any{"name": "files", "description": "d", "input": in, "output": out}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", Limits: limits, AnyLimits: true, AnyRows: anyRows}, r); err != nil {
+	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", Limits: limits, GoRequires: requires(true, anyRows)}, r); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -161,7 +170,7 @@ func TestLimitsChangeNothingForOtherFunctions(t *testing.T) {
 	plain := gen(t, "thumbnailer", user("A"), user("B"))
 	other := newRecorder()
 	attrs := map[string]any{"name": "thumbnailer", "description": "d", "input": user("A"), "output": user("B")}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", AnyLimits: true}, other); err != nil {
+	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", GoRequires: requires(true, false)}, other); err != nil {
 		t.Fatal(err)
 	}
 	const versions = "build/versions.go"

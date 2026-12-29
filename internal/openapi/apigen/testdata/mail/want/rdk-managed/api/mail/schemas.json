@@ -1,0 +1,357 @@
+{
+  "$defs": {
+    "int32": {
+      "maximum": 2147483647,
+      "minimum": -2147483648
+    },
+    "int64": {
+      "maximum": 9223372036854775807,
+      "minimum": -9223372036854775808
+    },
+    "reply.Echo200": {
+      "properties": {
+        "Body": {}
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetMessage200": {
+      "type": "object"
+    },
+    "reply.GetMessage404": {
+      "type": "object"
+    },
+    "reply.ListThreads200": {
+      "properties": {
+        "Body": {
+          "properties": {
+            "threads": {
+              "items": {
+                "$ref": "#/$defs/schema.Thread"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "threads"
+          ],
+          "type": "object"
+        },
+        "XNext": {
+          "type": "string"
+        },
+        "XTotal": {
+          "$ref": "#/$defs/int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "XTotal",
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.ListThreadsDefault": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.ModifyThreads200": {
+      "properties": {
+        "Body": {
+          "properties": {
+            "changed": {
+              "$ref": "#/$defs/int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.ModifyThreads409": {
+      "type": "object"
+    },
+    "reply.ModifyThreads4XX": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.PutMessage204": {
+      "type": "object"
+    },
+    "request.Echo": {
+      "properties": {
+        "Body": {}
+      },
+      "type": "object"
+    },
+    "request.GetMessage": {
+      "properties": {
+        "Number": {
+          "$ref": "#/$defs/int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ThreadId": {
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ThreadId",
+        "Number"
+      ],
+      "type": "object"
+    },
+    "request.ListThreads": {
+      "properties": {
+        "After": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "Label": {
+          "$ref": "#/$defs/schema.LabelId"
+        },
+        "Limit": {
+          "$ref": "#/$defs/int64",
+          "default": 50,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "State": {
+          "items": {
+            "$ref": "#/$defs/schema.State"
+          },
+          "maxItems": 2,
+          "type": "array"
+        },
+        "XRequestId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Label"
+      ],
+      "type": "object"
+    },
+    "request.ModifyThreads": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Change"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "request.PutMessage": {
+      "properties": {
+        "Number": {
+          "$ref": "#/$defs/int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ThreadId": {
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ThreadId",
+        "Number"
+      ],
+      "type": "object"
+    },
+    "schema.Address": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "format": "email",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 50,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "email"
+      ],
+      "type": "object"
+    },
+    "schema.Change": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "add",
+            "remove"
+          ],
+          "type": "string"
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "note": {
+          "maxLength": 10,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "properties": {
+            "extra": {},
+            "quiet": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "priority": {
+          "$ref": "#/$defs/int64",
+          "default": 0,
+          "enum": [
+            -1,
+            0,
+            1
+          ],
+          "type": "integer"
+        },
+        "raw": {
+          "contentEncoding": "base64",
+          "type": "string"
+        },
+        "score": {
+          "exclusiveMaximum": 1,
+          "type": "number"
+        }
+      },
+      "required": [
+        "ids",
+        "action"
+      ],
+      "type": "object"
+    },
+    "schema.LabelId": {
+      "maxLength": 20,
+      "minLength": 1,
+      "type": "string"
+    },
+    "schema.Problem": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/int64",
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "schema.State": {
+      "enum": [
+        "open",
+        "on hold",
+        "On Hold",
+        ""
+      ],
+      "type": "string"
+    },
+    "schema.Thread": {
+      "properties": {
+        "archived": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "counts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "from": {
+          "$ref": "#/$defs/schema.Address"
+        },
+        "id": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/schema.LabelId"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "$ref": "#/$defs/schema.Thread"
+        },
+        "replies": {
+          "items": {
+            "$ref": "#/$defs/schema.Thread"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/schema.State"
+        },
+        "to": {
+          "items": {
+            "$ref": "#/$defs/schema.Address"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "labels",
+        "archived"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

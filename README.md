@@ -633,6 +633,153 @@ rdk's roles go by a table's tags, and DynamoDB counts those only where access co
 accounts. Where it is not, the deployment gets `AccessDenied` for `dynamodb:CreateTable`. An administrator turns it on
 in the DynamoDB console, for each region: **Settings**, then **Attribute-based access control**, then **Enable**.
 
+## Give functions an API
+
+An HTTP API of API Gateway's comes from an OpenAPI document, 3.0 or 3.1, in your repository. `rdk/core.yaml` points to it:
+
+```yaml
+kind: http-api
+name: core
+description: Everything that the app asks for
+openapi: api/openapi.yaml
+```
+
+This is `api/openapi.yaml`:
+
+```yaml
+openapi: 3.1.0
+info: { title: Mail, version: "1" }
+x-rdk-function: mail            # answers every call that names no other
+security: [{ aws: [] }]         # for every call that has none of its own
+paths:
+  /v1/threads/{id}:
+    get:
+      operationId: getThread
+      summary: One thread
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "404": { description: There is no such thread }
+  /v1/{path+}:
+    x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: old }
+components:
+  schemas:
+    Thread: { type: object, required: [subject], properties: { subject: { type: string }, unread: { type: boolean } } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+```
+
+- **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
+  A more exact call wins. AWS answers 404 to what is in no call.
+- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call.
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
+- **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
+  document has them.
+- **Mistakes in the document stop `rdk apply`,** with the file and the line. The pipeline also looks for poor style, with
+  [vacuum](https://github.com/daveshanley/vacuum).
+
+### Write the calls
+
+Every call has a method, in a file of its own in `handlers/<function>/`. rdk makes that file once, and until you write the method the
+caller gets a 501. This is `get_thread_call.go` in `handlers/mail/`:
+
+```go
+package mail
+
+import (
+	"context"
+
+	api "github.com/acme/notes/rdk-managed/api/mail"
+)
+
+func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (api.GetThreadReply, error) {
+	if request.Id != "a1" {
+		return api.GetThread404{}, nil
+	}
+	return api.GetThread200{Body: api.Thread{Subject: "Hello"}}, nil
+}
+```
+
+- **The request has been checked** against the document before the method gets it. One that does not fit gets a 400 that names each wrong
+  field, and never shows its value. `request.Caller.Role` is the role that signed it.
+- **Each answer in the document has a type.** One that does not fit its schema is logged, and still sent.
+- **An error that you return is logged,** and the caller gets a 500 that says nothing about it. So does a panic.
+- **`problem.go` has the format of those answers,** which is yours to change. `handler.go` has `New`, for what all calls share.
+- **A call that takes any path,** such as `/v1/{path+}`, gets AWS's request as it came. rdk checks only the caller.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** each method has one more argument, as `Handle` does there. The values
+  can only come from `caller.role`.
+
+`rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
+says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
+
+### Who may make which calls
+
+A function names the calls that it makes, by their `operationId`, as in `rdk/nightly.yaml`:
+
+```yaml
+kind: lambda
+name: nightly
+description: Labels the threads of the day
+input: { type: NightlyRequest }
+output: { type: NightlyResult }
+connections:
+  core: [{ calls: [getThread] }]
+```
+
+It gets the API's address in `CORE_URL`, and leave to make those calls and no other. It signs its requests with its own role,
+[as for any AWS service](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html), for the service `execute-api`.
+
+- **In a policy of AWS's, a variable also matches a `/`.** So leave for `GET /threads/{id}` would reach
+  `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
+  `rdk apply` stops and says which two are too alike.
+- **A `/` inside a variable's value does not work here,** nor `%2F`.
+- Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
+
+### Open a route on purpose
+
+No definition of an API can open a call, and the deploy role is refused a route without AWS's check of the caller. For a route that is
+meant to be open, write a Terraform module of your own, and ask for it. This is `rdk/status-route.yaml`:
+
+```yaml
+kind: terraform
+name: status-route
+description: Lets anyone ask whether the app is up
+inputs:
+  url: { ref: core.url }
+permissions:
+  - Effect: Allow
+    Action: ["apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
+    Resource: ["arn:aws:apigateway:${region}::/apis/*/routes", "arn:aws:apigateway:${region}::/apis/*/routes/*"]
+```
+
+`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`. A route
+that checks a token (`JWT`), or with a function of yours (`CUSTOM`), needs the same.
+
+- **An administrator approves it,** by running `bootstrap.sh` again. Until then the deployment is refused.
+- **It opens more than one route.** AWS cannot hold it to the route that you mean, so with it the deploy role can open any route of any
+  API of this project, in every environment. Look for that in reviews.
+- **Without it, one way is left:** AWS lets the role make a new API together with an open route (`target` in `aws_apigatewayv2_api`).
+  No definition of rdk's does that, and only a module of yours can.
+
+### Floods, and the log
+
+An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
+somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
+writes it, the status, how long it took, the role and its session, and the address it came from. It never has the path or the query as
+sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
+
+```yaml
+kind: policy/http-api
+name: apis
+description: How much an API takes, and how long its log is kept
+defaults:
+  requests_per_second: { default: 10, prod: 50 }
+  burst: { default: 20, prod: 100 }
+  log_retention_days: { default: 7, prod: 30 }
+```
+
+A definition can also set its own number, as `burst: 40`. No value means "no limit".
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of

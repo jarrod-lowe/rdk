@@ -43,6 +43,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"sizes":      "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"table":      "the kinds `dynamodb-table` and `policy/dynamodb-table` are new",
 	"variables":  "a function's `variables` are new",
+	"http-api":   "the kinds `http-api` and `policy/http-api` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
@@ -175,7 +176,7 @@ func installRdk(t *testing.T, version string) string {
 func goldenProject(t *testing.T, name string) string {
 	t.Helper()
 	work, src := t.TempDir(), filepath.Join("testdata", "golden", name)
-	copyDir(t, filepath.Join(src, "rdk"), filepath.Join(work, "rdk"))
+	copyDefinitions(t, src, work)
 	if filled := filepath.Join(src, "filled"); dirExists(filled) {
 		copyDir(t, filled, work)
 	}

@@ -105,10 +105,12 @@ Resources:
           # HeadBucket needs s3:ListBucket, so the names of the project's own files show.
           # A model's profile has an ARN that AWS makes up, so only its tags hold it. What
           # that leaves readable is the settings of profiles that have neither tag: their
-          # names, models and tags.
+          # names, models and tags. The same goes for an API, whose ARN has only an id.
+          # apigateway:GET reads the keys of REST APIs too, but not below /apis.
           - Sid: ReadOwnSettings
             Effect: Allow
             Action:
+              - apigateway:GET
               - bedrock:GetInferenceProfile
               - bedrock:ListTagsForResource
               - dynamodb:Describe*
@@ -122,6 +124,7 @@ Resources:
               - s3:Get*
               - s3:List*
             Resource:
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
               - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
               - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
@@ -338,7 +341,7 @@ Resources:
             Version: "2012-10-17"
             Statement:
               # Create what will carry both tags, and change what does. When a function,
-              # a log group, a table or a role is created, AWS counts the tags in the request as
+              # a log group, a table, an API or a role is created, AWS counts the tags in the request as
               # the new resource's own. So asking for both on the resource lets a new one
               # be made with them and not without, and stops an untagged one that
               # something else made from being tagged, and so taken over.
@@ -357,9 +360,12 @@ Resources:
               # A model's profile can be in any region, and its ARN has an id that AWS
               # makes up and no name, so only the tags hold it. Its actions are written
               # out, as this role has no need to use a model.
+              #
+              # An API's ARN has an id as well. This makes one; ChangeOwnApis has the rest.
               - Sid: ChangeOwn
                 Effect: Allow
                 Action:
+                  - apigateway:POST
                   - bedrock:CreateInferenceProfile
                   - bedrock:DeleteInferenceProfile
                   - bedrock:TagResource
@@ -376,6 +382,7 @@ Resources:
                   - iam:TagRole
                   - iam:UntagRole
                 Resource:
+                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
@@ -387,6 +394,61 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # An HTTP API, and its calls and integrations, which AWS judges by the API's
+              # tags (measured), and its stage too, as that has no tags (measured).
+              # But AWS judges a stage that is made with tags by its own
+              # (measured), so this role could put one on another project's API. "Null" refuses a
+              # request with rdk's tags. A definition can still ask for such stages, with a
+              # reason that an administrator approves (internal/perm/stages.go), which is
+              # why this is no denial.
+              #
+              # A route is made, or changed, only with AWS's own check of who calls: AWS
+              # refuses NONE, and a request that leaves it out, which would be open
+              # (measured). The key has a list, and is not there in a request about anything
+              # else, which ForAllValues lets through. It does not stop an API that is made
+              # together with an open route ("quick create", measured). A definition can ask
+              # for other routes too, so this is no denial either.
+              - Sid: ChangeOwnApis
+                Effect: Allow
+                Action:
+                  - apigateway:DELETE
+                  - apigateway:PATCH
+                  - apigateway:POST
+                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+                Condition:
+                  ForAllValues:StringEquals:
+                    apigateway:Request/RouteAuthorizationType: AWS_IAM
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                  "Null":
+                    aws:RequestTag/rdk:project: "true"
+              # An API's tags have an address of their own, which shows IAM nothing of the
+              # API. AWS checks each change as a PATCH of the API too, against the
+              # statement above (measured), so this gives nothing alone.
+              - Sid: ApiTags
+                Effect: Allow
+                Action:
+                  - apigateway:DELETE
+                  - apigateway:POST
+                  - apigateway:PUT
+                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+              # Any change of a stage with a log needs these (measured). They are for the
+              # whole account, and have no ARN or tags to hold them to. So they work only
+              # when API Gateway asks with this role's credentials, for a stage that
+              # ChangeOwnApis lets it change.
+              - Sid: LogsOfStages
+                Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:UpdateLogDelivery
+                Resource: "*"
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: apigateway.amazonaws.com
               # What a new profile is for, which AWS checks as well as the profile itself.
               # These are AWS's own, and have no tags to ask for. It makes nothing alone:
               # ChangeOwn still has to allow the profile.
@@ -685,6 +747,14 @@ Resources:
             Condition:
               ArnLike:
                 bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+          # What connections to APIs grant. AWS has no tags to ask for here, and an API's id
+          # is not known yet, so this is every HTTP API in the account and region: only
+          # the function's own policy says which, and which calls. A REST API cannot have
+          # a stage of this name.
+          - Sid: CallApis
+            Effect: Allow
+            Action: execute-api:Invoke
+            Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
           # Its name is the deployment's choice, so it could fit the names above.
           # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState
@@ -700,7 +770,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "7"
+    Value: "8"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -713,4 +783,4 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "62c631b4d83353c1d6f5c8b573611b9afdf21f090606a66ab986821bb0a18aac"
+    Value: "0eba38b82f02aa6277ce37cf8acea6dc436e7087fd6e692920d242fcd40cbd1d"

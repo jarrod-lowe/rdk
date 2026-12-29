@@ -147,7 +147,10 @@ func (k Kind) validate(attrs map[string]any) *schema.FieldError {
 		return nil
 	}
 	last := len(names) - 1
-	none := strings.Join(names[:last], ", no ") + " and no " + names[last]
+	none := names[last]
+	if last > 0 {
+		none = strings.Join(names[:last], ", no ") + " and no " + none
+	}
 	return &schema.FieldError{Code: diag.CodeMissingField, Field: names[0],
 		Summary: "the policy has no " + none + ", so it says nothing",
 		Hint:    "add one, for example " + names[0] + ": " + k.blocks[0].Example}

@@ -129,10 +129,10 @@ type named string
 func (n named) Name() string      { return string(n) }
 func (named) Schema() schema.Kind { return schema.Kind{} }
 
-func TestOnlyLambdaGeneratesCode(t *testing.T) {
+func TestTheKindsThatGenerateCode(t *testing.T) {
 	for _, k := range All() {
 		_, isCodeGen := k.(CodeGen)
-		if want := k.Name() == "lambda"; isCodeGen != want {
+		if want := k.Name() == "lambda" || k.Name() == "http-api"; isCodeGen != want {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 	}
@@ -157,7 +157,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "lambda" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}

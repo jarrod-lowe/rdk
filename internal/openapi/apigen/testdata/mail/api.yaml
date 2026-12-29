@@ -1,0 +1,140 @@
+# A made-up mail API, with one of everything that rdk makes code for.
+openapi: 3.1.0
+info: {title: Mail, version: "1"}
+x-rdk-function: mail
+security:
+  - aws: []
+
+paths:
+  /threads:
+    get:
+      operationId: listThreads
+      summary: The threads with a label
+      parameters:
+        - {name: label, in: query, required: true, schema: {$ref: "#/components/schemas/LabelId"}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - name: state
+          in: query
+          description: Only threads in one of these states.
+          schema: {type: array, maxItems: 2, items: {$ref: "#/components/schemas/State"}}
+        - {name: after, in: query, schema: {type: string, format: date-time}}
+        - {name: X-Request-Id, in: header, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: One page of threads.
+          headers:
+            X-Total: {required: true, schema: {type: integer}}
+            X-Next: {schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [threads]
+                properties:
+                  threads: {type: array, items: {$ref: "#/components/schemas/Thread"}}
+        default: {$ref: "#/components/responses/Problem"}
+  /threads:modify:
+    post:
+      operationId: modifyThreads
+      description: |
+        Change several threads at once.
+        go:generate is only a word here, and so is time.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/Change"}}
+      responses:
+        "200":
+          description: How many were changed.
+          content:
+            application/json:
+              schema: {type: object, required: [changed], properties: {changed: {type: integer, format: int32}}}
+        "409": {description: Another change was first.}
+        4XX: {$ref: "#/components/responses/Problem"}
+  /threads/{thread_id}/messages/{number}:
+    parameters:
+      - {name: thread_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9]+$"}}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 0}}
+    get:
+      operationId: getMessage
+      responses:
+        "200":
+          description: The message as it came.
+          content: {message/rfc822: {}}
+        "404": {description: There is none.}
+    put:
+      operationId: putMessage
+      requestBody: {content: {message/rfc822: {schema: {type: string, format: binary}}}}
+      responses: {"204": {description: Stored}}
+  /echo:
+    x-amazon-apigateway-any-method:
+      operationId: echo
+      requestBody: {content: {application/json: {schema: {}}}}
+      responses:
+        "200": {description: The same., content: {application/json: {schema: {}}}}
+  /files/{path+}:
+    get:
+      operationId: files
+      responses: {"200": {description: A file.}}
+  /elsewhere:
+    get:
+      operationId: elsewhere
+      x-rdk-function: other
+      responses: {"204": {description: Nothing}}
+
+components:
+  schemas:
+    LabelId: {type: string, minLength: 1, maxLength: 20, description: The id of a label.}
+    State:
+      description: What a thread waits for.
+      oneOf:
+        - {const: open, description: Someone has to answer.}
+        - {const: "on hold"}
+        - {const: "On Hold"}
+        - {const: ""}
+    Address:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: {type: string, format: email}
+        name: {type: [string, "null"], maxLength: 50}
+    Thread:
+      type: object
+      required: [id, from, labels, archived]
+      properties:
+        id: {type: string}
+        from: {$ref: "#/components/schemas/Address"}
+        to: {type: array, items: {$ref: "#/components/schemas/Address"}}
+        labels: {type: array, items: {$ref: "#/components/schemas/LabelId"}}
+        archived: {anyOf: [{type: string, format: date-time}, {type: "null"}]}
+        state: {$ref: "#/components/schemas/State"}
+        replies: {type: array, items: {$ref: "#/components/schemas/Thread"}}
+        parent: {$ref: "#/components/schemas/Thread"}
+        counts: {type: object, additionalProperties: {type: integer}}
+    Change:
+      type: object
+      additionalProperties: false
+      required: [ids, action]
+      properties:
+        ids: {type: array, minItems: 1, maxItems: 3, uniqueItems: true, items: {type: string}}
+        action: {type: string, enum: [add, remove]}
+        priority: {type: integer, enum: [-1, 0, 1], default: 0}
+        note: {type: [string, "null"], maxLength: 10}
+        score: {type: number, exclusiveMaximum: 1}
+        raw: {type: string, format: byte}
+        options:
+          type: object
+          properties:
+            quiet: {type: boolean, default: true}
+            extra: true
+    Problem:
+      type: object
+      required: [code]
+      properties: {code: {type: integer}, text: {type: string}}
+  responses:
+    Problem:
+      description: What went wrong.
+      content: {application/json: {schema: {$ref: "#/components/schemas/Problem"}}}
+  securitySchemes:
+    aws: {type: apiKey, name: Authorization, in: header, x-rdk-auth: iam}

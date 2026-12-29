@@ -15,7 +15,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -166,6 +165,11 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err != nil {
 		return Result{}, err
 	}
+	defs, wrong := readDocuments(store, defs)
+	if err := connect.Error(wrong); err != nil {
+		return Result{}, err
+	}
+	defs, tds := giveTypes(defs)
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
 	// checked below with every other error, so one run shows them all.
@@ -199,8 +203,10 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, NameClashes(defs, deps, policy)...)
 	moves := checkMoves(store, defs, deps, opts.AllowRenames)
 	all = append(all, moves...)
-	_, sds := settings.Resolve(defs)
+	given, sds := settings.Resolve(defs)
 	all = append(all, sds...)
+	all = append(all, tds...)
+	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err
@@ -217,7 +223,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	}
 	all = append(all, ids...)
 	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
-		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Field, b.Field))
+		return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.At, b.At), strings.Compare(a.Field, b.Field))
 	})
 	if err := connect.Error(all); err != nil {
 		return Result{}, err
@@ -275,6 +281,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if _, err := store.ReadFile(".github/dependabot.yaml"); err == nil {
 		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
 	}
+
+	warnings = append(warnings, checkHandlers(store, set, defs, gctx.ModulePath)...)
 
 	// Before anything is published: replacing the managed dir would delete
 	// state that Terraform left there.
@@ -767,28 +775,7 @@ func (r Result) Diagnostic() diag.Diagnostic {
 // (it is offline, and never edits go.mod); it says exactly what to run. The
 // build program checks the same list and prints the same commands.
 func goModGaps(store repofs.Store, defs []parse.Definition) ([]diag.Diagnostic, error) {
-	var want []emit.GoRequire
-	seen := map[string]bool{}
-	for _, d := range defs {
-		k, ok := kind.Lookup(d.Kind)
-		if !ok {
-			continue
-		}
-		var requires []emit.GoRequire
-		if gr, ok := k.(kind.GoRequirer); ok {
-			requires = gr.GoRequires()
-		}
-		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
-			requires = append(requires, l.LimitGoRequires(d.HasRowLimits())...)
-		}
-		for _, r := range requires {
-			if !seen[r.Path] {
-				seen[r.Path] = true
-				want = append(want, r)
-			}
-		}
-	}
-	unmet, err := gomod.Unmet(store, want)
+	unmet, err := gomod.Unmet(store, generate.GoRequires(defs))
 	if err != nil {
 		return nil, err
 	}

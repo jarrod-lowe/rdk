@@ -2016,7 +2016,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, and 7 since DD-40). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, and 8 since DD-39). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2189,6 +2189,83 @@ environments (DD-9, DD-29).
 
 ---
 
+## DD-39 — An HTTP API
+
+**Decision (the user's, 2026-12-29).** `kind: http-api` makes an API Gateway HTTP API from an OpenAPI document of the user's. Each
+call goes to the function that the document names, and none can be open to everybody. The design is
+`docs/superpowers/specs/2026-12-29-http-api-design.md`.
+
+- **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
+  needs the document anyway, so each call is written once. rdk reads it itself (`internal/openapi`), as each mistake needs a line.
+- **No call is open by accident.** `rdk apply` refuses one with no `security`, with `[]` or `{}`, or with a check that it does not
+  know. The Go code that makes the Terraform refuses a call whose check it cannot name, and the module any route without `AWS_IAM`. So
+  a fault in one of them does not open a call.
+- **There is always a throttle and a log.** `policy/http-api` changes the numbers, by type of environment. The least is 1, and
+  nothing says "no limit".
+- **The log has the call as the document writes it**, and never the path, the query or a header as sent, nor the text of an error, which
+  can hold the path. Those can be personal.
+- **A connection names calls** (`calls: [getThread]`). Its policy allows those routes. As `*` in an ARN also matches a `/`, it denies
+  each other call that they reach. rdk finds these by a search through every request that there can be, and not by comparing texts. Where a
+  denial would block a named call too, `rdk apply` stops: IAM cannot say it.
+- **`*%2F*` is denied to a connected function** that has a call with a variable. AWS decodes the path before it picks
+  the route, and in the live test IAM did too: no way to write a path got round a denial. As AWS documents neither, the denial stays.
+- **A path in the document has no `*` as text**, as IAM would take it for a wildcard.
+- **A function belongs to one API**, and has a timeout of 30 seconds or less, as AWS stops waiting then.
+- **What a function takes and returns is the API's to say.** Its definition has no `input` or `output`, and one beside an API is an
+  error, as the two could differ. The user writes a method for each call, with types from the document. rdk makes each method's file once,
+  and all that is between them and Lambda on every apply: AWS compares no request with the document, so the generated code does.
+- **A wrong request gets a 400 that names the field and never the value**, and so does the log. An error or a panic is a 500 that says
+  nothing.
+- **rdk makes the types itself** (`internal/openapi/apigen`), and leaves the checks to a library for JSON Schema. What it cannot check it
+  refuses, as a rule that is skipped looks like one that is kept.
+- **A number is a `float64` in Go, also with `format: float`,** and is rounded to one before the check. Rounding afterwards could take it
+  over a limit: as a `float32`, `1e-100` became 0, which `exclusiveMinimum: 0` refuses.
+- **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
+  `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
+- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value, as no token is checked. A caller whom they
+  refuse gets a 403 before the request is read.
+- **A kind that calls functions says so in one place**, `kind.FunctionCaller`. The function's types, its main, its timeout and its limits
+  follow from that, for the kinds that come later.
+- **The stage has no tags**, by a second provider without `default_tags`. AWS judges a stage that is made with tags by those
+  alone, so the role that could make one could put it on another project's API (DD-23). The apply role is refused it, by a
+  condition and not a denial, so that a definition can still ask to open stages.
+- **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
+  their settings. `RolesVersion` is 8.
+- **The deploy role can make or change a route only with `AWS_IAM`.** The user's rule is that nobody is insecure by mistake through rdk's
+  own kinds, and that Terraform of a project's own is its author's to get right. So this is more than the rule asks for. It is a
+  condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
+  of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
+  an open route in `permissions`, which an administrator approves. `rdk explain` and the README say how.
+- **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
+  what is wrong.
+
+**Not chosen.** Importing the document into API Gateway, which would hand the document's own `x-amazon-*` words to AWS, an open route
+among them. One permission for each route on a function, which would reach Lambda's limit on a function's policy.
+
+**Residual risk / still open.**
+
+- **While a call moves to another function**, requests for it can get a 404 or a 500 for a second or two (seen in the live test).
+- **The log needs permissions for the whole account** (measured): to make, change, delete, read and list "log deliveries". AWS has no ARN or
+  tag to hold them to. So the apply role has them only when API Gateway asks with its credentials (`aws:CalledVia`), for a stage that the
+  role may change.
+- **The log's own policy rests on something that AWS does not document.** AWS lets every API of the account write to a log group that takes
+  one API's log, and in the live test one project's API wrote lines of its choosing in another's. So the module adds a denial for all
+  streams but its own API's, which AWS names `<api-id>_...` (measured). If AWS named them otherwise, the log would get no new lines.
+  Nothing would open, and no deployment would fail: a user would notice that the log is quiet while the API answers.
+- **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
+  when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
+  calls another project's API, or `prod`'s from `dev` in one account.
+- **What the condition does not stop.** AWS lets the role make an API together with an open route ("quick create", measured), which only
+  Terraform of the user's own can ask for. And an approved permission for one open route opens every route of every API of that
+  environment, as AWS cannot hold it to one. Review guards both.
+- **The throttle counts the whole API** (measured), so one busy caller can use it up for all.
+- **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
+  address.
+- Login tokens, domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
+  in `limits` are left for later.
+
+---
+
 ## DD-40 — Rows in a table
 
 **Decision (the user's, 2026-12-29).** `kind: dynamodb-table` is a table that is charged by use, that AWS refuses to delete, and
@@ -2333,6 +2410,7 @@ project would write this policy again.
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

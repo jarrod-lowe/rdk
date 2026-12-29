@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -372,5 +373,29 @@ deletion_protection       false        true         dev: a default in rdk/tables
 	delete(files, "prod.yaml")
 	if _, _, err := resource(t, "api", "", files); err == nil || !strings.Contains(err.Error(), "capacity.steady.read_units") {
 		t.Errorf("%v", err)
+	}
+}
+
+// It needs no OpenAPI document: that may be what somebody is still writing.
+func TestAnAPI(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod,
+		"core.yaml": "kind: http-api\nname: core\ndescription: d\nopenapi: api/openapi.yaml\nburst: 40\n",
+		"apis.yaml": "kind: policy/http-api\nname: apis\ndescription: d\ndefaults:\n  requests_per_second: { default: 10, prod: 80 }\n"}
+	got, _, err := resource(t, "core", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `                     dev      prod-eu
+requests_per_second  10       80       a default in rdk/apis.yaml
+burst                40       40       from rdk/core.yaml
+log_retention_days   30       30       rdk's own default
+
+` + (httpapi.Kind{}).ExplainNote()
+	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
+		t.Error(diff)
+	}
+	last := got.Records[len(got.Records)-1]
+	if len(got.Records) != 7 || !strings.Contains(last.Summary, "`permissions`") {
+		t.Errorf("%d records, the last with %q", len(got.Records), last.Summary)
 	}
 }

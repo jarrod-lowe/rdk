@@ -1,0 +1,44 @@
+openapi: 3.1.0
+info: { title: Mail, version: "1" }
+x-rdk-function: mail
+security: [{ aws: [] }]
+paths:
+  /v1/threads:
+    get:
+      operationId: listThreads
+      summary: The newest threads
+      parameters: [{ name: limit, in: query, schema: { type: integer, maximum: 100 }, example: 20 }]
+      responses: { "200": { description: The threads } }
+  /v1/threads:modify:
+    post:
+      operationId: modifyThreads
+      summary: Label threads
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } }
+      responses: { "204": { description: Done } }
+  /v1/threads/count:
+    get:
+      operationId: countThreads
+      summary: How many threads there are
+      responses: { "200": { description: The number } }
+  /v1/threads/{id}:
+    get:
+      operationId: getThread
+      summary: One thread
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
+      responses: { "200": { description: The thread } }
+  /v1/labels:
+    get:
+      operationId: listLabels
+      x-rdk-function: labels
+      summary: Every label
+      responses: { "200": { description: The labels } }
+components:
+  schemas:
+    Change:
+      type: object
+      required: [ids]
+      properties: { ids: { type: array, items: { type: string } } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

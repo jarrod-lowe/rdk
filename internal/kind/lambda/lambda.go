@@ -37,9 +37,6 @@ const (
 	defaultLogRetentionDays = 30
 )
 
-// logRetentionDays is every value that CloudWatch Logs accepts.
-var logRetentionDays = []int{1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653}
-
 // Kind is the lambda resource kind.
 type Kind struct {
 	module fs.FS
@@ -81,11 +78,11 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
 				Example:     "Makes thumbnails of uploaded images"},
-			{Name: "input", Type: schema.TypeRefType, Required: true, Choices: choices,
-				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once.",
+			{Name: "input", Type: schema.TypeRefType, Choices: choices,
+				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. A function that answers an http-api has neither this nor output, as the API's document says what it gets; any other has to have both.",
 				Example:     "{ type: ResizeRequest }"},
-			{Name: "output", Type: schema.TypeRefType, Required: true, Choices: choices,
-				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once.",
+			{Name: "output", Type: schema.TypeRefType, Choices: choices,
+				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. As for input, a function that answers an http-api has none.",
 				Example:     "{ aws: APIGatewayV2HTTPResponse }"},
 			{Name: "size_policy", Type: schema.IdentifierType,
 				Description: "How much memory the function gets, by a name that a policy of yours defines. The policy can give each type of environment its own number, where memory_mb is the same everywhere. A function has one or the other.",
@@ -96,7 +93,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "timeout_seconds", Type: schema.IntType, Min: intp(1), Max: intp(900), RdkDefault: defaultTimeoutSeconds,
 				Description: fmt.Sprintf("Longest a single invocation may run, in seconds. The default is a policy's, or %d.", defaultTimeoutSeconds),
 				Example:     "30"},
-			{Name: "log_retention_days", Type: schema.IntType, IntChoices: logRetentionDays, RdkDefault: defaultLogRetentionDays,
+			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
 			{Name: "variables", Type: schema.MapType,

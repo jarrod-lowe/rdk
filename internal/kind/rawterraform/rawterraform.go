@@ -434,11 +434,13 @@ func targets(effects []offer.Rendered) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// conditional reports whether any statement of the connection to target has a condition.
+// conditional reports whether any statement of the connection to target has a condition, or
+// denies. The module gets the connection as a finished policy then: its author writes what is
+// made of plain statements, and could leave either out.
 func conditional(target string, effects []offer.Rendered) bool {
 	return slices.ContainsFunc(effects, func(e offer.Rendered) bool {
 		p, _ := e.Policy()
-		return e.Source() == target && len(p.Condition) > 0
+		return e.Source() == target && (len(p.Condition) > 0 || p.Effect == "Deny")
 	})
 }
 

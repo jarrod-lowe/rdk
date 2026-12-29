@@ -121,6 +121,14 @@ func TestAPolicyHasABlockForEachFieldThatNamesAnEntry(t *testing.T) {
 	}
 }
 
+// A kind may have settings for one block only, and the message still reads as a sentence.
+func TestAPolicyWithOneBlockThatSaysNothing(t *testing.T) {
+	fe := New("policy/plain", schema.Kind{Name: "plain", Fields: function.Fields[2:]}).Schema().Validate(map[string]any{})
+	if fe == nil || fe.Summary != "the policy has no defaults, so it says nothing" {
+		t.Errorf("got %+v", fe)
+	}
+}
+
 // A setting that counts only beside a value of another one is checked where the environments
 // are known, and an example of one that would do nothing is no example.
 func TestASettingThatDoesNotAlwaysCount(t *testing.T) {
