@@ -1504,7 +1504,8 @@ characters of its own: those of buckets, models, user pools and the deletion of 
 - **Denials stay inline**, in `guard-rdk`, and so do the statements that most kinds share.
 - **The naming policy names it** (`<project>-<environment>-rdk-deploy` by the default), as it names the boundary. The
   plan role does not have it.
-- **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer.
+- **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer. (Since DD-47 they are
+  at 7,391 and 3,431.)
 - **`RolesVersion` stays at 11.** Roles from the older template can deploy the same Terraform, so an apply goes on. The pipeline warns
   until an administrator bootstraps again.
 
@@ -2036,7 +2037,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, and 11 since DD-44). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, and 13 since DD-47). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2562,6 +2563,41 @@ as two queues of one function have different messages. A check that stops the pl
 - **A role with broad rights to SQS can send** without being named, such as an administrator's.
 - **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
 
+## DD-47 — Where alarms go, and who may make them
+
+**Decision (the user's, 2026-12-30).** Alarms go to one SNS topic for each environment, `alarm_topic` in the deployment file. The default is
+`rdk-alarms`, which `bootstrap.sh` makes in each account and region where an environment uses it. This section is about the topic, the
+deploy roles and the pipeline's check.
+
+- **The topic has a stack of its own**, `rdk-alarms`, as every project in the account shares it. An account that sends its alarms elsewhere
+  has no such stack.
+- **CloudWatch may publish to it, for alarms of the same account only**, and nothing may without TLS.
+- **The topic stays when its stack is deleted**, and so do its subscribers. `bootstrap.sh` then imports it into a new stack.
+- **rdk never knows who gets the alarms.** An administrator subscribes by hand, so that no address is in a repository. The commands
+  confirm with `--authenticate-on-unsubscribe true`, as otherwise anyone who is forwarded an alarm can end the subscription.
+- **The pipeline checks the topic.** If rdk's own is missing, an apply stops and a plan warns, as for other parts of the bootstrap. No
+  confirmed subscriber is a warning. A topic of the user's own that the job cannot read is a notice, as its owner decides who reads it.
+- **The apply role may make, change, tag and delete the alarms** whose names begin with `<project>-<environment>-`. To change or delete one
+  it also needs both tags, but see below. An alarm's actions may only be SNS topics, so no alarm can stop a server or run a function.
+- **Both roles may read** those alarms, their tags, and the attributes of `rdk-alarms`. This is not in the shared policy for reading:
+  that is measured with the longest names, and a repository that is near the limit today would have been refused.
+- **`RolesVersion` is 13.** (12 was kept for a change that was made at the same time.) At the longest names the inline policies are at 7,391 of
+  10,240 characters, `DeployPolicy` at 3,431 of 6,144, and the plan role's at 1,572. The policy for reading and the boundary are as
+  they were. `roles.yaml` is at 34,340 of 51,200 bytes, without a repository's own statements.
+
+**Not chosen.** The topic in the stack `rdk-account`, which every account has, also one whose alarms go elsewhere. A topic for each project, as
+someone would have to subscribe to each. The subscriber's address in the deployment file, or as a parameter of the stack. Reading alarms on `*`:
+if AWS needs it, the live test fails and says so, but nothing would show that it was never needed.
+
+**Residual risk / still open.**
+
+- **Not yet tested in AWS.** That includes what AWS checks when Terraform looks for an alarm that is gone, and the import of the topic.
+- **An alarm with a fitting name and no tags can be changed.** AWS does not show the tags of an alarm that is being made, so the role may write
+  one whose tags AWS does not show. It cannot delete it.
+- **An alarm can go to any SNS topic**, also in another account, if that topic lets it. Merged Terraform decides that, and the review guards it.
+- **Any project in the account can send alarms to `rdk-alarms`**, as they share it.
+- **A subscriber can be gone later.** The check runs only when the pipeline does.
+
 ---
 
 ### Fault scorecard (see `alternatives.md`)
@@ -2602,6 +2638,7 @@ as two queues of one function have different messages. A check that stops the pl
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
+| — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
