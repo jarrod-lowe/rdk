@@ -194,6 +194,50 @@ setting, as is planned for a provisioned table, is separate.
 - Whether to count what a deployment itself costs, such as AWS Config's recorded changes, and the free tier.
 - Whether a pull request should show the change in cost.
 
+## A schema for traces, across a repository
+
+**Why.** Every function sends OpenTelemetry traces, but nothing says what a function's own code may put in them. One
+function can write `user_id` and another `userId`, and a search over both then misses half. A field that is needed to find a
+fault can be left out, and one that should never be there, such as personal data, can be added. Nobody notices until the
+trace is needed.
+
+**What it does.** A repository defines once which fields its traces may have and which they must have, and that holds for all
+of its functions.
+
+**What it touches.** A new kind of definition, or a policy, for the fields. The code that rdk makes for a function, and
+`lambdaruntime`, which starts the tracing. rdk's own fields and those of the OpenTelemetry libraries, which would have to be
+permitted without being listed.
+
+**Open questions.**
+
+- Where it is checked: when the code is built, by giving functions typed fields to set, or when they run. A function can
+  always call the OpenTelemetry library directly.
+- What happens to a field that is not permitted, or a required one that is missing, when a function runs. A fault in a trace
+  should probably not fail the request.
+- What the required fields belong to: every span, only the first one of a function, or spans of a given name.
+- Whether to build on OpenTelemetry's semantic conventions, and its tools for checking a schema, instead of a format of rdk's own.
+- Whether the same fields should hold for logs, which already have the trace id.
+
+## External policies, shared by several repositories
+
+**Why.** Policies are files in the repository that uses them. Someone with several repositories that rdk manages has to copy
+the same sizes, defaults and retention into each, and the copies drift apart.
+
+**What it does.** A repository takes policies from a source that others use too. DD-16 has the shape that was decided when
+this was put off until after v1: the source is a git repository with version tags, `rdk policy update` copies a version into
+the project and locks its hash, and `rdk apply` reads only that copy, so it stays offline.
+
+**What it touches.** A new command, a lock file and a directory for the copies. The reading of policies (DD-29, DD-30,
+DD-36), where a local default would win over a shared one, and `rdk explain`, which would name the source and its version.
+DD-16 was written before those were built, so it has to be checked against them first.
+
+**Open questions.** DD-16 lists its own: what each part of a version number promises, and what happens when two sources set
+the same thing. Also:
+
+- Two policies that define the same size are an error today. Whether a local one may replace a shared one.
+- Whether a shared source can hold more than policies, such as the schema for traces above.
+- How a pipeline gets to read a source that is private.
+
 ## IAM unit tests
 
 **Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
