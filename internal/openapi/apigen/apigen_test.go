@@ -1,0 +1,354 @@
+package apigen
+
+import (
+	"flag"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/jarrod-lowe/rdk/internal/openapi"
+	"github.com/jarrod-lowe/rdk/internal/ownmod"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files from the current output")
+
+func init() { testkit.OwnModule() }
+
+var options = Options{Runtime: "example.com/m/rdk-managed/httpapi", API: "example.com/m/rdk-managed/api/mail", Handler: "mail"}
+
+func parse(t *testing.T, raw string) *openapi.Document {
+	t.Helper()
+	doc, err := openapi.Parse([]byte(raw), "api.yaml")
+	if err != nil {
+		t.Fatalf("Parse: %v\n%s", err, raw)
+	}
+	return doc
+}
+
+func readMail(t *testing.T) *openapi.Document {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/mail/api.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parse(t, string(raw))
+}
+
+// generate is everything for the function mail, by path in its project.
+func generate(t *testing.T, doc *openapi.Document) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for dir, f := range map[string]func() ([]File, error){
+		"rdk-managed/httpapi/":  Runtime,
+		"rdk-managed/api/mail/": func() ([]File, error) { return Package(doc, "mail", options) },
+		"handlers/mail/":        func() ([]File, error) { return Seeds(doc, "mail", options) },
+	} {
+		files, err := f()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			out[dir+file.Name] = string(file.Content)
+		}
+	}
+	return out
+}
+
+// To accept a change that is meant: go test ./internal/openapi/apigen -update
+func TestGolden(t *testing.T) {
+	const dir = "testdata/mail/want"
+	got := map[string]string{}
+	for name, content := range generate(t, readMail(t)) {
+		if !strings.HasPrefix(name, "rdk-managed/httpapi/") { // it is beside this file
+			got[name] = content
+		}
+	}
+	if *update {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, got)
+	}
+	want := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		name, _ := filepath.Rel(dir, p)
+		want[filepath.ToSlash(name)] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("the output changed; if that is meant, run the test with -update:\n%s", diff)
+	}
+}
+
+func write(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTheSameDocumentGivesTheSameBytes(t *testing.T) {
+	first := generate(t, readMail(t))
+	for range 10 {
+		if diff := cmp.Diff(first, generate(t, readMail(t))); diff != "" {
+			t.Fatal(diff)
+		}
+	}
+}
+
+// goRun runs go in a module made by the test, without the network: the only module that
+// the code needs is one of rdk's own.
+func goRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
+// newModule writes a project with the files, and what GoRequires asks for.
+func newModule(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	mod := "module example.com/m\n\ngo 1.26.0\n"
+	for _, m := range GoRequires {
+		mod += fmt.Sprintf("\nrequire %s %s\n", m, ownmod.Version(m))
+	}
+	sum, err := os.ReadFile("../../../go.sum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, files)
+	write(t, dir, map[string]string{"go.mod": mod, "go.sum": string(sum)})
+	return dir
+}
+
+// The whole way: the code for a document is put into a project of its own, beside methods
+// that a user could have written, and answers requests. testdata/mail/user has those, and
+// the tests that run there.
+func TestTheGeneratedCodeAnswersRequests(t *testing.T) {
+	files := generate(t, readMail(t))
+	for _, seed := range []string{"echo", "files", "get_message", "list_threads", "modify_threads"} {
+		name := "handlers/mail/" + seed + "_call.go"
+		if files[name] == "" {
+			t.Fatalf("there is no %s", name)
+		}
+		delete(files, name) // the user wrote these; put_message and problem.go stay as they are
+	}
+	for _, name := range []string{"handler.go", "mail_test.go"} {
+		b, err := os.ReadFile("testdata/mail/user/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["handlers/mail/"+name] = string(b)
+	}
+	dir := newModule(t, files)
+	goRun(t, dir, "vet", "./...")
+	goRun(t, dir, "test", "./...")
+}
+
+const awkward = `openapi: 3.1.0
+info: {title: T, version: "1"}
+x-rdk-function: mail
+security: [{aws: []}]
+paths:
+  /a:
+    post:
+      operationId: calls-it
+      parameters:
+        - {name: type, in: query, schema: {type: array, items: {type: number}}}
+        - {name: request, in: query, schema: {type: boolean, enum: [true]}}
+      requestBody:
+        content:
+          application/json; charset=utf-8:
+            schema: {oneOf: [{$ref: '#/components/schemas/Tree'}, {type: 'null'}]}
+      responses:
+        '200': {description: "x\u2028func bad() {}\n*/ time.Now()", content: {application/vnd.a+json: {schema: {$ref: '#/components/schemas/List'}}}}
+        5XX: {description: x, headers: {X-Kind: {schema: {type: string, enum: [a, b]}}}}
+components:
+  schemas:
+    Tree:
+      type: object
+      title: "//go:embed x"
+      properties:
+        func: {type: string, default: "a\"b` + "`" + `\\"}
+        a-b: {$ref: '#/components/schemas/When'}
+        left: {$ref: '#/components/schemas/Tree'}
+        same: {$ref: '#/components/schemas/Also'}
+        any: {$ref: '#/components/schemas/Any'}
+        lists: {type: array, items: {type: array, items: {type: [integer, 'null'], enum: [1, 2, null]}}}
+        map: {type: object, additionalProperties: {type: object, properties: {deep: {type: string, pattern: '^\S+` + "`" + `"$'}}}, default: {}}
+        none: {type: object, additionalProperties: false}
+        both: {type: [array, 'null'], items: {}}
+        ratio: {type: number, format: float, minimum: -1.5e30}
+        big: {type: integer, minimum: -9223372036854775808, maximum: 9223372036854775807}
+        flags: {type: string, enum: ["\\Seen", "+1", "-1", "2fa", "a\nb"]}
+    When: {type: string, format: date-time}
+    Also: {$ref: '#/components/schemas/Bytes'}
+    Bytes: {type: string, format: byte}
+    Any: {}
+    List: {type: array, items: {$ref: '#/components/schemas/Tree'}}
+  securitySchemes:
+    aws: {type: http, scheme: x, x-rdk-auth: iam}
+`
+
+// Names and texts that Go could trip over compile all the same, and so do the seeds alone.
+func TestAwkwardDocumentsCompile(t *testing.T) {
+	files := generate(t, parse(t, awkward))
+	files["handlers/mail/handler.go"] = "package mail\n\ntype Handler struct{}\n"
+	goRun(t, newModule(t, files), "vet", "./...")
+	types := files["rdk-managed/api/mail/types.go"]
+	for _, want := range []string{
+		"TreeFlagsSeen ", "TreeFlagsPlus1 ", "TreeFlagsMinus1 ", "TreeFlags2fa ", "*float32 ", "httpapi.Optional[[]json.RawMessage]", "[][]*TreeListsItemItem ",
+		"type When = time.Time\n", "type Also = Bytes\n", "// //go:embed x\n",
+	} {
+		if !strings.Contains(types, want) {
+			t.Errorf("types.go has no %q:\n%s", want, types)
+		}
+	}
+}
+
+func document(schemas string) string {
+	return `openapi: 3.1.0
+info: {title: T, version: "1"}
+x-rdk-function: mail
+security: [{aws: []}]
+paths:
+  /a:
+    post:
+      operationId: doIt
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/S'}}}}
+      responses: {'204': {description: Done}}
+components:
+  securitySchemes: {aws: {type: http, scheme: x, x-rdk-auth: iam}}
+  schemas:
+    ` + schemas + "\n"
+}
+
+func TestWhatHasNoTypeIsAnError(t *testing.T) {
+	good := document("S: {type: object, properties: {a: {type: string}}}")
+	for name, c := range map[string]struct {
+		doc  string
+		line int
+		want string
+	}{
+		"two fields of one name":   {document("S: {type: object, properties: {a-b: {type: string}, a_b: {type: string}}}"), 14, "becomes AB in Go"},
+		"no name":                  {document("S: {type: object, properties: {'?': {type: string}}}"), 14, "no name in Go"},
+		"a comma in a name":        {document("S: {type: object, properties: {'a,b': {type: string}}}"), 14, "Go cannot read a field"},
+		"a schema named as a type": {document("S: {type: object, properties: {a: {$ref: '#/components/schemas/DoItRequest'}}}\n    DoItRequest: {type: string}"), 15, "becomes the type DoItRequest"},
+		"a schema named Calls":     {document("S: {type: object, properties: {a: {$ref: '#/components/schemas/calls'}}}\n    calls: {type: string}"), 15, "one that rdk makes"},
+		"an inner type's name":     {document("S: {type: object, properties: {a: {type: object, additionalProperties: false}, b: {$ref: '#/components/schemas/SA'}}}\n    SA: {type: string}"), 15, "becomes the type SA"},
+		"without end":              {document("S: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
+		"without end, further on":  {document("S: {type: object, required: [t], properties: {t: {$ref: '#/components/schemas/T'}}}\n    T: {type: object, required: [s], properties: {s: {$ref: '#/components/schemas/S'}}}"), 14, "without end"},
+		"a wrong default":          {document("S: {type: object, properties: {a: {type: integer, maximum: 5, default: 6}}}"), 14, "must be at most 5"},
+		"a large default":          {document("S: {type: object, properties: {a: {type: object, default: {b: 1}}}}"), 14, "rdk fills in a default only"},
+		"a call named Problem":     {strings.Replace(good, "doIt", "problem", 1), 7, "a method that rdk needs"},
+		"a parameter named body":   {strings.Replace(good, "      requestBody:", "      parameters: [{name: body, in: query, schema: {type: string}}]\n      requestBody:", 1), 10, "becomes Body in Go"},
+		"a parameter named caller": {strings.Replace(good, "      requestBody:", "      parameters: [{name: caller, in: query, schema: {type: string}}]\n      requestBody:", 1), 9, "becomes Caller in Go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Package(parse(t, c.doc), "mail", options)
+			problems, ok := err.(openapi.Problems) //nolint:errorlint // it has to be exactly this
+			if !ok || !slices.ContainsFunc(problems, func(p openapi.Problem) bool {
+				return p.Line == c.line && p.File == "api.yaml" && p.Hint != "" && strings.Contains(p.Summary, c.want)
+			}) {
+				t.Errorf("want %q in line %d, got %v", c.want, c.line, err)
+			}
+		})
+	}
+	if _, err := Package(parse(t, good), "mail", options); err != nil {
+		t.Errorf("the document without a mistake: %v", err)
+	}
+	if _, err := Package(parse(t, good), "other", options); err == nil {
+		t.Error("a function without a call gets a package")
+	}
+}
+
+func TestSeedNamesAreNeverSpecialToGo(t *testing.T) {
+	for goName, want := range map[string]string{
+		"ModifyThreads": "modify_threads_call.go", "GetURLOf": "get_url_of_call.go", "Test": "test_call.go", "ListWindows": "list_windows_call.go", "N2fa": "n2fa_call.go",
+	} {
+		if got := SeedName(openapi.Call{GoName: goName}); got != want {
+			t.Errorf("%s: %s, want %s", goName, got, want)
+		}
+	}
+}
+
+func TestRuntimeIsItsOwnSourceWithoutTests(t *testing.T) {
+	files, err := Runtime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		own, err := os.ReadFile("httpapi/" + f.Name)
+		if err != nil || string(own) != string(f.Content) || strings.HasSuffix(f.Name, "_test.go") {
+			t.Errorf("%s: %v", f.Name, err)
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), f.Name, f.Content, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Each module here is one more in every project.
+		for _, i := range parsed.Imports {
+			p := strings.Trim(i.Path.Value, `"`)
+			if strings.Contains(strings.Split(p, "/")[0], ".") && !slices.ContainsFunc(GoRequires, func(m string) bool { return strings.HasPrefix(p, m+"/") }) {
+				t.Errorf("%s imports %s, which GoRequires does not have", f.Name, p)
+			}
+		}
+	}
+	if len(files) < 5 {
+		t.Errorf("%d files", len(files))
+	}
+}
+
+// A document that can be read either gets code, or problems that a person can correct.
+func FuzzPackage(f *testing.F) {
+	mail, err := os.ReadFile("testdata/mail/api.yaml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(string(mail))
+	f.Add(awkward)
+	f.Add(document("S: {type: object, properties: {a: {type: integer, default: 6}}}"))
+	f.Fuzz(func(t *testing.T, raw string) {
+		doc, err := openapi.Parse([]byte(raw), "api.yaml")
+		if err != nil {
+			return
+		}
+		for _, function := range doc.Functions() {
+			if _, err := Package(doc, function, options); err != nil {
+				if _, ok := err.(openapi.Problems); !ok { //nolint:errorlint // it has to be exactly this
+					t.Fatal(err)
+				}
+				continue
+			}
+			if _, err := Seeds(doc, function, options); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
