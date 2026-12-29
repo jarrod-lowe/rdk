@@ -100,7 +100,14 @@ func readCalls() []policyCase {
 			policyCase{"a " + own.name + " with another name", false, own.actions, own.other, nil},
 			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
 	}
+	const profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
 	return append(out,
+		policyCase{"its model's profile", true, profile, profileARN, ownTags},
+		policyCase{"a profile that is gone", true, profile, profileARN, nil},
+		policyCase{"another project's profile", false, profile, profileARN, otherTags},
+		policyCase{"another environment's profile", false, profile, profileARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"AWS's own profile", false, profile, crossARN, nil},
+		policyCase{"other things in Bedrock", false, "bedrock:GetModelInvocationLoggingConfiguration bedrock:ListInferenceProfiles bedrock:GetGuardrail", "*", ownTags},
 		policyCase{"a role in another path", false, role, roleARN + "teams/acme-dev-api", nil},
 		policyCase{"another project's role with no path, whose name fits", false, role, roleARN + "acme-dev-api", otherTags},
 		policyCase{"looking for log groups", true, "logs:DescribeLogGroups", logARN + "x", nil},

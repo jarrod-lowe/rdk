@@ -35,7 +35,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
   # that is gone, or now of another kind. So unless the module is a custom one now, one
   # with nothing else is taken for one of these. A log group alone is not, if it is gone.
   def rdks: [
-    "aws_cloudwatch_log_group.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
+    "aws_cloudwatch_log_group.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
@@ -131,15 +131,25 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
       | select(.change.before.versioning_configuration[0].status == "Enabled" and (.change.before.bucket as $b | $gone | index([$b]) | not))
       | select(.change.after.versioning_configuration[0].status != "Enabled")
       | "`\(.address | shown_address)`"];
+  # Tables, whoever made them: those that go with all their rows, and those that AWS will
+  # no longer refuse to delete.
+  def tables: .resource_changes[]? | select(.type == "aws_dynamodb_table");
+  def tables_deleted: [tables | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
+  def unprotected:
+    [tables | select(.change.actions == ["update"])
+      | select(.change.before.deletion_protection_enabled == true and .change.after.deletion_protection_enabled != true)
+      | "`\(.address | shown_address)`"];
   def listed: (.[:20] | join(", ")) + (if length > 20 then " and \(length - 20) more" else "" end);
   own_deleted as $own
   | shorter as $shorter
   | sooner as $sooner
   | paused as $paused
+  | tables_deleted as $tables
+  | unprotected as $unprotected
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[].type | select(holds_nothing or . == "aws_s3_bucket" | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[].type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -154,6 +164,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     (if ($changes | length) == 0 then "No changes."
      else "Plan: \($add) to add, \($change) to change, \($destroy) to destroy.\n",
           (if $bucket then "**Warning:** this deletes an S3 bucket. One that holds objects, old versions included, normally makes the deployment fail until it is emptied. With `force_destroy`, do not count on that to protect the objects. Objects are never moved.\n" else empty end),
+          (if ($tables | length) > 0 then "**Warning:** this deletes or replaces a DynamoDB table, with all the rows in it: \($tables | listed). While a table has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
+          (if ($unprotected | length) > 0 then "**Warning:** this turns off the deletion protection of a table, or may do so. A later deployment can then delete it, with all its rows: \($unprotected | listed).\n" else empty end),
           (if ($types | length) > 0 then "**Warning:** this deletes or replaces resources of your own Terraform: \([$types[:20][] | "`\(.)`"] | join(", "))\(if ($types | length) > 20 then " and \(($types | length) - 20) more types" else "" end). If they hold data, it is lost unless you have moved it.\n" else empty end),
           (if ($shorter | length) > 0 then "**Warning:** this keeps logs for a shorter time, or may do so. Logs that are older than the new time are deleted: \($shorter | listed).\n" else empty end),
           (if ($sooner | length) > 0 then "**Warning:** this removes files from a bucket sooner than now, or may do so. S3 also deletes those that are already older than the new time: \($sooner | listed).\n" else empty end),

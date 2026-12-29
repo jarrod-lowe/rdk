@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -288,19 +289,40 @@ type ServicePermission struct {
 	First bool
 }
 
+// PolicyDocument is a whole policy for the consumer's IAM role that the target's own module
+// writes, as JSON, in one of its outputs. It is for what IdentityPolicy cannot say, such as
+// a list of resources that only AWS knows, or a condition on an output. Use IdentityPolicy
+// where it is enough: rdk can say more about that.
+type PolicyDocument struct {
+	// Output is the target's output that holds the policy.
+	Output string
+	// Actions are what the policy allows. rdk cannot read them from the module, so a test
+	// of the kind has to compare the two.
+	Actions []string
+	// Size is about the most characters that the policy has, which count towards IAM's
+	// limit on a role.
+	Size int
+	// InLimits says that every one of the consumer's limits (DD-37) lets the whole of this
+	// through, without naming it. It is for what is the same whoever the caller is, as what
+	// it reaches holds nothing of one caller's. A limit then allows the actions on anything,
+	// as what the consumer's role has says on what. So each action is written out.
+	InLimits bool
+}
+
 // Effect is one thing a connection does. Exactly one member is set; build
-// with Policy, Pair or Permission, and call Valid on anything that crosses a
+// with Policy, Pair, Permission, Access or Document, and call Valid on anything that crosses a
 // boundary.
 type Effect struct {
 	policy     *IdentityPolicy
 	pair       *KeyValuePair
 	permission *ServicePermission
 	access     []perm.Statement
+	document   *PolicyDocument
 }
 
 // members is how many of an effect's members are set: a valid one has one.
 func (e Effect) members() int {
-	return setCount(e.policy != nil, e.pair != nil, e.permission != nil, e.access != nil)
+	return setCount(e.policy != nil, e.pair != nil, e.permission != nil, e.access != nil, e.document != nil)
 }
 
 func setCount(set ...bool) int {
@@ -330,6 +352,23 @@ func Access(statements []perm.Statement) Effect { return Effect{access: slices.C
 
 // Access returns the statements, if that is the member set.
 func (e Effect) Access() ([]perm.Statement, bool) { return slices.Clone(e.access), e.access != nil }
+
+// Document is a policy that the target's module writes. As for Access, the consumer gets it as one
+// finished policy: see AccessPolicy.
+func Document(d PolicyDocument) Effect {
+	d.Actions = slices.Clone(d.Actions)
+	return Effect{document: &d}
+}
+
+// Document returns the module's policy, if that is the member set.
+func (e Effect) Document() (PolicyDocument, bool) {
+	if e.document == nil {
+		return PolicyDocument{}, false
+	}
+	d := *e.document
+	d.Actions = slices.Clone(d.Actions)
+	return d, true
+}
 
 // Policy is an identity policy statement effect.
 func Policy(effect string, actions []string, resources []Value) Effect {
@@ -372,7 +411,7 @@ func (e Effect) Needs() Capability {
 	switch {
 	case e.members() != 1:
 		return ""
-	case e.policy != nil, e.access != nil:
+	case e.policy != nil, e.access != nil, e.document != nil:
 		return Principal
 	case e.pair != nil:
 		return KeyValue
@@ -392,6 +431,14 @@ func (e Effect) Valid() error {
 	case e.access != nil:
 		if len(e.access) == 0 {
 			return errors.New("access has no statements")
+		}
+		return nil
+	case e.document != nil:
+		if e.document.Output == "" || len(e.document.Actions) == 0 || e.document.Size <= 0 {
+			return errors.New("policy document names no output, no actions or no size")
+		}
+		if e.document.InLimits && slices.ContainsFunc(e.document.Actions, func(a string) bool { return strings.ContainsAny(a, "*?") }) {
+			return errors.New("policy document is let through limits, and has a wildcard in an action")
 		}
 		return nil
 	case e.policy != nil:
@@ -465,6 +512,9 @@ func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (
 	if e.access != nil {
 		return Rendered{access: slices.Clone(e.access)}, nil
 	}
+	if d, ok := e.Document(); ok {
+		return Rendered{document: &RenderedDocument{JSON: refFn(d.Output, ""), Actions: d.Actions, Size: d.Size}}, nil
+	}
 	if e.policy != nil {
 		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...), Condition: slices.Clone(e.policy.Condition)}
 		for _, r := range e.policy.Resources {
@@ -486,6 +536,13 @@ type RenderedPolicy struct {
 	Actions   []string
 	Resources []string
 	Condition []perm.Operator
+}
+
+// RenderedDocument is PolicyDocument with its output as a Terraform expression.
+type RenderedDocument struct {
+	JSON    string
+	Actions []string
+	Size    int
 }
 
 // RenderedPair is KeyValuePair with a plain string value. ValueLength is kept:
@@ -589,13 +646,27 @@ type Rendered struct {
 	pair       *RenderedPair
 	permission *RenderedPermission
 	access     []perm.Statement
+	document   *RenderedDocument
 	source     string
 	project    string
 }
 
-// Access returns the statements of a module's `access`, if that is the member set.
-// They are as the definition has them: AccessPolicy writes them for Terraform.
-func (r Rendered) Access() ([]perm.Statement, bool) { return slices.Clone(r.access), r.access != nil }
+// Access reports whether the consumer gets this as a finished policy, which AccessPolicy
+// gives. The statements are those of a module's `access`, as the definition has them. For a
+// policy that the target's module writes there are none: see Document.
+func (r Rendered) Access() ([]perm.Statement, bool) {
+	return slices.Clone(r.access), r.access != nil || r.document != nil
+}
+
+// Document returns the policy that the target's module writes, if that is the member set.
+func (r Rendered) Document() (RenderedDocument, bool) {
+	if r.document == nil {
+		return RenderedDocument{}, false
+	}
+	d := *r.document
+	d.Actions = slices.Clone(d.Actions)
+	return d, true
+}
 
 // WithProject returns r with the project's name, which the text of `access` may need.
 func (r Rendered) WithProject(project string) Rendered {
@@ -607,9 +678,15 @@ func (r Rendered) WithProject(project string) Rendered {
 // expression in ${}, or "" if they give none.
 func AccessPolicy(target string, effects []Rendered) (string, error) {
 	var statements []perm.Statement
-	project := ""
+	project, document := "", ""
 	for _, e := range effects {
 		if e.source == target {
+			if d, ok := e.Document(); ok {
+				if document != "" && document != d.JSON {
+					return "", fmt.Errorf("%q gives two finished policies, and a consumer takes one", target)
+				}
+				document = d.JSON
+			}
 			statements = append(statements, e.access...)
 			if e.access != nil {
 				project = e.project
@@ -617,7 +694,10 @@ func AccessPolicy(target string, effects []Rendered) (string, error) {
 		}
 	}
 	if len(statements) == 0 {
-		return "", nil
+		return document, nil
+	}
+	if document != "" {
+		return "", fmt.Errorf("%q gives statements and a finished policy, and a consumer takes one policy", target)
 	}
 	policy, err := perm.ConsumerPolicy(statements)
 	if err != nil {
@@ -647,7 +727,7 @@ func (r Rendered) Pair() (RenderedPair, bool) {
 
 // Valid reports an error unless exactly one member is set.
 func (r Rendered) Valid() error {
-	if setCount(r.policy != nil, r.pair != nil, r.permission != nil, r.access != nil) != 1 {
+	if setCount(r.policy != nil, r.pair != nil, r.permission != nil, r.access != nil, r.document != nil) != 1 {
 		return errors.New("rendered effect must have exactly one member set")
 	}
 	return nil

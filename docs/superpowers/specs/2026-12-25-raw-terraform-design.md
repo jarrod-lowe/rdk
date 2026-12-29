@@ -1639,7 +1639,7 @@ without `access` has the same `roles.yaml`, byte for byte.
 `Resource: "*"` with both tags. The project's own topic, parameter, table and queue could be used. Another
 project's, another environment's and untagged ones were refused, and each refusal named the boundary.
 
-**Size.** rdk's own statements were 922 characters (1,085 at the longest names, and 1,176 since DD-37) of the 6,144 that IAM takes for the
+**Size.** rdk's own statements were 922 characters (1,085 at the longest names, 1,176 since DD-37, and 1,808 since DD-41) of the 6,144 that IAM takes for the
 boundary. rdk counts, and refuses more.
 
 ### Approving `access`

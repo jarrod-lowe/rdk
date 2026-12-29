@@ -103,9 +103,16 @@ Resources:
           # so the roles are named without it too. Else one that was deleted by hand
           # would stop every plan. For reads only: Terraform changes no missing role.
           # HeadBucket needs s3:ListBucket, so the names of the project's own files show.
+          # A model's profile has an ARN that AWS makes up, so only its tags hold it. What
+          # that leaves readable is the settings of profiles that have neither tag: their
+          # names, models and tags.
           - Sid: ReadOwnSettings
             Effect: Allow
             Action:
+              - bedrock:GetInferenceProfile
+              - bedrock:ListTagsForResource
+              - dynamodb:Describe*
+              - dynamodb:List*
               - iam:Get*
               - iam:List*
               - lambda:Get*
@@ -115,6 +122,8 @@ Resources:
               - s3:Get*
               - s3:List*
             Resource:
+              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+              - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
@@ -343,7 +352,7 @@ Resources:
             Version: "2012-10-17"
             Statement:
               # Create what will carry both tags, and change what does. When a function,
-              # a log group or a role is created, AWS counts the tags in the request as
+              # a log group, a table or a role is created, AWS counts the tags in the request as
               # the new resource's own. So asking for both on the resource lets a new one
               # be made with them and not without, and stops an untagged one that
               # something else made from being tagged, and so taken over.
@@ -354,15 +363,35 @@ Resources:
               #
               # The roles are here for their tags alone: IAM has no boundary condition
               # for these two actions. ChangeOwnRoles has the rest.
+              #
+              # Of DynamoDB's actions, only what Terraform calls. A write of a row can
+              # return the old one, and an export, a restore or a table's own policy are
+              # ways around ReadPolicy too (DD-40).
+              #
+              # A model's profile can be in any region, and its ARN has an id that AWS
+              # makes up and no name, so only the tags hold it. Its actions are written
+              # out, as this role has no need to use a model.
               - Sid: ChangeOwn
                 Effect: Allow
                 Action:
+                  - bedrock:CreateInferenceProfile
+                  - bedrock:DeleteInferenceProfile
+                  - bedrock:TagResource
+                  - bedrock:UntagResource
+                  - dynamodb:CreateTable
+                  - dynamodb:DeleteTable
+                  - dynamodb:TagResource
+                  - dynamodb:UntagResource
+                  - dynamodb:UpdateTable
+                  - dynamodb:UpdateTimeToLive
                   - lambda:*
                   - logs:*
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
                 Resource:
+                  - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   # The buckets and their objects: * matches a slash too.
@@ -372,6 +401,15 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # What a new profile is for, which AWS checks as well as the profile itself.
+              # These are AWS's own, and have no tags to ask for. It makes nothing alone:
+              # ChangeOwn still has to allow the profile.
+              - Sid: ProfileModels
+                Effect: Allow
+                Action: bedrock:CreateInferenceProfile
+                Resource:
+                  - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+                  - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
               # S3 does not count a new bucket's tags, so this asks for them in the
               # request. Creating with tags also needs s3:TagResource, which is below.
               - Sid: CreateBuckets
@@ -645,7 +683,50 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # Its name is the deployment's choice, so it could fit the pattern above.
+          # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of
+          # whose statements can scan. A table's tags count from the start, so this asks
+          # for them, and another project's table whose name overlaps is refused.
+          - Sid: UseOwnTables
+            Effect: Allow
+            Action:
+              - dynamodb:BatchGetItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:ConditionCheckItem
+              - dynamodb:DeleteItem
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:Query
+              - dynamodb:UpdateItem
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What connections to models grant, in any region. A profile's ARN has no name
+          # in it, so its tags alone say whose it is, and they are there from the start.
+          - Sid: UseOwnModels
+            Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # AWS asks for the model behind the profile as well. Not without a profile: that
+          # is what tells the project's costs apart. Whose profile it is, the statement
+          # above has checked.
+          - Sid: ModelsBehindProfiles
+            Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource: !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+            Condition:
+              ArnLike:
+                bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+          # Its name is the deployment's choice, so it could fit the names above.
           # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState
             Effect: Deny
@@ -681,7 +762,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "5"
+    Value: "7"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -694,7 +775,7 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "d17e12867928eb40bdbb34eb8dcd52660de9ebc4bd816bd72a37d2ca0a283a68"
+    Value: "d4938b7c38c41b46168c6a490fea32c0b4988af4a1ac897d7f851cd04eb2dffc"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -702,6 +783,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "ce2e090c6e5aeece56af6fca48d661bc986b60b1a81d1316ace5becabdcd07db"
+    Value: "62c631b4d83353c1d6f5c8b573611b9afdf21f090606a66ab986821bb0a18aac"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

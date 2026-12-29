@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -327,4 +328,116 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	}
 	initTerraform(t, tf, dir)
 	runTerraform(t, tf, dir, "test", "-no-color")
+}
+
+// aiModelTests, likewise. AWS reports two models here, as for a global profile.
+var aiModelTests = map[string]string{
+	"model.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-southeast-2" }
+  }
+  mock_resource "aws_bedrock_inference_profile" {
+    defaults = {
+      arn    = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+      models = [{ model_arn = "arn:aws-cn:bedrock:us-west-2::foundation-model/x.y" }, { model_arn = "arn:aws-cn:bedrock:::foundation-model/x.y" }]
+    }
+  }
+}
+
+run "model" {
+  variables {
+    name         = "demo-dev-rerank"
+    description  = "Puts results in order, größer first"
+    model        = "cohere.rerank-v3-5:0"
+    cross_region = false
+    region       = "us-west-2"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.model_source[0].copy_from == "arn:aws-cn:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+    error_message = "the profile is not made from the model"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.region == "us-west-2" && output.region == "us-west-2"
+    error_message = "the profile is not in the Region asked for"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.tags == tomap({ Purpose = "Puts results in order gr er first" })
+    error_message = "the tag is not the description, in the letters that Bedrock takes"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.description == null
+    error_message = "the profile has a description, and a change of it would replace the profile"
+  }
+  assert {
+    condition = jsondecode(output.policy).Statement == [
+      {
+        Effect   = "Allow"
+        Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+        Resource = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+        Resource  = ["arn:aws-cn:bedrock:us-west-2::foundation-model/x.y", "arn:aws-cn:bedrock:::foundation-model/x.y"]
+        Condition = { StringEquals = { "bedrock:InferenceProfileArn" = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc" } }
+      },
+    ]
+    error_message = "the policy allows something else than the model through the profile"
+  }
+}
+`,
+	"cross_region.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-southeast-2" }
+  }
+  mock_resource "aws_bedrock_inference_profile" {
+    defaults = {
+      arn    = "arn:aws-cn:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+      models = [{ model_arn = "arn:aws-cn:bedrock:us-west-2::foundation-model/x.y" }, { model_arn = "arn:aws-cn:bedrock:::foundation-model/x.y" }]
+    }
+  }
+}
+
+run "cross_region" {
+  variables {
+    name         = "demo-dev-haiku"
+    description  = "!?!"
+    model        = "au.anthropic.claude-haiku-4-5-20251001-v1:0"
+    cross_region = true
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.model_source[0].copy_from == "arn:aws-cn:bedrock:ap-southeast-2:123456789012:inference-profile/au.anthropic.claude-haiku-4-5-20251001-v1:0"
+    error_message = "the profile is not made from the cross-Region one, in the environment's own Region"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.region == "ap-southeast-2" && output.region == "ap-southeast-2"
+    error_message = "the profile is not in the environment's own Region"
+  }
+  assert {
+    condition     = aws_bedrock_inference_profile.this.tags["Purpose"] == "demo-dev-haiku"
+    error_message = "with nothing left of the description, the tag is not the name"
+  }
+}
+`,
+}
+
+// TestAIModelModule applies the module with a mocked provider: what the profile is made
+// from, where, and whom its policy lets in.
+func TestAIModelModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, aimodel.New().ModuleFS(), aiModelTests)
 }

@@ -359,10 +359,12 @@ One roles stack for each environment:
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It reads the same settings, reads and writes its environment's
   state, and can:
-  - create Lambda functions, log groups and S3 buckets, only with the tags
+  - create Lambda functions, log groups, S3 buckets and DynamoDB tables, only with the tags
     `rdk:project` = `acme` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`acme-<environment>-*`,
     and `/acme/<environment>/*` for log groups);
+  - create Bedrock application inference profiles, each for one model, in any
+    region, only with those tags. AWS gives them no name to hold them to;
   - create IAM roles, only with those tags, with a name like a function's, in
     the environment's IAM path and with its permissions boundary:
     - `prod`: path `/rdk/acme/prod/`, boundary `acme-prod-rdk-boundary`;
@@ -375,8 +377,10 @@ One roles stack for each environment:
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
-  groups, buckets and roles, and the names of every log group in the account.
-  What shows another project's or environment's tags is refused.
+  groups, buckets, tables and roles, and the names of every log group in the account.
+  What shows another project's or environment's tags is refused. They can read the
+  settings of a Bedrock application inference profile by its tags alone, so also of
+  one with neither tag. Neither role can call a model.
 - Neither role can read what is stored in the account, this project's own data
   included: files, table rows, messages, log events, vectors, secrets,
   parameters and users.
@@ -389,8 +393,9 @@ One roles stack for each environment:
 - A role that the apply role creates can do no more than the boundary allows,
   whatever is attached to it: write to this environment's log groups (but not create them),
   send X-Ray traces, ask for credentials that can do less than the role itself
-  (only a function with `limits` does), and list, read, write and delete objects in
-  this environment's buckets. It cannot use this environment's state bucket. The
+  (only a function with `limits` does), list, read, write and delete objects in
+  this environment's buckets, and get, query, write and delete rows in its tables,
+  but never scan one. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
@@ -426,10 +431,12 @@ apply job runs can use everything it may do, on purpose, and these remain:
   while a bucket is created or deleted, after either fails part way, and on
   buckets that something else made. The roles it creates can use the objects in
   such a bucket too.
+- DynamoDB does not count a table's tags where access control by tag is off: see "A
+  region where tables' tags do not count". No table can then be made or changed.
 - The boundary names only this environment's state bucket. If `state_prefix`
   begins with this project's and environment's names, the state buckets of other
   regions look like this environment's own.
-- Bucket and function names can overlap: the project `acme` with an environment
+- Bucket, table and function names can overlap: the project `acme` with an environment
   `dev`, and the project `acme-dev`, both have names that begin `acme-dev-`.
   Their roles' paths do not overlap.
 - rdk cannot see the other projects in a shared account. Their role paths are
@@ -513,6 +520,14 @@ parameter is `not set` did nothing: run these lines first.
 
    If you switched on versioning, this leaves old versions: choose **Empty** in the S3
    console instead.
+   **Let the tables go** too, with all their rows. In one pull request before step 1, set
+   `deletion_protection: false` in each `dynamodb-table`, and deploy it. AWS deletes no
+   table that is still protected. For one that is, turn it off by hand:
+
+   ```sh
+   aws dynamodb update-table --region <region> --table-name <table> --no-deletion-protection-enabled
+   ```
+
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
    options in place of `terraform apply`. It shows what it will delete, and asks for

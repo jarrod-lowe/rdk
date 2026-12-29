@@ -103,6 +103,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !slices.ContainsFunc(have, func(h string) bool {
 					return !slices.ContainsFunc(want, func(w string) bool { return glob(w, h) })
 				})
+			case "ArnLike":
+				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "ArnNotLike": // true when the key is missing
 				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "Null":
@@ -241,6 +243,11 @@ const (
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+
+	// A profile is in the model's region, and AWS makes up the end of its ARN.
+	profileARN = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
+	modelARN   = "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+	crossARN   = "arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.example.model-v1:0"
 )
 
 // ownRole is where acme's dev execution roles are, and boundary the policy that
@@ -281,11 +288,12 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. The live test
-// showed it for the first three, and nobody has seen it for a table yet: DynamoDB's list
-// of actions has aws:ResourceTag for CreateTable, and the live test has to show it. For the tagging that AWS checks along with them, a
-// case gives both (made); tagging what exists already has only the resource's own.
+// showed it for these but the last. Nobody has seen it for a table yet: DynamoDB's list of
+// actions has aws:ResourceTag for CreateTable, and the live test has to show it. For the
+// tagging that AWS checks along with them, a case gives both (made); tagging what exists
+// already has only the resource's own.
 func atCreation(r request) request {
-	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "dynamodb:CreateTable"}, r.action) {
+	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -373,6 +381,34 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"adopt another project's bucket whose tags do not count (a stated limit)", true, "s3:TagResource s3:PutBucketAbac", bucketARN + "acme-dev-x-photos", send},
 		{"and then change it", true, "s3:PutBucketPolicy", bucketARN + "acme-dev-x-photos", own},
 		{"and delete its objects", true, "s3:DeleteObject", bucketARN + "acme-dev-x-photos/a/b", own},
+
+		// A model's profile, which only its tags hold. AWS asks about what it is for too.
+		{"create a profile", true, "bedrock:CreateInferenceProfile bedrock:TagResource", profileARN, made},
+		{"create one for a model", true, "bedrock:CreateInferenceProfile", modelARN, send},
+		{"create one for a cross-region profile", true, "bedrock:CreateInferenceProfile", crossARN, send},
+		{"delete a profile", true, "bedrock:DeleteInferenceProfile", profileARN, own},
+		{"change the description of a profile", true, "bedrock:TagResource", profileARN, merge(own, purpose)},
+		{"remove some other tag of a profile", true, "bedrock:UntagResource", profileARN, merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"create a profile untagged", false, "bedrock:CreateInferenceProfile", profileARN, none},
+		{"create a profile with only one tag", false, "bedrock:CreateInferenceProfile bedrock:TagResource", profileARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"create a profile with only the other tag", false, "bedrock:CreateInferenceProfile bedrock:TagResource", profileARN, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"create a profile for another project", false, "bedrock:CreateInferenceProfile", profileARN, tags("RequestTag", "other", "dev")},
+		{"create a profile for another environment", false, "bedrock:CreateInferenceProfile", profileARN, tags("RequestTag", "acme", "prod")},
+		{"change an untagged profile", false, "bedrock:DeleteInferenceProfile", profileARN, none},
+		{"take an untagged profile", false, "bedrock:TagResource", profileARN, send},
+		{"tag an untagged profile with something else", false, "bedrock:TagResource bedrock:UntagResource", profileARN, purpose},
+		{"change another project's profile", false, "bedrock:DeleteInferenceProfile bedrock:TagResource bedrock:UntagResource", profileARN, merge(other, purpose)},
+		{"take another project's profile", false, "bedrock:TagResource", profileARN, merge(other, send)},
+		{"take another environment's profile", false, "bedrock:TagResource bedrock:DeleteInferenceProfile", profileARN, merge(sibling, send)},
+		{"give its profile to another project", false, "bedrock:TagResource", profileARN, merge(own, tags("RequestTag", "other", "dev"))},
+		{"give its profile to another environment", false, "bedrock:TagResource", profileARN, merge(own, tags("RequestTag", "acme", "prod"))},
+		{"give its profile to another project, spelt otherwise", false, "bedrock:TagResource", profileARN, merge(own, keys{"aws:RequestTag/RDK:Project": {"other"}, "aws:TagKeys": {"RDK:Project"}})},
+		{"take a tag off its profile", false, "bedrock:UntagResource", profileARN, merge(own, keys{"aws:TagKeys": {"rdk:environment"}})},
+		{"take the project tag off its profile", false, "bedrock:UntagResource", profileARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"change AWS's own cross-region profile", false, "bedrock:DeleteInferenceProfile bedrock:TagResource bedrock:UntagResource", crossARN, none},
+		{"call a model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
+		{"call the model behind it", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
+		{"make other things in Bedrock", false, "bedrock:CreateGuardrail bedrock:CreateProvisionedModelThroughput bedrock:PutModelInvocationLoggingConfiguration", profileARN, merge(own, send)},
 
 		// Creating without both tags, or with a wrong one, or elsewhere.
 		{"create untagged", false, "lambda:CreateFunction", fnARN + "acme-dev-api", none},
@@ -729,10 +765,11 @@ func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
 func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	t.Parallel()
 	exceptions := map[string]string{
-		"PassOwnRoles": "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
-		"State":        "exact keys in the state bucket, which carries no project's tags",
-		"NoState":      "exact key in the state bucket",
-		"Unlock":       "exact key in the state bucket",
+		"PassOwnRoles":  "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
+		"ProfileModels": "AWS's own models have no tags, and ChangeOwn still asks for them on the profile that is made",
+		"State":         "exact keys in the state bucket, which carries no project's tags",
+		"NoState":       "exact key in the state bucket",
+		"Unlock":        "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
 	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk") {
@@ -815,10 +852,11 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), size(t, readStatements(t, rolesDoc(t), longest())))
 	// This is far below the limit so that growth is noticed: a kind should cost an
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
-	// raise this. It was raised for the state that init asks for, NoState, and from 5,100
-	// for tables (DD-40), which cost six actions and not one: dynamodb:* would let the role
-	// read rows by writing them, and copy or share a table.
-	if total > 5400 {
+	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
+	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for. Tables
+	// (DD-40) cost six actions and not one: dynamodb:* would let the role read rows by
+	// writing them, and copy or share a table.)
+	if total > 5700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -834,7 +872,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 6, "723a4c8609ae3e05ca7e71a31c00d1268baf6379e7ed31db3898d2f7c7a6d53d"
+	const version, hash = 7, "62c631b4d83353c1d6f5c8b573611b9afdf21f090606a66ab986821bb0a18aac"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -874,6 +912,19 @@ func boundaryCases() []policyCase {
 		{"use another project's table whose name overlaps", false, rows, tableARN + "acme-dev-x-main", other},
 		{"use another environment's table", false, rows, tableARN + "acme-prod-main", sibling},
 		{"use a table with another name, by its tags alone", false, rows, tableARN + "payroll", own},
+
+		{"use its models, wherever they are", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
+		{"and the model behind the profile", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
+
+		{"use another project's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, other},
+		{"use another environment's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, sibling},
+		{"use a model by a profile with no tags", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, none},
+		{"use a model by a profile with one tag", false, "bedrock:InvokeModel", profileARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"use a model with no profile", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, none},
+		{"use a model by AWS's own profile", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {crossARN}}},
+		{"use AWS's own profile", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", crossARN, none},
+		{"use a model by another account's profile", false, "bedrock:InvokeModel", modelARN, keys{"bedrock:InferenceProfileArn": {"arn:aws:bedrock:us-west-2:222222222222:application-inference-profile/x"}}},
+		{"change a profile, or do more with a model", false, "bedrock:CreateInferenceProfile bedrock:DeleteInferenceProfile bedrock:TagResource bedrock:GetInferenceProfile bedrock:CreateModelInvocationJob bedrock:InvokeAgent", profileARN, own},
 
 		// Without this, a destroyed function's late logs cannot make its group again.
 		{"create a log group", false, "logs:CreateLogGroup", logARN + "/acme/dev/api", none},
@@ -952,6 +1003,12 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main"}
 	// A table's tags count from the start, and a new bucket's do not yet.
 	tags := map[string]keys{"dynamodb-table": {"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}}
+	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
+	documents := map[string][]request{"ai-model": {
+		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},
+		{resource: modelARN, keys: keys{"bedrock:InferenceProfileArn": {profileARN}}},
+		{resource: "arn:aws:bedrock:::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profileARN}}},
+	}}
 	granted := 0
 	for _, k := range kind.All() {
 		o, ok := k.(kind.Offerer)
@@ -965,6 +1022,20 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, e := range effects {
+				if d, ok := e.Document(); ok {
+					if len(documents[k.Name()]) == 0 {
+						t.Fatalf("nothing here for the policy of a %s's module: add what it is on, and to the boundary", k.Name())
+					}
+					for _, action := range d.Actions {
+						for _, r := range documents[k.Name()] {
+							granted++
+							r.action = action
+							if allow, deny := verdict(t, statements, r); !allow || deny {
+								t.Errorf("%s grants %s on %s, which the boundary refuses", k.Name(), r.action, r.resource)
+							}
+						}
+					}
+				}
 				p, ok := e.Policy()
 				if !ok || p.Effect != "Allow" {
 					continue // a lambda's permission is in the function's own policy, which no boundary limits

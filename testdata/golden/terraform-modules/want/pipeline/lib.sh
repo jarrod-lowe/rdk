@@ -419,7 +419,7 @@ refusal_advice() {
       *) printf ' -- rdk denies the deploy role %s, whatever permissions say.' "$action" ;;
     esac
   elif never_allowed "$action"; then
-    printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions or buckets, see that it has the project'"'"'s names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions. Otherwise deploy that part in another way.' "$action"
+    printf ' -- rdk never gives the deploy role %s for a definition, so do not add it to permissions: rdk apply would refuse it. If this is one of the project'"'"'s own roles, functions, buckets or tables, see that it has the project'"'"'s names and tags, and a role the boundary and the path var.rdk.role_path. A role can be given to a service other than Lambda once some definition has permissions. Otherwise deploy that part in another way.' "$action"
   else
     printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example %s, with what it needs to read, tag, change and delete the same thing. Then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names, or AWS may not count the tags of a new one: then it needs without_tags and a reason.' "$action" "$definition" "$(example_statement "$action" "$1")"
   fi

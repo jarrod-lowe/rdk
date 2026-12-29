@@ -1,6 +1,7 @@
 package kind
 
 import (
+	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
@@ -15,6 +16,7 @@ import (
 // place the set of kinds is declared — adding a kind means adding one line here
 // plus its package.
 var registry, regErr = buildRegistry(withPolicies(
+	aimodel.New(),
 	config.New(),
 	environment.New(),
 	lambda.New(),

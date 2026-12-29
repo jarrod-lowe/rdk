@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -76,6 +77,9 @@ func writeLimits(b *strings.Builder, n connect.Node) {
 		b.WriteString(fmt.Sprintf("- %s: %s\n", l.Name, escapeNewlines(escapeMarkdown(l.Description))))
 		for _, e := range l.Allow {
 			b.WriteString(fmt.Sprintf("  - Allows, on %s: %s\n", e.Target, strings.Join(settingItems(e.Settings), ", ")))
+		}
+		if len(l.Through) > 0 {
+			b.WriteString(fmt.Sprintf("  - Allows, as every limit here does, the use of: %s\n", strings.Join(l.Through, ", ")))
 		}
 		for _, v := range l.Values {
 			b.WriteString(fmt.Sprintf("  - %s is %s\n", codeSpan("${"+v.Name+"}"), limitSource(v)))
@@ -193,6 +197,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
+			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
 			b.WriteString("For another service, such as SQS or EventBridge, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
@@ -204,7 +209,8 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, and the project's buckets and tables. For more, a module's definition declares profiles in\n")
+			b.WriteString("traces, the project's buckets and tables, and models through the project's own Bedrock application\n")
+			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
 			b.WriteString("module writes that role's policy. To give a policy to a function for something that is itself\n")
@@ -252,6 +258,51 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			if p.Definition == d.Name {
 				writeProfile(&b, p, graph)
 			}
+		}
+	}
+	return b.String()
+}
+
+// catalogueSections has a section for each kind that asks for one (kind.Catalogued) and has
+// definitions, by its title.
+func catalogueSections(defs []parse.Definition, graph connect.Graph) string {
+	var kinds []kind.Catalogued
+	of := map[string][]parse.Definition{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if c, ok := k.(kind.Catalogued); ok {
+			if of[d.Kind] == nil {
+				kinds = append(kinds, c)
+			}
+			of[d.Kind] = append(of[d.Kind], d)
+		}
+	}
+	slices.SortFunc(kinds, func(a, b kind.Catalogued) int { return strings.Compare(a.Name(), b.Name()) })
+	var b strings.Builder
+	for _, k := range kinds {
+		title, item, text := k.Catalogue()
+		b.WriteString("\n## " + title + "\n\n" + text + "\n")
+		list := of[k.Name()]
+		slices.SortFunc(list, func(x, y parse.Definition) int { return strings.Compare(x.Name, y.Name) })
+		for _, d := range list {
+			description, _ := d.Attrs["description"].(string)
+			b.WriteString(fmt.Sprintf("\n### %s %s\n\n- Description: %s\n", d.Name, item, escapeNewlines(escapeMarkdown(description))))
+			for _, f := range k.CatalogueItem(d.Attrs) {
+				value := escapeNewlines(escapeMarkdown(f.Value))
+				if f.Code {
+					value = codeSpan(f.Value)
+				}
+				b.WriteString("- " + f.Name + ": " + value + "\n")
+			}
+			node, _ := graph.Node(d.Name)
+			var users []string
+			for _, in := range node.In {
+				users = append(users, codeSpan(in.Consumer))
+			}
+			if len(users) == 0 {
+				users = []string{"nothing"}
+			}
+			b.WriteString("- Connected from: " + strings.Join(slices.Compact(users), ", ") + "\n")
 		}
 	}
 	return b.String()

@@ -7,6 +7,9 @@ type Limit struct {
 	Name, Description string
 	Values            []LimitValue // sorted by name
 	Allow             []LimitEntry // sorted by target, then as in the definition
+	// Through is the connections that every limit lets through whole, sorted: see
+	// PolicyDocument.InLimits.
+	Through []string
 	// Policy is an IAM policy in JSON, with ${name} for a value, and ${env:NAME} for what a
 	// connection delivers in the environment variable NAME.
 	Policy string

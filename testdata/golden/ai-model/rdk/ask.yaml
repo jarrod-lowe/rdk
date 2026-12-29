@@ -1,0 +1,16 @@
+kind: lambda
+name: ask
+description: Answers a person's question from their own notes
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  haiku: [{}]
+  notes: [{ profile: read-only, folder: people }]
+  rerank: [{}]
+limits:
+  own-notes:
+    description: The caller's own folder
+    values:
+      user: { from: token.sub }
+    allow:
+      notes: [{ profile: read-only, folder: "people/${user}" }]

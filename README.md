@@ -440,11 +440,46 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
 - **A caller whose value is missing or unsafe gets a 403**, and `Handle` does not run. A value cannot have a `/` in it here,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
-- **Only a bucket's `folder` can hold a value** so far.
+- **Only a bucket's `folder` can hold a value** so far. An `ai-model` that the function connects to is in every limit
+  already, so do not name it.
 
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
 with the caller's value.
+
+## Use an AI model
+
+`rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
+its own:
+
+```yaml
+kind: ai-model
+name: haiku
+description: Writes short summaries
+model: au.anthropic.claude-haiku-4-5-20251001-v1:0
+```
+
+```yaml
+kind: ai-model
+name: rerank
+description: Puts search results in order
+model: cohere.rerank-v3-5:0
+region: us-west-2
+```
+
+A function that has `haiku: [{}]` under `connections` can use that model and no other. It gets
+`HAIKU_PROFILE_ARN` and `HAIKU_REGION`. Make the client of Bedrock for that Region, and give the ARN as the
+model's ID.
+
+- **`model` is the ID of a model, or of one of AWS's cross-Region profiles**, which starts with a
+  geography, such as `au` or `global`. With a profile, AWS chooses the Region of each call, and `region` is
+  only where the call is made. Bedrock's documentation of each model has its IDs and Regions.
+- **rdk does not ask AWS about the model.** If it does not exist, or is not in that Region, the
+  deployment fails.
+- **AWS counts the cost by the project's tags**, as for all else that rdk makes.
+- **Another `model` or `region` makes a new profile**, and then removes the old one.
+- **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
+  model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 
 ## Approve production
 
