@@ -2022,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, and 11 since DD-44). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, and 13 since DD-47). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2174,7 +2174,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42) and the limits in `kind: alarms` (DD-47): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2547,6 +2547,38 @@ as two queues of one function have different messages. A check that stops the pl
 - **A module of the user's that may delete any queue of the project** can do so without the tag. The bootstrap's README says so.
 - **A role with broad rights to SQS can send** without being named, such as an administrator's.
 - **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
+
+---
+
+## DD-47 — Alarms that rdk makes, and alarms of the user's own
+
+**Decision (the user's, 2026-12-30).** rdk makes alarms for every queue with a function, function and API by itself, and `kind: alarms` adds others. All go
+to one SNS topic for each environment. The design is `docs/superpowers/specs/2026-12-29-alarm-design.md`.
+
+- **Each alarm is in the module of what it is about**, so it comes and goes with that. A later kind adds its own in the same way
+  (`kind.Alarmer`). A module of the user's gets none.
+- **An alarm cannot be left out, but its limit can be raised**, by name, with `alarm_policy` (DD-29). `policy/alarms` can stop the messages by type of
+  environment, and the alarms stay.
+- **`rdk apply` refuses an `oldest_minutes` that an ordinary message would reach.** AWS counts a message's age until its third try, so the limit is held against two waits and three
+  runs. With the defaults, a queue's function can have a timeout of 179 seconds.
+- **A queue's alarms are over after five good minutes**, as looking at the set-aside queue hides its messages for a moment.
+- **An error that the code returns behind an API or a queue does not count as the function's.** The API's alarm and the queue's report it, and a message that works
+  on a later try sends nothing.
+- **An alarm of the user's own counts lines of one function's log, or takes a number from them.** Its limits are in the definition, by type of environment, which widens
+  DD-38: such a limit means something for that alarm only.
+- **An alarm sends names and numbers only**, never a line of the log.
+- **Each module knows only the topic that it is given**, so an alarm can name another later.
+- **`RolesVersion` is 13**, as older roles can make no alarm.
+
+**Not chosen.** Email addresses in a definition: many have a place of their own for alarms, and an address would be in the repository. All alarms in `kind: alarms`: a project
+would have to know which it needs. An alarm for a queue that nothing handles, as its messages are meant to wait.
+
+**Residual risk / still open.**
+
+- **Not yet tested in AWS.** The design has the list. SQS may stop giving numbers for a set-aside queue that nobody touches, and its alarm would then say that it is over.
+- **rdk cannot check that the code logs the line of an alarm.** A message that is spelled differently is an alarm that never goes off.
+- **AWS allows 100 metric filters for a log group**, which rdk does not count.
+- **An alarm that stays on sends nothing new.**
 
 ---
 
