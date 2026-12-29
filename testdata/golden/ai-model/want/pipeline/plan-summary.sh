@@ -38,11 +38,13 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     "aws_cloudcontrolapi_resource.client_sessions", "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions",
     "aws_cloudwatch_log_group.this", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
     "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
+    "aws_iam_role_policy.handle",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
-    "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
+    "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
     "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
-    "aws_ssm_parameter.this"];
+    "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
+    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this"];
   # These hold no data, and some are replaced often. They are only in the list of changes.
   # A type belongs here only if that is certain.
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
@@ -147,6 +149,17 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
     [tables | select(.change.actions == ["update"])
       | select(.change.before.deletion_protection_enabled == true and .change.after.deletion_protection_enabled != true)
       | "`\(.address | shown_address)`"];
+  # The same for queues. What protects one is that it lacks the tag with which the apply role
+  # may delete it. A tag that the plan does not know may be that one.
+  def queues: .resource_changes[]? | select(.type == "aws_sqs_queue");
+  def queues_deleted: [queues | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
+  def deletable: [objects | .tags, .tags_all | objects | .["rdk:deletable"]] | index("true") != null;
+  def queues_unprotected:
+    [queues | select(.change.actions == ["update"])
+      | select((.change.before | deletable | not)
+          and ((.change.after | deletable)
+            or any(.change.after_unknown | objects | .tags, .tags_all; . == true or (objects | .["rdk:deletable"] == true))))
+      | "`\(.address | shown_address)`"];
   # The same for user pools, whoever made them, and the addresses that people log in at.
   def pools: .resource_changes[]? | select(is_pool);
   def pools_deleted: [pools | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
@@ -163,13 +176,15 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
   | paused as $paused
   | tables_deleted as $tables
   | unprotected as $unprotected
+  | queues_deleted as $queues
+  | queues_unprotected as $open_queues
   | pools_deleted as $pools
   | pools_unprotected as $open_pools
   | logins_deleted as $logins
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -186,6 +201,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" '
           (if $bucket then "**Warning:** this deletes an S3 bucket. One that holds objects, old versions included, normally makes the deployment fail until it is emptied. With `force_destroy`, do not count on that to protect the objects. Objects are never moved.\n" else empty end),
           (if ($tables | length) > 0 then "**Warning:** this deletes or replaces a DynamoDB table, with all the rows in it: \($tables | listed). While a table has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
           (if ($unprotected | length) > 0 then "**Warning:** this turns off the deletion protection of a table, or may do so. A later deployment can then delete it, with all its rows: \($unprotected | listed).\n" else empty end),
+          (if ($queues | length) > 0 then "**Warning:** this deletes or replaces a queue, with all the messages in it: \($queues | listed). While a queue has deletion protection, AWS refuses that, and the deployment fails. Its function may be disconnected by then, and messages wait until the definition is back.\n" else empty end),
+          (if ($open_queues | length) > 0 then "**Warning:** this turns off the deletion protection of a queue, or may do so. A later deployment can then delete it, with all its messages: \($open_queues | listed).\n" else empty end),
           (if ($pools | length) > 0 then "**Warning:** this deletes or replaces a user pool, with all the users in it: \($pools | listed). Everyone has to be added again. While a pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_pools | length) > 0 then "**Warning:** this turns off the deletion protection of a user pool, or may do so. A later deployment can then delete it, with all its users: \($open_pools | listed).\n" else empty end),
           (if ($logins | length) > 0 then "**Warning:** this deletes or replaces a login address. Nobody can log in there afterwards, and a passkey that was made for it works nowhere else: \($logins | listed). While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
