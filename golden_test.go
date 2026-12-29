@@ -23,6 +23,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 var update = flag.Bool("update", false, "rewrite golden 'want' trees from current output")
@@ -97,24 +98,26 @@ func copyDir(t *testing.T, src, dst string) {
 }
 
 // copyDefinitions copies what a golden case has people write: its definitions, and any
-// OpenAPI document that they name.
+// OpenAPI document that they name, or that rdk fetch has got for them.
 func copyDefinitions(t *testing.T, caseDir, work string) {
 	t.Helper()
 	copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
-	if api := filepath.Join(caseDir, "api"); dirExists(api) {
-		copyDir(t, api, filepath.Join(work, "api"))
+	for _, name := range []string{"api", schema.FetchedDir} {
+		if dir := filepath.Join(caseDir, name); dirExists(dir) {
+			copyDir(t, dir, filepath.Join(work, name))
+		}
 	}
 }
 
 // seedTree returns the files apply seeded into the work directory: everything
-// outside the definitions, rdk's own directories and the fixtures: go.mod and api/.
+// outside the definitions, rdk's own directories and the fixtures: go.mod, api/ and rdk-fetched/.
 func seedTree(t *testing.T, work string) map[string]string {
 	t.Helper()
 	seeds := map[string]string{}
 	outside := outsideTree(t, work)
 	for rel, content := range readTree(t, work) {
 		top, _, _ := strings.Cut(rel, "/")
-		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || top == "api" || rel == "go.mod" {
+		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || top == "api" || top == schema.FetchedDir || rel == "go.mod" {
 			continue
 		}
 		if _, ok := outside[rel]; ok {

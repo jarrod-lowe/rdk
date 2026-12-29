@@ -1,0 +1,168 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "core": {
+      "address": "api",
+      "names": {
+        "api/arn": "${var.names[\"core\"][\"api/arn\"]}",
+        "api/url": "${var.names[\"core\"][\"api/url\"]}"
+      },
+      "path": "${var.names[\"core\"][\"path\"]}",
+      "project": "acme-core",
+      "source": "./modules/external-api"
+    },
+    "digest": {
+      "connection_values": {
+        "CORE_URL": "${module.core.url}",
+        "MAILER_URL": "${module.mailer.url}"
+      },
+      "description": "Sends a letter about what is new",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"digest\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"digest\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/threads/inbox"
+          ]
+        },
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mailer.execution_arn}/$default/POST/letters"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"digest\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/digest.zip"
+    },
+    "exporter": {
+      "core": {
+        "policy_statements": [
+          {
+            "actions": [
+              "execute-api:Invoke"
+            ],
+            "effect": "Allow",
+            "resources": [
+              "${module.core.execution_arn}/$default/GET/threads"
+            ]
+          }
+        ],
+        "url": "${module.core.url}"
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"exporter\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"exporter\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/exporter"
+    },
+    "mailer": {
+      "address": "letters",
+      "names": {
+        "letters/arn": "${var.names[\"mailer\"][\"letters/arn\"]}",
+        "letters/url": "${var.names[\"mailer\"][\"letters/url\"]}"
+      },
+      "path": "${var.names[\"mailer\"][\"path\"]}",
+      "project": "acme-mailer",
+      "source": "./modules/external-api"
+    },
+    "smoke": {
+      "environment": "${var.environment.name}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/threads",
+            "${module.core.execution_arn}/$default/GET/threads/*"
+          ]
+        },
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Deny",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/threads/*/*",
+            "${module.core.execution_arn}/$default/*%2F*",
+            "${module.core.execution_arn}/$default/*%2f*"
+          ]
+        },
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mailer.execution_arn}/$default/POST/letters"
+          ]
+        }
+      ],
+      "repository": "${var.deployment.repository}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"smoke\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/deploy-tests",
+      "values": {
+        "RDK_API_CORE_URL": "${module.core.url}",
+        "RDK_API_MAILER_URL": "${module.mailer.url}"
+      }
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  },
+  "output": {
+    "rdk_deploy_tests": {
+      "description": "For rdk's pipeline, which runs these tests after the deployment: for each definition, the role to use and the environment variables.",
+      "value": {
+        "smoke": "${module.smoke.tests}"
+      }
+    }
+  }
+}

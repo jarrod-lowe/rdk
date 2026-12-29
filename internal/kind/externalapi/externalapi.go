@@ -318,7 +318,8 @@ func (Kind) ExplainNote() string {
 func (Kind) Catalogue() (title, item, text string) {
 	return "APIs of other projects", "API", "Each deployment reads where the API is from the other project's environment with the same name, in SSM\n" +
 		"Parameter Store. If that is not there, the plan stops, with the names that it looked for. `rdk fetch`\n" +
-		"gets the API's OpenAPI document, and `rdk-fetched/` has the copy that this project was checked with."
+		"gets the API's OpenAPI document, and `rdk-fetched/` has the copy that this project was checked with.\n" +
+		"The pipeline's check of a pull request fails if a call that a connection here names has changed since."
 }
 
 // CatalogueItem is what the README says of one definition. Nothing in it is from the document,
