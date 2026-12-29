@@ -41,6 +41,15 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["api/openapi.yaml"] = strings.Replace(document, "\npaths:\n", "\npaths:\n"+paths, 1) + schemes
 			continue
 		}
+		// What a definition has as well, or in place of what it had.
+		if strings.HasPrefix(text, "test_logins:\n") {
+			files["rdk/people.yaml"] += text
+			continue
+		}
+		if smoke, _, found := strings.Cut(files["rdk/smoke.yaml"], "connections:\n"); found && strings.HasPrefix(text, "connections:\n") {
+			files["rdk/smoke.yaml"] = smoke + text
+			continue
+		}
 		if strings.HasPrefix(text, "openapi:") {
 			file = "api/openapi.yaml"
 		} else if m[2] == "yaml" {
@@ -65,8 +74,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 44 {
-		t.Fatalf("found %d files, want 44: the README's examples are not where this test looks", len(files))
+	if len(files) != 45 {
+		t.Fatalf("found %d files, want 45: the README's examples are not where this test looks", len(files))
 	}
 	work := t.TempDir()
 	writeFiles(t, work, files)
@@ -90,6 +99,9 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	mustGo(t, work, nil, get...)
 	if !strings.Contains(readTree(t, filepath.Join(work, apply.ManagedDir))["README.md"], "`NOTES_BUCKET_NAME`") {
 		t.Error("the function does not get the bucket's name in NOTES_BUCKET_NAME")
+	}
+	if test := readTree(t, filepath.Join(work, "deploy-tests"))["smoke/core_list_my_threads_call_test.go"]; !strings.Contains(test, "smoke.Core(t).LoggedInAs(smoke.PeopleTester(t)).ListMyThreads(") {
+		t.Errorf("the test of a call that needs a login does not log in as the README says:\n%s", test)
 	}
 	mustGo(t, work, nil, "mod", "tidy")
 	mustGo(t, work, nil, "vet", "./...")

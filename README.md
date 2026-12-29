@@ -1091,11 +1091,12 @@ The test that rdk writes for the call then logs in: `smoke.Core(t).LoggedInAs(sm
 refusal without a login.
 
 - **It logs in as an app, and not as a person.** The function gets it as any login. `Subject` is always the same, so its data can be told apart.
-- **There is none in production** in the default policy. Tests that log in are skipped there, and the others run. A policy can turn it on:
+- **There is none in production** in the default policy. Tests that log in are skipped there, and the others run. A policy can turn it on,
+  as in `rdk/test-logins.yaml`:
 
   ```yaml
   kind: policy/user-pool
-  name: logins
+  name: test-logins
   description: Tests log in everywhere
   defaults:
     allow_test_logins: { default: true }
