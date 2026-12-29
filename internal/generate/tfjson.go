@@ -30,6 +30,15 @@ const (
 // may not map a module input onto it (see newModuleCall).
 const sourceKey = "source"
 
+// providersKey is the same for the providers that a module gets.
+const providersKey = "providers"
+
+// untagged is the alias of the provider that puts no tags on what it creates. Only a
+// module that has to create something without tags gets it (kind.UntaggedCreator). It is
+// in every project, as Terraform needs the provider of a resource to remove it: without it
+// a project could not remove its last API.
+const untagged = "untagged"
+
 // tfRoot is the root Terraform document rdk emits (terraform/main.tf.json):
 // the stack-level provider pin plus one module block per resource definition,
 // keyed by definition name. Field names are fixed by Terraform's JSON syntax,
@@ -112,6 +121,8 @@ type providerRequirement struct {
 type moduleCall struct {
 	Source string
 	Inputs map[string]any
+	// Untagged gives the module the provider without tags, beside the usual one.
+	Untagged bool
 }
 
 // newModuleCall builds a module call, rejecting inputs that would collide with
@@ -119,8 +130,10 @@ type moduleCall struct {
 // source, so a kind mapping an input named "source" would otherwise silently
 // redirect the module call at another module.
 func newModuleCall(source string, inputs map[string]any) (moduleCall, error) {
-	if _, clash := inputs[sourceKey]; clash {
-		return moduleCall{}, fmt.Errorf("module input %q collides with Terraform's reserved module argument of the same name", sourceKey)
+	for _, key := range []string{sourceKey, providersKey} {
+		if _, clash := inputs[key]; clash {
+			return moduleCall{}, fmt.Errorf("module input %q collides with Terraform's reserved module argument of the same name", key)
+		}
 	}
 	return moduleCall{Source: source, Inputs: inputs}, nil
 }
@@ -131,8 +144,11 @@ func newModuleCall(source string, inputs map[string]any) (moduleCall, error) {
 // keeping output deterministic (DD-1). Callers build through newModuleCall, so
 // Inputs never carries a source key of its own.
 func (m moduleCall) MarshalJSON() ([]byte, error) {
-	obj := make(map[string]any, len(m.Inputs)+1)
+	obj := make(map[string]any, len(m.Inputs)+2)
 	obj[sourceKey] = m.Source
+	if m.Untagged {
+		obj[providersKey] = map[string]string{"aws": "aws", "aws." + untagged: "aws." + untagged}
+	}
 	for name, v := range m.Inputs {
 		obj[name] = v
 	}
@@ -212,10 +228,16 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if _, usesProject := r.(kind.ProjectUser); usesProject {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputProject: projectOf(defs)}); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		call, err := newModuleCall(moduleSource(d), inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
 		}
+		_, call.Untagged = r.(kind.UntaggedCreator)
 		modules[d.Name] = call
 	}
 	return tfRoot{
@@ -267,7 +289,13 @@ func withVariables(d parse.Definition, variables []settings.Variable) map[string
 	given := make([]settings.Setting, len(variables))
 	for i, v := range variables {
 		given[i] = v.Setting
-		delete(attrs, v.Path[0]) // so that withSettings makes a new map, and not in d's
+		// withSettings writes in the maps on the way to it, so they may not be d's.
+		in := attrs
+		for _, name := range v.Path[:len(v.Path)-1] {
+			inner, _ := in[name].(map[string]any)
+			inner = maps.Clone(inner)
+			in[name], in = inner, inner
+		}
 	}
 	return withSettings(d, attrs, given)
 }
@@ -413,17 +441,22 @@ func variablesDoc(given settings.Table) map[string]any {
 // default_tags puts the project's and the environment's tags on everything the
 // provider creates. The apply role may create only what carries them and change
 // only what already does (DD-21), so no module may set an rdk: tag of its own.
+//
+// The second has no tags, and is otherwise the same: see untagged.
 func providersDoc(project string) map[string]any {
-	return map[string]any{"provider": map[string]any{
-		"aws": map[string]any{
+	provider := func() map[string]any {
+		return map[string]any{
 			"region":              "${var.deployment.region}",
 			"allowed_account_ids": []string{"${var.deployment.account}"},
-			"default_tags": []map[string]any{{"tags": map[string]string{
-				bootstrap.TagProject:     project,
-				bootstrap.TagEnvironment: "${var.environment.name}",
-			}}},
-		},
-	}}
+		}
+	}
+	tagged, plain := provider(), provider()
+	tagged["default_tags"] = []map[string]any{{"tags": map[string]string{
+		bootstrap.TagProject:     project,
+		bootstrap.TagEnvironment: "${var.environment.name}",
+	}}}
+	plain["alias"] = untagged
+	return map[string]any{"provider": map[string]any{"aws": []any{tagged, plain}}}
 }
 
 // checkNames confirms that every Named resource has every name input it

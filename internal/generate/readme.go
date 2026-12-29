@@ -219,6 +219,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
+			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
 			b.WriteString("For another service, such as SQS or EventBridge, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
@@ -230,7 +231,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets and tables, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets and tables, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -316,7 +317,7 @@ func catalogueSections(defs []parse.Definition, graph connect.Graph) string {
 				b.WriteString("- " + f.Name + ": " + value + "\n")
 			}
 			if _, target := k.(kind.Target); !target {
-				continue
+				continue // nothing can connect to it
 			}
 			node, _ := graph.Node(d.Name)
 			var users []string
@@ -625,7 +626,7 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	b.WriteString("in a definition is the same everywhere.\n\n")
 	for _, d := range defs {
 		for _, v := range given.Variables(d.Name) {
-			if v.Same != nil {
+			if v.Same != nil || !v.OfFunction() { // a pool's addresses are with the pool
 				continue
 			}
 			var values []string
@@ -963,7 +964,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, HTTP APIs and roles, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

@@ -1,0 +1,8 @@
+kind: lambda
+name: nightly
+description: Labels the threads of the day
+input: { type: NightlyRequest }
+output: { type: NightlyResult }
+connections:
+  core:
+    - { calls: [getThread, modifyThreads] }

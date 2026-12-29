@@ -4,7 +4,10 @@
 // kind, or in generate, would be an import cycle.
 package emit
 
-import "github.com/jarrod-lowe/rdk/internal/offer"
+import (
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
 
 // Context is everything a generating kind needs besides its own definition.
 // A struct so that a later addition does not change every Generate signature.
@@ -14,11 +17,13 @@ type Context struct {
 	ModulePath string
 	// Limits is the definition's own limits, resolved.
 	Limits []offer.Limit
-	// AnyLimits says that some definition of the project has limits: the files that all
-	// definitions share have to be the same for each.
-	AnyLimits bool
-	// AnyRows says the same of limits with a value from the rows of a table.
-	AnyRows bool
+	// Caller says how another definition calls this one, a function. It is nil if none does.
+	Caller *schema.FunctionUse
+	// Limited has the names of the project's functions that have limits.
+	Limited map[string]bool
+	// GoRequires is what the generated code of the whole project needs, sorted by path. The
+	// files that all definitions share have to be the same for each.
+	GoRequires []GoRequire
 }
 
 // Emitter receives the files a definition generates. Every method refuses to

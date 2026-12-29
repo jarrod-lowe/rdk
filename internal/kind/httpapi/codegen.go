@@ -1,0 +1,95 @@
+package httpapi
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/openapi"
+	"github.com/jarrod-lowe/rdk/internal/openapi/apigen"
+	"github.com/jarrod-lowe/rdk/internal/ownmod"
+)
+
+// runtimeDir is where apigen's runtime goes, below rdk-managed/.
+const runtimeDir = "httpapi"
+
+// limitsFrom is where a function's limits can take a value from: each call has a role as its
+// caller, and there is no token whose claims have been checked.
+var limitsFrom = []string{"caller"}
+
+// packageOf is where the code for one function's calls goes, below rdk-managed/.
+func packageOf(function string) string { return path.Join(apigen.PackageName, function) }
+
+// checkTypes finds what stops apigen, for all the document's functions. Where the code goes
+// makes no difference to that.
+func checkTypes(doc *openapi.Document) (openapi.Problems, error) {
+	var all openapi.Problems
+	for _, function := range doc.Functions() {
+		_, err := apigen.Package(doc, function, apigen.Options{Runtime: "m/httpapi", API: "m/api", Handler: "handler"})
+		var problems openapi.Problems
+		if errors.As(err, &problems) {
+			all = append(all, problems...) // two functions can use one wrong schema
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return all.Sorted(), nil
+}
+
+// GoRequires lists the modules that the code needs, at the versions of rdk's own go.mod.
+func (Kind) GoRequires() []emit.GoRequire {
+	var out []emit.GoRequire
+	for _, p := range apigen.GoRequires {
+		out = append(out, emit.GoRequire{Path: p, Version: ownmod.Version(p)})
+	}
+	return out
+}
+
+// Generate makes the Go code for each function that the document names: its types, checks
+// and dispatcher, and once, a file for each call in the user's own package. The type Handler
+// and the function's main are the lambda kind's.
+func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return err
+	}
+	if ctx.ModulePath == "" {
+		return errors.New("http-api: no Go module path to generate imports from")
+	}
+	runtime, err := apigen.Runtime()
+	if err != nil {
+		return err
+	}
+	for _, f := range runtime {
+		if err := out.Shared(path.Join(runtimeDir, f.Name), f.Content); err != nil {
+			return err
+		}
+	}
+	managed := func(dir string) string { return path.Join(ctx.ModulePath, "rdk-managed", dir) }
+	for _, function := range doc.Functions() {
+		o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Handler: strings.ReplaceAll(function, "-", "")}
+		if ctx.Limited[function] {
+			o.Limits, o.LimitsRuntime = managed("lambda/"+function+"/limits"), managed("lambdalimits")
+		}
+		files, err := apigen.Package(doc, function, o)
+		if err != nil {
+			return fmt.Errorf("http-api: %w", err)
+		}
+		for _, f := range files {
+			if err := out.Managed(path.Join(packageOf(function), f.Name), f.Content); err != nil {
+				return err
+			}
+		}
+		if files, err = apigen.Seeds(doc, function, o); err != nil {
+			return fmt.Errorf("http-api: %w", err)
+		}
+		for _, f := range files {
+			if err := out.Seed(path.Join("handlers", function, f.Name), f.Content); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

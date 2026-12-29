@@ -256,6 +256,7 @@ try_rdk() {
     mkdir -p "$project"
     cp -R "$case/rdk" "$project/"
     if [ -d "$case/filled" ]; then cp -R "$case/filled/." "$project/"; fi
+    if [ -d "$case/api" ]; then cp -R "$case/api" "$project/"; fi
     if [ -f "$case/go.mod" ]; then cp "$case/go.mod" "$project/"; fi
     cd "$project"
     if "$tmp/old/rdk" apply >old.log 2>&1; then

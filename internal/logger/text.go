@@ -55,11 +55,13 @@ func (h *textHandler) WithGroup(string) slog.Handler {
 }
 
 func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
-	var file, hint, cause string
+	var file, line, hint, cause string
 	r.Attrs(func(a slog.Attr) bool {
 		switch a.Key {
 		case "file":
 			file = a.Value.Resolve().String()
+		case "line":
+			line = ":" + a.Value.Resolve().String()
 		case "hint":
 			hint = a.Value.Resolve().String()
 		case "cause":
@@ -70,7 +72,7 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 
 	parts := make([]string, 0, 3)
 	if file != "" {
-		parts = append(parts, file)
+		parts = append(parts, file+line)
 	}
 	if r.Message != "" {
 		parts = append(parts, r.Message)

@@ -374,3 +374,45 @@ deletion_protection       false        true         dev: a default in rdk/tables
 		t.Errorf("%v", err)
 	}
 }
+
+// It needs no OpenAPI document: that may be what somebody is still writing.
+func TestAnAPI(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod,
+		"core.yaml": "kind: http-api\nname: core\ndescription: d\nopenapi: api/openapi.yaml\nburst: 40\n",
+		"apis.yaml": "kind: policy/http-api\nname: apis\ndescription: d\ndefaults:\n  requests_per_second: { default: 10, prod: 80 }\n"}
+	got, _, err := resource(t, "core", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `                     dev      prod-eu
+requests_per_second  10       80       a default in rdk/apis.yaml
+burst                40       40       from rdk/core.yaml
+log_retention_days   30       30       rdk's own default`
+	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
+		t.Error(diff)
+	}
+}
+
+// A list of addresses has a space between them, as no address has one in it.
+func TestAUserPool(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod,
+		"people.yaml": "kind: user-pool\nname: people\ndescription: d\nscopes: { api: a }\nclients:\n  web:\n    description: w\n" +
+			"    return_to: { default: [\"https://a.example.com/\", \"http://localhost:1/\"], prod: [\"https://b.example.com/\"] }\n    log_out_to: [\"https://a.example.com/\"]\n",
+		"logins.yaml": "kind: policy/user-pool\nname: logins\ndescription: d\ndefaults:\n  login_days: { default: 7 }\n"}
+	got, _, err := resource(t, "people", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `                        dev                                         prod-eu
+login_days              7                                           7                                           a default in rdk/logins.yaml
+deletion_protection     true                                        true                                        rdk's own default
+clients.web.return_to   https://a.example.com/ http://localhost:1/  https://b.example.com/                      from rdk/people.yaml
+clients.web.log_out_to  https://a.example.com/                      https://a.example.com/                      from rdk/people.yaml`
+	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
+		t.Error(diff)
+	}
+	last := got.Records[len(got.Records)-3].Attrs
+	if !reflect.DeepEqual(last[4], diag.Str("value", "https://b.example.com/")) {
+		t.Errorf("%+v", last)
+	}
+}

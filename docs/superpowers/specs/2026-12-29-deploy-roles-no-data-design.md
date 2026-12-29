@@ -446,7 +446,7 @@ Measured in the code, with the longest names:
 | Plan role, inline | about 500 | 470, as its `guard-rdk` goes | 10,240 |
 | `roles.yaml` | 21.6 KB | 31.1 KB, and 37.0 KB in the golden project with the most `permissions` | 51,200 bytes, and a test stops at 45,000 |
 
-Since DD-41 the shared policy is 3,651 characters, and the apply role's own are 5,447, and the test stops at 5,500. Since DD-40 they are 3,781 and 5,679, and it stops at 5,700.
+Since DD-41 the shared policy is 3,651 characters, and the apply role's own are 5,447, and the test stops at 5,500. Since DD-40 they are 3,781 and 5,679, and it stops at 5,700. Since DD-42 they are 4,741 and 7,836, and it stops at 7,900.
 
 Written into each role instead, the reads and the denial would have taken the apply role to about 7,400. Custom Terraform adds to the shared policy, at the longest: 258
 characters for a queue, 687 for a queue, an API and a layer, and 775 for a path of parameters and a schedule. `rdk apply` refuses what does not

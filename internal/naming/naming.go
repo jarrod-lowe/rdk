@@ -13,6 +13,7 @@ package naming
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -135,6 +136,8 @@ type NameShape struct {
 	MinLength int
 	MaxLength int
 	Forbidden []Affix
+	// Words are texts that the name may not have anywhere, in a longer word either.
+	Words []string
 }
 
 // Valid reports the first way the shape cannot be satisfied by any name.
@@ -151,6 +154,9 @@ func (s NameShape) Valid() error {
 		if a.Text == "" {
 			return errors.New("forbidden affix has no text")
 		}
+	}
+	if slices.Contains(s.Words, "") {
+		return errors.New("forbidden word has no text")
 	}
 	return nil
 }

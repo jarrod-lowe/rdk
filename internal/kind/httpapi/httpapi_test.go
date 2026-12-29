@@ -1,0 +1,310 @@
+package httpapi
+
+import (
+	"fmt"
+	"io/fs"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/openapi"
+	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+)
+
+const file = "api/openapi.yaml"
+
+func read(t *testing.T, text string) map[string]any {
+	t.Helper()
+	attrs, ds := New().WithDocument(map[string]any{"name": "core", "description": "d", "openapi": file}, []byte(text))
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	return attrs
+}
+
+func TestWhereADocumentCanBe(t *testing.T) {
+	f, _ := New().Schema().Field(documentField)
+	pattern := regexp.MustCompile(f.Pattern)
+	for path, want := range map[string]bool{
+		"api/openapi.yaml": true, "openapi.yml": true, "a/b-c/d_e.f.json": true, ".github/x.yaml": true,
+		"": false, "/etc/x.yaml": false, "../x.yaml": false, "a/../../x.yaml": false, "a/./x.yaml": false, "a//x.yaml": false,
+		"rdk/core.yaml": false, "rdk-managed/x.json": false, ".rdk/x.yaml": false, ".git/x.yaml": false,
+		"api/openapi.txt": false, "api": false, "a b.yaml": false, "a\\b.yaml": false, "${x}.yaml": false, "https://x.example/a.yaml": false, "x.yaml\n": false,
+	} {
+		fe := validate(map[string]any{documentField: path})
+		if got := pattern.MatchString(path) && fe == nil; got != want {
+			t.Errorf("%q: %v, %+v", path, got, fe)
+		}
+		if fe != nil && (fe.Code != diag.CodeFieldBadFormat || fe.Hint == "") {
+			t.Errorf("%q: %+v", path, fe)
+		}
+	}
+}
+
+// Each group of rules has a code of its own, with the document's file and line.
+func TestAMistakeInTheDocument(t *testing.T) {
+	good := documentText("list GET /a", "one POST /b")
+	body := func(s string) string {
+		return "      requestBody: { content: { application/json: { schema: " + s + " } } }\n"
+	}
+	seen := map[string]bool{}
+	for name, tt := range map[string]struct {
+		text, code string
+		line       int
+	}{
+		"not YAML":        {"openapi: [", diag.CodeAPISyntax, 1},
+		"another version": {strings.Replace(good, "3.1.0", "3.2.0", 1), diag.CodeAPIStructure, 1},
+		"a reference":     {good + "      requestBody: { $ref: \"other.yaml#/x\" }\n", diag.CodeAPIReference, 15},
+		"an extension":    {good + "      x-rdk-oops: 1\n", diag.CodeAPIExtension, 15},
+		"no function":     {strings.Replace(good, "x-rdk-function: fn\n", "", 1), diag.CodeAPICallFunction, 7},
+		"open to all":     {good + "      security: []\n", diag.CodeAPICallOpen, 15},
+		"or nobody":       {strings.Replace(good, "security: [{ aws: [] }]", "security: [{ aws: [] }, {}]", 1), diag.CodeAPICallOpen, 4},
+		"no security":     {strings.Replace(good, "security: [{ aws: [] }]\n", "", 1), diag.CodeAPICallOpen, 7},
+		"an API key":      {strings.Replace(good, "type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam", "type: apiKey, in: header, name: x", 1), diag.CodeAPICallOpen, 5},
+		"a path":          {strings.Replace(good, "/b:", "/b/:", 1), diag.CodeAPIPath, 11},
+		"an operation":    {strings.Replace(good, "operationId: one", "operationId: list", 1), diag.CodeAPIOperation, 13},
+		"unsupported":     {good + body("{ not: { type: string } }"), diag.CodeAPIUnsupported, 15},
+		"a name":          {strings.Replace(good, "operationId: one", "operationId: List", 1), diag.CodeAPIName, 13},
+	} {
+		attrs, ds := New().WithDocument(map[string]any{documentField: file}, []byte(tt.text))
+		if attrs != nil || len(ds) == 0 {
+			t.Errorf("%s: %v", name, ds)
+			continue
+		}
+		i := slices.IndexFunc(ds, func(d diag.Diagnostic) bool { return d.Code == tt.code })
+		if i < 0 || ds[i].File != file || ds[i].At != tt.line || ds[i].Summary == "" || ds[i].Hint == "" {
+			t.Errorf("%s: %+v", name, ds)
+		}
+		seen[tt.code] = true
+	}
+	for rule, code := range codes {
+		if !seen[code] {
+			t.Errorf("no document here breaks a rule of %q, which is %s", rule, code)
+		}
+	}
+}
+
+// Whatever a document says, a call either has AWS's check or there is no API.
+func TestNoCallIsOpen(t *testing.T) {
+	base := documentText("list GET /a", "rest ANY /{path+}")
+	inCall := func(s string) string {
+		return strings.Replace(base, "      operationId: list\n", "      operationId: list\n      "+s+"\n", 1)
+	}
+	inTop := func(s string) string { return strings.Replace(base, "security: [{ aws: [] }]", s, 1) }
+	scheme := func(s string) string {
+		return strings.Replace(base, "{ type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }", s, 1)
+	}
+	for _, text := range []string{
+		base, inCall("security: []"), inCall("security: [{}]"), inCall("security: [{ aws: [] }, {}]"), inCall("security: null"), inCall("security: none"),
+		inCall("security: [{ aws: [] }]"), inCall("security: [{ other: [] }]"), inCall("x-amazon-apigateway-auth: { type: NONE }"), inCall("x-rdk-auth: none"),
+		inTop(""), inTop("security: []"), inTop("security: [{}]"), inTop("security: null"), inTop("x-security: [{ aws: [] }]"),
+		scheme("{ type: http, scheme: aws4-hmac-sha256 }"), scheme("{ type: http, scheme: aws4-hmac-sha256, x-rdk-auth: none }"),
+		scheme("{ type: http, scheme: aws4-hmac-sha256, x-rdk-auth: IAM }"), scheme("{ type: http, scheme: bearer, x-rdk-auth: iam }"), scheme("{ type: http, scheme: basic }"),
+	} {
+		attrs, ds := New().WithDocument(map[string]any{documentField: file}, []byte(text))
+		if len(ds) > 0 {
+			if attrs != nil {
+				t.Error("a document with a mistake was used")
+			}
+			continue
+		}
+		checkRoutes(t, attrs, 2)
+	}
+	for _, f := range New().Schema().Fields {
+		if regexp.MustCompile(`(?i)auth|secur|open$|public|cors|iam`).MatchString(f.Name) {
+			t.Errorf("a definition has %q: nothing in it may say who gets in", f.Name)
+		}
+	}
+}
+
+func checkRoutes(t *testing.T, attrs map[string]any, n int) {
+	t.Helper()
+	inputs, err := New().ModuleCall(attrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := inputs["routes"].(map[string]any)
+	if len(routes) != n {
+		t.Errorf("there are %d routes and not %d", len(routes), n)
+	}
+	for key, r := range routes {
+		if r.(map[string]any)["authorization"] != "AWS_IAM" {
+			t.Errorf("%s: %v", key, r)
+		}
+	}
+}
+
+func TestModuleCall(t *testing.T) {
+	attrs := read(t, strings.Replace(documentText("list GET /a", "one GET /a/{id}", "rest ANY /{path+}"), "      operationId: rest\n", "      operationId: rest\n      x-rdk-function: old\n", 1))
+	attrs["burst"], attrs["limits_policy"] = 7, "x"
+	got, err := New().ModuleCall(attrs)
+	route := func(f string) map[string]any { return map[string]any{"function": f, "authorization": "AWS_IAM"} }
+	want := map[string]any{"description": "d", "burst": 7,
+		"functions": map[string]any{"fn": "${module.fn.function_arn}", "old": "${module.old.function_arn}"},
+		"routes":    map[string]any{"GET /a": route("fn"), "GET /a/{id}": route("fn"), "ANY /{path+}": route("old")}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	// What did not come from a document that was read makes nothing.
+	doc := attrs[document].(*openapi.Document)
+	unknown := *doc
+	unknown.Calls = slices.Clone(doc.Calls)
+	unknown.Calls[1].Auth.Check = ""
+	twice := *doc
+	twice.Calls = append(slices.Clone(doc.Calls), doc.Calls[0])
+	for name, d := range map[string]any{"none": nil, "no calls": &openapi.Document{}, "no check": &unknown, "a call twice": &twice} {
+		if in, err := New().ModuleCall(map[string]any{document: d}); err == nil {
+			t.Errorf("%s: %v", name, in)
+		}
+	}
+}
+
+func TestTheFunctionsOfADocument(t *testing.T) {
+	uses := New().CallsFunctions(read(t, documentText("list GET /a", "one GET /b")))
+	if len(uses) != 1 || uses[0].Function != "fn" || uses[0].File != file || uses[0].Line != 8 || uses[0].MaxTimeoutSeconds != 30 {
+		t.Errorf("%+v", uses)
+	}
+	if got := New().CallsFunctions(map[string]any{}); got != nil {
+		t.Error(got)
+	}
+}
+
+// rdk's own values are in the module and in the schema, and must be the same.
+func TestTheModuleHasRdksOwnValues(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"requests_per_second", "burst", "log_retention_days"} {
+		f, _ := New().Schema().Field(name)
+		_, block, _ := strings.Cut(string(b), `variable "`+name+`" {`)
+		block, _, _ = strings.Cut(block, "\n}")
+		if !regexp.MustCompile(`default +=\s`+fmt.Sprint(f.RdkDefault)+`\n`).MatchString(block) || !regexp.MustCompile(`nullable +=\sfalse`).MatchString(block) {
+			t.Errorf("%s is not %v in the module, or can be null", name, f.RdkDefault)
+		}
+		if f.Min != nil && *f.Min < 1 {
+			t.Errorf("%s can be %d", name, *f.Min)
+		}
+	}
+}
+
+func TestNameNeeds(t *testing.T) {
+	needs, err := New().NameNeeds(nil, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
+	if err != nil || len(needs) != 2 || needs[0].Input != "name" || needs[1].Input != "log_group_name" {
+		t.Errorf("%+v, %v", needs, err)
+	}
+}
+
+func TestAConnection(t *testing.T) {
+	attrs := read(t, documentText(mail...))
+	set := func(calls ...string) map[string]any { return map[string]any{callsSetting: calls} }
+	for name, tt := range map[string]struct {
+		calls                []string
+		code, field, summary string
+	}{
+		"good":               {[]string{"getThread"}, "", "", ""},
+		"unknown":            {[]string{"listThreads", "getThreads"}, diag.CodeConnectionCallUnknown, "calls[1]", "getThreads"},
+		"cannot be told off": {[]string{"getThread", "messages"}, diag.CodeConnectionCallsOverlap, "calls", `"other" of "core"`},
+	} {
+		fe := New().CheckConnection("core", attrs, set(tt.calls...))
+		if tt.code == "" {
+			if fe != nil {
+				t.Errorf("%s: %+v", name, fe)
+			}
+			continue
+		}
+		if fe == nil || fe.Code != tt.code || fe.Field != tt.field || !strings.Contains(fe.Summary, tt.summary) || fe.Hint == "" {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+	if fe := New().CheckConnection("core", map[string]any{}, set("a")); fe == nil || fe.Code != diag.CodeInternal {
+		t.Errorf("%+v", fe)
+	}
+	if _, err := New().Effects("core", attrs, set("nothing"), nil, nil); err == nil {
+		t.Error("a connection to no call has effects")
+	}
+
+	var many, ids []string
+	for i := range 120 {
+		many, ids = append(many, fmt.Sprintf("call%d GET /a-rather-long-name-for-a-part-of-a-path/%d", i, i)), append(ids, fmt.Sprintf("call%d", i))
+	}
+	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...)); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
+		t.Errorf("%+v", fe)
+	}
+}
+
+// What a function is given, as IAM reads it: the calls it names and no others, of this API
+// and no other, by no other action.
+func TestThePolicyOfAConnection(t *testing.T) {
+	attrs := read(t, documentText(mail...))
+	effects, err := New().Effects("core", attrs, map[string]any{callsSetting: []string{"getThread", "modify"}}, nil, []offer.Capability{offer.Principal, offer.KeyValue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statements []perm.Out
+	address := ""
+	for _, e := range effects {
+		r, err := e.Render(func(ref, suffix string) string {
+			if ref == outputARN {
+				return "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij" + suffix
+			}
+			return "https://abcdefghij.example"
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, ok := r.Policy(); ok {
+			statements = append(statements, perm.Out{Deny: p.Effect == "Deny", Actions: p.Actions, Resources: p.Resources})
+			if !slices.Equal(p.Actions, []string{"execute-api:Invoke"}) || len(p.Condition) > 0 {
+				t.Errorf("%+v", p)
+			}
+		}
+		if kv, ok := r.Pair(); ok {
+			address = kv.Key + "=" + kv.Value
+		}
+	}
+	if address != "url=https://abcdefghij.example" {
+		t.Error(address)
+	}
+	allows := func(resource string) bool {
+		yes := false
+		for _, s := range statements {
+			if slices.ContainsFunc(s.Resources, func(p string) bool { return like(p, resource) }) {
+				if s.Deny {
+					return false
+				}
+				yes = true
+			}
+		}
+		return yes
+	}
+	api := "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
+	for resource, want := range map[string]bool{
+		api + "/$default/GET/threads/a":                                                 true,
+		api + "/$default/POST/threads:modify":                                           true,
+		api + "/$default/GET/threads":                                                   false,
+		api + "/$default/GET/threads/count":                                             false,
+		api + "/$default/GET/threads/a/messages":                                        false,
+		api + "/$default/DELETE/threads/a":                                              false,
+		api + "/$default/PUT/hooks/a":                                                   false,
+		api + "/other/GET/threads/a":                                                    false,
+		strings.Replace(api, "abcdefghij", "klmnopqrst", 1) + "/$default/GET/threads/a": false,
+	} {
+		if allows(resource) != want {
+			t.Errorf("%s: %v", resource, !want)
+		}
+	}
+}
+
+func TestTheReadmesPart(t *testing.T) {
+	facts := New().CatalogueItem(read(t, documentText("list GET /a")))
+	if want := []schema.Fact{{Name: "OpenAPI document", Value: file, Code: true}, {Name: "Call", Value: "list, GET /a, to fn", Code: true}}; !reflect.DeepEqual(facts, want) {
+		t.Errorf("%+v", facts)
+	}
+}

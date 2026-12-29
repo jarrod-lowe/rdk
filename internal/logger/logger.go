@@ -202,12 +202,15 @@ func emit(l *slog.Logger, level slog.Level, d diag.Diagnostic, cause error) {
 	if !l.Enabled(ctx, level) {
 		return
 	}
-	attrs := make([]slog.Attr, 0, 5+len(d.Attrs))
+	attrs := make([]slog.Attr, 0, 6+len(d.Attrs))
 	if d.Code != "" {
 		attrs = append(attrs, slog.String("code", d.Code))
 	}
 	if d.File != "" {
 		attrs = append(attrs, slog.String("file", d.File))
+		if d.At > 0 {
+			attrs = append(attrs, slog.Int("line", d.At))
+		}
 	}
 	if d.Field != "" {
 		attrs = append(attrs, slog.String("field", d.Field))
@@ -231,4 +234,4 @@ func emit(l *slog.Logger, level slog.Level, d diag.Diagnostic, cause error) {
 	l.LogAttrs(ctx, level, d.Summary, attrs...)
 }
 
-var reserved = map[string]bool{"code": true, "file": true, "field": true, "hint": true, "cause": true}
+var reserved = map[string]bool{"code": true, "file": true, "line": true, "field": true, "hint": true, "cause": true}

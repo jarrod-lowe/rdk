@@ -1,0 +1,49 @@
+package {{.Package}}
+
+import (
+	"context"
+
+{{- if .CatchAll}}
+
+	"github.com/aws/aws-lambda-go/events"
+	"{{.Runtime}}"
+{{- else}}
+
+	"{{.Runtime}}"
+	api "{{.API}}"
+{{- end}}
+{{- if .Limits}}
+	"{{.Limits}}"
+{{- end}}
+)
+
+// {{.GoName}} answers {{.RouteKey}}. rdk created this file once; from now on it is yours,
+// and rdk will not touch it again.
+//
+{{- if .CatchAll}}
+// It takes every path from there on, so rdk checks only that the caller is a role of this
+// account, which httpapi.CallerOf names. Check the rest of the request here.
+{{- if .Limits}}
+//
+// caller has a method for each limit in the definition, which gives credentials that can do
+// only what this caller may do. The function has no others.
+{{- end}}
+func (h *Handler) {{.GoName}}(
+	ctx context.Context, request events.APIGatewayV2HTTPRequest,{{if .Limits}} caller limits.Limits,{{end}}
+) (events.APIGatewayV2HTTPResponse, error) {
+	return events.APIGatewayV2HTTPResponse{}, httpapi.ErrNotImplemented // the caller gets a 501
+}
+{{- else}}
+// The request has been checked against the API's document. Answer with {{.Answers}}.
+// An error is logged, and the caller gets a 500 that does not show it.
+{{- if .Limits}}
+//
+// caller has a method for each limit in the definition, which gives credentials that can do
+// only what this caller may do. The function has no others.
+{{- end}}
+func (h *Handler) {{.GoName}}(
+	ctx context.Context, request api.{{.GoName}}Request,{{if .Limits}} caller limits.Limits,{{end}}
+) (api.{{.GoName}}Reply, error) {
+	return nil, httpapi.ErrNotImplemented // the caller gets a 501
+}
+{{- end}}

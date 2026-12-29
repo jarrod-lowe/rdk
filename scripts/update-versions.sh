@@ -99,6 +99,7 @@ repository() { # <name>
     tflint) echo terraform-linters/tflint ;;
     tflint-ruleset-aws) echo terraform-linters/tflint-ruleset-aws ;;
     trivy) echo aquasecurity/trivy ;;
+    vacuum) echo daveshanley/vacuum ;;
     zizmor) echo zizmorcore/zizmor ;;
     *) die "nothing here says where the versions of $1 are: add it to scripts/update-versions.sh" ;;
   esac
@@ -110,7 +111,7 @@ checksums() { # <name> <version> <URL of the download>
   case $1 in
     actionlint | trivy) echo "${3%/*}/$1_$2_checksums.txt" ;;
     aws-provider) echo "${3%/*}/terraform-provider-aws_$2_SHA256SUMS" ;;
-    betterleaks | tflint | tflint-ruleset-aws) echo "${3%/*}/checksums.txt" ;;
+    betterleaks | tflint | tflint-ruleset-aws | vacuum) echo "${3%/*}/checksums.txt" ;;
     golangci-lint) echo "${3%/*}/golangci-lint-$2-checksums.txt" ;;
     rumdl) echo "$3.sha256" ;;
     shellcheck | shfmt | zizmor) ;;

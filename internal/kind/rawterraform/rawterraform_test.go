@@ -175,6 +175,19 @@ func TestAConditionMakesOneFinishedPolicy(t *testing.T) {
 	}
 }
 
+// The same goes for a denial, which a module's author could leave out.
+func TestADenialMakesOneFinishedPolicy(t *testing.T) {
+	got, err := New().ConnectionInputs(received(t, "core",
+		offer.Policy("Allow", []string{"execute-api:Invoke"}, []offer.Value{offer.RefTo("execution_arn", "/$default/GET/a/*")}),
+		offer.Policy("Deny", []string{"execute-api:Invoke"}, []offer.Value{offer.RefTo("execution_arn", "/$default/GET/a/b")})))
+	want := map[string]any{"policy_json": `${jsonencode({"Version":"2012-10-17","Statement":[` +
+		`{"Effect":"Allow","Action":"execute-api:Invoke","Resource":"${module.core.execution_arn}/$default/GET/a/*"},` +
+		`{"Effect":"Deny","Action":"execute-api:Invoke","Resource":"${module.core.execution_arn}/$default/GET/a/b"}]})}`}
+	if err != nil || !reflect.DeepEqual(got["core"], want) {
+		t.Errorf("%v, %v", got["core"], err)
+	}
+}
+
 func TestCheckReceived(t *testing.T) {
 	for name, tc := range map[string]struct {
 		inputs map[string]any

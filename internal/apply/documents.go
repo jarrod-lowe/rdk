@@ -1,0 +1,194 @@
+package apply
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/generate"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/settings"
+)
+
+// readDocuments reads the files that definitions name, such as an API's OpenAPI document,
+// and puts what is in each with its definition. Everything after it depends on that, so as
+// with a definition that does not parse, any problem is reported at once and alone. defs is
+// not modified.
+func readDocuments(store repofs.Store, defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) {
+	out := slices.Clone(defs)
+	var ds []diag.Diagnostic
+	for i, d := range out {
+		k, _ := kind.Lookup(d.Kind)
+		r, ok := k.(kind.DocumentReader)
+		if !ok {
+			continue
+		}
+		file, field := r.DocumentPath(d.Attrs)
+		raw, err := store.ReadFile(file)
+		if err != nil {
+			summary, hint := fmt.Sprintf("%q is %q, and there is no such file", field, file), "write the path from the root of the repository, or create the file"
+			if !errors.Is(err, fs.ErrNotExist) {
+				summary, hint = fmt.Sprintf("%q is %q, which cannot be read: %v", field, file, err), "it has to be an ordinary file in this repository"
+			}
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeAPIDocumentUnreadable, File: d.File, Field: field, Summary: summary, Hint: hint})
+			continue
+		}
+		attrs, wrong := r.WithDocument(d.Attrs, raw)
+		ds = append(ds, wrong...)
+		out[i].Attrs = attrs
+	}
+	return out, ds
+}
+
+// giveTypes puts the input and output of each function that a definition calls with the
+// function, as if its own definition had them, and reports those that say it themselves. A
+// function that nothing in the definitions calls has to. defs is not modified.
+func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) {
+	out := slices.Clone(defs)
+	callers := generate.Callers(defs)
+	var ds []diag.Diagnostic
+	for i, d := range out {
+		if d.Kind != "lambda" {
+			continue
+		}
+		given := map[string]string{}
+		if c := callers[d.Name]; len(c) > 0 {
+			given = map[string]string{"input": c[0].Input, "output": c[0].Output}
+		}
+		attrs := maps.Clone(d.Attrs)
+		for _, field := range []string{"input", "output"} {
+			_, stated := attrs[field]
+			switch typ := given[field]; {
+			case typ != "" && stated:
+				c := callers[d.Name][0]
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeAPIFunctionTypes, File: d.File, Field: field,
+					Summary: fmt.Sprintf("%q is called by the %s %q, which gives it its types, so it cannot have an %s of its own", d.Name, c.Kind, c.Name, field),
+					Hint:    "remove " + field + "; each call has a method with types of its own, in handlers/" + d.Name + "/"})
+				fallthrough
+			case typ != "":
+				attrs[field] = schema.TypeRef{AWS: typ}
+			case !stated:
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeMissingField, File: d.File, Field: field,
+					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api names the function %q", field, d.Name),
+					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here", field, d.Name)})
+			}
+		}
+		out[i].Attrs = attrs
+	}
+	return out, ds
+}
+
+// checkCalledFunctions checks each function that a document names: that it is one, that it
+// answers in time in every environment, and that its limits can be used.
+func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
+	byName := map[string]parse.Definition{}
+	var functions []string
+	for _, d := range defs {
+		if d.Kind == "config" {
+			continue // its name is the project's, and not a resource's
+		}
+		byName[d.Name] = d
+		if d.Kind == "lambda" {
+			functions = append(functions, d.Name)
+		}
+	}
+	slices.Sort(functions)
+	callers := generate.Callers(defs)
+	var ds []diag.Diagnostic
+	for _, name := range slices.Sorted(maps.Keys(callers)) {
+		f, ok := byName[name]
+		for i, c := range callers[name] {
+			at := func(code, summary, hint string) {
+				ds = append(ds, diag.Diagnostic{Code: code, File: c.File, At: c.Line, Field: c.Field, Summary: summary, Hint: hint})
+			}
+			if !ok || f.Kind != "lambda" {
+				summary := fmt.Sprintf("there is no function called %q", name)
+				if ok {
+					summary = fmt.Sprintf("%q is not a function: its kind is %s", name, f.Kind)
+				}
+				hint := "add rdk/" + name + ".yaml, with kind: lambda"
+				if near, ok := parse.Nearest(name, functions); ok {
+					hint = fmt.Sprintf("did you mean %q?", near)
+				} else if len(functions) > 0 {
+					hint += ", or name one of the functions there are: " + strings.Join(functions, ", ")
+				}
+				at(diag.CodeAPIFunctionUnknown, summary, hint)
+				continue
+			}
+			if i > 0 {
+				at(diag.CodeAPIFunctionShared, fmt.Sprintf("the function %q answers calls of %q already, and a function belongs to one API", name, callers[name][0].Name),
+					"give the two APIs a function each; they can share Go packages")
+				continue
+			}
+			ds = append(ds, checkLimitsFrom(f, c)...)
+			ds = append(ds, tooSlow(f, c.Name, c.MaxTimeoutSeconds, given, envs)...)
+		}
+	}
+	return ds
+}
+
+// checkLimitsFrom reports a limit whose value the function's caller never has: it would
+// refuse everyone. The lambda kind reports one from the input.
+func checkLimitsFrom(f parse.Definition, c generate.Caller) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	check := func(field string, v offer.LimitValue) {
+		if v.Source == offer.FromInput || slices.Contains(c.LimitsFrom, string(v.Source)) {
+			return
+		}
+		ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitInputMismatch, File: f.File, Field: field,
+			Summary: fmt.Sprintf("%q has %q, and a caller of the %s %q never has that", field, v.From(), c.Kind, c.Name),
+			Hint:    "take the value from " + strings.Join(c.LimitsFrom, " or ") + ", as in caller.role"})
+	}
+	for _, l := range f.Limits {
+		for _, v := range l.Values {
+			field := "limits." + l.Name + ".values." + v.Name
+			if v.Source != offer.FromRows {
+				check(field+".from", v)
+				continue
+			}
+			for _, of := range v.Rows.Values { // whose rows they are
+				check(field+".partition", of)
+			}
+		}
+	}
+	return ds
+}
+
+// tooSlow reports a function that may run for longer than the API that calls it waits.
+func tooSlow(f parse.Definition, api string, most int, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
+	types := settings.Types
+	if len(envs) > 0 {
+		types = nil
+		for _, e := range envs {
+			types = append(types, e.Type)
+		}
+	}
+	for _, s := range given.All(f.Name) {
+		if s.Name != "timeout_seconds" {
+			continue
+		}
+		var over []string
+		longest := 0
+		for _, typ := range types {
+			if n, _ := given.Why(f, s, typ)[0].Value.(int); n > most {
+				over, longest = append(over, typ), max(longest, n)
+			}
+		}
+		slices.Sort(over)
+		if over = slices.Compact(over); len(over) > 0 {
+			return []diag.Diagnostic{{Code: diag.CodeAPIFunctionTimeout, File: f.File, Field: s.Name,
+				Summary: fmt.Sprintf("%q answers calls of the API %q, which waits %d seconds for an answer, and it may run for %d in an environment of the type %s", f.Name, api, most, longest, strings.Join(over, ", ")),
+				Hint:    fmt.Sprintf("set timeout_seconds to %d or less, here or in the policy that gives it; give work that takes longer to another function", most)}}
+		}
+	}
+	return nil
+}

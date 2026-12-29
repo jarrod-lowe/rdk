@@ -230,6 +230,14 @@ func (t table) text() string {
 	return strings.Join(lines, "\n")
 }
 
+// plain is a value as text. A list has only addresses, which have no spaces in them.
+func plain(v any) string {
+	if list, ok := v.([]string); ok {
+		return strings.Join(list, " ")
+	}
+	return fmt.Sprint(v)
+}
+
 // cell is a value in the table. Without one, rdk apply refuses the environment. A text
 // that the table would hide, break or confuse with that is in quotes.
 func cell(v settings.Value) string {
@@ -239,7 +247,7 @@ func cell(v settings.Value) string {
 	if v.Value == nil {
 		return none
 	}
-	text := fmt.Sprint(v.Value)
+	text := plain(v.Value)
 	quoted := strconv.Quote(text)
 	if text == "" || text == none || strings.TrimSpace(text) != text || len(quoted) != len(text)+len(`""`) {
 		return quoted
@@ -322,7 +330,7 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 	case bool:
 		out = append(out, diag.Bool("value", value))
 	default:
-		out = append(out, diag.Str("value", fmt.Sprint(value)))
+		out = append(out, diag.Str("value", plain(value)))
 	}
 	if v.Source.File != "" {
 		out = append(out, diag.Str("source", t.dir+"/"+v.Source.File))

@@ -840,3 +840,44 @@ func TestANameThePermissionsDoNotCoverIsRefused(t *testing.T) {
 		t.Errorf("%d diagnostics, want 5: %+v", len(ds), ds)
 	}
 }
+
+// A login address is a pool's whole name, and Cognito refuses three words in it. The message
+// says which of the names to change.
+func TestThePoolsLoginAddress(t *testing.T) {
+	const address = "https://app.example.com/"
+	pool := func(name string) string {
+		return "kind: user-pool\nname: " + name + "\ndescription: p\nscopes: { api: a }\nclients: { web: { description: w, return_to: [\"" + address + "\"], log_out_to: [\"" + address + "\"] } }\n"
+	}
+	for name, tt := range map[string]struct {
+		project, env, pool string
+		hint               []string // nothing if the name is fine
+	}{
+		"fine":                    {"demo", "dev", "people", nil},
+		"63 characters":           {"demo", "dev", strings.Repeat("p", 54), nil},
+		"64 characters":           {"demo", "dev", strings.Repeat("p", 55), []string{`shorten the resource name`, "at most 54 characters"}},
+		"in the pool's name":      {"demo", "dev", "aws-people", []string{`change the resource's name, "aws-people": it may not have "aws" in it`}},
+		"in a longer word":        {"demo", "dev", "outlaws", []string{`the resource's name, "outlaws"`, "in a longer word either"}},
+		"in the project's name":   {"my-amazon", "dev", "people", []string{`change the project's name, "my-amazon": it may not have "amazon"`}},
+		"in the environment's":    {"demo", "cognito", "people", []string{`change the environment's name, "cognito"`}},
+		"in two names":            {"my-aws", "dev", "aws", []string{`the project's name, "my-aws", and the resource's name, "aws"`}},
+		"split between two names": {"demo", "a", "ws", nil},
+	} {
+		defs := defsOf(t, map[string]string{"rdk/config.yaml": "kind: config\nname: " + tt.project + "\n", "rdk/pool.yaml": pool(tt.pool), "rdk/env.yaml": envYAML(tt.env, "dev", "workloads-dev")})
+		_, ds := NameTable(defs, naming.Default{})
+		if tt.hint == nil {
+			if len(ds) != 0 {
+				t.Errorf("%s: %+v", name, ds)
+			}
+			continue
+		}
+		if len(ds) != 1 || ds[0].Code != diag.CodeNameNotPossible || ds[0].File != "pool.yaml" {
+			t.Errorf("%s: %+v", name, ds)
+			continue
+		}
+		for _, h := range tt.hint {
+			if !strings.Contains(ds[0].Hint, h) {
+				t.Errorf("%s: %q lacks %q", name, ds[0].Hint, h)
+			}
+		}
+	}
+}

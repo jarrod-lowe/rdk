@@ -390,8 +390,8 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		} else if f.PatternHint != "" {
 			bad("has a PatternHint but no Pattern")
 		}
-		if f.ByType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
-			bad("ByType applies only to a map of scalars, not %q", f.Type)
+		if f.ByType && f.Type != schema.ListType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
+			bad("ByType applies only to a list, or a map of scalars, not %q", f.Type)
 		}
 		if f.RejectNumber && f.Type != schema.StringType {
 			bad("RejectNumber applies only to StringType, not %q", f.Type)

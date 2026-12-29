@@ -91,6 +91,9 @@ notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
 # with an empty line just before such a line still gets through.
 # tee ignores an interrupt, so that a cancelled job's terraform, which
 # is then releasing its lock, does not lose its output pipe.
+#
+# terraform_command is what the advice about a refusal goes by. A caller whose plan is part
+# of an apply sets terraform_advice to say so.
 terraform_command=
 run_terraform() {
   local errors output status=0 argument
@@ -99,7 +102,7 @@ run_terraform() {
     case $argument in
       -*) ;;
       *)
-        terraform_command=$argument
+        terraform_command=${terraform_advice:-$argument}
         break
         ;;
     esac

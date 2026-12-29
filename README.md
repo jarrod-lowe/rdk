@@ -633,6 +633,211 @@ rdk's roles go by a table's tags, and DynamoDB counts those only where access co
 accounts. Where it is not, the deployment gets `AccessDenied` for `dynamodb:CreateTable`. An administrator turns it on
 in the DynamoDB console, for each region: **Settings**, then **Attribute-based access control**, then **Enable**.
 
+## Give functions an API
+
+An HTTP API of API Gateway's comes from an OpenAPI document, 3.0 or 3.1, in your repository. `rdk/core.yaml` points to it:
+
+```yaml
+kind: http-api
+name: core
+description: Everything that the app asks for
+openapi: api/openapi.yaml
+```
+
+This is `api/openapi.yaml`:
+
+```yaml
+openapi: 3.1.0
+info: { title: Mail, version: "1" }
+x-rdk-function: mail            # answers every call that names no other
+security: [{ aws: [] }]         # for every call that has none of its own
+paths:
+  /v1/threads/{id}:
+    get:
+      operationId: getThread
+      summary: One thread
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "404": { description: There is no such thread }
+  /v1/{path+}:
+    x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: old }
+components:
+  schemas:
+    Thread: { type: object, required: [subject], properties: { subject: { type: string }, unread: { type: boolean } } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+```
+
+- **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
+  A more exact call wins. AWS answers 404 to what is in no call.
+- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call.
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
+- **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
+  document has them.
+- **Mistakes in the document stop `rdk apply`,** with the file and the line. The pipeline also looks for poor style, with
+  [vacuum](https://github.com/daveshanley/vacuum).
+
+### Write the calls
+
+Every call has a method, in a file of its own in `handlers/<function>/`. rdk makes that file once, and until you write the method the
+caller gets a 501. This is `get_thread_call.go` in `handlers/mail/`:
+
+```go
+package mail
+
+import (
+	"context"
+
+	api "github.com/acme/notes/rdk-managed/api/mail"
+)
+
+func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (api.GetThreadReply, error) {
+	if request.Id != "a1" {
+		return api.GetThread404{}, nil
+	}
+	return api.GetThread200{Body: api.Thread{Subject: "Hello"}}, nil
+}
+```
+
+- **The request has been checked** against the document before the method gets it. One that does not fit gets a 400 that names each wrong
+  field, and never shows its value. `request.Caller.Role` is the role that signed it.
+- **Each answer in the document has a type.** One that does not fit its schema is logged, and still sent.
+- **An error that you return is logged,** and the caller gets a 500 that says nothing about it. So does a panic.
+- **`problem.go` has the format of those answers,** which is yours to change. `handler.go` has `New`, for what all calls share.
+- **A call that takes any path,** such as `/v1/{path+}`, gets AWS's request as it came. rdk checks only the caller.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** each method has one more argument, as `Handle` does there. The values
+  can only come from `caller.role`.
+
+`rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
+says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
+
+### Who may make which calls
+
+A function names the calls that it makes, by their `operationId`, as in `rdk/nightly.yaml`:
+
+```yaml
+kind: lambda
+name: nightly
+description: Labels the threads of the day
+input: { type: NightlyRequest }
+output: { type: NightlyResult }
+connections:
+  core: [{ calls: [getThread] }]
+```
+
+It gets the API's address in `CORE_URL`, and leave to make those calls and no other. It signs its requests with its own role,
+[as for any AWS service](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html), for the service `execute-api`.
+
+- **In a policy of AWS's, a variable also matches a `/`.** So leave for `GET /threads/{id}` would reach
+  `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
+  `rdk apply` stops and says which two are too alike.
+- **A `/` inside a variable's value does not work here,** nor `%2F`.
+- Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
+
+### Floods, and the log
+
+An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
+somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
+writes it, the status, how long it took, the role and its session, and the address it came from. It never has the path or the query as
+sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
+
+```yaml
+kind: policy/http-api
+name: apis
+description: How much an API takes, and how long its log is kept
+defaults:
+  requests_per_second: { default: 10, prod: 50 }
+  burst: { default: 20, prod: 100 }
+  log_retention_days: { default: 7, prod: 30 }
+```
+
+A definition can also set its own number, as `burst: 40`. No value means "no limit".
+
+## Let people log in
+
+`rdk/people.yaml` makes a user pool of Amazon Cognito's, with the apps that people log in to:
+
+```yaml
+kind: user-pool
+name: people
+description: Everyone who can use the notes
+scopes:
+  api: Read and change your own notes
+clients:
+  cli:
+    description: The command
+    return_to: [http://localhost:8765/callback]
+    log_out_to: [http://localhost:8765/done]
+  web:
+    description: The web app
+    return_to:
+      default: [https://test.example.com/callback]
+      prod: [https://notes.example.com/callback]
+    log_out_to:
+      default: [https://test.example.com/]
+      prod: [https://notes.example.com/]
+```
+
+- **People log in on Cognito's own pages**, with their email address and a passkey, or a password and a code from an
+  authenticator app. Only an administrator can add someone. No definition can change this.
+- **`scopes` says what a token can be for.** In a token the name has the project's in front, such as `notes/api`. An app
+  can ask for all of them, or only for those in its own `scopes`.
+- **`return_to` and `log_out_to` are where the pages may send people.** Each is one list, or a list for each type of
+  environment. An address starts with `https://`, or is on the person's own computer, such as `http://localhost:8765/callback`.
+- **No app has a secret.** The app logs in with a code and PKCE.
+- **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
+- **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
+  project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
+  every passkey is useless. So the pipeline stops a new name while the pool has deletion protection.
+
+Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
+All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
+
+### What each app has to do
+
+**Log out of Cognito's page as soon as the app has its tokens.** The app opens the pool's logout address in the same
+browser. The page for adding a passkey reuses a login in the browser. Whoever uses that browser next could add a passkey
+of their own, and get in later from anywhere. rdk cannot do this for the app.
+
+To add a passkey, a person logs in, opens the pool's page for it, and is then logged out of the page. The first login
+is always with the password that the administrator gave them, and they set up an authenticator app then.
+
+A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
+`passkey_addresses`, as it has the outputs of anything else. None of them is secret.
+
+### How long a login lasts
+
+Someone stays logged in for 30 days. That counts from the login, and using the app does not extend it. A policy can give another number by
+type of environment, as in `rdk/logins.yaml`:
+
+```yaml
+kind: policy/user-pool
+name: logins
+description: How long a login lasts
+defaults:
+  login_days: { default: 7, prod: 30 }
+```
+
+A pool can also say `login_days` itself.
+
+### Delete a user pool
+
+Every pool has deletion protection. To delete one with all its users:
+
+1. Set `deletion_protection: false` in its definition, and deploy.
+2. Remove the definition, and deploy again.
+
+The plan in the pull request warns of both. If you start with the second step, the pipeline stops before it changes
+anything. AWS protects only the pool itself, so without that check the apps and the login address would be gone first, and
+nobody could log in. A new name for a pool takes the same two steps. The check also covers an `aws_cognito_user_pool`, and
+its login address, in Terraform of your own.
+
+### If there is a second pool
+
+A deployment that fails while it makes a pool can leave one behind that rdk does not know of. The next deployment then
+stops, and gives the ID of the other pool. Check in the Cognito console that it has no users, delete it, and deploy again.
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
@@ -697,19 +902,20 @@ addresses:
       arn: function_arn
 ```
 
-In a project that wants them, `rdk/core.yaml` says what to read. The project can be in another repository:
+In a project that wants them, `rdk/mail-service.yaml` says what to read. The project can be in another repository:
 
 ```yaml
 kind: external-addresses
-name: core
-description: The mail service
+name: mail-service
+description: Where the emails are
 project: mail-core
 addresses:
   raw-email: [url, arn]
 ```
 
-A function that has `core: [{}]` under `connections` gets `CORE_RAW_EMAIL_URL` and `CORE_RAW_EMAIL_ARN`. A module of your
-own gets `var.core.raw_email_url` and `var.core.raw_email_arn`.
+A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_RAW_EMAIL_URL` and
+`MAIL_SERVICE_RAW_EMAIL_ARN`. A module of your own gets `var.mail_service.raw_email_url` and
+`var.mail_service.raw_email_arn`.
 
 - **`dev` reads what `dev` published**, and `prod` what `prod` did. A definition cannot choose another environment.
 - **An address is empty until the other project has published it.** The plan and the deployment warn, with the

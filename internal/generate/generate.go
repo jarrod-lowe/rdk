@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -160,7 +161,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	pipe.Checks = codeChecks(defs)
+	pipe.Checks, pipe.OpenAPI = codeChecks(defs), openAPIDocuments(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}
@@ -208,8 +209,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, err
 		}
 	}
-	ctx.AnyLimits = slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(d.Limits) > 0 })
-	ctx.AnyRows = slices.ContainsFunc(defs, parse.Definition.HasRowLimits)
+	ctx.GoRequires, ctx.Limited = GoRequires(defs), map[string]bool{}
+	for _, d := range defs {
+		ctx.Limited[d.Name] = len(d.Limits) > 0
+	}
+	callers := Callers(defs)
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok {
@@ -223,12 +227,56 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if len(node.Limits) != len(d.Limits) { // never a function that has its whole role instead
 			return nil, fmt.Errorf("%s: internal error: it has %d limits, and %d are resolved", d.File, len(d.Limits), len(node.Limits))
 		}
-		ctx.Limits = node.Limits
+		ctx.Limits, ctx.Caller = node.Limits, nil
+		if d.Kind == "lambda" && len(callers[d.Name]) > 0 {
+			ctx.Caller = &callers[d.Name][0].FunctionUse // rdk apply allows one
+		}
 		if err := cg.Generate(d.Attrs, ctx, out); err != nil {
 			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}
 	}
 	return set, nil
+}
+
+// Caller is a definition that calls a function, and how.
+type Caller struct {
+	schema.FunctionUse
+	Name, Kind string
+}
+
+// Callers lists the definitions that call each function, by the function's name, sorted. A
+// function that they name need not exist. The definitions' documents have been read.
+func Callers(defs []parse.Definition) map[string][]Caller {
+	out := map[string][]Caller{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if c, ok := k.(kind.FunctionCaller); ok {
+			for _, use := range c.CallsFunctions(d.Attrs) {
+				out[use.Function] = append(out[use.Function], Caller{use, d.Name, d.Kind})
+			}
+		}
+	}
+	for _, callers := range out {
+		slices.SortFunc(callers, func(a, b Caller) int { return strings.Compare(a.Name, b.Name) })
+	}
+	return out
+}
+
+// GoRequires is every module that the code generated for the definitions imports, sorted by
+// path. Each version is that of rdk's own go.mod, so two kinds never want different ones.
+func GoRequires(defs []parse.Definition) []emit.GoRequire {
+	var out []emit.GoRequire
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if r, ok := k.(kind.GoRequirer); ok {
+			out = append(out, r.GoRequires()...)
+		}
+		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
+			out = append(out, l.LimitGoRequires(d.HasRowLimits())...)
+		}
+	}
+	slices.SortFunc(out, func(a, b emit.GoRequire) int { return strings.Compare(a.Path, b.Path) })
+	return slices.Compact(out)
 }
 
 // requiresGo reports whether d's kind generates Go code that needs modules.

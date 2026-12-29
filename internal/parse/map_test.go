@@ -32,6 +32,10 @@ var mapFields = []schema.Field{
 	{Name: "lists", Type: schema.MapType, Description: "names by name", Example: "{ api: [url] }",
 		Item: &schema.Field{Type: schema.ListType, Unique: true, NotEmpty: true, Description: "l", Example: "[url]",
 			Item: &schema.Field{Type: schema.StringType, Pattern: `^[a-z]+$`, PatternHint: "letters", Description: "i", Example: "url"}}},
+	{Name: "apps", Type: schema.MapType, Description: "lists, or by type", Example: "{ web: { back: [a] } }",
+		Item: &schema.Field{Type: schema.ObjectType, Description: "a", Example: "{ back: [a] }", Fields: []schema.Field{
+			{Name: "back", Type: schema.ListType, Required: true, ByType: true, Unique: true, NotEmpty: true, MaxItems: 2, Description: "b", Example: "[a]",
+				Item: &schema.Field{Type: schema.StringType, MaxLen: 3, Description: "i", Example: "a"}}}}},
 }
 
 func TestMapFieldParsesLists(t *testing.T) {
@@ -164,6 +168,22 @@ func TestMapFieldParsesValuesByType(t *testing.T) {
 	}
 }
 
+// A list by type of environment: each is held to the field's own rules.
+func TestListsByType(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "apps: { cli: { back: [a, b] }, web: { back: { default: [b], prod: [c, a] } }, no: { back: {} } }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"cli": map[string]any{"back": []string{"a", "b"}},
+		"web": map[string]any{"back": schema.ByType{"default": []string{"b"}, "prod": []string{"c", "a"}}},
+		"no":  map[string]any{"back": schema.ByType{}}, // internal/settings refuses it
+	}
+	if !reflect.DeepEqual(attrs["apps"], want) {
+		t.Errorf("apps = %#v, want %#v", attrs["apps"], want)
+	}
+}
+
 func TestMapFieldAbsentStaysAbsent(t *testing.T) {
 	attrs, err := validateFake(t, mapFields, "")
 	if err != nil {
@@ -197,6 +217,15 @@ func TestMapFieldDiagnosticsUseDottedPaths(t *testing.T) {
 		{"typed: { a: { prod: null } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
 		{"typed: { a: { prod: { default: 5 } } }\n", diag.CodeFieldNotScalar, "typed.a.prod"},
 		{"typed: { a: { prod: \"${x}\" } }\n", diag.CodeTemplateSyntax, "typed.a.prod"},
+		{"apps: { web: { back: a } }\n", diag.CodeFieldNotList, "apps.web.back"},
+		{"apps: { web: { back: [] } }\n", diag.CodeEmptyField, "apps.web.back"},
+		{"apps: { web: { back: { prod: a } } }\n", diag.CodeFieldNotList, "apps.web.back.prod"},
+		{"apps: { web: { back: { prod: { dev: [a] } } } }\n", diag.CodeFieldNotList, "apps.web.back.prod"},
+		{"apps: { web: { back: { prod: [] } } }\n", diag.CodeEmptyField, "apps.web.back.prod"},
+		{"apps: { web: { back: { prod: [a, a] } } }\n", diag.CodeListDuplicate, "apps.web.back.prod[1]"},
+		{"apps: { web: { back: { prod: [a, b, c] } } }\n", diag.CodeListTooLong, "apps.web.back.prod"},
+		{"apps: { web: { back: { prod: [a, abcd] } } }\n", diag.CodeStringTooLong, "apps.web.back.prod[1]"},
+		{"apps: { web: { back: { prod: [\"${x}\"] } } }\n", diag.CodeTemplateSyntax, "apps.web.back.prod[0]"},
 		{"envs: { dev: nope }\n", diag.CodeFieldNotObject, "envs.dev"},
 		{"envs: { dev: {} }\n", diag.CodeMissingField, "envs.dev.region"},
 		{"envs: { dev: { region: a, bogus: 1 } }\n", diag.CodeUnknownField, "envs.dev.bogus"},

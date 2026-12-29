@@ -21,6 +21,8 @@ const (
 	GoVuln Name = "go-vuln"
 	// Markdown checks the Markdown files, and the links in them.
 	Markdown Name = "markdown"
+	// OpenAPI checks the OpenAPI documents of the APIs.
+	OpenAPI Name = "openapi"
 	// Secrets looks for secrets in the whole history.
 	Secrets Name = "secrets"
 	// Shell checks the shell scripts.
@@ -36,7 +38,7 @@ const (
 
 // All lists every check there is, sorted.
 func All() []Name {
-	return Union([]Name{GoLint, GoTest, GoVuln, Hook, Markdown, Secrets, Shell, Terraform, Workflows})
+	return Union([]Name{GoLint, GoTest, GoVuln, Hook, Markdown, OpenAPI, Secrets, Shell, Terraform, Workflows})
 }
 
 // Union is every name in the lists, once, sorted. It is never nil.

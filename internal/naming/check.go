@@ -24,6 +24,14 @@ func (e *LengthError) Error() string {
 	return fmt.Sprintf("name %q is %d bytes; over the limit of %d", e.Name, n, e.Max)
 }
 
+// WordError is a name with a text that the provider refuses anywhere in it. It is a type
+// for the same reason.
+type WordError struct{ Name, Word string }
+
+func (e *WordError) Error() string {
+	return fmt.Sprintf("name %q has %q in it, which the provider refuses", e.Name, e.Word)
+}
+
 // Check reports the first rule the name breaks, independently of whichever
 // policy produced it, so a faulty policy is caught before it reaches a deploy.
 // Length is in bytes; a non-ASCII name fails the style check anyway.
@@ -62,6 +70,11 @@ func Check(shape NameShape, written string) error {
 		}
 		if !a.Prefix && strings.HasSuffix(name, a.Text) {
 			return fmt.Errorf("name %q: ends with the reserved suffix %q", name, a.Text)
+		}
+	}
+	for _, w := range shape.Words {
+		if strings.Contains(name, w) {
+			return &WordError{Name: written, Word: w}
 		}
 	}
 	return nil

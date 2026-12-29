@@ -95,13 +95,14 @@ func TestInterfacesAreOptional(t *testing.T) {
 		t.Error("fakeConsumer should be a Consumer")
 	}
 	for name, want := range map[string]struct{ offerer, consumer bool }{
-		"config":         {false, false},
-		"ai-model":       {true, false},
-		"dynamodb-table": {true, false},
-		"s3-bucket":      {true, false},
-		"lambda":         {true, true},
-		"terraform":      {false, true},
-
+		"config":              {false, false},
+		"ai-model":            {true, false},
+		"dynamodb-table":      {true, false},
+		"http-api":            {true, false},
+		"s3-bucket":           {true, false},
+		"lambda":              {true, true},
+		"terraform":           {false, true},
+		"user-pool":           {false, false},
 		"published-addresses": {false, false},
 		"external-addresses":  {true, false},
 	} {
@@ -157,6 +158,8 @@ func settingCombinations(t *testing.T, o offer.Offer) []map[string]any {
 			}
 		case f.Default != nil:
 			vals = append(vals, f.Default)
+		case f.Required && f.Type == schema.ListType:
+			vals = append(vals, []string{f.Item.Example})
 		case f.Required:
 			vals = append(vals, f.Example)
 		default:
@@ -206,7 +209,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 		}
 		for _, settings := range settingCombinations(t, off.Offer()) {
 			for _, caps := range [][]offer.Capability{{offer.Principal}, {offer.Principal, offer.KeyValue}, {offer.Principal, offer.KeyValue, offer.Service}} {
-				effects, err := off.Effects("target-x", map[string]any{"name": "target-x", "addresses": map[string]any{"api": []string{"url"}}}, withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
+				effects, err := off.Effects("target-x", withDocument(t, k, map[string]any{"name": "target-x", "addresses": map[string]any{"api": []string{"url"}}}), withDefaults(off.Offer(), settings), []string{"target-x"}, caps)
 				if err != nil {
 					t.Errorf("%s %v %v: %v", k.Name(), settings, caps, err)
 					continue
@@ -291,4 +294,23 @@ func TestWhichKindsPublishAndReadAddresses(t *testing.T) {
 			t.Errorf("%s: publishes %v, reads %v", k.Name(), publishes, reads)
 		}
 	}
+}
+
+// anAPI has the call that the example of a connection to an http-api names.
+const anAPI = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-rdk-function": "api", "security": [{"aws": []}],
+"components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256", "x-rdk-auth": "iam"}}},
+"paths": {"/threads": {"get": {"operationId": "listThreads", "responses": {"200": {"description": "d"}}}}}}`
+
+// withDocument is what rdk apply does for a kind that needs a file.
+func withDocument(t *testing.T, k Kind, attrs map[string]any) map[string]any {
+	t.Helper()
+	r, ok := k.(DocumentReader)
+	if !ok {
+		return attrs
+	}
+	out, ds := r.WithDocument(attrs, []byte(anAPI))
+	if len(ds) > 0 {
+		t.Fatalf("%s: %v", k.Name(), ds)
+	}
+	return out
 }

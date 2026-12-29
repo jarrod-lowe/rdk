@@ -96,15 +96,25 @@ func copyDir(t *testing.T, src, dst string) {
 	}
 }
 
+// copyDefinitions copies what a golden case has people write: its definitions, and any
+// OpenAPI document that they name.
+func copyDefinitions(t *testing.T, caseDir, work string) {
+	t.Helper()
+	copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+	if api := filepath.Join(caseDir, "api"); dirExists(api) {
+		copyDir(t, api, filepath.Join(work, "api"))
+	}
+}
+
 // seedTree returns the files apply seeded into the work directory: everything
-// outside the definitions, rdk's own directories and the go.mod fixture.
+// outside the definitions, rdk's own directories and the fixtures: go.mod and api/.
 func seedTree(t *testing.T, work string) map[string]string {
 	t.Helper()
 	seeds := map[string]string{}
 	outside := outsideTree(t, work)
 	for rel, content := range readTree(t, work) {
 		top, _, _ := strings.Cut(rel, "/")
-		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || rel == "go.mod" {
+		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || top == "api" || rel == "go.mod" {
 			continue
 		}
 		if _, ok := outside[rel]; ok {
@@ -228,7 +238,7 @@ func TestGolden(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(work, "rdk"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
+			copyDefinitions(t, caseDir, work)
 			if mod, err := os.ReadFile(filepath.Join(caseDir, "go.mod")); err == nil {
 				if err := os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644); err != nil {
 					t.Fatal(err)
@@ -425,7 +435,7 @@ func TestTerraformValidate(t *testing.T) {
 			t.Parallel()
 			work := t.TempDir()
 			os.MkdirAll(filepath.Join(work, "rdk"), 0o755)
-			copyDir(t, filepath.Join("testdata", "golden", c.Name(), "rdk"), filepath.Join(work, "rdk"))
+			copyDefinitions(t, filepath.Join("testdata", "golden", c.Name()), work)
 			if mod, err := os.ReadFile(filepath.Join("testdata", "golden", c.Name(), "go.mod")); err == nil {
 				os.WriteFile(filepath.Join(work, "go.mod"), mod, 0o644)
 			}

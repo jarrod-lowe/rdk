@@ -579,6 +579,18 @@ func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.
 		}
 		return fail(internal(entry, "validating settings: %v", err))
 	}
+	if checker, ok := t.Target.(kind.ConnectionChecker); ok {
+		if fe := checker.CheckConnection(cn.Target, t.Attrs, settings); fe != nil {
+			at := entry
+			if fe.Field != "" {
+				at += "." + fe.Field
+			}
+			if !diag.Known(fe.Code) {
+				return fail(internal(at, "kind %q reported %q, which is not a registered diagnostic code: %s", t.Kind, fe.Code, fe.Summary))
+			}
+			return fail(diag.Diagnostic{Code: fe.Code, File: c.File, Field: at, Summary: fmt.Sprintf("%q %s", at, fe.Summary), Hint: fe.Hint})
+		}
+	}
 	effects, err := t.Effects(cn.Target, t.Attrs, settings, pn.primary(cn.Target), caps)
 	if err != nil {
 		return fail(internal(field, "kind %q failed to compute the effects of connecting to %q: %v", t.Kind, cn.Target, err))

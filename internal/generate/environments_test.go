@@ -173,13 +173,47 @@ func TestDeploymentVariableRefusesMalformedValues(t *testing.T) {
 
 func TestRootConfiguresTheProviderFromTheEnvironment(t *testing.T) {
 	files := buildFiles(t, namedDefs(), naming.Table{})
-	aws := parseJSON(t, files["rdk-managed/terraform/providers.tf.json"])["provider"].(map[string]any)["aws"].(map[string]any)
-	if aws["region"] != "${var.deployment.region}" {
-		t.Errorf("region = %v", aws["region"])
+	for i, aws := range providersOf(t, files) {
+		if aws["region"] != "${var.deployment.region}" {
+			t.Errorf("provider %d: region = %v", i, aws["region"])
+		}
+		ids, _ := aws["allowed_account_ids"].([]any)
+		if len(ids) != 1 || ids[0] != "${var.deployment.account}" {
+			t.Errorf("provider %d: allowed_account_ids = %v", i, aws["allowed_account_ids"])
+		}
 	}
-	ids, _ := aws["allowed_account_ids"].([]any)
-	if len(ids) != 1 || ids[0] != "${var.deployment.account}" {
-		t.Errorf("allowed_account_ids = %v", aws["allowed_account_ids"])
+}
+
+// providersOf is the usual provider, and then the one that puts no tags on anything.
+func providersOf(t *testing.T, files map[string]string) (out []map[string]any) {
+	t.Helper()
+	for _, p := range parseJSON(t, files["rdk-managed/terraform/providers.tf.json"])["provider"].(map[string]any)["aws"].([]any) {
+		out = append(out, p.(map[string]any))
+	}
+	if len(out) != 2 {
+		t.Fatalf("there are %d providers, want 2", len(out))
+	}
+	return out
+}
+
+// Only a module that says so gets the provider without tags, and the one without tags is
+// the one that has an alias, so that nothing is made with it by mistake.
+func TestTheProviderWithoutTags(t *testing.T) {
+	files := buildFiles(t, namedDefs(), naming.Table{})
+	providers := providersOf(t, files)
+	if providers[0]["alias"] != nil || providers[1]["alias"] != "untagged" || providers[1]["default_tags"] != nil {
+		t.Errorf("the providers are %v", providers)
+	}
+	for name, m := range parseJSON(t, files["rdk-managed/terraform/main.tf.json"])["module"].(map[string]any) {
+		if got := m.(map[string]any)["providers"]; got != nil {
+			t.Errorf("%s gets %v", name, got)
+		}
+	}
+	call, err := newModuleCall("./m", nil)
+	call.Untagged = true
+	b, _ := json.Marshal(call)
+	if want := `{"providers":{"aws":"aws","aws.untagged":"aws.untagged"},"source":"./m"}`; err != nil || string(b) != want {
+		t.Errorf("got %s, %v; want %s", b, err, want)
 	}
 }
 
@@ -187,7 +221,7 @@ func TestRootConfiguresTheProviderFromTheEnvironment(t *testing.T) {
 // the apply role's permissions rest on (DD-21).
 func TestRootTagsEverything(t *testing.T) {
 	files := buildFiles(t, namedDefs(), naming.Table{})
-	aws := parseJSON(t, files["rdk-managed/terraform/providers.tf.json"])["provider"].(map[string]any)["aws"].(map[string]any)
+	aws := providersOf(t, files)[0]
 	want := []any{map[string]any{"tags": map[string]any{
 		"rdk:project":     "demo",
 		"rdk:environment": "${var.environment.name}",

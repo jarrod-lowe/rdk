@@ -45,6 +45,8 @@ const (
 	versionsFile = "versions.go"
 	// handlerAlias is how main.go refers to the user's handler package.
 	handlerAlias = "userhandler"
+	// callerAlias is how it refers to the package of the kind that calls the function.
+	callerAlias = "caller"
 )
 
 // typeData names one input or output type as generated code spells it.
@@ -81,7 +83,7 @@ var goRequires = []string{
 }
 
 // GoRequires lists those modules at the versions the runtime was tested with, which are
-// the ones in rdk's own go.mod. The build program gets the same list. It implements
+// the ones in rdk's own go.mod. The build program gets the whole project's list. It implements
 // kind.GoRequirer.
 func (Kind) GoRequires() []emit.GoRequire {
 	var out []emit.GoRequire
@@ -132,14 +134,10 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir, ""); err != nil {
 		return err
 	}
-	requires := Kind{}.GoRequires()
-	if ctx.AnyLimits { // the build program is shared, so also for a function that has none
-		requires = append(requires, Kind{}.LimitGoRequires(ctx.AnyRows)...)
-	}
 	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
 		return err
 	}
-	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", requires); err != nil {
+	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", ctx.GoRequires); err != nil {
 		return err
 	}
 	if len(ctx.Limits) > 0 {
@@ -147,7 +145,13 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		if useEvents {
 			events = strconv.Quote(eventsImport)
 		}
-		if err := generateLimits(d, in, output, events, ctx.Limits, out); err != nil {
+		if err := generateLimits(d, in, output, events, ctx, out); err != nil {
+			return err
+		}
+	} else if ctx.Caller != nil {
+		called := limitedData{codeData: main}
+		called.Imports = sorted(append(called.Imports, callerImport(ctx)))
+		if err := generateCalled(called, out); err != nil {
 			return err
 		}
 	} else {
@@ -183,6 +187,20 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		}
 	}
 	return nil
+}
+
+// callerImport imports the package that the kind which calls the function makes for it.
+func callerImport(ctx emit.Context) string {
+	return callerAlias + " " + strconv.Quote(path.Join(ctx.ModulePath, "rdk-managed", ctx.Caller.Package))
+}
+
+// generateCalled emits the main of a function that another definition calls, and seeds its
+// Handler. That definition's kind makes the rest (schema.FunctionUse.Package).
+func generateCalled(d limitedData, out emit.Emitter) error {
+	if err := emitGo(out.Managed, path.Join("lambda", d.Name, "main.go"), "called_main.go.tmpl", d); err != nil {
+		return err
+	}
+	return emitGo(out.Seed, path.Join("handlers", d.Name, "handler.go"), "called_handler.go.tmpl", d)
 }
 
 // describe resolves a type reference to how generated code writes it, and

@@ -474,6 +474,12 @@ sets them from `reviewers`). Each plan and apply job begins with a read-only
 bootstrap check that fails on a missing or foreign bootstrap and only warns
 when it is out of date.
 
+**A deployment applies the plan that it checked (2026-12-29, with DD-42).** `apply.sh` makes a plan of its own with the
+apply role, saves it, checks it (`check-deletions.sh`), and applies exactly that one. The plan of the pull
+request is still only for people to read, but it goes through the same check, and fails where the deployment would. If the
+state changes between the two steps, Terraform refuses the saved plan as stale and changes nothing. A saved plan can hold
+sensitive values, so it stays on the runner and is deleted at the end.
+
 ## DD-9 — Strict uniformity: identical resource graph everywhere; variation is values-only
 
 **Decision.** GOAL.md's rule stands *by choice*: every environment gets the
@@ -2016,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, and 7 since DD-40). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, and 9 since DD-42). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2168,7 +2174,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2186,6 +2192,74 @@ environments (DD-9, DD-29).
   connections are not settings, and are not there.
 - **A policy can also give a setting that is on or off**, as a default or in an entry (DD-29, DD-30, DD-36), and not only a number
   or a word. `false` is a value like any other, and is never taken for none. A table's `deletion_protection` (DD-40) is one.
+
+---
+
+## DD-39 — An HTTP API
+
+**Decision (the user's, 2026-12-29).** `kind: http-api` makes an API Gateway HTTP API from an OpenAPI document of the user's. Each
+call goes to the function that the document names, and none can be open to everybody. The design is
+`docs/superpowers/specs/2026-12-29-http-api-design.md`.
+
+- **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
+  needs the document anyway, so each call is written once. rdk reads it itself (`internal/openapi`), as each mistake needs a line.
+- **No call is open by accident.** `rdk apply` refuses one with no `security`, with `[]` or `{}`, or with a check that it does not
+  know. The Go code that makes the Terraform refuses a call whose check it cannot name, and the module any route without `AWS_IAM`. So
+  a fault in one of them does not open a call.
+- **There is always a throttle and a log.** `policy/http-api` changes the numbers, by type of environment. The least is 1, and
+  nothing says "no limit".
+- **The log has the call as the document writes it**, and never the path, the query or a header as sent, nor the text of an error, which
+  can hold the path. Those can be personal.
+- **A connection names calls** (`calls: [getThread]`). Its policy allows those routes. As `*` in an ARN also matches a `/`, it denies
+  each other call that they reach. rdk finds these by a search through every request that there can be, and not by comparing texts. Where a
+  denial would block a named call too, `rdk apply` stops: IAM cannot say it.
+- **`*%2F*` is denied to a connected function** that has a call with a variable. It is not documented whether IAM sees the path as it
+  was sent or decoded, so an escaped slash could be a way round a denial.
+- **A path in the document has no `*` as text**, as IAM would take it for a wildcard.
+- **A function belongs to one API**, and has a timeout of 30 seconds or less, as AWS stops waiting then.
+- **What a function takes and returns is the API's to say.** Its definition has no `input` or `output`, and one beside an API is an
+  error, as the two could differ. The user writes a method for each call, with types from the document. rdk makes each method's file once,
+  and all that is between them and Lambda on every apply: AWS compares no request with the document, so the generated code does.
+- **A wrong request gets a 400 that names the field and never the value**, and so does the log. An error or a panic is a 500 that says
+  nothing.
+- **rdk makes the types itself** (`internal/openapi/apigen`), and leaves the checks to a library for JSON Schema. What it cannot check it
+  refuses, as a rule that is skipped looks like one that is kept.
+- **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
+  `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
+- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value, as no token is checked. A caller whom they
+  refuse gets a 403 before the request is read.
+- **A kind that calls functions says so in one place**, `kind.FunctionCaller`. The function's types, its main, its timeout and its limits
+  follow from that, for the kinds that come later.
+- **The stage has no tags**, by a second provider without `default_tags`. AWS judges a stage that is made with tags by those
+  alone, so the role that could make one could put it on another project's API (DD-23). The apply role is refused it, by a
+  condition and not a denial, so that a definition can still ask to open stages.
+- **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
+  their settings. `RolesVersion` is 8.
+- **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
+  what is wrong.
+
+**Not chosen.** Importing the document into API Gateway, which would hand the document's own `x-amazon-*` words to AWS, an open route
+among them. A denial of open routes in the deploy roles, by `apigateway:Request/RouteAuthorizationType`: a module of the user's may
+have a reason for one, and rdk's own have two checks already. One permission for each route on a function, which would reach
+Lambda's limit on a function's policy.
+
+**Residual risk / still open.**
+
+- **None of it has run in AWS.** The spec lists what a live test has to show.
+- **The log needs permissions for the whole account** (measured): to make, change, delete, read and list "log deliveries". AWS has no ARN or
+  tag to hold them to. So the apply role has them only when API Gateway asks with its credentials (`aws:CalledVia`), for a stage that the
+  role may change. What is left: AWS's own policy on a log group that takes an API's log lets every API of the account write there. So
+  merged Terraform could send one API's log, with lines of its choosing, into another project's. It stops nothing: the other's own
+  lines went on arriving, also after the first stage was changed back or deleted.
+- **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
+  when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
+  calls another project's API, or `prod`'s from `dev` in one account.
+- **A module of the user's may make an open API** without asking in `permissions`, as it can a function's URL. Review guards that.
+- **Whether the throttle counts the whole API or each call** is not clear from AWS's documentation.
+- **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
+  address.
+- Login tokens, domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
+  in `limits` are left for later.
 
 ---
 
@@ -2297,6 +2371,66 @@ project would write this policy again.
 
 ---
 
+## DD-42 — Who can log in
+
+**Decision (the user's, 2026-12-29).** `kind: user-pool` is an Amazon Cognito user pool with every security setting fixed, so that
+no project can weaken its login by accident. The design is `docs/superpowers/specs/2026-12-29-user-pool-design.md`, with the list of
+those settings.
+
+- **A definition says who an app is, and never how a login works:** the scopes, the apps and their addresses, how many days a login
+  lasts, and deletion protection. The last two can come from `policy/user-pool`.
+- **No app has a secret.** A command and a web page could not keep one, and any branch can read what Terraform's state holds.
+- **`return_to` and `log_out_to` can be by type of environment**, which widens DD-38 to a list in an entry of a map. The keys, the check
+  that every environment has a value, and `rdk explain` are the same. The generated README has them with the pool.
+- **`log_out_to` is required.** Cognito's page for adding a passkey reuses a browser's login, so each app has to log out of the page
+  after every login. rdk cannot make an app do it, but it makes sure that each one can.
+- **The pool is made with the Cloud Control API**, by the AWS provider's general resource. The provider's own has no fields for passkeys
+  that count as MFA, or for the issuer, and two resources would undo each other. Session tracking is made in the same way. The provider's default tags
+  do not reach such a resource, so the module adds them.
+- **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
+  `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
+  have one address in a Region, so the check for equal names goes over accounts.
+- **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
+  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool or
+  the environment keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
+  `rdk apply` (DD-27). The way round is to turn protection off, in a deployment of its own.
+- **That check covers any user pool**, also one of a module of the user's. If the plan does not say whether a pool is protected, it
+  counts as protected. A login address whose pool is not in the plan is not judged.
+- **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
+- **A second pool of the same name stops the deployment**, with its ID and what to do. A deployment that fails halfway can leave one. The check is on the
+  login address, so our own pool is there by then, and the next deployment uses it.
+- **A plan warns** when a pool is deleted or replaced, when it loses its protection, and when a login address goes, as every passkey
+  goes with that.
+- **`rdk apply` warns when a module's `permissions` name `cognito-idp`** (`permission-cognito-secret`). Such a module can make a client with a
+  secret, which any branch could then read.
+
+- **The deploy roles hold a pool by its two tags alone**, as its ARN has only an id. Both roles read the settings of a pool that shows
+  both tags, and one that shows none is refused, as an app's settings can hold a secret. The apply role makes a pool only with both tags in
+  the request. It may do nothing with users, and neither role may read the secret of another service that logs people in.
+- **`RolesVersion` is 9**, so an administrator has to bootstrap again. Both roles may use the Cloud Control API on everything, the plan role only
+  to read, as AWS has no narrower choice. It uses the permissions of the role that asks, so it should add nothing.
+- **A project's own Terraform cannot read another rdk project's pool.** If it names `cognito-idp`, both roles get that service's reads, and the
+  tags refuse what is another project's, as for every service (DD-34). A pool with no tags can still be read.
+
+**Not chosen.** Settings for the password, MFA or the token's time, as each would be a way to weaken a login. The provider's own resource for the pool,
+until it has the fields.
+
+**Residual risk / still open.**
+
+- **The roles are not tried in AWS yet.** A live test has to show that Cloud Control uses the role's own permissions, that the tags of a new
+  pool count while it is made and straight after, and that the list of calls is complete.
+- **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
+  through Cloud Control.
+- **`rdk apply` says nothing of a new name for the pool or the environment**, as it does not know the old one. The pull request's plan
+  fails.
+- **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
+  one that it sent, and not with AWS. The apps, scopes and address are compared.
+- **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and
+  this is its own default.
+- **An app that does not log out of the page** leaves the way in that is described above.
+
+---
+
 ## DD-43 — Addresses that projects publish for each other
 
 **Decision (the user's, 2026-12-29).** A project can publish the addresses of its entry points, and any rdk project in the same AWS
@@ -2382,6 +2516,8 @@ would let `dev` call `prod`.
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
+| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
