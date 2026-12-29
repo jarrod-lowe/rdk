@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -245,6 +246,11 @@ const (
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
 
 	// A profile is in the model's region, and AWS makes up the end of its ARN.
+	// So does an API's, and there is no account in it. callARN is how that of a call starts.
+	apisARN    = "arn:aws:apigateway:us-east-1::/apis"
+	apiARN     = apisARN + "/a1b2c3d4e5"
+	apiTags    = "arn:aws:apigateway:us-east-1::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fapis%2Fa1b2c3d4e5"
+	callARN    = "arn:aws:execute-api:us-east-1:111111111111:a1b2c3d4e5"
 	profileARN = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
 	modelARN   = "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
 	crossARN   = "arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.example.model-v1:0"
@@ -293,7 +299,10 @@ func (c policyCase) requests() []request {
 // tagging that AWS checks along with them, a case gives both (made); tagging what exists
 // already has only the resource's own.
 func atCreation(r request) request {
-	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable"}, r.action) {
+	// Any other part of an API has the API's tags. A stage that is made with tags has its own
+	// (measured), whoever's the API is.
+	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -409,6 +418,45 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"call a model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
 		{"call the model behind it", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
 		{"make other things in Bedrock", false, "bedrock:CreateGuardrail bedrock:CreateProvisionedModelThroughput bedrock:PutModelInvocationLoggingConfiguration", profileARN, merge(own, send)},
+
+		// An HTTP API, which only its tags hold, and what is in it, which has none of its own.
+		{"create an API", true, "apigateway:POST", apisARN, send},
+		{"tag it, which AWS checks here too", true, "apigateway:POST apigateway:PUT apigateway:DELETE", apiTags, none},
+		{"change an API", true, "apigateway:PATCH apigateway:DELETE", apiARN, own},
+		{"make its calls and integrations", true, "apigateway:POST", apiARN + "/routes", own},
+		{"make its integrations", true, "apigateway:POST", apiARN + "/integrations", own},
+		{"change its calls", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/routes/abc", own},
+		{"make its stage, without tags", true, "apigateway:POST", apiARN + "/stages", own},
+		{"change its stage", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/stages/$default", own},
+		{"change some other tag of an API", true, "apigateway:PATCH", apiARN, merge(own, purpose)},
+		{"look at what sends logs, to give the stage one", true, "logs:DescribeResourcePolicies logs:GetLogDelivery logs:ListLogDeliveries", "arn:aws:logs:us-east-1:111111111111:*", none},
+		{"make its stage with tags", false, "apigateway:POST", apiARN + "/stages", made},
+		{"put a stage with its own tags on another project's API", false, "apigateway:POST", apiARN + "/stages", merge(other, send)},
+		{"put a stage with its own tags on an untagged API", false, "apigateway:POST", apiARN + "/stages", send},
+		{"put a stage on another project's API", false, "apigateway:POST", apiARN + "/stages", other},
+		{"put a stage on another environment's API", false, "apigateway:POST", apiARN + "/stages", sibling},
+		{"put a stage with some other tag on another project's API", false, "apigateway:POST", apiARN + "/stages", merge(other, purpose)},
+		{"create an API untagged", false, "apigateway:POST", apisARN, none},
+		{"create an API with only one tag", false, "apigateway:POST", apisARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"create an API with only the other tag", false, "apigateway:POST", apisARN, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"create an API for another project", false, "apigateway:POST", apisARN, tags("RequestTag", "other", "dev")},
+		{"create an API for another environment", false, "apigateway:POST", apisARN, tags("RequestTag", "acme", "prod")},
+		{"change an untagged API", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/routes", none},
+		{"change another project's API", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/routes", other},
+		{"change another environment's API", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/routes", sibling},
+		{"take an untagged API", false, "apigateway:PATCH", apiARN, send},
+		{"take another project's API", false, "apigateway:PATCH", apiARN, merge(other, send)},
+		{"give its API to another project", false, "apigateway:PATCH", apiARN, merge(own, tags("RequestTag", "other", "dev"))},
+		{"give its API to another environment", false, "apigateway:PATCH", apiARN, merge(own, tags("RequestTag", "acme", "prod"))},
+		{"take a tag off its API", false, "apigateway:PATCH", apiARN, merge(own, keys{"aws:TagKeys": {"rdk:environment"}})},
+		{"replace an API with a document that rdk did not read", false, "apigateway:PUT", apiARN, own},
+		{"create an API from one", false, "apigateway:PUT", apisARN, send},
+		{"make other things in API Gateway", false, "apigateway:POST apigateway:PUT apigateway:PATCH apigateway:DELETE", "arn:aws:apigateway:us-east-1::/restapis", made},
+		{"make a domain name", false, "apigateway:POST", "arn:aws:apigateway:us-east-1::/domainnames", made},
+		{"change the account's settings, such as the role for logs", false, "apigateway:PATCH", "arn:aws:apigateway:us-east-1::/account", own},
+		{"make a key for an API", false, "apigateway:POST apigateway:GET", "arn:aws:apigateway:us-east-1::/apikeys", made},
+		{"call an API", false, "execute-api:Invoke execute-api:ManageConnections", callARN + "/$default/GET/x", own},
+		{"change the logs of the whole account", false, "logs:CreateLogDelivery logs:UpdateLogDelivery logs:DeleteLogDelivery logs:PutResourcePolicy logs:DeleteResourcePolicy", "arn:aws:logs:us-east-1:111111111111:*", merge(own, send)},
 
 		// Creating without both tags, or with a wrong one, or elsewhere.
 		{"create untagged", false, "lambda:CreateFunction", fnARN + "acme-dev-api", none},
@@ -765,11 +813,13 @@ func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
 func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	t.Parallel()
 	exceptions := map[string]string{
-		"PassOwnRoles":  "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
-		"ProfileModels": "AWS's own models have no tags, and ChangeOwn still asks for them on the profile that is made",
-		"State":         "exact keys in the state bucket, which carries no project's tags",
-		"NoState":       "exact key in the state bucket",
-		"Unlock":        "exact key in the state bucket",
+		"ApiTags":           "nothing of the API is shown for these, and ChangeOwnApis asks for its tags when AWS checks each change again",
+		"PassOwnRoles":      "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
+		"ProfileModels":     "AWS's own models have no tags, and ChangeOwn still asks for them on the profile that is made",
+		"ReadLogDeliveries": "reads settings that are the account's, and changes nothing",
+		"State":             "exact keys in the state bucket, which carries no project's tags",
+		"NoState":           "exact key in the state bucket",
+		"Unlock":            "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
 	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk") {
@@ -778,7 +828,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" {
+			if r == "*" && sid != "ReadLogDeliveries" {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -788,7 +838,10 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		}
 		both := map[string]int{}
 		conds, _ := s["Condition"].(map[string]any)
-		for _, block := range conds {
+		for operator, block := range conds {
+			if operator == "Null" {
+				continue // that a tag is not there: this limits further, and compares nothing
+			}
 			for key, v := range block.(map[string]any) {
 				if _, tag, ok := strings.Cut(key, "Tag/"); ok {
 					both[tag]++
@@ -855,8 +908,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
 	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for. Tables
 	// (DD-40) took it to 5,679, with six actions and not one: dynamodb:* would let the role
-	// read rows by writing them, and copy or share a table.)
-	if total > 5700 {
+	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,392: what
+	// is in an API, its tags, and what AWS asks about logs, each has to be a statement.)
+	if total > 6400 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -872,7 +926,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 7, "62c631b4d83353c1d6f5c8b573611b9afdf21f090606a66ab986821bb0a18aac"
+	const version, hash = 8, "3ef34c7a40138e5d25fa85950178c4fd3cfef4a1ea1b4357a8383cf2fc6838ea"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -915,6 +969,11 @@ func boundaryCases() []policyCase {
 
 		{"use its models, wherever they are", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
 		{"and the model behind the profile", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
+
+		{"call an API", true, "execute-api:Invoke", callARN + "/$default/GET/threads/a", none},
+		{"call a REST API, which has no such stage", false, "execute-api:Invoke", callARN + "/live/GET/threads", none},
+		{"call an API in another account", false, "execute-api:Invoke", strings.Replace(callARN, "111111111111", "222222222222", 1) + "/$default/GET/x", none},
+		{"talk to a WebSocket API's clients, or change an API", false, "execute-api:ManageConnections apigateway:PATCH apigateway:GET", callARN + "/$default/POST/x", own},
 
 		{"use another project's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, other},
 		{"use another environment's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, sibling},
@@ -1000,7 +1059,7 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main"}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN}
 	// A table's tags count from the start, and a new bucket's do not yet.
 	tags := map[string]keys{"dynamodb-table": {"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
@@ -1012,12 +1071,19 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	granted := 0
 	for _, k := range kind.All() {
 		o, ok := k.(kind.Offerer)
-		if !ok || k.Name() == "http-api" { // the roles do not have it yet
+		if !ok {
 			continue
 		}
 		arn := arns[k.Name()]
+		var attrs map[string]any
+		if r, ok := k.(kind.DocumentReader); ok { // an API with the call of the setting's example
+			var ds []diag.Diagnostic
+			if attrs, ds = r.WithDocument(nil, []byte(anAPI)); len(ds) > 0 {
+				t.Fatal(ds)
+			}
+		}
 		for _, settings := range everySetting(t, o.Offer().Settings) {
-			effects, err := o.Effects("photos", nil, settings, []string{"acme-dev-photos"}, []offer.Capability{offer.Principal, offer.KeyValue})
+			effects, err := o.Effects("photos", attrs, settings, []string{"acme-dev-photos"}, []offer.Capability{offer.Principal, offer.KeyValue})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1086,6 +1152,11 @@ func TestBoundaryAllowsWhatLimitsNeed(t *testing.T) {
 	}
 }
 
+// anAPI has the call that the example of a connection to an http-api names.
+const anAPI = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-rdk-function": "api", "security": [{"aws": []}],
+"components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256", "x-rdk-auth": "iam"}}},
+"paths": {"/threads": {"get": {"operationId": "listThreads", "responses": {"200": {"description": "d"}}}}}}`
+
 // everySetting is every combination of the values the settings may have.
 func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 	t.Helper()
@@ -1099,7 +1170,10 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 		case f.Type == schema.BoolType:
 			values = []any{true, false}
 		case f.Type == schema.ListType:
-			values = []any{[]string(nil), []string{f.Item.Example}}
+			values = []any{[]string{f.Item.Example}}
+			if !f.Required {
+				values = append(values, []string(nil))
+			}
 		case len(values) == 0:
 			values = []any{f.Example}
 		}
