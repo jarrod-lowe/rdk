@@ -421,7 +421,8 @@ func variablesDoc(given settings.Table) map[string]any {
 //
 // default_tags puts the project's and the environment's tags on everything the
 // provider creates. The apply role may create only what carries them and change
-// only what already does (DD-21), so no module may set an rdk: tag of its own.
+// only what already does (DD-21), so no module may set one of these itself. The queue kind has
+// another rdk: tag, rdk:deletable, without which the role may not delete a queue (DD-44).
 //
 // The second has no tags, and is otherwise the same: see untagged.
 func providersDoc(project string) map[string]any {

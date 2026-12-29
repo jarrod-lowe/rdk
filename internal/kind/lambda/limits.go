@@ -29,6 +29,9 @@ const (
 	// rowsFile is the file of limitsDir that needs the client of DynamoDB. It is shipped only to
 	// projects that have a value from the rows of a table.
 	rowsFile = "rows.go"
+	// queuesFile needs the client of SQS, and is only for a function that handles queues. The
+	// queue kind asks for the module.
+	queuesFile = "queues.go"
 	// launcherOut is where the launcher's main lands. It is not in lambda/, as the build
 	// program takes every directory there for a function.
 	launcherOut = "launcher"
@@ -70,20 +73,8 @@ func (Kind) LimitPolicies() []offer.IdentityPolicy {
 	return []offer.IdentityPolicy{{Effect: "Allow", Actions: []string{"sts:GetScopedCredentials"}, Resources: []offer.Value{offer.Literal("*")}}}
 }
 
-// goName is what the generated code calls a limit: OwnFiles for own-files. The name of a
-// value can also have a _.
-func goName(limit string) string {
-	var b strings.Builder
-	for _, word := range strings.FieldsFunc(limit, func(r rune) bool { return r == '-' || r == '_' }) {
-		if word != "" {
-			b.WriteString(strings.ToUpper(word[:1]) + word[1:])
-		}
-	}
-	return b.String()
-}
-
 // listName is what it calls the list of a caller's ids for a value: Accounts for account.
-func listName(value string) string { return goName(value) + "s" }
+func listName(value string) string { return schema.GoName(value) + "s" }
 
 // sameRows says whether two values from rows are read by one query.
 func sameRows(a, b *offer.LimitRows) bool {
@@ -161,11 +152,11 @@ func checkNames(limits []offer.Limit) []schema.FieldError {
 	var out []schema.FieldError
 	limitOf := map[string]string{}
 	for _, l := range limits {
-		if first, clash := limitOf[goName(l.Name)]; clash {
+		if first, clash := limitOf[schema.GoName(l.Name)]; clash {
 			out = append(out, schema.FieldError{Code: diag.CodeLimitNameClash, Field: "limits." + l.Name,
-				Summary: fmt.Sprintf("the limits %q and %q would both be %s in Go", first, l.Name, goName(l.Name)), Hint: "rename one of them"})
+				Summary: fmt.Sprintf("the limits %q and %q would both be %s in Go", first, l.Name, schema.GoName(l.Name)), Hint: "rename one of them"})
 		} else {
-			limitOf[goName(l.Name)] = l.Name
+			limitOf[schema.GoName(l.Name)] = l.Name
 		}
 	}
 	type list struct {
@@ -224,6 +215,9 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 	input, _ := attrs["input"].(schema.TypeRef)
 	if input == (schema.TypeRef{}) {
 		return nil // rdk apply reports it
+	}
+	if len(messagesOf(callersOf(attrs))) > 0 {
+		return nil // a value can be from a message, and rdk apply reports any other
 	}
 	var out []schema.FieldError
 	var first offer.LimitSource // of an HTTP caller
@@ -364,18 +358,35 @@ type limitedData struct {
 	Rows   []rowsData
 	// HTTP says that the function answers an HTTP API, so that a refused caller gets a 403.
 	HTTP bool
+	// Messages are the types that the function's callers hand it one at a time, if they do, and
+	// Inputs what the limits take the caller's values from: those, or else the input.
+	Messages, Inputs []string
+}
+
+// messagesOf is each type of message once, in the order of the callers.
+func messagesOf(callers []schema.Caller) []string {
+	var out []string
+	for _, c := range callers {
+		if c.Message != "" && !slices.Contains(out, c.Message) {
+			out = append(out, c.Message)
+		}
+	}
+	return out
 }
 
 // generateLimits emits what is there only for a function with limits, instead of the usual
 // main and handler. events is the import for AWS's types, or "" if the function has none.
 func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx emit.Context, out emit.Emitter) error {
 	rows := rowsOf(ctx.Limits)
-	except := rowsFile
-	if len(rows) > 0 {
-		except = ""
+	var except []string
+	if len(rows) == 0 {
+		except = append(except, rowsFile)
+	}
+	if len(messagesOf(ctx.Callers)) == 0 {
+		except = append(except, queuesFile)
 	}
 	for _, dir := range []string{limitsDir, launchDir} {
-		if err := emitSource(out, limitsFS, dir, dir, except); err != nil {
+		if err := emitSource(out, limitsFS, dir, dir, except...); err != nil {
 			return err
 		}
 	}
@@ -389,13 +400,19 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 
 	data := limitedData{codeData: d, Rows: rows, HTTP: output.AWS == httpResponse}
 	for _, l := range ctx.Limits {
-		data.Limits = append(data.Limits, limitData{l, goName(l.Name)})
+		data.Limits = append(data.Limits, limitData{l, schema.GoName(l.Name)})
 	}
 	dir := path.Join("lambda", d.Name)
 	own := managed(dir, limitsPackage)
 	handler := handlerAlias + " " + strconv.Quote(path.Join(d.ModulePath, "handlers", d.Name))
 	inputImport := handler
-	if input.AWS != "" {
+	data.Inputs = []string{d.In.Qualified}
+	if data.Messages = messagesOf(ctx.Callers); len(data.Messages) > 0 {
+		data.Inputs = nil
+		for _, m := range data.Messages {
+			data.Inputs = append(data.Inputs, handlerAlias+"."+m)
+		}
+	} else if input.AWS != "" {
 		inputImport = events
 	}
 	type file struct {
@@ -408,8 +425,11 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 		{out.Managed, path.Join(dir, limitsPackage, "limits.go"), "limits.go.tmpl", []string{managed(limitsDir)}},
 	}
 	mainImports := []string{managed(runtimeDir), managed(limitsDir), own, handler, events}
-	if ctx.Caller != nil {
+	if len(ctx.Callers) > 0 {
 		called := data
+		if len(data.Messages) > 0 { // the readers are the calling kind's
+			mainImports = slices.DeleteFunc(mainImports, func(i string) bool { return i == own })
+		}
 		called.Imports = sorted(append(mainImports, callerImport(ctx)))
 		if err := generateCalled(called, out); err != nil {
 			return err

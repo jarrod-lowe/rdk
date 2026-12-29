@@ -11,7 +11,9 @@ import (
 
 // The limits of the definition name fields of the input, which only Go can check.
 func TestLimitsFitTheInput(t *testing.T) {
-	if err := limits.Check[{{.In.Qualified}}](); err != nil {
-		t.Errorf("%v: change the input's type, or limits in the definition", err)
+{{- range .Inputs}}
+	if err := limits.Check[{{.}}](); err != nil {
+		t.Errorf("{{if $.Messages}}{{.}}: {{end}}%v: change the {{if $.Messages}}message{{else}}input{{end}}'s type, or limits in the definition", err)
 	}
+{{- end}}
 }

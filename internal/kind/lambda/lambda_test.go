@@ -268,7 +268,8 @@ func TestModuleBuildsPoliciesWithPolicyDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "jsonencode") {
+	// What the function's callers tell it is no policy.
+	if strings.Contains(strings.Replace(string(b), "RDK_CALLERS = jsonencode(var.callers)", "", 1), "jsonencode") {
 		t.Error("main.tf uses jsonencode; build policies with data \"aws_iam_policy_document\"")
 	}
 	if !strings.Contains(string(b), `data "aws_iam_policy_document" "assume_role"`) {

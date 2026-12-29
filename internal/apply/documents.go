@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -61,25 +62,30 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 			continue
 		}
 		given := map[string]string{}
+		attrs := maps.Clone(d.Attrs)
 		if c := callers[d.Name]; len(c) > 0 {
 			given = map[string]string{"input": c[0].Input, "output": c[0].Output}
+			attrs[schema.CalledBy] = c
 		}
-		attrs := maps.Clone(d.Attrs)
 		for _, field := range []string{"input", "output"} {
 			_, stated := attrs[field]
 			switch typ := given[field]; {
 			case typ != "" && stated:
 				c := callers[d.Name][0]
-				ds = append(ds, diag.Diagnostic{Code: diag.CodeAPIFunctionTypes, File: d.File, Field: field,
+				has := "each call has a method with types of its own"
+				if c.Message != "" {
+					has = "each " + c.Kind + " has a method that gets one message, of the type that the " + c.Kind + " names"
+				}
+				ds = append(ds, diag.Diagnostic{Code: c.Stated, File: d.File, Field: field,
 					Summary: fmt.Sprintf("%q is called by the %s %q, which gives it its types, so it cannot have an %s of its own", d.Name, c.Kind, c.Name, field),
-					Hint:    "remove " + field + "; each call has a method with types of its own, in handlers/" + d.Name + "/"})
+					Hint:    "remove " + field + "; " + has + ", in handlers/" + d.Name + "/"})
 				fallthrough
 			case typ != "":
 				attrs[field] = schema.TypeRef{AWS: typ}
 			case !stated:
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeMissingField, File: d.File, Field: field,
-					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api names the function %q", field, d.Name),
-					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here", field, d.Name)})
+					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api or queue names the function %q", field, d.Name),
+					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, put function: %s in the queue, and none here", field, d.Name, d.Name)})
 			}
 		}
 		out[i].Attrs = attrs
@@ -87,8 +93,9 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 	return out, ds
 }
 
-// checkCalledFunctions checks each function that a document names: that it is one, that it
-// answers in time in every environment, and that its limits can be used.
+// checkCalledFunctions checks each function that another definition calls: that it is one, that
+// the calls fit together, that it answers in time in every environment, and that its limits can
+// be used.
 func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
 	byName := map[string]parse.Definition{}
 	var functions []string
@@ -121,15 +128,39 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 				} else if len(functions) > 0 {
 					hint += ", or name one of the functions there are: " + strings.Join(functions, ", ")
 				}
-				at(diag.CodeAPIFunctionUnknown, summary, hint)
+				at(c.Unknown, summary, hint)
 				continue
 			}
-			if i > 0 {
+			first := callers[name][0]
+			if c.Kind != first.Kind {
+				at(diag.CodeFunctionCallersMixed, fmt.Sprintf("the %s %q cannot call the function %q, as the %s %q does: what it gets, and who sends it, would not be the same", c.Kind, c.Name, name, first.Kind, first.Name),
+					"give each a function of its own; they can share Go packages")
+				continue
+			}
+			if c.Shared {
+				if same := slices.IndexFunc(callers[name][:i], func(b generate.Caller) bool { return b.Method == c.Method }); same >= 0 {
+					ds = append(ds, diag.Diagnostic{Code: diag.CodeQueueMethodClash, File: c.File, Field: "name",
+						Summary: fmt.Sprintf("the method for %q would be %s, and so would that for %q", c.Name, c.Method, callers[name][same].Name),
+						Hint:    "rename one of the two, so that they differ in more than dashes; or give each a function of its own"})
+				}
+				if same := slices.IndexFunc(callers[name][:i], func(b generate.Caller) bool {
+					return b.Message != c.Message && lambda.TypeFileName(b.Message) == lambda.TypeFileName(c.Message)
+				}); same >= 0 {
+					ds = append(ds, diag.Diagnostic{Code: diag.CodeBadTypeRef, File: c.File, Field: "message",
+						Summary: fmt.Sprintf("the type %q, and %q of the %s %q, would both be seeded into %s", c.Message, callers[name][same].Message, c.Kind, callers[name][same].Name, lambda.TypeFileName(c.Message)),
+						Hint:    "rename one of them so the two differ in more than capitalisation, or use one type for both"})
+				}
+			} else if i > 0 {
 				at(diag.CodeAPIFunctionShared, fmt.Sprintf("the function %q answers calls of %q already, and a function belongs to one API", name, callers[name][0].Name),
 					"give the two APIs a function each; they can share Go packages")
 				continue
 			}
-			ds = append(ds, checkLimitsFrom(f, c)...)
+			if i == 0 { // else it is the same again
+				ds = append(ds, checkLimitsFrom(f, c)...)
+			}
+			if c.MaxTimeoutSeconds == 0 {
+				continue
+			}
 			ds = append(ds, tooSlow(f, c.Name, c.MaxTimeoutSeconds, given, envs)...)
 		}
 	}
@@ -140,13 +171,17 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 // refuse everyone. The lambda kind reports one from the input.
 func checkLimitsFrom(f parse.Definition, c generate.Caller) []diag.Diagnostic {
 	var ds []diag.Diagnostic
+	hint := "take the value from " + strings.Join(c.LimitsFrom, " or ") + ", as in caller.role"
+	if len(c.LimitsFrom) == 0 {
+		hint = "take the value from a field of the message, as in input.account"
+	}
 	check := func(field string, v offer.LimitValue) {
 		if v.Source == offer.FromInput || slices.Contains(c.LimitsFrom, string(v.Source)) {
 			return
 		}
 		ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitInputMismatch, File: f.File, Field: field,
 			Summary: fmt.Sprintf("%q has %q, and a caller of the %s %q never has that", field, v.From(), c.Kind, c.Name),
-			Hint:    "take the value from " + strings.Join(c.LimitsFrom, " or ") + ", as in caller.role"})
+			Hint:    hint})
 	}
 	for _, l := range f.Limits {
 		for _, v := range l.Values {

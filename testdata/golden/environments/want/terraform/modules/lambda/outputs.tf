@@ -20,3 +20,9 @@ output "role_name" {
   value       = aws_iam_role.this.name
   description = "Name of the function's IAM role, for a policy that a module attaches to it."
 }
+
+# Known before the function is there, so what only needs the timeout does not wait for it.
+output "timeout_seconds" {
+  value       = var.timeout_seconds
+  description = "Longest a single invocation may run, in seconds."
+}

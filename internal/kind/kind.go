@@ -193,17 +193,23 @@ type DocumentReader interface {
 	WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic)
 }
 
-// FunctionCaller is an optional capability of a DocumentReader: what its definitions create
-// calls functions of the project, which the file names.
+// FunctionCaller is an optional capability of a Module: what its definitions create calls
+// functions of the project, which each names in a field, or in a file (DocumentReader).
 //
 // This is the one place where a kind says so, and everything follows from it: the function's
 // definition has no input and output, rdk apply checks its timeout and its limits, and its
-// main uses the package that the kind's own Generate makes (schema.FunctionUse.Package).
+// main uses the package that GenerateCalls makes (schema.FunctionUse.Package).
 type FunctionCaller interface {
-	DocumentReader
-	// CallsFunctions lists the functions, and what each has to be like. attrs have been
-	// through WithDocument.
+	Module
+	// CallsFunctions lists the functions, and what each has to be like. It can be empty. attrs
+	// have been through WithDocument, if the kind has that.
 	CallsFunctions(attrs map[string]any) []schema.FunctionUse
+	// GenerateCalls emits the code for one function, once: callers are the attributes of every
+	// definition that calls it, sorted by name, which are all of this kind.
+	GenerateCalls(function string, callers []map[string]any, ctx emit.Context, out emit.Emitter) error
+	// CallGoRequires is the modules that this code imports directly. A project with no
+	// function that the kind calls is not asked for them.
+	CallGoRequires() []emit.GoRequire
 }
 
 // Offerer is an optional capability of a kind: other definitions may connect
