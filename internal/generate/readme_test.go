@@ -184,6 +184,8 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/dev/`" + `
   - path of its SSM parameters: ` + "`/values/dev/`" + `
+  - path of all addresses: ` + "`/shared/dev/`" + `
+  - path of its addresses: ` + "`/shared/dev/of-demo/`" + `
 - stage
   - plan role: ` + "`demo-stage-rdk-plan`" + `
   - apply role: ` + "`demo-stage-rdk-apply`" + `
@@ -192,6 +194,8 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/stage/`" + `
   - path of its SSM parameters: ` + "`/values/stage/`" + `
+  - path of all addresses: ` + "`/shared/stage/`" + `
+  - path of its addresses: ` + "`/shared/stage/of-demo/`" + `
 
 ### thumbnailer
 

@@ -165,6 +165,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
+  - path of the addresses that projects publish for each other: `/published/dev/`
+  - path of the addresses that it publishes: `/published/dev/demo/`
 - prod
   - plan role: `demo-prod-rdk-plan`
   - apply role: `demo-prod-rdk-apply`
@@ -173,6 +175,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
+  - path of the addresses that projects publish for each other: `/published/prod/`
+  - path of the addresses that it publishes: `/published/prod/demo/`
 
 ### sender
 

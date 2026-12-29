@@ -215,8 +215,21 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		node, _ := graph.Node(d.Name)
+		addresses, err := addressInputs(d, node)
+		if err != nil {
+			return tfRoot{}, err
+		}
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, addresses); err != nil {
+			return tfRoot{}, err
+		}
 		if _, createsRoles := r.(kind.RoleCreator); createsRoles {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, roleInputs()); err != nil {
+				return tfRoot{}, err
+			}
+		}
+		if _, usesProject := r.(kind.ProjectUser); usesProject {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputProject: projectOf(defs)}); err != nil {
 				return tfRoot{}, err
 			}
 		}
@@ -276,7 +289,15 @@ func withVariables(d parse.Definition, variables []settings.Variable) map[string
 	given := make([]settings.Setting, len(variables))
 	for i, v := range variables {
 		given[i] = v.Setting
-		delete(attrs, v.Path[0]) // so that withSettings makes a new map, and not in d's
+		// withSettings writes in the maps on the way to it, so they may not be d's.
+		in := attrs
+		for _, name := range v.Path[:len(v.Path)-1] {
+			inner, ok := in[name].(map[string]any)
+			if inner = maps.Clone(inner); !ok { // a list, of which every item is in the variables
+				inner = map[string]any{}
+			}
+			in[name], in = inner, inner
+		}
 	}
 	return withSettings(d, attrs, given)
 }
@@ -442,15 +463,16 @@ func providersDoc(project string) map[string]any {
 }
 
 // checkNames confirms that every Named resource has every name input it
-// declares in env. Apply stops on any naming error first, so a gap here is an
+// declares in env, and every address its parameter's. Apply stops on any naming error first, so a gap here is an
 // rdk bug; refusing is better than a variables file that deploys an empty name.
-func checkNames(defs []parse.Definition, env naming.Environment, names naming.Table) error {
+func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environment, names naming.Table) error {
 	for _, d := range defs {
-		n, ok := namedKind(d)
-		if !ok {
-			continue
+		node, _ := graph.Node(d.Name)
+		inputs := addressNames(d, node)
+		if n, ok := namedKind(d); ok {
+			inputs = append(inputs, n.NameInputs()...)
 		}
-		for _, in := range n.NameInputs() {
+		for _, in := range inputs {
 			if _, have := names.Get(env.Name, d.Name, in); !have {
 				return fmt.Errorf("%s: internal error: no name for input %q of %q in environment %q", d.File, in, d.Name, env.Name)
 			}

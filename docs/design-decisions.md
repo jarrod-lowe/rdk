@@ -474,6 +474,12 @@ sets them from `reviewers`). Each plan and apply job begins with a read-only
 bootstrap check that fails on a missing or foreign bootstrap and only warns
 when it is out of date.
 
+**A deployment applies the plan that it checked (2026-12-29, with DD-42).** `apply.sh` makes a plan of its own with the
+apply role, saves it, checks it (`check-deletions.sh`), and applies exactly that one. The plan of the pull
+request is still only for people to read, but it goes through the same check, and fails where the deployment would. If the
+state changes between the two steps, Terraform refuses the saved plan as stale and changes nothing. A saved plan can hold
+sensitive values, so it stays on the runner and is deleted at the end.
+
 ## DD-9 — Strict uniformity: identical resource graph everywhere; variation is values-only
 
 **Decision.** GOAL.md's rule stands *by choice*: every environment gets the
@@ -2016,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, and 8 since DD-39). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, and 10 since DD-43). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2168,7 +2174,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2365,6 +2371,127 @@ project would write this policy again.
 
 ---
 
+## DD-42 — Who can log in
+
+**Decision (the user's, 2026-12-29).** `kind: user-pool` is an Amazon Cognito user pool with every security setting fixed, so that
+no project can weaken its login by accident. The design is `docs/superpowers/specs/2026-12-29-user-pool-design.md`, with the list of
+those settings.
+
+- **A definition says who an app is, and never how a login works:** the scopes, the apps and their addresses, how many days a login
+  lasts, and deletion protection. The last two can come from `policy/user-pool`.
+- **No app has a secret.** A command and a web page could not keep one, and any branch can read what Terraform's state holds.
+- **`return_to` and `log_out_to` can be by type of environment**, which widens DD-38 to a list in an entry of a map. The keys, the check
+  that every environment has a value, and `rdk explain` are the same. The generated README has them with the pool.
+- **`log_out_to` is required.** Cognito's page for adding a passkey reuses a browser's login, so each app has to log out of the page
+  after every login. rdk cannot make an app do it, but it makes sure that each one can.
+- **The pool is made with the Cloud Control API**, by the AWS provider's general resource. The provider's own has no fields for passkeys
+  that count as MFA, or for the issuer, and two resources would undo each other. Session tracking is made in the same way. The provider's default tags
+  do not reach such a resource, so the module adds them.
+- **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
+  `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
+  have one address in a Region, so the check for equal names goes over accounts.
+- **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
+  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool or
+  the environment keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
+  `rdk apply` (DD-27). The way round is to turn protection off, in a deployment of its own.
+- **That check covers any user pool**, also one of a module of the user's. If the plan does not say whether a pool is protected, it
+  counts as protected. A login address whose pool is not in the plan is not judged.
+- **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
+- **A second pool of the same name stops the deployment**, with its ID and what to do. A deployment that fails halfway can leave one. The check is on the
+  login address, so our own pool is there by then, and the next deployment uses it.
+- **A plan warns** when a pool is deleted or replaced, when it loses its protection, and when a login address goes, as every passkey
+  goes with that.
+- **`rdk apply` warns when a module's `permissions` name `cognito-idp`** (`permission-cognito-secret`). Such a module can make a client with a
+  secret, which any branch could then read.
+
+- **The deploy roles hold a pool by its two tags alone**, as its ARN has only an id. Both roles read the settings of a pool that shows
+  both tags, and one that shows none is refused, as an app's settings can hold a secret. The apply role makes a pool only with both tags in
+  the request. It may do nothing with users, and neither role may read the secret of another service that logs people in.
+- **`RolesVersion` is 9**, so an administrator has to bootstrap again. Both roles may use the Cloud Control API on everything, the plan role only
+  to read, as AWS has no narrower choice. It uses the permissions of the role that asks, so it should add nothing.
+- **A project's own Terraform cannot read another rdk project's pool.** If it names `cognito-idp`, both roles get that service's reads, and the
+  tags refuse what is another project's, as for every service (DD-34). A pool with no tags can still be read.
+
+**Not chosen.** Settings for the password, MFA or the token's time, as each would be a way to weaken a login. The provider's own resource for the pool,
+until it has the fields.
+
+**Residual risk / still open.**
+
+- **The roles are not tried in AWS yet.** A live test has to show that Cloud Control uses the role's own permissions, that the tags of a new
+  pool count while it is made and straight after, and that the list of calls is complete.
+- **A type of resource from outside AWS can have a role of its own.** If an administrator activated one in the account, the apply role can use it
+  through Cloud Control.
+- **`rdk apply` says nothing of a new name for the pool or the environment**, as it does not know the old one. The pull request's plan
+  fails.
+- **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
+  one that it sent, and not with AWS. The apps, scopes and address are compared.
+- **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and
+  this is its own default.
+- **An app that does not log out of the page** leaves the way in that is described above.
+
+---
+
+## DD-43 — Addresses that projects publish for each other
+
+**Decision (the user's, 2026-12-29).** A project can publish the addresses of its entry points, and any rdk project in the same AWS
+account can read those of its environment with the same name. `kind: published-addresses` and `kind: external-addresses` do it,
+through SSM Parameter Store. The whole design is in `superpowers/specs/2026-12-29-published-addresses-design.md`.
+
+**Why.** Two repositories that use each other otherwise copy URLs and ARNs by hand, which puts account numbers in definitions and
+goes wrong when something is replaced. To read the other's Terraform state instead would show all that is in it.
+
+- **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
+  definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
+  they are a contract. An API has `url` and `arn`. A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
+  or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
+  hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
+- **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
+  address can move to another file. No two definitions publish the same one, and no two read the same project.
+- **Two kinds and not one**, as they share no field but the name and description.
+- **The naming policy decides where they are.** The default is `/published/<env>/<project>/<address>/<value>`. The environment comes
+  first, in a path that holds nothing else, because whoever may look in a path sees all that is below it. The policy gives three
+  answers: the environment's path (what its projects may read), the project's part (what it may write) and each name. rdk checks them:
+  a name is inside its project's path, no environment's path holds another's or the project's own parameters, and another project gets another path. The answers
+  cannot depend on the account or region, which rdk does not pass.
+- **The reader asks its own policy for the other project's names**, so both need the same one. If they differ, the address looks as if
+  it is missing, and the warning has the name that was looked for.
+- **No project can be called `published`**, as its own parameters would be where every project reads.
+- **What is missing is a warning, and an empty value.** So two projects can be deployed in any order, and removed too. The lookup is
+  one of a path, as Terraform stops if it asks for one parameter that is not there. A `check` block names each one
+  missing, and a test runs the pipeline's own scripts to see that this reaches the job's log.
+- **What is there and cannot be an address stops the deployment:** another type than `String`, or over 512 characters. The message names
+  the parameter, and never has its value. The publisher refuses an empty value too, and one of over 512.
+- **Both deploy roles may read the environment's path**, one parameter or a whole path at a time, and every other value stays refused, as in
+  DD-34. The old values of a published one are refused too. The denial names the path, as an Allow cannot undo one, so it is also in the denial for a
+  path that a definition opens. The apply role may write only in the project's own part, and only what has the project's tags, which AWS counts for a
+  new parameter as well. Both may list the names and descriptions of all parameters, as Terraform asks for that and AWS cannot narrow it.
+  `RolesVersion` is 10.
+- **What both roles have for this is in an inline policy of each**, and not in the policy that they share. There it took about half of the
+  1,403 characters that were left for what `permissions` add, at the longest names, and projects that fit before would have been refused.
+  Now the shared policy is 20 characters shorter than it was. Only a project that opens a path of parameters gets a longer
+  one, by one ARN. The two paths may have at most 64 characters, as each is in those policies several times.
+- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call. They are
+  in rdk's own copy, and its first line says where. Who asks for each permission, and why, is still in the template and in
+  `permissions.json`, as a person reads that before approving. A test compares the two by what they say.
+- **The values are shown in plans.** They are not secret, and a changed address should be seen in a review.
+- **A connection gives the addresses only.** Leave to call something is for R16. The size of an address is not known before the deployment,
+  so rdk warns if a function's variables may be too large, and does not refuse.
+
+**Not chosen.** Reading the other project's Terraform state, which has far more in it than addresses. An approval for each reader, which would
+be work for something that is not secret. `/<project>/<env>/`, where the project's own parameters are: a reader would see those too. One parameter
+with all the addresses as JSON, which a repository without rdk could not write a part of. An error for a missing address, which would make
+the order of deployments matter, and two projects that use each other could never start. A choice of environment for the reader, which
+would let `dev` call `prod`.
+
+**Residual risk / still open.**
+
+- **A false address.** An administrator, or a project with permissions that someone approved, could write one in another project's path.
+- **A module's output may hold something that is no address.** The review of the pull request is the only check.
+- **A reader has an old address until it is deployed again.**
+- **One account only.** Projects in two accounts cannot read each other's.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2401,7 +2528,9 @@ project would write this policy again.
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

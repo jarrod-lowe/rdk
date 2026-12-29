@@ -231,6 +231,14 @@ func (t table) text() string {
 	return strings.Join(lines, "\n")
 }
 
+// plain is a value as text. A list of texts has only addresses, which have no spaces in them.
+func plain(v any) string {
+	if list, ok := v.([]string); ok {
+		return strings.Join(list, " ")
+	}
+	return schema.ValueText(v)
+}
+
 // cell is a value in the table. Without one, rdk apply refuses the environment. A text
 // that the table would hide, break or confuse with that is in quotes.
 func cell(v settings.Value) string {
@@ -240,7 +248,7 @@ func cell(v settings.Value) string {
 	if v.Value == nil {
 		return none
 	}
-	text := schema.ValueText(v.Value)
+	text := plain(v.Value)
 	quoted := strconv.Quote(text)
 	if text == "" || text == none || strings.TrimSpace(text) != text || len(quoted) != len(text)+len(`""`) {
 		return quoted
@@ -290,7 +298,7 @@ func (t table) records() []diag.Diagnostic {
 			var lost []string
 			items := [][]diag.Attr{}
 			for _, v := range c[1:] {
-				lost = append(lost, fmt.Sprintf("%s (%s)", schema.ValueText(v.Value), t.source(v.Source, true)))
+				lost = append(lost, fmt.Sprintf("%s (%s)", plain(v.Value), t.source(v.Source, true)))
 				items = append(items, t.attrs(v))
 			}
 			text := fmt.Sprintf("%s is %s in %s: %s", r.setting, cell(c[0]), e.Name, t.source(c[0].Source, true))
@@ -323,7 +331,7 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 	case bool:
 		out = append(out, diag.Bool("value", value))
 	default:
-		out = append(out, diag.Str("value", schema.ValueText(value)))
+		out = append(out, diag.Str("value", plain(value)))
 	}
 	if v.Source.File != "" {
 		out = append(out, diag.Str("source", t.dir+"/"+v.Source.File))

@@ -7,13 +7,15 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "2e9043eb626dfafed85ea94c3e9ee8ffc5c7712b2ff47b7025136be40c0114ba",
-      "roles_version": 8,
+      "roles_template_sha256": "5a5cd45f2e349d96839991d5969e9cde25b7efe67a4331734878a8148b54e31d",
+      "roles_version": 10,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
       "role_path": "/rdk/demo/dev/",
       "role_boundary": "demo-dev-rdk-boundary",
-      "parameter_path": "/demo/dev/"
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/"
     },
     {
       "name": "prod",
@@ -21,13 +23,15 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod/terraform.tfstate",
       "stack": "demo-prod-rdk-bootstrap",
-      "roles_template_sha256": "2e9043eb626dfafed85ea94c3e9ee8ffc5c7712b2ff47b7025136be40c0114ba",
-      "roles_version": 8,
+      "roles_template_sha256": "5a5cd45f2e349d96839991d5969e9cde25b7efe67a4331734878a8148b54e31d",
+      "roles_version": 10,
       "plan_role": "demo-prod-rdk-plan",
       "apply_role": "demo-prod-rdk-apply",
       "role_path": "/rdk/demo/prod/",
       "role_boundary": "demo-prod-rdk-boundary",
-      "parameter_path": "/demo/prod/"
+      "parameter_path": "/demo/prod/",
+      "published_path": "/published/prod/",
+      "project_published_path": "/published/prod/demo/"
     }
   ],
   "all": [

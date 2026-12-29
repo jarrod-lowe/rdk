@@ -13,6 +13,7 @@ package naming
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -135,6 +136,8 @@ type NameShape struct {
 	MinLength int
 	MaxLength int
 	Forbidden []Affix
+	// Words are texts that the name may not have anywhere, in a longer word either.
+	Words []string
 }
 
 // Valid reports the first way the shape cannot be satisfied by any name.
@@ -151,6 +154,9 @@ func (s NameShape) Valid() error {
 		if a.Text == "" {
 			return errors.New("forbidden affix has no text")
 		}
+	}
+	if slices.Contains(s.Words, "") {
+		return errors.New("forbidden word has no text")
 	}
 	return nil
 }
@@ -190,6 +196,18 @@ type Namer interface {
 	// it: the deploy roles may be let read plain parameters nowhere else. So
 	// CheckParameterPath and PathsOverlap say what an answer must be.
 	ParameterPath(project string, env Environment) (string, error)
+	// PublishedPath decides the path in Parameter Store of every address that projects publish
+	// for each other in an environment (DD-43). Each project there may read all of it, so it may
+	// hold nothing else, and it is a function of the environment alone.
+	PublishedPath(env Environment) (string, error)
+	// ProjectPublishedPath decides the path inside PublishedPath that is one project's: the only
+	// one that it may write in.
+	ProjectPublishedPath(project string, env Environment) (string, error)
+	// PublishedName decides the full name of one value of one address, inside
+	// ProjectPublishedPath. A project that reads another's asks with the name of that one, and
+	// its own environment, so both need the same policy. Both names are Flat.
+	// CheckPublishedPath, PathsOverlap and CheckPublishedName say what the three answers must be.
+	PublishedName(project string, env Environment, address, value string) (string, error)
 	// Clashes is called once, after every request, and reports every pair of
 	// equal names in one namespace, in a fixed order.
 	Clashes() []Clash

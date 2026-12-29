@@ -48,6 +48,7 @@ func sampleDeployment() depDoc {
 			StackParameters: map[string]string{
 				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
 				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read", "ParameterPath": "/acme/" + name + "/",
+				"PublishedPath": "/published/" + name + "/", "ProjectPublishedPath": "/published/" + name + "/acme/",
 				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",
 				"StateBucket": "rdk-terraform-state-" + account + "-" + region + "-an",
 			},
@@ -716,6 +717,8 @@ func TestEnvironmentPinsTheRoleNames(t *testing.T) {
 		"a plan role name parameter":           {func(e *depEnv) { e.StackParameters["PlanRoleName"] = "OrganizationAccountAccessRole" }, "PlanRoleName"},
 		"another role path":                    {func(e *depEnv) { e.StackParameters["RolePath"] = "/" }, "RolePath"},
 		"another path of parameters":           {func(e *depEnv) { e.StackParameters["ParameterPath"] = "/payroll/" }, "ParameterPath"},
+		"another path of addresses":            {func(e *depEnv) { e.StackParameters["PublishedPath"] = "/" }, "PublishedPath"},
+		"another project's addresses":          {func(e *depEnv) { e.StackParameters["ProjectPublishedPath"] = "/published/dev/payroll/" }, "ProjectPublishedPath"},
 		"another boundary":                     {func(e *depEnv) { e.StackParameters["BoundaryPolicyName"] = "AdministratorAccess" }, "BoundaryPolicyName"},
 		"an apply role name parameter":         {func(e *depEnv) { e.StackParameters["ApplyRoleName"] = "AdministratorAccess" }, "ApplyRoleName"},
 	} {

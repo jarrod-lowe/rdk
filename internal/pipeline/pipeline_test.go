@@ -33,6 +33,7 @@ func sample() Spec {
 			Stack:    "acme-" + name + "-rdk-bootstrap", RolesTemplateSHA256: testRolesHash, RolesVersion: testRolesVersion,
 			PlanRole: "acme-" + name + "-rdk-plan", ApplyRole: "acme-" + name + "-rdk-apply",
 			RolePath: "/rdk/acme/" + name + "/", Boundary: "acme-" + name + "-rdk-boundary", ParameterPath: "/acme/" + name + "/",
+			PublishedPath: "/published/" + name + "/", ProjectPublishedPath: "/published/" + name + "/acme/",
 		}
 	}
 	return Spec{Project: "acme", Checks: []codecheck.Name{codecheck.GoTest}, Environments: []Environment{

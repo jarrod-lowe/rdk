@@ -84,7 +84,7 @@ func build(t *testing.T, items ...string) Policy {
 	return p
 }
 
-var acme = Values{Project: "acme", Environment: "dev", Account: "111122223333", Region: "ap-southeast-2", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/"}
+var acme = Values{Project: "acme", Environment: "dev", Account: "111122223333", Region: "ap-southeast-2", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/"}
 
 // The examples of the design, as the text in it.
 func TestTheDesignsExamples(t *testing.T) {
@@ -574,6 +574,37 @@ func TestWarnings(t *testing.T) {
 		errs, warnings := split(func() []Problem { _, p := parse(t, c.yaml); return p }())
 		if len(errs) > 0 || !slices.Equal(warnings, c.want) {
 			t.Errorf("%s: errors %v, warnings %v, want %v", name, errs, warnings, c.want)
+		}
+	}
+}
+
+// A client's secret could be read by any branch, whichever call makes the client. It is said
+// once for a definition, and not of what functions may do.
+func TestCognitoIsWarnedOf(t *testing.T) {
+	pools := strings.ReplaceAll(queue, "sqs", "cognito-idp")
+	for name, c := range map[string]struct {
+		yaml string
+		want []string
+	}{
+		"every action":     {item(pools), []string{"permissions[0].Action"}},
+		"one, in capitals": {item(strings.Replace(pools, "cognito-idp:*", "Cognito-IDP:CreateUserPool", 1)), []string{"permissions[0].Action"}},
+		"another service":  {item(queue), nil},
+		"twice":            {item(queue) + strings.TrimPrefix(item(pools), "permissions:\n") + strings.TrimPrefix(item(pools), "permissions:\n"), []string{"permissions[1].Action"}},
+	} {
+		_, problems := parse(t, c.yaml)
+		var got []string
+		for _, p := range problems {
+			if p.Code == diag.CodePermissionCognitoSecret {
+				got = append(got, p.Field)
+				if !diag.IsWarning(p.Code) || p.Summary == "" || p.Hint == "" {
+					t.Errorf("%s: %+v", name, p)
+				}
+			} else if !diag.IsWarning(p.Code) {
+				t.Errorf("%s: %+v", name, p)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }

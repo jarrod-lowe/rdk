@@ -2,10 +2,12 @@ package bootstrap
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 )
 
 // These tests hold both deploy roles to R2: neither reads what is stored in the
@@ -53,6 +55,11 @@ func readRefused() []policyCase {
 		{"secrets", false, "secretsmanager:GetSecretValue secretsmanager:BatchGetSecretValue", "arn:aws:secretsmanager" + acct + "secret:acme-dev-x", ownTags},
 		{"its own parameters", false, oneParam, "arn:aws:ssm" + acct + "parameter/acme/dev/x", ownTags},
 		{"another project's parameters", false, oneParam, "arn:aws:ssm" + acct + "parameter/payroll/x", nil},
+		{"what is published in another environment", false, oneParam, publishedARN + "prod/acme/api/url", ownTags},
+		{"another environment's path of it", false, "ssm:GetParametersByPath", publishedARN + "prod/acme", nil},
+		{"the path of every environment", false, "ssm:GetParametersByPath", "arn:aws:ssm" + acct + "parameter/published", nil},
+		{"an environment whose name begins the same", false, oneParam, publishedARN + "dev-x/acme/api/url", ownTags},
+		{"the old values of what is published, and many at once", false, "ssm:GetParameterHistory ssm:GetParameters", publishedARN + "dev/acme/api/url", ownTags},
 		{"users", false, users, "arn:aws:cognito-idp" + acct + "userpool/us-east-1_x", ownTags},
 		{"the organisation's users", false, "identitystore:DescribeUser identitystore:ListUsers", "arn:aws:identitystore:::user/x", nil},
 		{"a function's answer", false, "lambda:InvokeFunction lambda:InvokeFunctionUrl lambda:InvokeAsync", fnARN + "acme-dev-api", ownTags},
@@ -100,13 +107,30 @@ func readCalls() []policyCase {
 			policyCase{"a " + own.name + " with another name", false, own.actions, own.other, nil},
 			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
 	}
-	const profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
+	const (
+		profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
+		pool    = "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeResourceServer " +
+			"cognito-idp:DescribeManagedLoginBranding cognito-idp:DescribeManagedLoginBrandingByClient cognito-idp:GetUserPoolMfaConfig " +
+			"cognito-idp:GetUserPoolSessionConfiguration cognito-idp:GetUserPoolClientSessionConfiguration cognito-idp:ListTagsForResource cognito-idp:ListUserPoolClients"
+	)
 	return append(out,
 		policyCase{"its model's profile", true, profile, profileARN, ownTags},
 		policyCase{"a profile that is gone", true, profile, profileARN, nil},
 		policyCase{"another project's profile", false, profile, profileARN, otherTags},
 		policyCase{"another environment's profile", false, profile, profileARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 		policyCase{"AWS's own profile", false, profile, crossARN, nil},
+		// A pool's client can have a secret, and a pool's ARN has only an id. So these ask
+		// for both tags, and one that shows none is refused.
+		policyCase{"its user pool", true, pool, poolARN, ownTags},
+		policyCase{"a user pool with no tags", false, pool, poolARN, nil},
+		policyCase{"a user pool with only the project tag", false, pool, poolARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		policyCase{"a user pool with only the environment tag", false, pool, poolARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		policyCase{"another project's user pool", false, pool, poolARN, otherTags},
+		policyCase{"another environment's user pool", false, pool, poolARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"the secret of another service that logs people in", false, "cognito-idp:DescribeIdentityProvider cognito-idp:GetIdentityProviderByIdentifier", poolARN, ownTags},
+		policyCase{"which user pools and addresses there are", true, "cognito-idp:ListUserPools cognito-idp:DescribeUserPoolDomain", "*", nil},
+		policyCase{"a thing by Cloud Control, which reads it as this role", true, "cloudformation:DescribeType cloudformation:GetResource cloudformation:GetResourceRequestStatus", "*", nil},
+		policyCase{"what others asked of Cloud Control", false, "cloudformation:ListResourceRequests cloudformation:ListResources cloudformation:BatchDescribeTypeConfigurations", "*", nil},
 		policyCase{"its API", true, "apigateway:GET", apiARN, ownTags},
 		policyCase{"what is in its API", true, "apigateway:GET", apiARN + "/stages/$default", ownTags},
 		policyCase{"an API that is gone", true, "apigateway:GET", apiARN, nil},
@@ -117,6 +141,13 @@ func readCalls() []policyCase {
 		policyCase{"other things in Bedrock", false, "bedrock:GetModelInvocationLoggingConfiguration bedrock:ListInferenceProfiles bedrock:GetGuardrail", "*", ownTags},
 		policyCase{"a role in another path", false, role, roleARN + "teams/acme-dev-api", nil},
 		policyCase{"another project's role with no path, whose name fits", false, role, roleARN + "acme-dev-api", otherTags},
+		policyCase{"an address of its own", true, "ssm:GetParameter ssm:ListTagsForResource", publishedARN + "dev/acme/api/url", ownTags},
+		policyCase{"one that is gone", true, "ssm:GetParameter ssm:ListTagsForResource", publishedARN + "dev/acme/api/url", nil},
+		policyCase{"another project's address", true, "ssm:GetParameter", publishedARN + "dev/payroll/api/url", otherTags},
+		// AWS checks a look in a path by the path that the call gives, without a last slash.
+		policyCase{"all that another project publishes", true, "ssm:GetParametersByPath", publishedARN + "dev/payroll", nil},
+		policyCase{"the tags of another project's address", false, "ssm:ListTagsForResource", publishedARN + "dev/payroll/api/url", nil},
+		policyCase{"which parameters there are", true, "ssm:DescribeParameters", "arn:aws:ssm" + acct + "*", nil},
 		policyCase{"looking for log groups", true, "logs:DescribeLogGroups", logARN + "x", nil},
 		policyCase{"checking a policy", true, "access-analyzer:ValidatePolicy", "*", nil},
 		policyCase{"its own stack", true, "cloudformation:DescribeStacks", stackARN + "acme-dev-rdk-bootstrap/6f0d", nil},
@@ -125,7 +156,7 @@ func readCalls() []policyCase {
 		policyCase{"the state bucket's profile", true, "s3:GetBucketTagging", stateARN, nil},
 		policyCase{"the tracing layer", true, "lambda:GetLayerVersion", "arn:aws:lambda:ap-southeast-2:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4", nil},
 		policyCase{"another layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + acct + "layer:payroll:1", nil},
-		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes kinesis:DescribeStream ssm:DescribeParameters", "*", ownTags})
+		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes kinesis:DescribeStream ssm:DescribeDocument", "*", ownTags})
 }
 
 // The two roles, each with a policy that allows everything, as a mistake or a
@@ -188,6 +219,22 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 	}
 }
 
+// It is written twice in the template, also when a definition opens a path.
+func TestBothRolesHaveTheSameForAddresses(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []perm.Policy{{}, policyOf(t, parameterGrant)} {
+		text, err := RolesTemplate(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, f := parseYAML(t, string(text)), byDefault(t, "acme", "dev")
+		plan, apply := publishedStatements(t, doc, "PlanRole", f), publishedStatements(t, doc, "ApplyRole", f)
+		if len(plan) != 3 || !reflect.DeepEqual(plan, apply) {
+			t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+		}
+	}
+}
+
 // Each action is there for a case, so that none is lost by accident.
 func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
@@ -209,11 +256,21 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 func TestTheReadPolicyFollowsTheNames(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
-	f.path, f.read = "/teams/blue/", "reads-of-dev"
+	f.path, f.read, f.published, f.projectPublished = "/teams/blue/", "reads-of-dev", "/shared/dev/", "/shared/dev/of-acme/"
 	statements := applyStatements(t, f)
 	for arn, want := range map[string]bool{roleARN + "teams/blue/acme-dev-api": true, ownRole + "acme-dev-api": false, gone(ownRole + "acme-dev-api"): true} {
 		if allow, _ := verdict(t, statements, request{action: "iam:GetRole", resource: arn}); allow != want {
 			t.Errorf("reading %s: allowed %v, want %v", arn, allow, want)
+		}
+	}
+	for path, want := range map[string]bool{"shared/dev/other/x": true, "published/dev/other/x": false} {
+		if allow, deny := verdict(t, statements, request{action: "ssm:GetParameter", resource: "arn:aws:ssm" + acct + "parameter/" + path}); (allow && !deny) != want {
+			t.Errorf("reading the address %s: allowed %v and denied %v, want %v", path, allow, deny, want)
+		}
+	}
+	for path, want := range map[string]bool{"shared/dev/of-acme/x": true, "shared/dev/other/x": false, "published/dev/acme/x": false} {
+		if allow, _ := verdict(t, statements, request{action: "ssm:PutParameter", resource: "arn:aws:ssm" + acct + "parameter/" + path, keys: ownTags}); allow != want {
+			t.Errorf("writing the address %s: allowed %v, want %v", path, allow, want)
 		}
 	}
 	change := request{action: "iam:CreatePolicyVersion", resource: policyARN + "reads-of-dev", keys: maps.Clone(ownTags)}

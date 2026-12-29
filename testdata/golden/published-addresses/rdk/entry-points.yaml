@@ -1,0 +1,7 @@
+kind: published-addresses
+name: entry-points
+description: Where other projects find the emails
+addresses:
+  raw-email:
+    target: raw-email
+    values: { url: endpoint_url, arn: function_arn }

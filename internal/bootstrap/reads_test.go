@@ -38,7 +38,14 @@ func TestWhatPermissionsLetBothRolesRead(t *testing.T) {
 			{"another environment's", false, "sqs:GetQueueAttributes", queue + "acme-prod-jobs", otherEnvironment},
 			{"messages", false, "sqs:ReceiveMessage", queue + "acme-dev-jobs", ownTags},
 			{"a service that none names", false, "events:DescribeRule", "arn:aws:events" + account + "rule/acme-dev-x", ownTags},
-			{"parameters", false, "ssm:GetParameter ssm:DescribeParameters", param + "/acme/dev/settings/a", ownTags},
+			{"parameters", false, "ssm:GetParameter ssm:GetParametersByPath ssm:ListTagsForResource", param + "/acme/dev/settings/a", ownTags},
+			{"what is published", true, "ssm:GetParameter ssm:GetParametersByPath", param + "/published/dev/other/api/url", otherTags},
+		}},
+		{"user pools", []string{strings.ReplaceAll(queueGrant, "sqs", "cognito-idp")}, []policyCase{
+			{"another service that logs people in to its pool", true, "cognito-idp:DescribeIdentityProvider", poolARN, ownTags},
+			{"another project's pool, and its clients' secrets", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeIdentityProvider", poolARN, otherTags},
+			{"another environment's", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeIdentityProvider", poolARN, otherEnvironment},
+			{"users and tokens", false, "cognito-idp:ListUsers cognito-idp:AdminGetUser cognito-idp:ListUserPoolClientSecrets cognito-idp:GetTokensFromRefreshToken", poolARN, ownTags},
 		}},
 		{"a service held to names", []string{layerGrant}, []policyCase{
 			{"its own layer", true, "lambda:GetLayerVersion", "arn:aws:lambda" + account + "layer:acme-dev-x", nil},
@@ -55,6 +62,10 @@ func TestWhatPermissionsLetBothRolesRead(t *testing.T) {
 			{"another project's", false, "ssm:GetParameter", param + "/payroll/dev/settings/a", nil},
 			{"one in another account", false, "ssm:GetParameter", "arn:aws:ssm:us-east-1:222222222222:parameter/acme/dev/settings/a", nil},
 			{"the other ways to read it", false, "ssm:GetParameters ssm:GetParametersByPath ssm:GetParameterHistory", param + "/acme/dev/settings/a", ownTags},
+			// The denial is another then, and leaves these out as well.
+			{"what another project publishes", true, "ssm:GetParameter ssm:GetParametersByPath", param + "/published/dev/other/api/url", nil},
+			{"what is published in another environment", false, "ssm:GetParameter ssm:GetParametersByPath", param + "/published/prod/other/api/url", nil},
+			{"the history of what is published", false, "ssm:GetParameterHistory ssm:GetParameters", param + "/published/dev/other/api/url", nil},
 			{"an encrypted one's key", false, "kms:Decrypt", "arn:aws:kms" + account + "key/k", bySSM},
 			{"what there is", true, "ssm:DescribeParameters", "*", nil},
 			{"what a command said, and a way in", false, "ssm:GetCommandInvocation ssm:ListCommandInvocations ssm:GetAccessToken", "*", ownTags},
@@ -118,6 +129,7 @@ func TestTheReadPolicysSize(t *testing.T) {
 		}
 		s := strings.NewReplacer("${Project}", l.Project, "${Environment}", l.Environment, "${AWS::AccountId}", l.Account, "${AWS::Region}", l.Region, "${AWS::Partition}", l.Partition,
 			"${StateBucket}", strings.Repeat("b", 63), "${AWS::StackName}", l.Stack, "${ParameterPath}", l.ParameterPath,
+			"${PublishedPath}", l.PublishedPath, "${ProjectPublishedPath}", l.PublishedPath,
 			"${RolePath}", "/"+strings.Repeat("r", naming.MaxRolePathLength-2)+"/").Replace(string(b))
 		if strings.Contains(s, "${") {
 			t.Fatalf("not filled in: %s", s)
@@ -150,7 +162,7 @@ func TestTheApprovalSaysWhatBothRolesRead(t *testing.T) {
 		"ReadServices: Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in sqs; and read in ssm what a parameter needs, and the settings that a statement writes out a call for. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.",
 		"ReadNamed: Both roles, and so any branch, may make every BatchGet, Describe, Get and List call in lambda on what the statements name. That is settings, and whatever else those calls return that rdk does not deny.",
 		"NeverReadContents: Neither role may make the calls of ssm that rdk knows to return what is stored, or a way in, whatever the statements say.",
-		"NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. No other parameter can be read, and no encrypted one.",
+		"NeverReadParameters: Any branch can read the plain (not encrypted) parameters in ${parameter_path}settings/*. Of the others, only what projects publish for each other can be read, and no encrypted one.",
 	} {
 		if !strings.Contains(added, want) {
 			t.Errorf("permissions.json lacks %q:\n%s", want, added)

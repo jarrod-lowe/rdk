@@ -29,6 +29,10 @@ const (
 // definition may not have it.
 const phStack = "${stack}"
 
+// phPublishedPath is the path of all that projects publish for each other in the environment
+// (DD-43), also for rdk's own statement alone. It begins and ends with a slash.
+const phPublishedPath = "${published_path}"
+
 var placeholders = []string{phPrefix, phProject, phEnvironment, phAccount, phRegion, phPartition, phParameterPath}
 
 var (

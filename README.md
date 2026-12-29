@@ -754,6 +754,90 @@ defaults:
 
 A definition can also set its own number, as `burst: 40`. No value means "no limit".
 
+## Let people log in
+
+`rdk/people.yaml` makes a user pool of Amazon Cognito's, with the apps that people log in to:
+
+```yaml
+kind: user-pool
+name: people
+description: Everyone who can use the notes
+scopes:
+  api: Read and change your own notes
+clients:
+  cli:
+    description: The command
+    return_to: [http://localhost:8765/callback]
+    log_out_to: [http://localhost:8765/done]
+  web:
+    description: The web app
+    return_to:
+      default: [https://test.example.com/callback]
+      prod: [https://notes.example.com/callback]
+    log_out_to:
+      default: [https://test.example.com/]
+      prod: [https://notes.example.com/]
+```
+
+- **People log in on Cognito's own pages**, with their email address and a passkey, or a password and a code from an
+  authenticator app. Only an administrator can add someone. No definition can change this.
+- **`scopes` says what a token can be for.** In a token the name has the project's in front, such as `notes/api`. An app
+  can ask for all of them, or only for those in its own `scopes`.
+- **`return_to` and `log_out_to` are where the pages may send people.** Each is one list, or a list for each type of
+  environment. An address starts with `https://`, or is on the person's own computer, such as `http://localhost:8765/callback`.
+- **No app has a secret.** The app logs in with a code and PKCE.
+- **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
+- **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
+  project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
+  every passkey is useless. So the pipeline stops a new name while the pool has deletion protection.
+
+Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
+All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
+
+### What each app has to do
+
+**Log out of Cognito's page as soon as the app has its tokens.** The app opens the pool's logout address in the same
+browser. The page for adding a passkey reuses a login in the browser. Whoever uses that browser next could add a passkey
+of their own, and get in later from anywhere. rdk cannot do this for the app.
+
+To add a passkey, a person logs in, opens the pool's page for it, and is then logged out of the page. The first login
+is always with the password that the administrator gave them, and they set up an authenticator app then.
+
+A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
+`passkey_addresses`, as it has the outputs of anything else. None of them is secret.
+
+### How long a login lasts
+
+Someone stays logged in for 30 days. That counts from the login, and using the app does not extend it. A policy can give another number by
+type of environment, as in `rdk/logins.yaml`:
+
+```yaml
+kind: policy/user-pool
+name: logins
+description: How long a login lasts
+defaults:
+  login_days: { default: 7, prod: 30 }
+```
+
+A pool can also say `login_days` itself.
+
+### Delete a user pool
+
+Every pool has deletion protection. To delete one with all its users:
+
+1. Set `deletion_protection: false` in its definition, and deploy.
+2. Remove the definition, and deploy again.
+
+The plan in the pull request warns of both. If you start with the second step, the pipeline stops before it changes
+anything. AWS protects only the pool itself, so without that check the apps and the login address would be gone first, and
+nobody could log in. A new name for a pool takes the same two steps. The check also covers an `aws_cognito_user_pool`, and
+its login address, in Terraform of your own.
+
+### If there is a second pool
+
+A deployment that fails while it makes a pool can leave one behind that rdk does not know of. The next deployment then
+stops, and gives the ID of the other pool. Check in the Cognito console that it has no users, delete it, and deploy again.
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
@@ -790,6 +874,81 @@ model's ID.
   for some seconds, and now and then for some minutes, so let the function try again.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
+
+## Let another project find an address
+
+Projects in one AWS account can tell each other where their entry points are. Nobody has to copy a URL, or an ARN
+that has the account number in it. In the project that has the entry point, here called `mail-core`, `rdk/raw-email.yaml` is a
+module that you write, in `terraform/raw-email/`, and `rdk/entry-points.yaml` publishes two of its outputs:
+
+```yaml
+kind: terraform
+name: raw-email
+description: Gives one email as it arrived
+outputs:
+  endpoint_url: { description: Where to ask for an email }
+  function_arn: { description: The function that answers }
+```
+
+```yaml
+kind: published-addresses
+name: entry-points
+description: Where other projects find the emails
+addresses:
+  raw-email:
+    target: raw-email
+    values:
+      url: endpoint_url
+      arn: function_arn
+```
+
+In a project that wants them, `rdk/mail-service.yaml` says what to read. The project can be in another repository:
+
+```yaml
+kind: external-addresses
+name: mail-service
+description: Where the emails are
+project: mail-core
+addresses:
+  raw-email: [url, arn]
+```
+
+A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_RAW_EMAIL_URL` and
+`MAIL_SERVICE_RAW_EMAIL_ARN`. A module of your own gets `var.mail_service.raw_email_url` and
+`var.mail_service.raw_email_arn`.
+
+- **`dev` reads what `dev` published**, and `prod` what `prod` did. A definition cannot choose another environment.
+- **An address is empty until the other project has published it.** The plan and the deployment warn, with the
+  exact name that they looked for, and go on. So the two projects can be deployed in any order, and the code must
+  handle an empty value. A misspelt name looks the same as one that is not published yet.
+- **A new or changed address arrives at the reader's own next deployment.** So keep an old address working until
+  every reader has been deployed again. One that is no longer published becomes empty.
+- **It only says where something is.** Whoever is to call it still needs to be allowed to.
+- **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
+  can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
+  you can check that it is an address.
+- **Only an entry point can be published.** That is an `http-api`, a `user-pool` or a module of your own. A bucket,
+  a table, a function and an AI model belong to their own project.
+- **An API and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and `arn`, which
+  is how the ARN of each of its calls starts. A pool publishes `issuer`, `login-url`, and `<client>-client-id` for each
+  of its clients, such as `web-client-id`.
+- **One definition has all that is read from one project**, and one address is in one definition. What a
+  `published-addresses` is called does not matter to others, so an address can move to another file.
+
+Both projects ask rdk's naming policy where the addresses are, so **both need the same policy**. If they differ, the
+address looks as if it is not published, and the warning shows the name that the reader looked for. rdk's
+own policy has them at `/published/<environment>/<project>/<address>/<value>`. So no project can be called `published`.
+
+**A repository without rdk can publish too**, in Terraform of its own that runs with its own permissions. The
+name has to be exactly what the policy gives, and the type `String`. A value has at most 512 characters:
+
+```hcl
+resource "aws_ssm_parameter" "raw_email_url" {
+  name  = "/published/dev/mail-core/raw-email/url"
+  type  = "String"
+  value = aws_lambda_function_url.raw_email.function_url
+}
+```
 
 ## Approve production
 

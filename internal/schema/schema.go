@@ -64,8 +64,8 @@ const (
 
 	// MapType is a mapping from names to values that all follow Field.Item's
 	// rules: a value that is a string (StringType, IdentifierType), a whole number
-	// (IntType), true or false (BoolType), any of those (ScalarType), a list (ListType), or
-	// an object (ObjectType, described by Item.Fields). The keys are free, so they are not fields;
+	// (IntType), true or false (BoolType), any of those (ScalarType), a list (ListType,
+	// described by Item.Item), or an object (ObjectType, described by Item.Fields). The keys are free, so they are not fields;
 	// each must follow the resource-name rule, or the field's own KeyPattern. It exists for
 	// data keyed by a name the author chooses, such as the accounts of a
 	// deployment file. The parsed value is a map[string]any holding strings, ints, bools,
@@ -230,6 +230,10 @@ type Field struct {
 	// ByType. It is only for items of ScalarType, and they reach ModuleCall as text: one
 	// that differs between environments as a reference to the variables files. ModuleCall
 	// must have an input with the field's name. A test over the registry checks.
+	//
+	// It also marks a ListType field of the objects in such a map (DD-42): one list, or a
+	// mapping with a list for each type. That reaches ModuleCall as a list, or a reference
+	// to one.
 	//
 	// It is also for a StringType setting of the objects in a kind's own ListType field, whose
 	// value is then one text, or a text for each type of environment. ModuleCall gets such a

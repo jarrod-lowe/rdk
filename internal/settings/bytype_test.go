@@ -77,6 +77,59 @@ func TestVariables(t *testing.T) {
 	}
 }
 
+func pool(clients map[string]any) parse.Definition {
+	return parse.Definition{Kind: "user-pool", Name: "people", File: "people.yaml", Attrs: map[string]any{
+		"name": "people", "description": "d", "scopes": map[string]any{"api": "d"}, "clients": clients}}
+}
+
+// A list in an entry of a map, by type of environment. What is the same everywhere is not in
+// the variables files, whichever way it was written.
+func TestListsByType(t *testing.T) {
+	type byType = schema.ByType
+	a, b := []string{"https://a.example.com/", "https://b.example.com/"}, []string{"https://b.example.com/", "https://a.example.com/"}
+	d := pool(map[string]any{
+		"cli": map[string]any{"description": "d", "return_to": a, "log_out_to": byType{"default": b, "prod": b}},
+		"web": map[string]any{"description": "d", "return_to": byType{"default": a, "prod": b}, "log_out_to": byType{"dev": a, "prod": b}},
+	})
+	table, ds := Resolve([]parse.Definition{d, env("dev", "dev"), env("prod", "prod")})
+	if len(ds) > 0 {
+		t.Fatalf("%+v", ds)
+	}
+	same := map[string]any{}
+	for _, v := range table.Variables("people") {
+		same[v.Name] = v.Same
+	}
+	if diff := cmp.Diff(map[string]any{"clients.cli.return_to": a, "clients.cli.log_out_to": b, "clients.web.return_to": nil, "clients.web.log_out_to": nil}, same); diff != "" {
+		t.Error(diff)
+	}
+	for e, want := range map[string][]string{"dev": a, "prod": b} {
+		if diff := cmp.Diff(map[string]map[string]any{"people": {"clients.web.return_to": want, "clients.web.log_out_to": want}}, table.Varying(e)); diff != "" {
+			t.Errorf("%s: %s", e, diff)
+		}
+	}
+	// With no environments, it differs if two types do.
+	if table, ds = Resolve([]parse.Definition{d}); len(ds) > 0 || !table.Varies() {
+		t.Errorf("%+v", ds)
+	}
+}
+
+func TestAListByTypeThatIsWrong(t *testing.T) {
+	list := []string{"https://a.example.com/"}
+	for name, tt := range map[string]struct {
+		value       schema.ByType
+		code, field string
+	}{
+		"no value for prod":     {schema.ByType{"dev": list}, diag.CodeEnvironmentValueMissing, "clients.web.return_to"},
+		"empty":                 {schema.ByType{}, diag.CodeEnvironmentValueMissing, "clients.web.return_to"},
+		"an environment's name": {schema.ByType{"default": list, "live": list}, diag.CodeEnvironmentTypeUnknown, "clients.web.return_to.live"},
+	} {
+		_, ds := Resolve([]parse.Definition{pool(map[string]any{"web": map[string]any{"description": "d", "return_to": tt.value, "log_out_to": list}}), env("live", "prod")})
+		if len(ds) != 1 || ds[0].Code != tt.code || ds[0].Field != tt.field || ds[0].File != "people.yaml" {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+}
+
 // What a policy gives and what a definition gives are side by side in one variables file.
 func TestVariablesAreBesideWhatPoliciesGive(t *testing.T) {
 	d := function("f", map[string]any{"size_policy": "large", "variables": map[string]any{"A_A": schema.ByType{"dev": 1, "prod": 2}, "B_B": schema.ByType{"dev": 3, "prod": 4}}})
@@ -122,11 +175,48 @@ func TestVariablesThatAreWrong(t *testing.T) {
 }
 
 // The module of a kind with variables by type must take them, as text, in an input with the
-// field's name, and those of a list's objects as a map by their place. Only a kind's own field may
-// be one of the two, as nothing else is looked at here.
+// field's name, and those of a list's objects as a map by their place. One with lists by type in
+// the objects of a map must take those as they are, in the same place. Nothing else may be by
+// type, as nothing else is looked at here.
 func TestKindsWithItemsByType(t *testing.T) {
 	if schema.DefaultType != policy.Default {
 		t.Errorf("a definition's key is %q and a policy's %q", schema.DefaultType, policy.Default)
+	}
+	const reference = "${a reference}"
+	// By the kind, the empty name that a map's item has, and the field.
+	listsInAMap := map[string]bool{}
+	for _, k := range kind.All() {
+		for _, f := range k.Schema().Fields {
+			if f.Type != schema.MapType || f.Item.Type != schema.ObjectType {
+				continue
+			}
+			entry := map[string]any{}
+			for _, i := range f.Item.Fields {
+				if i.ByType && i.Type == schema.ListType {
+					entry[i.Name] = reference
+					listsInAMap[k.Name()+" "+f.Item.Name+" "+i.Name] = true
+					if !strings.Contains(i.Description, "type of environment") {
+						t.Errorf("%s: the description of %s does not say that it can be by type", k.Name(), i.Name)
+					}
+				}
+			}
+			if len(entry) == 0 {
+				continue
+			}
+			inputs, err := k.(kind.Module).ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: map[string]any{"KEY": entry}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := inputs[f.Name].(map[string]any)["KEY"].(map[string]any)
+			for name := range entry {
+				if got[name] != reference {
+					t.Errorf("%s: %s of %s is %v in the module's input", k.Name(), name, f.Name, got[name])
+				}
+			}
+		}
+	}
+	if len(listsInAMap) == 0 {
+		t.Error("no kind has lists by type, so this tested nothing of them")
 	}
 	var nested func(k string, f schema.Field)
 	nested = func(k string, f schema.Field) {
@@ -135,7 +225,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			inner = append(inner, *f.Item)
 		}
 		for _, i := range inner {
-			if i.ByType {
+			if i.ByType && !listsInAMap[k+" "+f.Name+" "+i.Name] {
 				t.Errorf("%s: %s has a field %s inside it that is by type", k, f.Name, i.Name)
 			}
 			nested(k, i)
@@ -162,7 +252,6 @@ func TestKindsWithItemsByType(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s has variables by type in %s and no module", k.Name(), f.Name)
 			}
-			const reference = "${a reference}"
 			inputs, err := m.ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: map[string]any{"KEY": reference}})
 			if err != nil {
 				t.Fatal(err)

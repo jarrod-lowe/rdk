@@ -78,7 +78,14 @@ fi
 case "$1" in
 init)
   if [ -e "$chdir/backend_override.tf.json" ]; then echo "(init saw the backend override)" >> "$CALLS"; fi ;;
-show) cat "$FAKE_PLAN_JSON" ;;
+plan)
+  for a in "$@"; do
+    case "$a" in -out=*) echo "a saved plan" > "${a#-out=}" ;; esac
+  done ;;
+show) if [ -n "${FAKE_PLAN_JSON:-}" ]; then cat "$FAKE_PLAN_JSON"; else echo '{"format_version": "1.2"}'; fi ;;
+apply) # only a plan that was saved
+  for a in "$@"; do :; done
+  [ "$(cat "$a")" = "a saved plan" ] || exit 9 ;;
 esac
 `
 
@@ -361,7 +368,7 @@ const tfErrors = `╷
 func TestTerraformErrorsBecomeAnnotations(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ script, step, status string }{
-		{"apply.sh", "init", "1"}, {"apply.sh", "workspace", "1"}, {"apply.sh", "apply", "3"}, {"plan.sh", "init", "1"}, {"plan.sh", "plan", "2"},
+		{"apply.sh", "init", "1"}, {"apply.sh", "workspace", "1"}, {"apply.sh", "plan", "2"}, {"apply.sh", "apply", "3"}, {"plan.sh", "init", "1"}, {"plan.sh", "plan", "2"},
 	} {
 		t.Run(c.script+" "+c.step, func(t *testing.T) {
 			s := newSandbox(t, sample())
@@ -774,7 +781,10 @@ func TestApplyScript(t *testing.T) {
 	want := []string{
 		"terraform init -input=false -no-color -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend -backend-config=bucket=rdk-terraform-state-111111111111-ap-southeast-2-an -backend-config=region=ap-southeast-2",
 		"terraform workspace select -or-create stage",
-		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json",
+		"terraform plan -input=false -no-color -lock-timeout=10m -var-file=environments/stage.tfvars.json -var-file=" + s.tmp + "/rdk-deployment-stage.tfvars.json -out=" + s.tmp + "/rdk-apply-stage.tfplan",
+		"terraform show -json " + s.tmp + "/rdk-apply-stage.tfplan",
+		// The plan holds the variables, and Terraform refuses to be given them again.
+		"terraform apply -input=false -no-color -auto-approve -lock-timeout=10m " + s.tmp + "/rdk-apply-stage.tfplan",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
@@ -1100,6 +1110,7 @@ func stackDoc(status, repositoryID, hash string, params map[string]string) strin
 	p := map[string]string{
 		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
 		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "ParameterPath": "/acme/dev/",
+		"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/acme/",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
 	for k, v := range params {
@@ -1229,9 +1240,11 @@ func TestBootstrapCheckRolePath(t *testing.T) {
 	const readme = "rdk-managed/bootstrap/workloads-dev/README.md"
 	const role = "an apply that creates or changes an IAM role will fail until"
 	for param, c := range map[string]struct{ was, want, plan string }{
-		"RolePath":           {"/old/dev/", "/rdk/acme/dev/", role},
-		"BoundaryPolicyName": {"old-boundary", "acme-dev-rdk-boundary", role},
-		"ParameterPath":      {"/old/dev/", "/acme/dev/", "a module's parameters may be refused, and an apply will stop, until"},
+		"RolePath":             {"/old/dev/", "/rdk/acme/dev/", role},
+		"BoundaryPolicyName":   {"old-boundary", "acme-dev-rdk-boundary", role},
+		"ParameterPath":        {"/old/dev/", "/acme/dev/", "a module's parameters may be refused, and an apply will stop, until"},
+		"PublishedPath":        {"/old/dev/", "/published/dev/", "published addresses may be refused, and an apply will stop, until"},
+		"ProjectPublishedPath": {"/old/dev/acme/", "/published/dev/acme/", "published addresses may be refused, and an apply will stop, until"},
 	} {
 		for _, was := range []string{c.was, ""} { // "": the stack has no such parameter
 			s := checkBootstrap(t, nil)

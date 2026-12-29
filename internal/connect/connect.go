@@ -40,6 +40,10 @@ type Node struct {
 	Limits     []offer.Limit // what one caller may do through Out, sorted by name
 	// ForLimits is what Limits need of the role themselves, which no connection gives.
 	ForLimits []offer.Rendered
+	// Publishes is what it publishes for other projects, sorted by address and value, and
+	// PublishedAs what others publish of it.
+	Publishes   []PublishedValue
+	PublishedAs []PublishedAs
 }
 
 // Link is one resolved connection, as seen from the consumer.
@@ -262,6 +266,17 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 	}
 
+	published, problems := Published(consumers, lookup)
+	ds = append(ds, problems...)
+	for _, d := range consumers {
+		for _, v := range published[d.Name] {
+			n, t := node(d), node(byName[v.Target])
+			n.Publishes = append(n.Publishes, v)
+			t.PublishedAs = append(t.PublishedAs, PublishedAs{Publisher: d.Name, Address: v.Address, Value: v.Value})
+		}
+	}
+	ds = append(ds, checkReaders(consumers, lookup, pn.project)...)
+
 	g := Graph{}
 	for _, n := range nodes {
 		sort.SliceStable(n.In, func(i, j int) bool { return n.In[i].Consumer < n.In[j].Consumer })
@@ -452,7 +467,9 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 		}
 		unnamed := false
 		for _, l := range links {
-			unnamed = unnamed || pn.unnamed(l.Target)
+			tk, _ := lookup(l.TargetKind)
+			_, named := tk.(kind.Named)
+			unnamed = unnamed || named && pn.unnamed(l.Target)
 		}
 		for _, fe := range cons.CheckReceived(c.Attrs, received, pn.envs) {
 			if unnamed && fe.Code == diag.CodeEnvironmentSizeUnchecked {
@@ -632,7 +649,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.
 				return fail(diag.Diagnostic{
 					Code: diag.CodeConnectionBadKey, File: c.File, Field: field,
 					Summary: fmt.Sprintf("%q connects to %q, which would give %q (kind %q) the key %q, and it cannot take it: %v", field, cn.Target, c.Name, c.Kind, kv.Key, err),
-					Hint:    fmt.Sprintf("the key is built from the target's name; rename %q to something the receiving kind accepts", cn.Target),
+					Hint:    fmt.Sprintf("the key is built from the target's name and that of what it gives; rename %q, or what it gives, to something the receiving kind accepts", cn.Target),
 				})
 			}
 		}
