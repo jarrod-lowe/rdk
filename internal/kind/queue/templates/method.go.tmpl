@@ -2,9 +2,7 @@ package {{.Package}}
 
 import (
 	"context"
-
-{{- if .Limits}}
-
+{{if .Limits}}
 	"{{.Limits}}"
 {{- end}}
 	"{{.Runtime}}"

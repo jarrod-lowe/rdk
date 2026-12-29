@@ -8,7 +8,7 @@ const catalogueText = "A queue with a function gives it each message, and a meth
 	"message 14 days after it was sent, from either queue.\n\n" +
 	"To send set-aside messages back, once their cause is fixed, an administrator can:\n\n" +
 	"1. In the SQS console, choose the set-aside queue, and then **Start DLQ redrive**.\n" +
-	"2. Choose **Redrive to source queue(s)**, and then **DLQ redrive**.\n\n" +
+	"2. Choose **Redrive to source queue(s)**, and then **Redrive messages**.\n\n" +
 	"Or with the AWS CLI, and the ARN of the set-aside queue:\n\n" +
 	"```sh\n" +
 	"aws sqs start-message-move-task --source-arn <the set-aside queue's ARN>\n" +

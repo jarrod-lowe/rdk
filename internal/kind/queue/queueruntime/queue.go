@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"reflect"
 	"runtime/debug"
@@ -206,7 +207,7 @@ func (d *Dispatcher) hide(ctx context.Context, record events.SQSMessage, name st
 	if err != nil {
 		return errors.New("SQS has no address in the queue's Region")
 	}
-	if err := d.wait(ctx, endpoint.URI.JoinPath(parts[4], name).String(), record.ReceiptHandle, seconds); err != nil {
+	if err := d.wait(ctx, endpoint.URI.JoinPath(url.PathEscape(parts[4]), url.PathEscape(name)).String(), record.ReceiptHandle, seconds); err != nil {
 		return errors.New(reason(err))
 	}
 	return nil

@@ -416,3 +416,25 @@ clients.web.log_out_to  https://a.example.com/                      https://a.ex
 		t.Errorf("%+v", last)
 	}
 }
+
+// Its waits are a list. The default policy is rdk's own, and another replaces the list whole.
+func TestAQueue(t *testing.T) {
+	queue := "kind: queue\nname: jobs\ndescription: d\nfunction: worker\nmessage: { type: Job }\nsenders: [{ rule: { default: test-rule, prod: live } }]\n"
+	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod, "jobs.yaml": queue, "worker.yaml": "kind: lambda\nname: worker\ndescription: d\n"}
+	for first, policy := range map[string]string{
+		`retry.waits_seconds  [60, 300, 900, 3600]  [60, 300, 900, 3600]  rdk's own default`:        "",
+		`retry.waits_seconds  [5]        []         retry "quick" in rdk/queues.yaml, by a default`: "kind: policy/queue\nname: queues\ndescription: d\nretries:\n  quick:\n    waits_seconds: { default: [5], prod: [] }\ndefaults:\n  retry: { default: quick }\n",
+	} {
+		delete(files, "queues.yaml")
+		if policy != "" {
+			files["queues.yaml"] = policy
+		}
+		got, _, err := resource(t, "jobs", "", files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Split(got.Text.Summary, "\n"); len(lines) != 6 || lines[1] != first || !strings.HasPrefix(lines[5], "senders[0].rule ") {
+			t.Errorf("want the first setting %s\n%s", first, got.Text.Summary)
+		}
+	}
+}

@@ -654,7 +654,7 @@ message 14 days after it was sent, from either queue.
 To send set-aside messages back, once their cause is fixed, an administrator can:
 
 1. In the SQS console, choose the set-aside queue, and then **Start DLQ redrive**.
-2. Choose **Redrive to source queue(s)**, and then **DLQ redrive**.
+2. Choose **Redrive to source queue(s)**, and then **Redrive messages**.
 
 Or with the AWS CLI, and the ARN of the set-aside queue:
 
