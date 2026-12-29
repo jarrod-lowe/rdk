@@ -32,6 +32,7 @@
         "ZEBRA_PHOTOS_BUCKET_NAME": "${module.zebra-photos.name}"
       },
       "description": "Archives photos and writes logs",
+      "environment": "${var.environment}",
       "log_group_name": "${replace(replace(var.names[\"archiver\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"archiver\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

@@ -81,7 +81,11 @@ func (o Out) statement(fill func(string) string) object {
 	if o.Deny {
 		effect = "Deny"
 	}
-	out := object{{"Sid", o.Sid}, {"Effect", effect}}
+	var out object
+	if o.Sid != "" {
+		out = append(out, entry{"Sid", o.Sid})
+	}
+	out = append(out, entry{"Effect", effect})
 	if o.NotAction != nil {
 		out = append(out, entry{"NotAction", one(o.NotAction, same)})
 	} else {

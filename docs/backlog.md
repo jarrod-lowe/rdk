@@ -11,7 +11,7 @@ out. An organisation can enforce the namespace in AWS with the
 `s3:x-amz-bucket-namespace` condition key; `account_local: false` then fails at
 apply with `AccessDenied`. A policy (DD-7) could refuse it in `rdk apply`.
 
-**What it touches.** Policies (`kind: policy`, DD-29) exist. What is missing is the rules that no definition may
+**What it touches.** Policies (DD-29, DD-36) exist. What is missing is the rules that no definition may
 break: DD-7's mandates. Section 3 of `docs/superpowers/specs/2026-12-27-policies-design.md` has what is decided.
 
 ## ISO-partition regions

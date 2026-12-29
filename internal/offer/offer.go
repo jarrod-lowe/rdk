@@ -68,6 +68,8 @@ func (o Offer) Validate() error {
 			return fmt.Errorf("setting %q has no example", f.Name)
 		case f.Required && f.Default != nil:
 			return fmt.Errorf("setting %q is required and has a default, which can never apply", f.Name)
+		case f.InLimit && (f.Type != schema.StringType || len(f.Choices) > 0):
+			return fmt.Errorf("setting %q may hold a caller's value in a limit, so it has to be a free text", f.Name)
 		}
 		seen[f.Name] = true
 	}
@@ -206,6 +208,8 @@ type IdentityPolicy struct {
 	Effect    string // "Allow" or "Deny"
 	Actions   []string
 	Resources []Value
+	// Condition is IAM's, as it is: its values cannot refer to an output.
+	Condition []perm.Operator
 }
 
 // Length bounds how long a delivered value is, in bytes (the unit a
@@ -321,8 +325,7 @@ func (e Effect) Permission() (ServicePermission, bool) {
 }
 
 // Access is what the consumer's role may do, as statements of a module's `access`,
-// whose resources name outputs of the target. Unlike Policy it can hold conditions,
-// and the consumer gets it as one finished policy: see AccessPolicy.
+// whose resources name outputs of the target. Unlike for Policy, the consumer gets it as one finished policy: see AccessPolicy.
 func Access(statements []perm.Statement) Effect { return Effect{access: slices.Clone(statements)} }
 
 // Access returns the statements, if that is the member set.
@@ -331,6 +334,13 @@ func (e Effect) Access() ([]perm.Statement, bool) { return slices.Clone(e.access
 // Policy is an identity policy statement effect.
 func Policy(effect string, actions []string, resources []Value) Effect {
 	return Effect{policy: &IdentityPolicy{Effect: effect, Actions: slices.Clone(actions), Resources: slices.Clone(resources)}}
+}
+
+// PolicyWith is Policy for a statement that may have a condition.
+func PolicyWith(p IdentityPolicy) Effect {
+	e := Policy(p.Effect, p.Actions, p.Resources)
+	e.policy.Condition = slices.Clone(p.Condition)
+	return e
 }
 
 // Pair is a key-value effect.
@@ -344,7 +354,7 @@ func (e Effect) Policy() (IdentityPolicy, bool) {
 		return IdentityPolicy{}, false
 	}
 	p := *e.policy
-	p.Actions, p.Resources = slices.Clone(p.Actions), slices.Clone(p.Resources)
+	p.Actions, p.Resources, p.Condition = slices.Clone(p.Actions), slices.Clone(p.Resources), slices.Clone(p.Condition)
 	return p, true
 }
 
@@ -400,6 +410,11 @@ func (e Effect) Valid() error {
 				return fmt.Errorf("policy resource: %w", err)
 			}
 		}
+		for _, op := range p.Condition {
+			if op.Name == "" || len(op.Keys) == 0 || slices.ContainsFunc(op.Keys, func(k perm.Key) bool { return k.Name == "" || len(k.Values) == 0 }) {
+				return errors.New("policy condition has no operator, key or value")
+			}
+		}
 		return nil
 	}
 	kv := e.pair
@@ -451,7 +466,7 @@ func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (
 		return Rendered{access: slices.Clone(e.access)}, nil
 	}
 	if e.policy != nil {
-		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...)}
+		rp := &RenderedPolicy{Effect: e.policy.Effect, Actions: append([]string(nil), e.policy.Actions...), Condition: slices.Clone(e.policy.Condition)}
 		for _, r := range e.policy.Resources {
 			rp.Resources = append(rp.Resources, r.Render(refFn))
 		}
@@ -470,6 +485,7 @@ type RenderedPolicy struct {
 	Effect    string
 	Actions   []string
 	Resources []string
+	Condition []perm.Operator
 }
 
 // RenderedPair is KeyValuePair with a plain string value. ValueLength is kept:
@@ -617,7 +633,7 @@ func (r Rendered) Policy() (RenderedPolicy, bool) {
 		return RenderedPolicy{}, false
 	}
 	p := *r.policy
-	p.Actions, p.Resources = slices.Clone(p.Actions), slices.Clone(p.Resources)
+	p.Actions, p.Resources, p.Condition = slices.Clone(p.Actions), slices.Clone(p.Resources), slices.Clone(p.Condition)
 	return p, true
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -209,5 +210,30 @@ func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
 	}
 	if found == 0 {
 		t.Error("no kind's module has a role, so this tested nothing")
+	}
+}
+
+// A kind says which policies it accepts, and each of those exists, about that kind.
+func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
+	accepted := map[string]bool{}
+	for _, k := range All() {
+		g, ok := k.(Governed)
+		if !ok {
+			continue
+		}
+		for _, name := range g.Policies() {
+			accepted[name] = true
+			if _, ok := Lookup(name); !ok || name != policy.Prefix+k.Name() {
+				t.Errorf("%s accepts %q, which exists: %v", k.Name(), name, ok)
+			}
+		}
+	}
+	for _, k := range All() {
+		if policy.Is(k.Name()) != accepted[k.Name()] {
+			t.Errorf("%s is a policy, or is accepted, and not both", k.Name())
+		}
+	}
+	if _, ok := Lookup("policy"); ok {
+		t.Error("there is a plain policy")
 	}
 }

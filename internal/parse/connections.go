@@ -2,7 +2,8 @@ package parse
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
@@ -29,28 +30,10 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 			Hint:    "write connections: { <target>: [ { <setting>: <value> } ] }, or `- {}` to take the offer's defaults",
 		})
 	}
-	m, ok := raw.(map[string]any)
-	if !ok {
-		return nil, bad(connectionsField, "must be a mapping of target names to lists of settings, got %s", showValue(raw))
-	}
-	targets := make([]string, 0, len(m))
-	for t := range m {
-		targets = append(targets, t)
-	}
-	sort.Strings(targets)
-
-	var out []Connection
-	for _, target := range targets {
+	return parseEntries(file, connectionsField, raw, lines, bad, func(target string, entries int) error {
 		field := connectionsField + "." + target
-		if !identifierPattern.MatchString(target) {
-			return nil, bad(field, "is not a legal resource name; names are lowercase letters, digits and dashes, starting with a letter and not ending with a dash")
-		}
-		list, ok := m[target].([]any)
-		if !ok {
-			return nil, bad(field, "must be a list of settings mappings, got %s", showValue(m[target]))
-		}
-		if len(list) == 0 {
-			return nil, diag.New(diag.Diagnostic{
+		if entries == 0 {
+			return diag.New(diag.Diagnostic{
 				Code:    diag.CodeConnectionEmpty,
 				File:    file,
 				Field:   field,
@@ -59,13 +42,37 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 			})
 		}
 		if target == self {
-			return nil, diag.New(diag.Diagnostic{
+			return diag.New(diag.Diagnostic{
 				Code:    diag.CodeConnectionSelf,
 				File:    file,
 				Field:   field,
 				Summary: fmt.Sprintf("%q connects %q to itself", field, self),
 				Hint:    "connect to a different resource, or remove the entry",
 			})
+		}
+		return nil
+	})
+}
+
+// parseEntries checks the shape that `connections` and a limit's `allow` share. bad makes
+// the error for a wrong shape, and check looks at one target, with its number of entries.
+func parseEntries(file, parent string, raw any, lines map[string]int, bad func(field, format string, args ...any) error, check func(target string, entries int) error) ([]Connection, error) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, bad(parent, "must be a mapping of target names to lists of settings, got %s", showValue(raw))
+	}
+	var out []Connection
+	for _, target := range slices.Sorted(maps.Keys(m)) {
+		field := parent + "." + target
+		if !identifierPattern.MatchString(target) {
+			return nil, bad(field, "is not a legal resource name; names are lowercase letters, digits and dashes, starting with a letter and not ending with a dash")
+		}
+		list, ok := m[target].([]any)
+		if !ok {
+			return nil, bad(field, "must be a list of settings mappings, got %s", showValue(m[target]))
+		}
+		if err := check(target, len(list)); err != nil {
+			return nil, err
 		}
 		for i, item := range list {
 			entry, ok := item.(map[string]any)
@@ -78,29 +85,33 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 	return out, nil
 }
 
-// connectionLines maps each target under `connections` to the line of its key,
-// for diagnostics that want to point at the source. It is best effort: the
-// YAML has already decoded, so a failure here only means a line of 0.
-func connectionLines(raw []byte) map[string]int {
+// keyLines maps each key of the mapping at a path of keys to its line, for diagnostics that
+// want to point at the source. It is best effort: the YAML has already decoded, so a failure
+// here only means a line of 0.
+func keyLines(raw []byte, path ...string) map[string]int {
 	lines := map[string]int{}
 	f, err := parser.ParseBytes(raw, 0)
 	if err != nil || len(f.Docs) == 0 {
 		return lines
 	}
-	top, ok := f.Docs[0].Body.(*ast.MappingNode)
-	if !ok {
-		return lines
-	}
-	for _, kv := range top.Values {
-		if tok := kv.Key.GetToken(); tok == nil || tok.Value != connectionsField {
-			continue
-		}
-		conns, ok := unwrap(kv.Value).(*ast.MappingNode)
+	at := f.Docs[0].Body
+	for _, key := range path {
+		m, ok := unwrap(at).(*ast.MappingNode)
 		if !ok {
 			return lines
 		}
-		for _, c := range conns.Values {
-			if tok := c.Key.GetToken(); tok != nil && tok.Position != nil {
+		i := slices.IndexFunc(m.Values, func(kv *ast.MappingValueNode) bool {
+			tok := kv.Key.GetToken()
+			return tok != nil && tok.Value == key
+		})
+		if i < 0 {
+			return lines
+		}
+		at = m.Values[i].Value
+	}
+	if m, ok := unwrap(at).(*ast.MappingNode); ok {
+		for _, kv := range m.Values {
+			if tok := kv.Key.GetToken(); tok != nil && tok.Position != nil {
 				lines[tok.Value] = tok.Position.Line
 			}
 		}

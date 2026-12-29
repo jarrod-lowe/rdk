@@ -1,10 +1,9 @@
-kind: policy
+kind: policy/lambda
 name: house
 description: What holds unless a definition says otherwise
 defaults:
-  lambda:
-    log_retention_days: { default: 7, prod: 365 }
-    # The same everywhere, so it is a plain number in Terraform.
-    timeout_seconds: { default: 20 }
-    # Nothing for dev and stage, which keep rdk's own default.
-    memory_mb: { prod: 256 }
+  log_retention_days: { default: 7, prod: 365 }
+  # The same everywhere, so it is a plain number in Terraform.
+  timeout_seconds: { default: 20 }
+  # Nothing for dev and stage, which keep rdk's own default.
+  memory_mb: { prod: 256 }

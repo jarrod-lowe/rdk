@@ -30,7 +30,10 @@ const RdkInput = "rdk"
 // statements the target grants.
 const statementsAttr = "policy_statements"
 
-// policyAttr is the attribute that holds the finished policy a module's `access` gives.
+// policyAttr is the attribute that holds a finished policy: what a module's `access`
+// gives, or what a target gives with a condition. In statementsAttr a condition would be
+// passed over in silence by a module that was written before there were any, and its role
+// could then do more than the connection says.
 const policyAttr = "policy_json"
 
 // accessField is the definition's field that says what the module offers.
@@ -401,7 +404,7 @@ func (Kind) DeliveredKey(target, key string) string {
 func (Kind) CheckKey(string) error { return nil }
 
 // CheckReceived checks that each connection can have its input.
-func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered) []schema.FieldError {
+func (Kind) CheckReceived(attrs map[string]any, effects []offer.Rendered, _ []naming.Environment) []schema.FieldError {
 	inputs, _ := attrs["inputs"].(map[string]any)
 	var out []schema.FieldError
 	for _, target := range targets(effects) {
@@ -431,6 +434,31 @@ func targets(effects []offer.Rendered) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
+// conditional reports whether any statement of the connection to target has a condition.
+func conditional(target string, effects []offer.Rendered) bool {
+	return slices.ContainsFunc(effects, func(e offer.Rendered) bool {
+		p, _ := e.Policy()
+		return e.Source() == target && len(p.Condition) > 0
+	})
+}
+
+// finished is what the connection to target allows as one policy, which Terraform turns
+// into JSON. A policy's text as JSON is also an expression of Terraform's, in which the
+// references to the target's outputs still count.
+func finished(target string, effects []offer.Rendered) (string, error) {
+	var statements []perm.Out
+	for _, e := range effects {
+		if p, ok := e.Policy(); ok && e.Source() == target {
+			statements = append(statements, perm.Out{Deny: p.Effect == "Deny", Actions: p.Actions, Resources: p.Resources, Condition: p.Condition})
+		}
+	}
+	doc, err := perm.Document(statements, func(s string) string { return s })
+	if err != nil {
+		return "", err
+	}
+	return "${jsonencode(" + string(doc) + ")}", nil
+}
+
 // ConnectionInputs gives the module one object for each target, holding the
 // target's values and, if it grants any, its policy statements or finished policy. One for each and
 // not one for all: Terraform makes whatever uses an input wait for everything in
@@ -445,7 +473,7 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 			if e.Source() != target {
 				continue
 			}
-			if p, ok := e.Policy(); ok {
+			if p, ok := e.Policy(); ok && !conditional(target, effects) {
 				statements = append(statements, map[string]any{"effect": p.Effect, "actions": p.Actions, "resources": p.Resources})
 			}
 			if kv, ok := e.Pair(); ok {
@@ -462,6 +490,11 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 		policy, err := offer.AccessPolicy(target, effects)
 		if err != nil {
 			return nil, fmt.Errorf("terraform: the access that %q gives: %w", target, err)
+		}
+		if policy == "" && conditional(target, effects) {
+			if policy, err = finished(target, effects); err != nil {
+				return nil, fmt.Errorf("terraform: the policy of the connection to %q: %w", target, err)
+			}
 		}
 		if policy != "" {
 			object[policyAttr] = policy

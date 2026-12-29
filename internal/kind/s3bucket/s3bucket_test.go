@@ -1,14 +1,18 @@
 package s3bucket
 
 import (
+	"fmt"
 	"io/fs"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -48,6 +52,80 @@ func TestModuleCallIsIdentityAndCopies(t *testing.T) {
 	inputs["description"] = "mutated"
 	if attrs["description"] != "Static assets" {
 		t.Error("ModuleCall aliased the caller's attrs map")
+	}
+}
+
+// What a policy's entries say comes from internal/settings, and not from their names. The
+// module has what nobody says, so a project that says nothing new has nothing new.
+func TestModuleCallLeavesOutTheNamesOfEntries(t *testing.T) {
+	inputs, err := New().ModuleCall(map[string]any{"name": "a", "versions": false, "retention": "keep", "storage": "archive",
+		"folders": map[string]any{"a": map[string]any{"retention": "week"}}})
+	if want := map[string]any{"account_local": true, "versions": false}; err != nil || !reflect.DeepEqual(inputs, want) {
+		t.Errorf("%v, %v", inputs, err)
+	}
+}
+
+// rdk's own values are in the module and in the schema, which rdk explain and the README
+// go by. They must be the same.
+func TestTheModuleHasRdksOwnValues(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	for _, name := range []string{"retention", "storage"} {
+		f, _ := New().Schema().Field(name)
+		_, block, _ := strings.Cut(text, `variable "`+name+`" {`)
+		block, _, _ = strings.Cut(block, "\n}")
+		if n := strings.Count(block, "optional("); n != len(f.Entry) {
+			t.Errorf("%s: the module takes %d settings, and an entry has %d", name, n, len(f.Entry))
+		}
+		for _, e := range f.Entry {
+			if !regexp.MustCompile(e.Name + ` *= optional\(string, "` + fmt.Sprint(e.RdkDefault) + `"\)`).MatchString(block) {
+				t.Errorf("%s: %s is not %v in the module", name, e.Name, e.RdkDefault)
+			}
+		}
+	}
+	f, _ := New().Schema().Field("versions")
+	_, block, _ := strings.Cut(text, `variable "versions" {`)
+	if block, _, _ = strings.Cut(block, "\n}"); !regexp.MustCompile(`default +=\s` + fmt.Sprint(f.OwnDefault)).MatchString(block) {
+		t.Errorf("versions is not %v in the module", f.OwnDefault)
+	}
+}
+
+// Every choice in the schema has a storage class in the module.
+func TestTheModuleHasEveryStorageClass(t *testing.T) {
+	b, _ := fs.ReadFile(New().ModuleFS(), "main.tf")
+	f, _ := New().Schema().Field("storage")
+	for _, c := range f.Entry[0].Choices {
+		if !regexp.MustCompile(`(?m)^    ` + c + ` += "`).Match(b) {
+			t.Errorf("no %s", c)
+		}
+	}
+}
+
+// A folder is text in a lifecycle rule and in an IAM policy, where * and $ are not.
+func TestAFolderIsPlainText(t *testing.T) {
+	folders, _ := New().Schema().Field("folders")
+	pattern := regexp.MustCompile(folders.KeyPattern)
+	for _, ok := range []string{"mail", "a", "a.b", ".hidden", "mail/raw", "mail/raw/2026", "...", "a..b", "..a", "Sent Mail", "it's (new)", "a@b.example", "x=1/y=2"} {
+		if !pattern.MatchString(ok) {
+			t.Errorf("%q is refused", ok)
+		}
+	}
+	for _, bad := range []string{"", "/", "/mail", "mail/", "a//b", ".", "..", "a/..", "../a", "a/./b", "mail*", "ma?l", "$mail", "${aws:username}", "a\\b", "a\nb", "a\n", "mēra", "a%b", "a{b}", "a#b", "a\"b"} {
+		if pattern.MatchString(bad) {
+			t.Errorf("%q is taken", bad)
+		}
+	}
+	long := func(n int) map[string]any {
+		return map[string]any{"folders": map[string]any{strings.Repeat("a", n): map[string]any{}}}
+	}
+	if fe := validate(long(200)); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if fe := validate(long(201)); fe == nil || fe.Code != diag.CodeStringTooLong {
+		t.Errorf("%+v", fe)
 	}
 }
 
@@ -137,54 +215,82 @@ func TestOfferShape(t *testing.T) {
 	if len(o.Requires) != 1 || o.Requires[0] != offer.Principal {
 		t.Errorf("Requires = %v, want [principal]", o.Requires)
 	}
-	if len(o.Settings) != 1 {
-		t.Fatalf("settings = %+v, want exactly profile", o.Settings)
+	if !o.Several {
+		t.Error("a consumer cannot have a profile for each of two folders")
+	}
+	if len(o.Settings) != 2 {
+		t.Fatalf("settings = %+v, want exactly profile and folder", o.Settings)
 	}
 	f := o.Settings[0]
 	if f.Name != "profile" || f.Type != schema.StringType || f.Required {
 		t.Errorf("profile field = %+v", f)
 	}
-	if want := []string{"read-only", "write-only", "read-write"}; !slices.Equal(f.Choices, want) {
+	if want := []string{"read-only", "add-only", "write-only", "read-write"}; !slices.Equal(f.Choices, want) {
 		t.Errorf("Choices = %v, want %v", f.Choices, want)
 	}
 	if f.Default != "read-write" {
 		t.Errorf("Default = %v, want read-write", f.Default)
+	}
+	// The same rule as for a folder with retention of its own.
+	folders, _ := New().Schema().Field("folders")
+	if f := o.Settings[1]; f.Name != "folder" || f.Type != schema.StringType || f.Required || f.Default != nil || f.Pattern != folders.KeyPattern || f.MaxLen != maxFolder {
+		t.Errorf("folder field = %+v", f)
 	}
 }
 
 type wantPolicy struct {
 	actions   []string
 	resources []offer.Value
+	condition []perm.Operator
+}
+
+func when(operator, key, value string) []perm.Operator {
+	return []perm.Operator{{Name: operator, Keys: []perm.Key{{Name: key, Values: []string{value}}}}}
 }
 
 var (
 	objects = wantPolicy{
 		[]string{"s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"},
-		[]offer.Value{offer.RefTo("arn", "/*")},
+		[]offer.Value{offer.RefTo("arn", "/*")}, nil,
 	}
-	readObjects = wantPolicy{[]string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/*")}}
-	list        = wantPolicy{[]string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}}
+	readObjects = wantPolicy{[]string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/*")}, nil}
+	list        = wantPolicy{[]string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}, nil}
 )
 
 func TestEffectsPerProfile(t *testing.T) {
 	both := []offer.Capability{offer.Principal, offer.KeyValue}
 	onlyPrincipal := []offer.Capability{offer.Principal}
+	add := func(resource string) []wantPolicy {
+		on := []offer.Value{offer.RefTo("arn", resource)}
+		return []wantPolicy{
+			{[]string{"s3:PutObject"}, on, when("Null", "s3:if-none-match", "false")},
+			{[]string{"s3:PutObject"}, on, when("Bool", "s3:ObjectCreationOperation", "false")},
+			{[]string{"s3:AbortMultipartUpload"}, on, nil},
+		}
+	}
 	cases := []struct {
-		profile  string
-		policies []wantPolicy
+		profile, folder string
+		policies        []wantPolicy
 	}{
-		{"read-only", []wantPolicy{readObjects, list}},
-		{"write-only", []wantPolicy{objects}},
-		{"read-write", []wantPolicy{
-			{[]string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}, []offer.Value{offer.RefTo("arn", "/*")}},
+		{"read-only", "", []wantPolicy{readObjects, list}},
+		{"add-only", "", add("/*")},
+		{"write-only", "", []wantPolicy{objects}},
+		{"read-write", "", []wantPolicy{
+			{[]string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"}, []offer.Value{offer.RefTo("arn", "/*")}, nil},
 			list,
 		}},
+		{"read-only", "mail", []wantPolicy{
+			{[]string{"s3:GetObject"}, []offer.Value{offer.RefTo("arn", "/mail/*")}, nil},
+			{[]string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}, when("StringLike", "s3:prefix", "mail/*")},
+		}},
+		{"add-only", "mail/raw", add("/mail/raw/*")},
+		{"write-only", "mail", []wantPolicy{{objects.actions, []offer.Value{offer.RefTo("arn", "/mail/*")}, nil}}},
 	}
 	for _, tc := range cases {
 		for _, caps := range [][]offer.Capability{both, onlyPrincipal} {
-			name := tc.profile + "/" + strings.Join(capNames(caps), "+")
+			name := tc.profile + "/" + tc.folder + "/" + strings.Join(capNames(caps), "+")
 			t.Run(name, func(t *testing.T) {
-				effects, err := New().Effects("photo-store", map[string]any{"name": "photo-store"}, map[string]any{"profile": tc.profile}, []string{"photo-store"}, caps)
+				effects, err := New().Effects("photo-store", map[string]any{"name": "photo-store"}, map[string]any{"profile": tc.profile, "folder": tc.folder}, []string{"photo-store"}, caps)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -201,7 +307,7 @@ func TestEffectsPerProfile(t *testing.T) {
 						if p.Effect != "Allow" {
 							t.Errorf("effect = %q, want Allow", p.Effect)
 						}
-						policies = append(policies, wantPolicy{p.Actions, p.Resources})
+						policies = append(policies, wantPolicy{p.Actions, p.Resources, p.Condition})
 					}
 					if kv, ok := e.Pair(); ok {
 						pairs = append(pairs, kv)
@@ -234,6 +340,34 @@ func capNames(caps []offer.Capability) []string {
 		out = append(out, string(c))
 	}
 	return out
+}
+
+// add-only must never allow what replaces or removes a file.
+func TestAddOnlyAllowsNothingElse(t *testing.T) {
+	statements, err := Statements("add-only", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range statements {
+		for _, a := range s.Actions {
+			if a != "s3:PutObject" && a != "s3:AbortMultipartUpload" || a == "s3:PutObject" && len(s.Condition) == 0 {
+				t.Errorf("%+v", s)
+			}
+		}
+	}
+}
+
+func TestEdgeSaysWhichFolder(t *testing.T) {
+	for want, settings := range map[string]map[string]any{
+		"adds objects to":                          {"profile": "add-only"},
+		"adds objects to the folder mail/ of":      {"profile": "add-only", "folder": "mail"},
+		"reads and writes objects in":              {"profile": "read-write"},
+		"reads objects in the folder mail/raw/ of": {"profile": "read-only", "folder": "mail/raw"},
+	} {
+		if e := New().Edge(nil, settings); e.Description != want || e.Valid() != nil {
+			t.Errorf("%+v, want %s", e, want)
+		}
+	}
 }
 
 func TestEffectsRejectsAnUnknownProfile(t *testing.T) {

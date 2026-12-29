@@ -120,7 +120,7 @@ func TestExplainASizeWithNoValueForAScript(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	policy := "kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: { dev: 256 } }\n"
+	policy := "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: { dev: 256 } }\n"
 	if err := os.WriteFile(filepath.Join(dir, "rdk", "sizes.yaml"), []byte(policy), 0o644); err != nil {
 		t.Fatal(err)
 	}

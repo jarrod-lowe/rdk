@@ -1,0 +1,4 @@
+# Nothing here about how long, so the policy's default holds.
+kind: s3-bucket
+name: photos
+description: Original images

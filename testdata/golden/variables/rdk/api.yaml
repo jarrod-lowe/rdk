@@ -4,6 +4,8 @@ description: Answers requests
 input: { type: Request }
 output: { type: Response }
 variables:
-  PAGE_SIZE: 50
+  PAGE_SIZE: { default: 50, prod: 200 }
+  # The same text everywhere, so it is not in the variables files.
+  RETRIES: { dev: 3, prod: "3" }
   LOG_BODIES: false
   GREETING: Kia ora

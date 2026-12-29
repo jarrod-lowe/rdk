@@ -118,7 +118,7 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	if string(a) != string(b) {
 		t.Error("the shared part of the template changed")
 	}
-	if out["RolesVersion"].(map[string]any)["Value"] != "4" {
+	if out["RolesVersion"].(map[string]any)["Value"] != "5" {
 		t.Error("RolesVersion moved")
 	}
 	if hash, err := RolesTemplateSHA256(spec.Permissions); err != nil || !strings.Contains(text, hash) || hash == hashOf(rolesTemplate) {

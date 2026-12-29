@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 func TestApplyRefusesASizeAndWritesNothing(t *testing.T) {
 	m := movesRepo(t)
 	before := snapshot(m)
-	m.Files()["rdk/sizes.yaml"] = []byte("kind: policy\nname: sizes\ndescription: d\nsizes:\n  lambda:\n    large: { memory_mb: { prod: 512 } }\n")
+	m.Files()["rdk/sizes.yaml"] = []byte("kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: { prod: 512 } }\n")
 	_, err := applyMoves(m, false)
 	wantCodes(t, err, diag.CodeSizeIncomplete)
 	for p, was := range before {
@@ -37,14 +38,14 @@ func TestApplyRefusesASizeAndWritesNothing(t *testing.T) {
 func TestApplyRefusesLogRetentionThatCloudWatchDoesNotHave(t *testing.T) {
 	const (
 		function = "kind: lambda\nname: api\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
-		house    = "kind: policy\nname: house\ndescription: d\ndefaults:\n  lambda:\n    log_retention_days: { default: 7, prod: %s }\n"
+		house    = "kind: policy/lambda\nname: house\ndescription: d\ndefaults:\n  log_retention_days: { default: 7, prod: %s }\n"
 	)
 	for name, tt := range map[string]struct {
 		own, prod, field string
 	}{
 		"in a definition": {"log_retention_days: 8\n", "365", "log_retention_days"},
 		"for ever":        {"log_retention_days: 0\n", "365", "log_retention_days"},
-		"in a policy":     {"", "360", "defaults.lambda.log_retention_days.prod"},
+		"in a policy":     {"", "360", "defaults.log_retention_days.prod"},
 		"both are good":   {"log_retention_days: 14\n", "365", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -65,4 +66,30 @@ func TestApplyRefusesLogRetentionThatCloudWatchDoesNotHave(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A warning about a bucket's settings does not stop the apply, and an error does.
+func TestApplySaysWhatABucketsSettingsComeTo(t *testing.T) {
+	files := func(retention string) map[string]string {
+		return map[string]string{
+			"rdk/dev.yaml": devYAML,
+			"rdk/files.yaml": "kind: policy/s3-bucket\nname: files\ndescription: d\nretention:\n  day: { remove_after_days: { default: 1 } }\n" +
+				"  week: { remove_after_days: { default: 7 } }\nstorage:\n  archive: { class: { default: glacier-instant } }\n",
+			"rdk/photos.yaml": photosYAML + "storage: archive\nretention: day\nfolders:\n  a: { retention: " + retention + " }\n",
+		}
+	}
+	m := repoOf(t, files("day"))
+	res, err := Run(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := warningsOf(res, diag.CodeGlacierRemovedEarly); len(got) != 1 {
+		t.Errorf("warnings = %v", got)
+	}
+	photos := moduleInputs(t, m.ReadFile, "photos")
+	if got := fmt.Sprint(photos["retention"], photos["storage"], photos["folders"]); got != "map[remove_after_days:1] map[class:glacier-instant] map[a:map[remove_after_days:1]]" {
+		t.Errorf("the module gets %s", got)
+	}
+	_, err = Run(repoOf(t, files("week")), "v")
+	wantCodes(t, err, diag.CodeFolderKeepsLonger)
 }

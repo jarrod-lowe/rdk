@@ -63,6 +63,11 @@ variable "policy_statements" {
     effect    = string
     actions   = list(string)
     resources = list(string)
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
   }))
   default     = []
   description = "IAM policy statements granted to the function's role by its connections; empty means no extra policy."
@@ -83,5 +88,13 @@ variable "connection_values" {
 variable "variables" {
   type        = map(string)
   default     = {}
-  description = "Environment variables that the function's definition sets. If connection_values is empty too, the function has only RDK_CONNECTIONS, which says that there are none."
+  description = "Environment variables that the function's definition sets."
+}
+
+variable "environment" {
+  type = object({
+    name = string
+    type = string
+  })
+  description = "The environment the function is deployed to. It gets the name and the type as RDK_ENVIRONMENT and RDK_ENVIRONMENT_TYPE."
 }

@@ -1,0 +1,24 @@
+kind: lambda
+name: files
+description: Serves each person their own files
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  uploads:
+    - { profile: read-write, folder: users }
+    - { profile: add-only, folder: log }
+limits:
+  own-files:
+    description: The caller's own folder
+    values:
+      user: { from: token.sub }
+    allow:
+      uploads:
+        - { profile: read-write, folder: "users/${user}" }
+  own-log:
+    description: Where the caller's actions are added
+    values:
+      user: { from: token.sub }
+    allow:
+      uploads:
+        - { profile: add-only, folder: "log/${user}" }
