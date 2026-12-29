@@ -118,24 +118,27 @@ denial out.
 | Apply | `apigateway:POST` | `/apis`, with both tags |
 | Apply | `apigateway:POST`, `PATCH`, `DELETE` | `/apis/*` with both tags, and not with rdk's tags in the request |
 | Apply | `apigateway:POST`, `PUT`, `DELETE` | `/tags/*`. AWS checks each change on the API as well |
-| Apply | `logs:DescribeResourcePolicies`, `GetLogDelivery`, `ListLogDeliveries` | The account |
+| Apply | `logs:CreateLogDelivery`, `UpdateLogDelivery`, `DeleteLogDelivery`, `GetLogDelivery`, `ListLogDeliveries` | The account, and only when API Gateway asks |
 | The boundary | `execute-api:Invoke` | `$default` stages of any API of the account and region |
 
-### What the roles are not given, for the log
+### For the log
 
-AWS [lists these](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) for whoever turns on the log
-of a stage. None can be held to one project. The live test finds which are needed, and the user then decides.
+Every change of a stage that has a log, even of its throttle alone, needs the five actions above, and they are for the whole account. AWS has no
+ARN, tag or condition key of its own for them: our log group's ARN and our tags were each refused in the live test. But API Gateway
+calls them with the role's credentials, so `aws:CalledVia` holds them to it, and there the role may change only stages of its own API.
+The same condition with another service's name is refused.
 
-| Action | What it could do to others in the account |
+What is left: the policy that AWS puts on a log group that takes an API's log lets every API of the account write there. In the live test
+one project's role sent its API's log, with lines of its choosing, to the group of another project's API. The other's own lines went on
+arriving, then and after the first stage was changed back or deleted. A group that takes no API's log is refused.
+
+AWS's [list](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html) has more, which were not needed:
+
+| Action | Why not |
 | --- | --- |
-| `logs:CreateLogDelivery` | Start sending a service's logs somewhere. It adds, and changes nothing that is there |
-| `logs:UpdateLogDelivery` | Change where another project's logs go |
-| `logs:DeleteLogDelivery` | Stop another project's logs |
-| `logs:PutResourcePolicy` | Replace any policy that lets a service write to log groups, so stop its logs, or give a service or another account access to log groups. The worst of these |
-| `logs:CreateLogGroup` on everything | Make log groups with any name. The roles have it for their own names, and the group is there before the stage |
-
-It also lists `logs:GetLogEvents` and `logs:FilterLogEvents`, which read logs. Both roles are denied those (DD-34), and nothing in the
-setting of a log should need them.
+| `logs:PutResourcePolicy`, `logs:DescribeResourcePolicies` | AWS lets its delivery service write by a policy on the log group, and the role may set that on its own groups. There is no policy for the account |
+| `logs:CreateLogGroup` on everything | The group is there before the stage |
+| `logs:GetLogEvents`, `logs:FilterLogEvents` | They read logs. Both roles are denied those (DD-34) |
 
 ## The live test
 

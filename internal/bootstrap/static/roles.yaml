@@ -424,15 +424,22 @@ Resources:
                   - apigateway:POST
                   - apigateway:PUT
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
-              # Of what AWS says is needed to give a stage its log, only what reads. The
-              # rest is for the whole account, and could change another project's logs.
-              - Sid: ReadLogDeliveries
+              # Any change of a stage with a log needs these (measured). They are for the
+              # whole account, and have no ARN or tags to hold them to. So they work only
+              # when API Gateway asks with this role's credentials, for a stage that
+              # ChangeOwnApis lets it change.
+              - Sid: LogsOfStages
                 Effect: Allow
                 Action:
-                  - logs:DescribeResourcePolicies
+                  - logs:CreateLogDelivery
+                  - logs:DeleteLogDelivery
                   - logs:GetLogDelivery
                   - logs:ListLogDeliveries
+                  - logs:UpdateLogDelivery
                 Resource: "*"
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: apigateway.amazonaws.com
               # What a new profile is for, which AWS checks as well as the profile itself.
               # These are AWS's own, and have no tags to ask for. It makes nothing alone:
               # ChangeOwn still has to allow the profile.

@@ -2229,9 +2229,11 @@ Lambda's limit on a function's policy.
 **Residual risk / still open.**
 
 - **None of it has run in AWS.** The spec lists what a live test has to show.
-- **Switching on the log may need permissions for the whole account.** AWS lists `logs:CreateLogDelivery`, `UpdateLogDelivery`,
-  `DeleteLogDelivery`, `PutResourcePolicy` and `CreateLogGroup`. The first four could change another project's logs, so the
-  roles do not have them, and a deployment of an API may fail until it is decided. The spec says what each could do.
+- **The log needs permissions for the whole account** (measured): to make, change, delete, read and list "log deliveries". AWS has no ARN or
+  tag to hold them to. So the apply role has them only when API Gateway asks with its credentials (`aws:CalledVia`), for a stage that the
+  role may change. What is left: AWS's own policy on a log group that takes an API's log lets every API of the account write there. So
+  merged Terraform could send one API's log, with lines of its choosing, into another project's. It stops nothing: the other's own
+  lines went on arriving, also after the first stage was changed back or deleted.
 - **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
   when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
   calls another project's API, or `prod`'s from `dev` in one account.

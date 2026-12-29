@@ -438,15 +438,22 @@ Resources:
                   - apigateway:POST
                   - apigateway:PUT
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
-              # Of what AWS says is needed to give a stage its log, only what reads. The
-              # rest is for the whole account, and could change another project's logs.
-              - Sid: ReadLogDeliveries
+              # Any change of a stage with a log needs these (measured). They are for the
+              # whole account, and have no ARN or tags to hold them to. So they work only
+              # when API Gateway asks with this role's credentials, for a stage that
+              # ChangeOwnApis lets it change.
+              - Sid: LogsOfStages
                 Effect: Allow
                 Action:
-                  - logs:DescribeResourcePolicies
+                  - logs:CreateLogDelivery
+                  - logs:DeleteLogDelivery
                   - logs:GetLogDelivery
                   - logs:ListLogDeliveries
+                  - logs:UpdateLogDelivery
                 Resource: "*"
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: apigateway.amazonaws.com
               # What a new profile is for, which AWS checks as well as the profile itself.
               # These are AWS's own, and have no tags to ask for. It makes nothing alone:
               # ChangeOwn still has to allow the profile.
@@ -829,7 +836,7 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "aef87504876932230bca6e4a03980fb76a2d1391e674bd9a10d02f719a1fd428"
+    Value: "ecc560dbe9b547a9abfb5d3950e23fc85589de79ff0fb5fcf5a3be9f73b451c8"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -837,6 +844,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "3ef34c7a40138e5d25fa85950178c4fd3cfef4a1ea1b4357a8383cf2fc6838ea"
+    Value: "2e9043eb626dfafed85ea94c3e9ee8ffc5c7712b2ff47b7025136be40c0114ba"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

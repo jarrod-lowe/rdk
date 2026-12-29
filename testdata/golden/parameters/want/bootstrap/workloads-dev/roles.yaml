@@ -450,15 +450,22 @@ Resources:
                   - apigateway:POST
                   - apigateway:PUT
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
-              # Of what AWS says is needed to give a stage its log, only what reads. The
-              # rest is for the whole account, and could change another project's logs.
-              - Sid: ReadLogDeliveries
+              # Any change of a stage with a log needs these (measured). They are for the
+              # whole account, and have no ARN or tags to hold them to. So they work only
+              # when API Gateway asks with this role's credentials, for a stage that
+              # ChangeOwnApis lets it change.
+              - Sid: LogsOfStages
                 Effect: Allow
                 Action:
-                  - logs:DescribeResourcePolicies
+                  - logs:CreateLogDelivery
+                  - logs:DeleteLogDelivery
                   - logs:GetLogDelivery
                   - logs:ListLogDeliveries
+                  - logs:UpdateLogDelivery
                 Resource: "*"
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: apigateway.amazonaws.com
               # What a new profile is for, which AWS checks as well as the profile itself.
               # These are AWS's own, and have no tags to ask for. It makes nothing alone:
               # ChangeOwn still has to allow the profile.
@@ -825,13 +832,13 @@ Outputs:
   # from the deployed stack to tell whether the stack is behind the template in
   # the repository.
   TemplateSha256:
-    Value: "a55ec522169852c8016a9d747535e3d763e3df7472853192ed313b0eb1ae7ce5"
+    Value: "b8a982e24803c23a063617ad9dac0d89946069378454ae56b215cffb9a2ae6c4"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: ea7da921496ae4476ee2359a173e3e763b1a4a0808ecae854794e666c6ff2626
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "3ef34c7a40138e5d25fa85950178c4fd3cfef4a1ea1b4357a8383cf2fc6838ea"
+    Value: "2e9043eb626dfafed85ea94c3e9ee8ffc5c7712b2ff47b7025136be40c0114ba"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

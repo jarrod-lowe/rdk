@@ -110,6 +110,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "Null":
 				ok = want[0] == map[bool]string{true: "false", false: "true"}[present]
+			case "ForAnyValue:StringEquals":
+				ok = slices.ContainsFunc(have, func(h string) bool { return slices.Contains(want, h) })
 			case "ForAnyValue:StringEqualsIgnoreCase":
 				ok = slices.ContainsFunc(have, func(h string) bool {
 					return slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(h, w) })
@@ -361,6 +363,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
 	none := keys{}
+	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
+	const account = "arn:aws:logs:us-east-1:111111111111:*"
+	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
 
 	applyCases = []policyCase{
 		// What the generated Terraform does.
@@ -429,7 +434,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"make its stage, without tags", true, "apigateway:POST", apiARN + "/stages", own},
 		{"change its stage", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/stages/$default", own},
 		{"change some other tag of an API", true, "apigateway:PATCH", apiARN, merge(own, purpose)},
-		{"look at what sends logs, to give the stage one", true, "logs:DescribeResourcePolicies logs:GetLogDelivery logs:ListLogDeliveries", "arn:aws:logs:us-east-1:111111111111:*", none},
+		{"give its stage a log, change it and take it off", true, delivery, account, via("apigateway.amazonaws.com")},
+		{"let AWS write to its own log group", true, "logs:PutResourcePolicy logs:DescribeResourcePolicies", logARN + "/acme/dev/api", own},
 		{"make its stage with tags", false, "apigateway:POST", apiARN + "/stages", made},
 		{"put a stage with its own tags on another project's API", false, "apigateway:POST", apiARN + "/stages", merge(other, send)},
 		{"put a stage with its own tags on an untagged API", false, "apigateway:POST", apiARN + "/stages", send},
@@ -456,7 +462,10 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change the account's settings, such as the role for logs", false, "apigateway:PATCH", "arn:aws:apigateway:us-east-1::/account", own},
 		{"make a key for an API", false, "apigateway:POST apigateway:GET", "arn:aws:apigateway:us-east-1::/apikeys", made},
 		{"call an API", false, "execute-api:Invoke execute-api:ManageConnections", callARN + "/$default/GET/x", own},
-		{"change the logs of the whole account", false, "logs:CreateLogDelivery logs:UpdateLogDelivery logs:DeleteLogDelivery logs:PutResourcePolicy logs:DeleteResourcePolicy", "arn:aws:logs:us-east-1:111111111111:*", merge(own, send)},
+		{"change what sends logs, itself", false, delivery, account, merge(own, send)},
+		{"change it through another service", false, delivery, account, merge(own, via("cloudformation.amazonaws.com"))},
+		{"let a service write to any log group", false, "logs:PutResourcePolicy logs:DeleteResourcePolicy", "arn:aws:logs:us-east-1:111111111111:*", merge(own, send, via("apigateway.amazonaws.com"))},
+		{"let AWS write to another project's log group", false, "logs:PutResourcePolicy", logARN + "/other/dev/api", merge(other, via("apigateway.amazonaws.com"))},
 
 		// Creating without both tags, or with a wrong one, or elsewhere.
 		{"create untagged", false, "lambda:CreateFunction", fnARN + "acme-dev-api", none},
@@ -813,13 +822,13 @@ func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
 func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	t.Parallel()
 	exceptions := map[string]string{
-		"ApiTags":           "nothing of the API is shown for these, and ChangeOwnApis asks for its tags when AWS checks each change again",
-		"PassOwnRoles":      "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
-		"ProfileModels":     "AWS's own models have no tags, and ChangeOwn still asks for them on the profile that is made",
-		"ReadLogDeliveries": "reads settings that are the account's, and changes nothing",
-		"State":             "exact keys in the state bucket, which carries no project's tags",
-		"NoState":           "exact key in the state bucket",
-		"Unlock":            "exact key in the state bucket",
+		"ApiTags":       "nothing of the API is shown for these, and ChangeOwnApis asks for its tags when AWS checks each change again",
+		"PassOwnRoles":  "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
+		"ProfileModels": "AWS's own models have no tags, and ChangeOwn still asks for them on the profile that is made",
+		"State":         "exact keys in the state bucket, which carries no project's tags",
+		"LogsOfStages":  "AWS has no ARN or tags for these, and they work only through API Gateway, for a stage that ChangeOwnApis allows",
+		"NoState":       "exact key in the state bucket",
+		"Unlock":        "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
 	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk") {
@@ -828,7 +837,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && sid != "ReadLogDeliveries" {
+			if r == "*" && sid != "LogsOfStages" {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -908,9 +917,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
 	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for. Tables
 	// (DD-40) took it to 5,679, with six actions and not one: dynamodb:* would let the role
-	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,392: what
+	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,516: what
 	// is in an API, its tags, and what AWS asks about logs, each has to be a statement.)
-	if total > 6400 {
+	if total > 6600 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -926,7 +935,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 8, "3ef34c7a40138e5d25fa85950178c4fd3cfef4a1ea1b4357a8383cf2fc6838ea"
+	const version, hash = 8, "2e9043eb626dfafed85ea94c3e9ee8ffc5c7712b2ff47b7025136be40c0114ba"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
