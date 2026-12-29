@@ -40,7 +40,7 @@ paths:
   /threads:
     get:
       operationId: listThreads
-      parameters: [{ name: tags, in: query, explode: false, schema: { type: array, items: { type: string, maxLength: 5 } } }]
+      parameters: [{ name: tags, in: query, schema: { type: array, items: { type: string, maxLength: 5 } } }]
       responses: { "200": { description: d, content: { application/json: { schema: { $ref: "#/components/schemas/Threads" } } } } }
   /threads/{id}:
     get:
@@ -175,7 +175,7 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 	bin := t.TempDir()
 	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/lambda/mail")
 	answers, _ := runFunction(t, bin,
-		event("GET /threads", "null", "tags=a%2Cb,c", "reader"),
+		event("GET /threads", "null", "tags=a%2Cb&tags=c", "reader"),
 		event("GET /threads", "null", "tags=secret", "reader"),
 		event("GET /threads/{id}", `{"id": "1"}`, "", "reader"),
 		event("GET /threads", "null", "", ""),

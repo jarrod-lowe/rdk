@@ -352,7 +352,10 @@ func (r *reader) parameter(n *node) (Parameter, bool) {
 	if !r.isPlain(s) || r.nullable(p.Schema) || list && r.nullable(r.base(p.Schema).Items) {
 		return refuse(n.get("schema"), "a parameter has to be a text, a number or a boolean, or a list of them, and cannot be null", "move it to the body")
 	}
-	p.Separate = list && p.In == InQuery && r.flag(n, "explode", true)
+	if list && p.In == InQuery && !r.flag(n, "explode", true) {
+		return refuse(n.get("explode"), "rdk does not read a list in the query as one value with commas",
+			"leave explode out, so that each value has its own name, as in tags=a&tags=b: AWS's signer escapes every comma, so a value with a comma could not be told from two values")
+	}
 	return p, true
 }
 

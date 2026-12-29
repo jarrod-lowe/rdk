@@ -132,7 +132,7 @@ components:
 	for _, c := range d.Calls {
 		line := fmt.Sprintf("%s|%s|%s|%s|%s|%v|%d", c.RouteKey(), c.OperationID, c.GoName, c.Function, c.Auth.Check, c.CatchAll, c.At.Line)
 		for _, p := range c.Parameters {
-			line += fmt.Sprintf("|%s %s %v %v", p.In, p.Name, p.Required, p.Separate)
+			line += fmt.Sprintf("|%s %s %v", p.In, p.Name, p.Required)
 		}
 		for _, r := range c.Replies {
 			line += "|" + r.Status
@@ -141,8 +141,8 @@ components:
 	}
 	want := []string{
 		"ANY /files/{path+}|files|Files|mail|iam|true|41",
-		"DELETE /labels/{id}|drop|Drop|dropper|iam|false|36|path id true false|query limit false false|204",
-		"GET /labels/{id}|get-label|GetLabel|labels|iam|false|30|path id true false|query limit false false|query tag false true|default",
+		"DELETE /labels/{id}|drop|Drop|dropper|iam|false|36|path id true|query limit false|204",
+		"GET /labels/{id}|get-label|GetLabel|labels|iam|false|30|path id true|query limit false|query tag false|default",
 		"POST /threads:modify|modifyThreads|ModifyThreads|mail|iam|false|8|200|409",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -368,13 +368,14 @@ func TestProblems(t *testing.T) {
 		"a cookie header":   {call("3.1.0", "responses: {'200': {description: x, headers: {Set-Cookie: {schema: {type: string}}}}}"), RuleUnsupported, 7, "Set-Cookie"},
 		"a list header":     {call("3.1.0", "responses: {'200': {description: x, headers: {X-A: {schema: {type: array}}}}}"), RuleUnsupported, 7, "a header of a reply"},
 
-		"a cookie":           {path("/a", parameter("a", "cookie", "{type: string}")), RuleUnsupported, 7, "cookies"},
-		"authorization":      {path("/a", parameter("Authorization", "header", "{type: string}")), RuleUnsupported, 7, "ignores"},
-		"another style":      {path("/a", parameter("a", "query", "{type: object}", "style: deepObject")), RuleUnsupported, 7, "style form"},
-		"an object":          {path("/a", parameter("a", "query", "{type: object}")), RuleUnsupported, 7, "a list of them"},
-		"null in the query":  {path("/a", parameter("a", "query", "{type: [string, 'null']}")), RuleUnsupported, 7, "cannot be null"},
-		"a list in the path": {path("/{id}", parameter("id", "path", "{type: array, items: {type: string}}", "required: true")), RuleUnsupported, 7, "a list in the path"},
-		"a parameter twice":  {path("/a", parameter("a", "query", "{type: string}"), parameter("a", "query", "{type: string}")), RuleOperation, 7, "there twice"},
+		"a cookie":            {path("/a", parameter("a", "cookie", "{type: string}")), RuleUnsupported, 7, "cookies"},
+		"authorization":       {path("/a", parameter("Authorization", "header", "{type: string}")), RuleUnsupported, 7, "ignores"},
+		"a list in one value": {path("/a", parameter("a", "query", "{type: array, items: {type: string}}", "explode: false")), RuleUnsupported, 7, "one value with commas"},
+		"another style":       {path("/a", parameter("a", "query", "{type: object}", "style: deepObject")), RuleUnsupported, 7, "style form"},
+		"an object":           {path("/a", parameter("a", "query", "{type: object}")), RuleUnsupported, 7, "a list of them"},
+		"null in the query":   {path("/a", parameter("a", "query", "{type: [string, 'null']}")), RuleUnsupported, 7, "cannot be null"},
+		"a list in the path":  {path("/{id}", parameter("id", "path", "{type: array, items: {type: string}}", "required: true")), RuleUnsupported, 7, "a list in the path"},
+		"a parameter twice":   {path("/a", parameter("a", "query", "{type: string}"), parameter("a", "query", "{type: string}")), RuleOperation, 7, "there twice"},
 
 		"oneOf":                {schema("3.1.0", "{oneOf: [{type: string}, {type: integer}]}"), RuleUnsupported, 10, "choice between schemas"},
 		"not":                  {schema("3.1.0", "{type: string, not: {const: a}}"), RuleUnsupported, 10, `"not"`},

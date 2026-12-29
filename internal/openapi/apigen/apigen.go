@@ -420,7 +420,7 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 		field := g.fieldName(p.At, p.Name)
 		fields.add(p.At, field, field+" "+g.fieldType(p.Schema, p.Required, c.GoName+field), p.Description)
 		checked.add(field, p.Schema, p.Required)
-		route.addf("{Name: %q, In: %q, Field: %q, Separate: %v},\n", p.Name, p.In, field, p.Separate)
+		route.addf("{Name: %q, In: %q, Field: %q},\n", p.Name, p.In, field)
 	}
 	if len(c.Parameters) > 0 {
 		route.WriteString("},\n")

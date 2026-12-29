@@ -246,27 +246,23 @@ func TestParameters(t *testing.T) {
 		change    func(*events.APIGatewayV2HTTPRequest)
 		want      want
 	}{
-		"path":             {Parameter{In: "path"}, text, func(r *events.APIGatewayV2HTTPRequest) { r.PathParameters = map[string]string{"p": "a%2F"} }, want{204, `{"P":"a%2F"}`}},
-		"no path":          {Parameter{In: "path"}, text, nil, want{400, "is missing"}},
-		"query":            {Parameter{In: "query"}, text, query("p=a%2Cb+c"), want{204, `{"P":"a,b c"}`}},
-		"twice":            {Parameter{In: "query"}, text, query("p=a&p=b"), want{400, "must be there once"}},
-		"an empty text":    {Parameter{In: "query"}, text, query("p="), want{204, `{"P":""}`}},
-		"an empty integer": {Parameter{In: "query"}, integer, query("p="), want{400, "must be of the type integer"}},
-		"optional":         {Parameter{In: "query"}, integer, query("q=1"), want{204, `{}`}},
-		"a default":        {Parameter{In: "query"}, `{"type":"integer","default":5}`, query("q=1"), want{204, `{"P":5}`}},
-		"a default of 5.0": {Parameter{In: "query"}, `{"type":"integer","default":5.0}`, nil, want{204, `{"P":5}`}},
-		"a list":           {Parameter{In: "query", Separate: true}, list, query("p=1&p=2"), want{204, `{"P":[1,2]}`}},
-		"commas":           {Parameter{In: "query", Separate: true}, list, query("p=1,2"), want{400, "must be of the type integer"}},
-		"a list in one":    {Parameter{In: "query"}, list, query("p=1,2"), want{204, `{"P":[1,2]}`}},
-		// A comma in a value is escaped, and one between two values is not (RFC 6570).
-		"a comma in one of a list": {Parameter{In: "query"}, texts, query("p=a%2Cb,c"), want{204, `{"P":["a,b","c"]}`}},
-		"a list in one, twice":     {Parameter{In: "query"}, texts, query("p=a%2cb,c&p=d+e,%2525"), want{204, `{"P":["a,b","c","d e","%25"]}`}},
-		"commas in a list":         {Parameter{In: "query", Separate: true}, texts, query("p=a%2Cb&%70=c,d"), want{204, `{"P":["a,b","c,d"]}`}},
-		"no list, with commas":     {Parameter{In: "query"}, text, query("p=a%2Cb,c"), want{204, `{"P":"a,b,c"}`}},
+		"path":                 {Parameter{In: "path"}, text, func(r *events.APIGatewayV2HTTPRequest) { r.PathParameters = map[string]string{"p": "a%2F"} }, want{204, `{"P":"a%2F"}`}},
+		"no path":              {Parameter{In: "path"}, text, nil, want{400, "is missing"}},
+		"query":                {Parameter{In: "query"}, text, query("p=a%2Cb+c"), want{204, `{"P":"a,b c"}`}},
+		"twice":                {Parameter{In: "query"}, text, query("p=a&p=b"), want{400, "must be there once"}},
+		"an empty text":        {Parameter{In: "query"}, text, query("p="), want{204, `{"P":""}`}},
+		"an empty integer":     {Parameter{In: "query"}, integer, query("p="), want{400, "must be of the type integer"}},
+		"optional":             {Parameter{In: "query"}, integer, query("q=1"), want{204, `{}`}},
+		"a default":            {Parameter{In: "query"}, `{"type":"integer","default":5}`, query("q=1"), want{204, `{"P":5}`}},
+		"a default of 5.0":     {Parameter{In: "query"}, `{"type":"integer","default":5.0}`, nil, want{204, `{"P":5}`}},
+		"a list":               {Parameter{In: "query"}, list, query("p=1&p=2"), want{204, `{"P":[1,2]}`}},
+		"commas":               {Parameter{In: "query"}, list, query("p=1,2"), want{400, "must be of the type integer"}},
+		"commas in a list":     {Parameter{In: "query"}, texts, query("p=a%2Cb&%70=c,d"), want{204, `{"P":["a,b","c,d"]}`}},
+		"no list, with commas": {Parameter{In: "query"}, text, query("p=a%2Cb,c"), want{204, `{"P":"a,b,c"}`}},
 		"no list, from a test": {Parameter{In: "query"}, text, func(r *events.APIGatewayV2HTTPRequest) {
 			r.QueryStringParameters = map[string]string{"p": "a,b+c%2C"}
 		}, want{204, `{"P":"a,b+c%2C"}`}},
-		"joined by AWS": {Parameter{In: "query", Separate: true}, list, func(r *events.APIGatewayV2HTTPRequest) {
+		"joined by AWS": {Parameter{In: "query"}, list, func(r *events.APIGatewayV2HTTPRequest) {
 			r.QueryStringParameters = map[string]string{"p": "1,2"}
 		}, want{204, `{"P":[1,2]}`}},
 		"a semicolon":    {Parameter{In: "query"}, text, query("p=1;q=2"), want{400, "The query is not valid"}},

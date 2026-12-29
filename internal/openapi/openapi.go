@@ -98,10 +98,7 @@ type Parameter struct {
 	Description string
 	// Schema is of a text, a number, a boolean, or a list of them.
 	Schema *Schema
-	// Separate is true for a list in the query whose values each have their own name=,
-	// and false for one that has them in one value, with commas.
-	Separate bool
-	At       Place
+	At     Place
 }
 
 // Body is what a request or a reply carries.

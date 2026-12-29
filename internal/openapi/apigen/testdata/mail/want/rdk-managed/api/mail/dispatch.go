@@ -48,11 +48,11 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 			Name: "listThreads",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "label", In: "query", Field: "Label", Separate: false},
-				{Name: "limit", In: "query", Field: "Limit", Separate: false},
-				{Name: "state", In: "query", Field: "State", Separate: true},
-				{Name: "after", In: "query", Field: "After", Separate: false},
-				{Name: "X-Request-Id", In: "header", Field: "XRequestId", Separate: false},
+				{Name: "label", In: "query", Field: "Label"},
+				{Name: "limit", In: "query", Field: "Limit"},
+				{Name: "state", In: "query", Field: "State"},
+				{Name: "after", In: "query", Field: "After"},
+				{Name: "X-Request-Id", In: "header", Field: "XRequestId"},
 			},
 			Request: "request.ListThreads",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
@@ -75,8 +75,8 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 			Name: "getMessage",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "thread_id", In: "path", Field: "ThreadId", Separate: false},
-				{Name: "number", In: "path", Field: "Number", Separate: false},
+				{Name: "thread_id", In: "path", Field: "ThreadId"},
+				{Name: "number", In: "path", Field: "Number"},
 			},
 			Request: "request.GetMessage",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
@@ -99,8 +99,8 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 			Name: "putMessage",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "thread_id", In: "path", Field: "ThreadId", Separate: false},
-				{Name: "number", In: "path", Field: "Number", Separate: false},
+				{Name: "thread_id", In: "path", Field: "ThreadId"},
+				{Name: "number", In: "path", Field: "Number"},
 			},
 			Body:    &httpapi.Body{ContentType: "message/rfc822", Bytes: true, Required: false},
 			Request: "request.PutMessage",

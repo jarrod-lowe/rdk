@@ -18,7 +18,7 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 			Name: "listThreads",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "limit", In: "query", Field: "Limit", Separate: false},
+				{Name: "limit", In: "query", Field: "Limit"},
 			},
 			Request: "request.ListThreads",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
@@ -61,7 +61,7 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 			Name: "getThread",
 			Auth: httpapi.IAM,
 			Parameters: []httpapi.Parameter{
-				{Name: "id", In: "path", Field: "Id", Separate: false},
+				{Name: "id", In: "path", Field: "Id"},
 			},
 			Request: "request.GetThread",
 			Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {

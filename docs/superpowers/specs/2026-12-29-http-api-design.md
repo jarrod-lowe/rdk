@@ -36,6 +36,7 @@ or `x-amazon-*` is refused. An unknown one could be a word that was meant to pro
 | A `*` as text in a path | It is a wildcard in an IAM policy |
 | A `$ref` out of the document, or to nothing | One file says it all |
 | A schema that cannot be checked | It would look like a rule that is kept |
+| A list in the query with `explode: false` | AWS's signer escapes every comma, so its values could not be told apart |
 | More than 300 calls | AWS's normal limit |
 | A function with a timeout of more than 30 seconds in any environment | AWS stops waiting then |
 | A function in two APIs | Its code is made from one document |
@@ -78,9 +79,9 @@ rdk makes each of the user's files once. Later:
 | A function stops answering one | `rdk apply` first asks for `input` and `output`, then says which files to delete, and that `Handle` is needed |
 | `limits` are added or removed | Every method gets or loses an argument. The compiler names each one |
 
-A list in a query with `explode: false` is split at the commas that were sent as commas; an escaped one, `%2C`, is part of a value. AWS's
-signer for Go, and maybe others, escapes every comma before it sends the request, so its `tags=a,b` arrives as one value. The usual form,
-`tags=a&tags=b`, has no such trouble.
+Each value of a list in a query has its own name, `tags=a&tags=b`, and a comma is part of a value, escaped or not. rdk refuses a list with
+`explode: false`, which would be one value with commas, `tags=a,b`. AWS's signer for Go escapes every comma before it sends the
+request, so `tags=a,b` arrives as `tags=a%2Cb`, and a value with a comma could not be told from two values.
 
 A kind that calls functions implements `kind.FunctionCaller`. For each function it says what AWS sends and gets back, which package makes a
 handler of the user's methods, how long it waits, and where a limit can take a value from. rdk does the rest for any such kind.
@@ -152,7 +153,7 @@ In an account for tests, with a project name of its own and two environments:
 - **A burst** over the limit gets 429, and whether the limit counts the API or each call.
 - **The log** has what the table says, and no path or query. What `caller` has for a person who signs in.
 - **A request that does not fit the document** gets a 400 in the project's own format, and the method does not run. A list in a query with
-  an escaped comma, `a%2Cb,c`, arrives as two values, which needs `rawQueryString` to be as it was sent.
+  an escaped comma, `tags=a%2Cb&tags=c`, arrives as two values, `a,b` and `c`, which needs `rawQueryString` to be as it was sent.
 - **How long a cold function takes to start**, with the checks and without, and how long a later request takes.
 - **The check**: a document that is wrong, and one that breaks a rule of vacuum's, each stop the pipeline.
 
