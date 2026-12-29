@@ -56,8 +56,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("since the pipeline does not upgrade them: review this directory and deploy it\n")
 	w("again. An apply job also fails, before Terraform runs, when the roles are\n")
 	w("older than this repository needs (the stack's `RolesVersion` output is lower,\n")
-	w("or missing), or were deployed for another `RolePath`, `BoundaryPolicyName` or\n")
-	w("`ParameterPath`;\n")
+	w("or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,\n")
+	w("`ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;\n")
 	w("a plan warns that it will.\n\n")
 	w("`bootstrap.sh` is one way to do that, not the only one. Deploy the stacks\n")
 	w("whichever way suits you, so long as you end up with the same stacks:\n\n")
@@ -252,9 +252,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("- **The roles.** Named as the tables say, and tagged `rdk:project` with the\n")
 	w("  project name (`%s`) and `rdk:environment` with the environment's name: the\n", spec.Project)
 	w("  bucket's policy uses the tags to keep each environment to its own state.\n")
-	w("- **The paths and the boundary.** `RolePath`, `ParameterPath` and `BoundaryPolicyName` come from\n")
-	w("  rdk's naming policy, and Terraform uses the same ones: an apply with others\n")
-	w("  stops before Terraform.\n")
+	w("- **The paths and the boundary.** `RolePath`, `ParameterPath`, `PublishedPath`, `ProjectPublishedPath`\n")
+	w("  and `BoundaryPolicyName` come from rdk's naming policy, and Terraform uses the same\n")
+	w("  ones: an apply with others stops before Terraform.\n")
 	w("- **The outputs.** `RolesVersion` and `TemplateSha256`, which the pipeline\n")
 	w("  reads from the roles stack, and with permissions `BaseSha256` and `Permissions1`\n")
 	w("  and on.\n")
@@ -290,7 +290,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  repository.\n\n")
 	w("One roles stack for each environment:\n\n")
 	for _, e := range acct.envs {
-		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n  - path of its own SSM parameters: `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy, e.ParameterPath)
+		w("- `%s` (%s)\n  - stack: `%s`\n  - plan role: `%s`\n  - apply role: `%s`\n  - permissions boundary (a managed policy): `%s`\n  - what both roles may read (a managed policy): `%s`\n  - path of its own SSM parameters: `%s`\n  - path of the addresses that projects publish for each other: `%s`\n  - path of those that this project publishes: `%s`\n", e.Name, e.Type, e.Stack, e.PlanRole, e.ApplyRole, e.Boundary, e.ReadPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath)
 	}
 
 	w("\n## What the roles can do\n\n")
@@ -314,6 +314,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  - create Cognito user pools, only with those tags, and what is in them: apps, scopes,\n")
 	w("    login pages and the address. AWS gives them no name to hold them to either. It\n")
 	w("    cannot add, change or log in a user;\n")
+	w("  - write, tag and delete the plain parameters in which this project publishes addresses for\n")
+	w("    other projects, only with those tags, and only in its own path of them, listed above;\n")
 	w("  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges\n")
 	w("    each change by what this role may do itself, so this adds nothing to this list;\n")
 	w("  - make, change, delete and read the account's settings for where AWS sends logs, only\n")
@@ -344,6 +346,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  alone, so also of one with neither tag. Neither role can call a model or an API.\n")
 	w("  They can read the settings of a user pool only if it has both tags, and the names\n")
 	w("  and login addresses of every pool in the account and region.\n")
+	w("- Both roles can read every address that a project publishes for others in the same\n")
+	w("  environment, in the path listed above. They can also list the names and descriptions of\n")
+	w("  all parameters in the account and region, as AWS cannot narrow that, but not their values.\n")
 	if len(spec.Permissions.Grants) > 0 {
 		w("  They can also make every BatchGet, Describe, Get and List call of the services\n")
 		w("  that the definitions ask for, listed under \"What this repository's own Terraform\n")
@@ -353,12 +358,13 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("- Neither role can read what is stored in the account, this project's own data\n")
 	w("  included: files, table rows, messages, log events, vectors, secrets,\n")
 	if spec.Permissions.OpensParameters() {
-		w("  encrypted parameters, other parameters than those listed below, and users.\n")
+		w("  encrypted parameters, other parameters than those listed below and published addresses,\n")
+		w("  and users.\n")
 		w("  Terraform cannot have an encrypted one (`SecureString`) either. If a module makes one,\n")
 		w("  AWS keeps it, and every plan and deployment then stops as it reads it back, also when\n")
 		w("  it is taken out of the module. Take it out, and then delete the parameter by hand.\n")
 	} else {
-		w("  parameters and users.\n")
+		w("  parameters that are not published addresses, and users.\n")
 	}
 	w("  Nor can they decrypt anything themselves, call a function or an API's method, or\n")
 	w("  become another role. This environment's state is the only file they can read.\n")

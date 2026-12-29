@@ -152,7 +152,7 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, stack, parameters string }
+type fill struct{ project, env, path, boundary, read, stack, parameters, published, projectPublished string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -162,7 +162,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "bootstrap", "/" + project + "/" + env + "/"}
+	return fill{project, env, p, own + "boundary", own + "read", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/"}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -178,6 +178,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
 		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
+		"${PublishedPath}", f.published, "${ProjectPublishedPath}", f.projectPublished,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
 	).Replace(string(b))
@@ -208,12 +209,36 @@ func roleStatements(t *testing.T, template map[string]any, role string, f fill) 
 	return out
 }
 
-// readStatements is every statement of the policy that both deploy roles have.
+// readStatements is every statement that both deploy roles have: of ReadPolicy, and of the
+// inline policy for what projects publish, which a test holds to be the same in both.
 func readStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
 	t.Helper()
 	var doc struct{ Statement []map[string]any }
 	filled(t, template, "Resources.ReadPolicy.Properties.PolicyDocument", f, &doc)
-	return doc.Statement
+	return append(doc.Statement, publishedStatements(t, template, "PlanRole", f)...)
+}
+
+// publishedStatements is a role's inline policy for what projects publish for each other.
+func publishedStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
+	t.Helper()
+	return inlinePolicy(t, template, role, "published-addresses", f)
+}
+
+// inlinePolicy is one inline policy of a deploy role.
+func inlinePolicy(t *testing.T, template map[string]any, role, name string, f fill) []map[string]any {
+	t.Helper()
+	var policies []struct {
+		PolicyName     string
+		PolicyDocument struct{ Statement []map[string]any }
+	}
+	filled(t, template, "Resources."+role+".Properties.Policies", f, &policies)
+	for _, p := range policies {
+		if p.PolicyName == name {
+			return p.PolicyDocument.Statement
+		}
+	}
+	t.Fatalf("%s has no policy %s", role, name)
+	return nil
 }
 
 // inlineStatements is every statement of one deploy role's inline policies.
@@ -248,6 +273,8 @@ const (
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+	// publishedARN is what projects publish for each other in every environment (DD-43).
+	publishedARN = "arn:aws:ssm:us-east-1:111111111111:parameter/published/"
 
 	// A profile is in the model's region, and AWS makes up the end of its ARN.
 	// So does an API's, and there is no account in it. callARN is how that of a call starts.
@@ -308,7 +335,7 @@ func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is.
 	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
-	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable"}, r.action) {
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -341,6 +368,9 @@ const poolChanges = "cognito-idp:UpdateUserPool cognito-idp:DeleteUserPool cogni
 	"cognito-idp:CreateResourceServer cognito-idp:UpdateResourceServer cognito-idp:DeleteResourceServer " +
 	"cognito-idp:CreateUserPoolClient cognito-idp:UpdateUserPoolClient cognito-idp:DeleteUserPoolClient " +
 	"cognito-idp:CreateManagedLoginBranding cognito-idp:UpdateManagedLoginBranding cognito-idp:DeleteManagedLoginBranding"
+
+// addressChanges is what the apply role may do to an address that the project publishes.
+const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResource ssm:RemoveTagsFromResource"
 
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
 const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
@@ -392,6 +422,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the same once they do", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket s3:PutBucketVersioning", bucketARN + "acme-dev-photos", own},
 		{"create a table", true, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-dev-main", made},
 		{"change a table", true, "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable", tableARN + "acme-dev-main", own},
+		// AWS counts the tags in the request for a new parameter (measured, in DD-26's spec).
+		{"publish an address", true, "ssm:PutParameter ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", made},
+		{"change an address", true, "ssm:PutParameter ssm:DeleteParameter", publishedARN + "dev/acme/api/url", own},
+		{"change an address's description tag", true, "ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", merge(own, purpose)},
+		{"take a tag off an address", true, "ssm:RemoveTagsFromResource", publishedARN + "dev/acme/api/url", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"change a table's description tag", true, "dynamodb:TagResource", tableARN + "acme-dev-main", merge(own, purpose)},
 		{"create a role", true, "iam:CreateRole iam:TagRole", ownRole + "acme-dev-api", merge(made, bounded)},
 		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole", ownRole + "acme-dev-api", merge(own, bounded)},
@@ -643,6 +678,16 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change another project's table whose name overlaps", false, tableChanges, tableARN + "acme-dev-x-main", other},
 		{"change another environment's table", false, tableChanges, tableARN + "acme-prod-main", sibling},
 
+		{"publish an address untagged", false, "ssm:PutParameter", publishedARN + "dev/acme/api/url", none},
+		{"change an address that is not tagged", false, addressChanges, publishedARN + "dev/acme/api/url", none},
+		{"take one that is not tagged", false, "ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", send},
+		{"publish as another project", false, addressChanges, publishedARN + "dev/payroll/api/url", merge(own, send)},
+		{"publish as a project whose name begins the same", false, addressChanges, publishedARN + "dev/acme-x/api/url", merge(own, send)},
+		{"publish in another environment", false, addressChanges, publishedARN + "prod/acme/api/url", merge(own, send)},
+		{"change another project's address that is in its path", false, addressChanges, publishedARN + "dev/acme/api/url", other},
+		{"change a parameter that is no address", false, addressChanges, "arn:aws:ssm:us-east-1:111111111111:parameter/acme/dev/x", merge(own, send)},
+		{"write parameters in other ways", false, "ssm:DeleteParameters ssm:LabelParameterVersion ssm:UnlabelParameterVersion ssm:PutResourcePolicy ssm:SendCommand", publishedARN + "dev/acme/api/url", merge(own, send)},
+
 		// Everything rdk has no kind for.
 		{"use another service", false, "ssm:PutParameter kinesis:CreateStream ec2:RunInstances", "*", merge(own, send)},
 		{"change a role that is not its own at all", false, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateRole iam:DeleteRole", roleARN + "admin", merge(own, bounded)},
@@ -729,7 +774,8 @@ func TestApplyRolePolicies(t *testing.T) {
 func TestEveryActionIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
-	inline := inlineStatements(t, rolesDoc(t), "ApplyRole", f)
+	// But for what both roles have, which TestEveryActionOfTheReadPolicyIsTested has.
+	inline := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
 	statements := append(slices.Clone(inline), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
 	everyActionMatters(t, inline, func() bool {
@@ -951,7 +997,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("s", 128), "/" + strings.Repeat("a", naming.MaxParameterPathLength-2) + "/"}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -971,7 +1017,7 @@ func size(t *testing.T, statements []map[string]any) int {
 func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Parallel()
 	total := size(t, inlineStatements(t, rolesDoc(t), "ApplyRole", longest()))
-	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), size(t, readStatements(t, rolesDoc(t), longest())))
+	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), ReadOwn)
 	// This is far below the limit so that growth is noticed: a kind should cost an
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
 	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
@@ -980,11 +1026,13 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,600: what
 	// is in an API, its tags, and what AWS asks about logs, each has to be a statement. User
 	// pools (DD-42) took it to 7,920: 20 actions, each written out so that none is about users,
-	// and Cloud Control's three.)
-	if total > 8000 {
+	// and Cloud Control's three. Published addresses (DD-43) took it to 8,806: 213 are to write
+	// them, and the rest is what both roles have, which is here to leave the read policy's room to
+	// what definitions add.)
+	if total > 8900 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
-	// Without its comments it went from 42,662 bytes to 26,653. The rest of the 51,200 is for what the
+	// Without its comments it went from 43,288 bytes to 26,769. The rest of the 51,200 is for what the
 	// definitions add: their permissions, their access, and who asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 30000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
@@ -999,7 +1047,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 9, "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6"
+	const version, hash = 10, "95b92536aa0f4977cf59ce34f7adbd8261b9ab9d46c00fbad468213060c24af2"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1339,6 +1387,14 @@ func TestThePathPatternMatchesTheCheck(t *testing.T) {
 	for _, p := range []string{"/", "", "/a", "a/", "/a/", "/a//b/", "/acme/dev/", "/a*/", "/a?/", "/${x}/", "/a b/", "/A1._-/b/", "/a+/", "/a/\n"} {
 		if got, want := own.MatchString(p), naming.CheckParameterPath(p) == nil; got != want {
 			t.Errorf("parameters in %q: the template accepts it: %v, rdk: %v", p, got, want)
+		}
+	}
+	for _, p := range []string{"PublishedPath", "ProjectPublishedPath"} {
+		if got := at(t, rolesDoc(t), "Parameters."+p+".AllowedPattern"); got != own.String() {
+			t.Errorf("the pattern of %s is %v, and rdk checks it as the other: %v", p, got, own)
+		}
+		if got := at(t, rolesDoc(t), "Parameters."+p+".MaxLength"); fmt.Sprint(got) != fmt.Sprint(naming.MaxPublishedPathLength) {
+			t.Errorf("%s may have %v characters, and rdk takes %d", p, got, naming.MaxPublishedPathLength)
 		}
 	}
 	re := regexp.MustCompile(at(t, rolesDoc(t), "Parameters.RolePath.AllowedPattern").(string))

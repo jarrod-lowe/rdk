@@ -16,6 +16,8 @@ func outputNames(envs ...string) naming.Table {
 		t.Set(e, "rdk", naming.Item{Input: "apply_role_name", Name: "demo-" + e + "-rdk-apply"})
 		t.Set(e, "rdk", naming.Item{Input: "role_path", Name: "/rdk/demo/" + e + "/"})
 		t.Set(e, "rdk", naming.Item{Input: "parameter_path", Name: "/demo/" + e + "/"})
+		t.Set(e, "rdk", naming.Item{Input: "published_path", Name: "/published/" + e + "/"})
+		t.Set(e, "rdk", naming.Item{Input: "project_published_path", Name: "/published/" + e + "/demo/"})
 		t.Set(e, "rdk", naming.Item{Input: "role_boundary_name", Name: "demo-" + e + "-rdk-boundary"})
 		t.Set(e, "rdk", naming.Item{Input: "read_policy_name", Name: "demo-" + e + "-rdk-read"})
 		t.Set(e, "rdk", naming.Item{Input: "stack_name", Name: "demo-" + e + "-rdk-bootstrap"})
@@ -69,6 +71,7 @@ func TestOutputContent(t *testing.T) {
 				"stack_parameters": map[string]any{
 					"ApplyRoleName": "demo-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "demo-dev-rdk-plan",
 					"RolePath": "/rdk/demo/dev/", "BoundaryPolicyName": "demo-dev-rdk-boundary", "ReadPolicyName": "demo-dev-rdk-read", "ParameterPath": "/demo/dev/",
+					"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/demo/",
 					"Project": "demo", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org",
 					"RepositoryOwnerId": "41766555", "StateBucket": "acme-state-123456789012-ap-southeast-2-an",
 				},

@@ -13,6 +13,8 @@ type Item struct {
 	Label string
 	Name  string
 	Order int
+	// Theirs says that another project makes what has the name, and this one only reads it.
+	Theirs bool
 }
 
 // Table holds every answered name: environment, then resource, then input.

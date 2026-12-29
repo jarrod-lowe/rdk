@@ -62,6 +62,7 @@ func connectionsSection(g connect.Graph) string {
 			}
 		}
 		writeReferences(&b, n)
+		writePublished(&b, n)
 	}
 	return b.String()
 }
@@ -171,6 +172,23 @@ func writeReferences(b *strings.Builder, n connect.Node) {
 		b.WriteString("\nValues used by:\n\n")
 		for _, u := range n.UsedBy {
 			b.WriteString(fmt.Sprintf("- %s (%s): %s%s\n", u.User, u.UserKind, codeSpan(u.Output), purpose(u.Connected)))
+		}
+	}
+}
+
+// writePublished lists what a resource publishes for other projects (DD-43), and what others
+// publish of it. That is not a use that ends here: another project may depend on the value.
+func writePublished(b *strings.Builder, n connect.Node) {
+	if len(n.Publishes) > 0 {
+		b.WriteString("\nPublishes for other projects:\n\n")
+		for _, v := range n.Publishes {
+			b.WriteString(fmt.Sprintf("- %s, from %s (%s)\n", codeSpan(offer.AddressInput(v.Address, v.Value)), v.Target, v.TargetKind))
+		}
+	}
+	if len(n.PublishedAs) > 0 {
+		b.WriteString("\nPublished for other projects:\n\n")
+		for _, v := range n.PublishedAs {
+			b.WriteString(fmt.Sprintf("- %s, by %s\n", codeSpan(offer.AddressInput(v.Address, v.Value)), v.Publisher))
 		}
 	}
 }
@@ -298,7 +316,7 @@ func catalogueSections(defs []parse.Definition, graph connect.Graph) string {
 				}
 				b.WriteString("- " + f.Name + ": " + value + "\n")
 			}
-			if _, offers := k.(kind.Offerer); !offers {
+			if _, target := k.(kind.Target); !target {
 				continue // nothing can connect to it
 			}
 			node, _ := graph.Node(d.Name)
@@ -541,6 +559,11 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 	b.WriteString("nothing is deployed yet, run `rdk apply --allow-renames`.\n")
 	for _, r := range slices.Sorted(maps.Keys(resources)) {
 		b.WriteString(fmt.Sprintf("\n### %s\n\n", r))
+		if slices.ContainsFunc(envs, func(e naming.Environment) bool {
+			return slices.ContainsFunc(names.Names(e.Name, r), func(it naming.Item) bool { return it.Theirs })
+		}) {
+			b.WriteString("Another project makes these, under the names that this project's naming policy gives them.\n\n")
+		}
 		for _, e := range envs {
 			items := names.Names(e.Name, r)
 			if len(items) == 0 {

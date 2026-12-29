@@ -906,6 +906,81 @@ model's ID.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 
+## Let another project find an address
+
+Projects in one AWS account can tell each other where their entry points are. Nobody has to copy a URL, or an ARN
+that has the account number in it. In the project that has the entry point, here called `mail-core`, `rdk/raw-email.yaml` is a
+module that you write, in `terraform/raw-email/`, and `rdk/entry-points.yaml` publishes two of its outputs:
+
+```yaml
+kind: terraform
+name: raw-email
+description: Gives one email as it arrived
+outputs:
+  endpoint_url: { description: Where to ask for an email }
+  function_arn: { description: The function that answers }
+```
+
+```yaml
+kind: published-addresses
+name: entry-points
+description: Where other projects find the emails
+addresses:
+  raw-email:
+    target: raw-email
+    values:
+      url: endpoint_url
+      arn: function_arn
+```
+
+In a project that wants them, `rdk/mail-service.yaml` says what to read. The project can be in another repository:
+
+```yaml
+kind: external-addresses
+name: mail-service
+description: Where the emails are
+project: mail-core
+addresses:
+  raw-email: [url, arn]
+```
+
+A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_RAW_EMAIL_URL` and
+`MAIL_SERVICE_RAW_EMAIL_ARN`. A module of your own gets `var.mail_service.raw_email_url` and
+`var.mail_service.raw_email_arn`.
+
+- **`dev` reads what `dev` published**, and `prod` what `prod` did. A definition cannot choose another environment.
+- **An address is empty until the other project has published it.** The plan and the deployment warn, with the
+  exact name that they looked for, and go on. So the two projects can be deployed in any order, and the code must
+  handle an empty value. A misspelt name looks the same as one that is not published yet.
+- **A new or changed address arrives at the reader's own next deployment.** So keep an old address working until
+  every reader has been deployed again. One that is no longer published becomes empty.
+- **It only says where something is.** Whoever is to call it still needs to be allowed to.
+- **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
+  can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
+  you can check that it is an address.
+- **Only an entry point can be published.** That is an `http-api`, a `user-pool` or a module of your own. A bucket,
+  a table, a function and an AI model belong to their own project.
+- **An API and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and `arn`, which
+  is how the ARN of each of its calls starts. A pool publishes `issuer`, `login-url`, and `<client>-client-id` for each
+  of its clients, such as `web-client-id`.
+- **One definition has all that is read from one project**, and one address is in one definition. What a
+  `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
+
+Both projects ask rdk's naming policy where the addresses are, so **both need the same policy**. If they differ, the
+address looks as if it is not published, and the warning shows the name that the reader looked for. rdk's
+own policy has them at `/published/<environment>/<project>/<address>/<value>`. So no project can be called `published`.
+
+**A repository without rdk can publish too**, in Terraform of its own that runs with its own permissions. The
+name has to be exactly what the policy gives, and the type `String`. A value has at most 512 characters:
+
+```hcl
+resource "aws_ssm_parameter" "raw_email_url" {
+  name  = "/published/dev/mail-core/raw-email/url"
+  type  = "String"
+  value = aws_lambda_function_url.raw_email.function_url
+}
+```
+
 ## Approve production
 
 An environment of type `prod` waits for one of the `reviewers` in your deployment file.

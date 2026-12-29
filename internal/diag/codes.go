@@ -183,6 +183,14 @@ const (
 	CodeOrphanedModule           = "orphaned-module"
 	CodeModulesUnreadable        = "modules-unreadable"
 
+	CodeAddressTargetUnsupported = "address-target-unsupported"
+	CodeAddressValues            = "address-values"
+	CodeAddressValueName         = "address-value-name"
+	CodeAddressDuplicate         = "address-duplicate"
+	CodeAddressVariableClash     = "address-variable-clash"
+	CodeExternalOwnProject       = "external-own-project"
+	CodeExternalProjectDuplicate = "external-project-duplicate"
+
 	CodeAccessEmpty               = "access-empty"
 	CodePermissionBadStatement    = "permission-bad-statement"
 	CodePermissionBadResource     = "permission-bad-resource"
@@ -257,6 +265,7 @@ var all = []string{
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
+	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
 	CodeAccessEmpty,
 	CodeConnectionCallUnknown, CodeConnectionCallsOverlap,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,

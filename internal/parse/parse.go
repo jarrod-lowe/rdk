@@ -140,7 +140,17 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 		// yet modeled by the kind registry, so it names the kind directly here.
 		if def.Kind == "config" {
 			configs++
-			if project, _ := def.Attrs["name"].(string); naming.KeptBySSM(project) {
+			project, _ := def.Attrs["name"].(string)
+			if project == naming.PublishedRoot {
+				return nil, nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeReservedName,
+					File:    name,
+					Field:   "name",
+					Summary: fmt.Sprintf("the project name %q is reserved: the addresses that projects publish for each other are under /%s/ in SSM Parameter Store, and the project's own path there would be the same", project, project),
+					Hint:    "choose another name, such as my-project",
+				})
+			}
+			if naming.KeptBySSM(project) {
 				return nil, nil, diag.New(diag.Diagnostic{
 					Code:    diag.CodeReservedName,
 					File:    name,

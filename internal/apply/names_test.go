@@ -137,6 +137,11 @@ type fakePolicy struct {
 	path func(project string, env naming.Environment) (string, error)
 	// parameters is the same for ParameterPath.
 	parameters func(project string, env naming.Environment) (string, error)
+	// published, projectPublished and publishedName are the same for the three about
+	// published addresses.
+	published        func(env naming.Environment) (string, error)
+	projectPublished func(project string, env naming.Environment) (string, error)
+	publishedName    func(project string, env naming.Environment, address, value string) (string, error)
 }
 
 func (p fakePolicy) NewNamer() naming.Namer { return &fakeNamer{p: p} }
@@ -174,6 +179,27 @@ func (n *fakeNamer) ParameterPath(project string, env naming.Environment) (strin
 		return n.p.parameters(project, env)
 	}
 	return naming.Default{}.NewNamer().ParameterPath(project, env)
+}
+
+func (n *fakeNamer) PublishedPath(env naming.Environment) (string, error) {
+	if n.p.published != nil {
+		return n.p.published(env)
+	}
+	return naming.Default{}.NewNamer().PublishedPath(env)
+}
+
+func (n *fakeNamer) ProjectPublishedPath(project string, env naming.Environment) (string, error) {
+	if n.p.projectPublished != nil {
+		return n.p.projectPublished(project, env)
+	}
+	return naming.Default{}.NewNamer().ProjectPublishedPath(project, env)
+}
+
+func (n *fakeNamer) PublishedName(project string, env naming.Environment, address, value string) (string, error) {
+	if n.p.publishedName != nil {
+		return n.p.publishedName(project, env, address, value)
+	}
+	return naming.Default{}.NewNamer().PublishedName(project, env, address, value)
 }
 
 func (n *fakeNamer) Clashes() []naming.Clash {

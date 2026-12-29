@@ -1,0 +1,7 @@
+kind: lambda
+name: reader
+description: Shows one email
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  mail: [{}]

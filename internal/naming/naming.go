@@ -196,6 +196,18 @@ type Namer interface {
 	// it: the deploy roles may be let read plain parameters nowhere else. So
 	// CheckParameterPath and PathsOverlap say what an answer must be.
 	ParameterPath(project string, env Environment) (string, error)
+	// PublishedPath decides the path in Parameter Store of every address that projects publish
+	// for each other in an environment (DD-43). Each project there may read all of it, so it may
+	// hold nothing else, and it is a function of the environment alone.
+	PublishedPath(env Environment) (string, error)
+	// ProjectPublishedPath decides the path inside PublishedPath that is one project's: the only
+	// one that it may write in.
+	ProjectPublishedPath(project string, env Environment) (string, error)
+	// PublishedName decides the full name of one value of one address, inside
+	// ProjectPublishedPath. A project that reads another's asks with the name of that one, and
+	// its own environment, so both need the same policy. Both names are Flat.
+	// CheckPublishedPath, PathsOverlap and CheckPublishedName say what the three answers must be.
+	PublishedName(project string, env Environment, address, value string) (string, error)
 	// Clashes is called once, after every request, and reports every pair of
 	// equal names in one namespace, in a fixed order.
 	Clashes() []Clash

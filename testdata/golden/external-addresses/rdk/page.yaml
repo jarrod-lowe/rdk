@@ -1,0 +1,5 @@
+kind: terraform
+name: page
+description: Knows where to log in
+connections:
+  mail: [{}]

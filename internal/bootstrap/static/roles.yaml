@@ -56,6 +56,18 @@ Parameters:
     Description: The path in SSM Parameter Store that is this environment's own.
     AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
     MaxLength: 128
+  # From the naming policy too (DD-43). The first is inside no project's own path, and holds
+  # only what projects publish for each other, so both roles may read all of it.
+  PublishedPath:
+    Type: String
+    Description: The path in SSM Parameter Store of what the projects of this environment publish for each other.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
+  ProjectPublishedPath:
+    Type: String
+    Description: The path inside PublishedPath where this project publishes.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
   BoundaryPolicyName:
     Type: String
     Description: The name of the permissions boundary of those roles, which this stack creates.
@@ -134,12 +146,14 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # Neither can be held to a name.
+          # None can be held to a name. The last shows the names and descriptions of all
+          # parameters, and no value.
           - Sid: ReadToDeploy
             Effect: Allow
             Action:
               - access-analyzer:ValidatePolicy
               - logs:DescribeLogGroups
+              - ssm:DescribeParameters
             Resource: "*"
           # A user pool's ARN has only an id, and an app's settings can hold a secret (rdk's
           # own have none). So a pool that does not show both tags is refused (DD-42).
@@ -244,13 +258,11 @@ Resources:
               - s3vectors:GetVectors
               - s3vectors:ListVectors
               - s3vectors:QueryVectors
-              # Parameters and secrets
+              # Parameters and secrets. NeverReadUnpublished has the other two calls.
               - secretsmanager:BatchGetSecretValue
               - secretsmanager:GetSecretValue
-              - ssm:GetParameter
               - ssm:GetParameterHistory
               - ssm:GetParameters
-              - ssm:GetParametersByPath
               # Users, and the secrets of an app that logs them in
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
@@ -330,6 +342,35 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
+        # What projects publish for each other (DD-43). The apply role has the same. It is here
+        # and not in ReadPolicy as it is the only part with a path that is not the project's, and
+        # what definitions add needs the room there.
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # What any project publishes in this environment, so there are no tags to ask for.
+              # AWS checks a look in a path by the path, without its last slash. That is
+              # /published/<env>/<project>, which this matches.
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              # The values of parameters, but for what projects publish for each other. Both calls,
+              # as AWS does not apply the denial of a parameter to a look in the path it is in.
+              # When a definition opens a path, the first line goes, and a denial of its own comes.
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -360,7 +401,7 @@ Resources:
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
       ManagedPolicyArns:
         - !Ref ReadPolicy
-      # IAM takes 10,240 characters for both policies together, so each says a thing
+      # IAM takes 10,240 characters for these policies together, so each says a thing
       # once. A new kind needs more than an action and an ARN in ChangeOwn if its service
       # does not count a new resource's tags, as S3 does not, or does not show IAM the tags
       # in a request, as Route 53 does not for hosted zones. Check both in its list of
@@ -386,6 +427,9 @@ Resources:
               # return the old one, and an export, a restore or a table's own policy are
               # ways around ReadPolicy too (DD-40).
               #
+              # Of parameters, only what the project publishes (DD-43), in its own path. AWS counts
+              # the tags in the request for a new one (measured).
+              #
               # The ARN of a model's profile, in any region, has only an id, so the tags hold
               # it. Its actions are written out, as this role has no need to use a model.
               # An API's has an id as well. This makes one; ChangeOwnApis has the rest.
@@ -408,6 +452,10 @@ Resources:
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
+                  - ssm:AddTagsToResource
+                  - ssm:DeleteParameter
+                  - ssm:PutParameter
+                  - ssm:RemoveTagsFromResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
@@ -417,6 +465,7 @@ Resources:
                   # The buckets and their objects: * matches a slash too.
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -705,6 +754,27 @@ Resources:
                   "Null":
                     aws:RequestTag/rdk:project: "true"
                     aws:RequestTag/rdk:environment: "true"
+        # The same as the plan role has, where it is explained. A test compares them.
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -840,7 +910,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "9"
+    Value: "10"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -848,6 +918,10 @@ Outputs:
   # What this was deployed with, whether or not a statement above uses it.
   ParameterPath:
     Value: !Ref ParameterPath
+  PublishedPath:
+    Value: !Ref PublishedPath
+  ProjectPublishedPath:
+    Value: !Ref ProjectPublishedPath
   # A hash of this template's source, set by rdk (the source holds a placeholder
   # here, which is what is hashed). The pipeline's bootstrap check reads it back
   # from the deployed stack to tell whether the stack is behind the template in

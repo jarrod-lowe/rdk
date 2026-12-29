@@ -47,6 +47,16 @@ Parameters:
     Description: The path in SSM Parameter Store that is this environment's own.
     AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
     MaxLength: 128
+  PublishedPath:
+    Type: String
+    Description: The path in SSM Parameter Store of what the projects of this environment publish for each other.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
+  ProjectPublishedPath:
+    Type: String
+    Description: The path inside PublishedPath where this project publishes.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 64
   BoundaryPolicyName:
     Type: String
     Description: The name of the permissions boundary of those roles, which this stack creates.
@@ -106,6 +116,7 @@ Resources:
             Action:
               - access-analyzer:ValidatePolicy
               - logs:DescribeLogGroups
+              - ssm:DescribeParameters
             Resource: "*"
           - Sid: ReadOwnPools
             Effect: Allow
@@ -193,10 +204,8 @@ Resources:
               - s3vectors:QueryVectors
               - secretsmanager:BatchGetSecretValue
               - secretsmanager:GetSecretValue
-              - ssm:GetParameter
               - ssm:GetParameterHistory
               - ssm:GetParameters
-              - ssm:GetParametersByPath
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
               - cognito-idp:ListUserPoolClientSecrets
@@ -276,6 +285,26 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -324,6 +353,10 @@ Resources:
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
+                  - ssm:AddTagsToResource
+                  - ssm:DeleteParameter
+                  - ssm:PutParameter
+                  - ssm:RemoveTagsFromResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
@@ -332,6 +365,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -540,6 +574,26 @@ Resources:
                   "Null":
                     aws:RequestTag/rdk:project: "true"
                     aws:RequestTag/rdk:environment: "true"
+        - PolicyName: published-addresses
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPublished
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+              - Sid: ReadPublishedTags
+                Effect: Allow
+                Action: ssm:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+              - Sid: NeverReadUnpublished
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -691,15 +745,19 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "9"
+    Value: "10"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
     Value: !GetAtt ApplyRole.Arn
   ParameterPath:
     Value: !Ref ParameterPath
+  PublishedPath:
+    Value: !Ref PublishedPath
+  ProjectPublishedPath:
+    Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "17928d0e08cf98b9c82675dec05aa341881b55ead69b2f0de3ac29335609bafd"
+    Value: "b5b0ea39ad264da3a8c61dc475f0bbca66407df81b72ae916f6ac909da2e4077"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -707,6 +765,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "56e190c837b2572656502a0230377da96d30c6ec6781f7e99158ef1bb84a2ff6"
+    Value: "95b92536aa0f4977cf59ce34f7adbd8261b9ab9d46c00fbad468213060c24af2"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

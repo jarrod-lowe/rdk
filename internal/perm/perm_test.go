@@ -84,7 +84,7 @@ func build(t *testing.T, items ...string) Policy {
 	return p
 }
 
-var acme = Values{Project: "acme", Environment: "dev", Account: "111122223333", Region: "ap-southeast-2", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/"}
+var acme = Values{Project: "acme", Environment: "dev", Account: "111122223333", Region: "ap-southeast-2", Partition: "aws", Stack: "acme-dev-rdk-bootstrap", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/"}
 
 // The examples of the design, as the text in it.
 func TestTheDesignsExamples(t *testing.T) {
