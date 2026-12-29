@@ -501,6 +501,7 @@ Roles stack `demo-prod-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `demo-prod-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-rdk-boundary` |
+| `DeployPolicyName` | `demo-prod-rdk-deploy` |
 | `Environment` | `prod` |
 | `ParameterPath` | `/demo/prod/` |
 | `PlanRoleName` | `demo-prod-rdk-plan` |
@@ -635,6 +636,7 @@ One roles stack for each environment:
   - apply role: `demo-prod-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-rdk-read`
+  - part of what the apply role may do (a managed policy): `demo-prod-rdk-deploy`
   - path of its own SSM parameters: `/demo/prod/`
   - path of the addresses that projects publish for each other: `/published/prod/`
   - path of those that this project publishes: `/published/prod/demo/`
@@ -685,7 +687,7 @@ One roles stack for each environment:
 
   It can also do what the definitions ask for, listed under "What this repository's
   own Terraform may do", and every other service is refused. Even so, it cannot change
-  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
+  its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log

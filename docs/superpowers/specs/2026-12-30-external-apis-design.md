@@ -124,7 +124,7 @@ To run these tests from a laptop, your own AWS login has to be allowed to make t
 - A project's own Terraform could open a route without an administrator's approval. Today it needs one. The review of the pull request is then the only check.
 
 It needs `RolesVersion` 14 and another `bootstrap.sh` in each environment. (13 is kept for another change.) The apply role's inline policies go
-from 9,634 to 9,641 of 10,240 characters. `CUSTOM` is still refused.
+from 7,232 to 7,239 of 10,240 characters. `CUSTOM` is still refused.
 
 ## Limits
 

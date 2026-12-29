@@ -35,9 +35,9 @@ ROLES=(
   'stage acme-stage-rdk-bootstrap'
 )
 # The names of their roles, the IAM path of the roles that Terraform creates, those
-# roles' permissions boundary, and the policy of what the plan and apply roles may
-# read, as the naming policy chose them.
-ROLE_NAMES='{"dev":{"plan":"acme-dev-rdk-plan","apply":"acme-dev-rdk-apply","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"acme-stage-rdk-plan","apply":"acme-stage-rdk-apply","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'
+# roles' permissions boundary, the policy of what the plan and apply roles may
+# read, and the managed policy of the apply role alone, as the naming policy chose them.
+ROLE_NAMES='{"dev":{"plan":"acme-dev-rdk-plan","apply":"acme-dev-rdk-apply","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","deploy":"acme-dev-rdk-deploy","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"acme-stage-rdk-plan","apply":"acme-stage-rdk-apply","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","deploy":"acme-stage-rdk-deploy","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'
 
 OIDC_HOST=token.actions.githubusercontent.com
 DEPLOYMENTS=$PWD/../../deployments
@@ -144,7 +144,7 @@ read -r -d '' VALIDATE <<'JQ' || true
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["ApplyRoleName", "BoundaryPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
+| ["ApplyRoleName", "BoundaryPolicyName", "DeployPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -166,6 +166,7 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($roles[$e].path) as $path
       | ($roles[$e].boundary) as $boundary
       | ($roles[$e].read) as $read
+      | ($roles[$e].deploy) as $deploy
       | ($roles[$e].parameters) as $parameters
       | ($roles[$e].published) as $published
       | ($roles[$e].project_published) as $project_published
@@ -186,6 +187,7 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.RolePath != $path) | "has RolePath for the environment " + $e + " that is not " + $path),
         (select($x.stack_parameters.BoundaryPolicyName != $boundary) | "has BoundaryPolicyName for the environment " + $e + " that is not " + $boundary),
         (select($x.stack_parameters.ReadPolicyName != $read) | "has ReadPolicyName for the environment " + $e + " that is not " + $read),
+        (select($x.stack_parameters.DeployPolicyName != $deploy) | "has DeployPolicyName for the environment " + $e + " that is not " + $deploy),
         (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
         (select($x.stack_parameters.PublishedPath != $published) | "has PublishedPath for the environment " + $e + " that is not " + $published),
         (select($x.stack_parameters.ProjectPublishedPath != $project_published) | "has ProjectPublishedPath for the environment " + $e + " that is not " + $project_published),

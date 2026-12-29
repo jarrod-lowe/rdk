@@ -181,6 +181,7 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - apply role: ` + "`demo-dev-rdk-apply`" + `
   - permissions boundary: ` + "`limits-dev`" + `
   - read policy: ` + "`reads-dev`" + `
+  - deploy policy: ` + "`deploys-dev`" + `
   - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/dev/`" + `
   - path of its SSM parameters: ` + "`/values/dev/`" + `
@@ -191,6 +192,7 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - apply role: ` + "`demo-stage-rdk-apply`" + `
   - permissions boundary: ` + "`limits-stage`" + `
   - read policy: ` + "`reads-stage`" + `
+  - deploy policy: ` + "`deploys-stage`" + `
   - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/stage/`" + `
   - path of its SSM parameters: ` + "`/values/stage/`" + `

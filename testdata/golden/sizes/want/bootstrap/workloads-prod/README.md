@@ -223,6 +223,7 @@ Roles stack `demo-prod-eu-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `demo-prod-eu-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-eu-rdk-boundary` |
+| `DeployPolicyName` | `demo-prod-eu-rdk-deploy` |
 | `Environment` | `prod-eu` |
 | `ParameterPath` | `/demo/prod-eu/` |
 | `PlanRoleName` | `demo-prod-eu-rdk-plan` |
@@ -248,6 +249,7 @@ Roles stack `demo-prod-us-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `demo-prod-us-rdk-apply` |
 | `BoundaryPolicyName` | `demo-prod-us-rdk-boundary` |
+| `DeployPolicyName` | `demo-prod-us-rdk-deploy` |
 | `Environment` | `prod-us` |
 | `ParameterPath` | `/demo/prod-us/` |
 | `PlanRoleName` | `demo-prod-us-rdk-plan` |
@@ -394,6 +396,7 @@ One roles stack for each environment:
   - apply role: `demo-prod-eu-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-eu-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-eu-rdk-read`
+  - part of what the apply role may do (a managed policy): `demo-prod-eu-rdk-deploy`
   - path of its own SSM parameters: `/demo/prod-eu/`
   - path of the addresses that projects publish for each other: `/published/prod-eu/`
   - path of those that this project publishes: `/published/prod-eu/demo/`
@@ -403,6 +406,7 @@ One roles stack for each environment:
   - apply role: `demo-prod-us-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-us-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-us-rdk-read`
+  - part of what the apply role may do (a managed policy): `demo-prod-us-rdk-deploy`
   - path of its own SSM parameters: `/demo/prod-us/`
   - path of the addresses that projects publish for each other: `/published/prod-us/`
   - path of those that this project publishes: `/published/prod-us/demo/`
@@ -453,7 +457,7 @@ One roles stack for each environment:
   - pass such roles to Lambda, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
-  its own two roles, the boundary, any CloudFormation stack, the GitHub OIDC
+  its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
