@@ -1,7 +1,7 @@
 # Published addresses
 
-**Status:** approved on 29 December 2026 (DD-43). The two kinds are built, with a module of the user's as the only target. The deploy
-roles cannot use them yet, and nothing has run in AWS: see [the order of the work](#the-order-of-the-work).
+**Status:** approved on 29 December 2026 (DD-43). The two kinds and the deploy roles' permissions are built, with an `http-api`, a
+`user-pool` or a module of the user's as the target. Nothing has run in AWS yet: see [the order of the work](#the-order-of-the-work).
 
 A project publishes the addresses of its entry points, and another project in the same AWS account reads them. Nobody copies a URL, or an ARN
 with an account number in it.
@@ -37,8 +37,8 @@ addresses:
 
 | Target | What is published |
 | --- | --- |
-| `http-api` (R4) | `url`, `arn` |
-| The user pool (R9) | To be set with R9. It may have a value for each app in its definition |
+| `http-api` (R4) | `url`, and `arn`, which is how the ARN of each call starts |
+| `user-pool` (R9) | `issuer`, `login-url`, and `<client>-client-id` for each client in its definition. Not the pool's ID, its ARN or its scopes |
 | A queue or an event bus (R14, R18) | To be set with them |
 | `terraform` | The outputs that `values` names |
 | A bucket, table, function or AI model | Refused: these are not entry points for other repositories |
@@ -122,13 +122,34 @@ when it is not there. The warning is a `check` block's, which reaches the job's 
 
 ## The deploy roles
 
-This part is not built. `RolesVersion` goes up, so an administrator has to bootstrap again.
+`RolesVersion` is 10, so an administrator has to bootstrap again.
 
 - Both roles may read `/published/<own environment>/`. Every other parameter stays refused, but for paths that a definition opens (DD-34).
 - The apply role may write only in `/published/<own environment>/<own project>/`, and only what has the project's tags.
 - Both roles may list the details of parameters (`ssm:DescribeParameters`), which AWS cannot narrow. So any branch sees the names and
   descriptions of all parameters in the account, and not their values.
 - Functions get no access to Parameter Store.
+
+Building it settled these:
+
+- **A look in a path is judged by the path**, without its last slash. So `/published/<environment>/<project>` may be read, and
+  `/published` and another environment's path not. Neither may the history of a parameter, or many at once.
+- **The apply role's permission asks for the project's tags on the parameter.** AWS counts the tags in the request for a new one,
+  which was measured for the [raw Terraform](2026-12-25-raw-terraform-design.md).
+- **The tags of a parameter** can be read only in the project's own part, for Terraform to compare them.
+- **The statements that both roles have are in an inline policy of each**, `published-addresses`, and not in the shared one, whose room
+  is for what definitions add. A test holds the two to be the same. When a definition opens a path of its own parameters, the denial of reading one parameter
+  moves to the shared policy, as before, and leaves out the published path too.
+- **The two paths may have 64 characters.** The default's longest is 41.
+
+At the longest names, in characters:
+
+| | Before | With this | Limit |
+| --- | --- | --- | --- |
+| The shared policy | 4,741 | 4,721 | 6,144 |
+| Apply role, inline | 7,836 | 8,722 | 10,240, and a test stops at 8,800 |
+| Plan role, inline | 470 | 1,143 | 10,240 |
+| `roles.yaml`, in bytes, without its comments | 26,653 (42,662 with them) | 29,298 | 51,200, and a test stops at 30,000 |
 
 **For R16:** a reader then has the exact ARN of an API at deployment, and a role of `test` cannot read one of `prod`. R16 must still check
 the ARN, as a repository without rdk writes its own.
@@ -148,7 +169,7 @@ the ARN, as a repository without rdk writes its own.
 ## The order of the work
 
 1. The two kinds, with custom Terraform as the target. *Built.*
-2. `http-api` as a target, after R4.
-3. The deploy roles, after R9's change to them.
+2. `http-api` and `user-pool` as targets, after R4 and R9. *Built.*
+3. The deploy roles, after R9's change to them. *Built.*
 4. The live test.
 5. jmail's documents, in a pull request of their own.

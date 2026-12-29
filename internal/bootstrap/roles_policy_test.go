@@ -1013,7 +1013,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// read rows by writing them, and copy or share a table. APIs (DD-39) took it to 6,516: what
 	// is in an API, its tags, and what AWS asks about logs, each has to be a statement. User
 	// pools (DD-42) took it to 7,836: 20 actions, each written out so that none is about users,
-	// and Cloud Control's three. Published addresses (DD-43) took it to 8,722: 277 are to write
+	// and Cloud Control's three. Published addresses (DD-43) took it to 8,722: 213 are to write
 	// them, and the rest is what both roles have, which is here to leave the read policy's room to
 	// what definitions add.)
 	if total > 8800 {

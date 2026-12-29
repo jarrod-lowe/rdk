@@ -2022,7 +2022,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, and 9 since DD-42). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, and 10 since DD-43). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2442,7 +2442,8 @@ goes wrong when something is replaced. To read the other's Terraform state inste
 
 - **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
   definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
-  they are a contract. For now only a module of the user's is a target, and there the publishing definition names the outputs, as rdk cannot see what they
+  they are a contract. An API has `url` and `arn`. A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
+  or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
   hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
 - **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
   address can move to another file. No two definitions publish the same one, and no two read the same project.
@@ -2460,6 +2461,18 @@ goes wrong when something is replaced. To read the other's Terraform state inste
   missing, and a test runs the pipeline's own scripts to see that this reaches the job's log.
 - **What is there and cannot be an address stops the deployment:** another type than `String`, or over 512 characters. The message names
   the parameter, and never has its value. The publisher refuses an empty value too, and one of over 512.
+- **Both deploy roles may read the environment's path**, one parameter or a whole path at a time, and every other value stays refused, as in
+  DD-34. The old values of a published one are refused too. The denial names the path, as an Allow cannot undo one, so it is also in the denial for a
+  path that a definition opens. The apply role may write only in the project's own part, and only what has the project's tags, which AWS counts for a
+  new parameter as well. Both may list the names and descriptions of all parameters, as Terraform asks for that and AWS cannot narrow it.
+  `RolesVersion` is 10.
+- **What both roles have for this is in an inline policy of each**, and not in the policy that they share. There it took about half of the
+  1,403 characters that were left for what `permissions` add, at the longest names, and projects that fit before would have been refused.
+  Now the shared policy is 20 characters shorter than it was. Only a project that opens a path of parameters gets a longer
+  one, by one ARN. The two paths may have at most 64 characters, as each is in those policies several times.
+- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call. They are
+  in rdk's own copy, and its first line says where. Who asks for each permission, and why, is still in the template and in
+  `permissions.json`, as a person reads that before approving. A test compares the two by what they say.
 - **The values are shown in plans.** They are not secret, and a changed address should be seen in a review.
 - **A connection gives the addresses only.** Leave to call something is for R16. The size of an address is not known before the deployment,
   so rdk warns if a function's variables may be too large, and does not refuse.

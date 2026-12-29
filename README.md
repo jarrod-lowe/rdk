@@ -927,8 +927,11 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
-- **Only an entry point can be published.** For now that is a module of your own. A bucket, a table, a function
-  and an AI model belong to their own project.
+- **Only an entry point can be published.** That is an `http-api`, a `user-pool` or a module of your own. A bucket,
+  a table, a function and an AI model belong to their own project.
+- **An API and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and `arn`, which
+  is how the ARN of each of its calls starts. A pool publishes `issuer`, `login-url`, and `<client>-client-id` for each
+  of its clients, such as `web-client-id`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file.
 

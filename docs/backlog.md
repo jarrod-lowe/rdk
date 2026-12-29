@@ -308,9 +308,10 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 
 ## Published addresses: what is left
 
-A project publishes the addresses of its own modules, and others read them (DD-43). Not done:
+A project publishes the addresses of its APIs, user pools and own modules, and others read them (DD-43). Not done:
 
-- **Other kinds as targets.** A kind joins by saying what its definitions can publish (`kind.AddressSource`).
+- **A test in AWS**, with two projects that each have `test` and `prod`.
+- **Queues and event buses as targets** (R14 and R18). A kind joins by saying what its definitions can publish (`kind.AddressSource`).
 - **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
 - **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
 - **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
