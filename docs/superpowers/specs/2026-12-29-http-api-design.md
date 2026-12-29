@@ -78,6 +78,10 @@ rdk makes each of the user's files once. Later:
 | A function stops answering one | `rdk apply` first asks for `input` and `output`, then says which files to delete, and that `Handle` is needed |
 | `limits` are added or removed | Every method gets or loses an argument. The compiler names each one |
 
+A list in a query with `explode: false` is split at the commas that were sent as commas; an escaped one, `%2C`, is part of a value. AWS's
+signer for Go, and maybe others, escapes every comma before it sends the request, so its `tags=a,b` arrives as one value. The usual form,
+`tags=a&tags=b`, has no such trouble.
+
 A kind that calls functions implements `kind.FunctionCaller`. For each function it says what AWS sends and gets back, which package makes a
 handler of the user's methods, how long it waits, and where a limit can take a value from. rdk does the rest for any such kind.
 
