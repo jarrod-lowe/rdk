@@ -446,6 +446,39 @@ This is for mistakes, and not for code that means harm: the role's credentials a
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
 with the caller's value.
 
+## Use an AI model
+
+`rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
+its own:
+
+```yaml
+kind: ai-model
+name: haiku
+description: Writes short summaries
+model: au.anthropic.claude-haiku-4-5-20251001-v1:0
+```
+
+```yaml
+kind: ai-model
+name: rerank
+description: Puts search results in order
+model: cohere.rerank-v3-5:0
+region: us-west-2
+```
+
+A function that has `haiku: [{}]` under `connections` can use that model and no other. It gets
+`HAIKU_PROFILE_ARN` and `HAIKU_REGION`. Make the client of Bedrock for that Region, and give the ARN as the
+model's ID.
+
+- **`model` is the ID of a model, or of one of AWS's cross-Region profiles**, which starts with a
+  geography, such as `au` or `global`. With a profile, AWS chooses the Region of each call, and `region` is
+  only where the call is made. Bedrock's documentation of each model has its IDs and Regions.
+- **rdk does not ask AWS about the model.** If it does not exist, or is not in that Region, the
+  deployment fails.
+- **AWS counts the cost by the project's tags**, as for all else that rdk makes.
+- **Another `model` or `region` makes a new profile**, and then removes the old one.
+- **A function with `limits` cannot use a model** so far: its code has only the credentials of its limits.
+
 ## Approve production
 
 An environment of type `prod` waits for one of the `reviewers` in your deployment file.

@@ -2167,6 +2167,49 @@ environments (DD-9, DD-29).
 
 ---
 
+## DD-41 — One AI model, and nothing else
+
+**Decision (the user's, 2026-12-29).** `kind: ai-model` is one Bedrock application inference profile, which wraps one model or one
+of AWS's cross-Region profiles. A function lists it in `connections`, and can then use that model and no other.
+
+**Why.** A function that uses Bedrock needs leave for something, and the easy answer is every model there is. A profile is also
+the only thing of a model's that can have tags, so AWS counts what each model costs by project.
+
+- **The definition says a model and, if it is not the environment's own, a Region.** Not an ARN, which would name an account, and
+  no wildcard. A Region is one for all environments, as DD-9 asks. rdk never asks AWS, so a wrong model fails in the deployment.
+- **The model's ID says which of the two it is**, as their ARNs differ. AWS has no rule for that. A known geography at the start
+  (`apac`, `au`, `ca`, `eu`, `global`, `in`, `jp`, `us`, `us-gov`) is a cross-Region profile, and anything else is a model's
+  provider. The number of parts says nothing: `deepseek.v3.2` is a model. The limit of this is a geography that AWS adds later. If
+  a known provider follows it, or it has two letters or fewer, rdk refuses the ID (`model-source-unclear`) and does not guess.
+  Otherwise it is taken for a model, and AWS refuses the ARN.
+- **The module writes the policy**, and the function gets it whole, by the way that a custom module's `access` goes (DD-23). Only AWS
+  knows the Regions of a cross-Region profile, and a condition names the profile's ARN. A statement of an offer can say neither.
+  So `offer.Document` names the output that has the policy, and says which actions are in it and about how long it is. rdk
+  shows the actions, and counts the length towards IAM's limit. It is for this, and not in place of statements, which say more.
+- **The policy has two statements:** the profile, and the model in each Region that AWS reports, only for a call through the profile
+  (`bedrock:InferenceProfileArn`). So the model itself stays closed.
+- **The profile has no description**, as to change one replaces the profile. The definition's is its `Purpose` tag, in the letters
+  that Bedrock takes, which are fewer than S3's.
+- **Another model or Region makes a new profile before the old one goes.** The name ends with a mark of the model, as AWS does not say
+  whether two profiles may have one name.
+- **Where data goes is not part of this.** Nothing refuses `global.`, or asks for a reason. That is a requirement of its own.
+
+**Not chosen.** A list of Regions in the definition, which is a copy of AWS's that goes out of date. Leave for the model in every Region
+(`arn:aws:bedrock:*::foundation-model/…`), which is wider than it need be. `access` in a module of the user's, which works, but every
+project would write this policy again.
+
+**Residual risk / still open.**
+
+- **Which ARN the condition's key has is not documented** for a profile that wraps a cross-Region one: this profile's or AWS's. The
+  module takes it to be this profile's. It is in one place there, to change if a test in AWS says so.
+- **The permissions boundary and the deploy roles do not have Bedrock yet.** Until they do, no profile can be made and no function
+  may use one. `TestBoundaryAllowsWhatConnectionsGrant` fails until then.
+- **A function with `limits` (DD-37) cannot use a model.** Its code has only the credentials of its limits, and no limit can name a
+  model.
+- AWS can add Regions to a global profile. A profile that was made before keeps its policy until a deployment reads the list again.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2203,5 +2246,6 @@ environments (DD-9, DD-29).
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: which ARN the condition sees for a cross-Region profile |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
