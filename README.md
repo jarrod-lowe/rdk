@@ -691,7 +691,7 @@ clients:
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
 - **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
-  every passkey is useless.
+  every passkey is useless. So the pipeline stops a new name while the pool has deletion protection.
 
 Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
 All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
@@ -725,13 +725,15 @@ A pool can also say `login_days` itself.
 
 ### Delete a user pool
 
-AWS refuses to delete a pool that has deletion protection, which every pool has. To delete one with all its users:
+Every pool has deletion protection. To delete one with all its users:
 
 1. Set `deletion_protection: false` in its definition, and deploy.
 2. Remove the definition, and deploy again.
 
-The plan in the pull request warns of both. **Do not start with the second step.** AWS would keep the pool, but the apps
-and the login address could be gone by then, and nobody could log in.
+The plan in the pull request warns of both. If you start with the second step, the pipeline stops before it changes
+anything. AWS protects only the pool itself, so without that check the apps and the login address would be gone first, and
+nobody could log in. A new name for a pool takes the same two steps. The check also covers an `aws_cognito_user_pool`, and
+its login address, in Terraform of your own.
 
 ### If there is a second pool
 

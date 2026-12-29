@@ -13,6 +13,7 @@ import (
 // out, "".
 type poolChange struct {
 	typ, before, after string
+	id                 string // of the pool, if it matters
 	actions            []string
 	// properties is in place of the state's own.
 	properties any
@@ -27,7 +28,7 @@ const (
 func (c poolChange) json(t *testing.T) string {
 	t.Helper()
 	side := func(protection string) map[string]any {
-		props := map[string]any{"UserPoolName": "hunter2"}
+		props := map[string]any{"UserPoolName": "hunter2", "id": c.id}
 		if c.typ == ordinaryPoolType {
 			props["deletion_protection"] = nil
 			if protection != "" {
@@ -42,7 +43,7 @@ func (c poolChange) json(t *testing.T) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return map[string]any{"type_name": "AWS::Cognito::UserPool", "desired_state": string(text), "properties": string(text)}
+		return map[string]any{"id": c.id, "type_name": "AWS::Cognito::UserPool", "desired_state": string(text), "properties": string(text)}
 	}
 	change := map[string]any{"actions": c.actions, "before": nil, "after": nil}
 	if c.actions[0] != "create" || len(c.actions) > 1 {
@@ -152,6 +153,94 @@ func TestCheckDeletionsLooksAtUserPoolsOnly(t *testing.T) {
 			mustNotContain(t, "output", out, append(c.not, "hunter2")...)
 		})
 	}
+}
+
+// domainChange is one change of a login address, of the pool with that ID.
+func domainChange(t *testing.T, pool string, after any, actions ...string) string {
+	t.Helper()
+	change := map[string]any{"actions": actions, "before": map[string]any{"domain": "demo-dev-people", "user_pool_id": pool}, "after": after}
+	if actions[0] == "create" && len(actions) == 1 {
+		change["before"] = nil
+	}
+	b, err := json.Marshal(map[string]any{"address": domainAddress, "type": "aws_cognito_user_pool_domain", "change": change})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+const domainAddress = "module.people.aws_cognito_user_pool_domain.this"
+
+// A passkey belongs to a login address. So a new name for a pool, whose address goes with it,
+// stops as well, although the pool itself stays.
+func TestCheckDeletionsKeepsALoginAddress(t *testing.T) {
+	t.Parallel()
+	const refusedAddress = "deletes or replaces a login address"
+	stays := []string{"no-op"}
+	renamed := map[string]any{"domain": "demo-dev-folk", "user_pool_id": "ours"}
+	replaced := []string{"delete", "create"}
+	for name, c := range map[string]struct {
+		pool    poolChange
+		id      string // the domain's pool; the one in the plan is "ours"
+		after   any
+		actions []string
+		refused string
+		not     string
+	}{
+		"replaced":                          {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", renamed, replaced, refusedAddress, refusedDeletion},
+		"replaced, new first":               {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", renamed, []string{"create", "delete"}, refusedAddress, refusedDeletion},
+		"deleted":                           {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", nil, []string{"delete"}, refusedAddress, refusedDeletion},
+		"changed in place":                  {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", renamed, []string{"update"}, refusedAddress, refusedDeletion},
+		"the pool changes too":              {poolChange{before: "ACTIVE", after: "ACTIVE", actions: []string{"update"}}, "ours", renamed, replaced, refusedAddress, refusedDeletion},
+		"protection goes in the same plan":  {poolChange{before: "ACTIVE", after: "INACTIVE", actions: []string{"update"}}, "ours", renamed, replaced, refusedAddress, refusedDeletion},
+		"Terraform lets go of the pool":     {poolChange{before: "ACTIVE", actions: []string{"forget"}}, "ours", nil, []string{"delete"}, refusedAddress, refusedDeletion},
+		"nobody knows of a protection":      {poolChange{after: "ACTIVE", actions: stays}, "ours", renamed, replaced, "does not say if its pool is protected", refusedDeletion},
+		"the pool is deleted too":           {poolChange{before: "ACTIVE", actions: []string{"delete"}}, "ours", nil, []string{"delete"}, refusedDeletion, refusedAddress},
+		"the pool is replaced too":          {poolChange{before: "ACTIVE", after: "ACTIVE", actions: replaced}, "ours", renamed, replaced, refusedDeletion, refusedAddress},
+		"no protection":                     {poolChange{before: "INACTIVE", after: "INACTIVE", actions: stays}, "ours", renamed, replaced, "", ""},
+		"no protection, and the pool goes":  {poolChange{before: "INACTIVE", actions: []string{"delete"}}, "ours", nil, []string{"delete"}, "", ""},
+		"a pool that is not in the plan":    {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "another", nil, []string{"delete"}, "", ""},
+		"no pool said":                      {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "", nil, []string{"delete"}, "", ""},
+		"the same address, changed":         {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", map[string]any{"domain": "demo-dev-people", "user_pool_id": "ours"}, []string{"update"}, "", ""},
+		"not changed":                       {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", renamed, stays, "", ""},
+		"made for a pool that is there now": {poolChange{before: "ACTIVE", after: "ACTIVE", actions: stays}, "ours", renamed, []string{"create"}, "", ""},
+	} {
+		for _, typ := range []string{cloudControlType, ordinaryPoolType} {
+			t.Run(name+"/"+typ, func(t *testing.T) {
+				s := newSandbox(t, sample())
+				c.pool.typ, c.pool.id = typ, "ours"
+				code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(domainChange(t, c.id, c.after, c.actions...), c.pool.json(t))))
+				mustNotContain(t, "output", out, "hunter2", "jq:")
+				if c.refused == "" {
+					if code != 0 || strings.Contains(out, "::") {
+						t.Fatalf("exit %d:\n%s", code, out)
+					}
+					return
+				}
+				if code != 1 || strings.Count(out, "::error::") != 1 {
+					t.Fatalf("exit %d:\n%s", code, out)
+				}
+				mustContain(t, "message", out, c.refused, "Nothing has been changed")
+				mustNotContain(t, "message", out, c.not)
+				if c.refused != refusedDeletion {
+					mustContain(t, "message", out, refusedAddress, "The plan for dev", domainAddress, "demo-dev-people", "passkey", "change the name back", "deletion_protection: false", "a deployment of its own")
+				}
+			})
+		}
+	}
+}
+
+// One pool that goes says nothing of the address of another.
+func TestCheckDeletionsNamesBoth(t *testing.T) {
+	t.Parallel()
+	s := newSandbox(t, sample())
+	staff := strings.ReplaceAll(poolChange{typ: cloudControlType, id: "staff", before: "ACTIVE", actions: []string{"delete"}}.json(t), "module.people", "module.staff")
+	people := poolChange{typ: cloudControlType, id: "ours", before: "ACTIVE", after: "ACTIVE", actions: []string{"no-op"}}.json(t)
+	code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(staff, people, domainChange(t, "ours", nil, "delete"))))
+	if code != 1 || strings.Count(out, "::error::") != 2 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	mustContain(t, "messages", out, "module.staff."+cloudControlType+".this", domainAddress)
 }
 
 // A plan that can't be read says nothing about pools, so it does not pass.

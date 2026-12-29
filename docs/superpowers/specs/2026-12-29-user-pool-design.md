@@ -30,7 +30,7 @@ clients:
 | Field | Default | What it is |
 | --- | --- | --- |
 | `scopes` | None. At least one is needed | What a token can be for. The name in the token is `<project>/<scope>`, such as `jmail-core/api`, the same in every environment |
-| `clients` | None. At least one is needed | The apps that people log in to |
+| `clients` | None. 1 to 20, as each needs a look for its login pages and AWS allows 20 | The apps that people log in to |
 | `clients.*.return_to` | None. Required | Where the login page may send people back to: `https`, or `http` on this computer. One list, or one for each type of environment |
 | `clients.*.log_out_to` | None. Required | The same, after logging out. Every app logs out of Cognito's page after each login |
 | `clients.*.scopes` | All of the pool's | The scopes that this app can ask for |
@@ -55,6 +55,7 @@ No definition or policy can change these.
 | Access tokens | 15 minutes |
 | Refresh tokens | Replaced each time they are used, and can be revoked |
 | Browser sessions | Tracked, and never reused: every login is a real one |
+| Logins at once | 20 for each person. AWS needs a number, and this is its own default |
 | Token scopes | `openid` and the pool's own. Never `aws.cognito.signin.user.admin`, with which a stolen token could add a passkey |
 | Issuer | `UPDATED`, as AWS recommends |
 | Email and SMS | None is needed. Whoever adds a person can tell AWS not to send an invitation |
@@ -65,7 +66,7 @@ Two things can't be changed after the pool is made: that people sign in with an 
 
 It is Cognito's own: `<project>-<env>-<name>.auth.<region>.amazoncognito.com`.
 
-- **Passkeys belong to this address.** Another name for the project or the pool would make everyone's passkeys useless, so `rdk apply` treats it as a rename and refuses it.
+- **Passkeys belong to this address.** Another name for the project or the pool would make everyone's passkeys useless, so the pipeline stops a plan that would replace the address of a protected pool. `rdk apply` refuses a new name for the project, as it always has.
 - The name is shared with every AWS customer in the Region. If it is taken, the deployment fails and says so.
 - A domain of your own can be added later. Everyone then adds their passkeys again.
 
@@ -75,6 +76,7 @@ Terraform's AWS provider has no fields for three settings: passkeys counting as 
 
 - **One resource holds the whole pool.** Cognito resets any setting that an update leaves out, so two resources would undo each other.
 - **No change replaces the pool.** AWS lists no property that would. What can't be changed gives an error.
+- **A change made by hand to the pool itself doesn't show in a plan.** The general resource compares only what Terraform last sent. Apps, scopes and the address are compared with AWS.
 - **When the provider gains the fields,** the pool can move to the ordinary resource without being replaced.
 - **A failed first deployment can leave a pool behind** that Terraform doesn't know of, as the trial did. The deployment therefore looks for a second pool of the same name, and stops with its ID and what to do.
 
@@ -96,7 +98,7 @@ rdk can't make an app do this. It can make sure that every app is able to, so `l
 
 ## Keeping the pool
 
-Deletion protection is on everywhere, but it covers the pool alone. If a definition were removed, Terraform would first delete the apps and the login address, and only then be refused. Nobody could log in, although the pool was still there. **So the pipeline stops a plan that deletes a protected pool, before anything changes.**
+Deletion protection is on everywhere, but it covers the pool alone. If a definition were removed, Terraform would first delete the apps and the login address, and only then be refused. Nobody could log in, although the pool was still there. **So the pipeline stops a plan that deletes a protected pool or its login address, before anything changes.** A new name for the pool or the environment counts, as it replaces the address.
 
 Cognito now has a backup too. Since 18 November 2026, [users, passwords, MFA settings and passkeys can be restored](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-whats-new.html) to any point in the last day, at no charge. SECURITY.md says that there is none, and can be corrected. It doesn't help if the pool itself is deleted.
 
@@ -155,8 +157,9 @@ One project of its own, with two environments, deployed from the session:
 2. Someone adds a passkey and logs in. After logging out of Cognito's page, the passkey page refuses, and the app can still renew its tokens.
 3. Each deploy role is refused another project's pool, directly and through Cloud Control, and is refused users.
 4. An app is added, changed and removed, and `login_days` changes, with the users still there.
-5. Removing the definition stops before anything changes. The two steps delete the pool.
-6. A second pool of the same name stops the deployment.
+5. Removing the definition stops before anything changes, and the comment on the failed pull request shows the summary. The two steps delete the pool.
+6. A new name for the pool is stopped in the same way.
+7. A second pool of the same name stops the deployment.
 
 ## Left for later
 

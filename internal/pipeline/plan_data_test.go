@@ -146,6 +146,7 @@ func TestPlanSummaryWarnsAboutUserPools(t *testing.T) {
 		deleted  = "**Warning:** this deletes or replaces a user pool, with all the users in it: "
 		loses    = "**Warning:** this turns off the deletion protection of a user pool, or may do so."
 		noLogin  = "**Warning:** this deletes or replaces a login address. "
+		stops    = "the pipeline stops that before it changes anything"
 		cloud    = "`module.people.aws_cloudcontrolapi_resource.pool`"
 		custom   = "`module.news.aws_cloudcontrolapi_resource.x`"
 		ordinary = "`module.news.aws_cognito_user_pool.x`"
@@ -193,6 +194,9 @@ func TestPlanSummaryWarnsAboutUserPools(t *testing.T) {
 				if got := strings.Contains(out, warning); got != want || want && !strings.Contains(out, ": "+c.address+".") {
 					t.Errorf("%q: %v, want %v\n%s", warning, got, want, out)
 				}
+			}
+			if got := strings.Contains(out, stops); got != (c.wantDeleted || c.wantOut) {
+				t.Errorf("it says what the pipeline does with a protected one: %v\n%s", got, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one pool
 		})

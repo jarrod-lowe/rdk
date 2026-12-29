@@ -474,6 +474,12 @@ sets them from `reviewers`). Each plan and apply job begins with a read-only
 bootstrap check that fails on a missing or foreign bootstrap and only warns
 when it is out of date.
 
+**A deployment applies the plan that it checked (2026-12-29, with DD-42).** `apply.sh` makes a plan of its own with the
+apply role, saves it, checks it (`check-deletions.sh`), and applies exactly that one. The plan of the pull
+request is still only for people to read, but it goes through the same check, and fails where the deployment would. If the
+state changes between the two steps, Terraform refuses the saved plan as stale and changes nothing. A saved plan can hold
+sensitive values, so it stays on the runner and is deleted at the end.
+
 ## DD-9 — Strict uniformity: identical resource graph everywhere; variation is values-only
 
 **Decision.** GOAL.md's rule stands *by choice*: every environment gets the
@@ -2157,7 +2163,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else:** not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2371,6 +2377,12 @@ those settings.
 - **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
   `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
   have one address in a Region, so the check for equal names goes over accounts.
+- **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
+  AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool or
+  the environment keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
+  `rdk apply` (DD-27). The way round is to turn protection off, in a deployment of its own.
+- **That check covers any user pool**, also one of a module of the user's. If the plan does not say whether a pool is protected, it
+  counts as protected. A login address whose pool is not in the plan is not judged.
 - **At most 20 apps for a pool**, as each needs a look for its login pages, and Cognito has 20 for a pool.
 - **A second pool of the same name stops the deployment**, with its ID and what to do. A deployment that fails halfway can leave one. The check is on the
   login address, so our own pool is there by then, and the next deployment uses it.
@@ -2384,8 +2396,8 @@ until it has the fields.
 
 **Residual risk / still open.**
 
-- **A new name for the pool or the environment is not refused by `rdk apply`.** DD-27 covers the project's name alone. The plan warns
-  that the login address goes.
+- **`rdk apply` says nothing of a new name for the pool or the environment**, as it does not know the old one. The pull request's plan
+  fails.
 - **Terraform does not see what somebody changes in the pool by hand.** Its general resource compares the definition with the last
   one that it sent, and not with AWS. The apps, scopes and address are compared.
 - **One person can be logged in at most 20 times at once**, over all of the pool's apps. AWS wants a number once sessions are tracked, and

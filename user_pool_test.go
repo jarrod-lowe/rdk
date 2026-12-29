@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -413,6 +414,9 @@ func poolProject(t *testing.T, url string) (write func(module jsonMap), run func
 		}
 	}
 	return write, func(args ...string) (string, error) {
+		if args[0] == "show" {
+			return terraformAt(url, tf, dir, args...)
+		}
 		return terraformAt(url, tf, dir, append(args, "-input=false", "-no-color")...)
 	}
 }
@@ -478,6 +482,84 @@ func TestAUserPoolThroughItsChanges(t *testing.T) {
 		"GetResource", "GetResourceRequestStatus", "ListUserPoolClients", "ListUserPools", "UpdateResource", "UpdateResourceServer", "UpdateUserPoolClient"}
 	if got := slices.Sorted(maps.Keys(fake.asked)); !slices.Equal(got, want) {
 		t.Errorf("the provider asked for %q,\nwant %q", got, want)
+	}
+}
+
+// A new name for a pool, or an environment, keeps the pool and replaces its login address. The
+// pipeline's check stops that in a real plan, until the pool has no protection.
+func TestANewNameForAUserPoolStopsInThePipeline(t *testing.T) {
+	t.Parallel()
+	fake := newFakePools()
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	write, run := poolProject(t, server.URL)
+	module := peoplePool()
+	must := func(args ...string) string {
+		t.Helper()
+		write(module)
+		out, err := run(args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	type change struct {
+		Type   string
+		Change struct{ Actions []string }
+	}
+	// check is what the pipeline does with a plan: its changes, and what the check says.
+	check := func() (actions map[string]string, said string, err error) {
+		t.Helper()
+		must("plan", "-out=p.tfplan")
+		file := filepath.Join(t.TempDir(), "p.json")
+		text := must("show", "-json", "p.tfplan")
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var plan struct {
+			Changes []change `json:"resource_changes"`
+		}
+		if err := json.Unmarshal([]byte(text), &plan); err != nil {
+			t.Fatal(err)
+		}
+		actions = map[string]string{}
+		for _, c := range plan.Changes {
+			actions[c.Type] += strings.Join(c.Change.Actions, "+") + " "
+		}
+		out, err := exec.Command("bash", "internal/pipeline/static/scripts/check-deletions.sh", "dev", file).CombinedOutput()
+		return actions, string(out), err
+	}
+	if _, said, err := check(); err != nil {
+		t.Fatalf("a new pool is stopped: %v\n%s", err, said)
+	}
+	must("apply", "-auto-approve")
+	// The check needs the pool in the plan also when nothing about it changes.
+	if actions, said, err := check(); err != nil || !strings.Contains(actions["aws_cloudcontrolapi_resource"], "no-op no-op no-op") {
+		t.Fatalf("%v: %v\n%s", actions, err, said)
+	}
+	for _, name := range []string{"demo-dev-folk", "demo-test-people"} { // the pool's, and the environment's
+		module["name"] = name
+		actions, said, err := check()
+		if err == nil || !strings.Contains(said, "a login address") || !strings.Contains(said, "demo-dev-people") || actions["aws_cognito_user_pool_domain"] != "delete+create " {
+			t.Errorf("%s: %v: %v\n%s", name, actions, err, said)
+		}
+	}
+	module["name"], module["deletion_protection"] = "demo-dev-people", false
+	must("apply", "-auto-approve")
+	module["name"] = "demo-dev-folk"
+	if _, said, err := check(); err != nil {
+		t.Fatalf("it is still stopped: %v\n%s", err, said)
+	}
+	must("apply", "-auto-approve")
+	if len(fake.pools) != 1 || fake.domains["demo-dev-folk"] == nil {
+		t.Errorf("%v, %v", fake.pools, fake.domains)
+	}
+	// The whole definition, with protection again: one message, about the pool.
+	module["deletion_protection"] = true
+	must("apply", "-auto-approve")
+	module = nil
+	if _, said, err := check(); err == nil || strings.Count(said, "::error::") != 1 || !strings.Contains(said, "a Cognito user pool that has") {
+		t.Errorf("%v\n%s", err, said)
 	}
 }
 

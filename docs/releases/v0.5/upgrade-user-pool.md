@@ -2,7 +2,11 @@
 
   A new kind of file, `kind: user-pool`, makes a pool and the apps that people log in to. People log in on Cognito's own pages, with their email address and a passkey, or a password and a code from an authenticator app. Only an administrator can add someone. The security settings are always the same, and no app has a secret. For each app you say where the pages may send people, with one list, or a list for each type of environment.
 
-  Each app has to log out of the login page as soon as it has its tokens. The README says why. AWS refuses to delete a pool until its definition says `deletion_protection: false`. Do not rename a pool or a project once people have passkeys, as those belong to the login address.
+  Each app has to log out of the login page as soon as it has its tokens. The README says why. A passkey belongs to the login address, which has the names of the project, the environment and the pool in it.
+
+  The pipeline now stops a plan that deletes a user pool with deletion protection, or its login address, as a new name for the pool does. Nothing is changed then. This also covers an `aws_cognito_user_pool` in Terraform of your own. The plan of the pull request fails as well, and its comment still shows the changes. To delete a pool on purpose, deploy `deletion_protection: false` first.
+
+  Every deployment now makes a plan, checks it, and applies exactly that one. If it says `Saved plan is stale`, something else changed the state in between: run the job again.
 
   Another new kind, `policy/user-pool`, can say how many days a login lasts, and which pools can be deleted, by type of environment.
 
