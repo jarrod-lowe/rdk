@@ -93,10 +93,11 @@ func TestInterfacesAreOptional(t *testing.T) {
 		t.Error("fakeConsumer should be a Consumer")
 	}
 	for name, want := range map[string]struct{ offerer, consumer bool }{
-		"config":    {false, false},
-		"s3-bucket": {true, false},
-		"lambda":    {true, true},
-		"terraform": {false, true},
+		"config":         {false, false},
+		"dynamodb-table": {true, false},
+		"s3-bucket":      {true, false},
+		"lambda":         {true, true},
+		"terraform":      {false, true},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
