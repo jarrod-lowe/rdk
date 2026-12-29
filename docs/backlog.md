@@ -31,7 +31,7 @@ bucket's room for a name.
 
 **Why.** The apply role is held to its own tagged resources (DD-21, DD-22), but has
 every Lambda, CloudWatch Logs and S3 action on them, the same for every
-repository, and both roles read the whole account (`ReadOnlyAccess`). rdk knows
+repository. rdk knows
 which kinds a repo uses, so it could generate roles that allow only the actions
 those kinds' modules need.
 
@@ -46,11 +46,8 @@ project's names and tags. It costs policy size, a provider upgrade can need a ne
 and break a deploy, and each first use of a kind would need another bootstrap. The part
 most worth having is a repository with no buckets losing `s3:*`.
 
-There is more to gain in reading: `ReadOnlyAccess` reads every bucket's objects and every queue's
-settings. (Taking messages from queues is refused already, DD-24.) It also allows a few actions
-that do more than read. `ec2messages:GetMessages`, with which the SSM agent collects an instance's
-messages, may take work as `sqs:ReceiveMessage` does; that was not established, so it is not
-refused. `logs:StopQuery` can stop another person's query, and `logs:StopLiveTail` their live tail.
+Reading is done: `ReadOnlyAccess` is gone, and what is stored in the account cannot be read (DD-34). Left there:
+the roles read the settings of all four of rdk's services, whichever kinds a repository has, which is little.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
@@ -180,7 +177,8 @@ a user's repository that the result allows what was meant and refuses the rest.
 **What it touches.** The pipeline, not `rdk apply`, which stays offline. The
 connection graph, from which most expected results can come: each declared access is
 allowed, and nothing beyond it. A place for the user's own assertions, above all what must
-be refused. The plan role, if a service needs more than `ReadOnlyAccess`. The comparison
+be refused. The policy that both deploy roles have (DD-34), which would have to
+allow the simulator: `ReadOnlyAccess` did, and it is gone. The comparison
 of ways to decide is in `docs/superpowers/specs/2026-12-25-raw-terraform-design.md`, "Tests of IAM":
 Access Analyzer's custom checks suit "nothing beyond this" and cost $0.0020 each; the policy
 simulator suits "this call is allowed", but cannot have an AWS service as the caller; rdk's own evaluator, in its test suite today, is free and offline but is only a model.
@@ -219,10 +217,14 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
   cannot have a colon could join them.
 - **Names of actions and keys** are checked by AWS, in the plan job and the bootstrap, and not by
   `rdk apply`. A list inside rdk would find a mistake sooner, and would need updating.
-- **What the plan role may read** cannot be widened.
+- **What the deploy roles may read** follows from the services that `permissions` name, and cannot be widened or narrowed by
+  itself. Contents that something needs, as `aws_s3_object` does, could be opened as a path of parameters is (DD-34).
 - **Adding and removing in one pull request** cannot be deployed; it takes two. `bootstrap.sh` could keep the old
   statements while it adds the new ones. It would have to write a template that no commit has, with the denials that the old
   statements needed (stages, mappings), and the checks would have to know that state.
+- **An encrypted parameter in a module is found too late.** AWS makes an `aws_ssm_parameter` of type `SecureString`, and then every plan
+  stops until someone deletes it by hand (DD-34). `rdk apply` could look for that type in a module's files, and refuse it. A
+  type that comes from a variable or an expression would still get through.
 - **No advice for a resource that is removed from a module that remains.** Terraform gives no address for that
   refusal either, and the pipeline looks only at modules that are gone. It shows the refusal without advice.
 - **A refusal after the tenth error** is not looked at, so it brings no advice about what is left.

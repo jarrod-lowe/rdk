@@ -23,6 +23,9 @@ write_deployment_vars "$name" "$deployment_vars"
 # joined into a string that is split or evaluated.
 # -lockfile=readonly: the provider must match the hashes in the generated
 # .terraform.lock.hcl. A mismatch fails the job; it never updates the file.
+# init asks for the state of the workspace "default", at the top of the bucket. Nothing
+# uses that, and the apply role may look. Naming the workspace here (TF_WORKSPACE) does
+# not do: init stops if it does not exist while another environment's does.
 run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -reconfigure \
   "-backend-config=backend.s3.tfbackend" \
   "-backend-config=bucket=$bucket" \

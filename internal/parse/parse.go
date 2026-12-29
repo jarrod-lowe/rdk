@@ -14,6 +14,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
@@ -139,6 +140,15 @@ func parseDir(store repofs.Store, dir string, lookup func(string) (kind.Kind, bo
 		// yet modeled by the kind registry, so it names the kind directly here.
 		if def.Kind == "config" {
 			configs++
+			if project, _ := def.Attrs["name"].(string); naming.KeptBySSM(project) {
+				return nil, nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeReservedName,
+					File:    name,
+					Field:   "name",
+					Summary: fmt.Sprintf("the project name %q begins with %q, which AWS keeps for itself in SSM Parameter Store, where the project's own path begins with its name", project, project[:3]),
+					Hint:    "choose a name that begins with something else, such as my-project",
+				})
+			}
 		} else {
 			// rdk's own deployment roles and stacks are named as a
 			// pseudo-resource "rdk" in the same namespace as resources and

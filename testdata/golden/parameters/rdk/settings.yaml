@@ -1,0 +1,7 @@
+kind: terraform
+name: settings
+description: Plain settings in SSM, which Terraform reads back
+permissions:
+  - Effect: Allow
+    Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter, ssm:AddTagsToResource, ssm:RemoveTagsFromResource]
+    Resource: "arn:aws:ssm:${region}:${account}:parameter${parameter_path}settings/*"

@@ -58,13 +58,14 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 			ds = append(ds, diag.Diagnostic{Code: p.Code, File: d.File, Field: p.Field, Summary: p.Summary, Hint: p.Hint})
 		}
 	}
-	var own, access []part
+	var own, reads, access []part
 	for _, d := range declared {
-		n, err := permissionsSize([]perm.Declared{d})
+		n, read, err := permissionsSize([]perm.Declared{d})
 		if err != nil {
 			return nil, err
 		}
 		own = append(own, part{d.Definition, d.File, n})
+		reads = append(reads, part{d.Definition, d.File, read - bootstrap.ReadOwn})
 	}
 	for i, d := range profiles {
 		if i > 0 && profiles[i-1].Definition == d.Definition {
@@ -82,7 +83,7 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 		}
 		access = append(access, part{d.Definition, d.File, n - bootstrap.BoundaryOwn})
 	}
-	size, err := permissionsSize(declared)
+	size, read, err := permissionsSize(declared)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +102,17 @@ func checkPermissions(defs []parse.Definition, deps []deployment.Deployment) ([]
 			Field:   perm.Field,
 			Summary: fmt.Sprintf("the definitions' permissions are %d characters together, and IAM takes %d in the one policy that holds them; each alone, with what rdk adds, largest first: %s", size, perm.MaxSize, list),
 			Hint:    hint,
+		})
+	}
+	if read > perm.MaxSize {
+		fits = false
+		file, list := largest(reads)
+		ds = append(ds, diag.Diagnostic{
+			Code:    diag.CodePermissionsTooLarge,
+			File:    file,
+			Field:   perm.Field,
+			Summary: fmt.Sprintf("with what the definitions' permissions let both deploy roles read, the policy of that is %d characters, and IAM takes %d; rdk's own part is %d, and each definition alone adds, largest first: %s", read, perm.MaxSize, bootstrap.ReadOwn, list),
+			Hint:    "each service that a statement names takes some 60 to 80 characters, and up to 400 where rdk denies calls that return contents; and each resource of iam, lambda, logs and s3, and of a statement with ssm:GetParameter, takes its length: name one path with a wildcard in place of several",
 		})
 	}
 	if boundary > perm.MaxSize {
@@ -228,14 +240,19 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 // reference is a value of another module's, in Terraform's form.
 var reference = regexp.MustCompile(`\$\{[^}]*\}`)
 
-// permissionsSize is the policy's length in the environment with the longest names.
-func permissionsSize(declared []perm.Declared) (int, error) {
+// permissionsSize is the length of the deploy role's policy in the environment with the
+// longest names, and that of the policy of what both roles may read.
+func permissionsSize(declared []perm.Declared) (own, read int, err error) {
 	policy, err := perm.Build(declared)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	doc, err := perm.Document(policy.Statements(), perm.Longest.Fill)
-	return utf8.RuneCount(doc), err
+	if err != nil {
+		return 0, 0, err
+	}
+	read, err = bootstrap.ReadSize(policy)
+	return utf8.RuneCount(doc), read, err
 }
 
 // boundarySize is the same for the boundary, with rdk's own part.

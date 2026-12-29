@@ -23,8 +23,8 @@
       "type": "map(map(string))"
     },
     "roles": {
-      "description": "For every IAM role a module creates in this environment: the path the naming policy chose, and the name of the permissions boundary. The apply role can create no other.",
-      "type": "object({path=string,boundary=string})"
+      "description": "For every IAM role a module creates in this environment: the path the naming policy chose, and the name of the permissions boundary. The apply role can create no other. And the path of the environment's own SSM parameters, which is the only one that the roles can be let read.",
+      "type": "object({path=string,boundary=string,parameter_path=string})"
     }
   }
 }

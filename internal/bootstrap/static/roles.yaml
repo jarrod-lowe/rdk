@@ -49,18 +49,208 @@ Parameters:
     Description: The IAM path of every role that rdk's Terraform creates in this environment.
     AllowedPattern: ^/([A-Za-z0-9+=,.@_-]+/)+$
     MaxLength: 128
+  # From the naming policy too. A definition may open a path under it, and nothing
+  # else, for both roles to read plain parameters in.
+  ParameterPath:
+    Type: String
+    Description: The path in SSM Parameter Store that is this environment's own.
+    AllowedPattern: ^/([A-Za-z0-9._-]+/)+$
+    MaxLength: 128
   BoundaryPolicyName:
     Type: String
     Description: The name of the permissions boundary of those roles, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  ReadPolicyName:
+    Type: String
+    Description: The name of the policy of what both roles may read and never may, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
 
 Resources:
-  # Assumed by pull-request workflows. It can read the account (as terraform
-  # plan needs) and its environment's state file. It writes nothing: plans run
-  # with -lock=false, so they do not take the state's lock. Nor can it take
-  # messages from queues, which ReadOnlyAccess allows: a message that is received
-  # is hidden from its consumer.
+  # What the two roles below may read, and what neither may, whatever else allows
+  # it: this environment's settings, and never what is stored in the account (DD-34).
+  # Both have it, so it is written once, and it takes nothing from the 10,240
+  # characters of a role's inline policies. The apply role's KeepRdk stops that role
+  # from changing it or detaching it.
+  #
+  # Any branch can use the plan role. So both halves are needed: a list of what is
+  # allowed does not grow when AWS adds a way to read something, and a denial holds
+  # when a bucket's or a secret's own policy lets in the whole account, or when the
+  # apply role's s3:* does.
+  ReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    # cfn-lint does not know every call here, and a service that a definition names
+    # may have no Describe*. IAM takes both.
+    Metadata:
+      cfn-lint:
+        config:
+          ignore_checks:
+            - W3037
+    Properties:
+      ManagedPolicyName: !Ref ReadPolicyName
+      # Never edit the description, for the reason that Boundary's has.
+      Description: What the plan and apply roles of this environment may read, and what they never may.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # A new kind adds its Get*, List* or Describe* here, and its names. "If
+          # exists", because the tags are not always there to compare: a new thing's
+          # count after a second or two, a bucket's once its access control by tag is
+          # on, and what was deleted has none, which must be answered with "not found"
+          # and not "access denied". Then the name alone decides.
+          # IAM leaves the path out when it checks a call about a role that is not there,
+          # so the roles are named without it too. Else one that was deleted by hand
+          # would stop every plan. For reads only: Terraform changes no missing role.
+          # HeadBucket needs s3:ListBucket, so the names of the project's own files show.
+          - Sid: ReadOwnSettings
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+              - lambda:Get*
+              - lambda:List*
+              - logs:Describe*
+              - logs:List*
+              - s3:Get*
+              - s3:List*
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Neither can be held to a name.
+          - Sid: ReadToDeploy
+            Effect: Allow
+            Action:
+              - access-analyzer:ValidatePolicy
+              - logs:DescribeLogGroups
+            Resource: "*"
+          # What the pipeline's bootstrap check reads: this stack, and the state
+          # bucket's profile. The stack is by name, as a call that gives a name may be
+          # checked with * for the id.
+          - Sid: ReadBootstrap
+            Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+              - s3:GetBucketTagging
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+          # Lambda asks this of whoever gives a function a layer. This is the account
+          # where AWS publishes the tracing layer that rdk's functions have.
+          - Sid: ReadTracingLayer
+            Effect: Allow
+            Action: lambda:GetLayerVersion
+            Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
+          # Files. The exceptions are this environment's own state, and a key that is
+          # nobody's, which only the apply role is allowed (see NoState).
+          - Sid: NeverReadFiles
+            Effect: Deny
+            Action: s3:GetObject*
+            NotResource:
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
+          # What the wildcards above, the apply role's own, or a resource's own policy
+          # would let through. What returns contents in another service is denied when
+          # a definition names the service (internal/perm/known.go).
+          - Sid: NeverReadData
+            Effect: Deny
+            Action:
+              # Other ways to files
+              - glacier:GetJobOutput
+              - s3:GetDataAccess
+              - s3:GetIncompleteUpload
+              - s3-object-lambda:GetObject*
+              - s3-outposts:GetObject*
+              - s3express:CreateSession
+              - s3tables:GetTableData
+              # Rows and documents
+              - dynamodb:BatchGetItem
+              - dynamodb:ConditionCheckItem
+              - dynamodb:GetItem
+              - dynamodb:GetRecords
+              - dynamodb:PartiQLSelect
+              - dynamodb:Query
+              - dynamodb:ReadDataForReplication
+              - dynamodb:Scan
+              - dynamodb:SearchVectors
+              - es:ESHttp*
+              # Messages. Receiving one also hides it from its consumer (DD-24).
+              - kinesis:GetRecords
+              - kinesis:Receive*
+              - kinesis:SubscribeToShard
+              - ses:GetArchive*
+              - sqs:ReceiveMessage
+              # Logs
+              - logs:FilterLogEvents
+              - logs:GetLogEvents
+              - logs:GetLogObject
+              - logs:GetLogRecord
+              - logs:GetLookupTable
+              - logs:GetQueryResults
+              - logs:ListAnomalies
+              - logs:StartLiveTail
+              - logs:StartQuery
+              - logs:Unmask
+              # Vectors
+              - s3vectors:GetVectors
+              - s3vectors:ListVectors
+              - s3vectors:QueryVectors
+              # Parameters and secrets
+              - secretsmanager:BatchGetSecretValue
+              - secretsmanager:GetSecretValue
+              - ssm:GetParameter
+              - ssm:GetParameterHistory
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+              # Users, and the secrets of an app that logs them in
+              - cognito-idp:AdminGet*
+              - cognito-idp:AdminList*
+              - cognito-idp:ListUserPoolClientSecrets
+              - cognito-idp:ListUsers* # and ListUserSessions, as IAM ignores case
+              - identitystore:DescribeUser
+              - identitystore:ListUsers
+              # Someone else's access: a function's answer, or another role. A role
+              # that the apply role makes could trust it, and then needs no Allow here.
+              # A durable execution keeps what went into a function and came out.
+              - execute-api:Invoke
+              - lambda:CheckpointDurableExecution
+              - lambda:GetDurableExecution*
+              - lambda:Invoke*
+              - sts:AssumeRole
+            Resource: "*"
+          # A service decrypts as whoever calls it: Lambda a function's settings, or
+          # DynamoDB for a table with a key of its own. So only a direct call, which has
+          # no kms:ViaService, and the two services whose whole answer is what they
+          # decrypt. What others hold is denied above.
+          - Sid: NeverDecrypt
+            Effect: Deny
+            Action: kms:Decrypt
+            Resource: "*"
+            Condition:
+              "Null":
+                kms:ViaService: "true"
+          - Sid: NeverDecryptSecrets
+            Effect: Deny
+            Action: kms:Decrypt
+            Resource: "*"
+            Condition:
+              StringLike:
+                kms:ViaService:
+                  - secretsmanager.*
+                  - ssm.*
+
+  # Assumed by pull-request workflows. It can read this environment's settings (as
+  # terraform plan needs) and its state file, by ReadPolicy and the statements here.
+  # It writes nothing: plans run with -lock=false, so they do not take the state's
+  # lock.
   PlanRole:
     Type: AWS::IAM::Role
     Properties:
@@ -78,7 +268,7 @@ Resources:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:pull_request
       ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
+        - !Ref ReadPolicy
       Policies:
         - PolicyName: terraform-state
           PolicyDocument:
@@ -98,14 +288,6 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
-        - PolicyName: guard-rdk
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: Never
-                Effect: Deny
-                Action: sqs:ReceiveMessage
-                Resource: "*"
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -113,8 +295,8 @@ Resources:
           Value: !Ref Environment
 
   # Assumed by workflows that run in this environment's GitHub environment, so
-  # a production environment's reviewers gate its use. It can read the account,
-  # create the kinds of resource rdk has, with this project's and environment's
+  # a production environment's reviewers gate its use. It can read what the plan
+  # role can, create the kinds of resource rdk has, with this project's and environment's
   # tags and names, and change only what already carries those tags. Every role it
   # creates is in one IAM path and has the Boundary below, so it cannot make one
   # that may do more. The README beside this file lists what it can still do.
@@ -135,7 +317,7 @@ Resources:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
       ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
+        - !Ref ReadPolicy
       # IAM takes 10,240 characters for both policies together, so each says a thing
       # once. A new kind usually costs ChangeOwn one action and one ARN, and guard-rdk
       # nothing. It needs more if its service does not count a new resource's tags, as
@@ -237,15 +419,26 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PassedToService: lambda.amazonaws.com
-              # Terraform's state and its lock.
+              # Terraform's state and its lock. Terraform lists the project's prefix to
+              # find its workspaces, and before the first apply it asks for a state that
+              # is not there: without s3:ListBucket, S3 answers that with "access denied".
+              # That question has no prefix to hold it to, so this role can list them all.
               - Sid: State
                 Effect: Allow
                 Action:
                   - s3:GetObject
+                  - s3:ListBucket
                   - s3:PutObject
                 Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
                   - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              # terraform init asks for the state of the workspace "default", which no
+              # project has, and must hear that it is not there (see apply.sh).
+              - Sid: NoState
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
               - Sid: Unlock
                 Effect: Allow
                 Action: s3:DeleteObject
@@ -261,7 +454,7 @@ Resources:
               # project's or environment's state, by the role's tags. These two roles:
               # changing their tags or permissions would undo that policy, or this one.
               # The boundary: a new version would undo the limits of every role that has
-              # it. The bootstrap stacks define all of these; every stack is covered, as
+              # it. ReadPolicy: the same for these two. The bootstrap stacks define all of these; every stack is covered, as
               # rdk deploys none from the pipeline.
               - Sid: KeepRdk
                 Effect: Deny
@@ -284,20 +477,19 @@ Resources:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${PlanRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               # Every roles stack in the account trusts the OIDC provider. A role's
               # boundary is set when it is created, and nothing needs to set it again,
               # even to the right one. And the provider falls back to PutBucketTagging,
               # an older call, when s3:TagResource is refused: IAM cannot see its tags.
-              # ReadOnlyAccess allows receiving messages, which hides them from their
-              # consumer. Terraform never does, and a function uses its own role.
+              # What neither role may read is in ReadPolicy.
               - Sid: Never
                 Effect: Deny
                 Action:
                   - iam:*OpenIDConnectProvider*
                   - iam:*PermissionsBoundary
                   - s3:PutBucketTagging
-                  - sqs:ReceiveMessage
                 Resource: "*"
               # The tags, in every action whose service shows them to IAM (aws:RequestTag,
               # and aws:TagKeys for removal). Not all do, so check each new kind's. A tag
@@ -420,11 +612,14 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "3"
+    Value: "4"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
     Value: !GetAtt ApplyRole.Arn
+  # What this was deployed with, whether or not a statement above uses it.
+  ParameterPath:
+    Value: !Ref ParameterPath
   # A hash of this template's source, set by rdk (the source holds a placeholder
   # here, which is what is hashed). The pipeline's bootstrap check reads it back
   # from the deployed stack to tell whether the stack is behind the template in

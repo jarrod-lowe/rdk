@@ -12,12 +12,20 @@
     "ParameterValue": "stage"
   },
   {
+    "ParameterKey": "ParameterPath",
+    "ParameterValue": "/acme/stage/"
+  },
+  {
     "ParameterKey": "PlanRoleName",
     "ParameterValue": "acme-stage-rdk-plan"
   },
   {
     "ParameterKey": "Project",
     "ParameterValue": "acme"
+  },
+  {
+    "ParameterKey": "ReadPolicyName",
+    "ParameterValue": "acme-stage-rdk-read"
   },
   {
     "ParameterKey": "RepositoryId",
