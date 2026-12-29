@@ -9,6 +9,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/offer"
+	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -55,6 +56,27 @@ func TestConnectionInputsShape(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("inputs = %#v\nwant %#v", got, want)
+	}
+}
+
+// A condition reaches the module, and only a statement that has one says so: a project
+// without any is generated as before.
+func TestConnectionInputsHaveConditions(t *testing.T) {
+	got, err := New().ConnectionInputs(render(t,
+		offer.PolicyWith(offer.IdentityPolicy{Effect: "Allow", Actions: []string{"s3:PutObject"}, Resources: []offer.Value{offer.RefTo("arn", "/*")},
+			Condition: []perm.Operator{{Name: "Null", Keys: []perm.Key{{Name: "a", Values: []string{"false"}}, {Name: "b", Values: []string{"x", "y"}}}}}}),
+		offer.Policy("Allow", []string{"s3:ListBucket"}, []offer.Value{offer.RefTo("arn", "")}),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"effect": "Allow", "actions": []string{"s3:PutObject"}, "resources": []string{"${module.t.arn}/*"}, "conditions": []map[string]any{
+			{"test": "Null", "variable": "a", "values": []string{"false"}}, {"test": "Null", "variable": "b", "values": []string{"x", "y"}}}},
+		{"effect": "Allow", "actions": []string{"s3:ListBucket"}, "resources": []string{"${module.t.arn}"}},
+	}
+	if !reflect.DeepEqual(got["policy_statements"], want) {
+		t.Errorf("%#v", got)
 	}
 }
 

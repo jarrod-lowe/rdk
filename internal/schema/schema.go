@@ -4,6 +4,8 @@
 // The kinds themselves live in internal/kind and its sub-packages.
 package schema
 
+import "strings"
+
 // FieldType is the YAML type a field accepts.
 type FieldType string
 
@@ -97,6 +99,10 @@ type Field struct {
 	// Min and Max bound an IntType field, inclusive; nil means unbounded.
 	Min, Max *int
 
+	// Words are what an IntType field takes in place of a number, such as never. The
+	// parsed value is then a string.
+	Words []string
+
 	// MaxLen bounds a StringType or IdentifierType field in characters (not bytes); 0 means
 	// unbounded.
 	MaxLen int
@@ -139,8 +145,8 @@ type Field struct {
 	// present; kinds that default in their own code simply leave it nil.
 	Default any
 
-	// Sized marks a setting that a size gives: `size: large` in a definition, with a
-	// policy to say what large means (DD-29). The kind must also have a field `size`, and
+	// Sized marks a setting that a size gives: `size_policy: large` in a definition, with a
+	// policy to say what large means (DD-29). The kind must also have a field `size_policy`, and
 	// its ModuleCall an input with the setting's name. A test over the registry checks.
 	Sized bool
 
@@ -149,6 +155,16 @@ type Field struct {
 	// Default, parse does not apply it: a policy comes first. ModuleCall must have an
 	// input with the setting's name. A test over the registry checks.
 	RdkDefault any
+
+	// OwnDefault is rdk's own value of a setting that no policy can give, for rdk explain.
+	// Parse does not apply it, so that it can be told from what a definition says.
+	OwnDefault any
+
+	// Entry marks an IdentifierType field, named with PolicySuffix, whose value is the name of an entry in a policy
+	// (DD-36), and describes the settings that the entry gives. The policy has a block of
+	// such entries, named as EntryBlock says, and its `defaults` can name one of them. Each
+	// setting has an RdkDefault, for where no entry says anything.
+	Entry []Field
 
 	// Fields describes the settings of an ObjectType field; ignored for other
 	// types, and a registry test rejects it on them.
@@ -210,6 +226,36 @@ type FieldError struct {
 	Summary string
 	Hint    string
 }
+
+// Settings is what the settings of one definition come to in one environment, once
+// policies have had their say, for the rules that a kind has for them together.
+type Settings struct {
+	Where string // "in prod", for a message
+	// Values is by SettingName. One that has no value here is absent.
+	Values map[string]any
+}
+
+// Get is the value of the setting with a path.
+func (s Settings) Get(path ...string) (any, bool) {
+	v, ok := s.Values[SettingName(path...)]
+	return v, ok
+}
+
+// PolicySuffix ends the name of each field whose value is a name that a policy defines, so
+// that a definition shows which of its fields those are. The policy, and all that
+// is said of the values, have the name without it.
+const PolicySuffix = "_policy"
+
+// PolicyField is the field with which a definition asks for what a policy has under block.
+func PolicyField(block string) string { return block + PolicySuffix }
+
+// EntryBlock is the name that a policy has for what f asks for: retention for the field
+// retention_policy.
+func (f Field) EntryBlock() string { return strings.TrimSuffix(f.Name, PolicySuffix) }
+
+// SettingName is the name of a setting that is inside others, such as
+// folders.mail.remove_after_days.
+func SettingName(path ...string) string { return strings.Join(path, ".") }
 
 // Field returns the named field, if the kind has it.
 func (k Kind) Field(name string) (Field, bool) {

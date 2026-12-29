@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
-	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -90,7 +89,7 @@ func writeGrants(b *strings.Builder, l connect.Link) {
 			}
 			b.WriteString(fmt.Sprintf("  - %s: %s on %s%s\n", who, strings.Join(actions, ", "), resourceList(g.Resources), withCondition(len(g.Condition) > 0)))
 		case !g.ByRdk:
-			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s\n", strings.Join(actions, ", ")))
+			b.WriteString(fmt.Sprintf("  - Policy statement, for the module to use: %s%s\n", strings.Join(actions, ", "), withCondition(len(g.Condition) > 0)))
 		}
 	}
 }
@@ -487,27 +486,14 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
 	var b strings.Builder
 	b.WriteString("\n## Settings from policies\n\n")
-	b.WriteString("A `kind: policy` in `rdk/` says what a size means in each type of environment, and what\n")
-	b.WriteString("holds where a definition says nothing. A value in a definition comes before a default.\n\n")
+	b.WriteString("A policy in `rdk/` says what a size, or another name that a definition asks for,\n")
+	b.WriteString("means in each type of environment, and what holds where a definition says nothing. A\n")
+	b.WriteString("value in a definition comes before a default.\n\n")
 	for _, d := range defs {
-		k, ok := kind.Lookup(d.Kind)
-		if !ok {
-			continue
-		}
-		for _, f := range k.Schema().Fields {
-			if !listed[about{d.Kind, f.Name}] {
-				continue
+		for _, s := range given.All(d.Name) {
+			if listed[about{d.Kind, s.Name}] {
+				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs)))
 			}
-			i := slices.IndexFunc(given.Of(d.Name), func(s settings.Setting) bool { return s.Name == f.Name })
-			var says string
-			if i >= 0 {
-				says = policyText(given.Of(d.Name)[i], envs)
-			} else if own, ok := d.Attrs[f.Name]; ok {
-				says = fmt.Sprintf("%v in every environment (from %s)", own, codeSpan("rdk/"+d.File))
-			} else {
-				says = fmt.Sprintf("%v in every environment (rdk's default)", f.RdkDefault)
-			}
-			b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(f.Name), says))
 		}
 	}
 	return b.String()
@@ -520,11 +506,21 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 	for _, e := range envs {
 		v := s.In[e.Name]
 		values = append(values, fmt.Sprintf("%v in %s", v.Value, codeSpan(e.Name)))
+		file := codeSpan("rdk/" + v.Source.File)
 		source := "rdk's default"
-		if v.Source.Size != "" {
-			source = "size " + codeSpan(v.Source.Size) + ", from " + codeSpan("rdk/"+v.Source.File)
-		} else if v.Source.File != "" {
-			source = "a default, from " + codeSpan("rdk/"+v.Source.File)
+		switch {
+		case v.Source.Entry != "":
+			source = v.Source.Field + " " + codeSpan(v.Source.Entry) + ", from " + file
+			if v.Source.Chosen != "" {
+				source += ", by a default"
+			}
+			if v.Source.Chosen != "" && v.Source.Chosen != v.Source.File {
+				source += " in " + codeSpan("rdk/"+v.Source.Chosen)
+			}
+		case v.Source.Key != "":
+			source = "a default, from " + file
+		case v.Source.File != "":
+			source = "from " + file
 		}
 		sources = append(sources, source)
 	}

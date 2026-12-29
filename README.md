@@ -106,7 +106,8 @@ connections:
 
 `input` and `output` are Go types of your own. For an event of AWS's, write
 `{ aws: S3Event }`. The `profile` says what the function may do with the bucket: `read-only`,
-`write-only` or `read-write`. rdk makes an IAM role that
+`write-only`, `read-write`, or `add-only`, which
+[never changes a file](#let-a-function-only-add-files). rdk makes an IAM role that
 allows that, logs and traces, and nothing more.
 
 1. Run `rdk apply`. It writes the start of the function in `handlers/save-note/`, once, and
@@ -225,18 +226,17 @@ whoever can view the function in AWS sees them.
 
 ## Sizes and defaults
 
-A function can ask for its memory by the name of a size, such as `size: large`, and
+A function can ask for its memory by the name of a size, such as `size_policy: large`, and
 `rdk/sizes.yaml` then says what each size means in each type of environment. The names
 and the numbers are yours:
 
 ```yaml
-kind: policy
+kind: policy/lambda
 name: sizes
 description: What each size means
 sizes:
-  lambda:
-    small: { memory_mb: { default: 128, prod: 256 } }
-    large: { memory_mb: { default: 384, prod: 512 } }
+  small: { memory_mb: { default: 128, prod: 256 } }
+  large: { memory_mb: { default: 384, prod: 512 } }
 ```
 
 `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
@@ -247,12 +247,11 @@ function's logs for 30 days. With this in `rdk/house.yaml`, it is a year in
 production, and a week elsewhere:
 
 ```yaml
-kind: policy
+kind: policy/lambda
 name: house
 description: What holds unless a definition says otherwise
 defaults:
-  lambda:
-    log_retention_days: { default: 7, prod: 365 }
+  log_retention_days: { default: 7, prod: 365 }
 ```
 
 `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
@@ -266,6 +265,98 @@ one environment. For a script, add `--log-format=jsonl`:
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
 ```
+
+## What a bucket keeps
+
+With nothing said, a bucket works like this:
+
+- **A file that is replaced or deleted stays for 30 days, as an old version.** In the S3
+  console, **Show versions** has them, and you can get one back.
+- **Files are never removed**, but for uploads that were not finished in 7 days.
+- **A file of 128 KB or more moves to Intelligent-Tiering on the first day**, which costs less
+  for files that are seldom read.
+- **Plain HTTP is refused.**
+
+A policy can say something else, by type of environment. This is `rdk/files.yaml`, with
+names and numbers of your own:
+
+```yaml
+kind: policy/s3-bucket
+name: files
+description: How long files are kept, and where
+retention:
+  keep:
+    remove_after_days: { default: never }
+    remove_old_versions_after_days: { default: 7, prod: 30 }
+  ninety-days:
+    remove_after_days: { default: 90 }
+storage:
+  archive:
+    class: { default: glacier-instant }
+defaults:
+  retention: { default: keep }
+```
+
+A bucket asks for one by its name, as in `rdk/originals.yaml`. One that asks for nothing gets
+what `defaults` has:
+
+```yaml
+kind: s3-bucket
+name: originals
+description: Original mail and its parts
+retention_policy: keep
+storage_policy: archive
+folders:
+  purges: { retention_policy: ninety-days }
+```
+
+- **A folder is the start of the files' names.** `purges` is for `purges/…`. It can only remove
+  files sooner than the rest of the bucket, as S3 goes by the shorter time.
+- **What an entry leaves out is as with nothing said**, and in a folder's entry, as in the rest of
+  the bucket.
+- **`storage_policy` is for the whole bucket.** Its class is `intelligent-tiering`, or `glacier-instant`, which
+  costs less to keep and more to read. S3 cannot move a file back from there, and charges for at
+  least 90 days, so `rdk apply` warns if files are removed before that.
+- **`versions: false` keeps no old versions.** On a bucket that had them it only pauses them: those
+  that there are stay until their time.
+
+**A removed file is first an old version.** So it is really gone after both numbers together, and
+up to a day or two more, as S3 does this once a day. For files that must be gone in days, use
+`versions: false` as well.
+
+A shorter time deletes files that are already older than it. The plan in the pull request warns
+of that, and when versions would be paused. `rdk explain originals` says what holds in each
+environment, and which file says so.
+
+**A bucket with an old version left in it cannot be deleted**, even if it looks empty. If you remove
+the definition of one, the deployment fails, and its versions are then paused. Put the definition
+back to turn them on again.
+
+### Let a function only add files
+
+A connection can be for one folder, and a function can have several for one bucket, as in
+`rdk/keep-original.yaml`:
+
+```yaml
+kind: lambda
+name: keep-original
+description: Keeps each email as it came
+input: { type: Email }
+output: { type: Kept }
+connections:
+  originals:
+    - { profile: add-only, folder: mail }
+    - { profile: read-only, folder: settings }
+```
+
+This one can add files under `mail/`, and never replace or delete one. It can read and list those
+under `settings/`, and touch nothing else. Every upload with `add-only` must say that the file is new,
+or S3 refuses it. In Go, add this line to `s3.PutObjectInput`, and for an upload in parts, to
+`s3.CompleteMultipartUploadInput`:
+`IfNoneMatch: aws.String("*"),`
+
+S3 answers `PreconditionFailed` if there is a file with that name. A function that may only read or
+list one folder must list with a `Prefix` that starts with it, such as `settings/`.
 
 ## Approve production
 

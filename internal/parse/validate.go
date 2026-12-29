@@ -184,7 +184,7 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 		// added later cannot pass through unvalidated.
 		switch f.Type {
 		case schema.IntType:
-			n, err := parseInt(file, f, v)
+			n, err := parseIntOrWord(file, f, v)
 			if err != nil {
 				return nil, err
 			}
@@ -452,7 +452,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			continue
 		}
 		if it.Type == schema.IntType {
-			n, err := parseInt(file, it, m[key])
+			n, err := parseIntOrWord(file, it, m[key])
 			if err != nil {
 				return nil, err
 			}

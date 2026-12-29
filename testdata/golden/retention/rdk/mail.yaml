@@ -1,0 +1,8 @@
+kind: s3-bucket
+name: mail
+description: Raw email
+retention_policy: keep
+storage_policy: archive
+folders:
+  purges: { retention_policy: ninety-days }
+  purges/now: { retention_policy: short }

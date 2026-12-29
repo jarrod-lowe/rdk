@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -187,6 +188,137 @@ func TestPlanSummaryWarnsWhenLogsAreDeleted(t *testing.T) {
 			if name == "sensitive" {
 				mustNotContain(t, "summary", out, "365", "30 days")
 			}
+		})
+	}
+}
+
+// The rules of a bucket as a plan has them: files and old versions by the days until each
+// is removed, for the start of the names. The provider gives empty values for the rest.
+func rules(rs ...string) string {
+	return `"rule": [` + strings.Join(append(rs,
+		`{"id": "unfinished uploads", "status": "Enabled", "prefix": "", "filter": [{"prefix": "", "tag": [], "and": []}], "expiration": [], "noncurrent_version_expiration": [], "abort_incomplete_multipart_upload": [{"days_after_initiation": 7}]}`,
+		`{"id": "markers of deleted files", "status": "Enabled", "prefix": "", "filter": [{"prefix": ""}], "expiration": [{"date": null, "days": 0, "expired_object_delete_marker": true}]}`), ", ") + `]`
+}
+
+func filesRule(prefix string, days int) string {
+	return fmt.Sprintf(`{"id": "x", "status": "Enabled", "prefix": "", "filter": [{"prefix": %q, "tag": [], "and": [], "object_size_greater_than": null}], "expiration": [{"date": null, "days": %d, "expired_object_delete_marker": false}], "noncurrent_version_expiration": []}`, prefix, days)
+}
+
+func oldRule(prefix string, days int) string {
+	return fmt.Sprintf(`{"id": "x", "status": "Enabled", "filter": [{"prefix": %q}], "expiration": [], "noncurrent_version_expiration": [{"newer_noncurrent_versions": null, "noncurrent_days": %d}]}`, prefix, days)
+}
+
+// Files are lost when a rule removes them sooner, and "(update)" does not say so. It can
+// come from an edit far from the bucket, in a policy.
+func TestPlanSummaryWarnsWhenFilesAreRemovedSooner(t *testing.T) {
+	const (
+		warning = "**Warning:** this removes files from a bucket sooner than now, or may do so."
+		config  = "`module.photos.aws_s3_bucket_lifecycle_configuration.this`"
+		bucket  = `"bucket": "demo-dev-photos-hunter2", `
+	)
+	change := func(before, after string) string {
+		return `"actions": ["update"], "before": {` + bucket + before + `}, "after": {` + bucket + after + `}, "after_unknown": {"rule": [{"filter": [{}]}]}, "before_sensitive": {"rule": [{}]}, "after_sensitive": {"rule": [{}]}`
+	}
+	create := func(after string) string {
+		return `"actions": ["create"], "before": null, "after": {` + bucket + after + `}, "after_unknown": {"id": true, "rule": [{"filter": [{}]}]}, "before_sensitive": false, "after_sensitive": {}`
+	}
+	tagged := strings.Replace(filesRule("", 30), `"tag": []`, `"tag": [{"key": "a", "value": "hunter2"}]`, 1)
+	for name, c := range map[string]struct {
+		change string
+		more   string // other resources
+		want   string // after the address, or nothing at all
+	}{
+		"files, sooner":               {change(rules(filesRule("", 90)), rules(filesRule("", 30))), "", " (files from 90 days to 30 days)."},
+		"files, later":                {change(rules(filesRule("", 30)), rules(filesRule("", 90))), "", ""},
+		"the same, in another order":  {change(rules(filesRule("", 30), oldRule("", 7)), rules(oldRule("", 7), filesRule("", 30))), "", ""},
+		"a new rule":                  {change(rules(), rules(filesRule("", 90))), "", " (files from for ever to 90 days)."},
+		"a rule that is gone":         {change(rules(filesRule("", 90)), rules()), "", ""},
+		"old versions, sooner":        {change(rules(oldRule("", 30)), rules(oldRule("", 7))), "", " (old versions from 30 days to 7 days)."},
+		"both":                        {change(rules(filesRule("", 9), oldRule("", 30)), rules(filesRule("", 8), oldRule("", 7))), "", " (files from 9 days to 8 days; old versions from 30 days to 7 days)."},
+		"a new folder":                {change(rules(filesRule("", 90)), rules(filesRule("", 90), filesRule("mail/", 7))), "", " (files in `mail/` from 90 days to 7 days)."},
+		"a new folder, no sooner":     {change(rules(filesRule("", 7)), rules(filesRule("", 7), filesRule("mail/", 7))), "", ""},
+		"a folder's rule is not mail": {change(rules(filesRule("mail/", 7)), rules(filesRule("mail/", 7), filesRule("mailbox/", 8))), "", " (files in `mailbox/` from for ever to 8 days)."},
+		"the bucket, under a folder":  {change(rules(filesRule("mail/", 7)), rules(filesRule("mail/", 7), filesRule("", 30))), "", " (files from for ever to 30 days)."},
+		"a folder that is gone":       {change(rules(filesRule("", 90), filesRule("mail/", 7)), rules(filesRule("", 90))), "", ""},
+		"a rule that is turned off":   {change(rules(), rules(strings.Replace(filesRule("", 9), "Enabled", "Disabled", 1))), "", ""},
+		"a rule that is turned on":    {change(rules(strings.Replace(filesRule("", 9), "Enabled", "Disabled", 1)), rules(filesRule("", 9))), "", " (files from for ever to 9 days)."},
+		"for a tag":                   {change(rules(), rules(tagged)), "", " (files, for some of them, from for ever to 30 days)."},
+		"for a tag, and then for all": {change(rules(tagged), rules(filesRule("", 30))), "", " (files from for ever to 30 days)."},
+		"for all, and then for a tag": {change(rules(filesRule("", 30)), rules(tagged)), "", ""},
+		"a date":                      {change(rules(), rules(strings.Replace(filesRule("", 0), `"date": null`, `"date": "2027-01-01T00:00:00Z"`, 1))), "", " (files, for some of them, from a date)."},
+		"many folders": {change(rules(), rules(filesRule("a/", 1), filesRule("b/", 1), filesRule("c/", 1), filesRule("d/", 1), filesRule("e/", 1), filesRule("f/", 1), filesRule("g/", 1))), "",
+			"files in `e/` from for ever to 1 day; 2 more)."},
+		"no rules before, on a bucket that there is": {create(rules(oldRule("", 30))), "", " (old versions from for ever to 30 days)."},
+		"a new bucket": {create(rules(oldRule("", 30))),
+			`, {"address": "module.photos.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "before": null, "after": {"bucket": "demo-dev-photos-hunter2"}}}`, ""},
+		"another new bucket": {create(rules(oldRule("", 30))),
+			`, {"address": "module.x.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "before": null, "after": {"bucket": "demo-dev"}}}`, " (old versions from for ever to 30 days)."},
+		"a bucket whose name is not known": {`"actions": ["create"], "before": null, "after": {` + rules(filesRule("", 1)) + `}, "after_unknown": {"bucket": true}`, "", ""},
+		"not known": {`"actions": ["update"], "before": {` + bucket + rules() + `}, "after": {` + bucket + `"rule": [{"status": "Enabled", "expiration": [{}]}]}, "after_unknown": {"rule": [{"id": true, "expiration": [{"days": true}]}]}`, "",
+			"the plan does not know all the new numbers)."},
+		"no rule is known": {`"actions": ["update"], "before": {` + bucket + rules() + `}, "after": {` + bucket[:len(bucket)-2] + `}, "after_unknown": {"rule": true}`, "",
+			" (the plan does not know all the new numbers)."},
+		"only an id is not known": {`"actions": ["update"], "before": {` + bucket + rules() + `}, "after": {` + bucket + rules() + `}, "after_unknown": {"rule": [{"id": true, "transition": [{"days": true}]}]}`, "", ""},
+		"sensitive":               {`"actions": ["update"], "before": {` + bucket + rules(filesRule("", 90)) + `}, "after": {` + bucket + rules(filesRule("secret/", 30)) + `}, "after_sensitive": {"rule": true}`, "", "."},
+		"replaced":                {strings.Replace(change(rules(filesRule("", 90)), rules(filesRule("", 30))), `["update"]`, `["delete", "create"]`, 1), "", " (files from 90 days to 30 days)."},
+		"no change":               {strings.Replace(change(rules(), rules()), `["update"]`, `["no-op"]`, 1), "", ""},
+		"gone":                    {`"actions": ["delete"], "before": {` + bucket + rules(filesRule("", 90)) + `}, "after": null`, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "module.photos.aws_s3_bucket_lifecycle_configuration.this", "type": "aws_s3_bucket_lifecycle_configuration", "change": {`+c.change+`}}`+c.more+`]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if got := strings.Count(out, warning); got != 0 && c.want == "" || got != 1 && c.want != "" {
+				t.Errorf("%d warnings:\n%s", got, out)
+			}
+			if c.want != "" && !strings.Contains(out, c.want+"\n") || strings.HasPrefix(c.want, " (") && !strings.Contains(out, config+c.want) {
+				t.Errorf("want %s in\n%s", c.want, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning)
+			if name == "sensitive" {
+				mustNotContain(t, "summary", out, "secret", "90", "30")
+			}
+		})
+	}
+}
+
+// Versions are what brings a file back. To pause them looks like one resource less.
+func TestPlanSummaryWarnsWhenVersionsArePaused(t *testing.T) {
+	const (
+		warning  = "**Warning:** this pauses the versions of a bucket, or may do so."
+		enabled  = `{"bucket": "b", "versioning_configuration": [{"status": "Enabled"}]}`
+		paused   = `{"bucket": "b", "versioning_configuration": [{"status": "Suspended"}]}`
+		deleted  = `, {"address": "module.photos.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["delete"], "before": {"bucket": "BUCKET"}, "after": null}}`
+		resource = "module.photos.aws_s3_bucket_versioning.this[0]"
+	)
+	for name, c := range map[string]struct {
+		change, more string
+		want         bool
+	}{
+		"gone":                 {`"actions": ["delete"], "before": ` + enabled + `, "after": null`, "", true},
+		"with its bucket":      {`"actions": ["delete"], "before": ` + enabled + `, "after": null`, strings.Replace(deleted, "BUCKET", "b", 1), false},
+		"with another bucket":  {`"actions": ["delete"], "before": ` + enabled + `, "after": null`, strings.Replace(deleted, "BUCKET", "c", 1), true},
+		"suspended":            {`"actions": ["update"], "before": ` + enabled + `, "after": ` + paused, "", true},
+		"not known":            {`"actions": ["update"], "before": ` + enabled + `, "after": {"bucket": "b", "versioning_configuration": [{}]}, "after_unknown": {"versioning_configuration": [{"status": true}]}`, "", true},
+		"turned on":            {`"actions": ["update"], "before": ` + paused + `, "after": ` + enabled, "", false},
+		"new":                  {`"actions": ["create"], "before": null, "after": ` + enabled, "", false},
+		"gone, and was paused": {`"actions": ["delete"], "before": ` + paused + `, "after": null`, "", false},
+		"forgotten":            {`"actions": ["forget"], "before": ` + enabled + `, "after": null`, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+resource+`", "type": "aws_s3_bucket_versioning", "change": {`+c.change+`}}`+c.more+`]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if got := strings.Contains(out, warning) && strings.Contains(out, "until their time: `"+resource+"`."); got != c.want || !c.want && strings.Contains(out, warning) {
+				t.Errorf("it warns: %v, want %v\n%s", got, c.want, out)
+			}
+			mustNotContain(t, "summary", out, dataWarning)
 		})
 	}
 }
