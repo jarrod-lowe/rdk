@@ -58,6 +58,9 @@ type Options struct {
 	// Limits is the import path of the package with the function's own limits (DD-37), and
 	// LimitsRuntime that of the package it uses. Both are empty for a function without.
 	Limits, LimitsRuntime string
+	// Scope is a user pool's scope as a login token has it, such as demo/api for api, or "" if
+	// there is none. It is needed for a document with calls that take login tokens.
+	Scope func(pool, scope string) string
 }
 
 // limitsType is what a method takes besides, if the function has limits.
@@ -109,6 +112,9 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 	g := newGenerator(doc)
 	g.options = o
 	for _, c := range calls {
+		if c.Auth.Check == openapi.AuthToken && (o.Scope == nil || o.Scope(c.Auth.Pool, c.Auth.Scope) == "") {
+			return nil, fmt.Errorf("apigen: the scope %q of the call %s is not known", c.Auth.Scope, c.RouteKey())
+		}
 		g.call(c)
 	}
 	g.checkRecursion()
@@ -169,7 +175,8 @@ func Seeds(doc *openapi.Document, function string, o Options) ([]File, error) {
 			openapi.Call
 			Options
 			Package, Answers string
-		}{c, o, o.Handler, orList(answers)}
+			Login            bool
+		}{c, o, o.Handler, orList(answers), c.Auth.Check == openapi.AuthToken}
 		if err := add(SeedName(c), "call.go.tmpl", data); err != nil {
 			return nil, err
 		}
@@ -358,7 +365,7 @@ func (g *generator) call(c openapi.Call) {
 		g.problem(c.At, fmt.Sprintf("the operationId %q is the name of a method that rdk needs", c.OperationID), "give the call another operationId")
 	}
 	var route source
-	route.addf("%q: {\nName: %q,\nAuth: %s,\n", c.RouteKey(), c.OperationID, authOf(c))
+	route.addf("%q: {\nName: %q,\n%s", c.RouteKey(), c.OperationID, g.authOf(c))
 	if c.CatchAll {
 		route.addf("Raw: func(ctx context.Context, in *httpapi.Input) (events.APIGatewayV2HTTPResponse, error) {\nreturn calls.%s(ctx, in.Event%s)\n},\n},\n", c.GoName, g.options.limitsArgument())
 		g.routes[c.GoName] = route.String()
@@ -370,11 +377,15 @@ func (g *generator) call(c openapi.Call) {
 	g.code[c.GoName], g.routes[c.GoName] = code.String(), route.String()
 }
 
-func authOf(c openapi.Call) string {
-	if c.Auth.Check == openapi.AuthIAM {
-		return "httpapi.IAM"
+// authOf is the fields of a call's route with the check of its caller.
+func (g *generator) authOf(c openapi.Call) string {
+	switch c.Auth.Check {
+	case openapi.AuthIAM:
+		return "Auth: httpapi.IAM,\n"
+	case openapi.AuthToken:
+		return fmt.Sprintf("Auth: httpapi.Token,\nScope: %q,\n", g.options.Scope(c.Auth.Pool, c.Auth.Scope))
 	}
-	return `""` // which the dispatcher refuses
+	return "Auth: \"\",\n" // which the dispatcher refuses
 }
 
 // members collects the fields of a struct, and finds two with the same name.
@@ -409,7 +420,11 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 	g.reserve(name, c.At)
 	var checked fieldsSchema
 	fields := g.members("Caller")
-	fields.lines.WriteString("Caller httpapi.Caller `json:\"-\"`\n")
+	caller := "Caller"
+	if c.Auth.Check == openapi.AuthToken {
+		caller = "Login" // a type of its own, so that code for a role does not compile
+	}
+	fields.lines.WriteString("Caller httpapi." + caller + " `json:\"-\"`\n")
 	if c.Method == openapi.AnyMethod {
 		fields.add(c.At, "Method", "Method string `json:\"-\"`", "Method is the request's method, such as GET.")
 	}
@@ -456,7 +471,7 @@ var request %s
 if err := in.Decode(&request); err != nil {
 return httpapi.Reply{}, err
 }
-request.Caller = in.Caller
+request.Caller = in.%s
 %sreply, err := calls.%s(ctx, request%s)
 if err != nil {
 return httpapi.Reply{}, err
@@ -467,7 +482,7 @@ return httpapi.Reply{}, errors.New("the method returned neither a reply nor an e
 return reply.%s(), nil
 },
 },
-`, name, set.String(), c.GoName, g.options.limitsArgument(), replyMethod(c))
+`, name, caller, set.String(), c.GoName, g.options.limitsArgument(), replyMethod(c))
 }
 
 // replyMethod is not exported, so only the replies of the document are a call's reply.

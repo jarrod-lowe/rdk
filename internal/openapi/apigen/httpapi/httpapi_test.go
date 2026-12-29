@@ -100,6 +100,128 @@ func TestCallerOf(t *testing.T) {
 	}
 }
 
+// loggedIn is a request with an access token, as API Gateway hands it over.
+func loggedIn(change map[string]string) events.APIGatewayV2HTTPRequest {
+	claims := map[string]string{
+		"token_use": "access", "iss": "https://issuer.example/pool", "sub": "person-1", "client_id": "app-1",
+		"scope": "openid demo/api", "auth_time": "1767225600", "username": "secret-name",
+	}
+	for name, value := range change {
+		claims[name] = value
+	}
+	r := signed("GET /a")
+	r.RequestContext.Authorizer = &events.APIGatewayV2HTTPRequestContextAuthorizerDescription{
+		JWT: &events.APIGatewayV2HTTPRequestContextAuthorizerJWTDescription{Claims: claims},
+	}
+	return r
+}
+
+func TestLoginOf(t *testing.T) {
+	good := Login{"https://issuer.example/pool", "person-1", "app-1", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if got, err := LoginOf(loggedIn(nil)); err != nil || got != good {
+		t.Errorf("%+v, %v", got, err)
+	}
+	for claim, want := range map[string]time.Time{
+		"1767225600": good.LoggedInAt, "1.7672256E9": good.LoggedInAt, "1767225600.9": good.LoggedInAt,
+		"": {}, "yesterday": {}, "0": {}, "0.5": {}, "-1767225600": {}, "NaN": {}, "Inf": {}, "1e300": {}, "2026-01-01T00:00:00Z": {},
+	} {
+		got, err := LoginOf(loggedIn(map[string]string{"auth_time": claim}))
+		if err != nil || !got.LoggedInAt.Equal(want) || got.LoggedInAt.IsZero() != want.IsZero() || got.Subject != "person-1" {
+			t.Errorf("%q: %+v, %v", claim, got, err)
+		}
+		if want.IsZero() && time.Since(got.LoggedInAt) < 100*365*24*time.Hour {
+			t.Errorf("%q counts as a login of %v ago", claim, time.Since(got.LoggedInAt))
+		}
+	}
+}
+
+// What AWS checks is checked again, for a route that lost its check or its scope.
+func TestACallWithoutTheRightTokenIsRefused(t *testing.T) {
+	var in *Input
+	call := func(_ context.Context, i *Input) (Reply, error) {
+		in = i
+		return Reply{Status: 204, Schema: "reply"}, nil
+	}
+	raw := func(_ context.Context, i *Input) (events.APIGatewayV2HTTPResponse, error) {
+		in = i
+		return events.APIGatewayV2HTTPResponse{StatusCode: 204}, nil
+	}
+	with := func(claim, value string) events.APIGatewayV2HTTPRequest {
+		return loggedIn(map[string]string{claim: value})
+	}
+	nothing, empty := loggedIn(nil), loggedIn(nil)
+	nothing.RequestContext.Authorizer = nil
+	empty.RequestContext.Authorizer.JWT.Claims = nil
+	listed := with("scope", "openid") // what API Gateway says beside the claims does not count
+	listed.RequestContext.Authorizer.JWT.Scopes = []string{"demo/api"}
+	for name, c := range map[string]struct {
+		request events.APIGatewayV2HTTPRequest
+		auth    Auth
+		scope   string
+		reason  string // "" if the call is made
+	}{
+		"good":                       {loggedIn(nil), Token, "demo/api", ""},
+		"the scope alone":            {with("scope", "demo/api"), Token, "demo/api", ""},
+		"the scope first":            {with("scope", "demo/api openid"), Token, "demo/api", ""},
+		"no authorizer":              {nothing, Token, "demo/api", "no login token"},
+		"no claims":                  {empty, Token, "demo/api", "not an access token"},
+		"a role":                     {signed("GET /a"), Token, "demo/api", "no login token"},
+		"an ID token":                {with("token_use", "id"), Token, "demo/api", "not an access token"},
+		"a token of no sort":         {with("token_use", ""), Token, "demo/api", "not an access token"},
+		"no scopes":                  {with("scope", ""), Token, "demo/api", "the call's scope"},
+		"another scope":              {with("scope", "openid demo/admin"), Token, "demo/api", "the call's scope"},
+		"a longer scope":             {with("scope", "demo/api2 xdemo/api"), Token, "demo/api", "the call's scope"},
+		"a scope with other letters": {with("scope", "DEMO/API"), Token, "demo/api", "the call's scope"},
+		"another list of scopes":     {listed, Token, "demo/api", "the call's scope"},
+		"no issuer":                  {with("iss", ""), Token, "demo/api", "whose it is"},
+		"no subject":                 {with("sub", ""), Token, "demo/api", "whose it is"},
+		"a call without a scope":     {with("scope", ""), Token, "", "the call has no scope"},
+		"a call for a role":          {loggedIn(nil), IAM, "", "no IAM caller"},
+		"a call with no check":       {loggedIn(nil), "", "demo/api", "no check"},
+	} {
+		for sort, route := range map[string]Route{"typed": {Name: "a", Call: call}, "raw": {Name: "a", Raw: raw}} {
+			in = nil
+			route.Auth, route.Scope = c.auth, c.scope
+			got, log := handle(t, project{}, plain, route, c.request)
+			if c.reason == "" {
+				if got.StatusCode != 204 || in == nil || in.Login.Subject != "person-1" || in.Caller != (Caller{}) || log != "" {
+					t.Errorf("%s, %s: %+v, %+v\n%s", name, sort, got, in, log)
+				}
+				continue
+			}
+			if got.StatusCode != 403 || in != nil || !strings.Contains(log, c.reason) {
+				t.Errorf("%s, %s: %+v, %+v\n%s", name, sort, got, in, log)
+			}
+			for _, sent := range []string{"person-1", "secret-name", "issuer.example", "app-1", "openid", "demo/"} {
+				if strings.Contains(got.Body+log, sent) {
+					t.Errorf("%s, %s: %q of the token is shown: %s\n%s", name, sort, sent, got.Body, log)
+				}
+			}
+		}
+	}
+}
+
+// The limits of a caller are looked for only once the token is known to be right.
+func TestTheLimitsOfALogin(t *testing.T) {
+	asked := 0
+	p := project{limit: func(_ context.Context, r events.APIGatewayV2HTTPRequest) (any, error) {
+		asked++
+		return r.RequestContext.Authorizer.JWT.Claims["sub"], nil
+	}}
+	route := Route{Auth: Token, Scope: "demo/api", Call: func(_ context.Context, in *Input) (Reply, error) {
+		if in.Limits != in.Login.Subject {
+			t.Errorf("%+v", in)
+		}
+		return Reply{Status: 204, Schema: "reply"}, nil
+	}}
+	if got, _ := handle(t, p, plain, route, loggedIn(nil)); got.StatusCode != 204 || asked != 1 {
+		t.Errorf("%+v, asked %d times", got, asked)
+	}
+	if got, _ := handle(t, p, plain, route, loggedIn(map[string]string{"scope": "openid"})); got.StatusCode != 403 || asked != 1 {
+		t.Errorf("%+v, asked %d times", got, asked)
+	}
+}
+
 // A route that lost its check, in AWS or in the code, answers nobody.
 func TestACallWithoutACheckedCallerIsRefused(t *testing.T) {
 	ok := func(context.Context, *Input) (Reply, error) { return Reply{Status: 204, Schema: "reply"}, nil }
@@ -118,7 +240,7 @@ func TestACallWithoutACheckedCallerIsRefused(t *testing.T) {
 		"raw, not signed": {Route{Auth: IAM, Raw: raw}, open, 403},
 		"raw":             {Route{Auth: IAM, Raw: raw}, signed("GET /a"), 200},
 		"no check":        {Route{Call: ok}, signed("GET /a"), 403},
-		"another check":   {Route{Auth: "token", Call: ok}, signed("GET /a"), 403},
+		"another check":   {Route{Auth: "other", Call: ok}, signed("GET /a"), 403},
 	} {
 		if got, _ := handle(t, project{}, plain, c.route, c.request); got.StatusCode != c.want {
 			t.Errorf("%s: status %d, want %d", name, got.StatusCode, c.want)
